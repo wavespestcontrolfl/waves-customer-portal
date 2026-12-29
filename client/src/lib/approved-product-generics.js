@@ -12,6 +12,8 @@ const GENERIC_BY_PRODUCT = new Map([
   ["acelepryn insecticide", "Atticus Asenra SC"],
   ["distance igr", "Atticus Defiance 0.86 EC"],
   ["merit 2f", "LESCO Bandit 2F"],
+  ["floramite sc", "Bifenamite 2SC"],
+  ["floramite miticide 1 qt", "Bifenamite 2SC"],
   ["avid insecticide", "Quali-Pro Abamectin 0.15 EC"],
   ["lesco stonewall 4fl prodiamine 40.7% pre-emergent liquid herbicide", "Quali-Pro Prodiamine 4L"],
   ["barricade 4fl", "Quali-Pro Prodiamine 4L"],

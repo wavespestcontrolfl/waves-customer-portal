@@ -41,6 +41,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { useIsTechnicianLogin } from '../../hooks/useStaffCallAccess';
 import NoteBox, { useNotePhotos } from './NoteBox';
+import BookingPayer, { useBookingPayer, usePrepayOff } from './BookingPayer';
 import SlotConflictNotice from './SlotConflictNotice';
 import CallBookingConflictNotice from './CallBookingConflictNotice';
 import CancelCallNotice from './CancelCallNotice';
@@ -2140,7 +2141,7 @@ function useServiceNamedOnCall(serviceName, {
   }, [ready, serviceCount, linkedEstimate, selectedCustomer?.id]);
 }
 
-export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
+export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultPayer, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
   const closeBlockedRef = useRef(false);
@@ -2795,39 +2796,44 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [customerNotes, setCustomerNotes] = useState('');
   const [internalNotes, setInternalNotes] = useState(defaultInternalNotes || ''); const notePhotos = useNotePhotos(selectedCustomer); const [onSiteContact, setOnSiteContact] = useState({ name: '', phone: '', role: '', autoText: false });
   const [sendSms, setSendSms] = useState(true);
-  // Secure-card / Auto Pay setup text — OFF by default (owner call): the
-  // office opts in per booking; server-side policy (payer exemption,
-  // saved-card auto-secure, one-text-ever) still governs the actual send.
-  // The checkbox only renders while the lane is actually live (env gate +
-  // active SMS template) — offering it while the lane is dark would
-  // silently no-op and read as a sent link (Codex #2921 P2). Fetch
-  // failure keeps it hidden for the same reason.
+  // Secure-card / Auto Pay setup text. A new customer with no card on file is always asked (owner 2026-12-29, "locked"):
+  // the server says so as `cardRequired`. For anyone else the office opts in per booking. Server-side policy (payer
+  // exemption, saved-card auto-secure, one-text-ever) still governs the actual send. The choice only renders while the
+  // lane is actually live (env gate + active SMS template): offering it while the lane is dark would silently no-op and
+  // read as a sent link (Codex #2921 P2). Fetch failure keeps it hidden for the same reason.
   const [sendCardLink, setSendCardLink] = useState(false);
-  const [cardLinkAvailable, setCardLinkAvailable] = useState(false);
+  // The server's answer belongs to one customer. Save waits for it (canSubmit), so a customer added and booked in one press
+  // is still asked, and a lock is never saved onto the next customer picked.
+  const [cardAnswer, setCardAnswer] = useState({ customerId: null, required: false });
+  const cardCustomerId = selectedCustomer?.id;
+  const cardAnswered = cardAnswer.customerId === cardCustomerId;
+  const cardRequired = cardAnswer.required;
+  const bookingPayer = useBookingPayer(cardCustomerId, cardAnswer, defaultPayer); usePrepayOff(bookingPayer, [collectPrepay, billAsAnnualPrepay, billAsManualPrepay], [setCollectPrepay, setBillAsAnnualPrepay, setBillAsManualPrepay]); const [cardLinkLive, setCardLinkAvailable] = useState(false); const cardLinkAvailable = bookingPayer.asks(cardLinkLive);
   // Book at the Table (GATE_IN_PERSON_CARD, owner 2026-11-02): the availability
   // read also says `inPerson` while that gate is on. Then the checkbox below
   // becomes a three-way "Card for Auto Pay" choice; `cardHere` is the
-  // "Customer saves it here, now" pick. "Text them the link" is exactly
-  // today's sendCardLink, so firstGroupSendFlags is untouched. Off or a failed
+  // "Show the code" pick. "Text the link" is exactly
+  // sendCardLink, so firstGroupSendFlags is untouched. Off or a failed
   // read keeps today's checkbox.
-  const [inPersonAvailable, setInPersonAvailable] = useState(false); const [onsiteAutoTextsEnabled, setOnsiteAutoTextsEnabled] = useState(false);
+  const [inPersonLive, setInPersonAvailable] = useState(false); const inPersonAvailable = bookingPayer.asks(inPersonLive); const [onsiteAutoTextsEnabled, setOnsiteAutoTextsEnabled] = useState(false);
   const [cardHere, setCardHere] = useState(false);
+  const cardByText = !cardHere && (cardRequired || sendCardLink);
   // The services this form books as appointments of their own (GATE_BOOK_EACH_SERVICE, GATE_FINISH_PEST_AND_TERMITE / _BAIT).
   const [ownVisits, setOwnVisits] = useState(() => ownVisitKinds());
   // Set after a "here, now" booking saves: the Booked sheet replaces the form.
   const [bookedSheet, setBookedSheet] = useState(null);
   useEffect(() => {
     let cancelled = false;
-    adminFetch('/admin/schedule/card-request-availability')
+    adminFetch(`/admin/schedule/card-request-availability?customerId=${encodeURIComponent(cardCustomerId || '')}`)
       .then(r => {
         if (cancelled) return;
-        setCardLinkAvailable(!!r?.enabled);
+        setCardLinkAvailable(!!r?.enabled); setCardAnswer({ customerId: cardCustomerId, required: r?.cardRequired === true, payer: r?.payer });
         setInPersonAvailable(!!r?.enabled && r?.inPerson === true); setOnsiteAutoTextsEnabled(r?.onsiteContactAutoTextsEnabled === true);
         setOwnVisits(ownVisitKinds(r));
       })
-      .catch(() => {});
+      .catch(() => { if (!cancelled) setCardAnswer({ customerId: cardCustomerId, required: false, unread: Boolean(cardCustomerId) }); });
     return () => { cancelled = true; };
-  }, []);
+  }, [cardCustomerId]);
   // "Customer's words" on a pest/lawn re-service.
   // A failed fetch hides the section. Probed only once a re-service line is on the form.
   const [customerWords, setCustomerWords] = useState('');
@@ -4871,7 +4877,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     services, selectedPropertyId, wdoQuoteKey, linkedEstimate, apptDate, windowStart, techMode, techId, customerAskedTime,
     customerNotes, internalNotes, onSiteContact, customerWords, usedSuggestion, separateProgramReason, recurringCount, skipWeekends, weekendShift,
     appointmentDiscount, collectPrepay, billAsAnnualPrepay, billAsManualPrepay, prepayMethod, prepayNote, manualPrepay,
-    sendCardLink, cardHere, sendSms,
+    sendCardLink, cardHere, sendSms, payer: bookingPayer.savedAs,
   };
   const submitAppointments = async (separateProgram) => {
     // Consumed once, atomically, at the top of this submit — never read
@@ -5079,7 +5085,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               wdoExpectedPrice: wdoExpectedPriceFor(group.lines),
             }),
             // The office ticked "Customer asked for this time" (a set time). Absent unless true.
-            ...askedTimeCreateFields(customerAskedTime),
+            ...askedTimeCreateFields(customerAskedTime), ...bookingPayer.bodyFields,
             // Staff-saved "Customer's words": rides only the first group whose
             // primary line is a pest/lawn re-service (the server stamps the
             // primary row and decides the source itself).
@@ -5096,7 +5102,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               saved: createdGroupKeysRef.current, last: group === groups.at(-1),
               sendSms,
               cardLinkAvailable,
-              sendCardLink,
+              sendCardLink: cardByText,
             }),
             ...inPersonCardBookingField({
               inPersonAvailable,
@@ -5413,7 +5419,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       // the operator so they can record the win from the Estimates page.
       showBookingWarnings(apptWarnings, 'Appointment saved.\n\n');
       notePhotos.save(submitCustomerId);
-      // "Customer saves it here, now": keep the modal open on the Booked sheet. The callers close on a non-background
+      // "Show the code": keep the modal open on the Booked sheet. The callers close on a non-background
       // report, so report the save as background (their lists still refresh) and let the sheet's Done close.
       // The card request belongs to the booking's FIRST group (the parent visit
       // the confirmation text and card link also ride on). Its id and lines come
@@ -5841,7 +5847,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // primary before the operator was shown the choice.
   const canSubmit = [
     canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving }),
-    !discountSaveBlockedReason, !previewConfirming, !previewGroupError, !tierCatalogBlocksSave,
+    !discountSaveBlockedReason, !previewConfirming, !previewGroupError, !tierCatalogBlocksSave, cardAnswered, !bookingPayer.unfinished,
   ].every(Boolean);
   // One Save books a new caller. With no customer
   // selected and the New customer block open, Save first adds the customer
@@ -6760,7 +6766,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                               </button>
                               <button
                                 type="button"
-                                disabled={!!prepayBlockReason}
+                                disabled={[prepayBlockReason, bookingPayer.refusesPrepay].some(Boolean)}
                                 onClick={() => { setBillAsAnnualPrepay(true); setCollectPrepay(false); }}
                                 style={{
                                   ...segStyle(billAsAnnualPrepay && !prepayBlockReason),
@@ -7391,7 +7397,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 </button>
                 <button
                   type="button"
-                  disabled={!armable}
+                  disabled={[!armable, bookingPayer.refusesPrepay].some(Boolean)}
                   onClick={() => {
                     // Turning prepay ON turns OFF the in-person collection
                     // toggle: one records cash already taken, the other
@@ -7457,7 +7463,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           return (
             <div style={{ ...sectionStyle, background: collectPrepay ? 'var(--waves-tint-success-bg)' : undefined, border: collectPrepay ? '1px solid var(--waves-tint-success-border)' : undefined, borderRadius: 8, padding: collectPrepay ? 14 : undefined }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <input type="checkbox" checked={collectPrepay} disabled={partialCommitLocked} onChange={(e) => { setCollectPrepay(e.target.checked); if (e.target.checked) { setBillAsAnnualPrepay(false); setBillAsManualPrepay(false); } }} />
+                <input type="checkbox" checked={collectPrepay} disabled={[partialCommitLocked, bookingPayer.refusesPrepay].some(Boolean)} onChange={(e) => { setCollectPrepay(e.target.checked); if (e.target.checked) { setBillAsAnnualPrepay(false); setBillAsManualPrepay(false); } }} />
                 <span style={{ fontSize: 14, fontWeight: 500, color: D.text }}>Collect prepayment{billAsAnnualPrepay ? ' in person (turns off the annual-prepay invoice)' : ''}</span>
               </label>
               {collectPrepay && (
@@ -7553,42 +7559,33 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               <input type="checkbox" checked={sendSms} onChange={e => setSendSms(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
               <span style={{ fontSize: 14, color: D.text }}>Text confirmation</span>
             </label>
-            {cardLinkAvailable && (inPersonAvailable ? (
+            <BookingPayer value={bookingPayer} disabled={[saving, partialCommitLocked].some(Boolean)} /> {cardLinkAvailable && (inPersonAvailable ? (
               <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <legend style={{ ...labelStyle, fontSize: 14, padding: 0, marginBottom: 2 }}>Card for Auto Pay</legend>
                 {[
-                  { value: 'here', label: 'Customer saves it here, now', hint: 'At the table, by QR code. Nothing charged today.' },
-                  { value: 'text', label: 'Text them the link', hint: 'Texts a secure link to save a card.' },
-                  { value: 'none', label: 'No card ask', hint: '' },
-                ].map((option) => (
-                  <label key={option.value} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', minHeight: 44, padding: '6px 0' }}>
+                  { value: 'text', label: 'Text the link' },
+                  { value: 'here', label: 'Show the code' },
+                  { value: 'none', label: "Don't ask" },
+                ].filter((option) => option.value !== 'none' || !cardRequired).map((option) => (
+                  <label key={option.value} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
                     <input
                       type="radio"
                       name="new-appt-card-choice"
                       value={option.value}
-                      checked={(cardHere ? 'here' : (sendCardLink ? 'text' : 'none')) === option.value}
+                      checked={(cardHere ? 'here' : (cardByText ? 'text' : 'none')) === option.value}
                       onChange={() => { setCardHere(option.value === 'here'); setSendCardLink(option.value === 'text'); }}
-                      style={{ width: 18, height: 18, marginTop: 2, accentColor: D.teal }}
+                      style={{ width: 18, height: 18, accentColor: D.teal }}
                     />
-                    <span style={{ display: 'flex', flexDirection: 'column' }}>
-                      <span style={{ fontSize: 14, color: D.text }}>{option.label}</span>
-                      {option.hint && <span style={{ fontSize: 14, color: D.muted }}>{option.hint}</span>}
-                    </span>
+                    <span style={{ fontSize: 14, color: D.text }}>{option.label}</span>
                   </label>
                 ))}
               </fieldset>
             ) : (
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
-                <input type="checkbox" checked={sendCardLink} onChange={e => setSendCardLink(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
-                <span style={{ fontSize: 14, color: D.text }}>Text card-on-file link (Auto Pay setup)</span>
+                <input type="checkbox" checked={cardByText} disabled={cardRequired} onChange={e => setSendCardLink(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
+                <span style={{ fontSize: 14, color: D.text }}>Text card link</span>
               </label>
             ))}
-            {cardLinkAvailable && !inPersonAvailable && sendCardLink && (
-              <div style={{ fontSize: 14, color: D.muted, paddingLeft: 26 }}>
-                Texts a secure link to save a card — nothing charged today, Auto Pay enrolls on save.
-                Skipped automatically if a card is already on file or the visit bills a third-party payer.
-              </div>
-            )}
           </div>
           )}
           {!isMobile && (

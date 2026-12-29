@@ -92,9 +92,36 @@ test('the check while working waits 20 minutes between looks', () => {
   expect(check('tick', work, now + 2 * TICK_MS)).toEqual([]);
 });
 
-test('a dead network or a folder without git is quiet and lets work go on', () => {
+test('a new ruling is told once, and only when it touches the work', () => {
+  const note = (name, text = 'x') => commit(remote, `docs/design/decisions/2026-12-28-${name}.md`, text);
+  git(work, 'checkout', '-q', '-b', 'claude/truck-start-parked');
+  note('time-on-site-starts-when-parked'); // two words of the branch name
+  note('glue-boards-parked-in-the-office'); // one word is chance
+  note('no-red-icons', 'It lives in `a.js` now.'); // names a file the branch changes
+  const now = Date.now();
+  const said = check('tick', work, now).join('\n');
+  expect(said).toContain('time-on-site-starts-when-parked');
+  expect(said).toContain('no-red-icons');
+  expect(said).not.toContain('glue-boards');
+  expect(check('tick', work, now + TICK_MS)).toEqual([]);
+  expect(push().status).toBe(0);
+  note('no-red-icons', 'Changed: `a.js` keeps them.'); // a new version is a new ruling
+  expect(check('tick', work, now + 2 * TICK_MS).join()).toContain('no-red-icons');
+  commit(work, 'shared/mix-rules.cjs', 'mine');
+  note('one-tank', 'See `shared/mix-rules.cjs`.');
+  expect(push().stderr).toContain('one-tank');
+});
+
+test('a dead network is said once and lets work go on; a folder without git is quiet', () => {
+  const now = Date.now();
   fs.renameSync(remote, `${remote}-gone`);
   expect(push().status).toBe(0);
+  expect(check('start', work, now)[0]).toContain('could not be reached');
+  expect(check('tick', work, now + TICK_MS)).toEqual([]);
+  fs.renameSync(`${remote}-gone`, remote);
+  expect(check('tick', work, now + 2 * TICK_MS)).toEqual([]);
+  fs.renameSync(remote, `${remote}-gone`);
+  expect(check('tick', work, now + 3 * TICK_MS)[0]).toContain('could not be reached');
   const outside = hook('start', { hook_event_name: 'SessionStart', cwd: root });
   expect([outside.status, outside.stdout]).toEqual([0, '']);
 });

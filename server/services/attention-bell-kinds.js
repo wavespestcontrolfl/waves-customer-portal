@@ -23,6 +23,7 @@ const { CHECK_KINDS } = require('./attention-bell-checks');
 const { DISPATCH_ALERT_KINDS } = require('./dispatch-alert-bell-kinds');
 const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
 const { STUCK_MESSAGE_KINDS } = require('./stuck-message-bell-kinds');
+const { PAYER_UNCONFIRMED_KIND } = require('./booking-payer');
 const { FAILING_CODE_KIND } = require('./gate-code-results');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { quoteCustomerLeftSql } = require('./customer-stages');
@@ -239,12 +240,12 @@ const productItem = (row, { templates, why, link, doneWhen }) => item({
   subject: { type: 'check', id: `product:${row.id}` }, refs: { productId: String(row.id) },
 });
 
-// At or under its own low mark, or short for the booked visits in the forecast that still holds against today's count.
+// In use and at or under its own low mark, or short for the booked visits in the forecast that still holds against today's count.
 async function loadLowStock() {
   const forecast = await db('admin_alerts').where({ dedupe_key: 'waveguard_inventory_forecast', status: 'open' }).first('metadata');
   const needed = new Map((forecast?.metadata?.shortProducts || []).map((row) => [String(row.productId), row]));
   const rows = await db('products_catalog').whereNotNull('inventory_on_hand')
-    .where((q) => q.whereRaw('inventory_on_hand <= low_stock_threshold').orWhereRaw('id::text = ANY(?::text[])', [[...needed.keys()]]))
+    .where((q) => q.whereRaw('active IS NOT FALSE AND inventory_on_hand <= low_stock_threshold').orWhereRaw('id::text = ANY(?::text[])', [[...needed.keys()]]))
     .select('id', 'name', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold');
   const stillLow = (row) => {
     if (row.low_stock_threshold != null && Number(row.inventory_on_hand) <= Number(row.low_stock_threshold)) return true;
@@ -323,6 +324,24 @@ async function cardsDone(_conn, ids) {
   return new Map(ids.filter((id) => !waiting.has(id)).map((id) => [id, 'Card was updated or is no longer used']));
 }
 
+// The bank withdrew its approval, which turned Auto Pay off (stripe-webhook.js handleMandateUpdated), and it is still off.
+// Judged by the newest on/off record, so a customer whom staff or their own choice turned off later is not listed.
+async function loadEndedBankApprovals() {
+  const lastSwitch = db('autopay_log').distinctOn('customer_id').select('customer_id', 'event_type', 'details')
+    .whereIn('event_type', ['autopay_enabled', 'autopay_disabled'])
+    .orderBy([{ column: 'customer_id' }, { column: 'created_at', order: 'desc' }]).as('s');
+  const rows = await db(lastSwitch).join('customers as c', 'c.id', 's.customer_id')
+    .where({ 's.event_type': 'autopay_disabled', 'c.active': true, 'c.autopay_enabled': false }).whereNull('c.deleted_at')
+    .whereRaw("s.details->>'source' = 'ach_mandate_revoked'")
+    .select('c.id', 'c.first_name', 'c.last_name');
+  return rows.filter((row) => !isTest(nameOf(row))).map((row) => item({
+    id: row.id, area: 'Billing', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} Auto Pay stopped`],
+    why: 'Their bank approval ended, so Auto Pay stays off until they add a way to pay.',
+    link: `/admin/customers?customerId=${row.id}`, subject: { type: 'customer', id: String(row.id) },
+    doneWhen: 'autopay_back_on', customerId: row.id,
+  }));
+}
+
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 const WORK_THE_LIST = 'Open the list to work through them.';
 
@@ -350,7 +369,10 @@ const KINDS = [
     group: { area: 'Customers', action: (n) => `${plural(n, 'more customer', 'more customers')} may cancel`, link: '/admin/customers?healthRisk=at_risk' } },
   { prefix: 'card-expiring:', category: 'billing', load: loadExpiringCards, backlog: true, settled: cardsDone,
     group: { area: 'Billing', action: (n) => `${plural(n, 'more card is', 'more cards are')} expiring`, link: '/admin/customers' } },
+  // Rare, and each one is money not being collected: always by name, so no backlog.
+  { prefix: 'bank-approval-ended:', category: 'billing', load: loadEndedBankApprovals, done: 'Auto Pay was switched on or off since, or they are no longer a customer' },
   FAILING_CODE_KIND,
+  PAYER_UNCONFIRMED_KIND,
   ...DISPATCH_ALERT_KINDS,
   ...DUPLICATE_KINDS,
   ...STUCK_MESSAGE_KINDS,

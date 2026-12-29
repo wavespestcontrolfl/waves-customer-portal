@@ -221,6 +221,12 @@ describe('a day-only move row', () => {
 });
 
 describe('heldVisitFormDefaults (what Book it opens the form on)', () => {
+  it('carries the payer the caller named, and nothing when nobody was', () => {
+    const payer = { name: 'Morgan Homes', email: null, phone: '9415550188' };
+    expect(heldVisitFormDefaults({ ...timed, payer }).payer).toEqual(payer);
+    expect(heldVisitFormDefaults({ ...timed, payer: null })).not.toHaveProperty('payer');
+  });
+
   it('a whole-hour confirmed slot: the time, the call marker and the stated address', () => {
     expect(heldVisitFormDefaults(timed)).toEqual({
       date: '2026-10-14', windowStart: '11:00', requireTimeChoice: false,

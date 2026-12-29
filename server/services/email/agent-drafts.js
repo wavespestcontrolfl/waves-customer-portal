@@ -40,14 +40,14 @@ const SIGNATURE_ON_RE = /<div[^>]*class="[^"]*gmail_(?:signature|quote)[\s\S]*$/
 // No text when there is no draft, or Gmail cannot be read.
 async function readyDraft(emailId) {
   try {
-    const row = await db('emails').where({ id: emailId }).whereRaw(DRAFT_READY_SQL).first('draft_gmail_id');
+    const row = await db('emails').where({ id: emailId }).whereRaw(DRAFT_READY_SQL).first('draft_gmail_id', 'draft_office_note');
     const draft = row && await liveDraft(row.draft_gmail_id);
-    if (!draft) return { text: '', files: [] };
+    if (!draft) return { text: '', files: [], note: '' };
     const text = (draft.body_html ? htmlToPlainText(draft.body_html.replace(SIGNATURE_ON_RE, '').replace(/<\/p>/gi, '<br><br></p>')) : draft.body_text).trim();
-    return { text, files: draft.attachments.map((file) => file.filename) };
+    return { text, files: draft.attachments.map((file) => file.filename), note: row.draft_office_note || '' };
   } catch (err) {
     logger.warn(`[agent-drafts] waiting draft not read (email ${emailId}): ${err.message}`);
-    return { text: '', files: [] };
+    return { text: '', files: [], note: '' };
   }
 }
 

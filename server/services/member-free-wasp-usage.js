@@ -23,7 +23,7 @@ const isUuid = (v) => typeof v === 'string' && UUID_RE.test(v.trim());
 const unavailableUsage = (year) => ({ available: false, year, cap: MEMBER_FREE_TIER1_WASP_YEARLY_CAP, usedCount: null, remaining: 0, reason: 'usage_unavailable' });
 const etYearBounds = (now = new Date()) => {
   const year = Number(etDateString(now).slice(0, 4));
-  return { year, startDate: `${year}-01-01`, endDate: `${year}-12-31`, startAt: parseETDateTime(`${year}-01-01T00:00:00`), nextYearStartAt: parseETDateTime(`${year + 1}-01-01T00:00:00`) };
+  return { year, startAt: parseETDateTime(`${year}-01-01T00:00:00`), nextYearStartAt: parseETDateTime(`${year + 1}-01-01T00:00:00`) };
 };
 const parseJsonObject = (raw) => {
   if (raw && typeof raw === 'object') return raw;
@@ -55,10 +55,15 @@ function estimateDataRequestsStinging(estimateData) {
     .some((c) => c && typeof c === 'object' && (c.svcSting === true || c.svcWasp === true || !!c.services?.stinging));
 }
 
+// A free visit counts in the year it was accepted, wherever its visit lands (owner 2026-12-29): the same date the accepted
+// estimate counts by, so a December yes with a January visit takes one slot in one year. No acceptance = the visit's own day.
+const VISIT_YEAR_AT = `COALESCE(se.accepted_at, CASE WHEN se.status = 'accepted' THEN se.created_at END, ss.scheduled_date::timestamp AT TIME ZONE 'America/New_York')`;
+
 async function queryYearFreeWaspRows(conn, { customerId, bounds, excludeVisitId, excludeIds, now }) {
   // Count only visits backed by a standalone member free-wasp estimate (bundled recurring-pest visits and manual $0 comps stay excluded).
   let visitQuery = conn('scheduled_services as ss').leftJoin('estimates as se', 'ss.source_estimate_id', 'se.id')
-    .where('ss.customer_id', customerId).where('ss.scheduled_date', '>=', bounds.startDate).where('ss.scheduled_date', '<=', bounds.endDate)
+    .where('ss.customer_id', customerId)
+    .whereRaw(`${VISIT_YEAR_AT} >= ? AND ${VISIT_YEAR_AT} < ?`, [bounds.startAt, bounds.nextYearStartAt])
     .whereNotIn('ss.status', INACTIVE_VISIT_STATUSES).where('ss.estimated_price', 0).whereNotNull('ss.source_estimate_id')
     .where(function freeWaspVisit() {
       this.where('ss.service_key_snapshot', 'bee_wasp_removal').orWhere(function legacyServiceType() {

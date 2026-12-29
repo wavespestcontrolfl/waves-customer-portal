@@ -20,6 +20,8 @@ const APP_VOICE_URL =
 const VOICE_FALLBACK_URL =
   process.env.TWILIO_EXPECTED_VOICE_FALLBACK_URL || 'https://images-2066.twil.io/voice-fallback.xml';
 const PORTAL_ORIGIN = new URL(APP_VOICE_URL).origin;
+// The staff-only Waves Tech voice line (TECH_VOICE_NUMBER) has its own webhook in both modes; /voice refuses its calls.
+const TECH_VOICE_URL = `${PORTAL_ORIGIN}/api/webhooks/twilio/tech-voice`;
 
 function studioVoiceUrl(accountSid) {
   return `https://webhooks.twilio.com/v1/Accounts/${accountSid}/Flows/${FLOW_SID}`;
@@ -32,6 +34,7 @@ function expectedVoiceUrl(mode) {
 }
 
 function voiceUrlMatches(url, mode) {
+  if (mode === 'tech-voice') return String(url || '') === TECH_VOICE_URL;
   if (mode === 'app') return String(url || '') === APP_VOICE_URL;
   return String(url || '').includes(`/Flows/${FLOW_SID}`);
 }
@@ -86,9 +89,19 @@ const SANDBOX_ROUTING = Object.freeze({
   statusCallbackMethod: APP_ROUTING.statusCallbackMethod,
 });
 
+// The Waves Tech voice line: its own voice URL, everything else as on the sandbox and production lines. Its voice
+// fallback is left out: it is a TwiML Bin holding only <Reject/>, made at go-live (docs/gates-and-env.md), whose
+// address is not known here. The customer fallback would be wrong for a staff-only line.
+const TECH_VOICE_ROUTING = Object.freeze({
+  ...SANDBOX_ROUTING,
+  ...SMS_ROUTING,
+  voiceUrl: TECH_VOICE_URL,
+  smsApplicationSid: '',
+});
+
 // Names of the contract's fields whose value on `resource` differs — exact
 // string comparison, so an http:// URL never passes for the https:// contract.
-// `resource` is an IncomingPhoneNumber (APP_ROUTING, SANDBOX_ROUTING) or a
+// `resource` is an IncomingPhoneNumber (APP_ROUTING, SANDBOX_ROUTING, TECH_VOICE_ROUTING) or a
 // Messaging Service's effective inbound fields (SMS_ROUTING).
 function routingDrift(resource, contract = APP_ROUTING) {
   return Object.keys(contract).filter((field) => String(resource[field] == null ? '' : resource[field]) !== contract[field]);
@@ -97,9 +110,11 @@ function routingDrift(resource, contract = APP_ROUTING) {
 module.exports = {
   FLOW_SID,
   APP_VOICE_URL,
+  TECH_VOICE_URL,
   APP_ROUTING,
   SMS_ROUTING,
   SANDBOX_ROUTING,
+  TECH_VOICE_ROUTING,
   studioVoiceUrl,
   expectedVoiceUrl,
   voiceUrlMatches,

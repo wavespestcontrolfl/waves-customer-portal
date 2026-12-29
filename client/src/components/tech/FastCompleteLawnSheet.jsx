@@ -144,6 +144,7 @@ import { useLawnOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import { HeldLines, SodBanner } from './LawnSodParts';
 import { newSodOf, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../../lib/lawn-sod-sheet';
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
+import FertilizerBanNote from './FertilizerBanNote';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { MAX_GALLONS, convertAmount, gallonsDose, gallonsOf, isGallonSpot, withLawnGallons } from '../../lib/lawn-weed-gallons';
 import { inSharedWater, keepTankGallons, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
@@ -273,7 +274,7 @@ const RETRYABLE_REASONS = new Set(['profile_unavailable']);
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', handoff: false, visit: null, raw: null,
   visitType: null, turfHeightCapture: false, planned: [], addOns: [], addOnsMonth: null, plannedUnavailable: null, assessment: null, methods: [],
-  findingsType: null, stockAdvisory: undefined, wrapUp: false, fastCompletePhase1: false, oneBreathCloseout: false, grassProductWarnings: null, spotRules: false, weedMix: null, treatmentGuide: false, recPrepare: false, lawnReportTies: false, lawnReportFacts: false, chinch: null, tetrinoScout: null, guidedProductIds: [], takeAllProductIds: [], group11HeldProductIds: [], troubleAreas: null, newSod: null,
+  findingsType: null, stockAdvisory: undefined, wrapUp: false, fastCompletePhase1: false, oneBreathCloseout: false, grassProductWarnings: null, nitrogenBan: null, spotRules: false, weedMix: null, treatmentGuide: false, recPrepare: false, lawnReportTies: false, lawnReportFacts: false, chinch: null, tetrinoScout: null, guidedProductIds: [], takeAllProductIds: [], group11HeldProductIds: [], troubleAreas: null, newSod: null,
 };
 
 // Why the live context can't be completed here, or '' when it can.
@@ -363,6 +364,7 @@ const optionalContextFields = (raw) => {
     stockAdvisory: typeof data.stockAdvisory === 'boolean' ? data.stockAdvisory : undefined,
     wrapUp: data.wrapUp === true,
     grassProductWarnings: grassProductWarningsOf(data),
+    nitrogenBan: data?.nitrogenBan || null,
     spotRules: data.spotRules === true,
     weedMix: weedMixOf(data),
     treatmentGuide: guideOn,
@@ -1076,6 +1078,17 @@ function withVoiceAmountFlags(row, patch) {
   return hasAmt ? { ...row, ...gallonsReplaced(row, patch || row), ...(patch || {}), fromPlan: false, rateChanged: true, amountPicked: true, amountEntered: true } : { ...row, ...(patch || {}), fromPlan: false };
 }
 
+// The scouting decision's one product: Arena for chinch bugs, Tetrino after it or for grubs. It takes the place of the last
+// decision's; an Arena already on the sheet keeps its amount.
+function withScoutPlan(rows, { planned, guided, tetrinoId, catalog, spotRules, visitId }) {
+  const id = planned?.productId;
+  const kept = rows.filter((row) => !sameId(row.productId, tetrinoId) && (!row.scouted || sameId(row.productId, id)));
+  if (!planned) return kept;
+  if (kept.some((row) => sameId(row.productId, id))) return kept.map((row) => (sameId(row.productId, id) ? { ...row, guided: guided || row.guided } : row));
+  const product = (catalog || []).find((one) => sameId(one.id, id)) || { id, name: planned.name || 'Planned product' };
+  return [...kept, { ...productRow(product, { added: true, planned, guided, spotRules, visitId }), scouted: true }];
+}
+
 function useProductRows(ctx, catalog, initialDraft = null) {
   const spotRules = !!ctx.spotRules;
   const visitId = ctx.visit?.id;
@@ -1150,14 +1163,9 @@ function useProductRows(ctx, catalog, initialDraft = null) {
   // May Tetrino is recalculated by the server after the technician records the
   // scouting evidence. Replace only that server-owned row; preserve every
   // other product edit on the sheet.
-  const applyScoutPlan = useCallback((planned) => {
-    const tetrinoId = String(planned?.productId || ctx.tetrinoScout?.productId || '').toLowerCase();
-    if (!tetrinoId) return;
-    setRows((prev) => {
-      const without = prev.filter((row) => String(row.productId).toLowerCase() !== tetrinoId);
-      return planned ? [...without, ...rowsForPlanned([planned], ctx, catalog)] : without;
-    });
-  }, [setRows, ctx, catalog]);
+  const applyScoutPlan = useCallback((planned, guided) => {
+    setRows((prev) => withScoutPlan(prev, { planned, guided, tetrinoId: ctx.tetrinoScout?.productId, catalog, spotRules, visitId }));
+  }, [setRows, ctx, catalog, spotRules, visitId]);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
   const applyStock = useCallback((fresh) => {
     setRows((prev) => prev.map((row) => ({ ...row, product: withFreshStock(row.product, fresh) })));
@@ -1234,10 +1242,11 @@ function tetrinoRateOf(row, lawnSqft) {
 }
 // The May scout warnings above the Complete button: the record is missing, the recorded decision's product is not on the sheet, or
 // the high rate is on the sheet without high chinch pressure recorded. None holds Complete (owner 2026-11-26).
-function tetrinoWarningsOf({ scout, decision, recorded, onSheet, rows, lawnSqft }) {
+function tetrinoWarningsOf({ scout, decision, recorded, rows, lawnSqft }) {
   if (!scout) return [];
   const lines = [];
-  if (recorded && decision.target !== 'none' && !onSheet) lines.push('Update the plan with the recorded Tetrino decision.');
+  const covered = [scout.productId, decision.productId].some((id) => rows.some((row) => sameId(row.productId, id)));
+  if (recorded && decision.target !== 'none' && !covered) lines.push('Update the plan with the recorded scouting decision.');
   const row = rows.find((other) => sameId(other.productId, scout.productId));
   // A scout-only decision does not cover an application: Tetrino on the sheet beside it is flagged, and still recorded.
   if (recorded && decision.target === 'none' && row) lines.push('The recorded scout-only decision does not cover Tetrino. Record what you found, or take Tetrino off.');
@@ -1790,6 +1799,13 @@ function useSodHolds({ ctx, service, request, base, reconcilePlanned }) {
   return { newSod: sodFresh !== undefined ? sodFresh : ctx.newSod, liveCtx, rereads, confirmSodRooted, sodWait: sodBusy ? SOD_BUSY_MESSAGE : sodStale };
 }
 
+// The product a saved scouting decision adds: for chinch bugs the one the program gives this lawn (Arena, then Tetrino), else Tetrino.
+function scoutItemOf(next, target, tetrinoId) {
+  if (target === 'chinch' && next.chinch) return next.chinch.item;
+  return [...(next.planned || []), ...(next.addOns || [])].find((entry) => sameId(entry.productId, tetrinoId));
+}
+const scoutRefusalOf = (next, target) => (target === 'chinch' && next.chinch?.note) || next.tetrinoScout?.warning || 'Tetrino could not be added to this plan. Review the field evidence and product limits.';
+
 function TetrinoScoutSection({ value, onChange, onSave, busy, error, saved, locked }) {
   const treating = value.target === 'chinch' || value.target === 'grubs';
   const eligible = !!value.target && !!value.currentObservations.trim()
@@ -1936,13 +1952,13 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
         ...(tetrinoScout.grubTimingEvidence.trim() ? { grubTimingEvidence: tetrinoScout.grubTimingEvidence.trim() } : {}),
       });
       const next = await request(`${base}/lawn-fast/context?${params.toString()}`).then((data) => contextFrom(data, service));
-      const item = (next.planned || []).find((entry) => String(entry.productId).toLowerCase() === String(sheetCtx.tetrinoScout?.productId || '').toLowerCase());
-      if (!item) throw new Error(next.tetrinoScout?.warning || 'Tetrino could not be added to this plan. Review the field evidence and product limits.');
-      products.applyScoutPlan(item);
-      setTetrinoScout((current) => ({ ...current, applied: true }));
+      const item = scoutItemOf(next, tetrinoScout.target, sheetCtx.tetrinoScout?.productId);
+      if (!item) throw new Error(scoutRefusalOf(next, tetrinoScout.target));
+      products.applyScoutPlan(item, tetrinoScout.target === 'chinch' && next.chinch ? 'chinch' : undefined);
+      setTetrinoScout((current) => ({ ...current, applied: true, productId: item.productId }));
       setTetrinoScoutSaved(signature);
     } catch (err) {
-      setTetrinoScoutError(err?.message || 'Could not update the Tetrino decision. Try again.');
+      setTetrinoScoutError(err?.message || 'Could not save the scouting decision. Try again.');
     } finally {
       setTetrinoScoutBusy(false);
     }
@@ -2026,12 +2042,11 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   });
   const guideHold = guideHoldReason({ gov, status: guideStatus });
   const tetrinoRecorded = !sheetCtx.tetrinoScout || tetrinoScoutSaved === tetrinoScoutSignature;
-  const tetrinoOnSheet = !sheetCtx.tetrinoScout || rows.some((row) => sameId(row.productId, sheetCtx.tetrinoScout.productId));
   const tetrinoScoutOnly = tetrinoRecorded && tetrinoScout.target === 'none';
   const { oneBreath, noteBlock, appendNote } = useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft });
   // The May scout record only warns (owner 2026-11-26, "everything should only be warned, never blocked from using, for now"):
   // the prompt stays, the server accepts Tetrino without it, and Complete is not held.
-  const tetrinoWarnings = tetrinoLinesOf({ warned: useWarned(), scout: sheetCtx.tetrinoScout, decision: tetrinoScout, recorded: tetrinoRecorded, onSheet: tetrinoOnSheet, rows, lawnSqft });
+  const tetrinoWarnings = tetrinoLinesOf({ warned: useWarned(), scout: sheetCtx.tetrinoScout, decision: tetrinoScout, recorded: tetrinoRecorded, rows, lawnSqft });
   // While the rooted tick is saved and the holds are read again, the sheet waits (a released line is not yet back).
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
@@ -2214,6 +2229,7 @@ function ProductsSection({ ctx, request, newSod = null, weedMix, gov, rows, prod
       <LawnSizeField {...lawnSize} locked={locked} />
       {propertyAreasSlot}
       <LawnProductTabs request={request} catalog={listed} monthIds={monthIds} entries={entries} surfactant={surfactant} locked={locked} onToggle={taps.toggle} onSurfactant={taps.toggleSurfactant} onGallons={onGallons} onAmount={({ row, shown: usage }, patch) => onAmount(row, usage, patch)} />
+      <FertilizerBanNote ban={ctx.nitrogenBan} rows={entries.map((entry) => entry.row)} />
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <VisitProducts entries={entries} locked={locked} notesOf={notesOf} onRemove={(row) => taps.remove(row.productId)} details={(row) => <ProductDetails entry={entries.find((entry) => entry.row === row)} methods={ctx.methods} lawnSqft={lawnSqft} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onAmount={onAmount} />} />

@@ -52,3 +52,8 @@ Verified with Node 20.20.2 on September 9, 2026:
 | `git diff --check` | Passed. |
 
 Release verification logs are under `.tmp/email-release/`; the final browser report and screenshots are under `.tmp/email-workspace/after/`. The `browser-previews` CI job runs this harness (Chromium plus WebKit) and uploads `.tmp/email-workspace/` with its evidence. PR descriptions carry native screenshots and the requirement-to-test review map. Child PRs are reviewed against their stated parents; the main-branch integration gate applies after retargeting for release.
+
+## Added since
+
+- An email can carry files: `POST /api/admin/email/files` (#10524, 2026-12-22).
+- An email can be sent later (#6444, 2026-10-22): `POST /api/admin/email/schedule`.

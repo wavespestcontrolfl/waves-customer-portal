@@ -107,7 +107,7 @@ export default function CashSection({
   return (
     <DashboardSection id="cash" title="Cash">
       <div className="mb-4 md:mb-5">
-        <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="cash" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <>
               <CollectionTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />

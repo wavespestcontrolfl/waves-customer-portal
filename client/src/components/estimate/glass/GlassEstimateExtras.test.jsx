@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GlassScarcityBadge, GlassSectionCta, GlassStickyBookBar, GlassTechChip } from './GlassEstimateExtras';
+import { GlassFrequencyPills, GlassScarcityBadge, GlassSectionCta, GlassStickyBookBar, GlassTechChip } from './GlassEstimateExtras';
 
 afterEach(() => cleanup());
 
@@ -77,5 +77,20 @@ describe('Glass pill controls and scarcity icon', () => {
     expect(screen.getByText('2 spots left this week')).toBeInTheDocument();
     expect(container.querySelector('svg')).not.toBeNull();
     expect(container.textContent).not.toContain('⏳');
+  });
+});
+
+describe('GlassFrequencyPills', () => {
+  it('shows every plan, marks the picked one, and badges none as recommended (owner 2026-12-29)', () => {
+    const onChange = vi.fn();
+    render(<GlassFrequencyPills
+      frequencies={[{ key: 'quarterly', label: 'Quarterly' }, { key: 'standard', label: 'Bi-monthly', recommended: true }]}
+      selected="standard"
+      onChange={onChange}
+    />);
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Quarterly', 'Bi-monthly']);
+    expect(screen.getByText('Bi-monthly')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByText('Quarterly'));
+    expect(onChange).toHaveBeenCalledWith('quarterly');
   });
 });

@@ -42,9 +42,9 @@ describe('staff field checks', () => {
     expect(readers.map((f) => path.relative(SERVER, f)).sort()).toEqual([
       'services/pest-id-photos.js', 'services/species-field-checks.js', 'services/species-staff-entry.js', 'services/species-staff-search.js',
     ]);
-    // The staff entry carries them too: the Pest ID list, and a stop's screen.
+    // The staff entry carries them too: the Pest ID list, a stop's screen, and the staff tree & shrub card, which sends only the pictures.
     const entries = sourceFiles(SERVER).filter((f) => /species-staff-entry'/.test(fs.readFileSync(f, 'utf8')));
-    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/diagnose-answers.js', 'services/diagnose-read.js', 'services/stop-reference.js']);
+    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/diagnose-answers.js', 'services/diagnose-read.js', 'services/stop-reference.js', 'services/tree-shrub-card.js']);
     // The Diagnose answers name problems by the staff entry: the owner's list, a staff read of a photo, and the
     // staff route that checks a pick again (it sends product ids only).
     const answers = sourceFiles(SERVER).filter((f) => /\/diagnose-answers'/.test(fs.readFileSync(f, 'utf8')));

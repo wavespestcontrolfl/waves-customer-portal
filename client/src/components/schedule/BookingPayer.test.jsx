@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+// "Who pays?" on New Appointment (owner 2026-12-29).
+import React from 'react';
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+const { adminFetch, isAdminLogin } = vi.hoisted(() => ({ adminFetch: vi.fn(), isAdminLogin: vi.fn() }));
+vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
+vi.mock('../../lib/adminAuth', () => ({ isAdminLogin }));
+import BookingPayer, { useBookingPayer } from './BookingPayer';
+
+const OAK = { id: 7, display_name: 'Oak Management', ap_email: 'ap@oak.example' };
+let payer;
+function Form({ customerId, answer, said }) {
+  payer = useBookingPayer(customerId, answer, said);
+  return <BookingPayer value={payer} />;
+}
+const settle = (ms = 20) => act(() => new Promise((done) => { setTimeout(done, ms); }));
+const show = async (props) => { const view = render(<Form {...props} />); await settle(); return view; };
+const pick = (value) => fireEvent.change(screen.getByLabelText('Who pays?'), { target: { value } });
+
+beforeEach(() => { isAdminLogin.mockReturnValue(true); adminFetch.mockResolvedValue({ payers: [OAK] }); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); });
+
+it('the customer pays unless a payer is picked; while one is being added the booking waits and nobody asks for a card', async () => {
+  await show({ customerId: 'a' });
+  expect(screen.getByLabelText('Who pays?')).toHaveValue('customer');
+  expect(payer).toMatchObject({ unfinished: false, bodyFields: {} });
+  expect(payer.asks(true)).toBe(true);
+  pick('new');
+  expect(payer).toMatchObject({ unfinished: true, bodyFields: {} });
+  expect(payer.asks(true)).toBe(false);
+  pick('7');
+  expect(payer).toMatchObject({ unfinished: false, bodyFields: { payerId: 7 } });
+  expect(screen.queryByText('Payer not confirmed')).toBeNull();
+});
+
+it('a new payer needs only a name, and shows as not confirmed without an email', async () => {
+  await show({ customerId: 'a' });
+  pick('new');
+  expect(screen.getByRole('button', { name: '+ Payer' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Synthetic Rentals' } });
+  adminFetch.mockResolvedValueOnce({ payer: { id: 9, display_name: 'Synthetic Rentals', ap_email: null } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+ Payer' })); });
+  expect(JSON.parse(adminFetch.mock.lastCall[1].body)).toMatchObject({ displayName: 'Synthetic Rentals', dedupeByEmail: true });
+  expect(payer.bodyFields).toEqual({ payerId: 9 });
+  expect(screen.getByLabelText('Who pays?')).toHaveValue('9');
+  expect(screen.getByText('Payer not confirmed')).toBeVisible();
+});
+
+it('a payer the caller named is filled in, and nothing is saved until + Payer', async () => {
+  await show({ customerId: 'a', said: { name: 'Oak Homes', email: 'ap@oak.example', phone: '+19415550188' } });
+  expect(screen.getByLabelText('Who pays?')).toHaveValue('new');
+  expect(screen.getByLabelText('Name')).toHaveValue('Oak Homes');
+  expect(screen.getByLabelText('Invoice email')).toHaveValue('ap@oak.example');
+  expect(screen.getByLabelText('Phone')).toHaveValue('+19415550188');
+  expect(payer).toMatchObject({ unfinished: true, bodyFields: {} });
+  expect(adminFetch.mock.calls.every(([, options]) => !options)).toBe(true);
+  pick('customer');
+  expect(payer).toMatchObject({ unfinished: false, bodyFields: { selfPayOverride: true } });
+});
+
+it('the account\'s own payer wins over the one named on the call, and a technician is never held up', async () => {
+  const said = { name: 'Oak Homes' };
+  await show({ customerId: 'a', said, answer: { customerId: 'a', payer: OAK } });
+  expect(screen.getByLabelText('Who pays?')).toHaveValue('7');
+  cleanup();
+  isAdminLogin.mockReturnValue(false);
+  await show({ customerId: 'a', said });
+  expect(payer).toMatchObject({ unfinished: false, bodyFields: {} });
+});
+
+it('a payer still saving when somebody else is picked never takes the pick back', async () => {
+  await show({ customerId: 'a' });
+  pick('new');
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Late Homes' } });
+  let answer;
+  adminFetch.mockReturnValueOnce(new Promise((done) => { answer = done; }));
+  fireEvent.click(screen.getByRole('button', { name: '+ Payer' }));
+  pick('customer');
+  await act(async () => { answer({ payer: { id: 9, display_name: 'Late Homes' } }); });
+  expect(payer.bodyFields).toEqual({ selfPayOverride: true });
+});
+
+it('a payer that did not save says why and keeps the booking waiting', async () => {
+  await show({ customerId: 'a' });
+  pick('new');
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'X' } });
+  adminFetch.mockRejectedValueOnce(new Error('AP email looks wrong'));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+ Payer' })); });
+  expect(screen.getByRole('alert')).toHaveTextContent('AP email looks wrong');
+  expect(payer.unfinished).toBe(true);
+});
+
+it('a list that did not load says so, and Retry reads it again', async () => {
+  adminFetch.mockRejectedValueOnce(new Error('down'));
+  await show({ customerId: 'a' });
+  expect(screen.getByRole('alert')).toHaveTextContent('Payers did not load.');
+  expect(payer.unfinished).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await settle();
+  expect(screen.queryByRole('alert')).toBeNull();
+  pick('7');
+  expect(payer.bodyFields).toEqual({ payerId: 7 });
+});
+
+it('stays with a new customer once they are saved, and never carries to another customer', async () => {
+  const { rerender } = await show({});
+  pick('7');
+  rerender(<Form customerId="a" />);
+  expect(payer.bodyFields).toEqual({ payerId: 7 });
+  rerender(<Form customerId="b" />);
+  expect(payer).toMatchObject({ other: false, bodyFields: {} });
+});
+
+it("starts on the account's own payer; choosing Customer bills the customer for this booking", async () => {
+  const { rerender } = await show({ customerId: 'a', answer: { customerId: 'a', payer: OAK } });
+  expect(screen.getByLabelText('Who pays?')).toHaveValue('7');
+  expect(payer).toMatchObject({ unfinished: false, payerId: 7, bodyFields: {} }); // the server uses the account's own
+  expect(payer.asks(true)).toBe(false);
+  pick('customer');
+  expect(payer.bodyFields).toEqual({ selfPayOverride: true });
+  expect(payer.asks(true)).toBe(true);
+  rerender(<Form customerId="b" answer={{ customerId: 'a', payer: OAK }} />);
+  expect(payer.bodyFields).toEqual({});
+});
+
+it('an account that could not be read has nobody picked and waits; Customer then says so to the server', async () => {
+  await show({ customerId: 'a', answer: { customerId: 'a', unread: true } });
+  expect(payer.unfinished).toBe(true);
+  expect(payer.asks(true)).toBe(false);
+  expect(screen.getByLabelText('Who pays?')).toHaveValue('');
+  pick('customer');
+  expect(payer).toMatchObject({ unfinished: false, bodyFields: { selfPayOverride: true } });
+});
+
+it('a list too long to show whole can be searched on the server', async () => {
+  const many = Array.from({ length: 100 }, (_, i) => ({ id: i + 100, display_name: `Payer ${i}` }));
+  adminFetch.mockImplementation(async (url) => ({ payers: url.includes('search=zed') ? [{ id: 900, display_name: 'Zed Homes', ap_email: 'z@z.example' }] : many }));
+  await show({ customerId: 'a' });
+  fireEvent.change(screen.getByLabelText('Search payers'), { target: { value: 'zed' } });
+  await settle(320);
+  pick('900');
+  expect(payer.bodyFields).toEqual({ payerId: 900 });
+});
+
+it('is not shown to a technician, and reads no payers for them', async () => {
+  isAdminLogin.mockReturnValue(false);
+  await show({ customerId: 'a', answer: { customerId: 'a', unread: true } });
+  expect(payer.unfinished).toBe(false);
+  expect(screen.queryByText('Who pays?')).toBeNull();
+  expect(adminFetch).not.toHaveBeenCalled();
+});

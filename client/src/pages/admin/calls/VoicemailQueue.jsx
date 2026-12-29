@@ -3,6 +3,7 @@
 // from a person, or an answered call, counts as done too (/admin/voicemail/returned). Each write re-reads the list (loadState, CallLogTabV2
 // useVoicemailList), which re-reads the tab count (/admin/voicemail/summary).
 import React, { useEffect, useState } from "react";
+import { PhoneListLoading } from "../../../hooks/usePhoneListReturn";
 import { ActionFeedback, Button } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { CallSection } from "./CallRow";
@@ -82,7 +83,7 @@ export default function VoicemailQueue({ voicemails, deadAirCount, showDeadAir, 
   // A return shows only while it is what makes the row done (not after Reopen or a manual stamp).
   const returnLabel = (c) => (doneAt(c) === returned[c.id]?.at ? RETURN_LABEL[returned[c.id]?.via] : null);
   if (!loadState.loaded) return loadState.error ? <ActionFeedback error onRetry={loadState.reload}>Could not load voicemail.</ActionFeedback>
-    : <div className="p-10 text-center text-ink-tertiary text-14">Loading voicemail…</div>;
+    : <PhoneListLoading>Loading voicemail…</PhoneListLoading>;
   const open = voicemails.filter((c) => !doneAt(c));
   const done = voicemails.filter((c) => doneAt(c));
   const row = (quiet) => (c) => renderRow(c, { quiet, doneAction: doneAction(c, displayName(c)), returned: returnLabel(c) });

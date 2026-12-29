@@ -1,0 +1,170 @@
+[
+  {
+    "id": "c2e28c0ec2ea3fa80486dd17",
+    "module": "EquipmentPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentPage.jsx",
+      "line": 280,
+      "handler": "readTankMixes"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment/tank-mixes",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "EMD8GL4soEACqjyNHZX4CEoAe-QYBaSbiX0w0yKmYsE",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EquipmentPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Equipment tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "d7f9443bb01e835a90c7a34e",
+    "module": "EquipmentPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentPage.jsx",
+      "line": 282,
+      "handler": "readJobCosts"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment/job-costs",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Wx1wDRPnq8Iu2OedYS1yexIf7W_7YC1bCMGFpkaf3z4",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EquipmentPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Equipment tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "eeab2d543e676712cb2bb249",
+    "module": "EquipmentPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentPage.jsx",
+      "line": 279,
+      "handler": "readEquipment"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment/equipment",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "2FuBzznBn2JwkYCTg8dAiPj7EO-DPSdq9otXFGxgGCo",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EquipmentPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Equipment tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "f5b120e0042828ab72292dd4",
+    "module": "EquipmentPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentPage.jsx",
+      "line": 281,
+      "handler": "readJobCostSummary"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment/job-costs/summary",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "uX4eVIN5NqIwX9WIkqjAXj7Jesswu6whRfuP1yNrY3k",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EquipmentPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Equipment tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "70e067fb7c622ef26412d44d",
+    "module": "EquipmentMaintenancePage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentMaintenancePage.jsx",
+      "line": 123,
+      "handler": "readFleet"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment-maintenance/analytics/overview",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "TypST_8u2wvvK2cIiESG9lwi-8EicDjkXwjb1iJxiZA",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EquipmentPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Equipment tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "b8f3358c52c696d00ae29fe3",
+    "module": "EquipmentMaintenancePage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentMaintenancePage.jsx",
+      "line": 123,
+      "handler": "readFleet"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment-maintenance",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ddpMA0vKktKqO__F2vfcxEEn_yY_GYou25s_CqHbEZ0",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EquipmentPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Equipment tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "efe63d2e743c2ab208e7453d",
+    "module": "EquipmentMaintenancePage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentMaintenancePage.jsx",
+      "line": 123,
+      "handler": "readFleet"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment-maintenance/alerts",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "fnyMfe8rEkhODR2Ab_2acY9vmnn4tOWI9g_ZvdUV4cM",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EquipmentPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Equipment tab. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

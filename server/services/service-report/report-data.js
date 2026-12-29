@@ -4695,7 +4695,8 @@ async function loadUpcomingVisitsCardContext({ service, serviceLine, knex, previ
     const planReschedule = reportPlanRescheduleLive();
     const buildRescheduleLink = planReschedule ? require('../reschedule-link').buildRescheduleLink : null;
     const hiddenIds = new Set(await dayOnlyIds(knex, matched));
-    const visits = await Promise.all(matched.map((row) => formatUpcomingCardVisit(row, {
+    const known = await require('../scheduling/told-window').atToldStart(knex, matched);
+    const visits = await Promise.all(known.map((row) => formatUpcomingCardVisit(row, {
       service, isDayOnly: hiddenIds.has(String(row.id)), planReschedule, buildRescheduleLink, preview,
     })));
     return planReschedule ? { visits, merged: true } : { visits };

@@ -17,6 +17,7 @@ const { hasGeo } = require('./stop-drive-legs');
 const { hourAt, zoneHourlyOutlooks } = require('./stop-rain');
 const { annotateRowRamps } = require('./tech-ramp');
 const { homeFromMap, loadTechStartPoints } = require('./tech-start-point');
+const { withToldRanges } = require('./told-window');
 const { minutesToHHMM } = require('./window-rules');
 const { LEFT_STOP_CLOSED_SQL, LEFT_STOP_WAITING_SQL } = require('../tech-notice-scope');
 const { TYPE: LEFT_STOP } = require('../truck-left-stop');
@@ -87,7 +88,7 @@ function startOf(rows, here, day) {
 // at earlier stops is not added. As there, a stop they are driving to is not late, nor one whose drive cannot be measured.
 function lastStart(row, drive) {
   if (drive == null || row.status === 'en_route') return null;
-  const range = effectiveWindowRange(row);
+  const range = row.arrivalRange || effectiveWindowRange(row);
   return range ? range.endMin - drive : null;
 }
 
@@ -133,12 +134,12 @@ function arrivalsOf(rows, day) {
   return [...left.map(there), ...here.map(there), ...coming];
 }
 
-function loadRows(conn, date) {
-  return dayStopsQuery(conn, {
+async function loadRows(conn, date) {
+  const rows = await dayStopsQuery(conn, {
     dateStr: date,
     excludeStatuses: ['cancelled', 'rescheduled', 'skipped', 'no_show'],
     select: [
-      ...COLUMNS.map((column) => `scheduled_services.${column}`),
+      'scheduled_services.scheduled_date', ...COLUMNS.map((column) => `scheduled_services.${column}`),
       'customers.address_line1 as customer_address_line1', 'customers.address_line2 as customer_address_line2',
       'customers.city as customer_city', 'customers.zip as customer_zip',
       ...guardedCoordSelects(conn),
@@ -147,6 +148,8 @@ function loadRows(conn, date) {
     .whereNotNull('scheduled_services.technician_id')
     .where(bookedVisitOrLiveHold)
     .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.window_start ASC NULLS LAST, scheduled_services.created_at ASC');
+  // Late is late for the window the customer was told.
+  return withToldRanges(conn, rows);
 }
 
 // The visits a truck left open, as the office was told of them. One the technician is coming back to was answered.

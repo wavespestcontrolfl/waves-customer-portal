@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import RecruitingPage, { inviteDelivered } from './RecruitingPage';
 import { buildPart2ConsentHtml } from '../../components/admin/recruiting/PrehireVettingSection';
@@ -102,6 +103,7 @@ async function openInterviewStageDialog() {
 }
 
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   localStorage.clear();
   localStorage.setItem('waves_admin_token', 'admin-token');
 });

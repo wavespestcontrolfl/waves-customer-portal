@@ -649,6 +649,8 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
 
 module.exports = {
   SiteOneProductUseError,
+  indexUsageRows,
+  usageOfVisit,
   DEFAULT_FULL_BAND_PCT,
   DEFAULT_ZERO_BAND_PCT,
   scoreDeviation,

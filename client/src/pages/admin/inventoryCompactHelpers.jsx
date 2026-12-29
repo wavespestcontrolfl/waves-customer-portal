@@ -3,6 +3,7 @@ import { blockText, blocksPerStockUnit, shownStock } from "../../lib/bait-blocks
 import ProductPhoto from "../../components/ProductPhoto";
 import { stockInOunces } from "../../lib/dry-ounces";
 import { useLayoutEffect, useRef, useState } from "react";
+import KeptRowsBase from "../../components/admin/KeptRows";
 import { ChevronRight, Package, Plus, X } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { swipeHold } from "../../components/admin/PageSwipe";
@@ -52,6 +53,11 @@ export function LoadRetry({ what, error, onRetry }) {
     </div>
   );
 }
+
+// The rows of a useKeptRead on an Inventory tab.
+export const KeptRows = (props) => (
+  <KeptRowsBase {...props} failed={(error, retry) => <LoadRetry what={props.what} error={error} onRetry={retry} />} />
+);
 
 // Every unit the server can count in (server/services/inventory-units.js), one spelling each. A product
 // saved with another spelling keeps it as a choice, so opening a form never changes it.
@@ -152,7 +158,7 @@ export function ProductNameButton({ product, expanded }) {
       <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
         <span className="inv-row-name">
           {label}
-          {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
+          {product.active === false && !product.archivedAt && <span className="inv-row-inactive"> · Inactive</span>}
           {product.missingDocuments?.length > 0 && <span className="block text-alert-fg">{product.missingDocuments.join(", ")}</span>}
         </span>
       </button>
@@ -181,6 +187,7 @@ function productFilters(products, canAuthor) {
     ...(canAuthor ? [
       { key: "priced", label: "Priced", value: products.priced },
       { key: "needs_price", label: "Needs Price", value: products.needsPrice },
+      { key: "archived", label: "Archived", value: products.archived },
     ] : []),
   ];
 }
@@ -301,3 +308,79 @@ export function ConfirmDeleteDialog({ title, action, onCancel, onConfirm, childr
     </Dialog>
   );
 }
+
+const PRODUCT_QUESTIONS = {
+  Delete: { method: "DELETE", path: "", done: "Deleted", says: "This also deletes its vendor prices and price history. It cannot be undone." },
+  Archive: { method: "POST", path: "/archive", done: "Archived", says: "It leaves Inventory and can no longer be picked. Its history stays, and you can restore it from Archived." },
+};
+
+// An opened product's buttons. An archived one is only restored; it is changed once it is back.
+export function ProductRowActions({ product, expanded, onEdit, onChanged, showToast }) {
+  const [asking, setAsking] = useState(null);
+  const [restoring, setRestoring] = useState(false);
+  const question = PRODUCT_QUESTIONS[asking];
+  const send = async (path, method, done) => {
+    await adminFetch(`/admin/inventory/${product.id}${path}`, { method });
+    showToast(`${done} ${product.name}`);
+    setAsking(null);
+    onChanged();
+  };
+  const restore = async () => {
+    setRestoring(true);
+    try {
+      await send("/restore", "POST", "Restored");
+    } catch (e) {
+      showToast(`Failed: ${e.message}`);
+      setRestoring(false);
+    }
+  };
+  return (
+    <div onClick={(e) => e.stopPropagation()} className="grid auto-cols-fr grid-flow-col gap-2 xl:flex xl:justify-end xl:gap-1">
+      {product.archivedAt ? <Button variant="row" loading={restoring} onClick={restore}>Restore</Button> : (
+        <>
+          {expanded && Object.keys(PRODUCT_QUESTIONS).map((label) => <Button key={label} variant="ghost" onClick={() => setAsking(label)}>{label}</Button>)}
+          <Button variant="row" onClick={onEdit}>Edit</Button>
+        </>
+      )}
+      {question && (
+        <ConfirmDeleteDialog
+          title={`${asking} ${product.name}?`}
+          action={`${asking} product`}
+          onCancel={() => setAsking(null)}
+          onConfirm={() => send(question.path, question.method, question.done)}
+        >
+          {question.says}
+        </ConfirmDeleteDialog>
+      )}
+    </div>
+  );
+}
+
+export function formatMoney(value, decimals = 2) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return "—";
+  return `$${numeric.toFixed(decimals)}`;
+}
+// "$6.44/fl oz"; only a price under a cent gets more decimals. Null when there is no price or unit.
+export function formatUnitCost(value, unit) {
+  if (value == null || !unit || !Number.isFinite(Number(value))) return null;
+  const abs = Math.abs(Number(value));
+  let decimals = 2;
+  if (abs > 0 && abs < 0.01) decimals = abs < 0.001 ? 6 : 4;
+  return `${formatMoney(value, decimals)}/${unitText(unit)}`;
+}
+
+// Render a server-provided unitPrices array as "$/g · $/oz · $/lb".
+export function formatUnitPriceList(unitPrices) {
+  if (!Array.isArray(unitPrices) || unitPrices.length === 0) return null;
+  const parts = unitPrices.map((u) => formatUnitCost(u?.pricePerUnit, u?.unit)).filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+// Products are bought on cost per gram, fluid ounce or pound (owner 2026-12-29), so that is the figure a screen leads
+// with. The pack price stands in only when the size cannot be read.
+export const unitCostText = ({ unitPrices, costPerUnit, costUnit, price }) => formatUnitPriceList(unitPrices)
+  || formatUnitCost(costPerUnit, costUnit) || (price == null ? null : formatMoney(price));
+
+// What the vendor charges for one pack: "$507.96 for 1 gal".
+export const packText = (price, pack) => [formatMoney(price), pack].filter(Boolean).join(" for ");

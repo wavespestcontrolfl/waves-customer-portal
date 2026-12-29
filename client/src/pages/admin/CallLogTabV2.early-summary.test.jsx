@@ -3,9 +3,12 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import CallLogTabV2, { awaitingSummary, callSummaryFor, nextStepFor, SUMMARY_POLL_MS } from "./CallLogTabV2";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 // GATE_CALL_EARLY_SUMMARY: a call row shows the summary Claude wrote from the live text the moment the call
 // ended, then the recording pipeline's own summary once it lands. A call with no live-text summary is unchanged.

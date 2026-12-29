@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askedTimeCreateFields, toldBadgeText } from './dayOnlyPromise';
+import { askedTimeCreateFields, toldBadgeText, toldEarlierText } from './dayOnlyPromise';
 
 describe('day-only promise words and request fields', () => {
   it('the create request carries customerAskedTime only when the box is checked', () => {
@@ -24,5 +24,15 @@ describe('day-only promise words and request fields', () => {
     expect(toldBadgeText(told, '2026-11-10T00:00:00.000Z')).toBe('Told: 9:00 AM - 11:00 AM');
     expect(toldBadgeText({ level: 'day', dayOnly: true, date: '2026-11-10', window: null }, '2026-11-12')).toBe('Told: Tue, Nov 10, day only');
     expect(toldBadgeText({ level: 'day', dayOnly: true, date: '2026-11-10', window: null }, '2026-11-10')).toBe('Told: day only');
+  });
+});
+
+describe('a visit moved after its customer was told an hour', () => {
+  const told = { level: 'hour', dayOnly: false, date: '2026-11-10', window: '12:00 PM - 2:00 PM' };
+  it('names the told window only while the visit starts at another time', () => {
+    expect(toldEarlierText({ windowStart: '13:00:00', scheduledDate: '2026-11-10', told })).toBe('Told: 12:00 PM - 2:00 PM');
+    expect(toldEarlierText({ windowStart: '12:00:00', scheduledDate: '2026-11-10', told })).toBe('');
+    expect(toldEarlierText({ windowStart: '13:00:00', scheduledDate: '2026-11-10', told: { level: 'day' } })).toBe('');
+    expect(toldEarlierText({ windowStart: '13:00:00', scheduledDate: '2026-11-10' })).toBe('');
   });
 });

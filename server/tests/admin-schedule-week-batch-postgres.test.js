@@ -165,6 +165,7 @@ postgres('GET /api/admin/schedule/week week-wide batching (PostgreSQL)', () => {
     expect(day2.count).toBe(0);
     expect(day3.services).toHaveLength(1);
     expect(day3.services[0].checkoutInvoiceId).toBe(invHigh);
+    expect([day1.services[0].noCardOnFile, day3.services[0].noCardOnFile]).toEqual([false, true]); // prepaid, no card saved
     expect(day3.services[0].billingLane.openInvoiceCount).toBeGreaterThanOrEqual(1);
   }, 30000);
 

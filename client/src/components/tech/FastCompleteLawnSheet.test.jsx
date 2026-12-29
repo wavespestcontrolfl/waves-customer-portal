@@ -299,6 +299,53 @@ describe('May Tetrino scouting', () => {
     expect(body.products.find((row) => row.productId === P_TETRINO)).toMatchObject({ rate: 0.735, rateUnit: 'fl_oz' });
   });
 
+  // Owner 2026-12-29: Arena first for chinch bugs in any month, Tetrino the backup.
+  describe('the product a chinch bug decision adds', () => {
+    const P_ARENA = 'aaaaaaaa-0000-4000-8000-0000000000a1';
+    const spot = (productId, name, ratePer1000) => ({ productId, name, applicationMethod: 'spot_treatment', amount: null, amountUnit: null, ratePer1000, rateUnit: 'fl oz', gateNotes: [] });
+    const chinch = (item, note = null) => ({ item, note, rungIds: [P_ARENA, P_TETRINO], blockedIds: [], unreadableIds: [] });
+    const arena = spot(P_ARENA, 'Arena 50 WDG', 0.2203);
+    const tetrino = spot(P_TETRINO, 'Tetrino Insecticide', 0.367);
+    const open = async (offered) => {
+      const plannedProducts = { source: 'plan', items: PLANNED, addOns: [], chinch: offered, tetrinoScout: offer };
+      await openSheet({ request: makeRequest({ ctx: (path) => context({ spotRules: true, treatmentGuide: true, plannedProducts: { ...plannedProducts, addOns: path.includes('tetrinoTarget') ? [tetrino] : [] } }) }) });
+    };
+    const record = (target, words) => {
+      fireEvent.click(screen.getByRole('button', { name: target }));
+      fireEvent.change(screen.getByPlaceholderText(words), { target: { value: '14 counted at the south damaged edge' } });
+    };
+    const use = () => fireEvent.click(screen.getByRole('button', { name: 'Use this decision in the plan' }));
+
+    test('Arena while the lawn may have it, with no warning about Tetrino; grubs then take its place with Tetrino', async () => {
+      await open(chinch(arena));
+      record('Chinch bugs', /Counts at the damaged edge/);
+      use();
+      await screen.findByRole('group', { name: 'Arena 50 WDG' });
+      expect(screen.queryByRole('group', { name: 'Tetrino Insecticide' })).toBeNull();
+      expect(document.body.textContent).not.toContain('Update the plan with the recorded scouting decision.');
+      record('Grubs', /Current grub signs/);
+      fireEvent.change(screen.getByLabelText(/Local peak-flight or egg-hatch evidence/), { target: { value: 'Eggs hatching this week' } });
+      use();
+      await screen.findByRole('group', { name: 'Tetrino Insecticide' });
+      expect(screen.queryByRole('group', { name: 'Arena 50 WDG' })).toBeNull();
+    });
+
+    test('Tetrino once the lawn has had its Arena', async () => {
+      await open(chinch(tetrino, 'Arena yearly limit reached; Tetrino is used in its place.'));
+      record('Chinch bugs', /Counts at the damaged edge/);
+      use();
+      await screen.findByRole('group', { name: 'Tetrino Insecticide' });
+    });
+
+    test('neither: the lawn\'s own reason, and no product', async () => {
+      await open(chinch(null, 'The yearly limit is reached for the chinch bug products on this lawn.'));
+      record('Chinch bugs', /Counts at the damaged edge/);
+      use();
+      expect((await screen.findByRole('alert')).textContent).toBe('The yearly limit is reached for the chinch bug products on this lawn.');
+      expect(screen.queryByRole('group', { name: 'Tetrino Insecticide' })).toBeNull();
+    });
+  });
+
   test('a recorded scout-only decision can complete without inventing a product', async () => {
     const ctx = context({ plannedProducts: { source: 'plan', items: [], tetrinoScout: offer } });
     await openSheet({ request: makeRequest({ ctx }) });
@@ -344,7 +391,7 @@ describe('May Tetrino scouting', () => {
     await screen.findByRole('group', { name: 'Tetrino Insecticide' });
     dropProduct('Tetrino Insecticide');
     await analyze();
-    await waitFor(() => expect(footerWarnings()).toEqual(['Update the plan with the recorded Tetrino decision. You can still complete.', 'No amount entered for Iron Plus.']));
+    await waitFor(() => expect(footerWarnings()).toEqual(['Update the plan with the recorded scouting decision. You can still complete.', 'No amount entered for Iron Plus.']));
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
     // The record follows the final product list: Tetrino was removed, so it says not applied.

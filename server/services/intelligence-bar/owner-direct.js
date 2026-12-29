@@ -31,6 +31,9 @@
  * After a general admin read (`read_admin_data`) returned data, nothing in the
  * rest of the request runs direct: see UNTRUSTED READS below.
  *
+ * The owner's Claude key does not use the list: with his "Ask me first" switch off, every change commits through
+ * runDirectCommit (services/claude-changes.js, owner "Give it access to everything." 2026-12-28).
+ *
  * No customer communication: nothing on the list sends a customer text or
  * email. reschedule_appointment and assign_technician post tech-facing
  * notices only.

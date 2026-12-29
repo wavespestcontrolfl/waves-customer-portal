@@ -6,7 +6,7 @@ Three scheduled jobs keep the .md files matching the code. A script finds what t
 
 1. Work in a fresh worktree of `origin/main`. Follow `CLAUDE.md`, `AGENTS.md` and the `waves-ship` skill.
 2. **Facts may be corrected**: a moved file, a retired feature, a changed route, a wrong number that the code settles.
-3. **Adam's rules, rulings and decisions may not be changed, softened or dropped.** Moving one keeps its words and its date. When a ruling and the code disagree, change neither: list it for Adam in the PR. If what a ruling describes is gone, leave its text and add a separate paragraph after it with the date and the merge, nothing more.
+3. **Adam's rules, rulings and decisions may not be changed, softened or dropped.** Moving one keeps its words and its date. One edit inside such a passage is allowed (Adam said yes 2026-12-28): the name of a file that was moved or renamed, replaced by the name it has now, proven from the merge that moved it. Every other word stays, gate names, routes, numbers and dates too. A file that was deleted with no successor is listed for Adam, not edited. When a ruling and the code disagree, change neither. First look for a later ruling or a policy doc that settles it (the merge that changed the code often cites one); list it for Adam in the PR only when none does. If what a ruling describes is gone, leave its text and add a separate paragraph after it that starts `Retired <date>` and names the merge, nothing more. The check reads that as settled.
 4. Prove each correction from live code: open the file, and name `file:line` or the merge in the PR. If you cannot prove it, leave the text alone and list it as not settled.
 5. A gate's real state is only in production. Write what the code does, never "on" or "off" from a doc.
 6. Change docs only (`.md` files and `scripts/doc-references-baseline.json`). No code, prices, customer messages, live records, gates or Railway changes. No secrets or customer details.
@@ -20,7 +20,7 @@ Three scheduled jobs keep the .md files matching the code. A script finds what t
 
 Run `node scripts/doc-audit.js daily` (add the hours, such as `daily 50`, when a day was missed). It prints three lists:
 
-1. **Something named is gone.** Correct each line, or say there that it is retired. Take the newest ones first, up to 15 a day.
+1. **Something named is gone.** Correct each line, or say there that it is retired. The newest removals come first; take up to 15 a day.
 2. **Names these merges removed.** Correct all of them.
 3. **Merges that may have changed a rule.** Read the titles. Open only a merge that retires, replaces or changes how something works, and check the docs listed after it. Skip plain repairs.
 
@@ -33,7 +33,7 @@ Work alone, without helper agents. The PR body lists each correction with its pr
 
 ## Weekly: one area, every claim
 
-Run `node scripts/doc-audit.js area`. It names this week's area and lists its docs. The calendar picks the area, and all ten come round in ten weeks.
+Run `node scripts/doc-audit.js area`. It names this week's area and lists its docs. The calendar picks the area, and all eleven come round in eleven weeks.
 
 - Read those docs and check each claim about how the system works against live code.
 - In `docs/gates-and-env.md` and `docs/public-route-contracts.md`, search for this area's words. Do not read them whole.
@@ -44,10 +44,19 @@ Run `node scripts/doc-audit.js area`. It names this week's area and lists its do
 ## Monday: the score
 
 1. Run `node scripts/doc-audit.js score`.
-2. Count the comments of the last 7 days on issue #11888 that start with `Outdated:`.
-3. Tell Adam in at most four short sentences: both numbers with last week's, what caused any new case, and whether he needs to do anything. The target for both is zero.
+2. Count the comments of the last 7 days on issue #11888 that start with `Outdated:`, and those that start with `Mistake:`, by kind.
+3. Tell Adam in at most four short sentences: the three numbers with last week's, the most common kind of mistake, what caused any new outdated case, and whether he needs to do anything. The target for each is zero.
+4. Say that the mistakes are "at least" that many: a chat logs its own, and chats without this repository log none. Never call a lower number an improvement by itself.
 
 It changes nothing and opens no PR.
+
+## When Adam corrects an agent
+
+`scripts/agent-mistake-reminder.js` reminds the agent on each message Adam types. If he is correcting something, the agent fixes it, then adds one comment to issue #11888 with one line: `Mistake: <kind>`. The issue is public, so no quote, name, amount or link.
+
+The kinds: did not look first; did not know another chat's work; said done too early; hard to follow or asked again; misheard; other.
+
+One case gets one comment, even when Adam corrects the same mistake twice. Comments made by the Monday run do not count. If what the agent brought was outdated, use the `Outdated:` line below instead.
 
 ## When an agent brings something outdated
 

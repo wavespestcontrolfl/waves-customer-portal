@@ -2,7 +2,7 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/tree-shrub-dose-plan', () => ({ ...jest.requireActual('../services/tree-shrub-dose-plan'), dosePlanForCard: jest.fn() }));
 const { dosePlanForCard } = require('../services/tree-shrub-dose-plan');
-const { withTreeShrubCard, FINDS, STOP, MOST } = require('../services/tree-shrub-card');
+const { attachTreeShrubCards, withTreeShrubCard, FINDS, STOP, MOST } = require('../services/tree-shrub-card');
 const { SNAPSHOT_PROGRAM_LB_PER_1000, treeShrubDueReason } = require('../services/tree-shrub-completion-defaults');
 const { tree_shrub: program } = require('../config/protocols.json');
 const YEAR = require('../../shared/tree-shrub-year.json');
@@ -28,13 +28,20 @@ test('January in the library: what goes down, what treats each find, and no amou
   ]);
   expect(card.finds.map(({ see, name }) => [see, name])).toEqual([
     ['Whitefly', 'TriStar 8.5 SL'], ['Mealybugs', 'TriStar 8.5 SL'], ['Aphids', 'TriStar 8.5 SL'], ['Soft scale', 'TriStar 8.5 SL'],
-    ['Scale crawlers', 'TriTek 1%'], ['Mites', 'TriTek 1%'], ['Borers', 'Merit 2F'], ['Yellow new leaves, green veins', 'Sequestar 6% Fe EDDHA'],
+    ['Scale crawlers', 'TriTek 1%'], ['Mites', 'TriTek 1%'], ['Borers', 'LESCO Bandit 2F (or Merit 2F)'], ['Yellow new leaves, green veins', 'Sequestar 6% Fe EDDHA'],
   ]);
   const [whitefly, mealybugs, aphids] = card.finds;
-  expect(whitefly).toMatchObject({ gloves: 'nitrile14', labelUrl: 'https://portal.wavespestcontrol.com/labels/tristar.pdf', rates: [{ perGallon: { amount: 0.085, amountMax: 0.165 } }] });
+  expect(whitefly).toMatchObject({ labelUrl: 'https://portal.wavespestcontrol.com/labels/tristar.pdf', rates: [{ perGallon: { amount: 0.085, amountMax: 0.165 } }] });
   expect(mealybugs.rates).toEqual([expect.objectContaining({ perGallon: { amount: 0.085, unit: 'fl oz' } })]);
   expect(aphids.rates).toEqual([expect.objectContaining({ perGallon: { amount: 0.04, unit: 'fl oz' } })]);
-  expect(card.finds.find(({ key }) => key === 'tritek').gloves).toBe('nitrile');
+});
+
+test('each find shows pictures of what to look for, and only root rot needs eyewear', async () => {
+  const finds = (await Promise.all(program.visits.map(({ month }) => cardOf(month)))).flatMap((card) => card.finds);
+  const without = [...new Set(finds.filter(({ photos }) => !photos.length).map(({ see }) => see))];
+  expect(without.sort()).toEqual(['Beds that need feeding, on file', 'Borers']);
+  expect(finds.find(({ see }) => see === 'Whitefly').photos.map(({ id }) => id)).toEqual(['ficus-whitefly-1', 'spiraling-whitefly-1']);
+  expect([...new Set(finds.filter(({ eyewear }) => eyewear).map(({ key }) => key))]).toEqual(['reliant']);
 });
 
 test('a visit has the pounds of the dose plan, or why a product is skipped today', async () => {
@@ -45,6 +52,23 @@ test('a visit has the pounds of the dose plan, or why a product is skipped today
   expect(card.spread.map(({ lb, skip }) => [lb, skip])).toEqual([[6.9, null], [6, 'Too soon.']]);
   // The visit's own dates were not read: the card still opens.
   expect(card.nextDay).toBeUndefined();
+});
+
+test('a stop gets the same card as its SOP, on the booked service and on an added one, and no other service does', async () => {
+  dosePlanForCard.mockResolvedValue({ treeShrubPlan: { beds: { sqft: 2000, confirmed: true }, palms: null, palmsOnFile: null, doses: [{ productId: 'snap', lb: 6.9, scoops: 6.5, skip: null }] } });
+  const [booked, added, pest] = [{ programKey: 'tree_shrub', visitMonth: 'Jan' }, { programKey: 'tree_shrub', visitMonth: 'Jan' }, { programKey: 'pest', visitMonth: 'Jan' }];
+  await attachTreeShrubCards([pest, null, booked, added], 'v1', conn);
+  expect(booked.treeShrub).toEqual(await cardOf('Jan', 'v1'));
+  expect(booked.treeShrub.spread[0]).toMatchObject({ key: 'snapshot', lb: 6.9 });
+  expect(added.treeShrub).toEqual(booked.treeShrub);
+  expect(pest).toEqual({ programKey: 'pest', visitMonth: 'Jan' });
+});
+
+test('the card names what its Bring step lists, so the Brief can leave it out', async () => {
+  dosePlanForCard.mockResolvedValue({ treeShrubPlan: { beds: { sqft: 2000 }, palms: null, doses: [{ productId: 'snap', lb: 6.9, scoops: 6.5, skip: 'Too soon.' }] } });
+  expect((await cardOf('Jan')).gear).toEqual(['bg_sprayer', 'backpack_sprayer', 'gloves', 'safety_glasses', 'hand_spreader']);
+  // No beds to spread today: the hand spreader is not on the card.
+  expect((await cardOf('Jan', 'v1')).gear).not.toContain('hand_spreader');
 });
 
 test('every month has a card whose finds are its own products, each with a picture, an amount and when not to use it', async () => {
@@ -80,6 +104,24 @@ test('every limit per area in the field guide is on the card, with the same numb
     const shown = (MOST[key] || []).map(([, value]) => value);
     expect([key, caps.filter((cap) => !shown.includes(cap))]).toEqual([key, []]);
   }
+});
+
+test('a find names the cheaper generic first, and says whose label opens', async () => {
+  CATALOG.push({ id: 'flora', name: 'Floramite Miticide 1 qt', epa_reg_number: '70506-537', label_url: '/labels/floramite.pdf' });
+  const cards = await Promise.all(program.visits.map(({ month }) => cardOf(month)));
+  CATALOG.pop();
+  const finds = cards.flatMap((card) => card.finds);
+  const mites = finds.find(({ key }) => key === 'floramite');
+  expect(mites).toMatchObject({ see: 'Mites', name: 'Bifenamite 2SC (or Floramite SC)', labelName: 'Floramite SC label', labelUrl: expect.stringMatching(/floramite\.pdf$/) });
+  expect(finds.find(({ key }) => key === 'acelepryn').name).toBe('Atticus Asenra SC (or Acelepryn Insecticide)');
+  expect(finds.find(({ key }) => key === 'tristar')).toMatchObject({ name: 'TriStar 8.5 SL', labelName: 'Label' });
+});
+
+test('Floramite and Bifenamite warn at the same wind speed', () => {
+  const { labelRainRuleFor } = require('../config/label-rain-rules');
+  const [brand, generic] = ['70506-537', '42750-320'].map((epa) => labelRainRuleFor({ epa_reg_number: epa })?.wind);
+  expect(brand).toMatchObject({ mph: 10 });
+  expect(generic).toMatchObject({ mph: brand.mph, quote: brand.quote });
 });
 
 test('another service keeps its SOP as it is', async () => {

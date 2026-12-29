@@ -33,7 +33,8 @@ const { dayOnlyIds, dayOnlyFields } = require('../services/time-display');
 async function followupTimeFields(appointment) {
   if (!appointment) return {};
   const dayOnly = (await dayOnlyIds(db, [appointment])).has(String(appointment.id));
-  return { windowStart: dayOnly ? null : appointment.window_start, ...dayOnlyFields(dayOnly) };
+  const [known] = await require('../services/scheduling/told-window').atToldStart(db, [appointment]);
+  return { windowStart: dayOnly ? null : known.window_start, ...dayOnlyFields(dayOnly) };
 }
 // Canonical (sorted-key) serializer — the repo's existing one, already shared
 // across service-report modules. Used to compare a JSONB round-trip against a

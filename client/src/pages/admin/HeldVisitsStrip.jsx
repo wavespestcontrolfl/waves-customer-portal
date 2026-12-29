@@ -115,6 +115,8 @@ export function heldVisitFormDefaults(row) {
     requireTimeChoice: !bookable,
     // The service named on the call: the form adds it only when it is exactly one catalog service.
     ...(row.service_name ? { serviceName: row.service_name } : {}),
+    // Who the caller said will pay: it opens as a new payer, and nothing is saved until "+ Payer".
+    ...(row.payer ? { payer: row.payer } : {}),
     // The caller chose annual prepay: the form preselects it once the customer's linked estimate is prepay-eligible. The server
     // still enforces eligibility and pricing on save.
     ...(row.billing_choice === 'annual_prepay' ? { annualPrepay: true } : {}),

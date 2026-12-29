@@ -85,7 +85,8 @@ async function loadThreadContext({
       const options = { statuses: LIVE_UPCOMING_VISIT_STATUSES };
       if (typeof skipElapsedVisit === 'function') options.skip = skipElapsedVisit;
       const svc = await soonestUpcomingVisit([customerId], options);
-      return formatNextVisit(svc);
+      const [known] = await require('./scheduling/told-window').atToldStart(db, [svc]);
+      return formatNextVisit(known);
     } catch (err) {
       logger?.warn?.(`[communications] next-visit context skipped: ${err?.code || err?.name || 'error'}`);
       return null;

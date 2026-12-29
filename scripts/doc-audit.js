@@ -29,10 +29,11 @@ const NAMED_BY_AT_MOST = 4; // a file more docs than this name is shared plumbin
 // The weekly deep audit takes one area at a time. A doc belongs to the first
 // area whose pattern matches its path; the last area takes the rest.
 const AREAS = [
+  ['Admin alerts', /admin-notifications/i],
+  ['Email replies and texts', /email|sms|communications|gratitude|twilio-studio/i],
   ['Lawn, plants and pests', /lawn|irrigation|plant|photo-id|species|bug-identifier|tree-shrub|pest-forecast|specialty|termite|treatment|label-weather|mosquito|incident-eval/i],
   ['Prices and estimates', /pric|estimat|bid-|commercial-bid|discount|recovery-attribution|onetime-services/i],
   ['Money', /billing|payer|invoice|prepay|card-|card_|deposit|WavesPay|quarterly-tax/i],
-  ['Email replies and texts', /email|sms|communications|gratitude|twilio-studio|admin-notifications/i],
   ['Calls and voice', /call|voice|sandy|conversationrelay/i],
   ['Schedule and visits', /schedul|dispatch|visit|rider|trip-link|combined-service|closeout|routing-rules|property|county-map/i],
   ['Website, content and search', /blog|content|seo|GSC|backlink|editorial|affiliate|entity-consensus|citation|newsletter|growthbook|posthog|PR1_SCOPE|cloudflare/i],
@@ -74,6 +75,32 @@ function namesInDocs(root, docs) {
   return names;
 }
 
+/** Newest removal of each file main no longer has: path -> "date commit", in git's order, newest first. */
+function removals(root) {
+  const removed = new Map();
+  const log = git(root, 'log', '--first-parent', '-m', '--diff-filter=D', '--no-renames', '--name-only', '--format=%x01%cs %h', MAIN);
+  for (const entry of log.split('\x01').slice(1)) {
+    const [when, ...files] = entry.split('\n').filter(Boolean);
+    for (const file of files) if (!removed.has(file)) removed.set(file, when);
+  }
+  return removed;
+}
+
+/** The misses, newest removal first. A doc that names one file by a short and a full path gets one line. */
+function datedMisses(misses, removed) {
+  const lines = new Map();
+  const gone = [...removed.keys()];
+  for (const miss of misses) {
+    const [doc, name] = miss.split(' :: ');
+    const at = gone.findIndex((known) => known === name || known.endsWith(`/${name}`));
+    const file = gone[at];
+    const line = { order: file ? at : gone.length, text: file ? `${miss} (removed ${removed.get(file)})` : miss };
+    const key = `${doc} :: ${file || name}`;
+    if (!lines.has(key)) lines.set(key, line);
+  }
+  return [...lines.values()].sort((a, b) => a.order - b.order).map((line) => line.text);
+}
+
 /** Names the window's merges took out of the code while a doc still uses them. */
 function lostNames(root, merges, files, docs) {
   if (!merges.length) return [];
@@ -111,7 +138,7 @@ function daily(root, hours) {
   const merges = mergesSince(root, hours);
   return {
     merges: merges.length,
-    missing: missingReferences(root, files),
+    missing: datedMisses(missingReferences(root, files), removals(root)),
     lost: lostNames(root, merges, files, docs),
     changes: quietRuleChanges(root, merges, docs),
   };
@@ -146,11 +173,42 @@ function alteredSentences(passage, now) {
   return lost.length ? lost : [`(words added) ${passage.slice(0, 200)}`];
 }
 
+const FILE_NAME = /([\w@./-]*[\w-]\.[A-Za-z]\w*)/;
+const endsAs = (file, name) => file === name || file.endsWith(`/${name}`);
+
+/** Where each path that left main went: the path it has now, or null when the file was deleted. */
+function leftFiles(root) {
+  const fate = new Map(); // what became of a path, read from the newest commit back
+  const last = new Map(); // the same for the last file that had that path
+  const log = git(root, 'log', '--first-parent', '-m', '-M', '--diff-filter=RD', '--name-status', '--format=', MAIN);
+  for (const line of log.split('\n').filter(Boolean)) {
+    const [, from, to] = line.split('\t');
+    const now = to && fate.has(to) ? fate.get(to) : to || null;
+    fate.set(from, now);
+    if (!last.has(from)) last.set(from, now);
+  }
+  return last;
+}
+
+/** Is one passage the other with nothing changed but names of moved files (owner 2026-12-28)? A link names one exact path, read from its doc's folder. */
+function onlyMovedNames(before, after, { doc, left, live }) {
+  const names = (file, name, link) => (link || /^\.\.?\//.test(name) ? file === path.posix.join(path.posix.dirname(doc), name) : endsAs(file, name));
+  const swapped = (from, to, link) => {
+    const were = [...left].filter(([was]) => names(was, from, link));
+    return were.length > 0 && were.every(([, is]) => is && live.has(is) && names(is, to, link))
+      && ![...live].some((file) => names(file, from, link));
+  };
+  const old = before.split(FILE_NAME);
+  const now = after.split(FILE_NAME);
+  return old.length === now.length && old.every((part, at) => part === now[at] || (at % 2 === 1 && swapped(part, now[at], old[at - 1].endsWith(']('))));
+}
+
 /**
  * What this branch did that a doc job may not do alone: change a file that is
  * not a doc, or alter a passage that cites a ruling. The whole passage must
  * still stand as it was, so an exception added at its end counts too. Moved
  * whole to another doc is fine, but not to the archive, which agents ignore.
+ * The one edit allowed inside it, in the same doc, is the name of a file main moved or renamed.
  */
 function checkBranch(root) {
   const base = git(root, 'merge-base', MAIN, 'HEAD').trim();
@@ -160,8 +218,12 @@ function checkBranch(root) {
   const current = docs.filter((doc) => !doc.startsWith('docs/archive/')).map((doc) => at('HEAD', doc));
   const now = current.map(oneLine).join('\n');
   const standing = new Set(current.flatMap(passages));
+  const live = new Set(git(root, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n'));
+  const left = leftFiles(root);
+  const stands = (passage, doc) => standing.has(passage)
+    || passages(at('HEAD', doc)).some((other) => onlyMovedNames(passage, other, { doc, left, live }));
   const rulings = docs.filter((doc) => !doc.startsWith('docs/archive/')).flatMap((doc) => passages(at(base, doc))
-    .filter((passage) => RULING.test(passage) && !standing.has(passage))
+    .filter((passage) => RULING.test(passage) && !stands(passage, doc))
     .flatMap((passage) => alteredSentences(passage, now).map((sentence) => `${doc} :: ${sentence}`)));
   return { notDocs: names.filter((file) => !MAY_CHANGE.test(file)), rulings };
 }

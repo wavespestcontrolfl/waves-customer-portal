@@ -1413,6 +1413,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       const value = rows[table];
       chain.first = () => Object.assign(Promise.resolve(value ?? null), { catch: async () => value ?? null });
       chain.catch = async () => (Array.isArray(value) ? value : []);
+      if (table === 'products_catalog') chain.then = (ok, fail) => chain.catch().then(ok, fail);
       return chain;
     };
     dbh.raw = (sql) => sql;
@@ -1427,6 +1428,8 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     const dbh = Object.assign(table => Object.assign(base(table), { update: () => ({ catch: async () => null }) }), { raw: base.raw });
     const card = await jobCard.buildJobCard('svc1', { dbh, deps: { getRecentCalls: async () => [], getHourly: async () => null }, now: new Date('2028-01-10T15:00:00Z') });
     expect(card.protocol.procedure.fieldGuide.month).toBe('Jan');
+    // The stop has the step card of the same month.
+    expect(card.protocol.procedure.treeShrub).toMatchObject({ month: 'Jan', spread: [{ key: 'snapshot' }, { key: 'f8012' }] });
     expect(card.protocol.procedure.fieldGuide.products.tritek.mix).toEqual([1.28, 1.28]);
     expect(card.protocol.procedure.fieldGuide.products.tritek.mixWarning).toBe('Label rate not yet verified');
     expect(card.protocol.procedure.fieldGuide.products.tritek.summary).not.toMatch(/Mix withheld/);

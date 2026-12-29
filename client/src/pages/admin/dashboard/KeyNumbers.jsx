@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 // The dashboard's first screen: today, then the cards that show whether Waves is growing and making money.
+import KeptRoom from "../../../components/KeptRoom";
 import { ActionFeedback, Card, cn } from "../../../components/ui";
 import PinnedCharts from "../../../components/dashboard/PinnedCharts";
 import SliderCard from "../../../components/dashboard/SliderCard";
@@ -50,7 +51,11 @@ export default function KeyNumbers({ values, errors, onRetry }) {
       {failed && <ActionFeedback error onRetry={onRetry}>Some numbers could not be refreshed.</ActionFeedback>}
       <TodayStrip {...buildToday(values)} />
       <div className="grid gap-4 md:grid-cols-2">
-        {cards.map((card) => <SliderCard key={card.id} title={card.title} slides={card.slides} />)}
+        {cards.map((card) => (
+          <KeptRoom key={card.id} id={`dashboard|${card.id}`} waiting={card.slides.some((slide) => slide.state === "loading")}>
+            <SliderCard title={card.title} slides={card.slides} />
+          </KeptRoom>
+        ))}
       </div>
       {canPin && <PinnedCharts />}
     </div>

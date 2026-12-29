@@ -30,6 +30,28 @@ const COURTESY_ONLY_RE = /^(thanks?|thank you|ty|ok(?:ay)?|sounds good|great|per
 const CUSTOMER_NUDGE_RE = /\b(hey|hello|hi|checking in|follow(?:ing)? up|any thoughts|when you would|when can|where are we|update)\b/i;
 const BILLING_RE = /\b(invoice|payment|paid|pay|card|zelle|venmo|receipt|charge|autopay|auto-pay|refund)\b/i;
 const COMPLAINT_RE = /\b(problem|issue|not working|still seeing|came back|upset|frustrated|disappointed|missed|no show|never showed|late|cancel)\b/i;
+// Checked before the scheduling and estimate lanes (reportsServiceIssue below). Whole phrases, not loose words:
+// COMPLAINT_RE's "problem", "late" and "missed" also appear in "No problem, late morning works".
+const PEST_SOURCE = 'ants?|roach(?:es)?|cockroach(?:es)?|bugs?|spiders?|webs?|fleas?|ticks?|mosquitoe?s|mice|mouse|rats?|rodents?|termites?|wasps?|silverfish|weeds?|pests?';
+const SERVICE_ISSUE_RES = [
+  // promised or expected work that did not happen
+  /\bnever\s+(?:\w+\s+)?(?:came|come|showed|shows?|confirmed|called|got back|went back|returned|responded|replied|heard|followed|finished|sprayed|treated)\b/i,
+  /\b(?:nobody|no one|no-one)\s+(?:ever\s+)?(?:came|has come|showed|called|has called|responded|got back|followed|told)\b/i,
+  /\b(?:didn'?t|did not|hasn'?t|has not|haven'?t|have not)\s+(?:\w+\s+)?(?:show(?:ed)?(?: up)?|come (?:back|out|by)|came back|heard(?: back)?|finish(?:ed)?|work(?:ed)?|follow(?:ed)? up)\b/i,
+  /\bno[ -]?show(?:ed)?\b/i,
+  // pests after treatment
+  new RegExp(String.raw`\bstill\b.{0,30}\b(?:${PEST_SOURCE})\b`, 'i'),
+  new RegExp(String.raw`\b(?:${PEST_SOURCE})\b.{0,40}\b(?:are|is|came|come|coming)\s+back\b(?!\s*(?:yard|door|porch|patio))`, 'i'),
+  // harm or damage
+  /\b(?:dogs?|cats?|pets?|puppy|kids?|child(?:ren)?|son|daughter|baby|wife|husband)\b.{0,40}\b(?:sick|vomit\w*|throwing up|rash|died|got out|escaped)\b/i,
+  /\b(?:you|tech|technician|guy|he|she|they)\s+(?:broke|damaged|killed|ruined)\b/i,
+  /\bleft\b.{0,30}\b(?:open|unlocked)\b/i,
+  // money disputes and plain unhappiness
+  /\b(?:charged (?:me )?(?:twice|again)|double[- ]charged|overcharged|refund)\b/i,
+  /\b(?:unhappy|not happy|frustrat(?:ed|ing)|disappoint(?:ed|ing)|upset|unacceptable|not working|complain(?:t|ing)?)\b/i,
+];
+const CANCEL_REQUEST_RE = /\b(?:please|want(?:ed)? to|like to|need to|have to|going to|gonna|go ahead and|decided to)\s+cancel\b/i;
+const REBOOK_RE = /\b(?:reschedule|move|push|change|adjust|instead|can (?:we|you) do)\b/i;
 const PHOTO_RE = /\b(photo|picture|image|pic|photos|pictures|attached|screenshot)\b/i;
 
 function normalizePhoneLast10(phone) {
@@ -299,7 +321,7 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
     autoActionsAllowed.push('draft_billing_reply_after_review');
     extraSafetyFlags.push('billing_invoice_only');
     scenarioLabel = 'billing_question';
-  } else if (COMPLAINT_RE.test(text)) {
+  } else if (COMPLAINT_RE.test(text) || reportsServiceIssue(text)) {
     intent = 'customer_issue_needs_review';
     confidence = 0.74;
     recommendedActions.push('review_customer_issue', 'draft_customer_issue_reply');
@@ -337,6 +359,14 @@ function classifyCustomerSmsTriageIntent(body, context = {}) {
   };
 }
 
+// A complaint, a missed promise, harm or a cancellation outranks every sales and scheduling signal: "lanai" in
+// "Adam never confirmed he went back to spray the lanai" is not a question about what a visit includes.
+function reportsServiceIssue(body) {
+  const text = String(body || '').replace(/[\u2018\u2019]/g, "'");
+  return SERVICE_ISSUE_RES.some((re) => re.test(text))
+    || (CANCEL_REQUEST_RE.test(text) && !REBOOK_RE.test(text));
+}
+
 function classifyServiceSchedulingScenario(text, { activeSchedulingThread = false, rainReschedule = false } = {}) {
   if (rainReschedule) return 'rain_reschedule';
   const dayMatches = Array.from(String(text || '').matchAll(DAY_TOKEN_RE));
@@ -355,6 +385,14 @@ function hasActiveServiceSchedulingThread(thread = []) {
 }
 
 function routeEstimateOrCustomerReply(body, context = {}) {
+  if (reportsServiceIssue(body)) {
+    return {
+      workflow: CUSTOMER_SMS_TRIAGE_WORKFLOW,
+      agentName: CUSTOMER_SMS_TRIAGE_AGENT_NAME,
+      decision: classifyCustomerSmsTriageIntent(body, context),
+    };
+  }
+
   const serviceScheduling = classifyServiceSchedulingSmsIntent(body, context);
   if (serviceScheduling.intent) {
     return {

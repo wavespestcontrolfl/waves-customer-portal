@@ -7,9 +7,10 @@ const { hasAlignedAuth } = require('./inbox-hygiene');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { savepointRead } = require('../../utils/savepoint-read');
 const { parseETDateTime } = require('../../utils/datetime-et');
+const { TEXTING_CONTEXT_OPTIONS } = require('./email-texting-facts');
 
 const VERSION = 'email_reply_context_v1';
-const LIMITS = Object.freeze({ email: 8, sms: 10, calls: 3, timeline: 12, totalPromptChars: 12000 });
+const LIMITS = Object.freeze({ email: 8, sms: 10, calls: 3, timeline: 12, homes: 10, totalPromptChars: 12000 });
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function labelsOf(row) {
@@ -84,16 +85,41 @@ async function resolveIdentity(email, suppliedCustomer, database) {
   };
 }
 
-async function validatePropertyOwnership(customerId, database) {
+// Street, unit and city: two units at one street address are two homes.
+const homeLabel = (...parts) => boundedText(parts.filter(Boolean).join(', '), 160).text || null;
+
+// The account's own homes. With two or more, each coming visit names its home, so one home's visit is never told as the other's.
+async function loadHomes(customerId, database) {
   try {
     const rows = await savepointRead(database, (connection) => connection('customer_properties')
       .where({ customer_id: customerId, active: true })
-      .select('id')
-      .limit(2));
-    return rows.length > 1 ? failure('property_ambiguous') : { ok: true };
+      .select('id', 'address_line1', 'address_line2', 'city')
+      .limit(LIMITS.homes));
+    return { ok: true, homes: rows.length > 1 ? rows : [] };
   } catch {
     return failure('identity_unavailable');
   }
+}
+
+// Sets `home` on each upcoming visit, when the account has several. A visit whose home cannot be read says so. The visit itself is
+// marked, never a copy: the context and its visits carry hidden fields (visitLoops, scheduledServiceId) that a copy loses.
+async function labelHomes(upcoming = [], homes, database) {
+  if (!homes.length || !upcoming.length) return upcoming;
+  const ids = upcoming.map((visit) => visit.scheduledServiceId || visit.id).filter(Boolean);
+  const rows = await savepointRead(database, (connection) => connection('scheduled_services')
+    .whereIn('id', ids).select('id', 'property_id', 'service_address_line1', 'service_address_line2')).catch(() => []);
+  const homeById = new Map(homes.map((home) => [String(home.id), homeLabel(home.address_line1, home.address_line2, home.city)]));
+  const homeOf = new Map(rows.map((row) => [String(row.id), homeById.get(String(row.property_id)) || homeLabel(row.service_address_line1, row.service_address_line2)]));
+  for (const visit of upcoming) visit.home = homeOf.get(String(visit.scheduledServiceId || visit.id)) || 'home not recorded: ask which one before naming it';
+  return upcoming;
+}
+
+function homesFacts(homes, assembledAt) {
+  if (!homes.length) return [];
+  return [fact('homes_on_account', 'present', {
+    homes: homes.map((home) => homeLabel(home.address_line1, home.address_line2, home.city)),
+    note: 'Finished visits, billing and estimates cover every home. When the answer depends on the home and their email does not say which, ask which one.',
+  }, 'customer_properties', assembledAt)];
 }
 
 function hasVerifiedSingleRecipientHeaders(row) {
@@ -358,7 +384,7 @@ function serviceFacts(context, assembledAt, sharedWindows = null) {
     const visitDate = calendarDate(visit.date);
     facts.push(fact('upcoming_visit', 'present', {
       type: boundedText(visit.type, 100).text, date: visitDate, window: resolveVisitWindow(visit, sharedWindows),
-      status: visit.status, tech: boundedText(visit.tech, 80).text || null,
+      status: visit.status, tech: boundedText(visit.tech, 80).text || null, ...(visit.home ? { home: visit.home } : {}),
     }, `context-aggregator.upcomingServices:${index}`, assembledAt, calendarDateIso(visit.date)));
   }
   if (!upcoming.length) facts.push(fact('upcoming_visits', 'absent', null, 'context-aggregator.upcomingServices', assembledAt));
@@ -466,22 +492,23 @@ async function assembleEmailReplyContext(email, options = {}) {
   if (!inbound.ok) return inbound;
   const resolved = await resolveIdentity(email, options.customer || null, database);
   if (!resolved.ok) return resolved;
-  const property = await validatePropertyOwnership(resolved.customer.id, database);
-  if (!property.ok) return property;
+  const account = await loadHomes(resolved.customer.id, database);
+  if (!account.ok) return account;
 
   let context;
-  try { context = await aggregator.getContextForCustomer(resolved.customer); } catch { return failure('context_unavailable'); }
+  try { context = await aggregator.getContextForCustomer(resolved.customer, TEXTING_CONTEXT_OPTIONS); } catch { return failure('context_unavailable'); }
   if (!context?.known) return failure('context_unavailable');
+  const upcoming = await labelHomes(context.upcomingServices, account.homes, database);
 
   const assembledAt = iso(options.now || new Date());
   const [emailThread, sharedWindows, sms, callSummaries] = await Promise.all([
     loadThread(email, database, mailboxAddress, resolved.customer.id),
-    resolveCombinedArrivalWindows((context.upcomingServices || []).slice(0, 3), database),
+    resolveCombinedArrivalWindows(upcoming.slice(0, 3), database),
     Promise.resolve(shapeSms(context)),
     Promise.resolve(shapeCalls(context)),
   ]);
   const untrusted = { emailThread, sms, callSummaries };
-  const facts = selectedFacts(context, resolved.customer, assembledAt, sharedWindows);
+  const facts = [...homesFacts(account.homes, assembledAt), ...selectedFacts(context, resolved.customer, assembledAt, sharedWindows)];
   const timeline = timelineFrom(facts, untrusted);
   const prompt = boundedFactsBlock(facts, timeline, untrusted);
   if (!prompt.block) return failure('context_too_large');
@@ -492,6 +519,8 @@ async function assembleEmailReplyContext(email, options = {}) {
     customer: { id: String(resolved.customer.id), firstName: boundedText(resolved.customer.first_name, 40).text },
     facts,
     factsBlock: prompt.block,
+    context,
+    severalHomes: account.homes.length > 0,
     untrusted,
     timeline,
     limits: limitMetadata(prompt, untrusted),

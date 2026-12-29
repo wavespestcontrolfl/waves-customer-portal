@@ -157,7 +157,7 @@ export default function GrowthSection({
       )}
 
       <div className="mb-4 md:mb-5">
-        <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="growth" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && <LeadTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />}
         </KpiStrip>
       </div>

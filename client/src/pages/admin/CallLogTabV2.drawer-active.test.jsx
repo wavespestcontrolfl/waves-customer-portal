@@ -3,13 +3,16 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Link, MemoryRouter, useLocation } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../components/admin/Customer360ProfileV2", () => ({
   default: ({ customerId }) => <div data-testid="call-log-c360-drawer">{customerId}</div>,
 }));
 
 import CallLogTabV2 from "./CallLogTabV2";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 function RetainedCallsHarness() {
   const location = useLocation();

@@ -3,6 +3,7 @@ const { autoDispatchBoxPatch, releaseAskedTimePatch } = require('../services/aut
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const { PAYER_UNCONFIRMED_SQL } = require('../services/booking-payer');
 const { loadGpsOnSiteMinutes, resolveVisitTimeOnSite } = require('../services/visit-time-on-site');
 const { applyAssignable, assertAssignableTechnician, isAssignable, absentTechDays } = require('../services/technician-eligibility');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
@@ -66,6 +67,8 @@ const {
 } = require('../services/scheduling/schedule-notes-and-alerts');
 const {
   loadWalletMethodsForGap,
+  walletCanBeCharged,
+  noCardOnFile,
   startDayViewBatches,
   resolveBatchStopAutopay,
   resolveBatchStopOpenInvoices,
@@ -155,7 +158,7 @@ const {
   formatETDay, formatETDate, formatETTime, dateOnlyString,
 } = require('../utils/datetime-et');
 const { calculateBoundedTrackingEta } = require('../services/customer-tracking-eta');
-const { customerOnAutopay, isBankMethodType, isExpiredCardMethod } = require('../services/autopay-eligibility');
+const { customerOnAutopay } = require('../services/autopay-eligibility');
 const { resolveBillingLane, duesCoverNewSeries, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
 const { billByInvoiceDemotedPrediction } = require('../services/completion-charge-verdict');
 const { billByInvoiceProposalAwaitingWin } = require('../services/bill-by-invoice');
@@ -1854,20 +1857,18 @@ async function recordOfficeMoveIntent(conn, ids, body) {
 // the next 14 days) and the stored "customer asked for this time" choice (`customerAskedTime`), for the visit card and the
 // edit window, plus whether the customer's 24-hour reminder will go out (`reminder24hOn`, for the phone-script hint). ONE bulk read
 // per fact for the whole payload (time-promise.loadOfficeToldFields), never per row.
-// A technician's feed is the field view and gets neither. Never throws: a failed read leaves the payload as is.
+// A technician's feed is the field view and gets only `told`, and only with GATE_BOOKING_ROUTE_OFFERS on (a stop
+// may then start later than the hour its customer was told). Never throws: a failed read leaves the payload as is.
 async function attachOfficeToldFields(req, rows) {
   try {
-    if (isTechnicianRequest(req) || !Array.isArray(rows) || !rows.length) return;
+    if (!Array.isArray(rows) || !rows.length) return;
+    const technician = isTechnicianRequest(req);
+    if (technician && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn()) return;
     const fields = await require('../services/time-promise').loadOfficeToldFields(db, rows);
-    const saveGuardEnabled = require('../config/feature-gates').saveTimePromiseGuardLive?.() === true;
+    const guard = !technician && require('../config/feature-gates').saveTimePromiseGuardLive?.() === true ? { saveTimePromiseGuard: true } : {};
     for (const row of rows) {
-      const found = fields.get(row.id);
-      if (saveGuardEnabled) row.saveTimePromiseGuard = true;
-      if (!found) continue;
-      if (found.customerAskedTime !== undefined) row.customerAskedTime = found.customerAskedTime;
-      if (found.autoDispatchLocked !== undefined) row.autoDispatchLocked = found.autoDispatchLocked;
-      if (found.told) row.told = found.told;
-      if (found.reminder24hOn !== undefined) row.reminder24hOn = found.reminder24hOn;
+      const found = fields.get(row.id) || {};
+      Object.assign(row, guard, technician ? found.told && { told: found.told } : found);
     }
   } catch (err) {
     logger.warn(`[admin-schedule] told fields failed (${err.code || err.name || 'error'})`);
@@ -6688,7 +6689,6 @@ async function enrichBillingLaneWithWalletGap({
   billingLane, svc, alerts, completionContext = null, checkoutInvoice = null, preloadedPaymentMethodsPromise,
 }) {
   const customerId = svc?.customer_id;
-  const achStatus = svc?.ach_status;
   // Auto Pay never collects a visit from a won Bill-by-invoice proposal
   // (owner 2026-10-30, bill-by-invoice.js): a promised charge reads as an
   // invoice on both feeds, before anything below reads the prediction.
@@ -6752,21 +6752,7 @@ async function enrichBillingLaneWithWalletGap({
   if (!needsWallet) return billingLane;
   let hasChargeableMethod = true;
   try {
-    const methods = await loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPromise);
-    hasChargeableMethod = methods.some((m) => {
-      if (isBankMethodType(m.method_type)) {
-        if (achStatus && achStatus !== 'active') return false;
-        return !['pending_verification', 'verification_failed'].includes(m.ach_status);
-      }
-      // Legacy rows carry 2-digit years — normalize BEFORE the expiry check,
-      // as the default-swap route does, or a valid '12/32' card reads as
-      // year 32 and isExpiredCardMethod fails closed.
-      const rawYear = parseInt(m.exp_year, 10);
-      return !isExpiredCardMethod({
-        ...m,
-        exp_year: Number.isFinite(rawYear) && rawYear < 100 ? rawYear + 2000 : m.exp_year,
-      });
-    });
+    hasChargeableMethod = walletCanBeCharged(await loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPromise), svc?.ach_status);
   } catch { hasChargeableMethod = true; }
   // Will an invoice actually EXIST? The prediction answers what the visit
   // would bill; only shouldAutoInvoiceCompletion answers whether anything
@@ -7436,7 +7422,7 @@ router.get('/', async (req, res, next) => {
         'scheduled_services.*',
         'bill_to_payer.id as billed_to_payer_id',
         'bill_to_payer.display_name as billed_to_payer_name',
-        'bill_to_payer.company_name as billed_to_payer_company',
+        'bill_to_payer.company_name as billed_to_payer_company', db.raw(PAYER_UNCONFIRMED_SQL),
         'customers.first_name', 'customers.last_name', 'customers.phone as customer_phone',
         // Visit-specific stamped address (call bookings for a secondary/
         // rental property) wins over the customer's primary mirror — same
@@ -7897,9 +7883,9 @@ router.get('/', async (req, res, next) => {
         // mirrors the server's completion billing on this flag.
         followupIncluded: s.followup_included === true,
         billingLane,
-        payerId: s.payer_id || null,
-        poNumber: s.po_number || null,
-        selfPayOverride: s.self_pay_override === true,
+        payerId: s.payer_id || null, poNumber: s.po_number || null,
+        selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
+        noCardOnFile: await noCardOnFile(db, s, paymentMethodsBatchPromise),
         // Resolved ACTIVE Bill-To (or null = self-pay) — see the join above.
         billedToPayer: s.billed_to_payer_id
           ? {
@@ -8239,7 +8225,7 @@ router.get('/week', async (req, res, next) => {
         db.raw("to_char(scheduled_services.scheduled_date, 'YYYY-MM-DD') as scheduled_date_ymd"),
         'scheduled_services.visit_id', 'closeout_packet.id as closeout_packet_id', 'closeout_packet.status as closeout_packet_status',
         'closeout_visit.behavior_version as visit_behavior_version',
-        'bill_to_payer.id as billed_to_payer_id', 'bill_to_payer.display_name as billed_to_payer_name', 'bill_to_payer.company_name as billed_to_payer_company',
+        'bill_to_payer.id as billed_to_payer_id', 'bill_to_payer.display_name as billed_to_payer_name', 'bill_to_payer.company_name as billed_to_payer_company', db.raw(PAYER_UNCONFIRMED_SQL),
         'scheduled_services.service_id', 'scheduled_services.is_callback',
         'scheduled_services.service_type', 'scheduled_services.status',
         'scheduled_services.window_start', 'scheduled_services.window_end',
@@ -8543,9 +8529,9 @@ router.get('/week', async (req, res, next) => {
           createInvoiceOnComplete: !!s.create_invoice_on_complete,
           followupIncluded: s.followup_included === true,
           billingLane,
-        payerId: s.payer_id || null,
-        poNumber: s.po_number || null,
-        selfPayOverride: s.self_pay_override === true,
+        payerId: s.payer_id || null, poNumber: s.po_number || null,
+        selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
+          noCardOnFile: await noCardOnFile(db, s, paymentMethodsLoaderForGap),
           // Resolved ACTIVE Bill-To (or null = self-pay) — same shape as the
           // day payload so the sheets' payer guards work from either view.
           billedToPayer: s.billed_to_payer_id
@@ -9503,9 +9489,9 @@ async function planCreateSeriesDates(conn, {
 // that line moves that visit up instead of booking. null = no fold (gate off, a recurring booking, not a re-service, not a
 // free one without add-on lines, no plan visit in range); otherwise services/reservice-fold.js moveFoldTarget's { moved, answer | warning }.
 async function officeReserviceFold({ req, customerId, serviceKey, isRecurring, isCallback, scheduledDate, windowStart, free,
-  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes, parsedOnSiteContact }) {
+  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes, parsedOnSiteContact, payerStamp }) {
   if (require('../config/feature-gates').reserviceFoldLive?.() !== true) return null;
-  if (parsedOnSiteContact?.action === 'set') return null;
+  if ([parsedOnSiteContact?.action === 'set', Object.keys(payerStamp).length].some(Boolean)) return null; // a moved plan visit keeps its own bill-to
   const fold = require('../services/reservice-fold');
   const lane = fold.foldLaneForServiceKey(serviceKey);
   if (isRecurring || !isCallback || !free || !lane || !customerId) return null;
@@ -9605,7 +9591,7 @@ async function scheduleCreateHandler(req, res, next) {
         { code: 'INVALID_APPOINTMENT_WINDOW' },
       );
     }
-    void windowStartRaw; void windowEndRaw;
+    void windowStartRaw; void windowEndRaw; const payerStamp = await require('../services/booking-payer').bookingPayerStamp(req.body);
     if (!customerId || !scheduledDate || !serviceType) return res.status(400).json({ error: 'customerId, scheduledDate, serviceType required' });
 
     // GitHub round 4 P0 (PR #4656): mirrors calculateUpdateFinancials
@@ -10113,12 +10099,12 @@ async function scheduleCreateHandler(req, res, next) {
     // dues coverage never applies (membershipDuesCoverVisit is payer-
     // guarded) — so stripping the price would underbill the payer's invoice
     // down to the monthly_rate fallback or nothing (Codex r8 P1). The
-    // booking-time signal is the customer's DEFAULT payer: per-job payers
-    // only attach post-booking via the payer PATCH, and an office attaching
-    // one to an already-stripped member row must (re)price the row there —
+    // booking-time signal is the payer chosen here, else the customer's
+    // default; an office attaching one later (the payer PATCH)
+    // to an already-stripped member row must (re)price the row there —
     // the schedule card's payer prediction surfaces the missing amount.
     const memberSeriesCovered = bookingBillingTermEffective !== 'prepay_annual'
-      && duesCoverNewSeries(customer) && !!isRecurring;
+      && duesCoverNewSeries({ ...customer, ...payerStamp }) && !!isRecurring;
     const createInvoiceStamp = memberSeriesCovered ? false : createInvoiceEffective;
     // A priced ADD-ON riding a covered member visit keeps a price stamp so
     // the one-per-series review alert fires and Charge Now surfaces the
@@ -10330,7 +10316,7 @@ async function scheduleCreateHandler(req, res, next) {
       // or found = undefined (the plan visit keeps its own).
       bookingProperty, technicianId: assignmentMode === 'unassigned' ? null : (resolvedTechId || undefined),
       notifyCustomer: sendConfirmationSms === undefined ? true : !!sendConfirmationSms,
-      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact,
+      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact, payerStamp,
     });
     if (reserviceFold?.moved) return res.status(200).json(reserviceFold.answer);
     if (reserviceFold?.warning) bookingWarnings.push(reserviceFold.warning);
@@ -10781,7 +10767,7 @@ async function scheduleCreateHandler(req, res, next) {
       if (cols.primary_line_price && pricing.primaryBase != null) insertData.primary_line_price = pricing.primaryBase;
       if (cols.urgency) insertData.urgency = urgency || 'routine';
       if (cols.internal_notes && internalNotes) insertData.internal_notes = internalNotes;
-      stampCallLogSource(insertData, cols, req.sourceCallLogId);
+      stampCallLogSource(insertData, cols, req.sourceCallLogId); Object.assign(insertData, payerStamp);
       if (cols.is_callback) insertData.is_callback = resolvedIsCallback || false;
       Object.assign(insertData, askedTimeStamp(cols, customerAskedTime));
       if (officeCustomerRequest && cols.customer_request && cols.customer_request_source) {
@@ -10971,7 +10957,7 @@ async function scheduleCreateHandler(req, res, next) {
         // Carry callback status + suppression onto recurring children: if an
         // operator turns a re-service into a repeating cadence, every future
         // visit must stay free and report as a callback (not bill monthly dues).
-        if (cols.is_callback) childData.is_callback = resolvedIsCallback || false;
+        if (cols.is_callback) childData.is_callback = resolvedIsCallback || false; Object.assign(childData, payerStamp);
         // The office's "customer asked for this time" box marks the FIRST visit only (owner 2026-11-26: "if this is
         // clicked, it should only be for the first visit"): the later visits stay free for the night run.
         if (cols.estimated_price) {
@@ -11070,7 +11056,7 @@ async function scheduleCreateHandler(req, res, next) {
           // above for the full rationale; null off, or nothing to restack.
           const boosterRestack = restackLiveVisitFinancials(pricing, boosterAddonLines);
           // Boosters off a re-service line inherit the same callback suppression.
-          if (cols.is_callback) boosterData.is_callback = resolvedIsCallback || false;
+          if (cols.is_callback) boosterData.is_callback = resolvedIsCallback || false; Object.assign(boosterData, payerStamp);
           // The asked box marks the first visit only (owner 2026-11-26), never a booster.
           // Booster rows are is_recurring:false — completion treats them as
           // one-off visits that BILL their own price, never as dues-covered
@@ -11722,7 +11708,7 @@ async function scheduleCreateHandler(req, res, next) {
         await sendBookingConfirmations(require('../services/appointment-reminders'), db, createdAppointments, { ...req.body, customerId });
 
         // Office opted in to the secure-card / Auto Pay setup text (the
-        // "Text card-on-file link" checkbox, OFF by default). Parent visit
+        // "Text card link" checkbox, or the card ask locked on for a new customer). Parent visit
         // only — a recurring series must never fan the link out per
         // occurrence; every policy check (payer exemption, saved-card
         // auto-secure, one-text-ever claim, gate + template levers) lives
@@ -25200,6 +25186,12 @@ router.put('/:id/status', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The day an optimize endpoint works on. A stop moved later after its customer was told still closes with its told window.
+async function optimizeDayStops({ select, ...options }) {
+  const stops = await dayStopsQuery(db, { ...options, select: ['scheduled_services.scheduled_date', ...select] });
+  return require('../services/scheduling/told-window').withToldRanges(db, stops);
+}
+
 /**
  * Today's decision, re-run at the CURRENT ET minute under the write locks.
  * A no-op for any other date (nothing about a future day goes stale as the
@@ -25292,7 +25284,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
     // Shared day-stops scaffold (services/scheduling/day-stops) — same rows as
     // the inline query it replaced: same status exclusions, same select list,
     // same stamped-address divergence guard on the coordinate fallback.
-    const services = await dayStopsQuery(db, {
+    const services = await optimizeDayStops({
       dateStr,
       technicianId: technicianId || null,
       excludeStatuses: ['cancelled', 'completed'],
@@ -25507,7 +25499,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
     // Plus route-reorder.js's own window-guard select (window_start/end,
     // estimated_duration_minutes, route_order, created_at) — see /optimize
     // above for the motivating 2026-09-12/13/14 preview defect.
-    const services = await dayStopsQuery(db, {
+    const services = await optimizeDayStops({
       dateStr,
       technicianId,
       excludeStatuses: ['cancelled', 'completed'],
@@ -26436,9 +26428,10 @@ router.get('/:id/estimate-source', async (req, res, next) => {
 
 // GET /api/admin/schedule/card-request-availability — are BOTH dark
 // levers of the secure-card lane on (env gate + active SMS template)?
-// The New Appointment modal hides its "Text card-on-file link" checkbox
+// The New Appointment modal hides its "Text card link" checkbox
 // on false (Codex #2921 P2: an offered option that silently no-ops while
-// the lane is dark reads as a sent link). No per-visit data — the
+// the lane is dark reads as a sent link). No per-visit data (customerId only
+// answers whether the card ask is locked for that customer) — the
 // router-level requireTechOrAdmin gate is sufficient.
 router.get('/card-request-availability', async (req, res, next) => {
   try {
@@ -26448,7 +26441,9 @@ router.get('/card-request-availability', async (req, res, next) => {
     // is present ONLY while that gate is on, so a dark gate answers the
     // exact body it always did. It follows the same lane readiness.
     const gates = require('../config/feature-gates');
-    const payload = { enabled };
+    const payload = { enabled, ...await require('../services/booking-payer').accountPayer(req) };
+    // New customer, no card on file: the window locks the ask on (owner 2026-12-29).
+    if (enabled && await require('../services/new-customer-card-ask').newCustomerCardAskRequired(req.query.customerId || null)) payload.cardRequired = true;
     if (gates.inPersonCardLive()) payload.inPerson = enabled;
     if (gates.onsiteContactAutoTextsLive()) payload.onsiteContactAutoTextsEnabled = true;
     // The bait station visits New Appointment books beside a pest visit, for one sheet to finish.

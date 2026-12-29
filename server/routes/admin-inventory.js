@@ -9,7 +9,7 @@ const productPhotos = require('../services/product-photos');
 const { largeProductPicture, productThumb } = require('../services/product-thumbs');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
-const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
+const { countActiveRestockRequests, restockMeta, whereActiveRestock } = require('../services/inventory-restock-queue');
 const itemAsks = require('../services/item-asks');
 const itemLookups = require('../services/item-lookups');
 const itemFinds = require('../services/item-lookup-finds');
@@ -36,6 +36,7 @@ const {
   packPriceChange,
   parsePackCount,
   parsePackSize,
+  packUnitPrices,
   unitPriceBreakdown,
 } = require('../services/product-costing');
 const { shippingFor } = require('../services/price-scan/shipping-rules');
@@ -607,19 +608,18 @@ function mapProduct(product, vendorPricing = []) {
   const isLiquid = looksLiquidProduct(product);
   const enrichedPricing = vendorPricing.map((vp) => ({
     ...vp,
-    unitPrices: unitPriceBreakdown(vp.price, vp.quantity, {
+    unitPrices: packUnitPrices(vp.price, vp.quantity, {
       isLiquid,
       referencePerOz: vp.normalizedUnitPrice,
-    })?.units || null,
+    }),
   }));
-  const bestRow = enrichedPricing.find((vp) => vp.isBest) || enrichedPricing[0] || null;
+  const bestRow = enrichedPricing.find((vp) => vp.isBest) || enrichedPricing[0] || {};
   // Fall back to the catalog pack size only under the same authoritative-price
   // guard, so a rejected (stale-quantity) best row isn't re-derived unguarded.
-  const unitPrices = bestRow?.unitPrices
-    || unitPriceBreakdown(product.best_price, product.container_size, {
-      isLiquid,
-      referencePerOz: bestRow?.normalizedUnitPrice,
-    })?.units
+  // A counted product has none here: its saved cost each (costPerUnit) is the figure job costs use.
+  const measure = { isLiquid, referencePerOz: bestRow.normalizedUnitPrice };
+  const unitPrices = unitPriceBreakdown(bestRow.price, bestRow.quantity, measure)?.units
+    || unitPriceBreakdown(product.best_price, product.container_size, measure)?.units
     || null;
   return {
     id: product.id,
@@ -927,34 +927,39 @@ function productMatchesWord(word, isAdminRequest) {
 // The stock tabs and Missing Documents: each list (GET /) and its count (GET /stats) read one rule.
 const STOCK_RULES = new Map([
   ['in', 'inventory_on_hand > 0'],
-  ['low', 'inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold'],
+  ['low', 'active IS NOT FALSE AND inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold'],
   ['missing_documents', MISSING_DOCUMENTS_SQL],
 ]);
+// The Products list and its counts leave out a switched-off product with no stock (owner 2026-12-29). A search still finds it.
+// An archived product is switched off with no stock too, and Archived must still list it.
+const LISTED_SQL = '(active IS NOT FALSE OR archived_at IS NOT NULL OR COALESCE(inventory_on_hand, 0) <> 0)';
 
 function buildInventoryListQuery(params, isAdminRequest) {
-  const { search, category, stock, sort = 'name' } = params;
+  const { search, category, stock, sort } = params;
   // A technician's list carries no price or pricing flag, so a sort or a
   // filter on one would give the hidden value back as an order or a subset.
   const needsPricing = isAdminRequest ? params.needsPricing : undefined;
   let query = db('products_catalog');
   // A linked product lists first, then products matched by name: a link opens
   // past page one, and a picker that shows a few rows keeps the one typed.
-  if (UUID_RE.test(String(params.productId || ''))) query = query.orderByRaw('(id = ?) DESC', [params.productId]);
+  const linkedId = UUID_RE.test(params.productId) ? params.productId : null;
+  if (linkedId) query = query.orderByRaw('(id = ?) DESC', [linkedId]);
   if (search) query = query.orderByRaw('CASE WHEN name ILIKE ? THEN 0 ELSE 1 END', [`%${String(search).trim()}%`]);
   query = query.orderBy(isAdminRequest && sort === 'price' ? 'best_price' : 'name').orderBy('id');
-  if (!isAdminRequest) query = query.where('tech_selectable', true);
-  for (const word of String(search || '').split(/\s+/).filter(Boolean)) {
-    query = query.where(productMatchesWord(word, isAdminRequest));
-  }
+  // Archived is the owner's list, so a technician asking for it gets nothing.
+  if (!isAdminRequest) query = query.where('tech_selectable', true).whereNull('archived_at');
+  const words = String(search || '').split(/\s+/).filter(Boolean);
+  for (const word of words) query = query.where(productMatchesWord(word, isAdminRequest));
+  if (params.listed === '1' && !words.length) query = query.whereRaw(`(${LISTED_SQL} OR id = ?::uuid)`, [linkedId]);
   if (category) query = query.where('category', category);
-  if (needsPricing === 'true') query = query.where('needs_pricing', true);
   // "Priced" is the card's rule (GET /stats): a reviewed price. A product
   // flagged for a price review lists under Needs Price, even while an older
   // best_price remains (metrics audit 2026-11-01).
-  if (needsPricing === 'false') query = query.where('needs_pricing', false);
+  if (['true', 'false'].includes(needsPricing)) query = query.where('needs_pricing', needsPricing === 'true');
   if (STOCK_RULES.has(stock)) query = query.whereRaw(STOCK_RULES.get(stock));
   // A duplicate merged into another product is that product now, so it is not listed on its own.
-  return query.whereNull('merged_into_id');
+  // Archived products list only under Archived.
+  return query.whereNull('merged_into_id').whereRaw('(archived_at IS NOT NULL) = ?', [stock === 'archived']);
 }
 
 // =========================================================================
@@ -1006,7 +1011,7 @@ router.get('/', async (req, res, next) => {
       products: products.map((p) => {
         // Only the Products tab shows pictures; every picker reads this list too.
         const photo = req.query.photos === '1' ? { photoUrl: productThumb(p.name) } : {};
-        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), missingDocuments: missingDocuments(p), labelSourceNote: p.label_source_note, ...photo };
+        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), missingDocuments: missingDocuments(p), labelSourceNote: p.label_source_note, archivedAt: p.archived_at, ...photo };
         return isAdminRequest ? mapped : stripOwnerPricing(mapped);
       }),
       total: parseInt(totalCount),
@@ -2318,15 +2323,16 @@ const SAVED_PRICE_COLUMNS = {
 };
 function comparedWithSaved(row, offered, product) {
   const price = numberOrNull(row.saved_price);
-  if (!(price > 0)) return { savedPrice: null, savedPack: null, unitChange: null };
+  const isLiquid = looksLiquidProduct(product);
+  const unitPrices = packUnitPrices(offered.price, offered.quantity, { isLiquid });
+  if (!(price > 0)) return { savedPrice: null, savedPack: null, savedUnitPrices: null, unitPrices, unitChange: null };
+  const saved = { price, quantity: row.saved_quantity, referencePerOz: storedUnitCostPerOz(row.saved_unit_price, row.saved_unit) };
   return {
     savedPrice: price,
     savedPack: row.saved_quantity,
-    unitChange: packPriceChange(
-      { price, quantity: row.saved_quantity, referencePerOz: storedUnitCostPerOz(row.saved_unit_price, row.saved_unit) },
-      offered,
-      { isLiquid: looksLiquidProduct(product) },
-    ),
+    savedUnitPrices: packUnitPrices(price, saved.quantity, { isLiquid, referencePerOz: saved.referencePerOz }),
+    unitPrices,
+    unitChange: packPriceChange(saved, offered, { isLiquid }),
   };
 }
 
@@ -2704,7 +2710,8 @@ router.get('/service-usage', async (req, res, next) => {
       .select('service_product_usage.*', 'products_catalog.name as product_name',
         'products_catalog.best_price', 'products_catalog.best_vendor',
         'products_catalog.container_size', 'products_catalog.cost_per_unit',
-        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.unit_weight_oz', 'products_catalog.inventory_unit')
+        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.unit_weight_oz', 'products_catalog.inventory_unit',
+        'products_catalog.category', 'products_catalog.subcategory', 'products_catalog.formulation')
       .orderBy('service_type');
 
     // Group by service type
@@ -2721,6 +2728,11 @@ router.get('/service-usage', async (req, res, next) => {
         // and the [usage:...] costing tags in them (product-costing.js).
         notes: u.notes || null,
         bestPrice: u.best_price, bestVendor: u.best_vendor,
+        unitPrices: packUnitPrices(u.best_price, u.container_size, {
+          isLiquid: looksLiquidProduct({ ...u, name: u.product_name }),
+          referencePerOz: Number(u.unit_size_oz) > 0 ? Number(u.best_price) / Number(u.unit_size_oz) : undefined,
+        }),
+        costPerUnit: numberOrNull(u.cost_per_unit), costUnit: u.cost_unit || null,
         costSource: costLine.source || 'missing',
         costWarning: costLine.warning || null,
         costPerApp: cost > 0 ? Math.round(cost * 100) / 100 : null,
@@ -2805,7 +2817,7 @@ router.post('/aliases', async (req, res, next) => {
 router.get('/stats', async (req, res, next) => {
   try {
     const [productStats] = await db('products_catalog')
-      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).whereNull('merged_into_id').select(
+      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).whereNull('merged_into_id').whereNull('archived_at').whereRaw(LISTED_SQL).select(
       db.raw('COUNT(*) as total_products'),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
@@ -2813,6 +2825,7 @@ router.get('/stats', async (req, res, next) => {
       db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('low')}) as low_stock`),
       db.raw(`COUNT(*) FILTER (WHERE ${MISSING_DOCUMENTS_SQL}) as missing_documents`),
       db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
+      db.raw('(SELECT COUNT(*) FROM products_catalog WHERE archived_at IS NOT NULL AND merged_into_id IS NULL) as archived'),
     );
 
     // A count that cannot be read is null, and the page shows it as unknown:
@@ -2873,6 +2886,7 @@ router.get('/stats', async (req, res, next) => {
         inStock: parseInt(productStats.in_stock || 0),
         lowStock: parseInt(productStats.low_stock || 0),
         missingDocuments: parseInt(productStats.missing_documents),
+        archived: parseInt(productStats.archived || 0),
         avgPrice: productStats.avg_price,
       },
       approvals: approvalStats && vendorUpdates != null ? { pending: parseInt(approvalStats.pending || 0) + parseInt(vendorUpdates), approved: parseInt(approvalStats.approved || 0), rejected: parseInt(approvalStats.rejected || 0) } : null,
@@ -4003,9 +4017,9 @@ const PRODUCT_RECORDS = [
   ['product_restock_requests', 'restock requests'],
   ['purchase_receipt_lines', 'purchase receipts'],
 ];
-async function productRecordLabels(trx, productId) {
+async function productRecordLabels(trx, productId, records = PRODUCT_RECORDS) {
   const labels = new Set();
-  for (const [table, label, only = () => {}] of PRODUCT_RECORDS) {
+  for (const [table, label, only = () => {}] of records) {
     if (await trx(table).where({ product_id: productId }).modify(only).first('id')) labels.add(label);
   }
   return [...labels];
@@ -4033,6 +4047,58 @@ router.delete('/:id', async (req, res, next) => {
     next(err);
   }
 });
+
+// What still needs a product in use: archiving it would take it out of a plan or an order without a word.
+const PRODUCT_IN_USE = [
+  ['product_restock_requests', 'an open order', (q) => q.whereIn('id', (active) => whereActiveRestock(
+    active.select('prr.id').from('product_restock_requests as prr').leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id'), true,
+  ))],
+  ['service_product_usage', 'a service that uses it'],
+  ['protocol_template_products', 'a protocol that uses it'],
+  ['lawn_protocol_products', 'a protocol that uses it'],
+];
+const PRODUCT_NOT_FOUND = { status: 404, error: 'Product not found' };
+
+async function archiveProduct(trx, product) {
+  if (product.archived_at) return null;
+  const labels = await productRecordLabels(trx, product.id, PRODUCT_IN_USE);
+  if (Number(product.inventory_on_hand || 0) !== 0) labels.unshift('stock on hand');
+  if (labels.length) {
+    return { status: 409, error: `${product.name} still has ${new Intl.ListFormat('en').format(labels)}, so it was not archived.` };
+  }
+  return { archived_at: trx.fn.now(), active: false, active_before_archive: product.active !== false };
+}
+
+async function restoreProduct(trx, product) {
+  if (!product.archived_at) return null;
+  if (product.active_before_archive && await inventoryOperations.findActiveProductByExactName(trx, product.name)) {
+    return { status: 409, error: `Another product is now named ${product.name}, so it was not restored.` };
+  }
+  return { archived_at: null, active: product.active_before_archive, active_before_archive: null };
+}
+
+// `change` answers the columns to save, a refusal ({ status, error }), or null when there is nothing to do.
+const archiveRoute = (action, change) => async (req, res, next) => {
+  try {
+    const refusal = await db.transaction(async (trx) => {
+      // The lock every new product takes, before the row: no second product takes the name while this one comes back.
+      await inventoryOperations.lockCatalogCreate(trx);
+      const product = await trx('products_catalog').where({ id: req.params.id }).forUpdate().first();
+      const saved = product ? await change(trx, product) : PRODUCT_NOT_FOUND;
+      if (!saved || saved.error) return saved;
+      await trx('products_catalog').where({ id: product.id }).update({ ...saved, updated_at: trx.fn.now() });
+      await require('../services/audit-log').recordAuditEvent({
+        actor_type: 'technician', actor_id: req.technicianId || null, action: `products_catalog.${action}`,
+        resource_type: 'products_catalog', resource_id: String(product.id), metadata: { product: product.name }, critical: true, trx,
+      });
+      return null;
+    });
+    if (refusal) return res.status(refusal.status).json({ error: refusal.error });
+    res.json({ success: true });
+  } catch (err) { next(err); }
+};
+router.post('/:id/archive', requireAdmin, archiveRoute('archived', archiveProduct));
+router.post('/:id/restore', requireAdmin, archiveRoute('restored', restoreProduct));
 
 // =========================================================================
 // PUT /service-usage/:id — update a service product usage mapping

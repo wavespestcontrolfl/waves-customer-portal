@@ -584,6 +584,17 @@ test('feasibility guard: a same-customer same-slot pair merges into one stop (ph
   expect(violatesWindowFeasibility(RO, [a, bOtherCustomer, c], [a, bOtherCustomer, c])).toBe(true);
 });
 
+test('feasibility guard: a co-visit pair reached after either row\'s told window ends is late in both orders', () => {
+  const { violatesWindowFeasibility } = require('../services/route-reorder')._internals;
+  const RO = require('../services/route-optimizer');
+  const booked = stop('booked', { customer_id: 'cust_b', window_start: '13:00', window_end: '14:00', lat: 1, lng: 1 });
+  const toldNoon = { ...booked, id: 'told', arrivalRange: { startMin: 780, endMin: 840 } }; // told noon to 2 PM
+  for (const rows of [[booked, toldNoon], [toldNoon, booked]]) {
+    expect(violatesWindowFeasibility(RO, rows, rows, null, 14 * 60 + 30)).toBe(true);
+    expect(violatesWindowFeasibility(RO, rows, rows, null, 13 * 60)).toBe(false);
+  }
+});
+
 test('the day load selects customer_id — required for the co-visit collapse (phantom-hour fix)', async () => {
   stopsByDate['2026-08-18'] = backtrackDay();
   await runRouteReorder({ now: NOW });

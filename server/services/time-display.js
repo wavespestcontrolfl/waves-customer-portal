@@ -10,6 +10,7 @@
  */
 
 const { loadTimeDisplay } = require('./time-promise');
+const { toldStarts } = require('./scheduling/told-window');
 const logger = require('./logger');
 
 // The one shared wording every customer screen shows in place of the hour (owner 2026-11-05 "D2 a").
@@ -68,13 +69,18 @@ function dayOnlyFields(dayOnly) {
  * date still has to match. Every other body (an hour was echoed, hour shown now, any failure) is returned as
  * it came, so the comparison is exactly today's. A visit that crossed the 24-hour cutoff after the page loaded now shows
  * its hour, so the blank body fails the match and the customer reloads to see it. `stop` is the page's grouped stop
- * (dayOnlyVisit), so the confirm judges the stop the same way the page did.
+ * (dayOnlyVisit), so the confirm judges the stop the same way the page did. A body that echoes the hour the customer was
+ * told, for a visit moved later since (told-window.js), stands for the current start too: the app shows the told hour.
  */
 async function shownSlotFor(conn, row, shown, stop = {}) {
   const body = shown || {};
-  if (body.windowStart != null && body.windowStart !== '') return body;
   if (!row || !row.window_start) return body;
-  return (await dayOnlyVisit(conn, row, stop)) ? { ...body, windowStart: String(row.window_start).slice(0, 5) } : body;
+  const current = { ...body, windowStart: String(row.window_start).slice(0, 5) };
+  if (body.windowStart != null && body.windowStart !== '') {
+    const told = (await toldStarts(conn, [row])).get(String(row.id));
+    return told && told === String(body.windowStart).slice(0, 5) ? current : body;
+  }
+  return (await dayOnlyVisit(conn, row, stop)) ? current : body;
 }
 
 module.exports = { ARRIVAL_NOTE, dayOnlyIds, dayOnlyVisit, dayOnlyFields, shownSlotFor };

@@ -51,6 +51,11 @@ jest.mock('../services/autopay-eligibility', () => ({
   customerOnAutopay: (...args) => mockOnAutopay(...args),
 }));
 
+const mockAskRequired = jest.fn(async () => false);
+const mockAccountPayer = jest.fn(async () => ({}));
+jest.mock('../services/booking-payer', () => ({ ...jest.requireActual('../services/booking-payer'), accountPayer: (...args) => mockAccountPayer(...args) }));
+jest.mock('../services/new-customer-card-ask', () => ({ newCustomerCardAskRequired: (...args) => mockAskRequired(...args) }));
+
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
@@ -235,6 +240,24 @@ describe('GET /admin/schedule/card-request-availability', () => {
       response = await fetch(`${baseUrl}/admin/schedule/card-request-availability`);
       await expect(response.json()).resolves.toEqual({ enabled: false });
     });
+  });
+});
+
+describe('GET /admin/schedule/card-request-availability: the locked card ask', () => {
+  test('answers for the customer in the window, and never while no card link can go out', async () => {
+    jest.clearAllMocks();
+    mockLaneReady.mockResolvedValue(true);
+    mockAskRequired.mockImplementation(async (id) => id === 'new-customer');
+    stubTables({});
+    await withServer(async (baseUrl) => {
+      const read = async (query) => (await fetch(`${baseUrl}/admin/schedule/card-request-availability${query}`)).json();
+      expect(await read('?customerId=new-customer')).toEqual({ enabled: true, cardRequired: true });
+      mockAccountPayer.mockResolvedValueOnce({ payer: { id: 7 } });
+      expect(await read('?customerId=old-customer')).toEqual({ enabled: true, payer: { id: 7 } });
+      mockLaneReady.mockResolvedValue(false);
+      expect(await read('?customerId=new-customer')).toEqual({ enabled: false });
+    });
+    mockAskRequired.mockResolvedValue(false);
   });
 });
 
@@ -464,8 +487,9 @@ describe('source guards — booking hook and client defaults', () => {
     expect(getRoute.slice(0, 800)).toContain('technicianOwnsScheduledService(req, req.params.id)');
   });
 
-  test('the booking checkbox is OFF by default and only the first created group carries the flag', () => {
+  test('the booking checkbox is OFF unless the server locks it on, and only the first created group carries the flag', () => {
     expect(createModalSrc).toContain('const [sendCardLink, setSendCardLink] = useState(false);');
+    expect(createModalSrc).toContain('const cardRequired = cardAnswer.required;');
     // The first-group rule now lives in the firstGroupSendFlags helper: pin the
     // definition, the card flag that rides on it, and the call-site wiring, so the
     // guard still proves only the first created group carries the link.
@@ -478,7 +502,7 @@ describe('source guards — booking hook and client defaults', () => {
     expect(createModalSrc).toContain('resultsCount: results.length,');
     expect(createModalSrc).toContain('saved: createdGroupKeysRef.current, last: group === groups.at(-1),');
     // The checkbox must not render while the lane is dark (Codex #2921 P2).
-    expect(createModalSrc).toContain("adminFetch('/admin/schedule/card-request-availability')");
+    expect(createModalSrc).toContain("adminFetch(`/admin/schedule/card-request-availability?customerId=${");
     expect(createModalSrc).toContain('{cardLinkAvailable && (');
   });
 });

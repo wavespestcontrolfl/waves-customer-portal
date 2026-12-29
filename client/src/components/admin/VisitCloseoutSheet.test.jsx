@@ -63,8 +63,7 @@ it('retained terminal members need no form and one live member can close the vis
     ] };
   });
   mount();
-  fireEvent.click(await screen.findByRole('button', { name: 'Open form' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Save fixture form' }));
+  await save(); // the sheet opens on the one form still needed
   await screen.findByText('1 of 1 forms ready');
   expect(screen.queryByText('Lawn Care')).not.toBeInTheDocument();
   expect(screen.queryByText('Mosquito')).not.toBeInTheDocument();

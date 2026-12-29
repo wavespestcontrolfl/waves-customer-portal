@@ -107,7 +107,7 @@ async function fetchVisits(conn, customerId, receivedAt) {
       'ss.id', 'ss.service_type', 'ss.scheduled_date', 'ss.window_start', 'ss.reservation_service_mix',
       'ss.status', 'ss.en_route_at', 'ss.arrived_at', 'ss.completed_at', 'ss.cancelled_at', 't.name as tech_name',
     );
-  return rows.filter(isRelevantVisit);
+  return require('../scheduling/told-window').atToldStart(conn, rows.filter(isRelevantVisit));
 }
 
 async function visitLine(conn, row) {

@@ -5681,6 +5681,26 @@ function scheduleChangesSection(visitLoops) {
   return lines.length ? `${SCHEDULE_CHANGES_HEADER}\n${lines.join('\n')}\n` : '';
 }
 
+// The PROPERTY & PREFERENCES lines, shared with the email reply facts.
+function propertyPreferenceLines(prop) {
+  const propLine = (label, value) => {
+    const v = sanitizeSingleLine(value, 200);
+    return v && !EXEMPLAR_INJECTION_RE.test(v) && !hasBannedCustomerCopy(v) ? `- ${label}: ${v}` : null;
+  };
+  return prop ? [
+    propLine('Pets', prop.pets),
+    propLine('Pets secured plan', prop.petsSecuredPlan),
+    prop.irrigation ? propLine('Irrigation', `yes${prop.irrigationNotes ? ` — ${prop.irrigationNotes}` : ''}`) : null,
+    propLine('HOA', prop.hoaName ? `${prop.hoaName}${prop.hoaRestrictions ? ` — ${prop.hoaRestrictions}` : ''}` : null),
+    propLine('Access notes', prop.accessNotes),
+    propLine('Parking', prop.parkingNotes),
+    propLine('Special instructions', prop.specialInstructions),
+    (prop.gateCodeOnFile || prop.garageCodeOnFile || prop.lockboxOnFile)
+      ? `- Access codes on file: ${[prop.gateCodeOnFile && 'gate', prop.garageCodeOnFile && 'garage', prop.lockboxOnFile && 'lockbox'].filter(Boolean).join(', ')} (values are internal — never text them)`
+      : null,
+  ].filter(Boolean) : [];
+}
+
 /**
  * The fact block the drafter may draw from — and the EXACT same block the
  * verifier checks the draft against, so the two agree on what counts as
@@ -5881,23 +5901,7 @@ function buildFactsBlock(context, extras = {}) {
   // admin/customer-authored text → single-line sanitized, injection-screened.
   // Access codes are PRESENCE ONLY by aggregator contract (values never enter
   // a prompt).
-  const prop = context.propertyProfile;
-  const propLine = (label, value) => {
-    const v = sanitizeSingleLine(value, 200);
-    return v && !EXEMPLAR_INJECTION_RE.test(v) && !hasBannedCopy(v) ? `- ${label}: ${v}` : null;
-  };
-  const propLines = prop ? [
-    propLine('Pets', prop.pets),
-    propLine('Pets secured plan', prop.petsSecuredPlan),
-    prop.irrigation ? propLine('Irrigation', `yes${prop.irrigationNotes ? ` — ${prop.irrigationNotes}` : ''}`) : null,
-    propLine('HOA', prop.hoaName ? `${prop.hoaName}${prop.hoaRestrictions ? ` — ${prop.hoaRestrictions}` : ''}` : null),
-    propLine('Access notes', prop.accessNotes),
-    propLine('Parking', prop.parkingNotes),
-    propLine('Special instructions', prop.specialInstructions),
-    (prop.gateCodeOnFile || prop.garageCodeOnFile || prop.lockboxOnFile)
-      ? `- Access codes on file: ${[prop.gateCodeOnFile && 'gate', prop.garageCodeOnFile && 'garage', prop.lockboxOnFile && 'lockbox'].filter(Boolean).join(', ')} (values are internal — never text them)`
-      : null,
-  ].filter(Boolean) : [];
+  const propLines = propertyPreferenceLines(context.propertyProfile);
 
   // v10: fuller service history (up to 3 visits, longer notes + areas) —
   // "what did you do last time" is a routine text and 150 chars of one
@@ -7550,6 +7554,7 @@ module.exports = {
   buildUserPromptFromFacts,
   buildFactsBlock,
   reportDeliverySentences,
+  propertyPreferenceLines,
   renderVisitLoopsSection,
   scheduleChangesSection,
   SCHEDULE_CHANGES_HEADER,

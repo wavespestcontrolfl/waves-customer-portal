@@ -351,6 +351,7 @@ function customerListPath({ search, section, sortBy, sortDir, page, pageSize }, 
   return `/admin/customers?${params.toString()}`;
 }
 
+const ANY_WIDTH = { anyWidth: true };
 const lastListKey = (query) => `customers:${query}`;
 const customerQueryOf = ({ search, section, sortBy, sortDir, pageSize, page }, view) =>
   JSON.stringify([search, section, sortBy, sortDir, pageSize, page, view]);
@@ -536,19 +537,21 @@ function useDirectoryState(options, {
     };
   }, [query]);
 
-  const pending = isMobile && options.active && settledQuery !== query;
-  const ready = !pending && options.ready;
+  // Until the server answers, the rows on screen belong to the query before: never keep them as this one's.
+  const waiting = options.active && settledQuery !== query;
+  const ready = !waiting && options.ready;
+  const answered = options.active && ready;
+  useKeepLastList(lastListKey(query), list, answered, ANY_WIDTH);
+  const last = waiting ? readLastList(lastListKey(query), ANY_WIDTH) : null;
+  const held = Boolean(last);
   useTabReady("customers", options.active, ready);
-  useAdminTableScroll({ ...options, ready });
+  useAdminTableScroll({ ...options, ready: ready || held });
   const place = savedList?.options.query === query ? savedList : null;
-  useKeepLastList(lastListKey(query), list, options.active && ready);
-  const last = pending ? readLastList(lastListKey(query)) : null;
-  usePhoneListPosition(outlet, "customers", place, options.active && (ready || Boolean(last)), { query, tableState });
+  usePhoneListPosition(outlet, "customers", place, answered || held, { query, tableState });
   return {
-    initialLoad: !pending && loading,
-    held: Boolean(last),
+    held,
     list: last || list,
-    preview: pending && !last && <DirectoryPreview onOpen={onOpen}
+    preview: !held && (loading || (isMobile && waiting)) && <DirectoryPreview onOpen={onOpen}
       customers={sameDirectory(settledQuery, query) ? list.customers : []} search={tableState.search} />,
   };
 }
@@ -840,14 +843,6 @@ export default function CustomersPageV2() {
         return 0;
       });
   const sorted = [...sortedExact, ...approximateCustomers];
-
-  if (directory.initialLoad) {
-    return (
-      <div className="p-16 text-center text-ui-body text-ink-secondary">
-        Loading customers…
-      </div>
-    );
-  }
 
   const directoryOptions = {
     sortDir,

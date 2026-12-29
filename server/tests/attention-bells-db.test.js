@@ -272,9 +272,11 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
   });
 
   test('stock: running low clears on a restock, a missing unit once it is set', async () => {
+    const off = await insert('products_catalog', { name: 'Fixture Product Off', active: false, inventory_on_hand: 1, low_stock_threshold: 5, inventory_unit: 'gal' });
     const low = await insert('products_catalog', { name: 'Fixture Product Low', inventory_on_hand: 1, low_stock_threshold: 5, inventory_unit: 'gal' });
     const opened = await opensThenClears('stock-low:', low.id, () => change('products_catalog', low, { inventory_on_hand: 9 }), 'Back in stock');
     expect(opened).toMatchObject({ title: 'Inventory — Fixture Product Low is running low', body: '1 gal left' });
+    expect(await bell(`stock-low:${off.id}`)).toBeUndefined();
     const unit = await insert('products_catalog', { name: 'Fixture Product Unit', inventory_on_hand: 3, inventory_unit: null });
     await opensThenClears('stock-unit:', unit.id, () => change('products_catalog', unit, { inventory_unit: 'gal' }), 'Unit was set');
   });
@@ -305,6 +307,41 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     await change('payment_methods', card, { autopay_enabled: false });
     await run('card-expiring:');
     expect(await bell(`card-expiring:${card.id}`)).toMatchObject({ resolution: 'Card was updated or is no longer used' });
+  });
+
+  test('a withdrawn bank approval that stopped Auto Pay: rings by name until Auto Pay is on again, and again if it stops again', async () => {
+    const payer = await insert('customers', { first_name: 'Bea', last_name: 'Fixture', phone: '+15555557311', active: true, pipeline_stage: 'active_customer', autopay_enabled: false });
+    const key = `bank-approval-ended:${payer.id}`;
+    const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60 * 1000);
+    const revoked = { event_type: 'autopay_disabled', details: JSON.stringify({ source: 'ach_mandate_revoked' }) };
+    const turnedOn = { event_type: 'autopay_enabled', details: JSON.stringify({}) };
+    const record = (event, minutesAgo) => insert('autopay_log', { customer_id: payer.id, ...event, created_at: at(minutesAgo) });
+
+    await record(revoked, 50);
+    const opened = await opensThenClears('bank-approval-ended:', payer.id, async () => {
+      await record(turnedOn, 40);
+      await change('customers', payer, { autopay_enabled: true });
+    }, 'Auto Pay was switched on or off since, or they are no longer a customer');
+    expect(opened).toMatchObject({ category: 'billing', title: "Billing — Bea Fixture's Auto Pay stopped" });
+    expect(opened.metadata).toMatchObject({ customerId: payer.id, severity: 'needs-you' });
+
+    await record(revoked, 30);
+    await change('customers', payer, { autopay_enabled: false });
+    await run('bank-approval-ended:');
+    expect(await bell(key)).toMatchObject({ done_at: null, read_at: null });
+  });
+
+  test.each([
+    ['a person turned it off after that', [['ach_mandate_revoked', 50], [null, 10]], {}],
+    ['a removed card turned it off', [['payment_method_removed', 10]], {}],
+    ['the customer is no longer active', [['ach_mandate_revoked', 10]], { active: false }],
+  ])('Auto Pay that is off because %s does not ring', async (_name, offs, patch) => {
+    const payer = await insert('customers', { first_name: 'Bea', last_name: 'Fixture', phone: '+15555557312', active: true, pipeline_stage: 'active_customer', autopay_enabled: false, ...patch });
+    for (const [source, minutesAgo] of offs) {
+      await insert('autopay_log', { customer_id: payer.id, event_type: 'autopay_disabled', details: JSON.stringify(source ? { source } : {}), created_at: new Date(Date.now() - minutesAgo * 60 * 1000) });
+    }
+    await run('bank-approval-ended:');
+    expect(await bell(`bank-approval-ended:${payer.id}`)).toBeUndefined();
   });
 
   test('stock the forecast is short of rings however many other products are short', async () => {

@@ -5,6 +5,9 @@ import {
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDateOnly } from "../../lib/timezone";
+import KeptRows from "../../components/admin/KeptRows";
+import useKeptRead from "../../hooks/useKeptRead";
+import { PhoneListLoading } from "../../hooks/usePhoneListReturn";
 
 // Builders (admin only, read only). Which builders pull permits in unincorporated Manatee County, so the owner can pitch
 // pre-slab termite treatment. Pool builders come first. Nothing here is sent to anyone and no AI is used.
@@ -16,11 +19,12 @@ const KINDS = [
 
 // An error answer may carry no JSON body. A success whose body cannot be read (cut off on the way) is an error
 // too, so the page shows Try again, never a broken list.
+const readBuilders = (kind) => api(`/builders?kind=${kind}`);
 async function api(path) {
   const res = await adminFetch(`/admin/prospects${path}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `HTTP ${res.status}`);
+    throw Object.assign(new Error(body.error || `HTTP ${res.status}`), { status: res.status });
   }
   return res.json().catch(() => { throw new Error("The answer could not be read."); });
 }
@@ -37,24 +41,6 @@ export function summaryText(data, noun) {
   const { permits, builders, through } = data.week;
   const span = through ? `in the 7 days to ${shortDay(through)}` : "in the newest 7 days on file";
   return `${plural(permits, noun)} in unincorporated Manatee ${span}, from ${plural(builders, "builder")}.`;
-}
-
-// One request per kind. A late answer for a kind the owner already left is dropped.
-function useBuilders(kind) {
-  const [state, setState] = useState({ loading: true, error: "", data: null });
-  const latest = useRef(0);
-  const load = useCallback(() => {
-    const ticket = ++latest.current;
-    setState({ loading: true, error: "", data: null });
-    api(`/builders?kind=${kind}`)
-      .then((data) => ticket === latest.current && setState({ loading: false, error: "", data }))
-      .catch((err) => ticket === latest.current && setState({ loading: false, error: err.message, data: null }));
-  }, [kind]);
-  useEffect(() => {
-    load();
-    return () => { latest.current += 1; };
-  }, [load]);
-  return { ...state, load };
 }
 
 // Each read takes a number that is never used again (a kind switch clears `latest`, not `seq`), so a late answer for
@@ -84,8 +70,8 @@ function useJobSites(kind) {
 }
 
 function JobSites({ state, kind, onRetry }) {
-  if (!state || state.loading) return <div className="py-3 text-ui-body text-ink-secondary">Loading job sites…</div>;
-  if (state.error) return <ActionFeedback error onRetry={onRetry}>{state.error}</ActionFeedback>;
+  if (state?.error) return <ActionFeedback error onRetry={onRetry}>{state.error}</ActionFeedback>;
+  if (!state?.permits) return <PhoneListLoading>Loading job sites…</PhoneListLoading>;
   if (!state.permits.length) return <div className="py-3 text-ui-body text-ink-secondary">No job sites on file.</div>;
   return (
     <Table aria-label="Newest job sites" layout="records">
@@ -186,25 +172,30 @@ function BuilderTable({ data, kind, jobSites }) {
   );
 }
 
+function Builders({ data, active, jobSites }) {
+  // No permit on file yet (before the first county sync): no week and no 12-month claim to make.
+  if (!data.week) return <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No permits yet</div>;
+  return (
+    <>
+      <p className="mb-3 text-ui-body text-zinc-900">{summaryText(data, active.noun)}</p>
+      {data.builders.length === 0
+        ? <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">{active.empty}</div>
+        : <BuilderTable data={data} kind={active.key} jobSites={jobSites} />}
+    </>
+  );
+}
+
 export default function BuilderProspectsPage({ view: kind }) {
   const active = KINDS.find((entry) => entry.key === kind);
-  const { loading, error, data, load } = useBuilders(kind);
+  // Another kind never shows this one's rows. Each kind opens again on its last copy.
+  const read = useKeptRead(`builders:${kind}`, () => readBuilders(kind), { anyWidth: true });
   const jobSites = useJobSites(kind);
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      {loading && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading builders…</div>}
-      {error && <ActionFeedback error onRetry={load} className="mb-3">{error}</ActionFeedback>}
-      {/* No permit on file yet (before the first county sync): no week and no 12-month claim to make. */}
-      {data && !data.week && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No permits yet</div>}
-      {data && data.week && (
-        <>
-          <p className="mb-3 text-ui-body text-zinc-900">{summaryText(data, active.noun)}</p>
-          {data.builders.length === 0
-            ? <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">{active.empty}</div>
-            : <BuilderTable data={data} kind={kind} jobSites={jobSites} />}
-        </>
-      )}
+      <KeptRows read={read} what="builders" failed={(why, retry) => <ActionFeedback error onRetry={retry} className="mb-3">{why}</ActionFeedback>}>
+        {read.value && <Builders data={read.value} active={active} jobSites={jobSites} />}
+      </KeptRows>
     </UiSurface>
   );
 }

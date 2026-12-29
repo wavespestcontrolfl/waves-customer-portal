@@ -111,7 +111,7 @@ export default function RetentionSection({
   return (
     <DashboardSection id="retention" title="Retention">
       <div className="mb-4 md:mb-5">
-        <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="retention" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <RetentionKpiTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} reportEngagement={reportEngagement} />
           )}
