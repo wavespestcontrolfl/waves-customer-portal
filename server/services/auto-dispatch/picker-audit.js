@@ -16,6 +16,7 @@ const { toDateStr, shiftDateStr } = require('./dates');
 const { driveMin, resolveGeo } = require('./geo');
 const { CUSTOMER_DAY_END_HOUR } = require('../scheduling/customer-windows');
 const { capacityEnabled } = require('../scheduling/policy');
+const moveLimits = require('../scheduling/customer-move-limits');
 
 const DAY_MS = 24 * 3600 * 1000;
 const LOOK_DAYS = 7;
@@ -132,7 +133,7 @@ function planTakes(pick) {
 
 // What the online pages would list for this stop now: their own builder (hours, time between stops, unassigned visits), with
 // nothing bought, no signed offer and no other visit moved.
-async function pageTimes(ctx, pick, { dateFrom, dateTo, without = [] }) {
+async function pageDays(ctx, pick, { dateFrom, dateTo, without = [] }) {
   inTime(ctx);
   const geo = resolveGeo(pick);
   const booking = require('../../routes/booking')._internals;
@@ -145,7 +146,20 @@ async function pageTimes(ctx, pick, { dateFrom, dateTo, without = [] }) {
     expandOpenDays: true, selfServeNotice: true, capacityPlacement: booking.bookInsertionOffersLive(),
     paidLookups: false, allowMakeRoom: false, mintSignedOffers: false, verifiedOnly: true,
   });
-  return new Set(days.flatMap((day) => day.slots.map((slot) => `${day.date}|${startOf(slot.start_time)}`)));
+  return days;
+}
+
+// The last date a moved visit could still go to (customer-move-limits.js), or null. As on the page, the limit is dropped when
+// fewer than three times are open inside it.
+async function lastMoveDate(ctx, pick, without) {
+  if (pick.from !== 'reschedule' || !moveLimits.moveLimitsEnabled()) return null;
+  const { loadById, bookingRange } = require('../../routes/reschedule-public')._internals;
+  const limit = await moveLimits.loadMoveLimit(await loadById(pick.id, ctx.conn), { database: ctx.conn, now: ctx.nowDate });
+  if (!limit?.lastDate) return null;
+  const { rangeFrom, rangeTo } = bookingRange(ctx.config, ctx.nowDate);
+  if (limit.lastDate < rangeFrom || limit.lastDate >= rangeTo) return null;
+  const days = await pageDays(ctx, pick, { dateFrom: rangeFrom, dateTo: rangeTo, without });
+  return moveLimits.lateLimitApplies(limit, { days }, rangeTo) ? limit.lastDate : null;
 }
 
 // The times a customer could still take that add no more than `most` minutes: from tomorrow, on dates their page and their
@@ -154,8 +168,9 @@ async function offered(ctx, times, pick, range, most) {
   const inPlan = planTakes(pick);
   const taken = times.filter((slot) => slot.date > ctx.today && slot.detour_minutes <= most && ctx.takes(pick.from)(slot.date) && inPlan(slot.date));
   if (!taken.length) return taken;
-  const listed = await pageTimes(ctx, pick, range);
-  return taken.filter((slot) => listed.has(`${slot.date}|${startOf(slot.start_time)}`));
+  const listed = new Set((await pageDays(ctx, pick, range)).flatMap((day) => day.slots.map((slot) => `${day.date}|${startOf(slot.start_time)}`)));
+  const last = await lastMoveDate(ctx, pick, range.without);
+  return taken.filter((slot) => listed.has(`${slot.date}|${startOf(slot.start_time)}`) && (!last || slot.date <= last));
 }
 
 function allowedDay(stop, day) {
@@ -244,7 +259,7 @@ async function loadContext(conn, nowDate, picks, { find, build, loadSnapshot, lo
   const pages = new Map([...new Set(picks.map((p) => p.from))].map((from) => [from, pageTakes(from, config, nowDate)]));
   const { stops, days, rawRows } = movesChecked ? snapshot : { stops: [], days: [], rawRows: [] };
   return {
-    nowDate, config, build, today, closed, now, deadline, stops, movesChecked, takes: (from) => pages.get(from), find: find || require('../scheduling/find-time').findAvailableSlots,
+    conn, nowDate, config, build, today, closed, now, deadline, stops, movesChecked, takes: (from) => pages.get(from), find: find || require('../scheduling/find-time').findAvailableSlots,
     dayOf: new Map(days.map((d) => [`${d.date}|${d.technicianId}`, d])), rowById: new Map(rawRows.map((r) => [String(r.id), r])),
   };
 }

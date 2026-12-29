@@ -27,7 +27,7 @@ const NEAR_DAY = '2097-06-12';
 const HQ = { lat: 27.4330885, lng: -82.4056801 };
 const EAST = { lat: HQ.lat, lng: HQ.lng + 0.16 };
 const NORTH = { lat: HQ.lat + 0.12, lng: HQ.lng };
-const GATES = { GATE_SLOT_TRAVEL_GAP: undefined, SLOT_TRAVEL_BUFFER_MINUTES: undefined, GATE_AUTO_DISPATCH_FLEX_TIER: 'true', GATE_ADMIN_ARRIVAL_WINDOWS: 'true', GATE_SCHEDULING_CAPACITY: undefined, GATE_TECH_SHIFT_HOURS: undefined, GATE_TECH_START_POINTS: undefined };
+const GATES = { GATE_RESCHEDULE_MOVE_LIMITS: undefined, GATE_SLOT_TRAVEL_GAP: undefined, SLOT_TRAVEL_BUFFER_MINUTES: undefined, GATE_AUTO_DISPATCH_FLEX_TIER: 'true', GATE_ADMIN_ARRIVAL_WINDOWS: 'true', GATE_SCHEDULING_CAPACITY: undefined, GATE_TECH_SHIFT_HOURS: undefined, GATE_TECH_START_POINTS: undefined };
 const words = { label: (r) => `${r.first_name} (${r.city})`, day: (d) => d, time: (t) => String(t).slice(0, 5) };
 
 maybeDescribe('nightly picker check on real PostgreSQL', () => {
@@ -194,6 +194,30 @@ maybeDescribe('nightly picker check on real PostgreSQL', () => {
       expect(best?.date).not.toBe(NEAR_DAY);
     } finally {
       process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'true';
+    }
+  });
+
+  test('a moved visit is not compared with a date past its late-move limit, unless the page would drop the limit', async () => {
+    const LATE = '2097-06-17';
+    await visit('North', PICKED_DAY, 9, NORTH);
+    await visit('East', LATE, 9, EAST);
+    // Monthly: at most 7 days after the day it was due (June 7), so June 14.
+    const moved = await visit('Remy', PICKED_DAY, 13, EAST, { is_recurring: true, recurring_pattern: 'monthly' });
+    await mockConn('reschedule_log').insert({
+      scheduled_service_id: moved.id, customer_id: moved.customerId, original_date: '2097-06-07', new_date: PICKED_DAY, reason_code: 'customer_request',
+      initiated_by: 'customer_self_serve', original_window: '10:00-11:00', new_window: '13:00-14:00', created_at: hoursAgo(3),
+    });
+    const best = async (deps) => (await runPickerCheck(mockConn, NOW, deps)).picks[0];
+    expect((await best()).best).toMatchObject({ date: LATE });
+    process.env.GATE_RESCHEDULE_MOVE_LIMITS = 'true';
+    try {
+      const limited = await best();
+      expect(limited.compared).toBe(true);
+      expect(limited.best?.date).not.toBe(LATE);
+      const onlyLate = async () => ({ days: [{ date: LATE, slots: ['10:00', '11:00', '12:00'].map((start_time) => ({ start_time })) }] });
+      expect((await best({ build: onlyLate })).best).toMatchObject({ date: LATE });
+    } finally {
+      delete process.env.GATE_RESCHEDULE_MOVE_LIMITS;
     }
   });
 });
