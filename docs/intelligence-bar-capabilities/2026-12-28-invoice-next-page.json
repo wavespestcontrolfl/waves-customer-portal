@@ -1,0 +1,26 @@
+[
+  {
+    "id": "3122d0688fcfbb1cb950ceb8",
+    "module": "AdminInvoicesPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/AdminInvoicesPage.jsx",
+      "line": 1855,
+      "handler": "loadNextPage"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/invoices",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "yEUJy6DlI-gxWIzIaIAAaUtAIrjc5VRijLX9viOl8d8",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/AdminInvoicesPage.table-controls.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-28: the invoice list's Load button. The same read as the list itself with the next page number; it was one function with the first page and is now its own. Endpoint and method are unchanged.",
+      "reason": "Read-only next page of the invoice list. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]
