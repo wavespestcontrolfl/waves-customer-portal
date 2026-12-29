@@ -40,6 +40,7 @@ import {
   CountTab,
   DetailSection,
   InventorySectionHeader,
+  KeptRows,
   LoadRetry,
   ProductsSearchToolbar,
   ProductForm,
@@ -83,6 +84,7 @@ import {
 } from "../../components/ui";
 import useIsMobile from "../../hooks/useIsMobile";
 import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import useKeptRead from "../../hooks/useKeptRead";
 import useLastCopy from "../../hooks/useLastCopy";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
 import { moaText } from "../../lib/moa-text";
@@ -445,28 +447,15 @@ function useEditorForm(closeEditor) {
   return { form, setForm, openForm, close, confirmDialog, saving, setSaving };
 }
 
+const readLawnFacts = () => adminFetch("/admin/inventory/lawn-outline-facts");
+
 function LawnFactsTab({ showToast }) {
-  const [facts, setFacts] = useState([]);
-  const [summary, setSummary] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const read = useKeptRead("inventory:lawn-facts", readLawnFacts, { anyWidth: true });
+  const { facts = [], summary } = read.value || {};
   const [editing, setEditing] = useState(null);
   const { form, setForm, openForm, close, confirmDialog, saving, setSaving } = useEditorForm(() => setEditing(null));
   const [statusFilter, setStatusFilter] = useState("all");
-  const [loadError, setLoadError] = useState(null);
-  const load = useCallback(() => {
-    setLoading(true);
-    adminFetch("/admin/inventory/lawn-outline-facts")
-      .then((data) => {
-        setFacts(data.facts || []);
-        setSummary(data.summary || null);
-        setLoadError(null);
-      })
-      .catch((err) => setLoadError(err.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = read.reread;
   const startEdit = (row) => {
     const p = row.product || {};
     const suggestion = row.suggestedCopy || {};
@@ -545,9 +534,6 @@ function LawnFactsTab({ showToast }) {
       </Badge>
     );
   };
-  if (loading)
-    return <ActionFeedback>Loading lawn product facts...</ActionFeedback>;
-  if (loadError) return <LoadRetry what="lawn product facts" error={loadError} onRetry={load} />;
   const visibleFacts =
     statusFilter === "all"
       ? facts
@@ -560,10 +546,10 @@ function LawnFactsTab({ showToast }) {
           ["all", "All", "total"], ["needs_facts", "Needs facts", "needs_facts"], ["ready_to_approve", "Ready to approve", "ready_to_approve"],
           ["approved", "Approved", "approved"], ["missing_product", "No product match", "missing_product"],
         ].map(([key, label, count]) => (
-          <CountTab key={key} label={label} showCount value={summary?.[count] || 0} active={statusFilter === key} onClick={() => setStatusFilter(key)} />
+          <CountTab key={key} label={label} showCount={Boolean(read.value)} value={summary?.[count] || 0} active={statusFilter === key} onClick={() => setStatusFilter(key)} />
         ))}
       </div>
-      <Card>
+      <KeptRows read={read} what="lawn product facts"><Card>
           <Table layout="records" aria-label="Lawn product facts">
             <THead>
               <TR>
@@ -637,7 +623,7 @@ function LawnFactsTab({ showToast }) {
             </TBody>
           </Table>
           {visibleFacts.length === 0 && <div className="p-4 text-ui-body text-ink-secondary">No products match this status.</div>}
-      </Card>
+      </Card></KeptRows>
 
       {editing && (
         <Dialog open size="lg" onClose={close} aria-label="Edit product fact">
@@ -709,25 +695,14 @@ function LawnFactsTab({ showToast }) {
     </div>
   );
 }
+const readLawnContent = () => adminFetch("/admin/service-outlines/content-modules");
+
 function LawnContentModulesTab({ showToast }) {
-  const [modules, setModules] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const read = useKeptRead("inventory:lawn-content", readLawnContent, { anyWidth: true });
+  const { modules = [] } = read.value || {};
   const [editing, setEditing] = useState(null);
   const { form, setForm, openForm, close, confirmDialog, saving, setSaving } = useEditorForm(() => setEditing(null));
-  const [loadError, setLoadError] = useState(null);
-  const load = useCallback(() => {
-    setLoading(true);
-    adminFetch("/admin/service-outlines/content-modules")
-      .then((data) => {
-        setModules(data.modules || []);
-        setLoadError(null);
-      })
-      .catch((err) => setLoadError(err.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = read.reread;
   const latest = [];
   const seen = new Set();
   for (const module of modules) {
@@ -766,13 +741,10 @@ function LawnContentModulesTab({ showToast }) {
       setSaving(false);
     }
   };
-  if (loading)
-    return <ActionFeedback>Loading lawn content modules...</ActionFeedback>;
-  if (loadError) return <LoadRetry what="lawn content" error={loadError} onRetry={load} />;
   return (
     <div>
       {confirmDialog}
-      <Card>
+      <KeptRows read={read} what="lawn content"><Card>
           <Table layout="records" aria-label="Lawn content modules">
             <THead>
               <TR>
@@ -808,7 +780,7 @@ function LawnContentModulesTab({ showToast }) {
               ))}
             </TBody>
           </Table>
-      </Card>
+      </Card></KeptRows>
 
       {editing && (
         <Dialog open size="lg" onClose={close} aria-label="Edit content module">
@@ -2734,29 +2706,15 @@ const REGISTRY_VIEWS = [
   ["needs_content", "Incomplete", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
 ];
 
+const readRegistry = () => adminFetch("/admin/inventory?limit=500");
+
 function RegistryTab({ showToast }) {
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
+  const read = useKeptRead("inventory:registry", readRegistry, { anyWidth: true });
+  const { products = [] } = read.value || {};
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [filter, setFilter] = useState("all");
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await adminFetch("/admin/inventory?limit=500");
-      setProducts(data.products || []);
-      setLoadError(null);
-    } catch (e) {
-      // A failed read is a failure, not an empty registry.
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+  const load = read.reread;
   const startEdit = (p) => {
     setEditing(p.id);
     setForm({
@@ -2800,18 +2758,15 @@ function RegistryTab({ showToast }) {
     }
   };
   const filtered = products.filter(REGISTRY_VIEWS.find(([key]) => key === filter)[2]);
-  if (loadError) return <LoadRetry what="the registry" error={loadError} onRetry={() => { setLoadError(null); load(); }} />;
-  if (loading)
-    return <ActionFeedback>Loading...</ActionFeedback>;
   return (
     <div>
       <div role="group" aria-label="Registry view" className="inv-tabs-row u-scroll-strip mb-3">
         {REGISTRY_VIEWS.map(([key, label, matches]) => (
-          <CountTab key={key} label={label} showCount value={products.filter(matches).length} active={filter === key} onClick={() => setFilter(key)} />
+          <CountTab key={key} label={label} showCount={Boolean(read.value)} value={products.filter(matches).length} active={filter === key} onClick={() => setFilter(key)} />
         ))}
       </div>
 
-      <div className="grid gap-[8px]">
+      <KeptRows read={read} what="the registry"><div className="grid gap-[8px]">
         {filtered.map((p) => {
           const isEditing = editing === p.id;
           const vis = VISIBILITY_OPTIONS.find(
@@ -2991,7 +2946,7 @@ function RegistryTab({ showToast }) {
             </Card>
           );
         })}
-      </div>
+      </div></KeptRows>
     </div>
   );
 }
@@ -3131,7 +3086,6 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
       return n;
     });
   if (loadError) return <LoadRetry what="approvals" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading approvals...</ActionFeedback>;
   return (
     <div>
       {selected.size > 0 && (
@@ -3142,7 +3096,7 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
           <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("approve")}>Approve selected</Button>
         </Card>
       )}
-      {approvals.length === 0 ? !hideEmpty && (
+      {loading ? <PhoneListLoading>Loading approvals…</PhoneListLoading> : approvals.length === 0 ? !hideEmpty && (
         <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No pending approvals
         </Card>
@@ -3229,17 +3183,25 @@ function byServiceLine(services) {
   return [...services].sort((a, b) => order(a) - order(b));
 }
 
+const NO_USAGE = { services: [], products: [], health: null };
+async function readUsage() {
+  const [sData, pData, hData] = await Promise.all([
+    adminFetch("/admin/inventory/service-usage"),
+    adminFetch("/admin/inventory?limit=1000"),
+    adminFetch("/admin/inventory/protocol-health").catch(() => null),
+  ]);
+  return { services: sData.services || [], products: pData.products || [], health: hData };
+}
+
 function ProtocolsTab({
   showToast,
   initialServiceLine = "all",
   initialAction = "",
 }) {
   const navigate = useNavigate();
-  const [services, setServices] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [health, setHealth] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
+  const read = useKeptRead("inventory:usage", readUsage, { anyWidth: true });
+  const { services, products, health } = read.value || NO_USAGE;
+  const load = read.reread;
   const normalizedInitialLine = PROTOCOL_FILTERS.some(
     (f) => f.key === initialServiceLine,
   )
@@ -3264,29 +3226,9 @@ function ProtocolsTab({
   const [newServiceType, setNewServiceType] = useState("");
   const [showNewService, setShowNewService] = useState(false);
   const [appliedDeepLink, setAppliedDeepLink] = useState(false);
-  const load = async () => {
-    try {
-      const [sData, pData, hData] = await Promise.all([
-        adminFetch("/admin/inventory/service-usage"),
-        adminFetch("/admin/inventory?limit=1000"),
-        adminFetch("/admin/inventory/protocol-health").catch(() => null),
-      ]);
-      setServices(sData.services || []);
-      setProducts(pData.products || []);
-      setHealth(hData);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-  }, []);
   useEffect(() => {
     // A failed read must not open the deep-linked "add" form over an empty list.
-    if (loading || loadError || appliedDeepLink || normalizedInitialLine === "all") return;
+    if (!read.known || appliedDeepLink || normalizedInitialLine === "all") return;
     setAppliedDeepLink(true);
     if (initialAction === "add") {
       const existingService = services.find(
@@ -3305,8 +3247,7 @@ function ProtocolsTab({
       );
     }
   }, [
-    loading,
-    loadError,
+    read.known,
     appliedDeepLink,
     normalizedInitialLine,
     initialAction,
@@ -3382,8 +3323,6 @@ function ProtocolsTab({
       setSaving(false);
     }
   };
-  if (loadError) return <LoadRetry what="product usage" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading product usage...</ActionFeedback>;
   // Units already stored stay choosable, so a form never shows a different one. Most liquids are in fl_oz.
   const unitOpts = [...new Set([
     "fl_oz", "oz", "ml", "gal", "lb", "g", "packets", "tube", "station", "blocks", "traps", "each",
@@ -3426,9 +3365,6 @@ function ProtocolsTab({
           <CountTab key={key} label={label} active={serviceFilter === key} onClick={() => selectLine(key)} />
         ))}
       </div>
-      <UsageLines lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
-        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts}
-        onOpenSops={(lineKey) => navigate(protocolLibraryHref(lineKey))} />
       {!showNewService && (
         <MobileCreateAction aria-label="New service type" variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>+ Service</MobileCreateAction>
       )}
@@ -3451,6 +3387,10 @@ function ProtocolsTab({
           </Button>
         </Card></MobileInlineFormReveal>
       )}
+      <KeptRows read={read} what="product usage" held={!read.known}>
+      <UsageLines lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
+        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts}
+        onOpenSops={(lineKey) => navigate(protocolLibraryHref(lineKey))} />
       {showAdd && !services.find((s) => s.serviceType === showAdd) && (
         <Card className="mb-3 p-4">
           <h2 className="inv-detail-title">{showAdd}</h2>
@@ -3482,6 +3422,7 @@ function ProtocolsTab({
           onAdd={() => { setCostHighlightLine(null); setShowAdd(svc.serviceType); }}
         />
       ))}
+      </KeptRows>
       {removing && (
         <ConfirmDeleteDialog
           title={`Remove ${removing.productName} from ${removing.serviceType}?`}

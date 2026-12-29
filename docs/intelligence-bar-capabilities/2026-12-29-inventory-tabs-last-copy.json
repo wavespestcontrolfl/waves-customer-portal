@@ -1,0 +1,194 @@
+[
+  {
+    "id": "3cb2d95bd63ac1ab76e11354",
+    "module": "InventoryPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/InventoryPage.jsx",
+      "line": 3191,
+      "handler": "readUsage"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/inventory/protocol-health",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "SQrdlmH_jbwP-VbkF32f6Mgt9wkV3C0Kltd6libvY8M",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/InventoryPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Inventory tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "6698c95b46730e53e30a002d",
+    "module": "InventoryPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/InventoryPage.jsx",
+      "line": 3190,
+      "handler": "readUsage"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/inventory",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "CtN0MbxLCVN1_fmRdg1Xlau6CGn6usFBvYEtbXrsR2M",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/InventoryPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Inventory tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "8ad2fe729c225437d85a8263",
+    "module": "InventoryPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/InventoryPage.jsx",
+      "line": 698,
+      "handler": "readLawnContent"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/service-outlines/content-modules",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "TXcpI6fSgSlG6gAIJPPvaEfa3TnfueueIBbF2yaJo6I",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/InventoryPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Inventory tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "ad5c1a1a0c54ae5613b091a8",
+    "module": "InventoryPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/InventoryPage.jsx",
+      "line": 2709,
+      "handler": "readRegistry"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/inventory",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "g24v1iS1sJ7kwv8LLWWQT8A7r0fHKsBxErs1Tw4mH7w",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/InventoryPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Inventory tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "b9944ecf443b64b2d880719b",
+    "module": "InventoryPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/InventoryPage.jsx",
+      "line": 450,
+      "handler": "readLawnFacts"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/inventory/lawn-outline-facts",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "YdWwSERqN2_36Y78V4DZ7U_jcZianQZamC3XzaWf0h8",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/InventoryPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Inventory tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "e49e2e4208e07ef57077653d",
+    "module": "InventoryPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/InventoryPage.jsx",
+      "line": 3189,
+      "handler": "readUsage"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/inventory/service-usage",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Gxgfjh-wwcXkosQJpA3Uh4B50Aa5i4tePiOwEtmD40Q",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/InventoryPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Inventory tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "a8b6fee62c0cc6640f388546",
+    "module": "InventoryMissedStock.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/InventoryMissedStock.jsx",
+      "line": 44,
+      "handler": "readMissed"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/inventory/missed-stock",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "o-X76kAslcYfSLrfTe1osCzMkluIqwMNTKKptiYFoM4",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/InventoryPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Inventory tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "62b2c4f008bfbc53c7c72d29",
+    "module": "InventoryVendorsSection.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/InventoryVendorsSection.jsx",
+      "line": 223,
+      "handler": "readNeedsMapping"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/inventory/price-sync/needs-mapping",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "h8NTnmS6iwwB38-P8AMcOIBTKgm3Vx8KVeD9sQ0nlXQ",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/InventoryPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Inventory tab. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]
