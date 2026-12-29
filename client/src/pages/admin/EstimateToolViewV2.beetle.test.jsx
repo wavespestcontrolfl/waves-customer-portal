@@ -6,7 +6,8 @@ import { MemoryRouter } from "react-router-dom";
 import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimateToolViewV2 from "./EstimateToolViewV2";
-import { openQuestion, serviceByKey } from "../../lib/estimateServiceCatalog";
+import { openQuestion, selectedServices, serviceByKey } from "../../lib/estimateServiceCatalog";
+import { priceRows } from "../../lib/estimatePriceRows";
 
 configure({ asyncUtilTimeout: 15000 });
 vi.setConfig({ testTimeout: 30000 });
@@ -101,6 +102,15 @@ it("shows the three bed bug prices side by side after pricing", async () => {
   fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home Sq Ft")[0], { target: { value: "1400" } });
   fireEvent.click(screen.getAllByRole("button", { name: "Generate Estimate" })[0]);
   expect(await screen.findByText("Chemical $449 · Heat $1,150 · Hybrid by quote")).toBeInTheDocument();
+});
+
+it("the quick estimate keeps a beetle job and a separate Bora-Care job apart", () => {
+  const rows = (form, items) => Object.fromEntries(priceRows({ oneTime: { items }, recurring: {}, results: {} }, selectedServices({ svcBeetle: true, ...form })).rows
+    .map((row) => [row.service.key, row.price]));
+  const boraCare = { service: "bora_care", price: 255 };
+  expect(rows({ beetleItem: "finished_trim", svcBoracare: true }, [{ service: "powderpost_beetle", price: 1295 }, boraCare]))
+    .toEqual({ svcBeetle: 1295, svcBoracare: 255 });
+  expect(rows({ beetleItem: "bare_floor" }, [{ service: "bora_care", price: 355 }])).toEqual({ svcBeetle: 355 });
 });
 
 it("the quick estimate asks the same questions in order", () => {

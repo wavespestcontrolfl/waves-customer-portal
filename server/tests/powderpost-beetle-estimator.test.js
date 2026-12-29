@@ -66,6 +66,10 @@ describe('beetle prices', () => {
     const v1 = input({ beetleItem: 'bare_floor', beetleAreaSqFt: 100 });
     const boraCareOnly = { ...v1, services: { boraCare: { ...v1.services.boraCare, beetleWork: undefined } } };
     expect(generateEstimate(boraCareOnly).lineItems[0].price).toBe(255);
+    // Beetle work put in place of an old Bora-Care job of the same size is a new sale: the old job's pinned price is not its price.
+    const pin = { pinnedPrice: 255, pinnedSurfaceSqFt: 100 };
+    const priced = (request) => generateEstimate({ ...request, boraCarePricingKnobs: pin }).lineItems[0].price;
+    expect([priced(boraCareOnly), priced(v1)]).toEqual([255, 355]);
     // Reopened from what was saved, the $100 is still there, once.
     const saved = { engineInputs: v1, engineResult: generateEstimate(v1) };
     expect(generateEstimate(require('../routes/estimate-public').extractEngineInputs(saved)).lineItems[0].price).toBe(355);
@@ -98,6 +102,16 @@ describe('the hold on heat prices', () => {
     expect(line({ ...TRIM, beetlePriceReviewed: true }, tech)).toMatchObject({ price: 1295, requiresManagerApproval: true });
     expect(line({ beetleItem: 'furniture', beetleSubcontractCost: 1 }, tech)).toMatchObject({ price: null, quoteRequired: true });
   });
+});
+
+test('a technician can price any beetle job; ticking the owner review or typing a vendor cost is refused', () => {
+  const { scopeCalculateEstimateBody } = require('../routes/tech-walkup-estimates');
+  const scope = (options) => scopeCalculateEstimateBody({ id: 'intake-1' }, { profile: PROFILE, selectedServices: ['POWDERPOST_BEETLE'], options }, { isAdmin: false });
+  for (const options of [TRIM, { ...TRIM, beetlePriceReviewed: false }, { beetleItem: 'furniture', beetleReplacementCost: '500' }]) {
+    expect(scope(options).selectedServices).toEqual(['POWDERPOST_BEETLE']);
+  }
+  expect(() => scope({ ...TRIM, beetlePriceReviewed: true })).toThrow();
+  expect(() => scope({ beetleItem: 'furniture', beetleSubcontractCost: 300 })).toThrow();
 });
 
 describe('booking', () => {

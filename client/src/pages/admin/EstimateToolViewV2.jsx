@@ -2550,11 +2550,16 @@ function pluggingSpacingOptions(turfPricingV2Available, currentSpacing) {
 }
 
 // The same bed bug job priced each way, for staff to offer side by side.
-function BedBugMethodPrices({ estimate }) {
+// The size heat is priced on, and the same job priced each way.
+function BedBugHeatArea({ estimate }) {
   const prices = estimate?.bedBugMethodPrices;
-  if (!prices) return null;
   const labels = [["CHEMICAL", "Chemical"], ["HEAT", "Heat"], ["HYBRID", "Hybrid"]];
-  return <p className="m-0 text-14 text-ink-secondary">{labels.map(([key, label]) => `${label} ${prices[key] ? fmtInt(prices[key]) : "by quote"}`).join(" · ")}</p>;
+  return (
+    <>
+      <Field label="Heated area (sq ft)" id="estimate-bedbugHeatAreaSqFt" className="mb-4"><InputV2 k="bedbugHeatAreaSqFt" type="number" min="1" /></Field>
+      {prices && <p className="m-0 text-14 text-ink-secondary">{labels.map(([key, label]) => `${label} ${prices[key] ? fmtInt(prices[key]) : "by quote"}`).join(" · ")}</p>}
+    </>
+  );
 }
 
 function BeetleFields({ form, isWalkupScope, estimate }) {
@@ -9082,8 +9087,7 @@ function EstimateToolViewV2({
                       )}</OfficeOnly>
                     </div>
                   )}
-                  <Field label="Heated area (sq ft)" id="estimate-bedbugHeatAreaSqFt" className="mb-4"><InputV2 k="bedbugHeatAreaSqFt" type="number" min="1" /></Field>
-                  <BedBugMethodPrices estimate={estimate} />
+                  <BedBugHeatArea estimate={estimate} />
                 </div>
               )}
               <BeetleFields form={form} isWalkupScope={isWalkupScope} estimate={estimate} />

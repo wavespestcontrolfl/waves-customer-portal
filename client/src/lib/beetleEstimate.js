@@ -34,6 +34,9 @@ export function beetleFieldsFor(form) {
   };
 }
 
+// Bare wood is priced as a Bora-Care line; everything else has its own.
+export const beetleSoldAsBoraCare = (form) => ['bare_floor', 'open_walls'].includes(form.beetleItem);
+
 export const beetleRequestOptions = (form) => (form.svcBeetle
   ? Object.fromEntries(Object.keys(BEETLE_DEFAULTS).map((key) => [key, form[key]]))
   : {});

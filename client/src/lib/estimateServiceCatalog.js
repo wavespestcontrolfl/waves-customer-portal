@@ -15,7 +15,7 @@
 // flag     the availability switch that must be on for this service to be offered
 
 import { ONE_TIME_LAWN_TREATMENTS } from './oneTimeLawnTreatment';
-import { BEETLE_QUESTIONS } from './beetleEstimate';
+import { BEETLE_QUESTIONS, beetleSoldAsBoraCare } from './beetleEstimate';
 
 const freq = (field, options) => ({ field, label: 'How many a year?', options });
 // Pest, lawn and shrub plans at a home: the customer picks from the plans we sell on their own estimate.
@@ -60,7 +60,8 @@ export const ESTIMATE_SERVICES = [
   { key: 'svcBedbug', label: 'Bed bug treatment', group: 'Pest', lines: ['bed_bug'], details: true,
     say: ['bed bug', 'bed bugs', 'bedbug', 'bedbugs'],
     ask: [{ field: 'bedbugRooms', label: 'How many rooms?', always: true, number: true }] },
-  { key: 'svcBeetle', label: 'Powderpost beetle treatment', group: 'Pest', lines: ['powderpost_beetle', 'bora_care'], details: true,
+  { key: 'svcBeetle', label: 'Powderpost beetle treatment', group: 'Pest', lines: ['powderpost_beetle'], details: true,
+    linesFor: (form) => (beetleSoldAsBoraCare(form) ? ['bora_care'] : ['powderpost_beetle']),
     say: ['powderpost beetle', 'powderpost beetles', 'powder post beetle', 'powder post beetles', 'wood beetles'],
     ask: BEETLE_QUESTIONS },
   { key: 'svcWasp', label: 'Bee and wasp nest removal', group: 'Pest', lines: ['stinging_insect'], details: true,
@@ -158,7 +159,8 @@ export function offeredServices(flags = {}, form = {}) {
 }
 
 export const selectedServices = (form, commercial) => ESTIMATE_SERVICES.filter((service) => form[service.key] === true
-  || (service.key === 'svcFlea' && form.svcFleaExterior === true)).map((service) => serviceAt(service, commercial));
+  || (service.key === 'svcFlea' && form.svcFleaExterior === true))
+  .map((service) => serviceAt(service.linesFor ? { ...service, lines: service.linesFor(form) } : service, commercial));
 
 // The first thing the server cannot price this service without. `answered` holds the questions somebody
 // answered on this screen ("svcMosquito.mosquitoProgram"), for fields the form fills with a guess.

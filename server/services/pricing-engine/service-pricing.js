@@ -8498,8 +8498,9 @@ function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOn
 function finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis, rawPrice }) {
   const k = allowedPricerKnobs(options);
   const pinned = k ? Number(k.pinnedPrice) : NaN;
-  const hasScope = k && (k.pinnedAtticSqFt !== undefined || k.pinnedSurfaceSqFt !== undefined);
-  if (Number.isFinite(pinned) && pinned > 0 && hasScope) {
+  // A pin is the price of a Bora-Care job sold before the price stamp, so it never held beetle work.
+  const hasScope = k && !options.beetleWork && (k.pinnedAtticSqFt !== undefined || k.pinnedSurfaceSqFt !== undefined);
+  if (pinned > 0 && hasScope) {
     const atticMatch = (k.pinnedAtticSqFt ?? 0) === (atticSqFt ?? 0);
     const surfaceMatch = (k.pinnedSurfaceSqFt ?? 0) === (surfaceSqFt ?? 0);
     if (atticMatch && surfaceMatch) {
