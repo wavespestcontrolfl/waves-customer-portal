@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readLastList, startLastList } from "../../../../lib/adminReadCache";
 import { adminFetch } from "../../../../utils/admin-fetch";
 import { errorMessage } from "./factCopy";
 
 const PAGE_SIZE = 25;
 const listPath = (status, cursor) => `/admin/company-facts?status=${status}&limit=${PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+const ANY_WIDTH = { anyWidth: true };
+const lastKey = (status) => `company-facts:${status}`;
 const EMPTY = { facts: [], nextCursor: null, ownerActions: false };
 
 // Adds a page to what is loaded, once per fact id: a row already shown (a card kept for its open editor) stays in its place with the
@@ -33,8 +36,12 @@ async function readPages(status, pages) {
 // One status of the bank, a page at a time. Switching status starts a fresh read; an answer for a status the page has left is ignored.
 // A quiet refresh (after a change) re-reads every page already loaded and keeps what an admin may be typing into:
 // a card whose edit form is open (`isEditing(id)`) is kept even if it left this status, and a failed quiet refresh keeps the list.
+// While a status is read, `loading` is on and its last facts show, for the page to lock.
 export default function useFactList(status, isEditing = () => false) {
-  const [page, setPage] = useState(EMPTY);
+  const last = useMemo(() => readLastList(lastKey(status), ANY_WIDTH) || EMPTY, [status]);
+  const [{ of, ...held }, setPage] = useState({ ...EMPTY, of: null });
+  // The first draw of another status comes before its read: that one shows its own last facts, never the ones before.
+  const page = of === status ? held : last;
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
@@ -58,20 +65,24 @@ export default function useFactList(status, isEditing = () => false) {
     if (!isQuiet) {
       pagesLoaded.current = 1;
       setLoading(true);
+      setPage({ ...last, of: status });
     }
     setError("");
+    const keep = startLastList(lastKey(status), ANY_WIDTH);
     try {
       const fresh = await readPages(status, isQuiet ? pagesLoaded.current : 1);
       if (mine !== token.current) return;
+      // One page: more of them load again on a tap.
+      if (pagesLoaded.current === 1) keep(fresh);
       setPage((prev) => {
-        if (!isQuiet) return fresh;
+        if (!isQuiet) return { ...fresh, of: status };
         const freshIds = new Set(fresh.facts.map((fact) => fact.id));
         const kept = prev.facts.filter((fact) => !freshIds.has(fact.id) && editing.current(fact.id));
-        return { ...fresh, facts: [...fresh.facts, ...kept] };
+        return { ...fresh, facts: [...fresh.facts, ...kept], of: status };
       });
     } catch (requestError) {
       if (mine !== token.current) return;
-      if (!isQuiet) setPage(EMPTY);
+      if (!isQuiet) setPage({ ...EMPTY, of: status });
       setError(errorMessage(requestError, "The facts could not be loaded."));
     } finally {
       if (mine === token.current) {
@@ -79,7 +90,7 @@ export default function useFactList(status, isEditing = () => false) {
         setRefreshing(false);
       }
     }
-  }, [status]);
+  }, [status, last]);
 
   useEffect(() => { reload(); }, [reload]);
 
@@ -101,5 +112,5 @@ export default function useFactList(status, isEditing = () => false) {
     }
   };
 
-  return { ...page, loading, loadingMore, refreshing, error, reload, loadMore };
+  return { ...page, loading: loading || of !== status, loadingMore, refreshing, error, reload, loadMore };
 }

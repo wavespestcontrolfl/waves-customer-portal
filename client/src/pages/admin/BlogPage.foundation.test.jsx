@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 vi.mock("./AutonomousContentReviewPage", () => ({
   default: () => <div>Autopilot workspace</div>,
@@ -75,6 +76,7 @@ function fixture(url, options = {}) {
 }
 
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   localStorage.setItem("waves_admin_token", "synthetic-token");
   vi.stubGlobal(
     "fetch",

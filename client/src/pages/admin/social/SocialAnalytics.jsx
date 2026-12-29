@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import React, { useCallback, useEffect, useState } from "react";
+import React from "react";
 import { SourceLabel } from "../../../components/admin/brandMarks";
 import { BarRow, CHART_BAR } from "../../../components/dashboard/chartPrimitives";
 import SmoothLine from "../../../components/dashboard/SmoothLine";
@@ -8,6 +8,8 @@ import { ActionFeedback, UiSurface } from "../../../components/ui";
 import { MIN_BASE } from "../../../lib/chartHeadlines";
 import { socialHeadline, weeklyPostsHeadline } from "../../../lib/teamHeadlines";
 import { formatETDate, formatETDateOnly } from "../../../lib/timezone";
+import KeptRows from "../../../components/admin/KeptRows";
+import useKeptRead from "../../../hooks/useKeptRead";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { platformLabel } from "./labels";
 
@@ -137,20 +139,17 @@ function Charts({ data }) {
   );
 }
 
-export default function SocialAnalytics() {
-  const [{ data, loading, error }, setState] = useState({ loading: true });
-  const load = useCallback(() => {
-    setState({ loading: true });
-    adminFetch("/admin/social-media/analytics")
-      .then((result) => setState({ data: result }))
-      .catch((failure) => setState({ error: failure.message || "request failed" }));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
+const ANY_WIDTH = { anyWidth: true };
+const readAnalytics = () => adminFetch("/admin/social-media/analytics");
 
-  if (loading) return <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">Loading analytics...</p>;
-  if (error) return <ActionFeedback error onRetry={load}>Analytics unavailable: {error}</ActionFeedback>;
-  if (!data) return <p className="m-0 py-8 text-center text-14 text-ink-secondary">No analytics data yet</p>;
-  return <UiSurface className="grid grid-cols-1 gap-4"><Charts data={data} /></UiSurface>;
+export default function SocialAnalytics() {
+  const read = useKeptRead("social:analytics", readAnalytics, ANY_WIDTH);
+  const failed = (why, retry) => <ActionFeedback error onRetry={retry}>Analytics unavailable: {why || "request failed"}</ActionFeedback>;
+  return (
+    <KeptRows read={read} what="analytics" failed={failed}>
+      {read.value
+        ? <UiSurface className="grid grid-cols-1 gap-4"><Charts data={read.value} /></UiSurface>
+        : <p className="m-0 py-8 text-center text-14 text-ink-secondary">No analytics data yet</p>}
+    </KeptRows>
+  );
 }

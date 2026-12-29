@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
-import { useEffect, useState } from "react";
+import KeptRows from "../../../components/admin/KeptRows";
+import useKeptRead from "../../../hooks/useKeptRead";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
 import { adminFetch, isForbiddenError } from "../../../utils/admin-fetch";
 import { formatDate, plainLabel } from "../knowledge-base/config";
@@ -13,14 +14,6 @@ function scoreBandClass(score) {
   if (score < 60) return "border-alert-fg bg-alert-bg text-alert-fg";
   if (score < 80) return "border-zinc-900 bg-zinc-50 text-zinc-900";
   return "border-zinc-300 bg-zinc-50 text-zinc-900";
-}
-
-function LoadingState({ children }) {
-  return (
-    <UiSurface className="min-h-40 rounded-md border-hairline border-zinc-200 bg-white p-4">
-      <ActionFeedback className="h-full justify-center">{children}</ActionFeedback>
-    </UiSurface>
-  );
 }
 
 // One issue the check found. An issue the server tied to an article opens that article.
@@ -62,52 +55,52 @@ function GapRow({ gap }) {
   );
 }
 
+const ANY_WIDTH = { anyWidth: true };
+const readHealth = () => adminFetch("/admin/knowledge/health");
+
 export function HealthCheck({ onOpenArticle }) {
-  const [health, setHealth] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [forbidden, setForbidden] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const read = useKeptRead("knowledge:health", readHealth, ANY_WIDTH);
+  // The endpoint is requireAdmin; a stale cached role can still reach
+  // this panel. Spec §5.7: render blank off the 403 — a retry cannot
+  // succeed, so offering one would misreport the failure.
+  if (isForbiddenError(read.error)) return null;
+  const failed = (why, retry) => (
+    <UiSurface><ActionFeedback error onRetry={retry}>{why || "Could not run the health check."}</ActionFeedback></UiSurface>
+  );
+  return <KeptRows read={read} what="the health check" failed={failed}><HealthReport health={read.value} onOpenArticle={onOpenArticle} /></KeptRows>;
+}
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError("");
-    adminFetch("/admin/knowledge/health")
-      .then((data) => {
-        if (active) setHealth(data);
-      })
-      .catch((requestError) => {
-        if (!active) return;
-        // The endpoint is requireAdmin; a stale cached role can still reach
-        // this panel. Spec §5.7: render blank off the 403 — a retry cannot
-        // succeed, so offering one would misreport the failure.
-        if (isForbiddenError(requestError)) {
-          setForbidden(true);
-          return;
-        }
-        setError(requestError?.message || "Could not run the health check.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
+function SearchIndex({ corpora }) {
+  return (
+    <UiSurface as={Card}>
+      <CardHeader>
+        <CardTitle className="text-18">Search index</CardTitle>
+      </CardHeader>
+      <CardBody>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
+          {corpora.map((corpus) => (
+            <div
+              key={corpus.source}
+              className="rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-2"
+            >
+              <div className="text-ui-body font-medium text-zinc-900">{plainLabel(corpus.source)}</div>
+              <div className="mt-0.5 text-ui-caption text-ink-secondary u-nums">
+                {corpus.docs} docs · {corpus.chunks} chunks
+              </div>
+              {corpus.lastSyncedAt && (
+                <div className="mt-0.5 text-ui-caption text-ink-secondary u-nums">
+                  Synced {formatDate(corpus.lastSyncedAt, true)}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </CardBody>
+    </UiSurface>
+  );
+}
 
-  if (loading) return <LoadingState>Running health check…</LoadingState>;
-  if (forbidden) return null;
-  if (error || !health) {
-    return (
-      <UiSurface>
-        <ActionFeedback error onRetry={() => setAttempt((value) => value + 1)}>
-          {error || "Could not run the health check."}
-        </ActionFeedback>
-      </UiSurface>
-    );
-  }
-
+function HealthReport({ health, onOpenArticle }) {
   const issuesAvailable = Array.isArray(health.issues);
   const issues = issuesAvailable ? health.issues : [];
   const gaps = Array.isArray(health.gaps) ? health.gaps : [];
@@ -165,33 +158,7 @@ export function HealthCheck({ onOpenArticle }) {
         </CardBody>
       </UiSurface>
 
-      {corpora.length > 0 && (
-        <UiSurface as={Card}>
-          <CardHeader>
-            <CardTitle className="text-18">Search index</CardTitle>
-          </CardHeader>
-          <CardBody>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
-              {corpora.map((corpus) => (
-                <div
-                  key={corpus.source}
-                  className="rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-2"
-                >
-                  <div className="text-ui-body font-medium text-zinc-900">{plainLabel(corpus.source)}</div>
-                  <div className="mt-0.5 text-ui-caption text-ink-secondary u-nums">
-                    {corpus.docs} docs · {corpus.chunks} chunks
-                  </div>
-                  {corpus.lastSyncedAt && (
-                    <div className="mt-0.5 text-ui-caption text-ink-secondary u-nums">
-                      Synced {formatDate(corpus.lastSyncedAt, true)}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </CardBody>
-        </UiSurface>
-      )}
+      {corpora.length > 0 && <SearchIndex corpora={corpora} />}
     </div>
   );
 }

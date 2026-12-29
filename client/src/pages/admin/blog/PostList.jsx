@@ -1,12 +1,15 @@
 // admin-ui-standard: v1
-import React, { useEffect, useState } from "react";
+import React, { useRef } from "react";
 import { ChevronRight } from "lucide-react";
 import { ActionFeedback, Button, Card, SearchInput, UiSurface } from "../../../components/ui";
+import useKeptRead from "../../../hooks/useKeptRead";
+import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
 import { adminFetch } from "../../../utils/admin-fetch";
 
 // One page of the Posts list. The API caps a response at 500 rows, so the
 // list pages by offset instead of trusting one response to hold every match.
 const POSTS_PAGE_SIZE = 200;
+const ANY_WIDTH = { anyWidth: true };
 const NO_FILTERS = { search: "" };
 
 // blog_posts.publish_date is a pg DATE: knex hydrates it as a JS Date and the
@@ -67,51 +70,35 @@ function PostPager({ offset, shown, total, onPage }) {
   );
 }
 
-function PostResults({ loading, error, posts, onRetry, onOpen }) {
-  if (loading) return <p className="m-0 py-8 text-center text-14 text-ink-secondary">Loading posts...</p>;
-  if (error) return <ActionFeedback error onRetry={onRetry}>Couldn&apos;t load posts: {error}</ActionFeedback>;
-  if (!posts.length) return <p className="m-0 py-8 text-center text-14 text-ink-secondary">No posts found</p>;
+// `rows` are the posts on screen: this search's, or the search before it, locked, until this one has answered.
+function PostResults({ read, rows, onOpen }) {
+  if (read.error) return <ActionFeedback error onRetry={read.reread}>Couldn&apos;t load posts: {read.error.message || "Request failed"}</ActionFeedback>;
+  if (!rows) return <PhoneListLoading>Loading posts…</PhoneListLoading>;
   return (
-    <Card className="divide-y divide-hairline divide-zinc-200 overflow-hidden">
-      {posts.map((post) => <PostRow key={post.id} post={post} onOpen={onOpen} />)}
-    </Card>
+    <HoldUntilFresh held={!read.known}>
+      {rows.length ? (
+        <Card className="divide-y divide-hairline divide-zinc-200 overflow-hidden">
+          {rows.map((post) => <PostRow key={post.id} post={post} onOpen={onOpen} />)}
+        </Card>
+      ) : <p className="m-0 py-8 text-center text-14 text-ink-secondary">No posts found</p>}
+    </HoldUntilFresh>
   );
 }
 
 // `place` is the search and page, kept by the page that shows this list.
 export default function PostList({ status, onSelectPost, place, onPlace }) {
-  const [posts, setPosts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
   const { filters = NO_FILTERS, offset = 0 } = place || {};
-  const [total, setTotal] = useState(null);
-
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError("");
-    adminFetch(postsUrl(status, filters, offset))
-      .then((data) => {
-        if (!active) return;
-        setPosts(data.posts || []);
-        setTotal(Number.isFinite(data.total) ? data.total : null);
-      })
-      .catch((requestError) => {
-        if (active) setError(requestError.message || "Request failed");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [status, filters, retry, offset]);
+  const path = postsUrl(status, filters, offset);
+  const read = useKeptRead(`blog:${path}`, () => adminFetch(path), ANY_WIDTH);
+  const before = useRef({});
+  if (read.value) before.current = { status, answer: read.value };
+  const { posts, total } = (before.current.status === status && before.current.answer) || {};
+  const shown = posts?.length || 0;
 
   // Search stays mounted while a request is in flight: unmounting it took
   // keyboard focus out of the box after the first letter (BLOG-08).
   // The status line stays quiet while the results area says what happened.
-  const settled = !loading && !error;
+  const settled = read.known && !read.error;
   return (
     <UiSurface density="comfortable" className="grid gap-4">
       <SearchInput
@@ -120,19 +107,13 @@ export default function PostList({ status, onSelectPost, place, onPlace }) {
         // A new search starts again from the first page.
         onChange={(event) => onPlace({ filters: { search: event.target.value }, offset: 0 })}
       />
-      <PostResults
-        loading={loading}
-        error={error}
-        posts={posts}
-        onRetry={() => setRetry((value) => value + 1)}
-        onOpen={onSelectPost}
-      />
+      <PostResults read={read} rows={posts} onOpen={onSelectPost} />
       {/* The range and total sit under the list, beside the page buttons when there is a second page. */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span role="status" className="u-nums text-14 text-ink-secondary">
-          {settled && posts.length ? postRangeLabel({ offset, shown: posts.length, total }) : ""}
+          {settled && shown ? postRangeLabel({ offset, shown, total }) : ""}
         </span>
-        {settled && <PostPager offset={offset} shown={posts.length} total={total} onPage={(next) => onPlace({ filters, offset: next })} />}
+        {settled && <PostPager offset={offset} shown={shown} total={total} onPage={(next) => onPlace({ filters, offset: next })} />}
       </div>
     </UiSurface>
   );

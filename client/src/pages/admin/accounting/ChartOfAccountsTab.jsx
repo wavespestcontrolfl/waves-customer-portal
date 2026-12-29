@@ -1,5 +1,7 @@
 // admin-ui-standard: v1
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState } from "react";
+import KeptRows from "../../../components/admin/KeptRows";
+import useKeptRead from "../../../hooks/useKeptRead";
 import {
   ActionFeedback,
   Button,
@@ -92,12 +94,6 @@ const EMPTY_FORM = {
   description: "",
 };
 
-function AccountListFeedback({ loading, error, empty }) {
-  if (error) return <ActionFeedback error>{error}</ActionFeedback>;
-  if (loading) return <ActionFeedback>Loading accounts...</ActionFeedback>;
-  return empty ? <ActionFeedback>No accounts found.</ActionFeedback> : null;
-}
-
 const DEBIT_NORMAL_TYPES = new Set(["asset", "cogs", "expense"]);
 const ALL_TIME_TYPES = new Set(["revenue", "cogs", "expense"]);
 
@@ -146,10 +142,14 @@ function AccountGroups({ accounts, query, showUnused, onOpenAccount }) {
   });
 }
 
+const ANY_WIDTH = { anyWidth: true };
+const NO_ACCOUNTS = [];
+const readAccounts = () => getJson("/accounts?includeInactive=true").then((res) => res.accounts || NO_ACCOUNTS);
+const listFailed = (why, retry) => <ActionFeedback error onRetry={retry}>{why || "Could not load Chart of Accounts."}</ActionFeedback>;
+
 export default function ChartOfAccountsTab({ onChanged }) {
-  const [accounts, setAccounts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const read = useKeptRead("accounting:accounts", readAccounts, ANY_WIDTH);
+  const accounts = read.value || NO_ACCOUNTS;
   const [search, setSearch] = useState("");
   const [showUnused, setShowUnused] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState(null);
@@ -159,23 +159,6 @@ export default function ChartOfAccountsTab({ onChanged }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
-
-  const loadAccounts = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const res = await getJson("/accounts?includeInactive=true");
-      setAccounts(res.accounts || []);
-    } catch (err) {
-      setError(err.message || "Could not load Chart of Accounts.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadAccounts();
-  }, [loadAccounts]);
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -193,7 +176,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
       });
       setCreateOpen(false);
       setForm(EMPTY_FORM);
-      await loadAccounts();
+      await read.reread();
       onChanged?.();
     } catch (err) {
       setSaveError(err.message || "Could not create account.");
@@ -215,15 +198,17 @@ export default function ChartOfAccountsTab({ onChanged }) {
         <MobileCreateAction aria-label="New account" onClick={() => { setSaveError(""); setCreateOpen(true); }}>+ Account</MobileCreateAction>
       </div>
 
-      <AccountListFeedback error={error} loading={loading} empty={empty} />
-      {loading ? null : (
-        <AccountGroups accounts={accounts} query={query} showUnused={showUnused} onOpenAccount={setSelectedAccount} />
-      )}
-      {!loading && !query && unusedCount > 0 ? (
-        <Button variant="ghost" className="w-full" onClick={() => setShowUnused((prev) => !prev)}>
-          {showUnused ? "Hide accounts with no activity" : `Show ${unusedCount} with no activity`}
-        </Button>
-      ) : null}
+      <KeptRows read={read} what="accounts" failed={listFailed}>
+        <div className="space-y-3">
+          {empty ? <ActionFeedback>No accounts found.</ActionFeedback> : null}
+          <AccountGroups accounts={accounts} query={query} showUnused={showUnused} onOpenAccount={setSelectedAccount} />
+          {!query && unusedCount > 0 ? (
+            <Button variant="ghost" className="w-full" onClick={() => setShowUnused((prev) => !prev)}>
+              {showUnused ? "Hide accounts with no activity" : `Show ${unusedCount} with no activity`}
+            </Button>
+          ) : null}
+        </div>
+      </KeptRows>
       {selectedAccount ? (
         <AccountRegisterSheet key={selectedAccount.id} account={selectedAccount} onClose={() => setSelectedAccount(null)} />
       ) : null}
