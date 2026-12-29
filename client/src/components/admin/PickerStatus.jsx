@@ -1,10 +1,11 @@
 // admin-ui-standard: v1
 import { cn } from '../ui';
 
-// What a picker's search is doing while it has no rows to show. `search` is a usePagedSearch result.
+const FAILED = 'Customers could not be searched. Change the text to try again.';
+
+// The line a picker shows while its search has no rows. `search` is a usePagedSearch result.
 export default function PickerStatus({ search, none, className }) {
-  const line = cn('m-0 text-14 text-ink-secondary', className);
-  if (search.failed) return <p role="alert" className={cn(line, 'text-alert-fg')}>Customers could not be searched. Change the text to try again.</p>;
-  if (search.loading && !search.results.length) return <p role="status" className={line}>Searching…</p>;
-  return search.status === 'done' && !search.results.length ? <p className={line}>{none}</p> : null;
+  const line = { loading: 'Searching…', error: FAILED, done: none }[search.status];
+  if (!line || search.results.length) return null;
+  return <p role={search.failed ? 'alert' : 'status'} className={cn('m-0 text-14', search.failed ? 'text-alert-fg' : 'text-ink-secondary', className)}>{line}</p>;
 }
