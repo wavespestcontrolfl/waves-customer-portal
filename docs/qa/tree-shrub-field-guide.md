@@ -7,6 +7,9 @@ Product rows expand in place. Granules offer LESCO 092807 / 1235445; soil delive
 uses the FlowZone attachment; foliar rows offer B&G 1 gal and FlowZone 4 gal
 (no 110 gal tank on shrubs, owner 2026-12-26). No unverified dial settings render.
 
+Retired 2026-12-29: the guide's view on a stop (#11976). A stop shows the step card,
+`client/src/components/protocols/TreeShrubCard.jsx`.
+
 The field guide is always on. Existing `GATE_JOB_CARD` is required for the
 job's procedure view. Published text
 corrections and the migration are not gated: the approved palm products/chart replace the obsolete ones,
