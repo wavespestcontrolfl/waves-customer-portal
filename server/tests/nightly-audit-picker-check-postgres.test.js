@@ -164,4 +164,36 @@ maybeDescribe('nightly picker check on real PostgreSQL', () => {
       delete process.env.GATE_SLOT_TRAVEL_GAP;
     }
   });
+
+  test('an hour held by a visit with no technician yet is not a better time', async () => {
+    process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'false';
+    try {
+      await visit('North', PICKED_DAY, 9, NORTH);
+      await estimatePick('Pat', PICKED_DAY, 13, EAST, hoursAgo(5));
+      for (const hour of [8, 9, 11, 12, 13, 14, 15, 16, 17]) await visit(`East${hour}`, NEAR_DAY, hour, EAST);
+      expect((await runPickerCheck(mockConn, NOW)).picks[0].best).toMatchObject({ date: NEAR_DAY, start_time: '10:00' });
+      await visit('Nobody', NEAR_DAY, 10, NORTH, { technician_id: null });
+      const held = (await runPickerCheck(mockConn, NOW)).picks[0];
+      expect(held.compared).toBe(true);
+      expect(held.best?.date).not.toBe(NEAR_DAY);
+    } finally {
+      process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'true';
+    }
+  });
+
+  test('an hour only staff can book is not a better time', async () => {
+    process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'false';
+    try {
+      await visit('North', PICKED_DAY, 9, NORTH);
+      await estimatePick('Pat', PICKED_DAY, 13, EAST, hoursAgo(5));
+      // Only 8 AM is open on the near day: staff may book it, the pages start at 9.
+      for (const hour of [9, 10, 11, 12, 13, 14, 15, 16, 17]) await visit(`East${hour}`, NEAR_DAY, hour, EAST);
+      const [{ picked, compared, best }] = (await runPickerCheck(mockConn, NOW)).picks;
+      expect(picked).not.toBeNull();
+      expect(compared).toBe(true);
+      expect(best?.date).not.toBe(NEAR_DAY);
+    } finally {
+      process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'true';
+    }
+  });
 });

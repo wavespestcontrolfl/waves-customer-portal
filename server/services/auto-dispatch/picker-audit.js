@@ -14,10 +14,8 @@ const logger = require('../logger');
 const { etDateString } = require('../../utils/datetime-et');
 const { toDateStr, shiftDateStr } = require('./dates');
 const { driveMin, resolveGeo } = require('./geo');
-const { CUSTOMER_DAY_END_HOUR, customerWindowAdmits, refreshCustomerBookingWindowConfig } = require('../scheduling/customer-windows');
+const { CUSTOMER_DAY_END_HOUR } = require('../scheduling/customer-windows');
 const { capacityEnabled } = require('../scheduling/policy');
-const { travelGapEnabled, customerFacingBufferMinutes } = require('../scheduling/travel-gap');
-const { expectedMinutesForServices } = require('../scheduling/expected-service-minutes');
 
 const DAY_MS = 24 * 3600 * 1000;
 const LOOK_DAYS = 7;
@@ -28,7 +26,7 @@ const STOPS_PER_DAY = 4;
 const ALL_SLOTS = 1000;
 const LIVE = ['pending', 'confirmed'];
 const VISIT_COLUMNS = [
-  's.id', 's.customer_id', 's.scheduled_date', 's.window_start', 's.technician_id', 's.service_type', 's.estimated_duration_minutes', 's.lat', 's.lng',
+  's.id', 's.customer_id', 's.scheduled_date', 's.window_start', 's.technician_id', 's.service_type', 's.estimated_duration_minutes', 's.recurring_pattern', 's.lat', 's.lng',
   's.service_address_line1', 's.service_address_city', 's.service_address_zip',
   'c.first_name', 'c.last_name', 'c.city', 'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
   'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
@@ -72,7 +70,7 @@ async function loadPicks(conn, nowDate) {
 async function wholeStop(conn, pick) {
   const services = await conn('scheduled_services')
     .where({ customer_id: pick.customer_id, technician_id: pick.technician_id, scheduled_date: pick.scheduled_date, window_start: pick.window_start })
-    .whereIn('status', LIVE).select('id', 'estimated_duration_minutes', 'service_key_snapshot', 'service_type');
+    .whereIn('status', LIVE).select('id', 'estimated_duration_minutes', 'service_key_snapshot', 'service_type', 'recurring_pattern');
   if (!services.length) return pick;
   return { ...pick, services, memberIds: services.map((row) => row.id), estimated_duration_minutes: services.reduce((sum, row) => sum + minutesOf(row), 0) };
 }
@@ -91,14 +89,18 @@ const laterOf = (a, b) => (a > b ? a : b);
 const cheapest = (slots) => slots.reduce((best, slot) => (!best || slot.detour_minutes < best.detour_minutes ? slot : best), null);
 const addedAt = (slots, visit) => slots.find((slot) => slot.date === visit.scheduled_date && startOf(slot.start_time) === startOf(visit.window_start));
 
-// The open times of one saved visit with its own technician, each with the driving it adds; closed days left out.
-async function openTimes(ctx, visit, { dateFrom, dateTo, without = [], rules = { arrivalWindow: { serviceId: visit.id } } }) {
+function inTime(ctx) {
   if (ctx.now() >= ctx.deadline) throw Object.assign(new Error('out of time'), { outOfTime: true });
+}
+
+// The open times of one saved visit with its own technician, each with the driving it adds; closed days left out.
+async function openTimes(ctx, visit, { dateFrom, dateTo, without = [] }) {
+  inTime(ctx);
   const geo = resolveGeo(visit);
   if (!geo) return [];
   const found = await ctx.find({
     lat: geo.lat, lng: geo.lng, dateFrom, dateTo, technicianId: visit.technician_id, durationMinutes: minutesOf(visit),
-    ...rules, excludeServiceIds: [...idsOf(visit), ...without], includeWeekends: true, topN: ALL_SLOTS,
+    arrivalWindow: { serviceId: visit.id }, excludeServiceIds: [...idsOf(visit), ...without], includeWeekends: true, topN: ALL_SLOTS,
     providerTravel: false, slotStepMinutes: 60, everyStepStart: true, dayEndHour: CUSTOMER_DAY_END_HOUR,
   });
   return (found.slots || []).filter((slot) => Number.isFinite(slot.detour_minutes) && !ctx.closed.has(slot.date));
@@ -120,21 +122,40 @@ function pageTakes(from, config, nowDate) {
   return (date) => date >= rangeFrom && date <= rangeTo;
 }
 
-// The times a customer could still take: from tomorrow, on the dates their page takes, at the hours the pickers list
-// (customer-windows.js) and with the time between stops the pickers keep (travel-gap.js); staff have more.
-async function offered(ctx, times, pick, range) {
-  const taken = times.filter((slot) => {
-    if (slot.date <= ctx.today || !ctx.takes(pick.from)(slot.date)) return false;
-    const [hour, minute] = startOf(slot.start_time).split(':').map(Number);
-    const startMin = hour * 60 + minute;
-    return customerWindowAdmits({ startMin, endMin: startMin + minutesOf(pick) });
+// Dates a visit's own plan allows (reschedule-public.js): the mosquito season, and its own round for a lawn visit that moves.
+function planTakes(pick) {
+  const { rescheduleEligibleDateFor } = require('../../routes/reschedule-public')._internals;
+  const rules = (pick.services || [pick]).filter((row) => pick.from === 'reschedule' || row.recurring_pattern === 'seasonal_feb_oct')
+    .map((row) => rescheduleEligibleDateFor({ recurring_pattern: row.recurring_pattern, scheduled_date: pick.scheduled_date })).filter(Boolean);
+  return (date) => rules.every((takes) => takes(date));
+}
+
+// What the online pages would list for this stop now: their own builder (hours, time between stops, unassigned visits), with
+// nothing bought, no signed offer and no other visit moved.
+async function pageTimes(ctx, pick, { dateFrom, dateTo, without = [] }) {
+  inTime(ctx);
+  const geo = resolveGeo(pick);
+  const booking = require('../../routes/booking')._internals;
+  const [service, more] = pick.services || [pick];
+  const { days } = await (ctx.build || booking.buildBookingAvailability)({
+    lat: geo.lat, lng: geo.lng, duration: minutesOf(pick), rangeFrom: dateFrom, rangeTo: dateTo, config: ctx.config, today: ctx.nowDate,
+    technicianId: pick.technician_id, excludeServiceIds: [...idsOf(pick), ...without],
+    // Several services at once: the whole time counts, never one service's shorter usual time.
+    ...(more ? {} : { serviceKey: booking.normalizeBookingServiceKey(service.service_type), serviceIdentity: { catalogServiceKey: service.service_key_snapshot || null, serviceType: service.service_type || null } }),
+    expandOpenDays: true, selfServeNotice: true, capacityPlacement: booking.bookInsertionOffersLive(),
+    paidLookups: false, allowMakeRoom: false, mintSignedOffers: false, verifiedOnly: true,
   });
-  // In capacity mode the pickers and this check ask the same finder.
-  if (!taken.length || !travelGapEnabled() || capacityEnabled()) return taken;
-  const labels = (pick.services || [pick]).map((row) => ({ catalogServiceKey: row.service_key_snapshot || null, label: row.service_type || null }));
-  const rules = { bufferMinutes: customerFacingBufferMinutes(), expectedMinutes: await expectedMinutesForServices(ctx.conn, labels, minutesOf(pick)) };
-  const roomy = new Set((await openTimes(ctx, pick, { ...range, rules })).map((slot) => `${slot.date}|${startOf(slot.start_time)}`));
-  return taken.filter((slot) => roomy.has(`${slot.date}|${startOf(slot.start_time)}`));
+  return new Set(days.flatMap((day) => day.slots.map((slot) => `${day.date}|${startOf(slot.start_time)}`)));
+}
+
+// The times a customer could still take that add no more than `most` minutes: from tomorrow, on dates their page and their
+// plan allow, and listed by the online pages; staff have more.
+async function offered(ctx, times, pick, range, most) {
+  const inPlan = planTakes(pick);
+  const taken = times.filter((slot) => slot.date > ctx.today && slot.detour_minutes <= most && ctx.takes(pick.from)(slot.date) && inPlan(slot.date));
+  if (!taken.length) return taken;
+  const listed = await pageTimes(ctx, pick, range);
+  return taken.filter((slot) => listed.has(`${slot.date}|${startOf(slot.start_time)}`));
 }
 
 function allowedDay(stop, day) {
@@ -175,8 +196,8 @@ async function savingOf(ctx, pick, stop, picked) {
   const row = ctx.rowById.get(stop.id);
   const other = { ...row, scheduled_date: stop.serviceDate };
   const day = { dateFrom: stop.serviceDate, dateTo: stop.serviceDate, without: [stop.id] };
-  const spot = cheapest(await offered(ctx, await openTimes(ctx, pick, day), pick, day));
-  if (!spot || picked.detour_minutes - spot.detour_minutes < WORTH_MIN) return null;
+  const spot = cheapest(await offered(ctx, await openTimes(ctx, pick, day), pick, day, picked.detour_minutes - WORTH_MIN));
+  if (!spot) return null;
   const from = laterOf(stop.minDate, shiftDateStr(ctx.today, 1));
   const times = await openTimes(ctx, other, { dateFrom: stop.serviceDate < from ? stop.serviceDate : from, dateTo: laterOf(stop.maxDate, stop.serviceDate), without: idsOf(pick) });
   const now = addedAt(times, other);
@@ -188,12 +209,13 @@ async function savingOf(ctx, pick, stop, picked) {
 
 async function checkPick(ctx, pick) {
   const range = { dateFrom: laterOf(shiftDateStr(pick.scheduled_date, -LOOK_DAYS), ctx.today), dateTo: shiftDateStr(pick.scheduled_date, LOOK_DAYS) };
-  const result = { pick, picked: null, best: null, move: null, tried: 0, cut: false };
+  const result = { pick, picked: null, compared: false, best: null, move: null, tried: 0, cut: false };
   try {
     const times = await openTimes(ctx, pick, range);
     result.picked = addedAt(times, pick) || null;
     if (!result.picked) return result;
-    const best = cheapest([result.picked, ...await offered(ctx, times, pick, range)]);
+    const best = cheapest([result.picked, ...await offered(ctx, times, pick, range, result.picked.detour_minutes)]);
+    result.compared = true;
     const freeSaving = result.picked.detour_minutes - best.detour_minutes;
     if (freeSaving >= WORTH_MIN) result.best = best;
     for (const stop of movableStops(ctx, pick, range)) {
@@ -210,10 +232,9 @@ async function checkPick(ctx, pick) {
 }
 
 // The closed days, and the planner's view of which visits may move (none when it could not read every promise).
-async function loadContext(conn, nowDate, picks, { find, loadSnapshot, loadClosed, budgetMs, now }) {
+async function loadContext(conn, nowDate, picks, { find, build, loadSnapshot, loadClosed, budgetMs, now }) {
   const today = etDateString(nowDate);
   const deadline = now() + budgetMs;
-  await refreshCustomerBookingWindowConfig(conn);
   const lastDay = shiftDateStr(picks.map((p) => p.scheduled_date).sort().at(-1), LOOK_DAYS);
   const closed = await (loadClosed || require('../scheduling/blackout-dates').getBlackoutDates)(today, lastDay, conn, { strict: true });
   const snapshot = await (loadSnapshot || require('./multiday-shadow-runner').loadShadowSnapshot)(conn, nowDate).catch(() => null);
@@ -223,18 +244,18 @@ async function loadContext(conn, nowDate, picks, { find, loadSnapshot, loadClose
   const pages = new Map([...new Set(picks.map((p) => p.from))].map((from) => [from, pageTakes(from, config, nowDate)]));
   const { stops, days, rawRows } = movesChecked ? snapshot : { stops: [], days: [], rawRows: [] };
   return {
-    conn, today, closed, now, deadline, stops, movesChecked, takes: (from) => pages.get(from), find: find || require('../scheduling/find-time').findAvailableSlots,
+    nowDate, config, build, today, closed, now, deadline, stops, movesChecked, takes: (from) => pages.get(from), find: find || require('../scheduling/find-time').findAvailableSlots,
     dayOf: new Map(days.map((d) => [`${d.date}|${d.technicianId}`, d])), rowById: new Map(rawRows.map((r) => [String(r.id), r])),
   };
 }
 
-/** Tonight's check: { picks: [{ pick, picked, best, move, tried, cut }], makeRoom, movesChecked } or { failed: true }. Never throws. */
-async function runPickerCheck(conn, nowDate, { find, loadSnapshot, loadClosed, budgetMs = BUDGET_MS, now = Date.now } = {}) {
+/** Tonight's check: { picks: [{ pick, picked, compared, best, move, tried, cut }], makeRoom, movesChecked } or { failed: true }. Never throws. */
+async function runPickerCheck(conn, nowDate, { find, build, loadSnapshot, loadClosed, budgetMs = BUDGET_MS, now = Date.now } = {}) {
   try {
     const picks = await loadPicks(conn, nowDate);
     const makeRoom = await loadMakeRoom(conn, nowDate).catch(() => null);
     if (!picks.length) return { picks: [], makeRoom, movesChecked: true };
-    const ctx = await loadContext(conn, nowDate, picks, { find, loadSnapshot, loadClosed, budgetMs, now });
+    const ctx = await loadContext(conn, nowDate, picks, { find, build, loadSnapshot, loadClosed, budgetMs, now });
     const results = [];
     for (const pick of picks) results.push(await checkPick(ctx, pick));
     await nameMovedVisits(conn, results);
@@ -284,9 +305,11 @@ function formatPickerLines(check, words) {
   if (!picks.length) return [`${HEAD}: none.`, makeRoomLine(check.makeRoom)].filter(Boolean);
   const count = (test) => picks.filter(test).length;
   const unmeasured = count((r) => !r.picked);
+  const uncompared = count((r) => r.picked && !r.compared);
   const parts = [
-    `${count((r) => r.picked && !r.best)} took a time within ${WORTH_MIN} min of the best one open`,
+    `${count((r) => r.compared && !r.best)} took a time within ${WORTH_MIN} min of the best one open`,
     `${count((r) => r.best)} could have saved ${WORTH_MIN} min or more at another open time`,
+    uncompared && `${uncompared} could not be compared with the other open times`,
     unmeasured && `${unmeasured} could not be measured`,
   ].filter(Boolean);
   const tried = picks.reduce((sum, r) => sum + r.tried, 0);
@@ -305,7 +328,7 @@ function logPickerCheck(check, todayEt) {
   if (!check) return;
   const { picks = [], makeRoom = null, failed = false, movesChecked = false } = check;
   const totals = {
-    failed, picks: picks.length, measured: picks.filter((r) => r.picked).length, better_open: picks.filter((r) => r.best).length,
+    failed, picks: picks.length, measured: picks.filter((r) => r.picked).length, compared: picks.filter((r) => r.compared).length, better_open: picks.filter((r) => r.best).length,
     better_with_move: picks.filter((r) => r.move).length, moves_tried: picks.reduce((sum, r) => sum + r.tried, 0), cut: picks.filter((r) => r.cut).length, moves_checked: movesChecked, make_room: makeRoom,
   };
   logger.info(`[auto-dispatch-audit] picks ${todayEt}: ${JSON.stringify(totals)}`);

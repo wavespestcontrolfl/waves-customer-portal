@@ -1855,6 +1855,7 @@ module.exports._internals = {
   loadById,
   pageEligibility,
   bookingRange,
+  rescheduleEligibleDateFor,
   buildAvailabilityForService,
   // The single-or-series split for a picked date (the SMS move executor
   // commits through the same one, services/sms-scheduling-act.js).

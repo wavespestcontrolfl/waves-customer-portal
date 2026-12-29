@@ -17,7 +17,7 @@ const pickOf = (over = {}) => ({
   id: 'v1', customer_id: 'c1', technician_id: 't1', scheduled_date: '2027-01-04', window_start: '10:00:00', first_name: 'Pat', last_name: 'Zq', city: 'Parrish',
   lat: 27.5, lng: -82.4, from: 'estimate', ...over,
 });
-const result = (over = {}) => ({ pick: pickOf(), picked: slot('2027-01-04', '10:00', 24), best: null, move: null, tried: 0, cut: false, ...over });
+const result = (over = {}) => ({ pick: pickOf(), picked: slot('2027-01-04', '10:00', 24), compared: true, best: null, move: null, tried: 0, cut: false, ...over });
 const ROOM = { checked: 15, found: 1, timedOut: 3, moved: 2 };
 const MOVE = { other: pickOf({ first_name: 'Sam', city: 'Palmetto', scheduled_date: '2027-01-06' }), spot: slot('2027-01-06', '09:00', 4), next: slot('2027-01-07', '13:00', 2), savingMin: 31 };
 
@@ -33,13 +33,14 @@ const connFor = ({ booked = [], moved = [] }) => {
   conn.raw = (sql) => sql;
   return conn;
 };
-const deps = (slots) => ({ find: jest.fn(async () => ({ slots })), loadClosed: async () => new Set(['2027-01-05']), loadSnapshot: async () => ({ degraded: false, stops: [], days: [], rawRows: [] }) });
+const listing = (slots) => ({ days: slots.map((s) => ({ date: s.date, slots: [s] })) });
+const deps = (slots, listed = slots) => ({ find: jest.fn(async () => ({ slots })), build: jest.fn(async () => listing(listed)), loadClosed: async () => new Set(['2027-01-05']), loadSnapshot: async () => ({ degraded: false, stops: [], days: [], rawRows: [] }) });
 
 describe('nightly picker check', () => {
   afterEach(() => jest.restoreAllMocks());
 
   test('the email says what each pick costs, the better time, the move worth making and what make-room did', () => {
-    const email = compose({ picks: [result({ best: slot('2027-01-05', '13:00', 6), move: MOVE, tried: 8 }), result({ tried: 2 }), result({ picked: null })], makeRoom: ROOM, movesChecked: true });
+    const email = compose({ picks: [result({ best: slot('2027-01-05', '13:00', 6), move: MOVE, tried: 8 }), result({ tried: 2 }), result({ picked: null, compared: false })], makeRoom: ROOM, movesChecked: true });
     for (const line of [
       'Online date picks (last 24 hours): 3. 1 took a time within 10 min of the best one open; 1 could have saved 10 min or more at another open time; 1 could not be measured.',
       'Pat Zq (Parrish), estimate: picked Mon Jan 4 10 AM, which adds 24 min of driving. Best time still open: Tue Jan 5 1 PM, adds 6 min.',
@@ -76,13 +77,6 @@ describe('nightly picker check', () => {
     expect(check.makeRoom).toEqual({ checked: 15, found: 1, timedOut: 3, moved: 2 });
   });
 
-  test('an hour only staff can book is never the better time', async () => {
-    const check = await runPickerCheck(connFor({ booked: [pickOf()] }), NOW, deps([
-      slot('2027-01-04', '10:00', 24), slot('2027-01-06', '08:00', 0), slot('2027-01-06', '09:30', 1), slot('2027-01-06', '18:00', 2), slot('2027-01-07', '09:00', 6),
-    ]));
-    expect(check.picks[0].best).toMatchObject({ date: '2027-01-07', start_time: '09:00' });
-  });
-
   test('a pick for later today is measured, against other days only, on the free clock and every hour', async () => {
     const find = deps([slot(TODAY, '15:00', 24), slot(TODAY, '16:00', 0), slot('2027-01-06', '09:00', 5)]);
     const check = await runPickerCheck(connFor({ booked: [pickOf({ scheduled_date: TODAY, window_start: '15:00:00' })] }), NOW, find);
@@ -103,6 +97,36 @@ describe('nightly picker check', () => {
     const run = async (...slots) => (await runPickerCheck(connFor(rows), NOW, deps([slot(last, '10:00', 24), ...slots]))).picks[0];
     expect(await run(slot(past, '09:00', 0))).toMatchObject({ pick: { from }, picked: { detour_minutes: 24 }, best: null });
     expect((await run(slot(past, '09:00', 0), slot(last, '14:00', 5))).best).toMatchObject({ date: last, start_time: '14:00' });
+  });
+
+  test('only a time the online pages would list counts, asked for free and for the whole stop', async () => {
+    const wanted = slot('2027-01-07', '09:00', 6);
+    const d = deps([slot('2027-01-04', '10:00', 24), slot('2027-01-06', '08:00', 0), wanted], [wanted]);
+    expect((await runPickerCheck(connFor({ booked: [pickOf()] }), NOW, d)).picks[0].best).toMatchObject({ date: '2027-01-07' });
+    expect(d.build.mock.calls[0][0]).toMatchObject({ paidLookups: false, allowMakeRoom: false, mintSignedOffers: false, excludeServiceIds: ['v1'], technicianId: 't1' });
+  });
+
+  test('a mosquito visit is never offered a date outside its season, nor a lawn round a date outside its round', async () => {
+    const at = async (pattern, picked, other, now) => {
+      const row = pickOf({ recurring_pattern: pattern, scheduled_date: picked, new_date: picked, new_window: '10:00:00-11:00:00' });
+      return (await runPickerCheck(connFor({ moved: [row] }), new Date(now), deps([slot(picked, '10:00', 24), slot(other, '09:00', 2)]))).picks[0];
+    };
+    expect((await at('seasonal_feb_oct', '2027-10-29', '2027-11-02', '2027-10-25T09:41:00Z'))).toMatchObject({ compared: true, best: null });
+    expect((await at('seasonal_feb_oct', '2027-10-27', '2027-10-29', '2027-10-25T09:41:00Z')).best).toMatchObject({ date: '2027-10-29' });
+    const { leavesOwnRound } = require('../services/rebooker');
+    const [from, to] = Array.from({ length: 300 }, (_, i) => [i, i + 5].map((n) => new Date(Date.UTC(2027, 1, 1 + n)).toISOString().slice(0, 10)))
+      .find(([a, b]) => leavesOwnRound('lawn_rounds_9', a, b));
+    const now = `${new Date(Date.parse(from) - 86400000 * 2).toISOString().slice(0, 10)}T09:41:00Z`;
+    expect(await at('lawn_rounds_9', from, to, now)).toMatchObject({ compared: true, best: null });
+  });
+
+  test('a pick whose comparison did not finish is never called a good one', async () => {
+    jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    const d = deps([slot('2027-01-04', '10:00', 24), slot('2027-01-06', '09:00', 2)]);
+    d.build.mockRejectedValue(new Error('down'));
+    const check = await runPickerCheck(connFor({ booked: [pickOf()] }), NOW, d);
+    expect(check.picks[0]).toMatchObject({ picked: { detour_minutes: 24 }, compared: false, best: null });
+    expect(compose(check).text).toContain('Online date picks (last 24 hours): 1. 0 took a time within 10 min of the best one open; 0 could have saved 10 min or more at another open time; 1 could not be compared with the other open times.');
   });
 
   test('capacity mode says other visits were not checked', async () => {
@@ -149,6 +173,6 @@ describe('nightly picker check', () => {
     await runAutoDispatchAuditEmail({ ...opts, loadData: async () => data() });
     expect(pickerCheck.find).toHaveBeenCalledTimes(1);
     const line = info.mock.calls.map((c) => c[0]).find((m) => m.includes(' picks '));
-    expect(line).toBe(`[auto-dispatch-audit] picks ${TODAY}: {"failed":false,"picks":1,"measured":1,"better_open":1,"better_with_move":0,"moves_tried":0,"cut":0,"moves_checked":true,"make_room":{"checked":15,"found":1,"timedOut":3,"moved":2}}`);
+    expect(line).toBe(`[auto-dispatch-audit] picks ${TODAY}: {"failed":false,"picks":1,"measured":1,"compared":1,"better_open":1,"better_with_move":0,"moves_tried":0,"cut":0,"moves_checked":true,"make_room":{"checked":15,"found":1,"timedOut":3,"moved":2}}`);
   });
 });
