@@ -837,6 +837,13 @@ function checkMarkdownBudgets() {
       reason: 'the file loads into every session',
       fix: 'Gate and env var documentation goes in docs/gates-and-env.md; procedures go in a skill.',
     },
+    {
+      name: 'docs/whats-true-now.md',
+      rule: 'true-now-budget',
+      limit: 12 * 1024,
+      reason: 'every agent reads the page whole',
+      fix: 'Shorten or merge lines, or point to the current doc for that area.',
+    },
   ];
   for (const b of budgets) {
     const bytes = fs.statSync(path.join(ROOT, b.name)).size;
@@ -931,6 +938,17 @@ function checkDeadBellCatalog(baseline) {
   }
 }
 
+// The scheduled doc jobs (docs/doc-upkeep.md) may correct facts, never a ruling
+// or code. Their branches carry this name; other branches change rulings on the
+// owner's word.
+function checkDocJobBranch(env = process.env) {
+  if (!/^docs\/upkeep-/.test(env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || '')) return 0;
+  const { notDocs, rulings } = require('./doc-audit').checkBranch(ROOT);
+  for (const entry of notDocs) console.error(`[doc-job] not a doc: ${entry}`);
+  for (const entry of rulings) console.error(`[doc-job] a passage that cites a ruling changed: ${entry}`);
+  return notDocs.length + rulings.length;
+}
+
 function checkDocReferences(onRailway) {
   if (onRailway) return 0; // the build has no git checkout to list files from, and stale prose must not stop a deploy
   const { own, onMain } = require('./doc-references').judgeMisses();
@@ -1011,6 +1029,7 @@ function main() {
   violations += checkGateIndex(onRailway);
   violations += checkGateCatalogue(onRailway);
   violations += checkDocReferences(onRailway);
+  violations += checkDocJobBranch();
 
   if (violations) {
     console.error(`check:domain-rules — ${violations} violation(s) in ${files.length} runtime + ${testFiles.length} test files.`);

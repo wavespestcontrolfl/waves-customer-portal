@@ -51,6 +51,14 @@ describe('HeldVisitsStrip', () => {
     expect(screen.getAllByText(/since/)).toHaveLength(1);
   });
 
+  it('shows a cancel in red, and any other contact in plain text (owner 2026-12-28)', () => {
+    const at = '2026-10-13T14:30:00.000Z';
+    render(<HeldVisitsStrip onBook={() => {}} heldVisits={['canceled', 'asked_to_cancel', 'texted'].map((kind) => ({ ...timed, call_log_id: kind, since_call: { kind, at } }))} />);
+    expect(screen.getByText(/^Canceled on a call/)).toHaveClass('text-alert-fg');
+    expect(screen.getByText(/^Asked to cancel/)).toHaveClass('text-alert-fg');
+    expect(screen.getByText(/^Texted since/)).not.toHaveClass('text-alert-fg');
+  });
+
   it('never calls a day-only row a promise', () => {
     render(<HeldVisitsStrip heldVisits={[dayOnly]} onBook={() => {}} />);
     expect(screen.getByText('No time set')).toBeInTheDocument();

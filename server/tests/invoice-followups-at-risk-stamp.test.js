@@ -289,11 +289,8 @@ test('an undelivered Day 60 touch (every selected channel policy-denied) does no
 
   const result = await InvoiceFollowUps.runPending();
 
-  // sent counts "fireStep ran without throwing," not "a message went out" —
-  // the policy-denied early return inside fireTouch is not an error, so
-  // this is 1 either way; what proves nothing delivered is the assertion
-  // below, on the SAME shared helper the delivered-path tests assert on.
-  expect(result).toEqual({ sent: 1, skipped: 0 });
+  // Every channel was denied, so nothing went out and the run says so.
+  expect(result).toEqual({ sent: 0, skipped: 1 });
   expect(atRiskChain.update).not.toHaveBeenCalled();
 });
 

@@ -135,10 +135,10 @@ const V12_FACTS_MARKER = 'FOLLOW-UP SLA RIGHT NOW:';
 // carried it, so their historical sealed-eval contracts FORBID it.
 const V12_PAYMENT_OPTIONS_MARKER = '- Payment options:';
 // Free re-service eligibility (Codex r6 P1) used to render ONLY with
-// GATE_SMS_AGENT_COMPLAINTS also on, so it lived in CATEGORY_FACT_MARKERS
+// the since-removed complaints gate also on, so it lived in CATEGORY_FACT_MARKERS
 // below keyed to that category's 'c' tag. Decoupled 2026-09-29 (owner
 // ruling: a pest report is not a complaint, so the PEST REPORTS rule needs
-// this fact with that gate OFF) — sms-shadow-drafter.js's buildFactsBlock
+// this fact without it) — sms-shadow-drafter.js's buildFactsBlock
 // now renders it on EVERY v12 real-answers facts block unconditionally,
 // same as V12_FACTS_MARKER, so it is required by the numeric identity token (see below).
 const RESERVICE_FACTS_MARKER = 'FREE RE-SERVICE:';
