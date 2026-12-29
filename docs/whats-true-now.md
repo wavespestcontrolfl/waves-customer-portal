@@ -35,6 +35,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | Tree and shrub is sold at 6 visits a year, or 4 by the office. 9, 12 and the old Light plan are retired. | 2026-12-24 | `server/services/pricing-engine/constants.js` |
 | A home buys one Cockroach Treatment for any roach. German Roach Cleanout is not sold to homes. | 2026-12-27 | `docs/design/decisions/2026-12-27-one-cockroach-treatment.md` |
 | Termite Trenching is sold. It came off the list and went back on the same day. Termite Liquid Treatment stays off. | 2026-12-28 | `docs/design/decisions/2026-12-28-termite-trenching-back-on-sale.md` |
+| Termite stations are Trelona. HexPro is not a backup, whatever a 2026-12-28 page says. A quote that says Advance still gets Advance. | 2026-12-29 | `docs/design/decisions/2026-12-29-hexpro-is-not-a-backup.md` |
 | Rodent jobs are single services put together on one estimate, never packages. | 2026-12-28 | `docs/design/decisions/2026-12-28-each-rodent-job-is-one-service.md` |
 | Waves does no lawn top dressing and no dethatching. | 2026-12-26 | PR #11393 |
 | Wildlife trapping is not sold for now. Those calls are referred out. | 2026-12-28 | `docs/design/decisions/2026-12-28-wildlife-trapping-saved-for-later.md` |

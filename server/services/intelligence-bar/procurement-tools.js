@@ -845,9 +845,9 @@ async function getPriceTrends(input) {
 
   // Check approved price changes
   const priceChanges = await db('price_approvals')
-    .where('product_id', product.id)
-    .where('status', 'approved')
-    .where('created_at', '>=', since)
+    .where('price_approvals.product_id', product.id)
+    .where('price_approvals.status', 'approved')
+    .where('price_approvals.created_at', '>=', since)
     .join('vendors', 'price_approvals.vendor_id', 'vendors.id')
     .select('price_approvals.*', 'vendors.name as vendor_name')
     .orderBy('price_approvals.created_at');

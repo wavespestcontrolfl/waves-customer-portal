@@ -12,8 +12,10 @@ const STEP_CARDS = {
     attach: ({ procedures, visitId, conn }) => require('./pretreat-card').attachPretreatCards(procedures, visitId, conn),
     withCard: (sop, conn, visitId) => require('./pretreat-card').withPretreatCard(sop, conn, visitId),
   },
-  // A stop shows its field guide instead.
-  treeShrub: { withCard: (sop, conn, visitId) => require('./tree-shrub-card').withTreeShrubCard(sop, conn, visitId) },
+  treeShrub: {
+    attach: ({ procedures, visitId, conn }) => require('./tree-shrub-card').attachTreeShrubCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./tree-shrub-card').withTreeShrubCard(sop, conn, visitId),
+  },
   flea: {
     attach: ({ procedures, visitId, conn }) => require('./flea-card').attachFleaCards(procedures, visitId, conn),
     withCard: (sop, conn, visitId) => require('./flea-card').withFleaCard(sop, conn, visitId),
@@ -37,6 +39,10 @@ const STEP_CARDS = {
   bedBug: {
     attach: ({ procedures, visitId, conn }) => require('./bed-bug-card').attachBedBugCards(procedures, visitId, conn),
     withCard: (sop, conn, visitId) => require('./bed-bug-card').withBedBugCard(sop, conn, visitId),
+  },
+  roachCard: {
+    attach: ({ procedures, visitId, conn }) => require('./roach-card').attachRoachCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./roach-card').withRoachCard(sop, conn, visitId),
   },
   palm: {
     attach: ({ procedures, conn }) => require('./palm-injection-card').attachPalmCards(procedures, conn),

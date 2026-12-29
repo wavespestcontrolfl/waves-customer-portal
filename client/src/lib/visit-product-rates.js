@@ -23,7 +23,7 @@ function rowsForProduct(protocol, product) {
 }
 
 // The guide's short form of a product's only dose, or the row's own dose when that has no number ("Dose by plant size").
-export const shortRate = (summary, dose) => (/\d/.test(summary || "") ? summary : dose || summary || null);
+const shortRate = (summary, dose) => (/\d/.test(summary || "") ? summary : dose || summary || null);
 
 function shortDose({ row, procedure }, only) {
   const guide = only && Object.values(procedure?.fieldGuide?.products || {}).find((item) => item.name === row.product);

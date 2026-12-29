@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import RecruitingPage from './RecruitingPage';
 
@@ -133,6 +134,7 @@ async function openDetail() {
 }
 
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   // The fixtures use fixed dates (a Jan 4, 2027 start); freeze only Date so they stay in the future and the
   // Testing Library timers stay real.
   vi.useFakeTimers({ toFake: ['Date'] });

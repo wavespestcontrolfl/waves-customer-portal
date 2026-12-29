@@ -9,6 +9,7 @@ import MosquitoCard from "./MosquitoCard";
 import PalmInjectionCard from "./PalmInjectionCard";
 import PestCard from "./PestCard";
 import PretreatCard from "./PretreatCard";
+import RoachCard from "./RoachCard";
 import TermiteBaitCard from "./TermiteBaitCard";
 import TermiteFoamCard from "./TermiteFoamCard";
 import TreeShrubCard from "./TreeShrubCard";
@@ -23,6 +24,7 @@ const CARDS = {
   pestCard: PestCard,
   palm: PalmInjectionCard,
   bedBug: BedBugCard,
+  roachCard: RoachCard,
   foam: TermiteFoamCard,
   mosquito: MosquitoCard,
   beeWasp: BeeWaspCard,

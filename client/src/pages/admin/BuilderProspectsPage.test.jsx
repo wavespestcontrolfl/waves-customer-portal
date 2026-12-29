@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
@@ -34,7 +35,7 @@ function route(handlers) {
 }
 const renderPage = () => render(<MemoryRouter initialEntries={["/admin/bids?tab=builders"]}><BidsPage /></MemoryRouter>);
 
-beforeEach(() => adminFetch.mockReset());
+beforeEach(() => { _resetAdminReadCacheForTests(); adminFetch.mockReset(); });
 afterEach(() => cleanup());
 
 it("opens on pool builders with the summary sentence, the table and the New and Customer badges", async () => {

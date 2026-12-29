@@ -2,7 +2,7 @@
  * supplies-consumption.js — per-completion consumables.
  *
  * Unit contract (mocked db):
- *   - GATE_AUTO_REORDER unset → nothing read, nothing written (dark)
+ *   - runs with GATE_AUTO_REORDER unset: that gate is the reorder sweep's alone
  *   - incomplete visit → nothing read, nothing written
  *   - a consumable with a count → one usage movement + decrement
  *   - a duplicate (movement insert ignored by the partial unique index) →
@@ -27,7 +27,7 @@ jest.mock('../services/notification-service', () => ({
 const { consumeCompletionSupplies, settleOwedCompletionSupplies, completionSuppliesOwed, appliesToLine, noKitReason } = require('../services/supplies-consumption');
 const { notifyAdmin } = require('../services/notification-service');
 
-function fakeDb({ products, duplicate = false, throwOnInsert = false, techLogged = false, handedOff = false, settledAfterBell = false, openLookupBell = false }) {
+function fakeDb({ products, duplicate = false, throwOnInsert = false, techLogged = false, kitTaken = false, handedOff = false, settledAfterBell = false, openLookupBell = false }) {
   const updates = [];
   const inserts = [];
   const trx = (table) => {
@@ -42,7 +42,7 @@ function fakeDb({ products, duplicate = false, throwOnInsert = false, techLogged
     q.limit = () => q;
     q.select = async () => [];
     q.first = async () => {
-      if (table === 'product_inventory_movements') return techLogged ? { id: 'mv-tech' } : null;
+      if (table === 'product_inventory_movements') return techLogged || (kitTaken && !q._sql.includes('<>')) ? { id: 'mv-tech' } : null;
       // handedOff 'auto' = the only matching bell is one this module retired itself (metadata.autoRetired): the settled read's predicate excludes it.
       if (table === 'notifications') return handedOff === 'auto' ? (q._sql.includes('autoRetired') ? null : { id: 'bell-auto' }) : handedOff ? { id: 'bell-1' } : null;
       return products[0];
@@ -86,21 +86,8 @@ function fakeDb({ products, duplicate = false, throwOnInsert = false, techLogged
 const sign = { id: 'prod-sign', name: 'Sign card', per_completion_usage: '1', inventory_on_hand: '640', inventory_unit: 'each' };
 const args = { scheduledServiceId: 'svc-1', serviceRecordId: 'rec-1', customerId: 'cust-1', technicianId: 'tech-1' };
 
-// The hook shares the lane's kill switch with the sweep: on for the contract
-// below; one test proves unset = nothing read.
-beforeAll(() => { process.env.GATE_AUTO_REORDER = 'true'; });
-afterAll(() => { delete process.env.GATE_AUTO_REORDER; });
-
-test('GATE_AUTO_REORDER unset → skipped before any read (PR ships dark end to end — GH codex r6 P1)', async () => {
-  delete process.env.GATE_AUTO_REORDER;
-  try {
-    const selectSpy = jest.fn();
-    const db = () => ({ where: () => ({ whereNotNull: () => ({ where: () => ({ select: selectSpy }) }) }) });
-    const res = await consumeCompletionSupplies(db, args);
-    expect(res.skipped).toEqual([{ reason: 'gated' }]);
-    expect(selectSpy).not.toHaveBeenCalled();
-  } finally { process.env.GATE_AUTO_REORDER = 'true'; }
-});
+// The reorder sweep's gate stays off for all of it (owner 2026-12-29): the kit comes off stock either way.
+beforeAll(() => { delete process.env.GATE_AUTO_REORDER; });
 
 test('incomplete visit → skipped before any read', async () => {
   const selectSpy = jest.fn();
@@ -316,6 +303,13 @@ describe('service-line scope', () => {
   });
 });
 
+test('none on hand → skipped, never below zero (the sticker was set up at 0)', async () => {
+  const { db, updates, inserts } = fakeDb({ products: [{ ...sign, inventory_on_hand: '0.0000' }] });
+  const res = await consumeCompletionSupplies(db, args);
+  expect(res.skipped).toEqual([{ productId: 'prod-sign', reason: 'none_on_hand' }]);
+  expect([updates, inserts]).toEqual([[], []]);
+});
+
 test('no inventory_on_hand → skipped, no movement', async () => {
   const { db, updates, inserts } = fakeDb({ products: [{ ...sign, inventory_on_hand: null }] });
   const res = await consumeCompletionSupplies(db, args);
@@ -475,6 +469,14 @@ test('an already_consumed retry (the movement exists) still retires the stale fa
   const res = await consumeCompletionSupplies(db, args);
   expect(res.skipped).toEqual([{ productId: 'prod-sign', reason: 'already_consumed' }]);
   expect(updates.filter((u) => u.table === 'notifications')).toHaveLength(1);
+});
+
+test('a retry after the first try took the LAST one still retires the stale failure bell (Codex #11978 P2)', async () => {
+  const { db, updates, inserts } = fakeDb({ products: [{ ...sign, inventory_on_hand: '0.0000' }], kitTaken: true });
+  const res = await consumeCompletionSupplies(db, args);
+  expect(res.skipped).toEqual([{ productId: 'prod-sign', reason: 'already_consumed' }]);
+  expect(inserts).toEqual([]);
+  expect(updates.map((u) => u.table)).toEqual(['notifications']);
 });
 
 test('a successful deduction rings no bell', async () => {

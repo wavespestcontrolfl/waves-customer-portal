@@ -3835,6 +3835,7 @@ router.get('/:serviceId/complete-preview', async (req, res, next) => {
 //     completionApplicationMethod, epaRegNumber,
 //     source: { programKey, visit, origin } }],
 //   unresolved: ['<name with no matching active catalog row>'],
+//   materials: what the visit can count off stock with no product line (services/visit-stock-usage.js),
 //   pestBand, pestSizing: on a visit that sprays the outside band, the sprayer's output and the home's size }
 router.get('/:serviceId/default-products', async (req, res, next) => {
   try {
@@ -3842,7 +3843,8 @@ router.get('/:serviceId/default-products', async (req, res, next) => {
       db('scheduled_services').where({ id: req.params.serviceId })).first('id', 'service_type', 'customer_id', 'property_id', 'scheduled_date', 'technician_id', 'assigned_equipment_system_id');
     if (!scheduled) return res.status(404).json({ error: 'Service not found' });
     const { resolveCompletionProductDefaults } = require('../services/completion-product-defaults');
-    const result = await require('../services/pest-band-sprayer').withPestBand(await resolveCompletionProductDefaults({ db, serviceId: req.params.serviceId }), scheduled);
+    const defaults = await require('../services/pest-band-sprayer').withPestBand(await resolveCompletionProductDefaults({ db, serviceId: req.params.serviceId }), scheduled);
+    const result = { ...defaults, materials: await require('../services/visit-stock-usage').materialsForVisit(db, req.params.serviceId) };
     // The resolution reads the visit's application history; a reassignment
     // during that read must not hand it to the former technician (same
     // before-and-after check as the Job Card route).
@@ -4089,6 +4091,7 @@ router.put('/reorder/bulk', async (req, res, next) => {
 // (ADMIN-BUG-R43); pest-recap.js's own read of this same table already
 // avoids the trap with an explicit agronomic select list.
 const { dialRatesFor } = require('../services/spreader-settings');
+const { spotWater } = require('../config/label-rate-steps');
 const CATALOG_OWNER_ONLY_FIELDS = [
   'best_price', 'best_vendor', 'best_vendor_pricing_id',
   'best_price_amount_cached', 'best_price_vendor_id_cached',
@@ -4111,7 +4114,7 @@ router.get('/products/catalog', async (req, res, next) => {
       .orderBy('name');
     const isAdminRequest = req.techRole === 'admin';
     const shown = isAdminRequest ? products : products.map(stripCatalogOwnerPricing);
-    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name) })) });
+    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name) })) });
   } catch (err) { next(err); }
 });
 

@@ -170,4 +170,10 @@ function catalogUses(name, uses) {
 // No longer used (Crosscheck replaced Talak, owner 2026-11-18 and 2026-12-26): not offered in the calculator. Old visits keep it.
 const notUsed = (name) => /^Atticus Talak\b/.test(name);
 
-module.exports = { rateSteps, granuleSteps, calculatorUses, notUsed, STEP_WORDS };
+/** The water a lawn product's spots go down in alone, gallons per 1,000 sq ft, or null. In a mix the most any of its products takes counts (client lawn-product-tabs.js). */
+function spotWater(name) {
+  const use = (TARGET_USES[name] || []).find(({ basis, serviceLines, carrierGalPer1000 }) => basis === 'per_1000' && serviceLines.includes('lawn') && carrierGalPer1000 > 0);
+  return use ? use.spotGalPer1000 || use.carrierGalPer1000 : null;
+}
+
+module.exports = { rateSteps, spotWater, granuleSteps, calculatorUses, notUsed, STEP_WORDS };

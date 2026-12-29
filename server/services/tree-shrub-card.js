@@ -8,25 +8,26 @@ const { productThumb } = require('./product-thumbs');
 const { documentLink } = require('./protocol-product-documents');
 const { dosePlanForCard, BED_CUPS } = require('./tree-shrub-dose-plan');
 const { dueKeyFor } = require('./tree-shrub-fast-context');
-const { labelGloves } = require('../config/label-gloves');
+const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const reference = require('../config/tree-shrub-field-guide.json');
 const palmSizes = require('../../shared/palm-feed-sizes.json');
 const { genericFirst } = require('../../shared/generic-first.cjs');
 
 // What a technician sees, and what treats it: the first of the month's own products in this order. `row` picks the rate for that find.
+// `looks`: the Pest ID entries whose pictures show it. With none, its row has the product's picture.
 const FINDS = [
-  { see: 'Whitefly', use: ['tristar', 'mainspring'], row: /whitefl/i },
-  { see: 'Mealybugs', use: ['tristar'], row: /mealybug/i },
-  { see: 'Aphids', use: ['tristar', 'mainspring'], row: /aphid/i },
-  { see: 'Soft scale', use: ['tristar'], row: /soft scale/i },
-  { see: 'Scale crawlers', use: ['tritek'] },
-  { see: 'Mites', use: ['floramite', 'tritek'] },
-  { see: 'Caterpillars', use: ['acelepryn', 'conserve', 'dipel'] },
+  { see: 'Whitefly', use: ['tristar', 'mainspring'], row: /whitefl/i, looks: ['ficus-whitefly', 'spiraling-whitefly'] },
+  { see: 'Mealybugs', use: ['tristar'], row: /mealybug/i, looks: ['mealybug', 'pink-hibiscus-mealybug'] },
+  { see: 'Aphids', use: ['tristar', 'mainspring'], row: /aphid/i, looks: ['aphid', 'crapemyrtle-aphid'] },
+  { see: 'Soft scale', use: ['tristar'], row: /soft scale/i, looks: ['florida-wax-scale'] },
+  { see: 'Scale crawlers', use: ['tritek'], looks: ['tea-scale'] },
+  { see: 'Mites', use: ['floramite', 'tritek'], looks: ['spider-mites'] },
+  { see: 'Caterpillars', use: ['acelepryn', 'conserve', 'dipel'], looks: ['oleander-caterpillar'] },
   { see: 'Borers', use: ['merit'] },
-  { see: 'Yellow new leaves, green veins', use: ['sequestar'] },
-  { see: 'New palm fronds small or frizzled', use: ['mnsulfate'] },
-  { see: 'Root rot on file', use: ['reliant'] },
+  { see: 'Yellow new leaves, green veins', use: ['sequestar'], looks: ['micronutrient-chlorosis-shrubs'] },
+  { see: 'New palm fronds small or frizzled', use: ['mnsulfate'], looks: ['manganese-deficiency-palm'] },
+  { see: 'Root rot on file', use: ['reliant'], looks: ['phytophthora-root-rot'] },
   { see: 'Beds that need feeding, on file', use: ['f13013'] },
 ];
 // When not to use each, in a few words, from the label limits in tree-shrub-field-guide.json.
@@ -68,9 +69,10 @@ const HOW = {
 const SPREAD = { snapshot: 'Weed barrier', f8012: 'Palm food', f0016: 'Palm food, no nitrogen' };
 const PICTURES = {
   handSpreader: 'LESCO 5 lb handheld spreader', bg: 'B&G 1 gal sprayer N124-S', flowzone: 'FlowZone Typhoon 3.0', gloves: 'Vulcan blue nitrile gloves',
-  chemicalGloves: 'flocked nitrile gloves', glasses: 'safety goggles', blower: 'Milwaukee M18 leaf blower', sign: 'pesticide application sign 4x5 yard sign card',
+  glasses: 'safety goggles', blower: 'Milwaukee M18 leaf blower', sign: 'Waves yard sign',
 };
-const GLOVES = { nitrile_gloves_14: 'nitrile14' };
+// The one product here whose label asks for eyewear (owner 2026-12-29: no goggles for TriStar, whose label has none). Read from each EPA label.
+const EYEWEAR = new Set(['reliant']);
 const PLAN = { bimonthly: 6, quarterly: 4 };
 
 const isTreeShrub = ({ programKey }) => programKey === 'tree_shrub';
@@ -78,10 +80,12 @@ const named = (key) => reference.products[key];
 // Pictures go by the catalog's names, where the guide's are shorter.
 const PHOTO_NAMES = { f8012: 'LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer', f0016: 'LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer 510513',
   f13013: 'LESCO 13-0-13 60% PolyPlus Landscape', mnsulfate: 'Southern Ag Manganese Sulfate', tritek: 'TriTek' };
+// Only the pictures: the rest of the entry stays on the Pest ID list.
+const photosOf = (looks) => looks.map(approvedStaffEntry).filter(Boolean).flatMap((entry) => staffEntry(entry).libraryPhotos);
 const pictureOf = (key) => productThumb(PHOTO_NAMES[key] || named(key).name);
 
 function findsOf(keys, labels) {
-  return FINDS.flatMap(({ see, use, row }) => {
+  return FINDS.flatMap(({ see, use, row, looks = [] }) => {
     const key = use.find((each) => keys.includes(each));
     if (!key) return [];
     const { name: brand, generic, mixRates } = named(key);
@@ -89,7 +93,7 @@ function findsOf(keys, labels) {
     const rates = row ? mixRates.filter(({ where }) => row.test(where)) : mixRates;
     const { epa } = mixRates[0];
     return [{ see, key, name: name + tag, picture: pictureOf(key), labelUrl: labels.get(epa) || null, labelName: swapped ? `${brand} label` : 'Label', // the link is the brand's
-       gloves: GLOVES[labelGloves({ epa_reg_number: epa })] || 'nitrile', stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
+       eyewear: EYEWEAR.has(key), photos: photosOf(looks), stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
       rates: (rates.length ? rates : mixRates).map(({ where, dose, perGallon, smallSprayer }) => ({ where, dose, perGallon, smallSprayer })) }];
   });
 }
@@ -130,6 +134,8 @@ async function treeShrubCard(conn, step, visitId) {
     return { lb, scoops, skip };
   };
   const finds = findsOf(keys, labels).map((find) => (find.key === 'f13013' ? { ...find, ...doseOf('f13013') } : find));
+  const spread = spreadKeys.map((key) => ({ key, kind: key === 'snapshot' ? 'beds' : 'palms', name: named(key).name, use: SPREAD[key], picture: pictureOf(key),
+    ...(BED_CUPS[key] && { cups: BED_CUPS[key] }), ...doseOf(key) }));
   return {
     // What "This step is wrong" can name (sop-step-reports.js).
     parts: ['Bring', 'Check', ...spreadKeys.map((key) => `Spread: ${named(key).name}`), 'Spread: keep off and clean up', ...finds.map(({ see, name }) => `Treat: ${see}, ${name}`), 'Finish'],
@@ -137,20 +143,33 @@ async function treeShrubCard(conn, step, visitId) {
     ...(visitId && await visitFacts(conn, visitId)),
     home: plan && { beds: plan.beds, palms: plan.palms, palmsOnFile: plan.palmsOnFile },
     palmSizes,
-    spread: spreadKeys.map((key) => ({ key, kind: key === 'snapshot' ? 'beds' : 'palms', name: named(key).name, use: SPREAD[key], picture: pictureOf(key),
-      ...(BED_CUPS[key] && { cups: BED_CUPS[key] }), ...doseOf(key) })),
+    spread,
     finds,
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
+    // What this card answers for, by its key in visit-gear.js: the Brief's equipment leaves it out.
+    gear: ['bg_sprayer', 'backpack_sprayer', 'gloves', 'safety_glasses',
+      spread.some(({ kind, skip }) => kind === 'beds' && !skip) && 'hand_spreader'].filter(Boolean),
     // How to run its sprayers and hand spreader, by the picture's key.
     steps: { bg: EQUIPMENT_STEPS.bg_sprayer, flowzone: EQUIPMENT_STEPS.backpack_sprayer, handSpreader: EQUIPMENT_STEPS.hand_spreader },
   };
 }
 
+// The month's own page of the program. A month without a field guide has no card.
+const monthOf = (month) => require('../config/protocols.json').tree_shrub.visits.find((visit) => visit.month === month && visit.fieldGuide);
+
+/** Puts the card on each tree & shrub procedure of a stop. */
+async function attachTreeShrubCards(procedures, visitId, conn) {
+  await Promise.all(procedures.filter((procedure) => procedure && isTreeShrub(procedure)).map(async (procedure) => {
+    const step = monthOf(procedure.visitMonth);
+    if (step) procedure.treeShrub = await treeShrubCard(conn, step, visitId);
+  }));
+}
+
 /** An SOP with the card in place of its steps: the visit's own amounts, or the month's in the library. */
 async function withTreeShrubCard(sop, conn, visitId = null) {
   if (!sop?.available || !isTreeShrub(sop.service)) return sop;
-  const step = require('../config/protocols.json').tree_shrub.visits.find(({ month }) => month === sop.service.month);
-  return step?.fieldGuide ? { ...sop, treeShrub: await treeShrubCard(conn, step, visitId) } : sop;
+  const step = monthOf(sop.service.month);
+  return step ? { ...sop, treeShrub: await treeShrubCard(conn, step, visitId) } : sop;
 }
 
-module.exports = { withTreeShrubCard, FINDS, STOP, MOST };
+module.exports = { attachTreeShrubCards, withTreeShrubCard, FINDS, STOP, MOST };

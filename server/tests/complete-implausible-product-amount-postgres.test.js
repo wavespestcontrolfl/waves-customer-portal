@@ -212,7 +212,9 @@ postgres('technician implausible product amount', () => {
       const ledger = await mockPg('property_application_history').where({ service_record_id: record.id }).first('quantity_applied');
       expect(Number(ledger.quantity_applied)).toBe(406.001);
       const { calcProductsCost } = require('../services/job-costing');
-      expect((await calcProductsCost(mockPg, record.id, record.structured_notes)).productsCost).toBe(0);
+      // The visit's yard-sign kit is the only cost (owner 2026-12-29: it comes off every visit).
+      const kit = await mockPg('product_inventory_movements').where({ service_record_id: record.id }).whereNot({ product_id: f.productId }).sum('cost_used as cost').first();
+      expect((await calcProductsCost(mockPg, record.id, record.structured_notes)).productsCost).toBeCloseTo(Number(kit.cost), 2);
     } finally { await cleanup(f); }
   });
 
