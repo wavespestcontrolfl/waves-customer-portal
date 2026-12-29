@@ -279,20 +279,17 @@ describe("Email draft and navigation preservation", () => {
     for (const options of sends) expect(options).toMatchObject({ method: "POST", headers: { Authorization: "Bearer fixture-token", "Content-Type": "application/json" } });
   });
 
-  it("keeps filter, pagination, search and archive parameters on the inbox contract", async () => {
+  it("narrows with search alone: one box, page 1 again, and a count only for a search", async () => {
     loadResponses.inbox = () => response({ emails: inbox, total: 101 });
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "Next", exact: true }));
-    const latestInbox = () => new URL(fetch.mock.calls.filter(([url]) => url.includes("/email/inbox?")).at(-1)[0], "https://fixture.invalid").searchParams;
-    await waitFor(() => expect(latestInbox().get("page")).toBe("2"));
-    for (const [label, category] of [["Unread", "unread"], ["Starred", "starred"], ["Leads", "leads"], ["Invoices", "invoices"], ["Customer", "customer"], ["Complaints", "complaints"], ["Vendor", "vendor"], ["All", null]]) {
-      fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${label}( \\(\\d+\\))?$`) }));
-      await waitFor(() => expect(latestInbox().get("category")).toBe(category));
-      expect(latestInbox().get("page")).toBe("1");
-    }
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search emails" }), { target: { value: "fixture & notes" } });
-    fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
-    await waitFor(() => expect(Object.fromEntries(latestInbox())).toEqual({ page: "1", limit: "50", is_archived: "true", search: "fixture & notes" }));
+    const latestInbox = () => Object.fromEntries(new URL(fetch.mock.calls.filter(([url]) => url.includes("/email/inbox?")).at(-1)[0], "https://fixture.invalid").searchParams);
+    await waitFor(() => expect(latestInbox()).toEqual({ page: "2", limit: "50" }));
+    for (const name of [/^Filters/, /^Unread/, /^Starred/, /^Archived/, /^Business/]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    expect(screen.queryByText(/ found$/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search emails" }), { target: { value: "unread & notes" } });
+    await waitFor(() => expect(latestInbox()).toEqual({ page: "1", limit: "50", search: "unread & notes" }));
+    expect(await screen.findByText("101 found")).toBeInTheDocument();
   });
 
   it.each(["object", "json", "malformed"])("renders %s classification data without losing the message or reply", async (format) => {
@@ -402,7 +399,6 @@ describe("Email draft and navigation preservation", () => {
     mount();
     expect(await screen.findByText(a.body_text)).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Reply" })).toBeInTheDocument();
-    expect(screen.getByText("0 matching messages")).toBeInTheDocument();
   });
 
   it("opens a newly linked message from Blocked senders without losing its prior reply", async () => {

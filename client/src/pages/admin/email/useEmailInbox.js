@@ -49,8 +49,8 @@ function saveInTurn(blob, filename) {
   return saved;
 }
 
-export default function useEmailInbox(active, clearDraftResult) {
-  const [filter, setFilter] = useState("all");
+// Which rows the list asks for: Inbox or Spam Hold, the typed search and the page.
+function useListQuery() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   // The inbox request follows the search box after a pause, the way the
@@ -66,8 +66,24 @@ export default function useEmailInbox(active, clearDraftResult) {
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [search, searchQuery]);
-  const [showArchived, setShowArchived] = useState(false);
   const [tab, setTab] = useState("inbox");
+  // Inbox and Spam Hold are one list view: this is the one it holds, also while another tab shows.
+  const [list, setList] = useState("inbox");
+  const showList = (next) => {
+    if (next !== list) { setList(next); setPage(1); }
+    setTab(next);
+  };
+  const params = new URLSearchParams({
+    page,
+    limit: 50,
+  });
+  if (list === "spam") params.set("category", "quarantine");
+  if (searchQuery) params.set("search", searchQuery);
+  return { search, setSearch, searchQuery, page, setPage, tab, setTab, list, showList, inboxPath: `/api/admin/email/inbox?${params}` };
+}
+
+export default function useEmailInbox(active, clearDraftResult) {
+  const { search, setSearch, searchQuery, page, setPage, tab, setTab, list, showList, inboxPath } = useListQuery();
   const [blockInput, setBlockInput] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [selectedEmail, setSelectedEmail] = useState(null);
@@ -132,17 +148,10 @@ export default function useEmailInbox(active, clearDraftResult) {
     );
   };
 
-  const params = new URLSearchParams({
-    page,
-    limit: 50,
-    is_archived: showArchived,
-  });
-  if (filter !== "all") params.set("category", filter);
-  if (searchQuery) params.set("search", searchQuery);
   const [status, loadStatus, setStatus, statusState] = useEmailResource("/api/admin/email/oauth/status", null, KEEP);
   const [stats, loadStats, , statsState] = useEmailResource("/api/admin/email/stats", null, KEEP);
   const [digest, loadDigest, , digestState] = useEmailResource("/api/admin/email/daily-digest", null, KEEP);
-  const [inbox, loadEmails, setInbox, inboxState] = useEmailResource(`/api/admin/email/inbox?${params}`, EMPTY_INBOX, KEEP);
+  const [inbox, loadEmails, setInbox, inboxState] = useEmailResource(inboxPath, EMPTY_INBOX, KEEP);
   const [blockedData, loadBlocked, setBlockedData, blockedState] = useEmailResource("/api/admin/email/blocked", EMPTY_BLOCKED, KEEP);
   const emails = inbox.emails || [];
   const total = inbox.total || 0;
@@ -213,7 +222,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     const id = searchParams.get("id");
     if (id && id === selectedIdRef.current && !activated && !retrying) return;
     if (id !== selectedIdRef.current) {
-      if (id) setTab("inbox");
+      if (id) showList("inbox");
       selectedIdRef.current = null;
       setSelectedEmail(null);
       setThread([]);
@@ -318,6 +327,14 @@ export default function useEmailInbox(active, clearDraftResult) {
     if (selectedInUrl) selectMessageId(null, true);
   };
 
+  // An open email belongs to the list it was opened from, so the other list opens on its rows.
+  const changeTab = (next) => {
+    if (next !== "inbox" && next !== "spam") { setTab(next); return; }
+    const openId = selectedEmail?.id || searchParams.get("id");
+    if (next !== list && openId) closeEmail(openId);
+    showList(next);
+  };
+
   const handleStar = async (event, email) => {
     event.stopPropagation();
     if (!beginAction(`star:${email.id}`)) return;
@@ -329,7 +346,6 @@ export default function useEmailInbox(active, clearDraftResult) {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       patchEmail(email.id, { is_starred: data.is_starred });
-      loadStats();
       setActionFeedback({ message: data.is_starred ? "Email starred." : "Star removed." });
     } catch {
       setActionFeedback({ error: true, message: "Could not update the star. Try again." });
@@ -414,7 +430,7 @@ export default function useEmailInbox(active, clearDraftResult) {
       }
       loadStats();
       loadDigest();
-      if (filter === "quarantine") loadEmails();
+      if (list === "spam") loadEmails();
       setActionFeedback({ message: "Email reclassified." });
     } catch {
       setActionFeedback({ error: true, message: "Could not reclassify the email. Try again." });
@@ -526,16 +542,14 @@ export default function useEmailInbox(active, clearDraftResult) {
     digest,
     total,
     visibleEmails,
-    filter,
-    setFilter,
+    list,
     search,
     setSearch,
+    searching: Boolean(searchQuery.trim()),
     page,
     setPage,
-    showArchived,
-    setShowArchived,
     tab,
-    setTab,
+    setTab: changeTab,
     blocked,
     blockInput,
     setBlockInput,
@@ -547,7 +561,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     // Opens a message by id through the URL, the way a linked email opens.
     // Inbox is set explicitly: the id may already be selected, and then the
     // selection effect returns before it would switch the tab.
-    showEmailById: (id) => { setTab("inbox"); selectMessageId(id); },
+    showEmailById: (id) => { showList("inbox"); selectMessageId(id); },
     closeEmail,
     handleStar,
     removeEmail,

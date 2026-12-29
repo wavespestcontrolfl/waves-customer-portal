@@ -173,4 +173,37 @@ jest.setTimeout(30000);
     const names = Object.fromEntries(emails.map((email) => [email.id, email.attachment_names]));
     expect(names).toEqual({ [mail.id]: ['b.pdf', 'a.pdf'], [other.id]: [] });
   });
+
+  test('typed words find what the old filter buttons found', async () => {
+    const mail = (gmailId, over = {}) => ({ gmail_id: gmailId, subject: 'zebrawords', from_address: 'pat@example.invalid', is_read: true, ...over });
+    await database('emails').insert([
+      mail('w-unread', { is_read: false }), mail('w-star', { is_starred: true }), mail('w-both', { is_read: false, is_starred: true }),
+      mail('w-put-away', { is_archived: true, is_read: false }),
+      mail('w-scheduling', { classification: 'scheduling' }), mail('w-customer', { classification: 'customer_request' }),
+      mail('w-vendor', { classification: 'vendor' }), mail('w-vendor-bill', { classification: 'vendor_invoice', is_read: false }),
+      mail('w-vendor-note', { classification: 'vendor_communication' }), mail('w-state', { classification: 'regulatory' }),
+      mail('w-github', { classification: 'regulatory', from_address: 'noreply@github.com' }), mail('w-complaint', { classification: 'complaint' }),
+    ]);
+    const typed = (words) => list({ search: `${words} zebrawords` });
+    const old = (params) => list({ ...params, search: 'zebrawords' });
+    for (const [words, params] of [
+      ['unread', { category: 'unread' }], ['Starred,', { category: 'starred' }], ['archived', { is_archived: 'true' }],
+      ['billing', { category: 'business' }], ['Business & Billing', { category: 'business' }], ['customer', { category: 'customer' }],
+      ['customers', { category: 'customer' }], ['vendor', { category: 'vendor' }], ['invoices', { category: 'invoices' }],
+      ['complaints', { category: 'complaints' }], ['unread', { is_read: 'false' }],
+    ]) {
+      const found = await old(params);
+      expect(found.length).toBeGreaterThan(0);
+      expect([words, await typed(words)]).toEqual([words, found]);
+    }
+    expect(await typed('unread invoices')).toEqual(['w-vendor-bill']);
+    expect(await typed('starred unread')).toEqual(['w-both']);
+    // The state alone, as its button gave it.
+    expect(await list({ search: 'unread emails' })).toEqual(await list({ category: 'unread' }));
+    expect(await list({ search: 'archived' })).toEqual(await list({ is_archived: 'true' }));
+    // Part of an address or of a longer word is text, not a state.
+    expect(await typed('unread@example.invalid')).toEqual([]);
+    // Words narrow Spam Hold too.
+    expect(await list({ category: 'quarantine', search: 'unread' })).toEqual(['hold', 'hold-unfinished']);
+  });
 });

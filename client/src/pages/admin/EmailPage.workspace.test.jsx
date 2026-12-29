@@ -124,8 +124,7 @@ describe("Email workspace feedback and request ownership", () => {
     await screen.findByText("Email counts are unavailable.");
     await screen.findByText("Today's email activity is unavailable.");
     expect(screen.getAllByText("—", { exact: true })).toHaveLength(4);
-    expect(screen.getByRole("button", { name: "Unread", exact: true })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Unread (0)", exact: true })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Spam Hold", exact: true })).toBeInTheDocument();
   });
 
   it("retries a failed thread without losing the selected reply draft", async () => {
@@ -139,6 +138,27 @@ describe("Email workspace feedback and request ownership", () => {
     await screen.findByText(a.body_text);
     expect(reply).toHaveValue("Retain this reply");
     expect(calls("/thread/thread-a")).toHaveLength(2);
+  });
+
+  it("gives Spam Hold its own tab, with how many wait there and its own rows", async () => {
+    const held = { ...b, id: "held", subject: "Held by mistake" };
+    overrides.set("/api/admin/email/stats", () => response({ total: 2, quarantined: 1 }));
+    overrides.set("/api/admin/email/inbox", (url) => response(url.searchParams.get("category") === "quarantine"
+      ? { emails: [held], total: 1 } : { emails: [a, b], total: 2 }));
+    mount(); await open(a);
+    fireEvent.click(await screen.findByRole("button", { name: "Spam Hold (1)" }));
+    // The open email came from Inbox, so it closes and never joins the held rows.
+    expect(await screen.findByRole("button", { name: /^Open email:.*Held by mistake/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Spam Hold" })).toBeInTheDocument();
+    expect(screen.queryByText(a.subject)).not.toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get("id")).toBeNull();
+    // An email opened here stays here.
+    overrides.set("/api/admin/email/message/held", () => response(held));
+    await open(held);
+    expect(screen.getByRole("heading", { name: "Spam Hold" })).toBeInTheDocument();
+    // A linked email opens in Inbox.
+    visit(b.id);
+    expect(await screen.findByRole("heading", { name: "Inbox" })).toBeInTheDocument();
   });
 
   it("shows the time an email came, and its first two files by name", async () => {

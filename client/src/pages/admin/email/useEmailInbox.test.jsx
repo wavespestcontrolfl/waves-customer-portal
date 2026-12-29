@@ -178,17 +178,6 @@ describe("useEmailInbox reclassify and attachment feedback", () => {
     expect(result.current.actionFeedback).toBeNull();
   });
 
-  it("reads the counts again after a star", async () => {
-    handlers["/api/admin/email/message/m1/star"] = () => json({ is_starred: true });
-    const { result } = renderHook(() => useEmailInbox(true, () => {}), { wrapper });
-    await flush();
-    const counts = () => adminFetch.mock.calls.filter(([path]) => path === "/api/admin/email/stats").length;
-    const before = counts();
-    await act(async () => { await result.current.handleStar({ stopPropagation: () => {} }, row); });
-    expect(result.current.visibleEmails[0].is_starred).toBe(true);
-    expect(counts()).toBe(before + 1);
-  });
-
   it("shows a sent reply at once, and once only when the mail sync brings it", async () => {
     const email = { ...row, gmail_thread_id: "t1" };
     const reply = { id: "sent:g2", gmail_id: "g2", gmail_thread_id: "t1", body_text: "Example answer" };

@@ -14,7 +14,6 @@ import { Sheet, SheetBody, SheetHeader } from "../../../components/ui/Sheet";
 import { cn } from "../../../components/ui/cn";
 import { decodeHtmlEntities } from "../../../lib/decodeHtmlEntities";
 import { formatETListTime } from "../../../lib/timezone";
-import MobileListFilters from "../../../components/admin/MobileListFilters";
 import EmailLike from "./EmailLike";
 import MessageBody from "./MessageBody";
 import EmailReply from "./EmailReply";
@@ -305,10 +304,12 @@ function EmailConversationPane({ active, mailbox, editor, selected, onBack }) {
 }
 
 export function EmailInbox({ active, mailbox, editor }) {
-  const { stats, total, filter, setFilter, search, setSearch, setPage, showArchived, setShowArchived } = mailbox;
+  const { total, list, search, setSearch, searching, inboxState } = mailbox;
   const mobile = useIsMobile();
-  const counts = mailbox.statsState.error ? {} : stats || {};
+  const title = list === "spam" ? "Spam Hold" : "Inbox";
+  const counted = searching && !inboxState.error && !inboxState.held;
   const lastOpenedRef = useRef(null), searchRef = useRef(null), wasSelectedRef = useRef(false);
+  const searchBox = <div ref={searchRef}><SearchInput aria-label="Search emails" value={search} onChange={(event) => setSearch(event.target.value)} /></div>;
   const selected = Boolean(mailbox.selectedEmail);
   const conversationOpen = selected && !mailbox.messageState.error;
   const openEmail = (event, email) => {
@@ -328,47 +329,16 @@ export function EmailInbox({ active, mailbox, editor }) {
     return () => cancelAnimationFrame(frame);
   }, [selected]);
   const backToInbox = () => mailbox.closeEmail(mailbox.selectedEmail.id, true);
-  const filters = [
-    { key: "all", label: "All", count: counts.total }, { key: "unread", label: "Unread", count: counts.unread },
-    { key: "starred", label: "Starred", count: counts.starred }, { key: "business", label: "Business & Billing", count: counts.business },
-    { key: "leads", label: "Leads" },
-    { key: "invoices", label: "Invoices" }, { key: "customer", label: "Customer" },
-    { key: "complaints", label: "Complaints" }, { key: "vendor", label: "Vendor", count: counts.vendor },
-    { key: "quarantine", label: "Spam Hold", count: counts.quarantined },
-  ];
-  const pickFilter = (key) => {
-    setFilter(key);
-    if (key === "quarantine") setShowArchived(false);
-    setPage(1);
-  };
-  const filterButtons = <>
-    {filters.map((item) => <Button key={item.key} aria-pressed={filter === item.key} className="shrink-0"
-      onClick={() => pickFilter(item.key)}>{item.label}{item.count != null ? ` (${item.count})` : ""}</Button>)}
-    <Button aria-pressed={showArchived} className="shrink-0"
-      onClick={() => {
-        const next = !showArchived;
-        setShowArchived(next);
-        if (next && filter === "quarantine") setFilter("all");
-        setPage(1);
-      }}>Archived</Button>
-  </>;
   return <div className="space-y-4">
-    {mobile && !selected && <div ref={searchRef}>
-      <MobileListFilters search={search} onSearchChange={setSearch} searchLabel="Search emails"
-        activeFilterCount={(filter !== "all" ? 1 : 0) + (showArchived ? 1 : 0)}
-        onClearFilters={() => { setShowArchived(false); pickFilter("all"); }}>
-        <div role="group" aria-label="Email filters" className="flex flex-wrap gap-2">{filterButtons}</div>
-      </MobileListFilters>
-    </div>}
-    {!mobile && <div role="group" aria-label="Email filters" className={cn("flex gap-2 overflow-x-auto pb-1", selected && "max-xl:hidden")}>{filterButtons}</div>}
+    {mobile && !selected && searchBox}
     <div className="grid items-start gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
       <section aria-label="Email inbox" className={cn("min-w-0 overflow-hidden rounded-md border-hairline border-zinc-200 bg-white", selected && "max-xl:hidden")}>
         <div className="space-y-3 border-b-hairline border-zinc-200 p-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="m-0 text-18 font-medium leading-[1.35]">Inbox</h2>
-            <span className="u-nums text-ui-caption text-ink-secondary">{mailbox.inboxState.error || mailbox.inboxState.held ? "—" : total} matching messages</span>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="m-0 text-18 font-medium leading-[1.35]">{title}</h2>
+            {counted && <span className="u-nums text-ui-caption text-ink-secondary">{total} found</span>}
           </div>
-          {!mobile && <div ref={searchRef}><SearchInput aria-label="Search emails" value={search} onChange={(event) => setSearch(event.target.value)} /></div>}
+          {!mobile && searchBox}
         </div>
         <EmailInboxResults mailbox={mailbox} editor={editor} onOpen={openEmail} conversationOpen={conversationOpen} />
       </section>
