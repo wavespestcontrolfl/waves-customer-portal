@@ -1,5 +1,7 @@
 // The office's create-request field for a locked time, and the words of the "Told: ..." badge. Pure helpers, no styles.
 
+import { formatTimeWindow } from './timeWindow';
+
 /** The create request field: only a checked box sends it (the server stores true; nothing else is written). */
 export function askedTimeCreateFields(checked) {
   return checked === true ? { customerAskedTime: true } : {};
@@ -28,4 +30,11 @@ export function toldBadgeText(told, currentDate) {
   const body = told.level === 'day' ? 'day only' : (told.window || 'time not recorded');
   const promisedDay = told.date && String(told.date).slice(0, 10) !== String(currentDate || '').slice(0, 10) ? shortDay(told.date) : '';
   return `Told: ${promisedDay ? `${promisedDay}, ` : ''}${body}`;
+}
+
+/** The same words for a visit that now starts at another time than its customer was told; '' while the two agree. */
+export function toldEarlierText(service) {
+  const window = service?.told?.level === 'hour' ? service.told.window : null;
+  const start = formatTimeWindow(service?.windowStart);
+  return window && start && !window.startsWith(`${start} `) ? toldBadgeText(service.told, service.scheduledDate) : '';
 }

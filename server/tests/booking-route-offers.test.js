@@ -5,7 +5,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
  * GATE_BOOKING_ROUTE_OFFERS without a database: the told window a stop is held to, the hours the list drops, and which
  * reminder facts still fix a stop on the make-room path (the real day-replan fixedReason) while the night jobs keep theirs.
  */
-const { keepToldWindows, costlyHours, withRouteOffers, proveRouteHour } = require('../services/scheduling/booking-route-offers');
+const { costlyHours, withRouteOffers, proveRouteHour } = require('../services/scheduling/booking-route-offers');
+const { keepToldWindows } = require('../services/scheduling/told-window');
 const { fixedReason } = require('../services/day-replan')._internals;
 const { parseETDateTime } = require('../utils/datetime-et');
 

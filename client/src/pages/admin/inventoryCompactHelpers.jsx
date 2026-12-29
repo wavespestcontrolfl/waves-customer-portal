@@ -355,3 +355,32 @@ export function ProductRowActions({ product, expanded, onEdit, onChanged, showTo
     </div>
   );
 }
+
+export function formatMoney(value, decimals = 2) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return "—";
+  return `$${numeric.toFixed(decimals)}`;
+}
+// "$6.44/fl oz"; only a price under a cent gets more decimals. Null when there is no price or unit.
+export function formatUnitCost(value, unit) {
+  if (value == null || !unit || !Number.isFinite(Number(value))) return null;
+  const abs = Math.abs(Number(value));
+  let decimals = 2;
+  if (abs > 0 && abs < 0.01) decimals = abs < 0.001 ? 6 : 4;
+  return `${formatMoney(value, decimals)}/${unitText(unit)}`;
+}
+
+// Render a server-provided unitPrices array as "$/g · $/oz · $/lb".
+export function formatUnitPriceList(unitPrices) {
+  if (!Array.isArray(unitPrices) || unitPrices.length === 0) return null;
+  const parts = unitPrices.map((u) => formatUnitCost(u?.pricePerUnit, u?.unit)).filter(Boolean);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+// Products are bought on cost per gram, fluid ounce or pound (owner 2026-12-29), so that is the figure a screen leads
+// with. The pack price stands in only when the size cannot be read.
+export const unitCostText = ({ unitPrices, costPerUnit, costUnit, price }) => formatUnitPriceList(unitPrices)
+  || formatUnitCost(costPerUnit, costUnit) || (price == null ? null : formatMoney(price));
+
+// What the vendor charges for one pack: "$507.96 for 1 gal".
+export const packText = (price, pack) => [formatMoney(price), pack].filter(Boolean).join(" for ");

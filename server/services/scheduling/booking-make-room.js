@@ -520,6 +520,8 @@ async function routeKeepsWindows(candidate, { conn, env, request, caches }) {
     // GATE_TECH_SHIFT_HOURS: the route with the new visit keeps the technician's shift end too (route_shift_end): the
     // visit ends by it when the route reaches it late, and it moves no stop to end after it.
     ...(candidate.shiftEndMin != null ? { shiftEndMin: candidate.shiftEndMin } : {}),
+    // The slack every route-proven hour keeps (booking-route-offers.js).
+    ...(toldWindowOn(env) ? { everyStopMargin: require('./shared-arrival-windows').ARRIVAL_MARGIN_MIN } : {}),
   });
   if (result?.feasible !== true) return `route_${result?.reason || 'unknown'}`;
   // The engine compares the route with and without the new visit, and both have the moved stops at their new hours.
@@ -778,7 +780,7 @@ function defaultDeps({ writeProof = false } = {}) {
     closeMin: require('../auto-dispatch/candidate-slots').DAY_CLOSE,
     openMin: require('../auto-dispatch/candidate-slots').DAY_OPEN,
     toldWindowOn: routeOffers.bookingRouteOffersOn,
-    withToldWindows: routeOffers.withToldWindows,
+    withToldWindows: require('./told-window').withToldWindows,
     ownHoldIds: (conn, estimateId) => ownHoldIds(conn, estimateId, writeProof),
     // Stops make-room already moved: a stop moves at most once.
     // The page's offer: another live make-room hold's chain takes this chain's stop or destination (see otherHoldTakesChain).

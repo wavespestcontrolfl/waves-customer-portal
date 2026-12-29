@@ -1488,4 +1488,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { followedSources, blockedFor, matchRoutes, nameParams, uniqueParamNames, censusGets, labelFor, validateReviewedRow, resetCaches, appLevelMiddleware, appLabel, origins, touchedFiles, buildCatalog, serialize, routeTable, routerRoutes, judgeRoute, endpointFingerprint, checkReview, routeKey, loadReviewed, OUT_FILE, REVIEWED_FILE };
+module.exports = { walk, routeFunctions, resolveArg, followedSources, blockedFor, matchRoutes, nameParams, uniqueParamNames, censusGets, labelFor, validateReviewedRow, resetCaches, appLevelMiddleware, appLabel, origins, touchedFiles, buildCatalog, serialize, routeTable, routerRoutes, judgeRoute, endpointFingerprint, checkReview, routeKey, loadReviewed, OUT_FILE, REVIEWED_FILE };

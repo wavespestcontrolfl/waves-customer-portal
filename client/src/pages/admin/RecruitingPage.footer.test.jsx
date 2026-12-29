@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import RecruitingPage from './RecruitingPage';
 
@@ -45,6 +46,7 @@ async function openApplicant() {
 
 describe('Recruiting applicant dialog footer', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.setItem('waves_admin_token', 'synthetic-token');
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       if (url.includes('/admin/careers?status=')) {

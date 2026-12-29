@@ -1857,20 +1857,18 @@ async function recordOfficeMoveIntent(conn, ids, body) {
 // the next 14 days) and the stored "customer asked for this time" choice (`customerAskedTime`), for the visit card and the
 // edit window, plus whether the customer's 24-hour reminder will go out (`reminder24hOn`, for the phone-script hint). ONE bulk read
 // per fact for the whole payload (time-promise.loadOfficeToldFields), never per row.
-// A technician's feed is the field view and gets neither. Never throws: a failed read leaves the payload as is.
+// A technician's feed is the field view and gets only `told`, and only with GATE_BOOKING_ROUTE_OFFERS on (a stop
+// may then start later than the hour its customer was told). Never throws: a failed read leaves the payload as is.
 async function attachOfficeToldFields(req, rows) {
   try {
-    if (isTechnicianRequest(req) || !Array.isArray(rows) || !rows.length) return;
+    if (!Array.isArray(rows) || !rows.length) return;
+    const technician = isTechnicianRequest(req);
+    if (technician && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn()) return;
     const fields = await require('../services/time-promise').loadOfficeToldFields(db, rows);
-    const saveGuardEnabled = require('../config/feature-gates').saveTimePromiseGuardLive?.() === true;
+    const guard = !technician && require('../config/feature-gates').saveTimePromiseGuardLive?.() === true ? { saveTimePromiseGuard: true } : {};
     for (const row of rows) {
-      const found = fields.get(row.id);
-      if (saveGuardEnabled) row.saveTimePromiseGuard = true;
-      if (!found) continue;
-      if (found.customerAskedTime !== undefined) row.customerAskedTime = found.customerAskedTime;
-      if (found.autoDispatchLocked !== undefined) row.autoDispatchLocked = found.autoDispatchLocked;
-      if (found.told) row.told = found.told;
-      if (found.reminder24hOn !== undefined) row.reminder24hOn = found.reminder24hOn;
+      const found = fields.get(row.id) || {};
+      Object.assign(row, guard, technician ? found.told && { told: found.told } : found);
     }
   } catch (err) {
     logger.warn(`[admin-schedule] told fields failed (${err.code || err.name || 'error'})`);
@@ -25188,6 +25186,12 @@ router.put('/:id/status', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The day an optimize endpoint works on. A stop moved later after its customer was told still closes with its told window.
+async function optimizeDayStops({ select, ...options }) {
+  const stops = await dayStopsQuery(db, { ...options, select: ['scheduled_services.scheduled_date', ...select] });
+  return require('../services/scheduling/told-window').withToldRanges(db, stops);
+}
+
 /**
  * Today's decision, re-run at the CURRENT ET minute under the write locks.
  * A no-op for any other date (nothing about a future day goes stale as the
@@ -25280,7 +25284,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
     // Shared day-stops scaffold (services/scheduling/day-stops) — same rows as
     // the inline query it replaced: same status exclusions, same select list,
     // same stamped-address divergence guard on the coordinate fallback.
-    const services = await dayStopsQuery(db, {
+    const services = await optimizeDayStops({
       dateStr,
       technicianId: technicianId || null,
       excludeStatuses: ['cancelled', 'completed'],
@@ -25495,7 +25499,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
     // Plus route-reorder.js's own window-guard select (window_start/end,
     // estimated_duration_minutes, route_order, created_at) — see /optimize
     // above for the motivating 2026-09-12/13/14 preview defect.
-    const services = await dayStopsQuery(db, {
+    const services = await optimizeDayStops({
       dateStr,
       technicianId,
       excludeStatuses: ['cancelled', 'completed'],

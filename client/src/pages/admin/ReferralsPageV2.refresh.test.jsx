@@ -3,6 +3,7 @@
 // tap all stay on screen. The tab itself lives in the URL.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { Link, MemoryRouter, useLocation } from "react-router-dom";
@@ -20,6 +21,7 @@ let queueRows;
 let statusAnswer; // what PATCH /:id/status answers; a function, so a test can hold it back
 let settingsAnswer;
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   calls = [];
   queueRows = [referral];
   statusAnswer = () => response({ success: true });
@@ -63,7 +65,7 @@ describe("Referrals page: the tab lives in the URL", () => {
     renderPage("/admin/referrals?from=bell");
     fireEvent.click(await screen.findByRole("button", { name: /^Queue \(/ }, { timeout: 15000 }));
     expect(screen.getByTestId("where")).toHaveTextContent("?from=bell&tab=queue");
-    expect(screen.getByText("Pat Friend")).toBeInTheDocument();
+    expect(await screen.findByText("Pat Friend")).toBeInTheDocument();
   }, 30000);
 
   it("a link to another tab opens it while the page is already open", async () => {
@@ -84,7 +86,7 @@ describe("Referrals page: a row action reads the lists again in place", () => {
     await waitFor(() => expect(screen.getByText("Example Promoter 60")).toBeInTheDocument(), { timeout: 3000 });
 
     fireEvent.click(screen.getByRole("button", { name: /^Queue \(/ }));
-    const contacted = screen.getByRole("button", { name: "Contacted" });
+    const contacted = await screen.findByRole("button", { name: "Contacted" });
     fireEvent.click(contacted);
     fireEvent.click(contacted);
     expect(count("PATCH r1/status")).toBe(1);

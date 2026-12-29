@@ -56,6 +56,7 @@ const {
 const { gateEnvValue, isEnabled, firstStopRunTextLive } = require('../config/feature-gates');
 const { customerTrackState } = require('../services/track-transitions');
 const { dayOnlyVisit, dayOnlyIds } = require('../services/time-display');
+const { atToldStart, toldStarts } = require('../services/scheduling/told-window');
 const { propertyStreetLine } = require('../utils/property-display');
 const { dateOnlyString } = require('../utils/date-only');
 
@@ -877,7 +878,7 @@ async function recipientTrackGet(req, res) {
     return res.json(recipientTrackPayload({
       state,
       tech: row.technician_id ? { firstName: firstNameOf(row.tech_name), photoUrl } : null,
-      window: trackWindow(row, null, false, false),
+      window: trackWindow((await atToldStart(db, [row]))[0], null, false, false),
       property: { lat: parseCoord(row.latitude), lng: parseCoord(row.longitude), city: row.city },
       service: { type: row.service_type },
       vehicle,
@@ -961,7 +962,7 @@ async function holderTrackGet(req, res, next) {
             isNewTechForCustomer: techRel.isNewTechForCustomer,
           }
         : null,
-      window: trackWindow(row, visitChange, officeRebooking, dayOnlyAutoPlaced),
+      window: trackWindow((await atToldStart(db, [row]))[0], visitChange, officeRebooking, dayOnlyAutoPlaced),
       property: {
         lat: row.latitude != null ? parseFloat(row.latitude) : null,
         lng: row.longitude != null ? parseFloat(row.longitude) : null,
@@ -1233,11 +1234,12 @@ async function runHomes(row) {
     const run = await require('../services/first-stop-run').loadRun(db, row.id, 'en_route');
     if (!run || !run.stops.some((s) => String(s.property_id) !== String(row.property_id))) return {};
     const dayOnly = await dayOnlyIds(db, run.stops);
+    const told = await toldStarts(db, run.stops.map((s) => ({ ...s, scheduled_date: s.day })));
     return {
       runHomes: run.stops.map((s) => ({
         address: propertyStreetLine(s),
         service: s.service_type || null,
-        windowStart: dayOnly.has(String(s.id)) ? null : composeWindowIso(s.day, s.window_start),
+        windowStart: dayOnly.has(String(s.id)) ? null : composeWindowIso(s.day, told.get(String(s.id)) || s.window_start),
         state: publicTrackState(s),
       })),
     };

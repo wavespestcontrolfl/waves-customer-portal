@@ -120,7 +120,7 @@ async function fetchUpcomingFamilyVisits(customerId, projectType) {
       .select('id', 'scheduled_date', 'window_start', 'service_type');
     // GATE_DAY_ONLY_PROMISE (part C1): ONE bulk read for these rows. A day-only visit shows the date and no hour.
     const hidden = await dayOnlyIds(db, rows);
-    return rows.map((row) => {
+    return (await require('../services/scheduling/told-window').atToldStart(db, rows)).map((row) => {
       const dayOnly = hidden.has(String(row.id));
       return {
         dateLabel: formatDisplayDate(row.scheduled_date, { fallback: '' }),

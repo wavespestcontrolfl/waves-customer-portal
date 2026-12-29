@@ -197,6 +197,15 @@ describe('visit gear', () => {
     expect((await brief({ programKey: 'bermuda' }, products)).map(({ key }) => key)).toContain('lawn_rig');
   });
 
+  test('a tree & shrub Brief leaves to its card only what that card lists', async () => {
+    const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
+    const products = [use({ name: 'Trinity', epa_reg_number: '7969-295' }, { sprayers: ['flowzone_4_gal'] }), use({ name: 'Snapshot 2.5TG granules' })];
+    const keysOf = async (treeShrub) => (await gearForCard({ facts: { serviceId: 'v', serviceType: 'Tree & Shrub Care' }, procedure: { programKey: 'tree_shrub', visitNumber: 1, treeShrub }, products, conn })).map(({ key }) => key);
+    expect(await keysOf(undefined)).toEqual(expect.arrayContaining(['backpack_sprayer', 'hand_spreader', 'nitrile_gloves_14']));
+    expect(await keysOf({ gear: ['bg_sprayer', 'backpack_sprayer', 'hand_spreader', 'nitrile_gloves_14'] })).toEqual([]);
+    expect(await keysOf({ gear: ['bg_sprayer', 'backpack_sprayer'] })).toEqual(expect.arrayContaining(['hand_spreader', 'nitrile_gloves_14']));
+  });
+
   test('a flea Brief leaves its own equipment to its card, and keeps what an add-on brings', async () => {
     const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
     const brief = (visitNumber, products) => gearForCard({ facts: { serviceId: 'v', serviceType: 'Flea Control Service' }, procedure: { programKey: 'flea', visitNumber }, products, conn });

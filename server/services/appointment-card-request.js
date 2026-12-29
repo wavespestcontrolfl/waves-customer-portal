@@ -56,7 +56,8 @@ const { dayOnlyIds, dayOnlyFields } = require('./time-display');
 // told only the day for shows no hour and carries day_only + the note (one read).
 async function cardWindowFields(visit) {
   const dayOnly = visit ? (await dayOnlyIds(db, [visit])).has(String(visit.id)) : false;
-  return { windowDisplay: dayOnly ? null : arrivalWindowText(visit && visit.window_start), ...dayOnlyFields(dayOnly) };
+  const [known] = await require('./scheduling/told-window').atToldStart(db, [visit]);
+  return { windowDisplay: dayOnly ? null : arrivalWindowText(known && known.window_start), ...dayOnlyFields(dayOnly) };
 }
 
 // "9:00 AM - 11:00 AM": the customer-quoted arrival window of a visit starting at `start` ('09:00' / '09:00:00'), or null

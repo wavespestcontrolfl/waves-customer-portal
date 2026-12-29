@@ -12,7 +12,7 @@ import {
 import { PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { matchesEquipmentSearch } from "./EquipmentListFilters";
 import useKeptRead from "../../hooks/useKeptRead";
-import { KeptRows, LoadRetry, adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
+import { KeptRows, LoadRetry, adminFetch, formatUnitPriceList, packText, safeExternalHref } from "./inventoryCompactHelpers";
 import { VendorPassword } from "./VendorPassword";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
 
@@ -346,7 +346,7 @@ function NeedsMappingTable({ products }) {
   );
 }
 
-const priceAndPack = (price, pack) => [`$${Number(price).toFixed(2)}`, pack].filter(Boolean).join(" · ");
+const withPack = (unitPrices, price, pack) => [formatUnitPriceList(unitPrices), packText(price, pack)].filter(Boolean).join(" · ");
 function unitChangeText({ percent, unit }) {
   if (!percent) return `Same per ${unit} as the saved price`;
   return `${Math.abs(percent)}% ${percent > 0 ? "more" : "less"} per ${unit} than the saved price`;
@@ -371,8 +371,9 @@ export function PriceChangeCard({ change, select, disabled, onDecide }) {
         {change.notes && <div className="text-ink-secondary">{change.notes}</div>}
       </BesideProductPhoto>
       <div className="u-nums">
-        {change.savedPrice != null && <div className="text-ink-secondary line-through">{priceAndPack(change.savedPrice, change.savedPack)}</div>}
-        <div className="text-18 font-semibold">{priceAndPack(change.newPrice, change.pack)}</div>
+        {change.savedPrice != null && <div className="text-ink-secondary line-through">{withPack(change.savedUnitPrices, change.savedPrice, change.savedPack)}</div>}
+        <div className="text-18 font-semibold">{formatUnitPriceList(change.unitPrices) || packText(change.newPrice, change.pack)}</div>
+        {change.unitPrices && <div>{packText(change.newPrice, change.pack)}</div>}
         {unitChange && <Badge tone={unitChange.percent > 0 ? "warn" : "neutral"}>{unitChangeText(unitChange)}</Badge>}
       </div>
       {source && (

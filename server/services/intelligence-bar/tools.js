@@ -1264,7 +1264,8 @@ async function getScheduleView(input, readCustomerIds = []) {
   }
 
   const fetched = await query.orderBy('scheduled_services.scheduled_date').orderByRaw('COALESCE(route_order, 999)').orderBy('scheduled_services.id').limit(201).offset(offset);
-  const appointments = fetched.slice(0, 200);
+  // time_window is the window the customer was told, also for a visit moved later since.
+  const appointments = await require('../scheduling/told-window').atToldStart(db, fetched.slice(0, 200));
 
   return {
     appointments: appointments.map(a => ({

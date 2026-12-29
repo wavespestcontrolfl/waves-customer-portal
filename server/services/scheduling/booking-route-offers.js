@@ -3,13 +3,14 @@
  *
  * The estimate page's free list used to refuse every hour that already holds a stop, and every hour whose neighbour is
  * too close by the clock, even when the technician drives past the new customer's door. Here the whole day is driven
- * instead (arrival-route.js evaluateArrivalPlacement: every place in the route, planned minutes, 15 minutes to spare for
- * each later stop). An hour is offered when that drive keeps every arrival window. The owner's yes covers two nearby
+ * instead (arrival-route.js evaluateArrivalPlacement: every place in the route, planned minutes, ARRIVAL_MARGIN_MIN to
+ * spare before the arrival window of the new visit and of every other stop closes; a stop that was tighter than that
+ * already must not get later). An hour is offered when that drive keeps every arrival window. The owner's yes covers two nearby
  * customers in one hour for ONLINE BOOKING only; the night jobs still never create such a pair (owner 2026-12-24).
  *
  * The rules, the same at the offer and at the hold, the extend and the accept (one function, routeKeepsHour):
  *   - A told window is a promise. A stop that now starts later than the hour its customer was last told is held to the
- *     TOLD window, not to the row's (keepToldWindows).
+ *     TOLD window, not to the row's (told-window.js).
  *   - Two stops at most share an hour, both ordinary visits of up to 60 minutes and at most 4 miles apart, with at most
  *     2 shared hours in a row: the night tools' own rule (shared-arrival-windows.js), so they never read the pair as a
  *     double booking. While GATE_SHARED_ARRIVAL_WINDOWS is not live they would, so then no hour is shared.
@@ -19,17 +20,17 @@
  * The saved visit stays a 60-minute row on a whole hour: capacity mode went off on 2026-10-05 because it saved the
  * planned 30 minutes as the visit's length (PR 7190). Planned minutes are used for the drive only.
  *
- * An hour only the route allows must itself add less than HIDE_EXTRA_DRIVE_MIN of drive. The list also drops an hour that adds HIDE_EXTRA_DRIVE_MIN more drive minutes than the best hour of the SAME day. A
- * day never leaves the list: its best hour always stays.
+ * An hour only the route allows must share or touch a booked stop's hour, and must itself add less than
+ * HIDE_EXTRA_DRIVE_MIN of drive. The list also drops an hour that adds HIDE_EXTRA_DRIVE_MIN more drive minutes than the
+ * best hour of the SAME day. A day never leaves the list: its best hour always stays.
  *
  * Hour mode only (capacity mode has its own route offers). Costs $0: the free drive clock, no Google, no AI.
  */
 const logger = require('../logger');
 const { dateOnlyString } = require('../../utils/date-only');
-const { etDateString, etParts, addETDays } = require('../../utils/datetime-et');
+const { etDateString, addETDays } = require('../../utils/datetime-et');
 
 const HIDE_EXTRA_DRIVE_MIN = 20;
-const TOLD_WINDOW_MIN = 120;
 const LIST_BUDGET_MS = 1500;
 const MAX_DATES = 21;
 const LOADERS = 4;
@@ -52,46 +53,22 @@ function minutesOf(value) {
 
 const hhmm = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
-// The hour the customer was last told for `dateStr`, in ET minutes; null when none is known.
-function toldMinuteOn(fact, dateStr) {
-  if (fact?.level !== 'hour' || !(fact.start instanceof Date) || etDateString(fact.start) !== dateStr) return null;
-  const at = etParts(fact.start);
-  return at.hour * 60 + at.minute;
-}
-
-/**
- * The rows with the arrival window each customer was TOLD. A stop moved later after its customer heard the hour keeps
- * the end of the window that customer heard; its own start still opens it. Every other row is returned as it is. Pure.
- */
-function keepToldWindows(rows, facts, dateStr) {
-  return rows.map((row) => {
-    const told = toldMinuteOn(facts.get(row.id) || facts.get(String(row.id)), dateStr);
-    const startMin = minutesOf(row.window_start);
-    if (told == null || startMin == null || told >= startMin) return row;
-    return { ...row, arrivalRange: { startMin, endMin: Math.max(startMin, told + TOLD_WINDOW_MIN) } };
-  });
-}
-
-/** keepToldWindows for the technician's stops of one route context. Throws when the told read fails (no offer). */
-async function withToldWindows(conn, context, now) {
-  const ids = context.rows.filter((row) => row.technician_id === context.target.technician_id && row.customer_id != null).map((row) => row.id);
-  const facts = await require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now);
-  return { ...context, rows: keepToldWindows(context.rows, facts, context.date) };
-}
-
 // One technician-day with the new visit as its candidate: the route, its blocks and its limits; null when unreadable.
-async function loadRouteDay(conn, { date, techId, role, point, durationMinutes, prospectiveService, estimateId, now, shiftOf, writeProof = false }) {
+async function loadRouteDay(conn, { date, techId, role, point, durationMinutes, prospectiveService, estimateId, now, shiftOf, goOn = () => {} }) {
   const arrivalRoute = require('./arrival-route');
-  const load = writeProof ? arrivalRoute.loadSavedRouteContext : arrivalRoute.loadArrivalRouteContext;
-  const loaded = await load({
+  // The saved route: a stop staff booked counts as booked even when its row kept an old hold expiry.
+  const loaded = await arrivalRoute.loadSavedRouteContext({
     conn, date, technicianId: techId, now, cacheLocation: true,
     prospective: { lat: point.lat, lng: point.lng, estimated_duration_minutes: durationMinutes, ...(prospectiveService || {}) },
     ...(estimateId ? { excludeEstimateId: estimateId } : {}),
   });
   if (!loaded) return null;
+  goOn();
   const { loadDayBlocks } = require('./day-blocks');
   const blocks = await loadDayBlocks(conn, { date, technicianId: techId, includeScheduleBlocks: true, includeReminders: true, keepInvalid: true });
-  const context = { ...await withToldWindows(conn, loaded, now), blocks };
+  goOn();
+  const context = { ...holdsAsStops(await require('./told-window').withToldWindows(conn, loaded, now)), blocks };
+  goOn();
   // The booked job interviews every hold refuses (findConflictingVisits includeInterviews).
   const interviews = await require('./occupancy').findInterviewConflicts({ db: conn, date, windowStart: '00:00', windowEnd: '23:59' });
   const shift = shiftOf(techId, date) || null;
@@ -102,14 +79,26 @@ async function loadRouteDay(conn, { date, techId, role, point, durationMinutes, 
       ...interviews.map((row) => ({ startMin: minutesOf(row.window_start), endMin: minutesOf(row.window_end) })),
     ],
     returnByMin: require('./shared-arrival-windows').packingPolicyForTech({ role, shift }).returnByMin,
-    own: context.rows.filter((row) => row.technician_id === techId && row.reservation_expires_at == null && row.window_start),
+    own: loaded.rows.filter((row) => row.technician_id === techId && row.reservation_expires_at == null && row.window_start),
+    holds: loaded.rows.filter((row) => row.technician_id === techId && row.reservation_expires_at != null && row.window_start),
   };
 }
 
-// The night tools' pair rule for the hour, with the new visit in it (shared-arrival-windows.js).
+/**
+ * Another customer's live hold on this technician is driven to as a stop at its own hour, in this proof only. The route
+ * check takes a hold as time nobody may use, and the gap before a stop counts as used, so one hold used to fail every hour
+ * of its day. Its hour is still never shared (hourMayBeShared). A hold with no map pin stays time nobody may use.
+ */
+function holdsAsStops(context) {
+  const { technician_id: techId } = context.target;
+  return { ...context, rows: context.rows.map((row) => (row.technician_id === techId && row.reservation_expires_at != null && Number(row.lat) && Number(row.lng)
+    ? { ...row, reservation_expires_at: null } : row)) };
+}
+
+// The night tools' pair rule for the hour, with the new visit in it (shared-arrival-windows.js). A live hold never shares.
 function hourMayBeShared(day, candidate) {
   const shared = require('./shared-arrival-windows');
-  const rows = [...day.own, candidate].sort((a, b) => minutesOf(a.window_start) - minutesOf(b.window_start));
+  const rows = [...day.own, ...day.holds, candidate].sort((a, b) => minutesOf(a.window_start) - minutesOf(b.window_start));
   const verdict = shared.checkSharedHourOccupancy(shared.collapsePhysicalStops(rows));
   const hours = shared.coveredHours(minutesOf(candidate.window_start), minutesOf(candidate.window_end) - minutesOf(candidate.window_start));
   if (hours.some((hour) => verdict.invalidHours.has(hour))) return false;
@@ -129,7 +118,7 @@ function routeKeepsHour(day, startMin, durationMinutes) {
   };
   if (!hourMayBeShared(day, candidate)) return null;
   const fit = require('./arrival-route').evaluateArrivalPlacement(day.context, {
-    windowStart: candidate.window_start, windowEnd: candidate.window_end, durationMinutes,
+    windowStart: candidate.window_start, windowEnd: candidate.window_end, durationMinutes, everyStopMargin: require('./shared-arrival-windows').ARRIVAL_MARGIN_MIN,
     ...(day.returnByMin != null ? { returnByMin: day.returnByMin } : {}),
     ...(day.shift ? { shiftEndMin: day.shift.endMin } : {}),
   });
@@ -152,11 +141,17 @@ async function proveRouteHour(conn, { date, windowStart, techId, durationMinutes
       const tech = await dbh('technicians').where({ id: techId }).first('role');
       const shiftOf = await require('../technician-eligibility').loadTechShifts(dbh, { technicianIds: [techId], now });
       const day = await loadRouteDay(dbh, {
-        date, techId, role: tech?.role || null, point: { lat, lng }, durationMinutes, prospectiveService, estimateId, now, shiftOf, writeProof: true,
+        date, techId, role: tech?.role || null, point: { lat, lng }, durationMinutes, prospectiveService, estimateId, now, shiftOf,
       });
       const fit = day && routeKeepsHour(day, startMin, durationMinutes);
       if (!fit) return NOTHING;
-      return { ids: day.own.map((row) => row.id), fit, toldLater: day.own.some((row) => row.arrivalRange) };
+      const held = new Set(day.holds.map((row) => row.id));
+      return {
+        ids: day.own.map((row) => row.id),
+        // The saved order numbers booked stops only, never another customer's hold.
+        fit: { ...fit, routeOrder: fit.routeOrder?.filter((id) => !held.has(id)) },
+        toldLater: day.context.rows.some((row) => row.technician_id === techId && row.arrivalRange),
+      };
     });
   } catch (err) {
     logger.warn(`[booking-route-offers] hour not proven, the clock rules decide: ${err.message}`);
@@ -166,10 +161,16 @@ async function proveRouteHour(conn, { date, windowStart, techId, durationMinutes
 
 /**
  * After the accept numbered the visit (placeAcceptedVisit): on a day where a stop is held to an earlier told window, the
- * proven order is saved, because the ordinary numbering reads each row's own window. Any other day: nothing to do.
+ * proven order is saved, because the ordinary numbering reads each row's own window. Any other day: nothing to do. The
+ * accept stands without it: a failed write keeps the ordinary numbers. Never throws.
  */
 async function keepProvenOrder(conn, proof, serviceId) {
-  if (proof.toldLater) await require('./arrival-route').writeRouteOrder(conn, proof.fit, serviceId);
+  if (!proof.toldLater) return;
+  try {
+    await require('./savepoint-read').savepointRead(conn, (dbh) => require('./arrival-route').writeRouteOrder(dbh, proof.fit, serviceId));
+  } catch (err) {
+    logger.warn(`[booking-route-offers] the proven order was not saved, the ordinary numbers stand: ${err.message}`);
+  }
 }
 
 const slotKey = (slot, onePerHour) => `${slot.date}|${String(slot.windowStart).slice(0, 5)}|${onePerHour ? '' : slot.techId}`;
@@ -192,6 +193,13 @@ async function techDaysFor(conn, { pool, dateFrom, dateTo, capabilityRows }) {
     .filter(({ date, techId }) => isOpen(date, techId));
 }
 
+// Added hours follow the packed-ends rule (owner 2026-09-23, estimate-slot-availability.js packEnds): only an hour that
+// shares or touches a booked stop's hour, so an added visit never opens a long gap in a day with stops.
+const touchesAStop = (day, startMin, durationMinutes) => day.own.some((row) => {
+  const from = minutesOf(row.window_start);
+  return startMin <= Math.max(from + 60, minutesOf(row.window_end) || 0) && startMin + durationMinutes >= from;
+});
+
 // One technician-day read: the added drive of its listed hours, and the hours the route allows that the list lacks.
 function readTechDay(day, { pool, listed, admit, durationMinutes, onePerHour, techName, nearMinutes }) {
   const drive = new Map();
@@ -200,9 +208,9 @@ function readTechDay(day, { pool, listed, admit, durationMinutes, onePerHour, te
     const fit = routeKeepsHour(day, minutesOf(slot.windowStart), durationMinutes);
     if (fit) drive.set(slot, fit.detourMinutes);
   }
-  if (!day.own.length) return { drive, extra: [] };
   const extra = [];
   for (let startMin = 8 * 60; startMin + durationMinutes <= 20 * 60; startMin += 60) {
+    if (!touchesAStop(day, startMin, durationMinutes)) continue;
     const windowStart = hhmm(startMin);
     const slot = {
       slotId: `${day.date}_${windowStart.replace(':', '-')}_${day.techId}`,
@@ -239,7 +247,8 @@ function costlyHours(slots, drive) {
   return new Set(slots.filter((slot) => drive.has(slot) && drive.get(slot) >= best.get(slot.date) + HIDE_EXTRA_DRIVE_MIN));
 }
 
-// The route of each technician-day, LOADERS at a time, until the deadline. A day that cannot be read is left alone.
+// The route of each technician-day, LOADERS at a time, until the deadline (a day under way then stops at its next read).
+// A day that cannot be read is left alone.
 async function readTechDays(techDays, deadline, readOne) {
   const queue = [...techDays];
   const results = [];
@@ -267,8 +276,10 @@ async function buildList(pool, args, deadline) {
   const listed = new Set(pool.map((slot) => slotKey(slot, onePerHour)));
   const read = await readTechDays(techDays, deadline, async ({ date, techId }) => {
     const tech = techs.get(String(techId));
-    const day = await loadRouteDay(conn, { date, techId, role: tech?.role || null, point: coords, durationMinutes, prospectiveService, estimateId, now, shiftOf });
+    const goOn = () => { if (Date.now() >= deadline) throw new Error('the time for this list is spent'); };
+    const day = await loadRouteDay(conn, { date, techId, role: tech?.role || null, point: coords, durationMinutes, prospectiveService, estimateId, now, shiftOf, goOn });
     if (!day) return { drive: new Map(), extra: [] };
+    goOn();
     const found = readTechDay(day, { ...args, pool, listed, techName: tech?.name });
     // The page's own rules, with only this technician's booked stops of the day left out.
     return { drive: found.drive, extra: found.extra.length ? await pageRules(found.extra, day.own.map((row) => row.id)) : [] };
@@ -301,4 +312,4 @@ async function withRouteOffers(pool, args) {
   }
 }
 
-module.exports = { HIDE_EXTRA_DRIVE_MIN, bookingRouteOffersOn, keepToldWindows, withToldWindows, costlyHours, proveRouteHour, keepProvenOrder, withRouteOffers };
+module.exports = { HIDE_EXTRA_DRIVE_MIN, bookingRouteOffersOn, costlyHours, proveRouteHour, keepProvenOrder, withRouteOffers };

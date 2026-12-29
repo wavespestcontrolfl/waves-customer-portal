@@ -89,6 +89,9 @@ function effectiveWindowRange(stop) {
   return null;
 }
 
+/** The window a route must keep: the row's `arrivalRange` when it carries one (a grouped stop, a told window), else its own. */
+const promisedRange = (stop) => stop.arrivalRange || effectiveWindowRange(stop);
+
 /** Stops ordered as the board currently runs them — the "before" baseline
  *  savings are measured against. MUST mirror the dispatch consumers' SQL
  *  exactly (dispatch.js jobs query: COALESCE(route_order, 999),
@@ -495,7 +498,7 @@ function staleOrderReasons(rows, members = rows, { futureDay = false } = {}) {
   const leadingGap = futureDay && numbered.length > 0 && numbered.length === members.length
     && numbered[0] !== 1;
   if (leadingGap || numbered.some((p, i) => i > 0 && p !== numbered[i - 1] + 1)) reasons.push('gap');
-  const starts = currentOrder(rows).map((row) => (row.arrivalRange || effectiveWindowRange(row))?.startMin)
+  const starts = currentOrder(rows).map((row) => promisedRange(row)?.startMin)
     .filter(Number.isFinite);
   if (starts.some((start, i) => i > 0 && start < starts[i - 1])) reasons.push('inversion');
   return reasons;
@@ -518,8 +521,8 @@ function staleOrderReasons(rows, members = rows, { futureDay = false } = {}) {
  * CONSECUTIVE rows (Codex #4829 r4 P1's fix, generalized to visit_id groups
  * for a caller — route-reorder.js — that never pre-groups them).
  */
-function pullSiblingsAdjacent(sorted, rangeFor) {
-  const isSibling = (prev, row) => isCoVisitPair(rangeFor, prev, row)
+function pullSiblingsAdjacent(sorted) {
+  const isSibling = (prev, row) => isCoVisitPair(promisedRange, prev, row)
     || (prev.visit_id != null && row.visit_id != null && String(prev.visit_id) === String(row.visit_id));
   const ordered = [];
   const remaining = [...sorted];
@@ -537,17 +540,16 @@ function pullSiblingsAdjacent(sorted, rangeFor) {
 }
 
 function promisedWindowOrder(rows) {
-  const rangeFor = (row) => row.arrivalRange || effectiveWindowRange(row);
   const sorted = [...rows].sort((a, b) => {
-    const sa = rangeFor(a)?.startMin ?? Infinity;
-    const sb = rangeFor(b)?.startMin ?? Infinity;
+    const sa = promisedRange(a)?.startMin ?? Infinity;
+    const sb = promisedRange(b)?.startMin ?? Infinity;
     if (sa !== sb) return sa - sb;
     const ca = a.created_at ? new Date(a.created_at).getTime() : 0;
     const cb = b.created_at ? new Date(b.created_at).getTime() : 0;
     if (ca !== cb) return ca - cb;
     return String(a.id) < String(b.id) ? -1 : 1;
   });
-  return pullSiblingsAdjacent(sorted, rangeFor);
+  return pullSiblingsAdjacent(sorted);
 }
 
 /**
@@ -561,10 +563,9 @@ function effectiveDayOrder(rows) {
   if (!Array.isArray(rows) || rows.length <= 1) return Array.isArray(rows) ? [...rows] : [];
   const reasons = staleOrderReasons(rows);
   if (!reasons.includes('null') && !reasons.includes('inversion')) return currentOrder(rows);
-  const rangeFor = (row) => row.arrivalRange || effectiveWindowRange(row);
   const sorted = [...rows].sort((a, b) => {
-    const sa = rangeFor(a)?.startMin ?? Infinity;
-    const sb = rangeFor(b)?.startMin ?? Infinity;
+    const sa = promisedRange(a)?.startMin ?? Infinity;
+    const sb = promisedRange(b)?.startMin ?? Infinity;
     if (sa !== sb) return sa - sb;
     const ra = a.route_order == null ? 999 : Number(a.route_order);
     const rb = b.route_order == null ? 999 : Number(b.route_order);
@@ -574,7 +575,7 @@ function effectiveDayOrder(rows) {
     if (ca !== cb) return ca - cb;
     return String(a.id) < String(b.id) ? -1 : 1;
   });
-  return pullSiblingsAdjacent(sorted, rangeFor);
+  return pullSiblingsAdjacent(sorted);
 }
 
 /** Repair the demonstrated null-position insertion defect. Keep the relative
@@ -630,7 +631,7 @@ function computeChronologicalRepair(RouteOptimizer, stops, home = RouteOptimizer
   const rebuilt = backbone.some((stop, i) => i > 0
     && effectiveWindowRange(stop).startMin < effectiveWindowRange(backbone[i - 1]).startMin);
   if (!rebuilt && (!backbone.length || !additions.length)) return null;
-  if (simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, { startMin, origin: home, end: home })) return null;
+  if (simulateArrivalRoute(RouteOptimizer, promisedRange, ordered, { startMin, origin: home, end: home })) return null;
   if (rebuilt) {
     additions = ordered;
     backbone = [];
@@ -656,7 +657,7 @@ function computeChronologicalRepair(RouteOptimizer, stops, home = RouteOptimizer
     const index = candidate.findIndex(other => effectiveWindowRange(other).startMin > range.startMin);
     candidate.splice(index === -1 ? candidate.length : index, 0, stop);
   }
-  const simulation = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, candidate, { startMin, origin: home, end: home });
+  const simulation = simulateArrivalRoute(RouteOptimizer, promisedRange, candidate, { startMin, origin: home, end: home });
   return simulation ? { orderedStops: candidate, simulation, ...(rebuilt ? { rebuilt: true } : {}) } : null;
 }
 
@@ -1026,6 +1027,7 @@ function computeWindowFitOrder(RouteOptimizer, stops, guards, { startMin = 8 * 6
 module.exports = {
   computeWindowFitOrder,
   effectiveWindowRange,
+  promisedRange,
   currentOrder,
   simulateArrivalRoute,
   computeChronologicalRepair,

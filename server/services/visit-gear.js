@@ -74,7 +74,7 @@ const GEAR = {
   // The labels of the dunks and the In2Mix refill take either one (mosquito-card.js).
   particle_mask: { name: 'N95 or P100 mask', machine: '3m-half-face-respirator-pink-yellow-cartridges' },
   trufuel: { name: 'TruFuel 50:1', machine: 'trufuel-50-1-pre-mixed-fuel-oil-2-cycle' },
-  yard_sign: { name: 'Yard sign', machine: 'pesticide-application-sign-4x5-yard-sign-card' },
+  yard_sign: { name: 'Yard sign', machine: 'waves-yard-sign' },
   handheld_sprayer: { name: 'Pro-Trade 1 gal sprayer', machine: 'pro-trade-1-gal-handheld-sprayer' },
   fan: { name: 'AlorAir fan', machine: 'alorair-600-cfm-air-mover' },
   // The cup the Antapex jar comes with, marked at 10, 20 and 30 g. No shop shows it, so the picture is the owner's own (2026-12-27).
@@ -305,14 +305,14 @@ const CARD_GEAR = {
   termite: { 4: ['foam_drill_kit'], 5: ['bg_sprayer', 'nitrile_gloves_14'] },
 };
 
-/** A visit's gear for its Brief: all of it on a cockroach visit with no card (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. What a step card lists is left out (CARD_GEAR, and a lawn card's own by its month). */
+/** A visit's gear for its Brief: all of it on a cockroach visit with no card (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. What a step card lists is left out (CARD_GEAR, and a lawn or tree & shrub card's own by its month). */
 async function gearForCard({ facts, procedure, products, conn = db }) {
   const roach = procedure?.programKey === 'cockroach';
   const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
   if (!gear) return null;
   const shown = withGearPhotos(withLawnRig(gear));
   const pictured = new Set([...ON_BRIEF, ...products.map(({ product }) => labelGloves(product))]);
-  const onCard = (procedure?.lawn && Object.keys(procedure.lawn.gear)) || CARD_GEAR[procedure?.programKey]?.[procedure.visitNumber] || [];
+  const onCard = (procedure?.lawn && Object.keys(procedure.lawn.gear)) || procedure?.treeShrub?.gear || CARD_GEAR[procedure?.programKey]?.[procedure.visitNumber] || [];
   return shown.filter(({ key, steps }) => ((roach && !onCard.length) || steps || pictured.has(key)) && !onCard.includes(key));
 }
 

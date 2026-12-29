@@ -3,6 +3,7 @@
 // for every friend who books). The card shows the member and the mailing address, never the friend.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -28,6 +29,7 @@ let writtenResponse;
 const LIST = "/api/admin/referrals/thank-you-notes";
 const listReads = () => fetch.mock.calls.map(([url]) => url).filter((url) => url.split("?")[0] === LIST);
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   owed = [...NOTES];
   everOwed = null; // taken at the first read: a test sets `owed` before it opens the page
   batch = 200;
