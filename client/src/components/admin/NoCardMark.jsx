@@ -1,9 +1,10 @@
 // admin-ui-standard: v1
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
+import { lazyPanel } from "../LazyPanel";
 import { cn } from "../ui";
 
-const InPersonCardSheet = lazy(() => import("../schedule/InPersonCardSheet"));
+const InPersonCardSheet = lazyPanel(() => import("../schedule/InPersonCardSheet"), { dialog: "Card for Auto Pay" });
 
 // Is the card screen on (GATE_IN_PERSON_CARD)? Asked once for the whole schedule, and again after a failed ask.
 let asked = null;
