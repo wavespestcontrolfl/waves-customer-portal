@@ -9,26 +9,26 @@ const MAIL_WORD = /^(e?mails?|messages?)$/i;
 
 // "from richard", "cc:sam", 'subject:"spring offer"'. "to" is an everyday word, so it needs its colon or the first place.
 const NAMED = '("[^"]+"|[^\\s"]+)';
-const FIELDS = [
-  ['from', new RegExp(`(?:^|\\s)from(?::\\s*|\\s+)${NAMED}`, 'i')],
-  ['cc', new RegExp(`(?:^|\\s)cc(?::\\s*|\\s+)${NAMED}`, 'i')],
-  ['to', new RegExp(`(?:(?:^|\\s)to:\\s*|^(?:(?:e?mails?|messages?|sent)\\s+)*to\\s+)${NAMED}`, 'i')],
-  ['subject', new RegExp(`(?:^|\\s)subject:\\s*${NAMED}`, 'i')],
+const WITH_COLON = ['from', 'to', 'cc', 'subject'].map((field) => [field, new RegExp(`(?:^|\\s)${field}:\\s*${NAMED}`, 'i')]);
+const IN_WORDS = [
+  ['from', new RegExp(`(?:^|\\s)from\\s+${NAMED}`, 'i')],
+  ['cc', new RegExp(`(?:^|\\s)cc\\s+${NAMED}`, 'i')],
+  ['to', new RegExp(`^(?:(?:e?mails?|messages?|sent)\\s+)*to\\s+${NAMED}`, 'i')],
 ];
 const FILE = /(?:^|\s)(?:has:\s*|(?:has|have|with)\s+(?:an?\s+)?)?attachments?(?=\s|$)|(?:^|\s)(?:has|have|with)\s+(?:an?\s+)?files?(?=\s|$)/i;
 const OURS = /^(me|us|waves)$/i;
 
-function takeFields(typed) {
-  const fields = {};
+// Adds what the patterns name to `fields` and gives back the other words.
+function takeFields(typed, patterns, fields) {
   let text = typed;
-  for (const [field, pattern] of FIELDS) {
+  for (const [field, pattern] of patterns) {
     const found = pattern.exec(text);
     if (!found) continue;
     fields[field] = found[1].replace(/^"|"$/g, '').replace(/[,.]+$/, '');
-    // "sent to pat" still says "sent".
-    text = text.replace(pattern, /^sent\s/i.test(found[0]) ? ' sent ' : ' ');
+    // "emails sent to pat" still says "sent".
+    text = text.replace(pattern, /\bsent\s+to\s/i.test(found[0]) ? ' sent ' : ' ');
   }
-  return { fields, text };
+  return text;
 }
 
 function takeStates(typed, asked) {
@@ -47,11 +47,14 @@ function takeStates(typed, asked) {
 }
 
 // What the Email search was asked for: "unread invoices from richard last week" -> unread, from: 'richard', since and until
-// (Eastern days), text: 'invoices'. `today` is the Eastern day.
+// (Eastern days), text: 'invoices'. `narrowed`: more
+// was typed than the state of the mail. `today` is the Eastern day.
 function emailSearchWords(raw, today) {
   const typed = cleanSearchInput(raw).replace(/\bbusiness (?:&|and) billing\b/gi, 'billing');
-  const { from: since, to: until, words } = readSearchPeriod(typed, today);
-  const { fields, text } = takeFields(words);
+  // "subject:december" is a subject; "from last week" is a time.
+  const fields = {};
+  const { from: since, to: until, words } = readSearchPeriod(takeFields(typed, WITH_COLON, fields), today);
+  const text = takeFields(words, IN_WORDS, fields);
   const hasFile = FILE.test(text);
   const asked = Boolean(since || until || hasFile || Object.keys(fields).length);
   const states = takeStates(text.replace(FILE, ' '), asked);
@@ -60,7 +63,8 @@ function emailSearchWords(raw, today) {
     delete fields.from;
     states.sent = true;
   }
-  return { ...states, fields, hasFile, since, until };
+  const narrowed = asked || states.sent || Boolean(states.text);
+  return { ...states, fields, hasFile, since, until, narrowed };
 }
 
 module.exports = { emailSearchWords };

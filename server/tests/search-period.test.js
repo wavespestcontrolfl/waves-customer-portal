@@ -33,6 +33,10 @@ test.each([
   ['until yesterday', null, '2026-12-28', ''],
   ['from 12/1 to 12/5 rain', '2026-12-01', '2026-12-05', 'rain'],
   ['dec 1 - dec 15', '2026-12-01', '2026-12-15', ''],
+  ['dec 1 to 12/15', '2026-12-01', '2026-12-15', ''],
+  ['last month to today', '2026-11-01', '2026-12-29', ''],
+  ['in december 2025', '2025-12-01', '2025-12-31', ''],
+  ['"last week" ants yesterday', '2026-12-28', '2026-12-28', '"last week" ants'],
 ])('%s', (typed, from, to, words) => {
   expect(read(typed)).toEqual([from, to, words]);
 });
@@ -46,6 +50,6 @@ test('a day with no year is the last one that came round', () => {
 });
 
 // Names, house numbers and other numbers stay words.
-test.each(['may smith', 'jan smith', 'april', 'june allen', 'august way', '1450 main', '2/30', '13/40', '#12/19', 'bid 24/7', '941-555-0100', '555-1234', '100 days inn', 'marching', ''])('%s is no date', (typed) => {
+test.each(['may smith', 'jan smith', 'april', 'june allen', 'august way', '1450 main', '2/30', '13/40', '#12/19', 'bid 24/7', '941-555-0100', '555-1234', '100 days inn', 'marching', 'november@example.com', '"last week"', ''])('%s is no date', (typed) => {
   expect(read(typed)).toEqual([null, null, typed]);
 });
