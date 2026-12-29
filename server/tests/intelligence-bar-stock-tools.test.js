@@ -193,13 +193,14 @@ describe('adjust_stock', () => {
     });
   });
 
-  test('set_total equal to current stock on a TRACKED product is rejected as a no-op', async () => {
+  test('set_total equal to current stock on a TRACKED product is saved as a count that changed nothing', async () => {
     const mutations = useDb({ products_catalog: [TRACKED_PRODUCT] });
     const result = await executeProcurementTool('adjust_stock', {
       product_name: 'Bifen', movement_type: 'correction', set_total: 64, unit: 'fl_oz', confirmed: true,
     });
-    expect(result.error).toMatch(/nothing to adjust/);
-    expect(mutations).toEqual([]);
+    expect(result).toMatchObject({ success: true, stock_after: 64 });
+    expect(mutations.find(m => m.table === 'product_inventory_movements' && m.op === 'insert').args[0])
+      .toMatchObject({ movement_type: 'correction', quantity: 0, stock_before: 64, stock_after: 64 });
   });
 
   test('refuses a weight unit against a volume inventory unit', async () => {
