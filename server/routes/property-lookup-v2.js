@@ -15,7 +15,7 @@ const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
 const logger = require('../services/logger');
-const { addBeetleServices } = require('../services/pricing-engine/powderpost-beetle');
+const { addBeetleServices, furnitureReplaceAdvice } = require('../services/pricing-engine/powderpost-beetle');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('../services/llm/call');
@@ -6134,6 +6134,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       occupancyType: o.bedbugOccupancyType,
       equipment: bedbugEquipment,
       heatScope: isChemicalBedBug ? undefined : o.bedbugHeatScope,
+      heatAreaSqFt: o.bedbugHeatAreaSqFt || undefined,
       subcontractCost: bedbugEquipment === 'SUBCONTRACT' && Number.isFinite(subcontractCost) && o.bedbugSubcontractCost !== ''
         ? subcontractCost
         : undefined,
@@ -6691,7 +6692,7 @@ router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (
       }
     } catch (_) { /* a convenience flag; the save decides */ }
     // Shared gate flags exposed to Admin EstimateToolViewV2 independently of replayed line stamps.
-    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags(), { bedBugMethodPrices: require('../services/bed-bug-method-prices').bedBugMethodPrices(v1Input, req.techRole) }); require('../services/pricing-engine/line-price-raises').attachAdminPriceRaiseFlag(mapped, req.techRole);
+    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags(), { bedBugMethodPrices: require('../services/bed-bug-method-prices').bedBugMethodPrices(v1Input, req.techRole), beetleFurnitureAdvice: furnitureReplaceAdvice(v1Input.services) }); require('../services/pricing-engine/line-price-raises').attachAdminPriceRaiseFlag(mapped, req.techRole);
     // The linked member's current services at the tier this quote moves
     // them to, for staff to tick (owner 2026-10-30 option B). Read-only; a
     // failure only leaves the list off.

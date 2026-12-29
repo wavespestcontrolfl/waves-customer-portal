@@ -507,6 +507,8 @@ Required inputs: positive integer `rooms`, `method`, `severity` (`light`, `moder
 
 Heat and hybrid require `equipment` (`INHOUSE` or `SUBCONTRACT`) and `heatScope` (`ROOMS_ONLY` or `WHOLE_HOME`). Subcontract heat requires positive `subcontractCost`.
 
+**Prices of 2026-12-28 (new quotes only, `BED_BUG.newPrices`, code constants, estimate stamp `legacyBedBugPrices1228`):** our own heat is priced by the sq ft heated (`heatAreaSqFt`; whole-home heat falls back to the home's size): up to 200 $1,295, 300 $1,395, 400 $1,495, 500 $1,595, 600 $1,695; over 600, or no size entered, is a custom quote. Hybrid is that price + $250. The home-size modifier does not apply to it; the other modifiers do. The first chemical room is the higher of the cost-ratio price and $549, before the modifiers. Heat by a vendor is unchanged (cost x 1.25). Powderpost beetle heat reads the same sizes. Quotes made before keep the room prices below.
+
 Chemical is a 35% cost-ratio model: `price = directCost / 0.35`, which produces roughly 65% gross margin before modifiers. Light chemical infestations include 2 visits; moderate and heavy include 3 visits. Severe infestations require quote/inspection. Since 2026-11-26 (new quotes only, estimate stamp `legacySpecialty1126`) the price is the one-room price (with the modifiers below) plus `BED_BUG.chemical.addedRoomPrice` ($349, flat, no modifier) for each room after the first.
 
 Modifiers apply after base price: footprint, severity, prep, occupancy, stories, then urgency. Since 2026-11-26 (new quotes only, estimate stamp `legacyWholeHomeSizing`) the footprint modifier steps on the home's total living area, not the ground-floor footprint; the story modifier is a separate labor factor and is unchanged. Whole-home heat with no separate heat area uses the same total. Prep refused requires quote/inspection. Poor prep adds a callback-risk warning.
@@ -562,9 +564,9 @@ tiers, bracket tables, or fixed floors as identified below.
 | Pre-slab Termidor | 55% | — | bottle $152.10, 1250 sqft; volume disc 10+ 15% / 5+ 10% |
 | Foam-drill | 55% | none (default floor 0) | cost/margin formula; tiered by treatment points (5/10/15/20) |
 | German roach cleanout (`german_roach`) | fixed | $350 all-in | homes, 2 visits; saved quotes keep their own price and visits; no setup or footprint factor |
-| Bed bug chemical/IPM | 65% gross margin from 35% cost ratio | room 1: cost-ratio price or $400 minimum, with the modifiers; +$349 flat per extra room on that final price (new quotes from 2026-11-26; older quotes: $400 + $250/extra room curve) | 2 visits light; 3 visits moderate/heavy; severe quote |
-| Bed bug heat | — | $1000/$850/$750 by room count | requires equipment and heat scope; post-inspection included |
-| Bed bug hybrid | — | heat base + $175 + $75/room residual add-on | explicit method only; not full heat + full chemical |
+| Bed bug chemical/IPM | 65% gross margin from 35% cost ratio | room 1: cost-ratio price or $400 minimum, with the modifiers; +$349 flat per extra room on that final price (new quotes from 2026-11-26; older quotes: $400 + $250/extra room curve); the room 1 minimum is $549 on new quotes from 2026-12-28 | 2 visits light; 3 visits moderate/heavy; severe quote |
+| Bed bug heat | — | $1,295 to $1,695 by sq ft heated, up to 600 (quotes before 2026-12-28: $1000/$850/$750 by room count) | requires equipment and heat scope; post-inspection included |
+| Bed bug hybrid | — | heat + $250 (quotes before 2026-12-28: heat base + $175 + $75/room) | explicit method only; not full heat + full chemical |
 | Flea initial | — | floor $185 (base $225) | follow-up floor $95 |
 | Wasp / hornet / yellow jacket | — | tiered $150/$275/$435/$775 (level 2 was $250 before 2026-11-26) | free with recurring pest (tier-1 paper wasp / mud dauber only) |
 | Rodent exclusion V2 | fixed item/bracket model | $195 point-only; $295 with linear mesh | mesh points, bird boxes, and linear feet from `RODENT.exclusionV2`; new spot repairs charge $175 a spot with `GATE_SEAL_SPOT_PRICE_175` on (`seal-spot-price.js`; two-story or tile roof spots keep their higher rate, whole-home seals keep $75 / $150); $75 inspection subject to waiver rules |

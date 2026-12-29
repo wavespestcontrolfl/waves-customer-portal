@@ -1121,14 +1121,16 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
   }
 }
 
-// Mosquito, spot sealing or a one-time visit kept on a revised quote stays on the prices it was quoted from (owner 2026-12-25: new prices are for new
+// Mosquito, spot sealing, bed bug work or a one-time visit kept on a revised quote stays on the prices it was quoted from (owner 2026-12-25: new prices are for new
 // quotes); one added to a quote without it takes today's.
 function applySavedPriceLists(v1Input, services, storedEstimateData) {
   delete v1Input.legacyMosquitoPlanPrices;
   delete v1Input.legacySealSpotPrice;
+  delete v1Input.legacyBedBugPrices1228;
   for (const stamp of require('./pricing-engine/one-time-minimum').STAMPS) delete v1Input[stamp];
   Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedOneTimeMinimums(storedEstimateData));
   if (services.exclusion) Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedSealRule(storedEstimateData));
+  if (services.bedBug) Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedBedBugRule(storedEstimateData));
   if (services.mosquito) Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedMosquitoRule(storedEstimateData));
 }
 

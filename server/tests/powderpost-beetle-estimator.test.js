@@ -11,6 +11,7 @@ const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
 const { assertEstimateSendable } = require('../routes/admin-estimates')._internals;
 const { evaluateMultiHourOfficeSchedule } = require('../services/pricing-engine/service-duration');
 const { bedBugMethodPrices } = require('../services/bed-bug-method-prices');
+const { furnitureReplaceAdvice } = require('../services/pricing-engine/powderpost-beetle');
 const { classifyCatalogRow } = require('../config/completion-lane-registry');
 const migration = require('../models/migrations/20261228235500_powderpost_beetle_catalog');
 
@@ -21,13 +22,13 @@ const line = (options, opts) => quote(options, opts).lineItems[0];
 const TRIM = { beetleItem: 'finished_trim', beetleAreaSqFt: '100' };
 
 describe('beetle prices', () => {
-  test.each([[100, 1250], [200, 1250], [200.5, 1251], [201, 1251], [350, 1400], [650, 1700]])('heat for %p sq ft is $%i', (area, price) => {
+  test.each([[100, 1295], [200, 1295], [200.5, 1395], [300, 1395], [400, 1495], [500, 1595], [600, 1695]])('heat for %p sq ft is $%i', (area, price) => {
     expect(line({ ...TRIM, beetleAreaSqFt: area })).toMatchObject({ service: 'powderpost_beetle', price, onSiteMinutes: 600, quoteRequired: false });
     expect(line({ beetleItem: 'finished_floor', beetleFloorBase: 'raised', beetleAreaSqFt: area }).price).toBe(price);
   });
 
   test.each([
-    ['over 650 sq ft', { ...TRIM, beetleAreaSqFt: 651 }],
+    ['over 600 sq ft', { ...TRIM, beetleAreaSqFt: 601 }],
     ['no size', { beetleItem: 'finished_trim' }],
     ['a negative size', { ...TRIM, beetleAreaSqFt: -5 }],
     ['a floor on a slab', { beetleItem: 'finished_floor', beetleFloorBase: 'slab', beetleAreaSqFt: 100 }],
@@ -44,9 +45,30 @@ describe('beetle prices', () => {
     expect(line({ beetleItem: 'furniture', beetleSubcontractCost: '401' }).price).toBe(502);
   });
 
-  test('bare wood is sold as Bora-Care at its own price', () => {
-    expect(line({ beetleItem: 'bare_floor', beetleAreaSqFt: 100 })).toMatchObject({ service: 'bora_care', surfaceSqFt: 100, price: 255 });
-    expect(line({ beetleItem: 'open_walls', beetleWallLinearFt: 40, beetleWallHeightFt: 8 })).toMatchObject({ service: 'bora_care', surfaceSqFt: 320, price: 487 });
+  test.each([
+    // replacement cost, chamber cost, what staff are told
+    ['500', '', /unless the chamber charges \$200 or less/],
+    ['500', '300', /^Recommend replacing it\. Offer an inspection/],
+    ['749', '300', /^Recommend replacing it\./],
+    ['750', '300', null],
+    ['', '300', null],
+  ])('furniture that costs $%s to replace, chamber $%s', (beetleReplacementCost, beetleSubcontractCost, advice) => {
+    const options = { beetleItem: 'furniture', beetleReplacementCost, beetleSubcontractCost };
+    const told = furnitureReplaceAdvice(input(options).services);
+    if (advice) expect(told).toMatch(advice); else expect(told).toBeNull();
+    // Staff advice never rides on the estimate, which the customer's page reads.
+    expect(JSON.stringify(mapV1ToLegacyShape(quote(options)))).not.toMatch(/recommend/i);
+  });
+
+  test('bare wood is sold as Bora-Care plus $100; Bora-Care picked by itself keeps its price', () => {
+    expect(line({ beetleItem: 'bare_floor', beetleAreaSqFt: 100 })).toMatchObject({ service: 'bora_care', surfaceSqFt: 100, price: 355 });
+    expect(line({ beetleItem: 'open_walls', beetleWallLinearFt: 40, beetleWallHeightFt: 8 })).toMatchObject({ service: 'bora_care', surfaceSqFt: 320, price: 587 });
+    const v1 = input({ beetleItem: 'bare_floor', beetleAreaSqFt: 100 });
+    const boraCareOnly = { ...v1, services: { boraCare: { ...v1.services.boraCare, beetleWork: undefined } } };
+    expect(generateEstimate(boraCareOnly).lineItems[0].price).toBe(255);
+    // Reopened from what was saved, the $100 is still there, once.
+    const saved = { engineInputs: v1, engineResult: generateEstimate(v1) };
+    expect(generateEstimate(require('../routes/estimate-public').extractEngineInputs(saved)).lineItems[0].price).toBe(355);
   });
 
   test('bare wood with Bora-Care already picked is refused, not dropped or charged twice', () => {
@@ -56,13 +78,13 @@ describe('beetle prices', () => {
 
   test('the member perk never lowers it', () => {
     const member = generateEstimate({ ...input(TRIM), recurringCustomer: true });
-    expect(mapV1ToLegacyShape(member).oneTime.total).toBe(1250);
+    expect(mapV1ToLegacyShape(member).oneTime.total).toBe(1295);
   });
 });
 
 describe('the hold on heat prices', () => {
   const estimate = (options, opts) => ({
-    status: 'draft', token: 'synthetic-token', pricing_authority: 'SERVER', onetime_total: 1250, monthly_total: 0,
+    status: 'draft', token: 'synthetic-token', pricing_authority: 'SERVER', onetime_total: 1295, monthly_total: 0,
     estimate_data: { result: mapV1ToLegacyShape(quote(options, opts)) },
   });
 
@@ -73,7 +95,7 @@ describe('the hold on heat prices', () => {
 
   test('a technician can neither release the hold nor set a vendor price', () => {
     const tech = { operatorAdjustmentsAllowed: false };
-    expect(line({ ...TRIM, beetlePriceReviewed: true }, tech)).toMatchObject({ price: 1250, requiresManagerApproval: true });
+    expect(line({ ...TRIM, beetlePriceReviewed: true }, tech)).toMatchObject({ price: 1295, requiresManagerApproval: true });
     expect(line({ beetleItem: 'furniture', beetleSubcontractCost: 1 }, tech)).toMatchObject({ price: null, quoteRequired: true });
   });
 });
@@ -82,7 +104,7 @@ describe('booking', () => {
   const booked = (v1) => evaluateMultiHourOfficeSchedule({}, { result: mapV1ToLegacyShape(v1) }, { serviceMode: 'one_time' });
   test('beetle heat books 10 hours and bed bug heat 8, both by the office; chemical stays 1 hour', () => {
     expect(booked(quote({ ...TRIM, beetlePriceReviewed: true }))).toMatchObject({ multiHourOfficeSchedule: true, onSiteMinutes: 600 });
-    const bedBug = (method) => generateEstimate({ ...PROFILE, services: { bedBug: { rooms: 1, method, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily', ...(method === 'CHEMICAL' ? {} : { equipment: 'INHOUSE', heatScope: 'ROOMS_ONLY' }) } } });
+    const bedBug = (method) => generateEstimate({ ...PROFILE, services: { bedBug: { rooms: 1, method, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily', ...(method === 'CHEMICAL' ? {} : { equipment: 'INHOUSE', heatScope: 'ROOMS_ONLY', heatAreaSqFt: 150 }) } } });
     expect(booked(bedBug('HEAT'))).toMatchObject({ multiHourOfficeSchedule: true, onSiteMinutes: 480 });
     expect(booked(bedBug('CHEMICAL'))).toMatchObject({ multiHourOfficeSchedule: false, onSiteMinutes: 60 });
   });
@@ -95,14 +117,15 @@ describe('booking', () => {
 });
 
 describe('bed bug prices side by side', () => {
-  const options = { bedbugRooms: 1, bedbugMethod: 'CHEMICAL', bedbugSeverity: 'light', bedbugPrepStatus: 'ready', bedbugOccupancyType: 'singleFamily' };
+  const options = { bedbugRooms: 1, bedbugMethod: 'CHEMICAL', bedbugSeverity: 'light', bedbugPrepStatus: 'ready', bedbugOccupancyType: 'singleFamily', bedbugHeatAreaSqFt: '200' };
   const prices = (extra) => bedBugMethodPrices(input({ ...options, ...extra }, ['BEDBUG']), 'admin');
   test('one and two rooms', () => {
-    expect(prices()).toEqual({ CHEMICAL: 449, HEAT: 1150, HYBRID: 1400 });
-    expect(prices({ bedbugRooms: 2 })).toEqual({ CHEMICAL: 798, HEAT: 1925, HYBRID: 2250 });
+    expect(prices()).toEqual({ CHEMICAL: 549, HEAT: 1295, HYBRID: 1545 });
+    expect(prices({ bedbugRooms: 2, bedbugHeatAreaSqFt: '350' })).toEqual({ CHEMICAL: 898, HEAT: 1495, HYBRID: 1745 });
   });
   test('a method it cannot price is null, and no bed bug work gives nothing', () => {
-    expect(prices({ bedbugMethod: 'HEAT', bedbugEquipment: 'SUBCONTRACT' })).toEqual({ CHEMICAL: 449, HEAT: null, HYBRID: null });
+    expect(prices({ bedbugMethod: 'HEAT', bedbugEquipment: 'SUBCONTRACT' })).toEqual({ CHEMICAL: 549, HEAT: null, HYBRID: null });
+    expect(prices({ bedbugHeatAreaSqFt: '' })).toEqual({ CHEMICAL: 549, HEAT: null, HYBRID: null });
     expect(bedBugMethodPrices(input(TRIM), 'admin')).toBeNull();
   });
 });

@@ -2557,7 +2557,7 @@ function BedBugMethodPrices({ estimate }) {
   return <p className="m-0 text-14 text-ink-secondary">{labels.map(([key, label]) => `${label} ${prices[key] ? fmtInt(prices[key]) : "by quote"}`).join(" · ")}</p>;
 }
 
-function BeetleFields({ form, isWalkupScope }) {
+function BeetleFields({ form, isWalkupScope, estimate }) {
   const need = beetleFieldsFor(form);
   return (
     <>
@@ -2569,10 +2569,12 @@ function BeetleFields({ form, isWalkupScope }) {
           {need.area && <Field label="Room size (sq ft)" id="estimate-beetleAreaSqFt" className="mb-4"><InputV2 k="beetleAreaSqFt" type="number" min="1" /></Field>}
           {need.walls && <Field label="Wall length (ft)" id="estimate-beetleWallLinearFt" className="mb-4"><InputV2 k="beetleWallLinearFt" type="number" min="1" /></Field>}
           {need.walls && <Field label="Wall height (ft)" id="estimate-beetleWallHeightFt" className="mb-4"><InputV2 k="beetleWallHeightFt" type="number" min="1" /></Field>}
+          {need.vendorCost && <Field label="Cost to replace it" id="estimate-beetleReplacementCost" className="mb-4"><InputV2 k="beetleReplacementCost" type="number" min="1" /></Field>}
           <OfficeOnly hide={isWalkupScope}>
             {need.vendorCost && <Field label="Vendor Cost" id="estimate-beetleSubcontractCost" className="mb-4"><InputV2 k="beetleSubcontractCost" type="number" min="1" /></Field>}
             {need.review && <div className="sm:col-span-2"><CheckboxV2 k="beetlePriceReviewed" label="Owner reviewed this heat price. The estimate cannot be sent until this is checked." /></div>}
           </OfficeOnly>
+          {need.vendorCost && estimate?.beetleFurnitureAdvice && <p className="m-0 text-14 font-medium text-ink-primary sm:col-span-2">{estimate.beetleFurnitureAdvice}</p>}
         </div>
       )}
     </>
@@ -2917,7 +2919,7 @@ function EstimateToolViewV2({
     bedbugPrepStatus: "ready",
     bedbugOccupancyType: "singleFamily",
     bedbugEquipment: "INHOUSE",
-    bedbugHeatScope: "ROOMS_ONLY",
+    bedbugHeatScope: "ROOMS_ONLY", bedbugHeatAreaSqFt: "",
     bedbugSubcontractCost: "",
     boracareSqft: "",
     boracareSurfaceLinearFt: "",
@@ -5732,7 +5734,7 @@ function EstimateToolViewV2({
         bedbugPrepStatus: form.bedbugPrepStatus || "ready",
         bedbugOccupancyType: form.bedbugOccupancyType || "singleFamily",
         bedbugEquipment: form.bedbugEquipment || "INHOUSE",
-        bedbugHeatScope: form.bedbugHeatScope || "ROOMS_ONLY",
+        bedbugHeatScope: form.bedbugHeatScope || "ROOMS_ONLY", bedbugHeatAreaSqFt: form.bedbugHeatAreaSqFt,
         bedbugSubcontractCost: form.bedbugSubcontractCost,
         exclStandardWireMesh: parseInt(form.exclStandardWireMesh, 10) || 0,
         exclAdvancedWireMesh: parseInt(form.exclAdvancedWireMesh, 10) || 0,
@@ -9080,10 +9082,11 @@ function EstimateToolViewV2({
                       )}</OfficeOnly>
                     </div>
                   )}
+                  <Field label="Heated area (sq ft)" id="estimate-bedbugHeatAreaSqFt" className="mb-4"><InputV2 k="bedbugHeatAreaSqFt" type="number" min="1" /></Field>
                   <BedBugMethodPrices estimate={estimate} />
                 </div>
               )}
-              <BeetleFields form={form} isWalkupScope={isWalkupScope} />
+              <BeetleFields form={form} isWalkupScope={isWalkupScope} estimate={estimate} />
               <SubGroupLabel className="mt-3">Rodent</SubGroupLabel>{" "}
               <div className="space-y-2">
               <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">

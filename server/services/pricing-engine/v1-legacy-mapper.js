@@ -800,7 +800,7 @@ function specItemFlags(s) {
     ...(s.includedFollowUps !== undefined ? { includedFollowUps: s.includedFollowUps } : {}),
     ...(s.includedCallbacks !== undefined ? { includedCallbacks: s.includedCallbacks } : {}),
     ...(typeof s.unlimitedCallbacks === 'boolean' ? { unlimitedCallbacks: s.unlimitedCallbacks } : {}),
-    ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(s, ['legacyBedBugSubcontractFloor']),
+    ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(s, ['legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228']),
     ...(s.retainerBilling ? { retainerBilling: s.retainerBilling } : {}),
   };
 }
@@ -1604,7 +1604,7 @@ function mapV1ToLegacyShape(v1Result) {
         visits: li.visits,
         warrantyType: li.warrantyType,
         warrantyLabel: li.warrantyLabel,
-        ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, ['legacyBedBugSubcontractFloor']),
+        ...require('../estimate-floor-signal-replay').pickBooleanRuleStamps(li, ['legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228']),
         guaranteeScope: li.guaranteeScope,
         guaranteeStatus: li.guaranteeStatus,
         guaranteeExclusions: li.guaranteeExclusions || [],

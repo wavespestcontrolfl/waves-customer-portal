@@ -19,7 +19,7 @@ export const BEETLE_FLOOR_OPTIONS = [
 // No default for what is infested: an unanswered question goes to the server as a quote, never as a guess.
 export const BEETLE_DEFAULTS = {
   beetleItem: '', beetleFloorBase: '', beetleAreaSqFt: '', beetleWallLinearFt: '', beetleWallHeightFt: '8',
-  beetleSubcontractCost: '', beetlePriceReviewed: false,
+  beetleReplacementCost: '', beetleSubcontractCost: '', beetlePriceReviewed: false,
 };
 
 export function beetleFieldsFor(form) {
@@ -44,4 +44,5 @@ export const BEETLE_QUESTIONS = [
   { field: 'beetleFloorBase', label: 'What is under the floor?', options: BEETLE_FLOOR_OPTIONS.slice(1), when: (form) => beetleFieldsFor(form).floorBase },
   { field: 'beetleAreaSqFt', label: 'How many sq ft is the room?', number: true, when: (form) => beetleFieldsFor(form).area },
   { field: 'beetleWallLinearFt', label: 'How many ft of wall?', number: true, when: (form) => beetleFieldsFor(form).walls },
+  { field: 'beetleReplacementCost', label: 'What would it cost to replace the furniture?', number: true, when: (form) => beetleFieldsFor(form).vendorCost },
 ];

@@ -1,11 +1,12 @@
 /**
  * Catalog row for "Powderpost Beetle Treatment Service" (owner 2026-12-28): heat for finished trim and raised wood floors
- * ($1,250 up to 200 sq ft, then $1 per extra sq ft, up to 650) and furniture sent to an outside chamber (cost x 1.25).
+ * ($1,295 to $1,695 by size, up to 600 sq ft) and furniture sent to an outside chamber (cost x 1.25).
  *
- *  - No pricing_config row: the numbers are code constants (POWDERPOST_BEETLE), so an edit never moves a sent quote.
+ *  - No pricing_config row: the numbers are code constants (BED_BUG.newPrices, POWDERPOST_BEETLE), so an edit never moves a sent quote.
  *  - Bare wood is not this service: it is sold as Bora-Care.
  *  - Staff-sold only: booking_enabled and public_quote_selectable are off (a heat job is 10 hours on site).
- *  - License category and completion form copy the Bora-Care row. Tax copies the other pest control rows.
+ *  - License category is termite: Florida counts these beetles as wood-destroying organisms (s. 482.021(30)).
+ *  - Completion form copies the Bora-Care row. Tax copies the other pest control rows.
  *
  * An existing row (same service_key) is left untouched. down() switches off only the service this migration added and
  * removes nothing, so a visit, estimate or invoice that already names it keeps its report form and its tax rule. Running
@@ -27,14 +28,14 @@ const SERVICE = Object.freeze({
   min_duration_minutes: 60,
   max_duration_minutes: 600,
   pricing_type: 'variable',
-  base_price: 1250,
-  price_range_min: 1250,
-  price_range_max: 1700,
+  base_price: 1295,
+  price_range_min: 1295,
+  price_range_max: 1695,
   is_waveguard: false,
   is_taxable: false,
   tax_service_key: 'pest_control',
   requires_license: true,
-  license_category: 'GHP',
+  license_category: 'Termite/WDO',
   min_tech_skill_level: 2,
   customer_visible: true,
   booking_enabled: false,

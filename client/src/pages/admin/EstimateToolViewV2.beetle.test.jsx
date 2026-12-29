@@ -23,6 +23,7 @@ beforeEach(() => {
       return Promise.resolve(reply({
         recurring: { tier: "Bronze", grandTotal: 0, annualAfterDiscount: 0, services: [] },
         oneTime: { total: 449, items: [] }, results: {}, totals: { year2mo: 0, year1: 449 },
+        beetleFurnitureAdvice: "Recommend replacing it. Offer an inspection of the other wood.",
         bedBugMethodPrices: { CHEMICAL: 449, HEAT: 1150, HYBRID: null },
       }));
     }
@@ -45,12 +46,12 @@ describe("the beetle fields", () => {
     ["open_walls", ["beetleWallLinearFt", "beetleWallHeightFt"]],
     ["finished_trim", ["beetleAreaSqFt"]],
     ["finished_floor", ["beetleFloorBase"]],
-    ["furniture", ["beetleSubcontractCost"]],
+    ["furniture", ["beetleReplacementCost", "beetleSubcontractCost"]],
     ["concealed", []],
   ])("%s asks only what its price needs", (item, shown) => {
     open();
     type("beetleItem", item);
-    const all = ["beetleFloorBase", "beetleAreaSqFt", "beetleWallLinearFt", "beetleWallHeightFt", "beetleSubcontractCost"];
+    const all = ["beetleFloorBase", "beetleAreaSqFt", "beetleWallLinearFt", "beetleWallHeightFt", "beetleReplacementCost", "beetleSubcontractCost"];
     expect(all.filter((name) => field(name))).toEqual(all.filter((name) => shown.includes(name)));
   });
 
@@ -77,8 +78,21 @@ describe("the beetle fields", () => {
     expect(field("beetleAreaSqFt")).toBeInTheDocument();
     expect(review()).toBeNull();
     type("beetleItem", "furniture");
+    expect(field("beetleReplacementCost")).toBeInTheDocument();
     expect(field("beetleSubcontractCost")).toBeNull();
   });
+});
+
+it("shows the replace advice on furniture only, and sends the replacement cost", async () => {
+  open();
+  type("beetleItem", "furniture");
+  type("beetleReplacementCost", "500");
+  fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home Sq Ft")[0], { target: { value: "1400" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Generate Estimate" })[0]);
+  expect(await screen.findByText(/^Recommend replacing it/)).toBeInTheDocument();
+  expect(calculated[0].options).toMatchObject({ beetleReplacementCost: "500" });
+  type("beetleItem", "finished_trim");
+  expect(screen.queryByText(/^Recommend replacing it/)).toBeNull();
 });
 
 it("shows the three bed bug prices side by side after pricing", async () => {

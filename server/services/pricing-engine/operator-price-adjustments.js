@@ -343,6 +343,7 @@ const DISALLOWED_OPERATOR_INPUT_KEYS = Object.freeze([
     'floorsArmed',
     'legacyPriceReplay',
     'legacyBedBugSubcontractFloor',
+    'legacyBedBugPrices1228',
     'storyMultiplier',
     'storyMult',
     'roofMultiplier',

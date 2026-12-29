@@ -307,7 +307,7 @@ describe('POST /api/public/quote/calculate: flea size from the server lookup whe
       }
     });
 
-    test('a commercial building keeps its measured footprint: a 6,000 sq ft one-story hotel, two rooms, light chemical, is $992 (not $962 on the 2,000 placeholder)', async () => {
+    test('a commercial building keeps its measured footprint: a 6,000 sq ft one-story hotel, two rooms, light chemical, is $1,134, never priced on the 2,000 placeholder', async () => {
       const saved = process.env.GATE_COMMERCIAL_ONETIME_SCOPED;
       process.env.GATE_COMMERCIAL_ONETIME_SCOPED = 'true';
       try {
@@ -318,9 +318,9 @@ describe('POST /api/public/quote/calculate: flea size from the server lookup whe
           services: { bedBug: { rooms: 2, method: 'chemical', severity: 'light', prepStatus: 'ready', occupancyType: 'hotel' } },
         });
         const row = storedRow('bed_bug');
-        expect(row).toMatchObject({ price: 992, footprintUsed: 6000, footprintSource: 'footprint', homeSizeBasis: 'ground_floor' });
+        expect(row).toMatchObject({ price: 1134, footprintUsed: 6000, footprintSource: 'footprint', homeSizeBasis: 'ground_floor' });
         expect(row.fleaPostedHomeSqFt).toBeUndefined();
-        expect(hotel.one_time_total).toBe(992);
+        expect(hotel.one_time_total).toBe(1134);
       } finally {
         if (saved === undefined) delete process.env.GATE_COMMERCIAL_ONETIME_SCOPED; else process.env.GATE_COMMERCIAL_ONETIME_SCOPED = saved;
       }

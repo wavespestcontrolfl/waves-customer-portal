@@ -139,7 +139,7 @@ German roach cleanout needs no field: a home is one price, two visits (owner 202
 
 ## 12. Bed bug (`bed_bug`)
 
-Required (engine throws otherwise): rooms (positive integer), method (CHEMICAL/HEAT/HYBRID), severity, prepStatus, occupancyType; heat/hybrid also need equipment (INHOUSE/SUBCONTRACT), heatScope, and `subcontractCost` when subcontracted; whole-home heat needs footprint. Material $50.42/room is a literal derived from a $220.53 container price; the catalog lists Alpine WSG at $163.56 → link and re-derive. Label verification is flagged in constants (`labelVerificationRequired: true`).
+Required (engine throws otherwise): rooms (positive integer), method (CHEMICAL/HEAT/HYBRID), severity, prepStatus, occupancyType; heat/hybrid also need equipment (INHOUSE/SUBCONTRACT), heatScope, and `subcontractCost` when subcontracted; whole-home heat needs footprint. Our own heat on a new quote needs `heatAreaSqFt` (sq ft heated); without it the line is a custom quote. Material $50.42/room is a literal derived from a $220.53 container price; the catalog lists Alpine WSG at $163.56 → link and re-derive. Label verification is flagged in constants (`labelVerificationRequired: true`).
 
 ## 13. Flea (`flea`)
 
