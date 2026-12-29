@@ -135,7 +135,7 @@ test('All keeps the services of one line together, Foam Drill Treatment sits wit
     : answer(url, opts)));
   open();
   await screen.findByRole('group', { name: 'Flea Treatment' });
-  const cards = () => screen.getAllByRole('group').map((group) => group.getAttribute('aria-label')).filter((name) => name !== 'Service line');
+  const cards = () => screen.getAllByRole('group').map((group) => group.getAttribute('aria-label')).filter((name) => name && name !== 'Service line');
   expect(cards()).toEqual(['Flea Treatment', 'Bora-Care Treatment', 'Foam Drill Treatment', 'Lawn Care', 'Palm Fungal Injection']);
   const card = screen.getByRole('group', { name: 'Flea Treatment' });
   expect(card).toHaveTextContent('Cost $4.10');

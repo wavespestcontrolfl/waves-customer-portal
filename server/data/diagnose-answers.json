@@ -371,7 +371,7 @@
     "quote": "Gray Leaf Spot (Pyricularia grisea) | 1.5-3 fl oz product per 1,000 sq ft | 14-28 days"
    },
    "repeat": "14 to 28 days, with a fungicide from another group",
-   "limits": "Never right after Artavia, Heritage or Headway: they are one group. Our lawn program uses Artavia for this"
+   "limits": "Never right after Artavia, Heritage or Headway: they are one group. 23.75 fl oz per 1,000 sq ft a year at most. Our lawn program uses Artavia for this"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/PP126",
@@ -848,12 +848,12 @@
   "check": "Shake a branch",
   "sign": "Tiny white bugs fly up",
   "where": "On the soil along the hedge.",
-  "never": "Never spray what you just drenched.",
+  "never": "Never treat a plant in bloom. Never spray what you just drenched.",
   "use": {
    "products": [
     "Safari 20 SG"
    ],
-   "amount": "1 oz per foot of hedge height for every 100 ft of hedge",
+   "amount": "0.5 oz (14 g) per foot of hedge height for every 100 ft of hedge",
    "label": {
     "low": 0.25,
     "high": 1,
@@ -862,7 +862,7 @@
     "epa": "86203-11"
    },
    "repeat": null,
-   "limits": null
+   "limits": "28.1 g per 1,000 sq ft of beds a year at most, Zylam counted with it"
   },
   "sources": [
    "https://cisr.ucr.edu/sites/g/files/rcwecm2631/files/2019-07/ficus_whitefly_feb2010_fact_sheet.pdf",
@@ -875,12 +875,12 @@
   "check": "Look under the leaf",
   "sign": "White wax in circles",
   "where": "On the soil at the trunk.",
-  "never": "Never spray bifenthrin on the leaves.",
+  "never": "Never treat a plant in bloom. Never spray bifenthrin on the leaves.",
   "use": {
    "products": [
     "Safari 20 SG"
    ],
-   "amount": "0.21 oz (5.9 g) per inch of trunk width at chest height",
+   "amount": "6 g per inch of trunk width at chest height",
    "label": {
     "low": 3,
     "high": 12,
@@ -889,7 +889,7 @@
     "epa": "86203-11"
    },
    "repeat": null,
-   "limits": null
+   "limits": "28.1 g per 1,000 sq ft of beds a year at most, Zylam counted with it"
   },
   "sources": [
    "https://www.growertalks.com/Article/?articleid=19111",
@@ -1179,8 +1179,8 @@
     "unit": "fl oz/1,000 sq ft",
     "quote": "Weevils 13 0.25 – 0.5 Fluid Ounces per 1,000 square feet"
    },
-   "repeat": "Repeat as needed if heavy feeding returns; rotate chemical class",
-   "limits": "Safe on St. Augustine; not for edible fruit/citrus; toxic to bees and fish; keep off drains and water"
+   "repeat": "Once more a year at most, if heavy feeding returns; rotate chemical class",
+   "limits": "1 fl oz per 1,000 sq ft a year at most, all bifenthrin together. Safe on St. Augustine; not for edible fruit/citrus; toxic to bees and fish; keep off drains and water"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/IN1016",
@@ -1720,8 +1720,8 @@
     "unit": "fl oz/gal",
     "quote": "Use a 0.02% to 0.06% dilution (0.33 to 1 fluid oz. per gallon of water) for residual pest control in buildings and structures"
    },
-   "repeat": "Not more than once every 7 days if migration continues",
-   "limits": "Max 44 fl oz/acre/yr on turf; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
+   "repeat": "Not on grass again this year: one spray at this rate is the whole year's limit there",
+   "limits": "1 fl oz per 1,000 sq ft a year at most on grass, all bifenthrin together; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/IG093",

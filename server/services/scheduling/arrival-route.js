@@ -1919,7 +1919,7 @@ module.exports = {
   arrivalWindowRoutingEnabled, pickerRoadCheckLive, saveRoadBuyLive, buySaveRoads, loadArrivalRouteContext, loadSavedRouteContext, evaluateArrivalPlacement, checkArrivalPlacement,
   enumerateArrivalPlacements,
   groupRouteStops, workDuration,
-  prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, persistCapacityAllocation, capacityError,
+  prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, writeRouteOrder, persistCapacityAllocation, capacityError,
   placeMovedVisit, INSERTION_MARGIN_MINUTES, hasInsertionIncompatibleRow,
   blockedIntervalsFor, loadDayScheduleBlocks, loadActiveStop, activeStopFreeAt,
   // The Truck page's added stops (truck-stop-plan.js) read a day's rows the same way.

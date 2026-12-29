@@ -448,9 +448,27 @@ function hasOtherTechSameCustomer(row, ctx) {
 
 const hasVisitId = (set, id) => Boolean(set && (set.has(id) || set.has(String(id))));
 
-function reminderOrPromiseLockReason(row, ctx) {
+// The booking make-room path only (ctx.makeRoomToldWindow, GATE_BOOKING_ROUTE_OFFERS, owner 2026-12-28; no night job sets
+// it): on a day after today, a stop whose 24-hour text went out may move while it stays inside the told window. One
+// whose text is due but unsent may move only while the text can still go out with the new hour: after the evening close
+// the reminder job closes it unsent. `textsUnread`: a first pass without the texts; the full check decides.
+const REMINDER_JOB_MARGIN_MS = 30 * 60000;
+function makeRoomReminderReason(row, ctx) {
+  if (ctx.dateStr <= etDateString(ctx.now)) return 'within_24h';
+  if (ctx.textsUnread === true) return null;
+  if (ctx.sent24.has(row.id)) return withinToldShift(row, ctx.toldStart, ctx.toldCap) ? null : 'reminder_24h_sent';
+  if (startsMoreThanLockAway(row, ctx.dateStr, ctx.now)) return null;
+  const { isWithinSendWindowET } = require('../messaging/send-window');
+  const later = new Date(ctx.now.getTime() + REMINDER_JOB_MARGIN_MS);
+  return isWithinSendWindowET(ctx.now) && isWithinSendWindowET(later) ? null : 'within_24h';
+}
+function nightReminderReason(row, ctx) {
   if (!startsMoreThanLockAway(row, ctx.dateStr, ctx.now)) return 'within_24h';
-  if (ctx.sent24.has(row.id)) return 'reminder_24h_sent';
+  return ctx.sent24.has(row.id) ? 'reminder_24h_sent' : null;
+}
+function reminderOrPromiseLockReason(row, ctx) {
+  const reminder = ctx.makeRoomToldWindow === true ? makeRoomReminderReason(row, ctx) : nightReminderReason(row, ctx);
+  if (reminder) return reminder;
   if (ctx.reminder24hOff?.has(row.id)) return 'reminder_24h_off';
   if (ctx.manualSmsLocked?.has(row.id)) return 'manual_sms_time_promise';
   if (hasVisitId(ctx.proofreaderHeld, row.id)) return 'proofreader_hold';

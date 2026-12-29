@@ -4,7 +4,7 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
 
 ## Dev Workflow
 
-- **Read [What's true now](docs/whats-true-now.md) first, whole.** It lists what is retired, what replaced it and the newest rulings, with sources. Before you act on an old doc, issue or code comment, or ask Adam about one, check it there and in current code.
+- **Read [What's true now](docs/whats-true-now.md) first, whole.** It lists what is retired, what replaced it and the newest rulings, with sources. Before you act on an old doc, issue or code comment, or ask Adam about one, check it there and in current code. Then run `node scripts/ask-first.js <topic or file>`: it finds the rulings (newest first), merges and open PRs on it.
 - Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults). For advice, see [Advisors and Adam's Mac](#advisors-and-adams-mac-owner-2026-12-28).
 - Start the app only when the authorized task needs runtime verification.
   Read-only audits and explanations do not require startup.
@@ -78,6 +78,7 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
   - Say in one line what you need, why, and what it will make better. Ask for everything the job needs together, and only what it needs.
   - Keep working on the rest while you wait. If he says no, do not ask again for that job; say what you could not check.
   - Asking is your job; granting is his. Never go around a block, take a key in chat, or widen access without his yes.
+- **Look at the shared list first.** Before you ask Adam something or start a job, check [the list of questions and work](docs/questions-for-adam.md). Ask each question once. Record his answer only in his own words, with the message it came from.
 - **Always Adam's decision, even partway through a job:**
   - money or anything paid; prices and bills
   - staff pay, hiring and new duties

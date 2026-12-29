@@ -4286,7 +4286,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 331,
+        "line": 324,
         "handler": "TaxRatesTab"
       },
       "operation": {
@@ -4294,13 +4294,16 @@
         "endpoint": "/admin/tax/rates",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "OL0dQhWt-OPmeYHaRguUNuXs1jokqiKt0Vp4oVmP6rM",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SsrXSmA4KG9-obchj74EABxGEqt1dgLtj06maYJ41IQ",
+      "reviewedFingerprint": "MWMlQw7SFEzJdjwOjmttSqEus7eQKyfyX2_TWua3DLc",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "Existing /admin/tax/rates GET is routed through useTaxRead with the same URL/query and response projection. The helper invokes adminFetch(path) without options and exposes loading/error/retry state; handler extraction changes the census location but introduces no write or endpoint. Intelligence Bar parity remains unverified."
-      }
+        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+      ]
     },
     {
       "id": "19094a88f944ce317d36097c",
@@ -27703,7 +27706,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 1690,
+        "line": 1325,
         "handler": "FilingCalendarTab"
       },
       "operation": {
@@ -27711,13 +27714,16 @@
         "endpoint": "/admin/tax/filings",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "FuE5Zd1ULJkUzFMuPnuPDg6K8V-MCACJHLQWlRrmYYc",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "xUClW2ANURKibydNkNvWNOb4eT44B_EvBYOVPBfdb1g",
+      "reviewedFingerprint": "i5MXoGyPEn28rpvazeT8JlAKY1oXGCGCK1FAE2olBps",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "Existing /admin/tax/filings GET is routed through useTaxRead with the same URL/query and response projection. The helper invokes adminFetch(path) without options and exposes loading/error/retry state; handler extraction changes the census location but introduces no write or endpoint. Intelligence Bar parity remains unverified."
-      }
+        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+      ]
     },
     {
       "id": "a776fc1b00ef8b0defce36cf",
@@ -28747,7 +28753,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 2672,
+        "line": 2056,
         "handler": "ExemptionsTab"
       },
       "operation": {
@@ -28755,13 +28761,16 @@
         "endpoint": "/admin/tax/exemptions",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "9cNQX4pDIr8WFMILcck9W7iTLGLcE2lX-bzU9QnrT04",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "UPUOkFiR-Kxe-s_vcJYSpCFmyz89mlj1WvdU4lX0JeQ",
+      "reviewedFingerprint": "T7WjrrRQbAAu99O6BUgrJJ3hXasjjzoISDBQZ4AsYbY",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "Existing /admin/tax/exemptions GET is routed through useTaxRead with the same URL/query and response projection. The helper invokes adminFetch(path) without options and exposes loading/error/retry state; handler extraction changes the census location but introduces no write or endpoint. Intelligence Bar parity remains unverified."
-      }
+        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+      ]
     },
     {
       "id": "ae16814079664a28c7b32529",
@@ -34092,7 +34101,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 658,
+        "line": 495,
         "handler": "EquipmentTab"
       },
       "operation": {
@@ -34101,11 +34110,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "ZTmdXXE0b3MqOxuKANJVe1rbIlK3wmDTvEA7Pw7ciO8",
+      "reviewedFingerprint": "G0a4qNGOPuVOoHVNsSXAqziqkRLSHlV1T9MrB_NSpLM",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "Existing /admin/tax/equipment GET is routed through useTaxRead with the same URL/query and response projection. The helper invokes adminFetch(path) without options and exposes loading/error/retry state; handler extraction changes the census location but introduces no write or endpoint. Intelligence Bar parity remains unverified."
-      }
+        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+      ]
     },
     {
       "id": "cd44adf3817bbbc26bffcd57",
@@ -41561,7 +41574,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 496,
+        "line": 358,
         "handler": "ServiceTaxabilityTab"
       },
       "operation": {
@@ -41570,11 +41583,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "9PLNsCi82e5YUx56k4txXKO_eDibBD9RqH3qnt7gAgI",
+      "reviewedFingerprint": "1zrrvPlfuiIoE3kztc9tcVUfPeXkJ83ii0i3eBJKhO0",
       "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "Existing /admin/tax/service-taxability GET is routed through useTaxRead with the same URL/query and response projection. The helper invokes adminFetch(path) without options and exposes loading/error/retry state; handler extraction changes the census location but introduces no write or endpoint. Intelligence Bar parity remains unverified."
-      }
+        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+      ]
     },
     {
       "id": "f98bbdcafd4599357eee314e",

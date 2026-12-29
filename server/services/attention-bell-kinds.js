@@ -324,6 +324,24 @@ async function cardsDone(_conn, ids) {
   return new Map(ids.filter((id) => !waiting.has(id)).map((id) => [id, 'Card was updated or is no longer used']));
 }
 
+// The bank withdrew its approval, which turned Auto Pay off (stripe-webhook.js handleMandateUpdated), and it is still off.
+// Judged by the newest on/off record, so a customer whom staff or their own choice turned off later is not listed.
+async function loadEndedBankApprovals() {
+  const lastSwitch = db('autopay_log').distinctOn('customer_id').select('customer_id', 'event_type', 'details')
+    .whereIn('event_type', ['autopay_enabled', 'autopay_disabled'])
+    .orderBy([{ column: 'customer_id' }, { column: 'created_at', order: 'desc' }]).as('s');
+  const rows = await db(lastSwitch).join('customers as c', 'c.id', 's.customer_id')
+    .where({ 's.event_type': 'autopay_disabled', 'c.active': true, 'c.autopay_enabled': false }).whereNull('c.deleted_at')
+    .whereRaw("s.details->>'source' = 'ach_mandate_revoked'")
+    .select('c.id', 'c.first_name', 'c.last_name');
+  return rows.filter((row) => !isTest(nameOf(row))).map((row) => item({
+    id: row.id, area: 'Billing', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} Auto Pay stopped`],
+    why: 'Their bank approval ended, so Auto Pay stays off until they add a way to pay.',
+    link: `/admin/customers?customerId=${row.id}`, subject: { type: 'customer', id: String(row.id) },
+    doneWhen: 'autopay_back_on', customerId: row.id,
+  }));
+}
+
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 const WORK_THE_LIST = 'Open the list to work through them.';
 
@@ -351,6 +369,8 @@ const KINDS = [
     group: { area: 'Customers', action: (n) => `${plural(n, 'more customer', 'more customers')} may cancel`, link: '/admin/customers?healthRisk=at_risk' } },
   { prefix: 'card-expiring:', category: 'billing', load: loadExpiringCards, backlog: true, settled: cardsDone,
     group: { area: 'Billing', action: (n) => `${plural(n, 'more card is', 'more cards are')} expiring`, link: '/admin/customers' } },
+  // Rare, and each one is money not being collected: always by name, so no backlog.
+  { prefix: 'bank-approval-ended:', category: 'billing', load: loadEndedBankApprovals, done: 'Auto Pay was switched on or off since, or they are no longer a customer' },
   FAILING_CODE_KIND,
   PAYER_UNCONFIRMED_KIND,
   ...DISPATCH_ALERT_KINDS,

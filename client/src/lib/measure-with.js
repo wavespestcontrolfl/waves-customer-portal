@@ -29,7 +29,7 @@ const MEASURES = [
   [/^blindside\b/i, blindside],
   // Its tube starts at whole ounces and says to weigh for a closer amount; a backpack takes a few grams.
   [/^arena\b/i, () => "Gram scale"],
-  [/\bsurfactant\b/i, spoons],
+  [/\bsurfactant\b|\bsurf-ac\b/i, spoons],
 ];
 
 /** "Add 0.17 oz" of Celsius WG -> "Celsius cup". Null for a product with no known measure. */
