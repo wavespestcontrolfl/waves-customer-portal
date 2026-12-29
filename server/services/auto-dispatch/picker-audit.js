@@ -136,6 +136,7 @@ const PAGE_DAYS = 14;
 
 // What the online pages would list for this stop now: their own builder (hours, time between stops, unassigned visits, the
 // route check), with nothing bought, no signed offer and no other visit moved. From today, as a page's list starts.
+// Times a page lists only under its late-arrival allowance are left out: that allowance is for builds a customer can book from.
 async function pageDays(ctx, pick, { dateTo, without = [] }) {
   inTime(ctx);
   const geo = resolveGeo(pick);
@@ -148,7 +149,7 @@ async function pageDays(ctx, pick, { dateTo, without = [] }) {
     // Several services at once: the whole time counts, never one service's shorter usual time.
     ...(more ? {} : { serviceKey: booking.normalizeBookingServiceKey(service.service_type), serviceIdentity: { catalogServiceKey: service.service_key_snapshot || null, serviceType: service.service_type || null } }),
     surface: SURFACES[pick.from], expandOpenDays: true, selfServeNotice: true, capacityPlacement: booking.bookInsertionOffersLive(),
-    bookArrivalGrace: pick.from !== 'estimate', paidLookups: false, allowMakeRoom: false, mintSignedOffers: false,
+    paidLookups: false, allowMakeRoom: false, mintSignedOffers: false,
   });
   return days;
 }
@@ -163,7 +164,7 @@ async function reschedulePageDays(ctx, pick, without = []) {
   const visit = { ...await page.loadById(pick.id, ctx.conn), latitude: geo.lat, longitude: geo.lng, estimated_duration_minutes: minutesOf(pick) };
   const limit = await moveLimits.loadMoveLimit(visit, { database: ctx.conn, now: ctx.nowDate });
   const list = await (ctx.build || page.buildAvailabilityForService)(visit, {
-    ...range, config: ctx.config, offer: !limit?.lastDate, allowMakeRoom: false, review: { today: ctx.nowDate, without: [...idsOf(pick), ...without] },
+    ...range, config: ctx.config, offer: !limit?.lastDate, allowMakeRoom: false, review: { today: ctx.nowDate, excludeServiceIds: [...idsOf(pick), ...without], paidLookups: false },
   });
   // A pick is a visit still to come, so never one the page treats as missed.
   return page.applyDriveLimit(visit, { missed: false }, page.applyMoveLimit(limit, list, list, range)).availability.days;
