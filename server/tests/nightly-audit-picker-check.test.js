@@ -83,6 +83,13 @@ describe('nightly picker check', () => {
     expect(check.picks[0].best).toMatchObject({ date: '2027-01-07', start_time: '09:00' });
   });
 
+  test('a pick for later today is measured, against other days only, on the free clock and every hour', async () => {
+    const find = deps([slot(TODAY, '15:00', 24), slot(TODAY, '16:00', 0), slot('2027-01-06', '09:00', 5)]);
+    const check = await runPickerCheck(connFor({ booked: [pickOf({ scheduled_date: TODAY, window_start: '15:00:00' })] }), NOW, find);
+    expect(check.picks[0]).toMatchObject({ picked: { detour_minutes: 24 }, best: { date: '2027-01-06' } });
+    expect(find.find.mock.calls[0][0]).toMatchObject({ dateFrom: TODAY, providerTravel: false, slotStepMinutes: 60, everyStepStart: true });
+  });
+
   test('capacity mode says other visits were not checked', async () => {
     const before = process.env.GATE_SCHEDULING_CAPACITY;
     process.env.GATE_SCHEDULING_CAPACITY = 'true';

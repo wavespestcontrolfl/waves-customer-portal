@@ -121,4 +121,27 @@ maybeDescribe('nightly picker check on real PostgreSQL', () => {
     expect(formatPickerLines(check, words).join('\n')).toMatch(/Moving Mo \(Test City\) from 2097-06-12 to 2097-06-10 \d\d:00 would open 2097-06-12 \d\d:00 for Pat \(Test City\) and save \d+ min in total\. Nothing was moved\./);
     expect(await rows()).toEqual(before);
   });
+
+  test.each(['true', 'false'])('services booked together are one stop, measured with arrival windows %s, and a pick for today counts', async (arrivalWindows) => {
+    process.env.GATE_ADMIN_ARRIVAL_WINDOWS = arrivalWindows;
+    try {
+      await visit('North', PICKED_DAY, 9, NORTH);
+      await visit('East', NEAR_DAY, 9, EAST);
+      const pat = await estimatePick('Pat', PICKED_DAY, 13, EAST, hoursAgo(5));
+      const [lawn] = await mockConn('scheduled_services').insert({
+        customer_id: pat.customerId, technician_id: techId, scheduled_date: PICKED_DAY, service_type: 'Lawn Care Service', status: 'pending',
+        window_start: '13:00', window_end: '14:00', estimated_duration_minutes: 45, lat: EAST.lat, lng: EAST.lng,
+      }).returning('id');
+      await estimatePick('Today', '2097-06-05', 14, NORTH, hoursAgo(20));
+      const check = await runPickerCheck(mockConn, NOW);
+      const byName = Object.fromEntries(check.picks.map((r) => [r.pick.first_name, r]));
+      expect(byName.Pat.pick.memberIds.sort()).toEqual([pat.id, lawn.id].sort());
+      expect(byName.Pat.pick.estimated_duration_minutes).toBe(105);
+      expect(byName.Pat.picked).not.toBeNull();
+      expect(byName.Pat.best.date).toBe(NEAR_DAY);
+      expect(byName.Today.picked).toMatchObject({ date: '2097-06-05' });
+    } finally {
+      process.env.GATE_ADMIN_ARRIVAL_WINDOWS = 'true';
+    }
+  });
 });
