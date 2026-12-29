@@ -329,10 +329,11 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
         const { offerFourAndSix: _staffTool, ...treeShrub } = engineInputs.services.treeShrub;
         engineInputs.services = withBothShrubPrograms({ ...engineInputs.services, treeShrub });
         engineInputs.measuredTurfSf = 4500; // a lawn sized by a guess is held for the office
-        const priced = generateEstimate(engineInputs);
+        if (member) Object.assign(engineInputs, { priorQualifyingServices: ['pest_control'], recurringCustomer: true });
+        const priced = generateEstimate({ ...engineInputs, ...(manualDiscount ? { manualDiscount } : {}) });
         return estimateFixture(mockTransaction, {
           linkedCustomer,
-          estimateData: { engineInputs, engineResult: priced, ...bothShrubProgramsSaved(priced), setupFeeQuote: { amount: 0, waived: true } },
+          estimateData: { engineInputs, engineResult: priced, ...bothShrubProgramsSaved(priced), ...(member ? { priorQualifyingServices: ['pest_control'] } : {}), ...(manualDiscount ? { operatorPriceAdjustment: manualDiscount } : {}), setupFeeQuote: { amount: 0, waived: true } },
           monthly: priced.summary.recurringMonthlyAfterDiscount, annual: priced.summary.recurringAnnualAfterDiscount,
         });
       }
@@ -547,6 +548,20 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
         const { estimate_data: saved } = await mockTransaction('estimates').where({ id: estimateId }).first();
         expect(saved.engineResult.lineItems.find((item) => item.service === 'tree_shrub')).toMatchObject({ tier: choose, visitsPerYear: PROGRAM[choose].visits });
         expect(saved.engineInputs.services.treeShrub).toMatchObject({ tier: choose, offerFourAndSix: true });
+      });
+
+      // The member discount was on these quotes before they offered 4 visits: 6 visits must not lose it.
+      test.each([
+        ['6 visits', 'standard', null, 86.25],
+        ['4 visits', 'four_x', null, 110.03],
+        ['6 visits, 10% off', 'standard', off(10), 77.63],
+        ['4 visits, 10% off', 'four_x', off(10), 99.02],
+      ])('a member adding shrubs on a quote made outside the staff tool: %s', async (_name, choose, discount, perVisit) => {
+        const { page, customer, estimateId } = await acceptOnline(['TREE_SHRUB'], undefined, discount, undefined, { pick: 'standard', both: true, choose, direct: true, member: true });
+        expect(page.pricing.services[0].frequencies.find((entry) => entry.key === choose).perTreatment).toBe(perVisit);
+        const { rows } = await shrubVisits(estimateId, PROGRAM[choose].serviceKey);
+        expect(rows.map((row) => Number(row.estimated_price))).toEqual(Array(PROGRAM[choose].visits).fill(perVisit));
+        expect(Number(customer.per_application_fee)).toBe(perVisit);
       });
 
       test('an accept that names no shrub program books the one staff picked', async () => {

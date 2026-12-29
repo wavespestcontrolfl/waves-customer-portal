@@ -25,7 +25,12 @@ function bothShrubProgramsSaved(engineResult) {
   const lines = engineResult?.lineItems || [];
   const held = lines.some((line) => line?.quoteRequired === true || line?.requiresCustomQuote === true);
   const offered = !held && lines.some((line) => line?.service === 'tree_shrub' && line.offerFourAndSix === true);
-  return offered ? { result: require('./v1-legacy-mapper').mapV1ToLegacyShape(engineResult) } : {};
+  if (!offered) return {};
+  const result = require('./v1-legacy-mapper').mapV1ToLegacyShape(engineResult);
+  // `netYear`: these quotes have always charged a member adding shrubs alone the member price at 6
+  // visits. A staff quote charges the list price there, and its rows do not say this.
+  result.results.ts = result.results.ts.map((row) => ({ ...row, netYear: true }));
+  return { result };
 }
 
 module.exports = { withBothShrubPrograms, bothShrubProgramsSaved };

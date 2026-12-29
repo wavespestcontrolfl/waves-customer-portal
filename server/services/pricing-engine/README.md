@@ -168,7 +168,7 @@ allocation and before final discounts. Database pricing config (`global_margin_t
 | Standard (default) | 6x | $35 |
 | Beside 6x on every new home quote (`four_x`) | 4x | $22 |
 
-A new staff quote saves both programs and the customer picks one, the way lawn offers 9 and 12 (owner 2026-12-28). 6x is picked first unless staff pick 4x. The staff tool asks with `options.treeShrubOfferFourAndSix`; without it a quote carries the one program it named, so an older quote replays as it was sold. Technician, walk-up and new-home quotes offer both too (owner 2026-12-29). The Intelligence Bar, the website and commercial jobs quote one program.
+A new staff quote saves both programs and the customer picks one, the way lawn offers 9 and 12 (owner 2026-12-28). 6x is picked first unless staff pick 4x. The staff tool asks with `options.treeShrubOfferFourAndSix`; without it a quote carries the one program it named, so an older quote replays as it was sold. Every other new home quote offers both too (owner 2026-12-29): the website, the Intelligence Bar, calls, texts and field flags ask with `services.treeShrub.offerFourAndSix`. Commercial jobs, and a quote already sent with one program, quote one.
 
 Material is a bottom-up model (`TREE_SHRUB.materialModel` in `constants.js`), not a flat $/sqft rate. Light (4x, $22 floor) and Enhanced (9x, $48 floor) remain in `constants.js` only to replay saved data; neither is a sales tier.
 

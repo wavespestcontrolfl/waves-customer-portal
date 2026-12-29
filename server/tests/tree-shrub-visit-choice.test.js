@@ -223,6 +223,22 @@ describe('who is not offered the choice', () => {
 describe('every new quote made outside the staff tool asks for both', () => {
   const home = { homeSqFt: 2137, lotSqFt: 9311, stories: 1, propertyType: 'single_family' };
 
+  test('a member adding shrubs keeps the 6-visit year the one-program quote showed', async () => {
+    const priced = (treeShrub) => generateEstimate({ ...home, priorQualifyingServices: ['pest_control'], recurringCustomer: true, services: { treeShrub } });
+    const shown = async (id, engineResult, saved) => {
+      const { recurringMonthlyAfterDiscount: monthly_total, recurringAnnualAfterDiscount: annual_total } = engineResult.summary;
+      const engineInputs = { ...home, services: { treeShrub: { tier: 'standard' } } };
+      const { frequencies } = await buildPricingBundle({ id, token: id, status: 'draft', monthly_total, annual_total, onetime_total: 0, estimate_data: { engineInputs, engineResult, priorQualifyingServices: ['pest_control'], ...saved } });
+      return frequencies.map((entry) => entry.annual);
+    };
+    const one = priced({ tier: 'standard' });
+    const both = priced({ tier: 'standard', offerFourAndSix: true });
+    const [year] = await shown('member-one', one, {});
+    expect(year).toBe(one.lineItems[0].annualAfterDiscount);
+    expect(year).toBeLessThan(one.lineItems[0].annual);
+    expect((await shown('member-both', both, bothShrubProgramsSaved(both)))[1]).toBe(year);
+  });
+
   test('Ask Waves takes the request it handed back, with the choice on it', () => {
     const { validateAgentEngineInput } = require('../services/intelligence-bar/estimate-tools')._private;
     expect(validateAgentEngineInput({ ...home, services: { treeShrub: { offerFourAndSix: true } } })).toBeNull();
