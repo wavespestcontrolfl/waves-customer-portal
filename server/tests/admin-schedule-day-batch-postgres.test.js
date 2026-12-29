@@ -391,6 +391,9 @@ postgres('schedule day-view N+1 batching parity and query scaling (PostgreSQL)',
     expect(r4.billingLane.autopayActive).toBe(false);
     expect(r4.propertyAlerts.some((a) => a.type === 'no_card_on_file')).toBe(true);
 
+    // The red card icon: nobody with a saved card, the same answer for a technician.
+    expect([r1Pest, r2, r3, r4].map((row) => row.noCardOnFile)).toEqual([false, true, false, true]);
+
     // A technician reads the same prices and billing lane, without the lead score (owner 2026-12-23).
     const techPayload = await invokeDay({ techRole: 'technician', technicianId: techId });
     const techR1 = techPayload.services.find((row) => row.id === fx.s1Pest.id);
@@ -398,6 +401,9 @@ postgres('schedule day-view N+1 batching parity and query scaling (PostgreSQL)',
     expect(techR1.monthlyRate).toBe(r1Pest.monthlyRate);
     expect(techR1).not.toHaveProperty('leadScore');
     expect(techR1.billingLane).toEqual(r1Pest.billingLane);
+    const techR2 = techPayload.services.find((row) => row.id === r2.id);
+    if (techR2) expect(techR2.noCardOnFile).toBe(true);
+    expect(techR1.noCardOnFile).toBe(false);
     expect(techR1.billingLane.openBalance).toBe(125);
     expect(techR1.estimatedPrice).toBe(125);
   });

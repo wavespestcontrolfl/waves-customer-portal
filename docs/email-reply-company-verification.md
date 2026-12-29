@@ -1,5 +1,7 @@
 # Email reply company-name policy
 
+**Removed 2026-11-29 (#8915).** The module and its test are gone. `server/services/customer-company-name.js` went with them. This page is a record only; its commands no longer run.
+
 `server/services/email/email-reply-company-verifier.js` exports
 `verifyEmailReplyCompanyName({ text })`, returning `{ ok, violations }`.
 It rejects retired company names, suffixes on the canonical company name,

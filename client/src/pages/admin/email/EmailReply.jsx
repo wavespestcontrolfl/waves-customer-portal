@@ -19,9 +19,10 @@ import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
 // What the AI wrote replaces the text in the box, so words typed before it can come back.
-function DraftLoaded({ draft: { check, replyId, typed, files_in_gmail: files }, editor, disabled }) {
+function DraftLoaded({ draft: { check, replyId, typed, files_in_gmail: files, office_note: open }, editor, disabled }) {
   return <>
     {files?.length > 0 && <ActionFeedback error className="mt-2">Only in the Gmail draft, not in this reply: {files.join(", ")}. Attach it here, or send the draft from Gmail.</ActionFeedback>}
+    {open && <ActionFeedback error className="mt-2">Not answered: {open}</ActionFeedback>}
     <ActionFeedback className="mt-2">
       AI draft loaded. {check?.length > 0 ? `Check before sending, not in this conversation or our records: ${check.join(", ")}.` : "Review and edit it before sending."}
     </ActionFeedback>
@@ -37,7 +38,7 @@ function ReplyStatus({ email, editor, busy, wordsPending }) {
     {feedback?.messageId === email.id && <ActionFeedback error={feedback.error} className="mt-2">{feedback.message}</ActionFeedback>}
     <ScheduleUnconfirmed editor={editor} replyId={email.id} className="mt-2" />
     {editor.draftError?.messageId === email.id && <ActionFeedback error className="mt-2">Could not create an AI draft. Your text is still here.</ActionFeedback>}
-    {draftWaits && <ActionFeedback className="mt-2">Draft ready. Tap the box, then AI draft, to put it in your reply.</ActionFeedback>}
+    {draftWaits && <ActionFeedback className="mt-2">Draft ready. Tap the box, then AI draft, to put it in your reply.{email.draft_office_note && ` Not answered: ${email.draft_office_note}`}</ActionFeedback>}
     {editor.draftResult && <DraftLoaded draft={editor.draftResult} editor={editor} disabled={busy || wordsPending} />}
   </>;
 }

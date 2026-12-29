@@ -85,7 +85,10 @@ recommendation/snapshot endpoints. **Baseline assignment has three paths: (1) wi
   attachment + delivery logs (`server/services/sendgrid-mail.js`, `.../service-report/email-delivery.js`).
 - **PDF** — `getOrRenderServiceReportPdf()` with S3 storage, caching, async retry queue.
 
-### Tech portal (`client/src/components/TechLayout.jsx`, `client/src/App.jsx`)
+> The tech portal below is gone: its shell was removed 2026-10-02 (#5573) and its
+> home page 2026-12-26 (#11262). New field screens go in `/admin/*` (`CLAUDE.md`).
+
+### Tech portal (retired)
 
 Bottom-nav app: Route / Field Estimator / Protocols. Pages in `client/src/pages/tech/`, lazy-routed
 under `<Route path="/tech">`. Photo capture already exists for service photos (resize-to-1600 +
@@ -288,7 +291,7 @@ benchmark opt-in, MMS preview, and de-duplication with the service-report rail.
 **Frontend**
 - `client/src/pages/tech/TechQuickAssessmentPage.jsx` — new tech flow (§8).
 - `client/src/App.jsx` — lazy route under `/tech`.
-- `client/src/components/TechLayout.jsx` or `TechHomePage.jsx` — nav/quick-action entry.
+- Nav/quick-action entry in `/admin/*` (the tech portal is retired, §2).
 - Admin lawn-assessment surface — quick-assessment filter/tab + promote/archive/resend.
 - Customer 360 — show baseline-excluded quick assessments.
 - New customer-facing quick-report view (warm tone).

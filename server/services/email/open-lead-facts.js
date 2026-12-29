@@ -5,7 +5,8 @@
  *
  * A lead has no customer record, so the customer facts never load for them and the draft could not tell that we had
  * already sent an estimate. These lines ride the TRUSTED system channel, so they hold only fixed service names, our own
- * dates and our own status words: never a price, an address, or anything the lead typed.
+ * dates, our own status words and the price sentences the texting agent uses for an open estimate (owner 2026-12-28: a draft may
+ * repeat the price already on that person's estimate). Never an address, or anything the lead typed.
  *
  * Read only for mail that provably came from the address on the lead. Fail-soft: any error drafts without the facts.
  */
@@ -55,7 +56,6 @@ async function findSentEstimates(conn, lead, sender) {
       if (lead.estimate_id) this.orWhere('id', lead.estimate_id);
     })
     .orderBy('sent_at', 'desc')
-    .limit(MAX_ESTIMATES)
     .select('*');
   const { estimateDeliverableUnderGate } = require('../pricing-authority-gate');
   const theirs = [];
@@ -76,6 +76,17 @@ function estimateLine(estimate, now) {
   ].join(' | ')}`;
 }
 
+// The price of the one estimate they can still approve. With two open, a price could be the wrong estimate's, so neither is given.
+// `estimates` is every one they were sent, not only the newest few that are listed.
+async function priceLines(conn, estimates, now) {
+  const open = estimates.filter((estimate) => estimate.status !== 'expired' && !(estimate.expires_at && new Date(estimate.expires_at) < now));
+  const facts = open.length === 1 ? await require('../sms-staff-facts').loadEstimateFacts(open[0], { db: conn, soleOpen: true }) : null;
+  const sentences = facts ? require('../payment-status-contract').estimatePriceSentences(facts) : [];
+  return sentences.length
+    ? ['What it costs. State a price only with these words, and nothing worked out from them:', ...sentences.map((text) => `- ${text}`)]
+    : ['Its price is not here: never state or guess one, and point them to the estimate for it.'];
+}
+
 async function loadOpenLeadFacts(email, { leadId = null, db: conn = defaultDb, now = new Date() } = {}) {
   try {
     const sender = provenSender(email);
@@ -85,8 +96,9 @@ async function loadOpenLeadFacts(email, { leadId = null, db: conn = defaultDb, n
     if (!estimates.length) return '';
     return [
       'ESTIMATE WE ALREADY SENT THIS PERSON (Waves records):',
-      ...estimates.map((estimate) => estimateLine(estimate, now)),
-      'Refer to it as "the estimate we sent". Its price is left out on purpose: never state or guess one, and point them to the estimate for it.',
+      ...estimates.slice(0, MAX_ESTIMATES).map((estimate) => estimateLine(estimate, now)),
+      'Refer to it as "the estimate we sent".',
+      ...await priceLines(conn, estimates, now),
     ].join('\n');
   } catch (err) {
     logger.warn(`[open-lead-facts] estimate facts skipped (email ${email?.id}): ${err.message}`);

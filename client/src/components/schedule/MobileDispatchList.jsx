@@ -11,6 +11,7 @@ import { HoldUntilFresh, usePhoneListPosition } from '../../hooks/usePhoneListRe
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge, buttonStyles, cn } from '../ui';
 import { TierMark } from '../admin/TierShield';
+import NoCardMark from '../admin/NoCardMark';
 import { serviceColor } from '../../lib/service-colors';
 import { isETToday } from '../../lib/timezone';
 import { callViaBridge } from '../admin/CallBridgeLink';
@@ -445,6 +446,7 @@ function VisitFactTags({ service, done, owesCompletion }) {
   return (
     <>
       <TierMark tier={service.tier} />
+      <NoCardMark show={service.noCardOnFile} />
       {service.linkedJobs && <Badge tone="accent">Linked</Badge>}
       {owesCompletion?.(service) && <Badge tone="alert" active>Closeout owed</Badge>}
       {paidReportNotSent(service) && <Badge tone="warn" active>Paid, report not sent</Badge>}

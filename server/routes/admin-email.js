@@ -63,7 +63,7 @@ const HTML_WORDS_SQL = `(COALESCE(emails.body_text, '') = '' AND (NOT emails.is_
   AND emails.body_html ~* ('(^|>)[^<]*' || ${SEARCH_WORD_REGEX_SQL} || '[^<]*($|<(\\?!/style))'))`;
 const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address',
   'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
-  'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids'];
+  'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids', 'draft_office_note'];
 // One read gives the page and the count: a search reads every message, so it must not run twice.
 async function readListPage(query, { offset, limit }) {
   const rows = await query.clone()
@@ -744,9 +744,9 @@ router.get('/stats', async (req, res) => {
 router.post('/message/:id/ai-draft', async (req, res) => {
   try {
     const { draftEmailReply } = require('../services/intelligence-bar/email-tools');
-    const ready = req.body.useReady === true ? await readyDraft(req.params.id) : { text: '', files: [] };
+    const ready = req.body.useReady === true ? await readyDraft(req.params.id) : { text: '', files: [], note: '' };
     const result = await draftEmailReply(req.params.id, null, null, req.body.instructions, [], ready.text);
-    res.json({ ...result, files_in_gmail: ready.files });
+    res.json({ office_note: ready.note, ...result, files_in_gmail: ready.files });
   } catch (err) {
     logger.error(`[email] AI draft error: ${err.message}`);
     res.status(500).json({ error: err.message });
