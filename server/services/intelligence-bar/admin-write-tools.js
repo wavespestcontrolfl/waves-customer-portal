@@ -488,6 +488,6 @@ async function executeAdminWriteTool(name, input, actionContext = {}) {
 }
 
 module.exports = {
-  ADMIN_WRITE_TOOLS, executeAdminWriteTool, adminWriteLive, cardLines, displayParams,
+  ADMIN_WRITE_TOOLS, executeAdminWriteTool, adminWriteLive, cardLines, displayParams, loopbackOrigin, errorText,
   ADMIN_EDIT_FIND_TOOL, ADMIN_EDIT_PROPOSE_TOOL,
 };

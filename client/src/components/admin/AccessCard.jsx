@@ -76,6 +76,10 @@ function ClaudeAccess({ access, setAccess, ask }) {
   };
   const save = (body) => run(async () => setAccess(await call("/admin/claude-access", { method: "PUT", body })));
   const turnArea = (id, on) => save({ areasOff: access.areas.filter((area) => (area.id === id ? !on : !area.on)).map((area) => area.id) });
+  const turnAsking = async (asksFirst) => {
+    if (!asksFirst && !(await ask("Let Claude make changes without asking you? That includes charges, refunds, deletes and messages to customers.", { confirmLabel: "Allow" }))) return;
+    await save({ asksFirst });
+  };
   const makeKey = async () => {
     if (access.key && !(await ask("Make a new Claude key? The one Claude uses now stops working.", { confirmLabel: "Renew" }))) return;
     await run(async () => {
@@ -102,6 +106,9 @@ function ClaudeAccess({ access, setAccess, ask }) {
       <div className="border-t border-hairline border-zinc-200 pt-2">
         <Line label="Make changes">
           <Switch aria-label="Make changes" checked={access.changes} disabled={busy || !access.on} onChange={(changes) => save({ changes })} />
+        </Line>
+        <Line label="Ask me first">
+          <Switch aria-label="Ask me first" checked={access.asksFirst} disabled={busy || !access.on || !access.changes} onChange={turnAsking} />
         </Line>
         {access.areas.map(({ id, label, on }) => (
           <Line key={id} label={label}>
