@@ -57,6 +57,8 @@ afterEach(() => {
 
 describe("tree & shrub program and access selects", () => {
   it("render only while Tree & Shrub is selected, default standard/easy, and offer 6x and 4x, never 9x", async () => {
+    // A technician quotes one program, so the Program select shows.
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     const { container } = render(
       <MemoryRouter>
         <EstimateToolViewV2 />

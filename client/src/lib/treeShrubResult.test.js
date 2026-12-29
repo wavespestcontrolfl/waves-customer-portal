@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { largePalmHelpText, sentWithOneShrubProgram, shownTreeShrubRows, shrubProgramOffer, treeShrubFactsText, treeShrubPalmAddText } from "./treeShrubResult";
+import { largePalmHelpText, sentWithOneShrubProgram, shownTreeShrubRows, offersBothShrubPrograms, treeShrubFactsText, treeShrubPalmAddText } from "./treeShrubResult";
 
 describe("tree & shrub result facts", () => {
   const facts = (...args) => treeShrubFactsText(...args).replaceAll("\u00a0", " ");
@@ -56,19 +56,17 @@ describe("offering both programs, 4 and 6 visits", () => {
   const office = { form: { svcTs: true }, isAdminOperator: true, commercial: false, moves: ["", null], editMode: null };
 
   it("is for the office's own home quotes, not technicians, walk-ups, moves or commercial jobs", () => {
-    expect(shrubProgramOffer(office).both).toBe(true);
-    expect(shrubProgramOffer(office).label).toBe("Program picked first");
-    expect(shrubProgramOffer({ ...office, isAdminOperator: false }).label).toBe("Program");
-    expect(shrubProgramOffer({ ...office, form: {} }).both).toBe(undefined);
-    expect(shrubProgramOffer({ ...office, isAdminOperator: false }).both).toBe(undefined);
-    expect(shrubProgramOffer({ ...office, commercial: true }).both).toBe(undefined);
-    expect(shrubProgramOffer({ ...office, moves: ["", { estimateId: "est-1" }] }).both).toBe(undefined);
+    expect(offersBothShrubPrograms(office)).toBe(true);
+    expect(offersBothShrubPrograms({ ...office, form: {} })).toBe(false);
+    expect(offersBothShrubPrograms({ ...office, isAdminOperator: false })).toBe(false);
+    expect(offersBothShrubPrograms({ ...office, commercial: true })).toBe(false);
+    expect(offersBothShrubPrograms({ ...office, moves: ["", { estimateId: "est-1" }] })).toBe(false);
   });
 
   it("leaves a quote that already went out with one program at one", () => {
     const sent = { status: "sent", inputs: { svcTs: true }, engineRequest: { options: {} } };
     expect(sentWithOneShrubProgram(sent)).toBe(true);
-    expect(shrubProgramOffer({ ...office, editMode: { oneShrubProgram: true } }).both).toBe(undefined);
+    expect(offersBothShrubPrograms({ ...office, editMode: { oneShrubProgram: true } })).toBe(false);
     expect(sentWithOneShrubProgram({ ...sent, status: "draft" })).toBe(false);
     expect(sentWithOneShrubProgram({ ...sent, inputs: { svcTs: false } })).toBe(false);
     expect(sentWithOneShrubProgram({ ...sent, engineRequest: { options: { treeShrubOfferFourAndSix: true } } })).toBe(false);
