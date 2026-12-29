@@ -22,6 +22,7 @@ const UNMEASURED_TEXT = {
   no_estimate: 'saved as part of a bigger swap, with no estimate of its own',
   shared_stop: 'done with another visit at the same home',
   no_trip: 'no matching GPS trip',
+  more_drives: 'driven to more than once that day',
 };
 
 const finite = (value) => (value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null);
@@ -73,7 +74,10 @@ function measure(move, { savedMinutes, tripsByDay, homes }) {
   const shared = homes.shared.get(id);
   const ids = [...(homes.group.get(id) || [id]), ...(shared || [])];
   const isHere = (trip) => toDateStr(trip.trip_date) === day && ids.includes(String(trip.job_id || ''));
-  if (shared) return sharedStop({ planned, estimate, arrivals: tripsByDay.flat().filter(isHere).length });
+  const arrivals = tripsByDay.flat().filter(isHere).length;
+  if (shared) return sharedStop({ planned, estimate, arrivals });
+  // Left and came back: the drives in between are not all on record as this visit's.
+  if (arrivals > 1) return { skip: 'more_drives' };
   const trips = tripsByDay.find((list) => list.some(isHere));
   const added = trips ? drivenDetour(trips, isHere) : null;
   return added == null ? { skip: 'no_trip' } : { planned, actual: estimate.before - added };

@@ -107,6 +107,14 @@ postgres('did past moves pay off', () => {
     expect(await skips()).toEqual({ no_trip: 1 });
   });
 
+  test('a visit the truck drove to twice is not measured', async () => {
+    const id = await visit();
+    await move(id);
+    await drive(id, 10);
+    await trip(B, HOME, 25, 3, id);
+    expect(await skips()).toEqual({ more_drives: 1 });
+  });
+
   test('a visit moved again, and one side of a swap, are left out', async () => {
     const again = await visit();
     await move(again, { new_scheduled_date: '2026-12-15' });
