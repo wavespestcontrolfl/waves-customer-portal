@@ -5,7 +5,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { cardAmount, tapCard } from './productLinesTestKit';
+import { cardAmount, lawnSizeRead, tapCard } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 
 vi.mock('./TechTreatmentZoneModal', () => ({
@@ -187,11 +187,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openSheet({ request = makeRequest(), props = {} } = {}) {
+async function openSheet({ request = makeRequest(), props = {}, sizeRead = true } = {}) {
   const onFullForm = props.onFullForm || vi.fn();
   const onCompleted = props.onCompleted || vi.fn();
   render(<FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} onCompleted={onCompleted} onFullForm={onFullForm} {...props} />);
   await screen.findByRole('heading', { name: 'Lawn photos' });
+  if (sizeRead) await lawnSizeRead(request);
   return { request, onFullForm, onCompleted };
 }
 
@@ -283,6 +284,23 @@ describe('a spray names no side of the lawn and no target (owner 2026-12-26)', (
     // 5,000 sq ft at 2 gallons per 1,000.
     expect(sent(P_FUNG)).toMatchObject({ applicationMethod: 'spot_treatment', sprayedGallons: 10, totalAmount: 5, amountUnit: 'fl_oz', targets: [] });
     for (const gone of ['areaPlaces', 'troubleType', 'troubleSource', 'areaValue']) expect(sent(P_FUNG)).not.toHaveProperty(gone);
+  });
+
+  test('a spray tapped before the lawn size is read gets its amount when the size arrives, and Complete waits for it', async () => {
+    let arrive;
+    const answer = propertyAreasAnswer;
+    propertyAreasAnswer = () => new Promise((resolve) => { arrive = () => resolve(answer); });
+    await openSheet({ request: makeRequest({ ctx: placeContext({ weedMix: MIX }) }), props: { catalog: CAT }, sizeRead: false });
+    addFungicide();
+    expect(cardAmount('Spot Fungicide')).toBe('How much?');
+    await analyze();
+    await screen.findByText('Checking the lawn area\u2026');
+    expect(completeButton().disabled).toBe(true);
+    arrive();
+    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    expect(cardAmount('Spot Fungicide')).toBe('5 fl oz');
+    await submit();
+    expect(sent(P_FUNG)).toMatchObject({ sprayedGallons: 10, totalAmount: 5, amountUnit: 'fl_oz' });
   });
 
   test('a weed product asks for the gallons only', async () => {

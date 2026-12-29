@@ -13,7 +13,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
   ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
 }));
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { amountBlock, cardAmount, howSelect, lawnNotes, onLawnVisit, pickProduct, productCard, productNames, searchProducts, surfactantBox, tapCard, typeAmount } from './productLinesTestKit';
+import { amountBlock, cardAmount, howSelect, lawnNotes, lawnSizeRead, onLawnVisit, pickProduct, productCard, productNames, searchProducts, surfactantBox, tapCard, typeAmount } from './productLinesTestKit';
 import FastCompleteLawnSheet, { plainRefusalMessage } from './FastCompleteLawnSheet';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -220,6 +220,7 @@ async function openSheet({ request = makeRequest(), props = {} } = {}) {
   const onCompleted = props.onCompleted || vi.fn();
   render(<FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} onCompleted={onCompleted} onFullForm={onFullForm} {...props} />);
   await screen.findByRole('heading', { name: 'Lawn photos' });
+  await lawnSizeRead(request);
   return { request, onFullForm, onCompleted };
 }
 
@@ -440,7 +441,7 @@ describe('May Tetrino scouting', () => {
       ? context({ plannedProducts: { source: 'plan', items: [...PLANNED, plannedTetrino(0.735)], tetrinoScout: { ...offer, selected: true, ratePer1000: 0.735 } } })
       : context({ plannedProducts: { source: 'plan', items: PLANNED, tetrinoScout: offer } });
     const base = makeRequest({ ctx });
-    const request = async (path, options) => { if (path.includes('tetrinoTarget=chinch')) await gate; return base(path, options); };
+    const request = vi.fn(async (path, options) => { if (path.includes('tetrinoTarget=chinch')) await gate; return base(path, options); });
     await openSheet({ request });
     await analyze();
     fireEvent.click(screen.getByRole('button', { name: 'Chinch bugs' }));

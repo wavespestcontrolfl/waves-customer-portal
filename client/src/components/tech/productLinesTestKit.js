@@ -1,6 +1,6 @@
 // client/src/components/tech/productLinesTestKit.js
 // Test helpers for the completion sheets' product lines (ProductList.jsx) and the search bar that adds to them.
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { fieldName } from '../../lib/field-names';
 
 const nameRe = (name) => (name instanceof RegExp ? name : new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`));
@@ -76,6 +76,12 @@ export function sprayBothTanks() {
 }
 
 // ── the lawn sheet's product tabs (LawnProductTabs.jsx) ──
+/** Waits for the lawn's size: its own request, answered after the sheet is up. Until then a tapped product has no amount. */
+export async function lawnSizeRead(request) {
+  const reads = () => request.mock.calls.flatMap(([path], i) => (path.endsWith('/property-areas') ? [request.mock.results[i].value] : []));
+  await waitFor(() => { if (!reads().length) throw new Error('The lawn size was not asked for'); });
+  await act(async () => { await Promise.allSettled(reads()); });
+}
 /** The names a tab shows, in order. */
 export const productNames = () => [...document.querySelectorAll('.tech-product-card .tech-visit-product-name')].map((el) => el.textContent);
 const cardNow = (name) => [...document.querySelectorAll('.tech-product-card')].find((el) => el.querySelector('.tech-visit-product-name').textContent === fieldName(name)) || null;
