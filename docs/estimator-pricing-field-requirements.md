@@ -68,7 +68,7 @@ One-time lawn additionally needs `treatmentType` (fert/weed/pest/fungicide multi
 
 | Field | Required | Collected by | Validation today | Missing-data behaviour | Required behaviour |
 |---|---|---|---|---|---|
-| Ornamental bed sq ft | yes (material $0.055/sf; labor bed/500 min) | UI-A (`bedArea` → sent as `estimatedBedAreaSf`, stamped `bedAreaSource: estimated` even when hand-measured), UI-P/AI (lot × density %), lookup vision | no clamp (owner ruling 2026-08-10); ≥ 8,000 → review | lot-based estimate (`medium` confidence, not parked); no lot → 1,200 fallback + review | a typed bed area must be `explicit`; lot-based must carry a review reason |
+| Ornamental bed sq ft | yes (material $0.055/sf; labor bed/500 min) | UI-A (`bedArea` → sent as `estimatedBedAreaSf`, stamped `bedAreaSource: estimated` even when hand-measured), UI-P/AI (lot × density %), lookup vision | no clamp (owner ruling 2026-08-10); ≥ 8,000 → review | lot-based estimate (`medium` confidence, not parked); no lot → 2,000 fallback + review | a typed bed area must be `explicit`; lot-based must carry a review reason |
 | **Non-palm tree count** | yes (1.5 min/tree; $4/tree/yr) | UI-A (`treeCount`), UI-P, AI (`treeCount` 1–200), lookup vision | **Fixed in v4.8** (INP-002, `property-lookup-v2.js` `firstNonNegativeIntegerOrThrow`): a blank UI-A field now stays absent instead of a fabricated explicit 0; negative rejected | density fallback {light 2, moderate 4, heavy 6} ornamental trees only when truly absent (owner audit 2026-10-21; was 3/6/10) | blank must be absent, not 0; require ≥0 integer |
 | **Palm count** | yes when armed; today folds into per-tree terms **only when supplied on the service line** (`service-pricing.js:2745-2770`) | UI-P and AI send `services.treeShrub.palmCount` (priced); **Fixed in v4.8** (INP-001, `property-lookup-v2.js` `translateV2CallToV1Input`): UI-A now forwards palm count on the service line too, falling back to the property-level count only when the operator supplies none | UI-A guards 1–200 when a T&S line is selected | resolved — see Fixed in v4.8 note | translator passes `palmCount` on the service line; engine treats property palms as a source when no line value |
 | Palm size / height / method | not modeled in T&S (only in `palm_injection`) | — | — | — | owner decision: add palm size to the routine reserve when armed |
@@ -121,7 +121,7 @@ Required (fail-closed in the engine): `treatmentType` (nutrition / insecticide /
 
 ## 9. WDO inspection (`wdo_inspection`)
 
-New quotes price by home size and construction, $150 to $275 (`SPECIALTY.wdo.sizeTable`); with neither known they price as block and carry a staff note. Older quotes keep the flat $250. Commercial → manual quote line. Observed on-site 60 min (n=9): at $35/hr + 20 drive ≈ $47 labor per $250 inspection (reported nowhere). Required: none; recommended: stamp expected minutes for the reality-check tool.
+New quotes price by home size and construction, $150 to $275 (`SPECIALTY.wdo.sizeTable`); unknown construction prices as block and carries a staff note. Older quotes keep the flat $250. Commercial → manual quote line. Observed on-site 60 min (n=9): at $35/hr + 20 drive ≈ $47 labor per $250 inspection (reported nowhere). Required: none; recommended: stamp expected minutes for the reality-check tool.
 
 ## 10. Termite treatments (`trenching`, `pre_slab_termiticide`, `bora_care`, `foam_drill`, `foam_recurring`)
 
