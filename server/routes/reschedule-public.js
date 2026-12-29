@@ -943,7 +943,7 @@ function rescheduleEligibleDateFor(svc) {
 // The map pin a list was built at, on the list itself. A symbol key: no payload carries it.
 const BUILT_AT = Symbol('builtAt');
 
-async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart }) {
+async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart, review }) {
   const booking = require('./booking');
   const { resolveBookingCoords, buildBookingAvailability, normalizeBookingServiceKey, bookInsertionOffersLive } = booking._internals;
 
@@ -1025,6 +1025,8 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     // The visit's own technician, else the line and territory ranking.
     ...(await offerTechnicianScope(svc)),
     mintSignedOffers: false,
+    // Only the nightly audit passes it (auto-dispatch/picker-audit.js): its own time, nothing bought, more visits left out.
+    ...review,
   });
   if (!availability) return availability;
   availability[BUILT_AT] = { latitude: lat, longitude: lng };
@@ -1855,6 +1857,9 @@ module.exports._internals = {
   loadById,
   pageEligibility,
   bookingRange,
+  rescheduleEligibleDateFor,
+  applyMoveLimit,
+  applyDriveLimit,
   buildAvailabilityForService,
   // The single-or-series split for a picked date (the SMS move executor
   // commits through the same one, services/sms-scheduling-act.js).

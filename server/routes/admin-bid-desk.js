@@ -7,6 +7,7 @@ const { markEmailAsBid, columnsFor } = require('../services/bid-desk');
 const checklist = require('../services/bid-desk/checklist');
 const { TYPES: SOLICITATION_TYPES } = require('../models/migrations/20261023130000_bid_desk_checklist');
 const { daysLeft } = require('../services/bid-desk/rules');
+const { tradesOf } = require('../services/bid-desk/trades');
 const { loadBidPacketReadiness } = require('../services/bid-desk/packet-readiness');
 const { parseETDateTime, validCalendarDate, etParts, etWallClockOccurrences } = require('../utils/datetime-et');
 const { closeDoneAlerts } = require('../services/bid-desk/close-alerts');
@@ -203,7 +204,7 @@ router.get('/', async (req, res, next) => {
       .limit(LIST_LIMIT);
     const progress = await checklist.progressForBids(db, rows.map((row) => row.id));
     return res.json({
-      bids: rows.map((row) => present({ ...row, email_count: Number(row.email_count) }, { checklist_progress: progress[row.id] || { checked: 0, required: 0 } })),
+      bids: rows.map((row) => present({ ...row, email_count: Number(row.email_count) }, { trades: tradesOf(row), checklist_progress: progress[row.id] || { checked: 0, required: 0 } })),
     });
   } catch (err) {
     return next(err);

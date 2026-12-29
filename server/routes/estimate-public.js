@@ -25669,10 +25669,11 @@ const TREE_SHRUB_CADENCE_LABELS = Object.freeze({ four_x: 'Quarterly', standard:
 // An office 4x row carries its year after the member discount. An existing customer
 // adding shrubs alone is shown, and accepts, that price: the one the office saved.
 // Their 6x card shows and bills the list price, beside 4x as on a 6x quote (and as lawn
-// does): lowering it is a price change, which is the owner's to make.
-function officeFourVisitDiscountedRow(row) {
+// does): lowering it is a price change, which is the owner's to make. A quote made outside
+// the staff tool always charged the member price at 6x too, and says so (`netYear`).
+function memberDiscountedShrubRow(row) {
   const annual = Number(row?.annualAfterDiscount);
-  if (!isOfficeOnlyTreeShrubTier(row?.tier) || !(annual > 0) || !(row.v > 0)) return row;
+  if (!(row?.netYear === true || isOfficeOnlyTreeShrubTier(row?.tier)) || !(annual > 0) || !(row.v > 0)) return row;
   return { ...row, ann: annual, mo: roundMonthly(annual / 12), pa: roundMonthly(annual / row.v) };
 }
 
@@ -25686,7 +25687,7 @@ function treeShrubVisitPrice({ shareOfYear, visits, annual, perTreatmentBase, ma
 
 function treeShrubFrequenciesFromResultStats(estData = {}) {
   const resultStats = recurringResultStats(estData);
-  const rows = (Array.isArray(resultStats.ts) ? resultStats.ts : []).map(officeFourVisitDiscountedRow);
+  const rows = (Array.isArray(resultStats.ts) ? resultStats.ts : []).map(memberDiscountedShrubRow);
   const shareOfYear = rows.some((row) => isOfficeOnlyTreeShrubTier(row?.tier));
   const seen = new Set();
   const rawManualDiscount = normalizeManualDiscountSummary(estData);

@@ -1181,7 +1181,7 @@ describeDb('Bid Desk (PostgreSQL)', () => {
       const { bidId, first } = await filed();
       const list = await call('GET', '/');
       const row = list.body.bids.find((b) => b.id === bidId);
-      expect(row).toMatchObject({ due_confirmed: true, needs_date_confirmation: true, due_source_line: 'Bid Due: October 20, 2026', email_count: 2, first_subject: first.subject });
+      expect(row).toMatchObject({ due_confirmed: true, needs_date_confirmation: true, due_source_line: 'Bid Due: October 20, 2026', email_count: 2, first_subject: first.subject, trades: expect.any(Array) });
       expect(typeof row.days_left).toBe('number');
       const detail = await call('GET', `/${bidId}`);
       expect(detail.body.emails.map((e) => e.kind)).toEqual(['invite', 'addendum']);

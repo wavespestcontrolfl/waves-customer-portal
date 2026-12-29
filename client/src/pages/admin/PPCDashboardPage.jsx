@@ -52,8 +52,10 @@ function campaignType(stored) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+// The Google Ads mark already says Search. Any other type, such as Performance Max, has the same mark and keeps its word.
 function campaignSubtitle(c) {
-  return [c.target_area, campaignType(c.campaign_type)].filter(Boolean).join(" · ");
+  const type = campaignType(c.campaign_type);
+  return [c.target_area, type === "Search" ? "" : type].filter(Boolean).join(" · ");
 }
 
 function budgetModeBadge(mode) {
@@ -63,10 +65,10 @@ function budgetModeBadge(mode) {
   return { label: mode, tone: "neutral", cls: "" };
 }
 
-function statusBadgeMeta(status) {
-  if (status === "active") return null;
-  if (status === "paused") return { label: "Paused", tone: "neutral" };
-  return { label: status || "Unknown", tone: "neutral" };
+// Owner 2026-12-29: a flashing green dot while the campaign runs, a red dot when it does not.
+function CampaignStatus({ status }) {
+  if (status === "active") return <Badge active style={{ color: "var(--waves-ring-quality)" }}>Active</Badge>;
+  return <Badge style={{ backgroundColor: "var(--waves-ring-alert)", color: "inherit" }}>Inactive</Badge>;
 }
 
 function CampaignRow({ campaign, onChanged }) {
@@ -74,7 +76,6 @@ function CampaignRow({ campaign, onChanged }) {
   const roas = p.spend > 0 ? p.conversionValue / p.spend : NaN;
   const cpa = isCpaUnavailable(campaign) ? null : p.conversions > 0 ? p.spend / p.conversions : null;
   const ctr = p.impressions > 0 ? (p.clicks / p.impressions) * 100 : null;
-  const badge = statusBadgeMeta(campaign.status);
   const modeBadge = budgetModeBadge(campaign.budget_mode);
   const subtitle = campaignSubtitle(campaign);
   const stats = [
@@ -95,7 +96,7 @@ function CampaignRow({ campaign, onChanged }) {
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {modeBadge && <Badge tone={modeBadge.tone} className={modeBadge.cls}>{modeBadge.label}</Badge>}
-          {badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
+          <CampaignStatus status={campaign.status} />
         </div>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-ui-body u-nums">
@@ -126,7 +127,7 @@ function CampaignsCard({ campaigns, onChanged }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-18 font-medium text-ink-primary">Campaigns</h2>
         <span className="text-ui-body text-ink-secondary u-nums">
-          {active.length} active{paused.length > 0 ? ` · ${paused.length} paused` : ""}
+          {active.length} active{paused.length > 0 ? ` · ${paused.length} inactive` : ""}
         </span>
       </div>
       <div className="flex flex-col">
@@ -135,7 +136,7 @@ function CampaignsCard({ campaigns, onChanged }) {
       {active.length > 0 && paused.length > 0 && (
         <div>
           <Button variant="ghost" aria-expanded={showPaused} onClick={() => setShowPaused((v) => !v)}>
-            {showPaused ? "Hide paused" : "Show paused"}
+            {showPaused ? "Hide inactive" : "Show inactive"}
           </Button>
         </div>
       )}

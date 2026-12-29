@@ -717,8 +717,9 @@ const TREE_SHRUB = {
     // 4 visits a year, sold beside 6x (owner 2026-12-22, 2026-12-29). Its own key,
     // not a revival of `light`: it carries the full product budget (no
     // lightFactor). officeOnly: only the staff estimate tool, office or technician,
-    // may ask for it, and every public, phone and AI surface keeps refusing it
-    // because it stays hidden.
+    // may ask for it as the picked plan. Every public, phone and AI surface keeps
+    // refusing that, because it stays hidden; their quotes save it beside 6x
+    // (new-tree-shrub-offer.js).
     four_x:    { label: '4x applications/yr', frequency: 4, monthlyFloor: r(22), hidden: true, officeOnly: true },
   },
   defaultTier: 'standard',

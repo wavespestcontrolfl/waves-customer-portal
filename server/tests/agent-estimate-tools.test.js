@@ -793,6 +793,25 @@ describe('Agent Estimate draft tool', () => {
     expect(await priced({ pest: { frequency: 'quarterly' } }, { system: 'trelona' })).toBe('annual_monitoring');
   });
 
+  test('an Ask Waves shrub quote saves 4 and 6 visits; a revision without shrubs drops the saved choice', async () => {
+    const { generateEstimate } = jest.requireActual('../services/pricing-engine');
+    const saveWith = async (services, saved) => {
+      const { database, writes } = makeDatabase(saved ? { estimate: { id: 'estimate-ts', status: 'draft', source: 'estimator_engine', estimate_data: JSON.stringify(saved) } } : {});
+      mockDb.mockImplementation(database);
+      mockTransactionDb = database;
+      mockGenerateEstimate.mockImplementationOnce((input) => generateEstimate(input));
+      const result = await executeEstimateTool('create_agent_estimate_draft', {
+        ...INPUT, ...(saved ? { estimateId: 'estimate-ts' } : {}), engineInputs: { homeSqFt: 2000, lotSqFt: 9000, bedArea: 1400, propertyType: 'single_family', services },
+      }, { confirmed: true });
+      expect(result.error).toBeUndefined();
+      return JSON.parse(writes.filter((write) => write.table === 'estimates' && write.payload?.estimate_data).at(-1).payload.estimate_data);
+    };
+    const both = await saveWith({ treeShrub: { tier: 'standard', treeCount: 3 } });
+    expect(both.engineInputs.services.treeShrub.offerFourAndSix).toBe(true);
+    expect(both.result.results.ts.map((row) => row.tier)).toEqual(['standard', 'four_x']);
+    expect(await saveWith({ pest: { frequency: 'quarterly' } }, both)).not.toHaveProperty('result');
+  });
+
   test('rebuilding a draft keeps the mosquito price list it was quoted on; mosquito added to it takes the live one', async () => {
     const { QUOTED_ON_OLD_PRICES } = require('../services/pricing-engine/mosquito-plan-prices');
     const rule = async (saved, status = 'draft') => {

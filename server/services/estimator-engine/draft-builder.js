@@ -77,6 +77,7 @@ const { PRICING_BASIS: UNIT_BAND_PRICING_BASIS } = require('../pricing-engine/un
 const { sameStreetAddress } = require('./address-compare');
 const { scopeUnresolvedVerdict, businessReviewReasons } = require('./business-scope-engine');
 const { withNewTermiteBaitOffer } = require('../pricing-engine/new-termite-bait-offer');
+const { withBothShrubPrograms, bothShrubProgramsSaved } = require('../pricing-engine/new-tree-shrub-offer');
 const {
   unitScopeGuardrailsEnabled,
   hasPrimaryStreetNumber,
@@ -443,7 +444,7 @@ function buildEngineInput({
     : (intent.services || {});
 
   return {
-    services: servicesWithTreeShrubPalms(withNewTermiteBaitOffer(quotedServices, { isCommercial }), { isCommercial, lookupEnriched }),
+    services: servicesWithTreeShrubPalms(withBothShrubPrograms(withNewTermiteBaitOffer(quotedServices, { isCommercial }), { isCommercial }), { isCommercial, lookupEnriched }),
     isCommercial,
     category: intent.category || (isCommercial ? 'COMMERCIAL' : 'RESIDENTIAL'),
     // Freshly-resolved type (lookup/extraction) beats the profile's saved
@@ -1650,7 +1651,7 @@ async function createDraftEstimate({ intent, engineInput, engineResult, totals, 
       ...(oneTimeChoiceShown ? { show_one_time_option: true } : {}),
       estimate_data: JSON.stringify({
         engineInputs: storedEngineInputs,
-        engineResult,
+        engineResult, ...bothShrubProgramsSaved(engineResult),
         agentDraft: true,
         // Mirror of leads.estimate_id — send/view/accept advancement falls
         // back to phone/email matching without it, which deliberately no-ops

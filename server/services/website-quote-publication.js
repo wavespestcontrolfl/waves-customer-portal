@@ -39,6 +39,16 @@ async function publishWebsiteQuote({ estimateId, leadId, engineInput, engineResu
 const MAX_OWNER_MOVE_RETRIES = 2;
 class EstimateOwnerMovedError extends Error {}
 
+// The page opens at the price the website just showed. With two shrub programs it adds up each
+// service's rounded month, as on an office quote: up to a cent a month, and half a cent times 12
+// a year, for each of `roundedServices`.
+function pageShowsTotals(bundle, row, roundedServices) {
+  if (!(Number(row.annual_total) > 0)) return moneyCents(bundle.anchorOneTimePrice) === moneyCents(row.onetime_total);
+  const near = (a, b, cents) => Math.abs(moneyCents(a) - moneyCents(b)) <= cents;
+  return bundle.frequencies.some((frequency) => near(frequency.annual, row.annual_total, 6 * roundedServices)
+    && near(frequency.monthly, row.monthly_total, roundedServices));
+}
+
 async function publishInTransaction(trx, { estimateId, leadId, engineInput, engineResult, totals }) {
   // The customer's comms lock FIRST (lock-order contract,
   // utils/customer-comms-lock.js), resolved → locked → re-verified:
@@ -94,12 +104,7 @@ async function publishInTransaction(trx, { estimateId, leadId, engineInput, engi
   const snapshot = await delivery.buildEstimateSendSnapshot(publishable, () => now, { delivered: false });
   const bundle = snapshot.sendSnapshot.pricingBundle;
   if (!bundle || snapshot.sendSnapshot.pricingBundleError || bundle.quoteRequired) return null;
-  const recurring = Number(row.annual_total) > 0;
-  const matchingFrequency = bundle.frequencies.find(frequency => (
-    moneyCents(frequency.annual) === moneyCents(row.annual_total)
-    && moneyCents(frequency.monthly) === moneyCents(row.monthly_total)
-  ));
-  if (recurring ? !matchingFrequency : moneyCents(bundle.anchorOneTimePrice) !== moneyCents(row.onetime_total)) return null;
+  if (!pageShowsTotals(bundle, row, stored.result ? engineResult.lineItems.length : 0)) return null;
   if (fee.kind === 'waveguard_membership'
     && moneyCents(bundle.setupFee ? bundle.setupFee.amount : 0) !== moneyCents(fee.amount)) return null;
 

@@ -27,3 +27,6 @@ export const titleOf = (bid) => (bid.project_title
   ? (bid.package_name ? `${bid.project_title}: ${bid.package_name}` : bid.project_title)
   : bid.first_subject || "(no subject)");
 export const buyerOf = (bid) => bid.gc_or_agency || bid.buyer_name || bid.first_from_name || bid.first_from_address || "";
+
+const TRADE_LABEL = { termite: "Termite", pest: "Pest", lawn: "Lawn", tree_shrub: "Tree & shrub", other: "Not our trade" };
+export const tradeOf = (bid) => (bid.trades?.length ? bid.trades.map((trade) => TRADE_LABEL[trade] || trade).join(", ") : "Trade unclear");

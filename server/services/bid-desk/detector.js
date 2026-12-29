@@ -58,8 +58,10 @@ const PUBLIC_PORTAL_DOMAINS = [VENDORLINK_DOMAIN, ...PORTAL_DOMAINS];
 const GOV_SUFFIXES = ['.gov', '.fl.us'];
 const INTERNAL_SUBJECT = /^\s*(?:FIX|ACT|FYI|OK)\s*:/;
 const BID_WORDS = /\b(?:RFP|RFQ|ITB|IFB|ITN)\b|invitation to bid|bid invite|request for (?:proposal|quote|qualifications)|addend(?:um|ums|a)\b|pre-?bid/i;
+// Ordinary words a contractor or manager uses ("Bid Request - Termite"). Not for OpenGov, whose notices are judged by trade.
+const BID_REQUEST_WORDS = /\bbid requests?\b|\brequests? for bids?\b/i;
 // Words that name a bid only from a government or bid-portal sender ("No solicitation" from anyone else is not one).
-const GOV_BID_WORDS = /\bsolicitations?\b|\brequests? for bids?\b|\bnew bids?\s*:/i;
+const GOV_BID_WORDS = /\bsolicitations?\b|\bnew bids?\s*:/i;
 // Subject patterns for the kind of message once an email is known to be about a bid.
 const ADDENDUM_WORDS = /\baddend(?:um|ums|a)\b|\bdate change\b|\b(?:due date|deadline|bid date|bid due)\b.{0,40}\b(?:change[sd]?|extended|extension|revised|moved|postponed)\b|\b(?:extended|extension|revised|postponed)\b.{0,40}\b(?:due|deadline|bid)\b/i;
 const PROVIDER_BID_BODY = /^\s*Bid Due\s*:|has invited you to bid on|sent your company a message about|invitation to bid/im;
@@ -248,7 +250,7 @@ function detectBidEmail(email = {}) {
   if (inDomain(domain, 'github.com') || from.endsWith('@github.com')) return { bid: false, reason: 'github' };
 
   const sender = senderKind(email);
-  const bidWords = BID_WORDS.test(subject) || (GOV_SENDERS.has(sender) && GOV_BID_WORDS.test(subject));
+  const bidWords = BID_WORDS.test(subject) || (sender !== 'opengov' && BID_REQUEST_WORDS.test(subject)) || (GOV_SENDERS.has(sender) && GOV_BID_WORDS.test(subject));
   const { source, reason } = bidSource(email, sender, bidWords);
   if (!source) return { bid: false, reason };
   return { bid: true, source, kind: classifyKind(email), reason: 'matched' };

@@ -51,6 +51,7 @@ const {
 const { summarizeJoins, formatJoinLine, splitJoinNote, buildJoinFailureIssues } = require('./same-home-audit');
 const { loadSkipReasons, formatSkipLine, logSkipReasons } = require('./skip-reasons-audit');
 const { loadStayReasons, formatStayLine, logStayReasons, runPlannerPreview, formatPlannerLine } = require('./stay-reasons-audit');
+const { runPickerCheck, formatPickerLines, logPickerCheck } = require('./picker-audit');
 const {
   detectProtectedMoves,
   buildProtectedMoveIssues,
@@ -975,14 +976,14 @@ const retimedHtmlSection = (lines) => (lines.length
   : []);
 
 function renderAuditText({
-  summaryLine, reasonLines, plannerLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
+  summaryLine, reasonLines, planLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
   showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines,
 }) {
   const custWord = dayReplanCustomerCount === 1 ? 'customer' : 'customers';
   return [
     summaryLine,
-    ...[...reasonLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, plannerLine].filter(Boolean),
+    ...[...reasonLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, ...planLines].filter(Boolean),
     '',
     `Bugs & Issues (${issueCount}):`,
     ...(issues.length ? issues.map((i) => `- [${i.severity.toUpperCase()}] ${i.text}`) : ['- None found.']),
@@ -1007,7 +1008,7 @@ function renderAuditText({
 }
 
 function renderAuditHtml({
-  summaryLine, reasonLines, plannerLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
+  summaryLine, reasonLines, planLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
   showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines,
 }) {
@@ -1040,7 +1041,7 @@ function renderAuditHtml({
     `<p><strong>${esc(summaryLine)}</strong></p>`,
     ...reasonLines.map((line) => `<p>${esc(line)}</p>`),
     ...(dayReplanStatusLine ? [`<p><strong>${esc(dayReplanStatusLine)}</strong></p>`] : []),
-    ...[gpsRealityLine, projectedLateLine, plannerLine].filter(Boolean).map((line) => `<p>${esc(line)}</p>`),
+    ...[gpsRealityLine, projectedLateLine, ...planLines].filter(Boolean).map((line) => `<p>${esc(line)}</p>`),
     `<h3>Bugs &amp; Issues (${issueCount})</h3>`,
     issueList,
     ...overlapSection,
@@ -1086,7 +1087,7 @@ function composeNightlyAuditEmail(data) {
   const highWasteLines = formatHighWasteLines(dayReplan);
   const showDayReplanSection = Boolean(dayReplanLines.length > 0 || (dayReplan && dayReplan.status !== 'off'));
   const sections = {
-    summaryLine, reasonLines: [formatSkipLine(data), formatStayLine(data)].filter(Boolean), plannerLine: formatPlannerLine(data.planner), dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
+    summaryLine, reasonLines: [formatSkipLine(data), formatStayLine(data)].filter(Boolean), planLines: [...formatPickerLines(data.pickerCheck, { label: customerLabel, day: fmtShortDate, time: fmtTime }), formatPlannerLine(data.planner)], dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
     unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
     showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
     morningOpsNote: data.morningOpsNote, lightDayLines: data.lightDayLines,
@@ -1236,12 +1237,14 @@ async function runAutoDispatchAuditEmail(opts = {}) {
     return { skipped: 'waiting_for_catchup', todayEt };
   }
 
-  // The night's moves are saved by now, so the planner looks at the final schedule.
+  // The night's moves are saved by now, so the picker check and the planner look at the final schedule.
+  data.pickerCheck = await runPickerCheck(conn, nowDate, opts.pickerCheck);
   data.planner = await runPlannerPreview(nowDate, { run: opts.runPlanner });
   const composed = composeNightlyAuditEmail(data);
   logIssueTypes(composed, todayEt);
   logSkipReasons(data, todayEt);
   logStayReasons(data, todayEt);
+  logPickerCheck(data.pickerCheck, todayEt);
 
   if (auditDisabled()) {
     logger.info(`[auto-dispatch-audit] disabled — would send "${composed.subject}"`);
