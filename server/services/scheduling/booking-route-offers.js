@@ -92,10 +92,15 @@ async function loadRouteDay(conn, { date, techId, role, point, durationMinutes, 
   const { loadDayBlocks } = require('./day-blocks');
   const blocks = await loadDayBlocks(conn, { date, technicianId: techId, includeScheduleBlocks: true, includeReminders: true, keepInvalid: true });
   const context = { ...await withToldWindows(conn, loaded, now), blocks };
+  // The booked job interviews every hold refuses (findConflictingVisits includeInterviews).
+  const interviews = await require('./occupancy').findInterviewConflicts({ db: conn, date, windowStart: '00:00', windowEnd: '23:59' });
   const shift = shiftOf(techId, date) || null;
   return {
     date, techId, context, shift,
-    blocked: arrivalRoute.blockedIntervalsFor(blocks, techId),
+    blocked: [
+      ...arrivalRoute.blockedIntervalsFor(blocks, techId),
+      ...interviews.map((row) => ({ startMin: minutesOf(row.window_start), endMin: minutesOf(row.window_end) })),
+    ],
     returnByMin: require('./shared-arrival-windows').packingPolicyForTech({ role, shift }).returnByMin,
     own: context.rows.filter((row) => row.technician_id === techId && row.reservation_expires_at == null && row.window_start),
   };

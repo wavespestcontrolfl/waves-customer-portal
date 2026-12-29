@@ -181,6 +181,19 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
     await expect(reserve(slot)).rejects.toMatchObject({ code: 'SLOT_UNAVAILABLE' });
   });
 
+  test('an hour with a booked job interview is not offered, because every hold refuses it', async () => {
+    const slot = (await list()).get('12:00');
+    const [application] = await mockConn('job_applications').insert({
+      contact_snapshot: JSON.stringify({ first_name: 'Synthetic' }), status: 'interview', interview_at: etHour(12),
+    }).returning('id');
+    try {
+      expect([...(await list()).keys()]).not.toContain('12:00');
+      await expect(reserve(slot)).rejects.toMatchObject({ code: 'SLOT_UNAVAILABLE' });
+    } finally {
+      await mockConn('job_applications').where({ id: application.id }).del();
+    }
+  });
+
   test('a stop booked into the hour between the hold and the accept refuses the accept', async () => {
     const { scheduledServiceId } = await reserve((await list()).get('12:00'));
     await stop('late', 5, 12, at(-0.325, 0));

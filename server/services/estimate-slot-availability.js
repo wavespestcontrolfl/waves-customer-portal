@@ -2584,8 +2584,8 @@ function routeOfferDimensions(userOpts) {
 // GATE_BOOKING_ROUTE_OFFERS (scheduling/booking-route-offers.js): the final free list, sorted, with the hours the driven
 // route allows. Each of them still passes this page's own placement rules, with only the technician's own booked stops of
 // that day left out: other holds, unassigned visits, interviews, zone limits, capability, shift and the service line.
-async function routeOfferPool(pool, args) {
-  if (featureGates.bookingRouteOffersLive?.() !== true) return pool;
+async function routeOfferPool(pool, userOpts, args) {
+  if (userOpts.offer !== true || featureGates.bookingRouteOffersLive?.() !== true) return pool;
   const { estimateId, estimateZone, coords, serviceMix, candidateExpectedMinutes, lineRanking } = args;
   const pageRules = async (slots, ownStopIds) => {
     const day = { dateFrom: slots[0].date, dateTo: slots[0].date, ownEstimateId: estimateId };
@@ -2729,7 +2729,7 @@ function buildCalendarSlots(pool, makeRoomSlot = null) {
 
 // Gate/policy dimensions included in the offer cache key so live flips never
 // serve stale offers built under different capacity/ranking/hold/make-room rules.
-function cachePolicyDimensions(makeRoomOffer) {
+function cachePolicyDimensions(makeRoomOffer, userOpts) {
   const mode = capacityEnabled()
     ? 'capacity_v2'
     : (featureGates.schedulingPlanMinutesOnly?.() ? 'plan_minutes' : 'legacy_capacity');
@@ -2750,7 +2750,7 @@ function cachePolicyDimensions(makeRoomOffer) {
       featureGates.makeRoomLaterDaysLive?.() ? 'mr_later:on' : 'mr_later:off',
     );
   }
-  return dims;
+  return [...dims, ...routeOfferDimensions(userOpts)];
 }
 
 function canStoreInWrapperCache({ funnelDays, skipResultCache, bypassCache, routeDayPolicyKey, cacheGenerationAtStart }) {
@@ -2778,14 +2778,10 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     throw Object.assign(new Error('estimate not found'), { code: 'ESTIMATE_NOT_FOUND' });
   }
   if (BLOCKED_STATES_FOR_SLOTS.has(estimate.status)) {
-    const err = new Error(`cannot load slots for estimate in state '${estimate.status}'`);
-    err.code = 'ESTIMATE_TERMINAL';
-    throw err;
+    throw Object.assign(new Error(`cannot load slots for estimate in state '${estimate.status}'`), { code: 'ESTIMATE_TERMINAL' });
   }
   if (estimate.expires_at && new Date(estimate.expires_at) < new Date()) {
-    const err = new Error('estimate has expired');
-    err.code = 'ESTIMATE_EXPIRED';
-    throw err;
+    throw Object.assign(new Error('estimate has expired'), { code: 'ESTIMATE_EXPIRED' });
   }
   Object.assign(opts, require('./same-day-fee').sameDayFeeDates(estimate, userOpts.serviceMode, opts));
   const serviceProfile = await resolveCatalogSlotProfile(estimate, userOpts);
@@ -2827,8 +2823,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
     estimateId,
     `move-in:${moveInDate || 'none'}`,
     `route-days:${routeDayPolicyKey}`,
-    ...cachePolicyDimensions(makeRoomOffer),
-    ...routeOfferDimensions(userOpts),
+    ...cachePolicyDimensions(makeRoomOffer, userOpts),
     // A flip of GATE_CUSTOMER_LAST_START_16 must not serve cached 17:00 offers.
     customerLastStart16Enabled() ? 'last_start_16' : 'last_start_17',
     // A flip of GATE_ESTIMATE_SLOT_ONE_PER_HOUR must not serve the other list shape.
@@ -3216,7 +3211,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   };
   // GATE_BOOKING_ROUTE_OFFERS (offer lists only): the hours the driven route allows join the pool and the far-costlier
   // hours of a day leave it. The very same array comes back when nothing changes.
-  const routeChecked = userOpts.offer === true ? await routeOfferPool(clockChecked, { ...requestArgs, estimateZone, serviceMix: serviceProfile.reservationServiceMix, lineRanking }) : clockChecked;
+  const routeChecked = await routeOfferPool(clockChecked, userOpts, { ...requestArgs, estimateZone, serviceMix: serviceProfile.reservationServiceMix, lineRanking });
   // GATE_BOOKING_MAKE_ROOM: the taken hours this customer could have, measured against this same final pool.
   const makeRoomArgs = {
     ...requestArgs, pool: routeChecked,
@@ -3230,10 +3225,8 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // The scarcity count below reads `bookable` when no funnel is active: leave out what the check removed.
   let countedBookable = bookable;
   if (routeChecked !== funneledEligible) {
-    const kept = new Set(routeChecked);
-    const removed = new Set(funneledEligible.filter((slot) => !kept.has(slot)));
-    const known = new Set(bookable);
-    countedBookable = [...bookable.filter((slot) => !removed.has(slot)), ...routeChecked.filter((slot) => !known.has(slot))].sort(compareCustomerFacingSlots);
+    const checked = new Set([...funneledEligible, ...routeChecked]);
+    countedBookable = [...bookable.filter((slot) => !checked.has(slot)), ...routeChecked].sort(compareCustomerFacingSlots);
   }
   // LIVE line map or graced candidates: run the one-per-hour collapse AFTER
   // routeCheckedPool so an uncertified graced tech never hides a valid alternate tech.
