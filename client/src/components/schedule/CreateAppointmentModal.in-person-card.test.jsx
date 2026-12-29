@@ -16,6 +16,7 @@ vi.mock("../../hooks/useDiscountStacking", () => ({
   ensureStackingFresh: vi.fn(async () => ({ enabled: true, known: true })),
 }));
 vi.mock("qrcode", () => ({ default: { toDataURL: vi.fn(async () => "data:image/png;base64,QR") } }));
+vi.mock("../../lib/adminAuth", async (original) => ({ ...(await original()), isAdminLogin: () => true }));
 import CreateAppointmentModal from "./CreateAppointmentModal.jsx";
 
 afterEach(() => {
@@ -61,6 +62,7 @@ function installFetch({ availability, inPersonResult, catalog = null, postReplie
       const groups = JSON.parse(options.body || "{}").groups || [];
       return Promise.resolve(json({ regime: true, results: groups.map((g) => ({ key: g.key })) }));
     }
+    if (url.endsWith("/admin/payers")) return Promise.resolve(json({ payers: [{ id: 7, display_name: "Oak Management", ap_email: "ap@oak.example" }] }));
     throw new Error(`Unhandled fetch in test: ${url}`);
   });
   vi.stubGlobal("fetch", fetcher);
@@ -129,6 +131,22 @@ describe("card choice in the booking window", () => {
     expect(JSON.parse(schedulePosts(fetcher)[0][1].body).sendCardOnFileLink).toBe(true);
   });
 
+  it("someone else pays: no card ask even for a new customer, and the booking carries the payer", async () => {
+    const fetcher = installFetch({ availability: { enabled: true, inPerson: true, cardRequired: true } });
+    await mountWithService(handlers());
+    expect(await screen.findByText("Card for Auto Pay")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "new" } });
+    expect(screen.queryByText("Card for Auto Pay")).toBeNull();
+    expect(screen.getByRole("button", { name: "Schedule appointment" })).toBeDisabled();
+    await screen.findByRole("option", { name: "Oak Management" });
+    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "7" } });
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
+    expect(body).toMatchObject({ payerId: 7, sendConfirmationSms: true });
+    expect(body).not.toHaveProperty("sendCardOnFileLink");
+  });
+
   it("Save waits for the answer about this customer, then the booking carries the link", async () => {
     let answer;
     const fetcher = installFetch({ availability: () => new Promise((resolve) => { answer = resolve; }) });
@@ -143,12 +161,16 @@ describe("card choice in the booking window", () => {
     expect(JSON.parse(schedulePosts(fetcher)[0][1].body).sendCardOnFileLink).toBe(true);
   });
 
-  it("a read that fails locks nothing and does not stop the booking", async () => {
+  it("a read that fails locks no card ask, and the booking goes once the office says who pays", async () => {
     const fetcher = installFetch({ availability: () => Promise.reject(new Error("down")) });
     await mountWithService(handlers());
+    await waitFor(() => expect(screen.getByLabelText("Who pays?")).toHaveValue(""));
+    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "customer" } });
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
-    expect(JSON.parse(schedulePosts(fetcher)[0][1].body)).not.toHaveProperty("sendCardOnFileLink");
+    const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
+    expect(body).not.toHaveProperty("sendCardOnFileLink");
+    expect(body.selfPayOverride).toBe(true);
   });
 
   it("a new customer who saves it by the code is not also texted the link", async () => {
@@ -227,6 +249,31 @@ describe("card choice in the booking window", () => {
     expect(h.onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("picking a payer turns prepayment off and holds it off, so no booking is refused half saved", async () => {
+    const catalog = [{ id: "svc-q", service_key: "pest_control_quarterly", name: "Quarterly Pest Control Service", billing_type: "recurring", frequency: "quarterly", base_price: 100, default_duration_minutes: 45, category: "pest" }];
+    const fetcher = installFetch({ availability: { enabled: true }, catalog });
+    render(
+      <MemoryRouter>
+        <CreateAppointmentModal defaultCustomer={CUSTOMER} defaultDate={futureDate()} defaultWindowStart="09:00" {...handlers()} />
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByLabelText("Search services"), { target: { value: "Quarterly" } });
+    fireEvent.click(await screen.findByRole("button", { name: /Quarterly Pest Control Service/ }));
+    fireEvent.change(await screen.findByPlaceholderText("Ongoing"), { target: { value: "2" } });
+    const prepay = () => screen.getByRole("checkbox", { name: /Collect prepayment/ });
+    fireEvent.click(prepay());
+    expect(prepay()).toBeChecked();
+    await screen.findByRole("option", { name: "Oak Management" });
+    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "7" } });
+    expect(prepay()).not.toBeChecked();
+    expect(prepay()).toBeDisabled();
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
+    expect(body.payerId).toBe(7);
+    expect(body).not.toHaveProperty("prepaid");
+  });
+
   it("partial save then retry: the sheet keeps the FIRST group's appointment id and lines", async () => {
     const catalog = [
       { id: "svc-q", service_key: "pest_control_quarterly", name: "Quarterly Pest Control Service", billing_type: "recurring", frequency: "quarterly", base_price: 100, default_duration_minutes: 30 },
@@ -255,6 +302,7 @@ describe("card choice in the booking window", () => {
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(2));
     expect(screen.queryByRole("heading", { name: "Booked" })).toBeNull();
+    expect(screen.getByLabelText("Who pays?")).toBeDisabled(); // half is booked: the rest bills the same
 
     await submit();
     expect(await screen.findByRole("heading", { name: "Booked" })).toBeInTheDocument();

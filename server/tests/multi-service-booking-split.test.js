@@ -360,6 +360,29 @@ describe('multi-service-booking-split (Same-Driveway PR 2)', () => {
       expect(incompleteInsert.estimated_price).toBe(224.91);
     });
 
+    it.each([
+      ['someone else', { payer_id: 7 }],
+      ['the customer, on an account that bills someone else', { payer_id: null, self_pay_override: true }],
+    ])('every split visit bills to %s, as the booking chose', async (_who, choice) => {
+      const plan = allocateSplitBookingCents({
+        pricing: {
+          finalPrice: 300, primaryBase: 150, primaryNet: 150,
+          addonLines: [{ serviceKey: 'bee_wasp_removal', serviceName: 'Bee / Wasp Removal', base: 150, price: 150 }],
+        },
+      });
+      const written = [];
+      await insertSplitBookingSiblingsInTx({
+        trx: () => ({ insert: async () => [] }),
+        primaryRow: { id: 'p-1', customer_id: 'c-1', technician_id: 't-1', estimated_price: 150 },
+        plan, cols: { estimated_price: true, payer_id: true, self_pay_override: true },
+        baseInsert: { scheduled_date: '2026-12-05', ...choice }, scheduledDate: '2026-12-05',
+        createScheduledService: async ({ insertData }) => { written.push(insertData); return { id: 's-1', ...insertData }; },
+      });
+      expect(written).toHaveLength(1);
+      expect({ payer: written[0].payer_id || null, self: written[0].self_pay_override === true })
+        .toEqual({ payer: choice.payer_id, self: choice.self_pay_override === true });
+    });
+
     it('propagates sibling insert error so the enclosing DB transaction rolls back atomically', async () => {
       const plan = allocateSplitBookingCents({
         pricing: {

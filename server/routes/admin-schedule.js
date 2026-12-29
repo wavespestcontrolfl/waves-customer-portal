@@ -3,6 +3,7 @@ const { autoDispatchBoxPatch, releaseAskedTimePatch } = require('../services/aut
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const { PAYER_UNCONFIRMED_SQL } = require('../services/booking-payer');
 const { loadGpsOnSiteMinutes, resolveVisitTimeOnSite } = require('../services/visit-time-on-site');
 const { applyAssignable, assertAssignableTechnician, isAssignable, absentTechDays } = require('../services/technician-eligibility');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
@@ -7435,7 +7436,7 @@ router.get('/', async (req, res, next) => {
         'scheduled_services.*',
         'bill_to_payer.id as billed_to_payer_id',
         'bill_to_payer.display_name as billed_to_payer_name',
-        'bill_to_payer.company_name as billed_to_payer_company',
+        'bill_to_payer.company_name as billed_to_payer_company', db.raw(PAYER_UNCONFIRMED_SQL),
         'customers.first_name', 'customers.last_name', 'customers.phone as customer_phone',
         // Visit-specific stamped address (call bookings for a secondary/
         // rental property) wins over the customer's primary mirror — same
@@ -7897,7 +7898,7 @@ router.get('/', async (req, res, next) => {
         followupIncluded: s.followup_included === true,
         billingLane,
         payerId: s.payer_id || null, poNumber: s.po_number || null,
-        selfPayOverride: s.self_pay_override === true,
+        selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
         noCardOnFile: await noCardOnFile(db, s, paymentMethodsBatchPromise),
         // Resolved ACTIVE Bill-To (or null = self-pay) — see the join above.
         billedToPayer: s.billed_to_payer_id
@@ -8238,7 +8239,7 @@ router.get('/week', async (req, res, next) => {
         db.raw("to_char(scheduled_services.scheduled_date, 'YYYY-MM-DD') as scheduled_date_ymd"),
         'scheduled_services.visit_id', 'closeout_packet.id as closeout_packet_id', 'closeout_packet.status as closeout_packet_status',
         'closeout_visit.behavior_version as visit_behavior_version',
-        'bill_to_payer.id as billed_to_payer_id', 'bill_to_payer.display_name as billed_to_payer_name', 'bill_to_payer.company_name as billed_to_payer_company',
+        'bill_to_payer.id as billed_to_payer_id', 'bill_to_payer.display_name as billed_to_payer_name', 'bill_to_payer.company_name as billed_to_payer_company', db.raw(PAYER_UNCONFIRMED_SQL),
         'scheduled_services.service_id', 'scheduled_services.is_callback',
         'scheduled_services.service_type', 'scheduled_services.status',
         'scheduled_services.window_start', 'scheduled_services.window_end',
@@ -8543,7 +8544,7 @@ router.get('/week', async (req, res, next) => {
           followupIncluded: s.followup_included === true,
           billingLane,
         payerId: s.payer_id || null, poNumber: s.po_number || null,
-        selfPayOverride: s.self_pay_override === true,
+        selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
           noCardOnFile: await noCardOnFile(db, s, paymentMethodsLoaderForGap),
           // Resolved ACTIVE Bill-To (or null = self-pay) — same shape as the
           // day payload so the sheets' payer guards work from either view.
@@ -9502,9 +9503,9 @@ async function planCreateSeriesDates(conn, {
 // that line moves that visit up instead of booking. null = no fold (gate off, a recurring booking, not a re-service, not a
 // free one without add-on lines, no plan visit in range); otherwise services/reservice-fold.js moveFoldTarget's { moved, answer | warning }.
 async function officeReserviceFold({ req, customerId, serviceKey, isRecurring, isCallback, scheduledDate, windowStart, free,
-  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes, parsedOnSiteContact }) {
+  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes, parsedOnSiteContact, payerStamp }) {
   if (require('../config/feature-gates').reserviceFoldLive?.() !== true) return null;
-  if (parsedOnSiteContact?.action === 'set') return null;
+  if ([parsedOnSiteContact?.action === 'set', Object.keys(payerStamp).length].some(Boolean)) return null; // a moved plan visit keeps its own bill-to
   const fold = require('../services/reservice-fold');
   const lane = fold.foldLaneForServiceKey(serviceKey);
   if (isRecurring || !isCallback || !free || !lane || !customerId) return null;
@@ -9604,7 +9605,7 @@ async function scheduleCreateHandler(req, res, next) {
         { code: 'INVALID_APPOINTMENT_WINDOW' },
       );
     }
-    void windowStartRaw; void windowEndRaw;
+    void windowStartRaw; void windowEndRaw; const payerStamp = await require('../services/booking-payer').bookingPayerStamp(req.body);
     if (!customerId || !scheduledDate || !serviceType) return res.status(400).json({ error: 'customerId, scheduledDate, serviceType required' });
 
     // GitHub round 4 P0 (PR #4656): mirrors calculateUpdateFinancials
@@ -10112,12 +10113,12 @@ async function scheduleCreateHandler(req, res, next) {
     // dues coverage never applies (membershipDuesCoverVisit is payer-
     // guarded) — so stripping the price would underbill the payer's invoice
     // down to the monthly_rate fallback or nothing (Codex r8 P1). The
-    // booking-time signal is the customer's DEFAULT payer: per-job payers
-    // only attach post-booking via the payer PATCH, and an office attaching
-    // one to an already-stripped member row must (re)price the row there —
+    // booking-time signal is the payer chosen here, else the customer's
+    // default; an office attaching one later (the payer PATCH)
+    // to an already-stripped member row must (re)price the row there —
     // the schedule card's payer prediction surfaces the missing amount.
     const memberSeriesCovered = bookingBillingTermEffective !== 'prepay_annual'
-      && duesCoverNewSeries(customer) && !!isRecurring;
+      && duesCoverNewSeries({ ...customer, ...payerStamp }) && !!isRecurring;
     const createInvoiceStamp = memberSeriesCovered ? false : createInvoiceEffective;
     // A priced ADD-ON riding a covered member visit keeps a price stamp so
     // the one-per-series review alert fires and Charge Now surfaces the
@@ -10329,7 +10330,7 @@ async function scheduleCreateHandler(req, res, next) {
       // or found = undefined (the plan visit keeps its own).
       bookingProperty, technicianId: assignmentMode === 'unassigned' ? null : (resolvedTechId || undefined),
       notifyCustomer: sendConfirmationSms === undefined ? true : !!sendConfirmationSms,
-      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact,
+      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact, payerStamp,
     });
     if (reserviceFold?.moved) return res.status(200).json(reserviceFold.answer);
     if (reserviceFold?.warning) bookingWarnings.push(reserviceFold.warning);
@@ -10780,7 +10781,7 @@ async function scheduleCreateHandler(req, res, next) {
       if (cols.primary_line_price && pricing.primaryBase != null) insertData.primary_line_price = pricing.primaryBase;
       if (cols.urgency) insertData.urgency = urgency || 'routine';
       if (cols.internal_notes && internalNotes) insertData.internal_notes = internalNotes;
-      stampCallLogSource(insertData, cols, req.sourceCallLogId);
+      stampCallLogSource(insertData, cols, req.sourceCallLogId); Object.assign(insertData, payerStamp);
       if (cols.is_callback) insertData.is_callback = resolvedIsCallback || false;
       Object.assign(insertData, askedTimeStamp(cols, customerAskedTime));
       if (officeCustomerRequest && cols.customer_request && cols.customer_request_source) {
@@ -10970,7 +10971,7 @@ async function scheduleCreateHandler(req, res, next) {
         // Carry callback status + suppression onto recurring children: if an
         // operator turns a re-service into a repeating cadence, every future
         // visit must stay free and report as a callback (not bill monthly dues).
-        if (cols.is_callback) childData.is_callback = resolvedIsCallback || false;
+        if (cols.is_callback) childData.is_callback = resolvedIsCallback || false; Object.assign(childData, payerStamp);
         // The office's "customer asked for this time" box marks the FIRST visit only (owner 2026-11-26: "if this is
         // clicked, it should only be for the first visit"): the later visits stay free for the night run.
         if (cols.estimated_price) {
@@ -11069,7 +11070,7 @@ async function scheduleCreateHandler(req, res, next) {
           // above for the full rationale; null off, or nothing to restack.
           const boosterRestack = restackLiveVisitFinancials(pricing, boosterAddonLines);
           // Boosters off a re-service line inherit the same callback suppression.
-          if (cols.is_callback) boosterData.is_callback = resolvedIsCallback || false;
+          if (cols.is_callback) boosterData.is_callback = resolvedIsCallback || false; Object.assign(boosterData, payerStamp);
           // The asked box marks the first visit only (owner 2026-11-26), never a booster.
           // Booster rows are is_recurring:false — completion treats them as
           // one-off visits that BILL their own price, never as dues-covered
@@ -26454,7 +26455,7 @@ router.get('/card-request-availability', async (req, res, next) => {
     // is present ONLY while that gate is on, so a dark gate answers the
     // exact body it always did. It follows the same lane readiness.
     const gates = require('../config/feature-gates');
-    const payload = { enabled };
+    const payload = { enabled, ...await require('../services/booking-payer').accountPayer(req) };
     // New customer, no card on file: the window locks the ask on (owner 2026-12-29).
     if (enabled && await require('../services/new-customer-card-ask').newCustomerCardAskRequired(req.query.customerId || null)) payload.cardRequired = true;
     if (gates.inPersonCardLive()) payload.inPerson = enabled;

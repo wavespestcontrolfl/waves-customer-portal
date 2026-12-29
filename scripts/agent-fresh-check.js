@@ -87,7 +87,7 @@ function report({ rules, files }) {
 
 function startText(cwd, main, found) {
   const behind = Number(git(cwd, ['rev-list', '--count', `HEAD..${main}`]) || 0);
-  const out = ['Read docs/whats-true-now.md whole before you plan, build or ask Adam. Its last table names the current doc for each area.'];
+  const out = ['Read docs/whats-true-now.md whole before you plan, build or ask Adam. Its last table names the current doc for each area. Then, before you ask Adam something or start building, run `node scripts/ask-first.js <topic or file>`: it finds the rulings, merges and open PRs on it.'];
   if (behind) out.push(`This checkout is ${behind} commits behind main (${main.slice(0, 10)}). Start new work from main, not from here.`);
   return out.concat(report(found));
 }
