@@ -18,8 +18,10 @@ const isVehicle = (tool, service) => service.key === 'svcRoach' && tool.form.roa
 const pricedAlone = (tool, service) => PRICED_ALONE.has(service.key) || isVehicle(tool, service);
 const needsFootprint = (tool, services) => services.length > 1 || (services.length === 1 && !pricedAlone(tool, services[0]));
 
-function sizeQuestion(tool, services) {
-  if (tool.lookupStatus.type === 'loading' || tool.lookupStatus.type === '') return null;
+// Asked once the lookup is over. A saved estimate has none (`onFile`), so it asks once its price is gone.
+function sizeQuestion(tool, services, onFile) {
+  const { type } = tool.lookupStatus;
+  if (type === 'loading' || (type === '' && !(onFile && !tool.estimate))) return null;
   if (services.some((service) => service.size === 'home' && !isVehicle(tool, service)) && !hasHomeSize(tool.form)) return { field: 'homeSqFt', label: `How many sq ft is the ${tool.commercial ? 'building' : 'home'}?`, number: true };
   if (needsFootprint(tool, services) && !hasHomeSize(tool.form) && !(Number(tool.form.lotSqFt) > 0)) return { field: 'lotSqFt', label: 'How many sq ft is the lot?', number: true };
   if (services.some((service) => service.size === 'lawn') && !hasLawnSize(tool)) return { field: 'measuredTurfSf', label: 'How many sq ft is the lawn?', number: true };
@@ -27,14 +29,14 @@ function sizeQuestion(tool, services) {
 }
 
 // The first thing that must be answered before there is a price.
-function firstQuestion(tool, services, fresh, answered) {
+function firstQuestion(tool, services, { fresh, answered }, onFile) {
   // A question the form already fills with a guess is asked only for a service added on this screen.
   const settled = { has: (id) => !fresh.has(id.split('.')[0]) || answered.has(id) };
   for (const service of services) {
     const question = openQuestion(service, tool.form, settled);
     if (question) return { service, ...question };
   }
-  return sizeQuestion(tool, services);
+  return sizeQuestion(tool, services, onFile);
 }
 
 // A saved estimate keeps the sizes it was saved with. It looks the property up only at a new address, or when a service
@@ -188,7 +190,7 @@ export default function useQuickEstimate(tool) {
 
   const onFile = useSizesOnFile(tool, edits.fresh);
   usePropertyLookup(tool, services, onFile);
-  const question = firstQuestion(tool, services, edits.fresh, edits.answered);
+  const question = firstQuestion(tool, services, edits, onFile);
   const held = Boolean(question || issues.length || tool.scopeOpen || foreignDiscount);
   const looking = tool.lookupStatus.type === 'loading';
   const settled = onFile || tool.hasProfile || tool.lookupStatus.type === 'ok' || tool.lookupStatus.type === 'err' || !tool.form.address?.trim();

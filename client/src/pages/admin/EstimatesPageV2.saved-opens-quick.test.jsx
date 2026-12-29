@@ -82,6 +82,17 @@ it("never offers the customer search while it loads, and says why it cannot be e
   expect(screen.queryByRole("button", { name: "New customer" })).toBeNull();
 });
 
+it("asks for a size an added service needs, and only then", async () => {
+  answer.body = { ...SAVED, inputs: { svcPest: true, homeSqFt: "2000" } };
+  open();
+  expect(await screen.findByText("$120.00", {}, { timeout: 10000 })).toBeVisible();
+  expect(screen.queryByText("How many sq ft is the lawn?")).toBeNull();
+  fireEvent.focus(screen.getByLabelText("Search services"));
+  fireEvent.click(screen.getByRole("button", { name: "Lawn care" }));
+  expect(await screen.findByText("How many sq ft is the lawn?")).toBeVisible();
+  expect(called("/property-lookup")).toBe(false);
+});
+
 it("stays on Details once the office goes there", async () => {
   open();
   await screen.findByText("$120.00", {}, { timeout: 10000 });
