@@ -582,6 +582,7 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/email/message/:id/ai-draft` | admin-email |
 | POST | `/api/admin/email/message/:id/archive` | admin-email |
 | GET | `/api/admin/email/message/:id/attachment/:attachmentId` | admin-email |
+| POST | `/api/admin/email/message/:id/important` | admin-email |
 | POST | `/api/admin/email/message/:id/like` | admin-email |
 | GET | `/api/admin/email/message/:id/pictures` | admin-email |
 | POST | `/api/admin/email/message/:id/read` | admin-email |

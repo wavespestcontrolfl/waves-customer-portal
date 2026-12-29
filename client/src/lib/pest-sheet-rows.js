@@ -10,8 +10,12 @@ import { flOzNumber } from './mix-amount';
 import { DEFAULT_HOME_FEET, PER_GALLON, gallonsText, isTested, pestHomeSize, pestTanks, pickedFeetByStop, shownFeetByStop } from './pest-tanks';
 import { gallonsPatch, perGallonOf } from './spray-gallons';
 
-// The protocol's indoor spray where ants are active: 10 g per gallon.
-const INSIDE_SPRAY = { match: /\bantapex\b/i, gramsPerGal: 10 };
+// The indoor sprays, in the order they stand after the outside tanks (owner 2026-12-29): Antapex where ants are active, 10 g per
+// gallon, then regular Gentrol at its label's 1 fl oz per gallon. Never Gentrol Complete EC3, which carries a pyrethroid.
+// What an average home takes inside (owner 2026-12-29): a tenth of a gallon, so 1 g of Antapex and 0.1 fl oz of Gentrol.
+const USUAL_INSIDE_GALLONS = 0.1;
+const ANTAPEX = { match: /\bantapex\b/i, perGallon: 10, amountUnit: 'g', dimension: 'weight' };
+const GENTROL = { match: /^gentrol igr\b/i, perGallon: 1, amountUnit: 'fl_oz', dimension: 'liquid' };
 // Crosscheck's label: 1 fl oz per 1,000 sq ft, on the 6 ft band.
 const CROSSCHECK_MAX_FL_OZ_PER_FT = 6 / 1000;
 
@@ -27,10 +31,13 @@ export const blankRows = (rows, band = null) => rows.map((row) => {
   return { ...inOneUnit(row), totalAmount: '', active: false, waiting: true, tapGallons: Boolean(key), ...(mixRate != null && { mixRate: String(mixRate) }) };
 });
 
-/** The indoor spray's row, off until it is tapped; none when the catalog has no such product. */
-export function insideSprayRows(products, makeRow) {
-  const product = products.find((item) => INSIDE_SPRAY.match.test(String(item?.name || '')));
-  return product ? [{ ...makeRow(product), amountUnit: 'g', dimension: 'weight', methodInput: 'spot_treatment', mixRate: String(INSIDE_SPRAY.gramsPerGal), active: false, waiting: true }] : [];
+/** The indoor sprays' rows, each off until it is tapped, then at what a home usually takes; none for a product the catalog does not have. A re-service (`blankStart`) has Antapex alone, blank. */
+export function insideSprayRows(products, makeRow, blankStart = false) {
+  const usual = (perGallon) => (blankStart ? {} : { plannedGallons: USUAL_INSIDE_GALLONS, totalAmount: String(perGallon * USUAL_INSIDE_GALLONS) });
+  return (blankStart ? [ANTAPEX] : [ANTAPEX, GENTROL]).flatMap(({ match, perGallon, ...unit }) => {
+    const product = products.find((item) => match.test(String(item?.name || '')));
+    return product ? [{ ...makeRow(product), ...unit, methodInput: 'spot_treatment', mixRate: String(perGallon), ...usual(perGallon), active: false, waiting: true }] : [];
+  });
 }
 
 /** What goes in each gallon, `{ amount, unit }`; null for a product not sprayed by the gallon. */

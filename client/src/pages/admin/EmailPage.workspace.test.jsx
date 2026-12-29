@@ -161,6 +161,25 @@ describe("Email workspace feedback and request ownership", () => {
     expect(await screen.findByRole("heading", { name: "Inbox" })).toBeInTheDocument();
   });
 
+  it("flags an important email in the list, and changes the mark from the open email", async () => {
+    overrides.set("/api/admin/email/inbox", () => response({ total: 2, emails: [{ ...a, label_ids: ["INBOX", "IMPORTANT"] }, b] }));
+    overrides.set(`/api/admin/email/message/${a.id}/important`, () => response({ label_ids: ["INBOX"] }));
+    mount();
+    await open(a);
+    expect(screen.getAllByRole("img", { name: "Important" })).toHaveLength(1);
+    const button = screen.getByRole("button", { name: "Important" });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button);
+    expect(await screen.findByText("No longer important.")).toBeInTheDocument();
+    expect(JSON.parse(calls("/important").at(-1)[1].body)).toEqual({ important: false });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("img", { name: "Important" })).not.toBeInTheDocument();
+    overrides.set(`/api/admin/email/message/${a.id}/important`, () => response({}, 502));
+    fireEvent.click(button);
+    expect(await screen.findByText("Could not change Important. Try again.")).toBeInTheDocument();
+    expect(button).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("shows the time an email came, and its first two files by name", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-29T18:10:00Z") });
     const mail = (id, received_at, attachment_names) => ({ ...a, id, subject: id, received_at, attachment_names });

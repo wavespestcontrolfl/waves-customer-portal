@@ -82,6 +82,39 @@ function useListQuery() {
   return { search, setSearch, searchQuery, page, setPage, tab, setTab, list, showList, inboxPath: `/api/admin/email/inbox?${params}` };
 }
 
+// The two marks on an email: our star, and Gmail's Important.
+function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail }) {
+  const handleStar = async (event, email) => {
+    event.stopPropagation();
+    if (!beginAction(`star:${email.id}`)) return;
+    try {
+      const response = await adminFetch(
+        `/api/admin/email/message/${email.id}/star`,
+        { method: "POST" },
+      );
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      patchEmail(email.id, { is_starred: data.is_starred });
+      setActionFeedback({ message: data.is_starred ? "Email starred." : "Star removed." });
+    } catch {
+      setActionFeedback({ error: true, message: "Could not update the star. Try again." });
+    } finally { finishAction(); }
+  };
+
+  const handleImportant = async (email, important) => {
+    if (!beginAction(`important:${email.id}`)) return;
+    try {
+      const response = await adminFetch(`/api/admin/email/message/${email.id}/important`, { method: "POST", body: JSON.stringify({ important }) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      patchEmail(email.id, { label_ids: (await response.json()).label_ids });
+      setActionFeedback({ message: important ? "Marked important." : "No longer important." });
+    } catch {
+      setActionFeedback({ error: true, message: "Could not change Important. Try again." });
+    } finally { finishAction(); }
+  };
+  return { handleStar, handleImportant };
+}
+
 export default function useEmailInbox(active, clearDraftResult) {
   const { search, setSearch, searchQuery, page, setPage, tab, setTab, list, showList, inboxPath } = useListQuery();
   const [blockInput, setBlockInput] = useState("");
@@ -335,22 +368,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     showList(next);
   };
 
-  const handleStar = async (event, email) => {
-    event.stopPropagation();
-    if (!beginAction(`star:${email.id}`)) return;
-    try {
-      const response = await adminFetch(
-        `/api/admin/email/message/${email.id}/star`,
-        { method: "POST" },
-      );
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      patchEmail(email.id, { is_starred: data.is_starred });
-      setActionFeedback({ message: data.is_starred ? "Email starred." : "Star removed." });
-    } catch {
-      setActionFeedback({ error: true, message: "Could not update the star. Try again." });
-    } finally { finishAction(); }
-  };
+  const { handleStar, handleImportant } = emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail });
 
   const removeEmail = async (emailId, action) => {
     if (!beginAction(`${action}:${emailId}`)) return;
@@ -564,6 +582,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     showEmailById: (id) => { showList("inbox"); selectMessageId(id); },
     closeEmail,
     handleStar,
+    handleImportant,
     removeEmail,
     handleReclassify,
     reclassifyLabels,

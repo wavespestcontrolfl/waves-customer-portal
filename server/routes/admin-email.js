@@ -55,6 +55,13 @@ function applyView(query, { category, is_read: isRead }) {
   if (category !== 'quarantine' && ['true', 'false'].includes(isRead)) return query.where('is_read', isRead === 'true');
   return query;
 }
+// The states typed in the search. Important is Gmail's own mark, kept in step by the mail sync.
+function applyTypedStates(query, { unread, starred, important }) {
+  if (unread) query.where('is_read', false);
+  if (starred) query.where('is_starred', true);
+  if (important) query.whereRaw(hasLabelSql('IMPORTANT'));
+  return query;
+}
 // A word that stands for several labels: "customer" is scheduling mail too, and "billing" is the Business & Billing view.
 const inClasses = (classes) => `emails.classification IN (${classes.map((name) => `'${name}'`).join(', ')})`;
 const LABEL_GROUP_SEARCH_SQL = `CASE lower(btrim(?::text, '%'))
@@ -235,7 +242,7 @@ router.get('/oauth/status', async (req, res) => {
 router.get('/inbox', async (req, res) => {
   try {
     const { category, is_read, is_archived, page = 1, limit = 50 } = req.query;
-    const { text: search, unread, starred, archived } = emailSearchWords(req.query.search);
+    const { text: search, archived, ...typed } = emailSearchWords(req.query.search);
     const inArchive = archived || is_archived === 'true';
     const parsedLimit = Math.min(Math.max(parseInt(limit) || 50, 1), MAX_PAGE_LIMIT);
     const parsedPage = Math.max(parseInt(page) || 1, 1);
@@ -249,8 +256,7 @@ router.get('/inbox', async (req, res) => {
     if (!held && inArchive && !search) query = query.whereRaw(PUT_AWAY_SQL);
 
     query = applyView(query, { category, is_read });
-    if (unread) query = query.where('is_read', false);
-    if (starred) query = query.where('is_starred', true);
+    query = applyTypedStates(query, typed);
     if (search) {
       query = applyListSearch(query, search, {
         textExprs: ['emails.subject', 'emails.from_name', 'emails.from_address', 'emails.to_address', 'emails.reply_to', 'emails.snippet'],
@@ -441,6 +447,25 @@ router.post('/message/:id/star', async (req, res) => {
     res.json({ is_starred: newStarred });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /message/:id/important { important } — Gmail's Important mark, Gmail first.
+router.post('/message/:id/important', async (req, res) => {
+  try {
+    const { important } = req.body || {};
+    if (typeof important !== 'boolean') return res.status(400).json({ error: 'important must be true or false' });
+    const email = await db('emails').where('id', req.params.id).first('id', 'gmail_id');
+    if (!email) return res.status(404).json({ error: 'Not found' });
+    const applied = await applyInGmail(() => gmailClient.modifyLabels(email.gmail_id, important ? ['IMPORTANT'] : [], important ? [] : ['IMPORTANT']));
+    if (!applied) return res.status(502).json({ error: GMAIL_REFUSED });
+    // Only this label changes: the mail sync may have written the others since the read above.
+    const [row] = await db('emails').where('id', email.id)
+      .update({ label_ids: db.raw("(COALESCE(label_ids, '[]'::jsonb) - 'IMPORTANT') || ?::jsonb", [JSON.stringify(important ? ['IMPORTANT'] : [])]) }, ['label_ids']);
+    res.json({ label_ids: row?.label_ids || [] });
+  } catch (err) {
+    logger.error(`[email] Important failed (${err.code || 'error'})`);
+    res.status(500).json({ error: 'The email could not be updated.' });
   }
 });
 

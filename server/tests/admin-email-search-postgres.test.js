@@ -16,7 +16,8 @@ jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => next(),
   requireAdmin: (req, res, next) => next(),
 }));
-jest.mock('../services/email/gmail-client', () => ({}));
+const mockModifyLabels = jest.fn();
+jest.mock('../services/email/gmail-client', () => ({ modifyLabels: (...args) => mockModifyLabels(...args) }));
 jest.mock('../services/email/email-sync', () => ({ syncEmails: jest.fn() }));
 jest.mock('../services/email/email-classifier', () => ({ classifyEmail: jest.fn() }));
 jest.mock('../services/email/email-actions', () => ({ executeAutoAction: jest.fn() }));
@@ -82,6 +83,7 @@ jest.setTimeout(30000);
       mail('trashed', { is_archived: true, label_ids: JSON.stringify(['TRASH', 'IMPORTANT']) }),
     ]);
     const app = express();
+    app.use(express.json());
     app.use('/email', require('../routes/admin-email'));
     await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
   });
@@ -205,5 +207,25 @@ jest.setTimeout(30000);
     expect(await typed('unread@example.invalid')).toEqual([]);
     // Words narrow Spam Hold too.
     expect(await list({ category: 'quarantine', search: 'unread' })).toEqual(['hold', 'hold-unfinished']);
+  });
+
+  test('Important is set in Gmail first, changes only its own label, and is found by its word', async () => {
+    const [{ id }] = await database('emails').insert({ gmail_id: 'flagged', subject: 'zebraflag', label_ids: JSON.stringify(['INBOX', 'Label_7']) }).returning('id');
+    await database('emails').insert({ gmail_id: 'flag-none', subject: 'zebraflag' });
+    const mark = async (body) => {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/email/message/${id}/important`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return [res.status, (await res.json()).label_ids];
+    };
+    expect(await mark({ important: 'yes' })).toEqual([400, undefined]);
+    mockModifyLabels.mockRejectedValueOnce(new Error('Gmail is down'));
+    expect(await mark({ important: true })).toEqual([502, undefined]);
+    expect(await list({ search: 'important zebraflag' })).toEqual([]);
+    expect(await mark({ important: true })).toEqual([200, ['INBOX', 'Label_7', 'IMPORTANT']]);
+    expect(await mark({ important: true })).toEqual([200, ['INBOX', 'Label_7', 'IMPORTANT']]);
+    expect(mockModifyLabels).toHaveBeenLastCalledWith('flagged', ['IMPORTANT'], []);
+    expect(await list({ search: 'important zebraflag' })).toEqual(['flagged']);
+    expect(await mark({ important: false })).toEqual([200, ['INBOX', 'Label_7']]);
+    expect(mockModifyLabels).toHaveBeenLastCalledWith('flagged', [], ['IMPORTANT']);
+    expect(await list({ search: 'important zebraflag' })).toEqual([]);
   });
 });
