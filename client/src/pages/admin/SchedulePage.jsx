@@ -313,8 +313,11 @@ import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-n
 import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
 import { AppliedProductName, FullFormContact } from "../../components/tech/FullFormVisitParts";
+import { FullFormStock, NO_STOCK_USED, SpotGallons, anyStockUsed, restoredStockUsed, stockLinesOf, stockUsedFields } from "../../components/tech/FullFormStock";
+import { amountUnitsFor, pickSpotGallons, takesSpotGallons, withSpotGallons } from "../../lib/full-form-stock";
+import { gallonsOf } from "../../lib/lawn-weed-gallons";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
-import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
+import { productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
 import { remapRestoredActionLabels } from "../../lib/protocol-action-renames";
 import { tankCoverageLines, tankFillLines } from "./protocolTankOptions";
@@ -455,7 +458,6 @@ function rateUnitsMatch(a, b) {
 // own "ml/inch dbh" is never offered. A small liquid amount is in tsp (the
 // spoon set), which the completion body sends as fl oz.
 const STANDARD_RATE_UNIT_OPTIONS = ["oz", "fl_oz", "g", "lb", "gal", "oz/gal", "fl_oz/gal", "g/gal"];
-const STANDARD_AMOUNT_UNIT_OPTIONS = ["tsp", "oz", "fl_oz", "g", "lb", "gal"];
 export function catalogUnitOption(unit, standardOptions) {
   if (!unit || isMlUnit(unit) || standardOptions.includes(unit)) return null;
   return <option value={unit}>{unit.replace(/_/g, " ")}</option>;
@@ -9736,13 +9738,7 @@ export function defaultApplicationMethod(product = {}, serviceType = "", { inter
   });
 }
 
-// Whether a product controls something a tech would list as a target.
-// Adjuvants/surfactants, soil amendments/wetting agents, and growth
-// regulators don't — their cards skip the Targets picker. Fertilizer-family
-// products DO (owner request 2026-07-23): their targets are the nutrition
-// goals of the application (green-up, iron chlorosis, potassium deficiency),
-// prefilled from the catalog like pest targets. Unknown catalog rows keep it.
-export { productTargetsNutrition, productControlsTargets };
+export { productTargetsNutrition };
 
 function requiresLinearFt(method) {
   return normalizeApplicationMethod(method) === "perimeter_spray";
@@ -12924,6 +12920,8 @@ export function CompletionPanel({
   }, [service && service.id]);
   const [nextVisit, setNextVisit] = useState(null);
   const [nextVisitNote, setNextVisitNote] = useState("");
+  // What the visit used that is not a product on its report (components/tech/FullFormStock.jsx).
+  const [stockUsed, setStockUsed] = useState(NO_STOCK_USED);
   const [showNextVisitNote, setShowNextVisitNote] = useState(false);
   const [treatmentPlanBlocks, setTreatmentPlanBlocks] = useState([]);
   // Calibration state of the plan's auto-selected rig — advisory-only since
@@ -13282,10 +13280,6 @@ export function CompletionPanel({
     bedCoverageSeenRef.current = String(propertyTreatedArea);
     setFindingsValues(current => ({ ...current, bed_sqft_serviced: String(propertyTreatedArea) }));
   }, [currentPropertyAreas, isTypedFindings, propertyAreaLine, propertyTreatedArea, propertyVisitOverride, findingsValues.bed_sqft_serviced, service.id]);
-  // Tree & shrub / palm visits swap the Targets picker suggestions to the
-  // ornamental pest list (see targetPickerConfig).
-  const isTreeShrub =
-    !isTypedFindings && ["tree_shrub", "palm"].includes(serviceLineForCloseout);
   // Under a backdated quiet closeout the server never enqueues the recap
   // render and recap delivery refuses the send — so hide the capture/approve
   // cards and let the success overlay auto-close instead of holding it open
@@ -13422,10 +13416,6 @@ export function CompletionPanel({
     // records spray evidence gets the picker back (typedFormTakesPlaces,
     // shared with the tech sheet).
     || !typedFormTakesPlaces(service.completionProfile?.findingsType, { sprayed: sprayEvidenceInForm });
-  // The visit-level field is also gone on a regular pest visit, but its areas
-  // live on the product rows there, so this never clears them (unlike
-  // areasTreatedHidden above).
-  const areasTreatedFieldHidden = areasTreatedHidden || isRegularPestVisit;
 
   // Auto-run the AI photo review once enough closeout photos are captured. The
   // photo read lives server-side (no persistence); the result rides the
@@ -13953,6 +13943,9 @@ export function CompletionPanel({
     ? "Service Complete + Invoice"
     : "Service Complete";
   const isIncompleteVisit = visitOutcome === "incomplete";
+  // No second Recommendations box on trapping (owner 2026-12-29): the one under the notes is it. Text a draft holds in this one still shows.
+  const typedRecommendationsChange = typedFindingsSchema?.type === "rodent_trapping" && !typedRecommendations ? null : handleTypedRecommendationsChange;
+  const stockLines = stockLinesOf({ defaults: protocolCompletionDefaults, visitOutcome, schema: typedFindingsSchema, values: findingsValues, companions: companionSchemas, companionState });
   // Backfill rides the suppression chain (reason "backfill"): willReview goes
   // false while the backdate checkbox is active, so the review checkbox shows
   // "Review request suppressed", the timing selector hides, and the
@@ -14992,6 +14985,7 @@ export function CompletionPanel({
       parkedFound.trim() ||
       parkedNext.trim() ||
       nextVisitNote.trim() ||
+      anyStockUsed(stockUsed) ||
       oneTimeRecapOnly ||
       reviewTiming !== REVIEW_TIMING_DEFAULT ||
       reviewCustomAt.trim() ||
@@ -15181,6 +15175,7 @@ export function CompletionPanel({
         // empty baseline and clears a valid draft (codex r28).
         stationAutoCounts: stationAutoCountsRef.current,
         nextVisitNote,
+        stockUsed,
         showNextVisitNote,
         treeShrubCloseout,
         // Typed specialty findings — must survive the billing-409 checkout
@@ -15278,6 +15273,7 @@ export function CompletionPanel({
     chipLinesDetached,
     aiReportUsed,
     nextVisitNote,
+    stockUsed,
     showNextVisitNote,
     treeShrubCloseout,
     findingsValues,
@@ -15614,7 +15610,7 @@ export function CompletionPanel({
     // baseline so the restore itself never invalidates the restored draft.
     generationInputsRef.current = null;
     setNextVisitNote(savedDraft.nextVisitNote || "");
-    setShowNextVisitNote(!!savedDraft.showNextVisitNote);
+    setStockUsed(restoredStockUsed(savedDraft.stockUsed)); setShowNextVisitNote(!!savedDraft.showNextVisitNote);
     setTreeShrubCloseout(
       normalizeTreeShrubCloseoutDraft(savedDraft.treeShrubCloseout),
     );
@@ -16779,7 +16775,7 @@ export function CompletionPanel({
     // state — a draft restored under an outage carries removed ids too, and
     // the skip payload must never list an applied product (pre-push audit P1).
     setLawnRemovedDefaultIds(ids => ids.filter(id => String(id) !== String(product.id)));
-    setSelectedProducts((prev) => [...prev, row]);
+    setSelectedProducts((prev) => withSpotGallons([...prev, row], spotFacts));
     setProductSearch("");
   }
   // One construction path for a selected-product row — the picker
@@ -16787,15 +16783,26 @@ export function CompletionPanel({
   // tsp is the spoon set for a liquid (6 to the fl oz, sent as fl oz): offered
   // only for a product the Fast Complete sheet also measures as a liquid
   // (productDimension), never a granule, dust or gel bait.
-  function offersTsp(sp) {
+  function measureOf(sp) {
     const catalogRow = (products || []).find((p) => String(p.id) === String(sp.productId));
-    return productDimension(catalogRow || { name: sp.name, category: sp.category }) === "liquid";
+    return productDimension(catalogRow || { name: sp.name, category: sp.category });
   }
 
   // Bait blocks are recorded as blocks ("each"); the server takes their weight off the stock.
   const isBlockProduct = (product) => productDimension((products || []).find((p) => String(p.id) === String(product.id)) || product) === "block";
-  const countsBlocks = (sp) => isBlockProduct({ id: sp.productId, name: sp.name, category: sp.category });
-  const amountUnitsListed = (sp) => (countsBlocks(sp) ? [...STANDARD_AMOUNT_UNIT_OPTIONS, "each"] : STANDARD_AMOUNT_UNIT_OPTIONS);
+  const amountUnitsOffered = (sp) => amountUnitsFor(measureOf(sp));
+  const amountUnitsListed = (sp) => amountUnitsOffered(sp).map(([unit]) => unit);
+  // A lawn spot spray is measured in gallons, as on the short lawn sheet (lib/full-form-stock.js).
+  const spotFacts = (sp) => ({
+    lawn: serviceLineFromType(typeFor(sp)) === "lawn", method: productApplicationMethod(sp, typeFor(sp)),
+    product: (products || []).find((p) => String(p.id) === String(sp.productId)) || { name: sp.name, category: sp.category },
+  });
+  function updateSpotGallons(rowId, patch) {
+    if (generating) return;
+    lawnDefaultMixSeededRef.current = true;
+    invalidateGeneratedReportOnTypedEdit();
+    setSelectedProducts((prev) => withSpotGallons(prev.map((p) => (productRowId(p) === rowId ? pickSpotGallons(p, patch) : p)), spotFacts));
+  }
 
   // Palm feeds (and bed-only products on a lawn visit) never take the shared
   // property area — on any path that seeds or follows it. The lawn area is a
@@ -17028,7 +17035,7 @@ export function CompletionPanel({
     setSelectedProducts((prev) =>
       // The row itself goes by its row id (an add-on's row of a product and the host's row are separate); the rest of a
       // completion group goes by product, and never takes an add-on's tagged row with it.
-      promoteTankOwner(prev.filter((p) => productRowId(p) !== rowId && !(mates.productIds.has(p.productId) && !p.areaAddOnKey))),
+      withSpotGallons(promoteTankOwner(prev.filter((p) => productRowId(p) !== rowId && !(mates.productIds.has(p.productId) && !p.areaAddOnKey))), spotFacts),
     );
   }
   // The x on a report pill. A label that belongs to a completion group (the bermuda
@@ -17064,7 +17071,7 @@ export function CompletionPanel({
       // it does, and the rows still on its mix keep the tank: without an heir
       // the next gallons edit — a detached row's included — would propagate
       // over them (pre-push audit P1). Idempotent while an owner remains.
-      return promoteTankOwner(prev.map((p) => {
+      return withSpotGallons(promoteTankOwner(prev.map((p) => {
         if (productRowId(p) !== rowId) return propagateTank ? followTank(p, value) : p;
         const next = { ...p, [field]: value };
         // Leaving a per-gallon rate retires the tank with it, on every lane —
@@ -17141,8 +17148,7 @@ export function CompletionPanel({
         // so a stale full-lawn total can't be submitted. The derived total is
         // in the rate's unit, so a rate-unit change moves the total unit too.
         if (field === "totalAmount") {
-          next.totalAmountManual = true;
-          next.totalAmountSeeded = false;
+          Object.assign(next, { totalAmountManual: true, totalAmountSeeded: false, sprayedGallons: "", gallonsOther: false });
         } else if (governed && field === "amountUnit") {
           // A still-derived total is the plan's quantity in the plan's unit:
           // a unit change alone withdraws it (never keeps the number under
@@ -17220,16 +17226,8 @@ export function CompletionPanel({
         // totals the plan cannot express; none of them has to know about
         // tanks (Codex r1 P1).
         return applyTankDose(next);
-      }));
+      })), spotFacts);
     });
-  }
-  function toggleArea(area) {
-    if (generating) return;
-    lawnAreasInitializedRef.current = true;
-    invalidateGeneratedReportOnTypedEdit();
-    setAreasServiced((prev) =>
-      prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area],
-    );
   }
   const maxCompletionPhotos = maxCompletionPhotosFor(treeShrubCloseoutOn);
   async function handlePhotoSelect(e) {
@@ -18139,7 +18137,7 @@ export function CompletionPanel({
             p.applicationArea ||
             (!isRegularPestVisit && completionAreasServiced.length === 1 ? completionAreasServiced[0] : null),
           areaValue: p.areaValue,
-          areaUnit: p.areaUnit,
+          areaUnit: p.areaUnit, ...(gallonsOf(p) ? { sprayedGallons: gallonsOf(p) } : {}),
           // The area add-on this row records (the server keeps it only for an add-on the visit carries).
           areaAddOnKey: p.areaAddOnKey,
           targets: Array.isArray(p.targets) ? p.targets : [],
@@ -18416,7 +18414,7 @@ export function CompletionPanel({
       }
       // The note is stored on the NEXT visit's staff note by the server; the
       // card's visit id rides with it so the note lands on the visit shown.
-      Object.assign(body, nextVisitNoteFields({ nextVisitNote, nextVisit }));
+      Object.assign(body, nextVisitNoteFields({ nextVisitNote, nextVisit }), stockUsedFields(stockUsed, stockLines));
       // The invoice fields of the body: the Fast Complete sheets build theirs
       // with the same helper (lib/completion-invoice-fields.js).
       Object.assign(body, completionInvoiceFields(service));
@@ -20509,7 +20507,7 @@ export function CompletionPanel({
                 activityScoreTouched={typedActivityTouched}
                 onActivityTap={handleTypedActivityTap}
                 recommendations={typedRecommendations}
-                onRecommendationsChange={handleTypedRecommendationsChange}
+                onRecommendationsChange={typedRecommendationsChange}
                 unclear={typedVoiceFill ? typedOpen?.unclear : null}
                 scoreUnclear={typedVoiceFill && typedOpen?.scoreUnclear === true}
                 voiceFill={typedVoiceFill}
@@ -20563,6 +20561,7 @@ export function CompletionPanel({
               selectStyle={mSelect}
               labelStyle={eyebrowStyle}
             />
+            <FullFormStock {...stockLines} value={stockUsed} locked={generating} onChange={setStockUsed} />
             {/* Products applied */}
             <Field label="Products applied">
               {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
@@ -20736,7 +20735,7 @@ export function CompletionPanel({
                         }
                         style={{
                           ...mInput,
-                          width: 84,
+                          width: 104,
                           height: 40,
                           padding: "0 12px",
                         }}
@@ -20759,18 +20758,13 @@ export function CompletionPanel({
                       >
                         {" "}
                         <option value="" disabled>Unit</option>
-                        {offersTsp(sp) ? <option value="tsp">tsp</option> : null}{" "}
-                        {countsBlocks(sp) ? <option value="each">blocks</option> : null}{" "}
-                        <option value="oz">oz</option>{" "}
-                        <option value="fl_oz">fl oz</option>{" "}
-                        <option value="g">g</option>{" "}
-                        <option value="lb">lb</option>{" "}
-                        <option value="gal">gal</option>{" "}
+                        {amountUnitsOffered(sp).map(([unit, label]) => <option key={unit} value={unit}>{label}</option>)}{" "}
                         {catalogUnitOption(baseUnitOf(sp.catalogRateUnit), amountUnitsListed(sp))}{" "}
                         {sp.amountUnit !== baseUnitOf(sp.catalogRateUnit)
                           ? catalogUnitOption(sp.amountUnit, amountUnitsListed(sp))
                           : null}{" "}
                       </select>{" "}
+                      <SpotGallons row={sp} shown={takesSpotGallons(sp, spotFacts(sp))} locked={generating} onChange={(patch) => updateSpotGallons(productRowId(sp), patch)} />
                       {productAreaPickerChoices.length > 0 && (() => {
                         const selectedAreas = parseApplicationAreas(
                           sp.applicationArea,
@@ -20889,75 +20883,11 @@ export function CompletionPanel({
                         ×
                       </button>{" "}
                       {lawnDefaultsEnabled && sp.lawnAmountReason && <p style={{ width: "100%", margin: "4px 0", fontSize: 14, color: M.ink3 }}>{sp.lawnAmountReason}</p>}
-                      {(() => {
-                        // Fall back to the selected row's serialized category
-                        // when the catalog row is absent (protocol- or
-                        // substitution-added products), so fertilizer rows keep
-                        // the nutrition suggestions and excluded helper
-                        // categories stay hidden.
-                        const pickerProduct = (products || []).find(
-                          (p) => String(p.id) === String(sp.productId),
-                        ) || sp;
-                        if (!productControlsTargets(pickerProduct)) return null;
-                        const picker = targetPickerConfig(pickerProduct, {
-                          isLawn,
-                          isTreeShrub,
-                        });
-                        return (
-                        <ProductTargetsPicker
-                          idSuffix={productRowId(sp)}
-                          targets={sp.targets}
-                          suggestions={picker.suggestions}
-                          noun={picker.noun}
-                          onChange={(next) =>
-                            updateProduct(productRowId(sp), "targets", next)
-                          }
-                          theme={{
-                            labelColor: M.ink3,
-                            chipBg: M.muted,
-                            chipText: M.ink,
-                            chipBorder: M.hairline,
-                            inputStyle: {
-                              ...mInput,
-                              height: 40,
-                              padding: "0 12px",
-                              fontSize: 14,
-                              width: "auto",
-                            },
-                          }}
-                        />
-                        );
-                      })()}
                     </div>
                   ))}
                 </div>
               )}
             </Field>
-            {/* Areas serviced — hidden for Tree & Shrub and rodent lines
-                (owner 2026-07-23): the chips are structural-pest rooms/zones;
-                those visits carry their own location semantics (zone trace,
-                trap locations, entry points, station map). */}
-            {!quickComplete && !areasTreatedFieldHidden && (
-              <Field label="Areas treated">
-                {" "}
-                {/* Owner directive 2026-08-27: every multi-choice control is
-                    the checkbox-dropdown, no chip walls. Diff-toggle through
-                    toggleArea so its side effects stay intact. */}
-                <ProjectFindingFieldInput
-                  field={{ key: "areas_treated", label: "Areas treated", type: "multi_select", options: areaOptions }}
-                  id="cp-areas-treated-mobile"
-                  name="areasServiced"
-                  value={areasServiced.join(", ")}
-                  onChange={(value) => {
-                    const next = String(value || "").split(",").map((s) => s.trim()).filter(Boolean);
-                    const added = next.filter((a) => !areasServiced.includes(a));
-                    const removed = areasServiced.filter((a) => !next.includes(a));
-                    [...added, ...removed].forEach((area) => toggleArea(area));
-                  }}
-                  inputStyle={{ width: "100%", boxSizing: "border-box" }}
-                />
-              </Field>
-            )}
             {/* The customer-facing report summary is now auto-generated from the
                 technician notes at completion (server: CompletionRecap.generateRecap)
                 — no manual "Customer recap" box or SMS preview here. */}
@@ -22857,7 +22787,7 @@ export function CompletionPanel({
               activityScoreTouched={typedActivityTouched}
               onActivityTap={handleTypedActivityTap}
               recommendations={typedRecommendations}
-              onRecommendationsChange={handleTypedRecommendationsChange}
+              onRecommendationsChange={typedRecommendationsChange}
               unclear={typedVoiceFill ? typedOpen?.unclear : null}
               scoreUnclear={typedVoiceFill && typedOpen?.scoreUnclear === true}
               voiceFill={typedVoiceFill}
@@ -22909,6 +22839,7 @@ export function CompletionPanel({
             selectStyle={inputStyle}
             labelStyle={labelStyle}
           />
+          <FullFormStock {...stockLines} value={stockUsed} locked={generating} onChange={setStockUsed} />
           {/* Products Applied */}
           <label style={labelStyle}>Products Applied</label>
           {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
@@ -23076,7 +23007,7 @@ export function CompletionPanel({
                     onChange={(e) =>
                       updateProduct(productRowId(sp), "totalAmount", e.target.value)
                     }
-                    style={{ ...inputStyle, width: 70, marginBottom: 0 }}
+                    style={{ ...inputStyle, width: 96, marginBottom: 0 }}
                   />{" "}
                   <select
                     value={sp.amountUnit ?? sp.rateUnit ?? ""}
@@ -23087,18 +23018,13 @@ export function CompletionPanel({
                   >
                     {" "}
                     <option value="" disabled>Unit</option>
-                    {offersTsp(sp) ? <option value="tsp">tsp</option> : null}{" "}
-                        {countsBlocks(sp) ? <option value="each">blocks</option> : null}{" "}
-                    <option value="oz">oz</option>{" "}
-                    <option value="fl_oz">fl oz</option>{" "}
-                    <option value="g">g</option>{" "}
-                    <option value="lb">lb</option>{" "}
-                    <option value="gal">gal</option>{" "}
+                    {amountUnitsOffered(sp).map(([unit, label]) => <option key={unit} value={unit}>{label}</option>)}{" "}
                     {catalogUnitOption(baseUnitOf(sp.catalogRateUnit), amountUnitsListed(sp))}{" "}
                         {sp.amountUnit !== baseUnitOf(sp.catalogRateUnit)
                           ? catalogUnitOption(sp.amountUnit, amountUnitsListed(sp))
                           : null}{" "}
                   </select>{" "}
+                  <SpotGallons row={sp} shown={takesSpotGallons(sp, spotFacts(sp))} locked={generating} onChange={(patch) => updateSpotGallons(productRowId(sp), patch)} />
                   {productAreaPickerChoices.length > 0 && (() => {
                     const selectedAreas = parseApplicationAreas(
                       sp.applicationArea,
@@ -23222,68 +23148,8 @@ export function CompletionPanel({
                     &times;
                   </button>{" "}
                   {lawnDefaultsEnabled && sp.lawnAmountReason && <p style={{ width: "100%", margin: "4px 0", fontSize: 14, color: D.muted }}>{sp.lawnAmountReason}</p>}
-                  {(() => {
-                    // Fall back to the selected row's serialized category when
-                    // the catalog row is absent (protocol- or substitution-
-                    // added products), so fertilizer rows keep the nutrition
-                    // suggestions and excluded helper categories stay hidden.
-                    const pickerProduct = (products || []).find(
-                      (p) => String(p.id) === String(sp.productId),
-                    ) || sp;
-                    if (!productControlsTargets(pickerProduct)) return null;
-                    const picker = targetPickerConfig(pickerProduct, {
-                      isLawn,
-                      isTreeShrub,
-                    });
-                    return (
-                    <ProductTargetsPicker
-                      idSuffix={productRowId(sp)}
-                      targets={sp.targets}
-                      suggestions={picker.suggestions}
-                      noun={picker.noun}
-                      onChange={(next) =>
-                        updateProduct(productRowId(sp), "targets", next)
-                      }
-                      theme={{
-                        labelColor: D.muted,
-                        chipBg: D.bg,
-                        chipText: D.text,
-                        chipBorder: D.border,
-                        inputStyle: {
-                          ...inputStyle,
-                          marginBottom: 0,
-                          width: "auto",
-                        },
-                      }}
-                    />
-                    );
-                  })()}
                 </div>
               ))}
-            </div>
-          )}
-          {/* Areas Serviced — hidden for Tree & Shrub and rodent lines (owner
-              2026-07-23): the chips are structural-pest rooms/zones; those
-              visits carry their own location semantics. */}
-          {!quickComplete && !areasTreatedFieldHidden && (
-            <div style={{ marginBottom: 20 }}>
-              {" "}
-              <label style={labelStyle}>Areas Treated</label>{" "}
-              {/* Owner directive 2026-08-27: checkbox-dropdown, no chip
-                  walls \u2014 desktop kept in lockstep with mobile. */}
-              <ProjectFindingFieldInput
-                field={{ key: "areas_treated", label: "Areas treated", type: "multi_select", options: areaOptions }}
-                id="cp-areas-treated-desktop"
-                name="areasServiced"
-                value={areasServiced.join(", ")}
-                onChange={(value) => {
-                  const next = String(value || "").split(",").map((s) => s.trim()).filter(Boolean);
-                  const added = next.filter((a) => !areasServiced.includes(a));
-                  const removed = areasServiced.filter((a) => !next.includes(a));
-                  [...added, ...removed].forEach((area) => toggleArea(area));
-                }}
-                inputStyle={{ width: "100%", boxSizing: "border-box" }}
-              />
             </div>
           )}
           {/* Customer recap + SMS preview removed (desktop) — the report summary is
@@ -24077,87 +23943,6 @@ export function filterLabelTargetsForLine(targets, allowedLines) {
     .slice(0, MAX_LABEL_TARGET_PREFILL);
 }
 
-// Species-specific, not category-broad (owner request 2026-07-23): the chips
-// a tech commits become the report's "targets tagged today", so "Ghost ants"
-// beats "ants" and "German cockroaches" beats "roaches".
-const PEST_TARGET_SUGGESTIONS = [
-  "Ghost ants",
-  "Big-headed ants",
-  "Crazy ants",
-  "White-footed ants",
-  "Carpenter ants",
-  "Fire ants",
-  "Argentine ants",
-  "Pharaoh ants",
-  "Rover ants",
-  "German cockroaches",
-  "American cockroaches",
-  "Smokybrown cockroaches",
-  "Australian cockroaches",
-  "Florida woods cockroaches",
-  "Wolf spiders",
-  "Widow spiders",
-  "Orb-weaver spiders",
-  "Jumping spiders",
-  "Silverfish",
-  "Earwigs",
-  "Millipedes",
-  "Centipedes",
-  "Springtails",
-  "Booklice",
-  "Crickets",
-  "Paper wasps",
-  "Mud daubers",
-  "Yellowjackets",
-  "Drain flies",
-  "House flies",
-  "Fleas",
-  "Ticks",
-  "Bed bugs",
-  "Pantry moths & beetles",
-  "Subterranean termites",
-  "Drywood termites",
-  "Roof rats",
-  "Norway rats",
-  "House mice",
-  "Mosquitoes",
-  "Scorpions",
-];
-
-// Tree & shrub / palm targets: the SWFL ornamental pests a T&S tech actually
-// treats — whitefly species, scale, thrips, mites — plus the foliar diseases.
-const ORNAMENTAL_TARGET_SUGGESTIONS = [
-  "Ficus whitefly",
-  "Rugose spiraling whitefly",
-  "Chilli thrips",
-  "Sri Lanka weevil",
-  "Aphids",
-  "Scale insects",
-  "Mealybugs",
-  "Spider mites",
-  "Leafminers",
-  "Caterpillars",
-  "Wood borers",
-  "Sooty mold (sap-feeder cleanup)",
-  "Fungal leaf spot",
-  "Powdery mildew",
-];
-
-// Which suggestion list / placeholder noun a product's Targets picker gets:
-// fertilizer-family products always take the nutrition goals; otherwise the
-// service line decides (lawn → weeds/turf pests/diseases, tree & shrub →
-// ornamental pests, pest default).
-function targetPickerConfig(product, { isLawn, isTreeShrub } = {}) {
-  if (productTargetsNutrition(product)) {
-    return { suggestions: NUTRITION_TARGET_SUGGESTIONS, noun: "nutrition" };
-  }
-  if (isLawn) return { suggestions: LAWN_TARGET_SUGGESTIONS, noun: "" };
-  if (isTreeShrub) {
-    return { suggestions: ORNAMENTAL_TARGET_SUGGESTIONS, noun: "pest" };
-  }
-  return { suggestions: PEST_TARGET_SUGGESTIONS, noun: "pest" };
-}
-
 // The standard field rig. The protocol mix amounts are shown for this tank so
 // the tech reads the ratios off one number they recognize.
 const PROTOCOL_TANK_GAL = 110;
@@ -24251,128 +24036,6 @@ function ProtocolMixSummary({ protocol, mixItems = [], carrierGalPer1000, invent
     </div>
   );
 }
-
-// Per-product target multiselect: free-text chips with datalist suggestions.
-// Stored on the selected product as `targets` (string[]); the completion route
-// persists it to service_products.targets. Optional. `suggestions`/`noun` are
-// service-line aware — pest services get pests, lawn services get weeds/turf
-// pests/diseases — so the label and datalist match what's actually being treated.
-function ProductTargetsPicker({ targets, onChange, idSuffix, theme, suggestions = PEST_TARGET_SUGGESTIONS, noun = "pest" }) {
-  const [draft, setDraft] = useState("");
-  const list = Array.isArray(targets) ? targets : [];
-  const datalistId = `targets-${idSuffix}`;
-  function commit(raw) {
-    const cleaned = String(raw || "")
-      .split(",")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    if (!cleaned.length) {
-      setDraft("");
-      return;
-    }
-    const next = [...list];
-    for (const value of cleaned) {
-      if (!next.some((t) => t.toLowerCase() === value.toLowerCase())) {
-        next.push(value);
-      }
-    }
-    if (next.length !== list.length) onChange(next);
-    setDraft("");
-  }
-  function remove(value) {
-    onChange(list.filter((t) => t !== value));
-  }
-  return (
-    <div
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: 6,
-        flex: "1 1 100%",
-        minWidth: 0,
-      }}
-    >
-      <span style={{ fontSize: 12, fontWeight: 500, color: theme.labelColor }}>
-        Targets
-      </span>
-      {list.map((t) => (
-        <span
-          key={t}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
-            background: theme.chipBg,
-            border: `1px solid ${theme.chipBorder}`,
-            color: theme.chipText,
-            borderRadius: 999,
-            padding: "2px 4px 2px 10px",
-            fontSize: 12,
-          }}
-        >
-          {t}
-          <button
-            type="button"
-            onClick={() => remove(t)}
-            aria-label={`Remove ${t}`}
-            style={{
-              background: "none",
-              border: "none",
-              color: theme.chipText,
-              cursor: "pointer",
-              fontSize: 14,
-              lineHeight: 1,
-              padding: "0 2px",
-            }}
-          >
-            ×
-          </button>
-        </span>
-      ))}
-      <input
-        type="text"
-        list={datalistId}
-        value={draft}
-        placeholder={list.length || !noun ? "Add target…" : `Add ${noun} target…`}
-        onChange={(e) => {
-          const value = e.target.value;
-          if (value.includes(",")) {
-            commit(value);
-            return;
-          }
-          // Auto-commit when the value exactly matches a suggestion (datalist
-          // pick), so selecting works without relying on Enter/blur on mobile.
-          if (
-            suggestions.some(
-              (s) => s.toLowerCase() === value.trim().toLowerCase(),
-            )
-          ) {
-            commit(value);
-            return;
-          }
-          setDraft(value);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            commit(draft);
-          } else if (e.key === "Backspace" && !draft && list.length) {
-            remove(list[list.length - 1]);
-          }
-        }}
-        onBlur={() => commit(draft)}
-        style={{ ...theme.inputStyle, flex: "1 1 140px", minWidth: 120 }}
-      />
-      <datalist id={datalistId}>
-        {suggestions.map((p) => (
-          <option key={p} value={p} />
-        ))}
-      </datalist>
-    </div>
-  );
-}
-
 
 /* ── Tips from your tech — searchable picker ─────────────────────────
    Replaces the free-text Observations / Recommendations boxes on the

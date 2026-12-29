@@ -251,6 +251,7 @@ postgres('what a small service takes off stock', () => {
   const GLUE = 'JT Eaton Double Jeopardy Glue Board (72-pack)';
   const CUPS = 'LightsOut bed bug interceptor cups';
   const TIES = 'MasiStranth 14 in black zip ties with screw hole (200-pack)';
+  const SCREWS = 'Self-tapping screw assortment';
   const MESH = 'Salmut hardware cloth, 1/4 in mesh';
   const exclusion = (materialsUsed, extra = {}) => (product) => ({
     structuredFindings: { type: 'rodent_exclusion', values: {
@@ -287,16 +288,79 @@ postgres('what a small service takes off stock', () => {
     expect(stations.left).toBe(3);
   });
 
-  test('glue boards come off on a roach visit and never on rodent work; combined and bed bug visits take their supplies off', async () => {
+  test('glue boards come off on a roach visit and never on rodent work; zip ties never do; a bed bug visit takes its supplies off', async () => {
     const used = (amount) => (product) => [{ productId: product.id, amount }];
     const roach = { structuredFindings: { type: 'cockroach', values: { activity_level: 'Low', species: 'German', areas_treated: 'Kitchen' } }, activityScore: 1 };
     const kitchen = await stockAfterVisit({ serviceKey: 'cockroach_control', product: GLUE, stock: 72, unit: 'each', body: (product) => ({ ...roach, materialsUsed: used(4)(product) }) });
     expect([kitchen.left, kitchen.lines]).toEqual([68, []]);
     expect((await stockAfterVisit({ serviceKey: 'rodent_exclusion_only', product: GLUE, stock: 72, unit: 'each', body: exclusion(used(4)) })).left).toBe(72);
     const ties = await stockAfterVisit({ serviceKey: 'rodent_trapping_exclusion', product: TIES, stock: 200, unit: 'each', body: (product) => setup(2, { materialsUsed: used(4)(product) }) });
-    expect(ties.left).toBe(196);
+    expect(ties.left).toBe(200); // not used (owner 2026-12-29)
     const beds = await stockAfterVisit({ serviceKey: 'bed_bug_treatment', product: CUPS, stock: 24, unit: 'each', body: (product) => ({ materialsUsed: used(8)(product) }) });
     expect(beds.left).toBe(16);
+  });
+
+  test('glue boards come off a regular pest visit, and screws off a trap check; the full form is told both', async () => {
+    const { materialsForVisit } = require('../services/visit-stock-usage');
+    const used = (product) => ({ materialsUsed: [{ productId: product.id, amount: 3 }] });
+    let told;
+    const garage = await stockAfterVisit({ serviceKey: 'pest_general_quarterly', product: GLUE, stock: 72, unit: 'each', body: used, before: async (f) => { told = await materialsForVisit(mockPg, f.serviceId); } });
+    expect([garage.left, garage.lines, told.map(({ label }) => label)]).toEqual([69, [], ['Victor traps', 'Glue boards']]);
+    const check = await stockAfterVisit({ serviceKey: 'rodent_trapping_followup', product: SCREWS, stock: 200, unit: 'each', body: (product) => trapping({ trap_visit_type: 'Follow-up check', traps_checked: '8' }, used(product)) });
+    expect(check.left).toBe(197);
+    expect(await materialsForVisit(mockPg, randomUUID())).toEqual([]);
+  });
+
+  test('a gallon of a powder never comes off as 128 oz of it: it is listed as missed', async () => {
+    const spot = (totalAmount, amountUnit) => (product) => ({ products: [{ productId: product.id, applicationMethod: 'spot_treatment', totalAmount, amountUnit, applicationArea: 'Front yard', targets: [] }] });
+    const visit = (stock, unit, body) => stockAfterVisit({ serviceKey: 'lawn_care_recurring', product: 'Celsius WG', stock, unit, body });
+    const gallon = await visit(10, 'oz', spot(1, 'gal'));
+    expect([gallon.left, gallon.movements]).toEqual([10, []]);
+    expect(gallon.record.structured_notes.inventoryDeductions).toEqual([expect.objectContaining({ amount: 1, amountUnit: 'gal', status: 'not_deducted' })]);
+    expect((await visit(10, 'oz', spot(0.085, 'oz'))).left).toBe(9.915);
+  });
+
+  // The certificate's own close (project-completion.js). Returns the product's stock, movements and the visit's record.
+  async function closePretreat(findings, { stock = 640, product = 'Termidor SC', twice = false } = {}) {
+    const f = await seedVisit('termite_slab_pretreat');
+    const row = await mockPg('products_catalog').where({ name: product, active: true }).first();
+    let projectId;
+    try {
+      await mockPg('products_catalog').where({ id: row.id }).update({ inventory_on_hand: stock, inventory_unit: 'fl_oz' });
+      await mockPg('scheduled_services').where({ id: f.serviceId }).update({ estimated_price: 0 });
+      [{ id: projectId }] = await mockPg('projects').insert({ customer_id: f.customerId, scheduled_service_id: f.serviceId, project_type: 'pre_treatment_termite_certificate', created_by_tech_id: f.techId, status: 'sent', sent_at: new Date(), report_token: randomUUID().replace(/-/g, ''), findings: JSON.stringify({ product_name: product, ...findings }) }).returning('id');
+      const { completeProjectBackedService } = require('../services/project-completion');
+      await completeProjectBackedService({ projectId, knex: mockPg });
+      if (twice) await completeProjectBackedService({ projectId, knex: mockPg });
+      const { inventory_on_hand: left } = await mockPg('products_catalog').where({ id: row.id }).first('inventory_on_hand');
+      return {
+        left: left == null ? null : Number(left),
+        movements: await mockPg('product_inventory_movements').where({ product_id: row.id, scheduled_service_id: f.serviceId }),
+        record: await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first(),
+      };
+    } finally {
+      await mockPg('product_inventory_movements').where({ scheduled_service_id: f.serviceId }).del();
+      await mockPg('notifications').whereRaw("metadata->>'scheduledServiceId' = ?", [f.serviceId]).del();
+      if (projectId) await mockPg('projects').where({ id: projectId }).del();
+      await mockPg('products_catalog').where({ id: row.id }).update({ inventory_on_hand: row.inventory_on_hand, inventory_unit: row.inventory_unit });
+      await cleanup(f);
+    }
+  }
+
+  test('a slab pre-treat takes the concentrate in its gallons off stock, once', async () => {
+    const visit = await closePretreat({ concentration_pct: '0.060', gallons_applied: '200 gallons' }, { twice: true });
+    expect(visit.left).toBe(480); // 200 gal at 0.8 fl oz
+    expect(visit.movements).toHaveLength(1);
+    expect(visit.record.structured_notes.inventoryDeductions).toEqual([expect.objectContaining({ productName: 'Termidor SC', amount: 160, amountUnit: 'fl_oz', status: 'deducted' })]);
+    const two = await closePretreat({ concentration_pct: '0.060', gallons_applied: '100', additional_applications: [{ product_name: 'Termidor SC', concentration_pct: '0.12%', gallons_applied: '10' }] });
+    expect(two.left).toBe(544); // 80, and 10 gal at twice the strength
+  });
+
+  test('a pre-treat with no gallons, or never counted, takes nothing and is listed as missed', async () => {
+    const blank = await closePretreat({ concentration_pct: '0.060', gallons_applied: '' });
+    expect([blank.left, blank.movements, blank.record.structured_notes.inventoryDeductions[0].status]).toEqual([640, [], 'not_deducted']);
+    const uncounted = await closePretreat({ concentration_pct: '0.060', gallons_applied: '200' }, { stock: null });
+    expect([uncounted.left, uncounted.record.structured_notes.inventoryDeductions[0]]).toEqual([null, expect.objectContaining({ amount: 160, status: 'not_deducted' })]);
   });
 
   test('a pesticide sent as a material is not taken off', async () => {
@@ -308,12 +372,13 @@ postgres('what a small service takes off stock', () => {
     const { sheetMaterials } = require('../services/visit-stock-usage');
     const labels = async (serviceKey, findingsType) => (await sheetMaterials(mockPg, { serviceKey, findingsType })).map(({ label }) => label);
     await mockPg('products_catalog').whereIn('name', [MESH, GLUE, TIES]).update({ tech_selectable: false });
-    expect(await labels('rodent_exclusion_only', 'rodent_exclusion')).toEqual(expect.arrayContaining(['Steel wool pads', 'Wire mesh', 'Screws and washers']));
+    expect(await labels('rodent_exclusion_only', 'rodent_exclusion')).toEqual(expect.arrayContaining(['Steel wool pads', 'Wire mesh', 'Screws', 'Washers']));
     expect((await labels('rodent_exclusion_only', 'rodent_exclusion'))[0]).toBe('Steel wool pads');
-    expect(await labels('rodent_trapping', 'rodent_trapping')).toEqual([]);
-    expect(await labels('rodent_trapping_exclusion', 'rodent_trapping')).toEqual(expect.arrayContaining(['Steel wool pads', 'Zip ties']));
+    for (const key of ['rodent_trapping', 'rodent_trapping_followup']) expect(await labels(key, 'rodent_trapping')).toEqual(['Screws', 'Washers']);
+    expect(await labels('rodent_trapping_exclusion', 'rodent_trapping')).toEqual(expect.arrayContaining(['Steel wool pads', 'Screws']));
     expect(await labels('german_roach', 'cockroach')).toEqual(['Glue boards']);
-    expect(await labels('pest_general_quarterly', null)).toEqual([]);
+    for (const key of ['pest_general_quarterly', 'pest_re_service']) expect(await labels(key, null)).toEqual(['Glue boards']);
+    expect(await labels('lawn_care_recurring', null)).toEqual([]);
     await mockPg('products_catalog').insert({ name: 'Another brand glue board', category: 'rodent_trap', active: true });
     expect(await labels('german_roach', 'cockroach')).toEqual([]);
     await mockPg('products_catalog').where({ name: 'Another brand glue board' }).del();

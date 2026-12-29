@@ -155,11 +155,21 @@ function describeInventoryConversion(amount, fromUnit, toUnit, options) {
   };
 }
 
+// A gallon of a powder or granule is a gallon of the mix it went into, never 128 oz of the product (owner 2026-12-29, "1 gallon of
+// Celsius"). The catalog's formulation says it is dry, else its name does. Stock in ounces is the only case the units cannot refuse.
+const DRY = /\b(granul\w*|dust|df|sg|wdg|wsg|wg|wp|dry)\b/i;
+const isGallonsOfDry = (product, amountUnit) => /^gal(lon)?$/.test(normalizeInventoryUnit(amountUnit)) && DRY.test(product.formulation || product.name || '');
+
+/** An amount a visit used of `product`, in its stock unit; null when it cannot be known. */
+const productUseInStock = (product, amount, amountUnit, stockUnit) => (isGallonsOfDry(product, amountUnit) ? null
+  : convertInventoryQuantity(amount, amountUnit, stockUnit, { unitWeightOz: product.unit_weight_oz }));
+
 // The unit a catalog product's rate is measured in. Staff screens show a dry product rated in ounces in ounces.
 const productRateUnit = (product) => product.rate_unit || product.default_unit || null;
 
 module.exports = {
   productRateUnit,
+  productUseInStock,
   INVENTORY_UNITS,
   VALID_RATE_UNITS,
   isValidRateUnit,

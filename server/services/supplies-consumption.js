@@ -7,9 +7,9 @@
  * (product, visit) and its inventory_on_hand decremented by that usage.
  *
  * Contract:
- *   - gated on GATE_AUTO_REORDER at CALL time — the lane's one kill switch,
- *     shared with the reorder sweep: unset = { skipped: 'gated' } before any
- *     read, so PR 1 ships dark end to end (GH codex r6 P1).
+ *   - always on (owner 2026-12-29: what a visit uses comes off stock). It
+ *     used to share GATE_AUTO_REORDER with the reorder sweep; the sweep
+ *     keeps that gate, so counting the kit orders nothing by itself.
  *   - idempotent on the closeout RESUME path: the partial unique index
  *     product_inventory_movements_completion_consumable_uniq (metadata.source
  *     = 'completion_consumable') makes the insert at-most-once; the stock
@@ -48,10 +48,8 @@
  *   - NEVER throws — the closeout must not depend on this.
  */
 const logger = require('./logger');
-const { gateEnvValue } = require('../config/feature-gates');
 
 const SOURCE = 'completion_consumable';
-const GATE = 'GATE_AUTO_REORDER';
 // A scheduled inspection (no application) leaves no yard sign — except the
 // WDO inspection project: it posts the termite protection notice (owner
 // ruling 2026-09-06), so termite-scoped kit still consumes there. Keyed on
@@ -73,7 +71,6 @@ function noKitReason({ isInternalOnlyCompletion, serviceType, projectType }) {
 
 // Reasons to do nothing at all, in order, decided before any read.
 const SKIP_WHEN = [
-  [() => !gateEnvValue(GATE), 'gated'],
   [(a) => !a.scheduledServiceId, 'no_scheduled_service_id'],
   [(a) => a.isIncompleteVisit, 'incomplete_visit'],
   [(a) => a.visitPerformed === false, 'visit_not_performed'],

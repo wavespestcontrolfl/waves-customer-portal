@@ -1,16 +1,8 @@
-// Canonical treatment-target vocabulary — the server-readable half of the
-// completion picker's own suggestion lists in
-// client/src/pages/admin/SchedulePage.jsx. The picker also accepts free
-// text (SchedulePage.jsx ~23610-23615: a custom chip on the datalist input),
-// so a hand-typed value ("technicians treated no pests - prevention")
-// persists on service_products.targets exactly like a real species — email
-// division's area-intel sentence (server/services/email-division/area-intel.js)
-// must never quote one of those verbatim to a customer (codex round 9 P2 on
-// #5164). Server code never imports client code (SchedulePage.jsx is a
-// large admin-only React bundle), so this is ONE hand-kept copy of the four
-// `_TARGET_SUGGESTIONS` arrays; server/tests/treatment-target-vocabulary.test.js
-// parses the client file's own arrays and asserts they match this module
-// exactly, so the two cannot silently drift.
+// Canonical treatment-target vocabulary: the names the full completion form's
+// Targets picker offered until 2026-12-29, when the owner removed it. Stored
+// service_products.targets still carry them, beside free text a tech typed
+// ("technicians treated no pests - prevention"), so email division's area-intel
+// sentence must never quote a value that is not in the vocabulary (codex round 9 P2 on #5164).
 //
 // The picker lists are only PART of the canonical vocabulary — the other
 // half is products_catalog.target_pests (read from the DB at compute time,
@@ -18,7 +10,7 @@
 // more generic strings ("ants", "roaches", "turf disease") the picker
 // never offers. Both count.
 
-// PEST_TARGET_SUGGESTIONS — SchedulePage.jsx ~23392-23434.
+// PEST_TARGET_SUGGESTIONS:
 const PEST_TARGET_SUGGESTIONS = [
   'Ghost ants',
   'Big-headed ants',
@@ -63,7 +55,7 @@ const PEST_TARGET_SUGGESTIONS = [
   'Scorpions',
 ];
 
-// LAWN_TARGET_SUGGESTIONS — SchedulePage.jsx ~23438-23464.
+// LAWN_TARGET_SUGGESTIONS:
 const LAWN_TARGET_SUGGESTIONS = [
   'Broadleaf weeds',
   'Crabgrass',
@@ -92,7 +84,7 @@ const LAWN_TARGET_SUGGESTIONS = [
   'Pythium root rot',
 ];
 
-// ORNAMENTAL_TARGET_SUGGESTIONS — SchedulePage.jsx ~23468-23483.
+// ORNAMENTAL_TARGET_SUGGESTIONS:
 const ORNAMENTAL_TARGET_SUGGESTIONS = [
   'Ficus whitefly',
   'Rugose spiraling whitefly',
@@ -110,10 +102,9 @@ const ORNAMENTAL_TARGET_SUGGESTIONS = [
   'Powdery mildew',
 ];
 
-// NUTRITION_TARGET_SUGGESTIONS — SchedulePage.jsx ~23487-23501. Never
+// NUTRITION_TARGET_SUGGESTIONS: Never
 // reaches area-intel's counting (treatmentTargets() already excludes
-// nutrition-family products), included anyway so the drift test covers
-// every `_TARGET_SUGGESTIONS` array in the client file, not a chosen subset.
+// nutrition-family products).
 const NUTRITION_TARGET_SUGGESTIONS = [
   'Nitrogen green-up',
   'Deep green color',

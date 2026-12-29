@@ -195,9 +195,6 @@ describe('consumeCompletionSupplies', () => {
     return trx;
   };
 
-  beforeEach(() => { process.env.GATE_AUTO_REORDER = 'true'; });
-  afterEach(() => { delete process.env.GATE_AUTO_REORDER; });
-
   test('visit before the count: the movement is written with stock unchanged', async () => {
     const trx = consumeTrx({
       countRows: [COUNT_ROW],

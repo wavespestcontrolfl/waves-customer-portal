@@ -247,6 +247,10 @@
 .tech-wrapup-stepper { display: flex; align-items: center; gap: 8px; }
 .tech-wrapup-stepper-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
 .tech-wrapup-stepper-value { color: var(--tech-text); font-size: 16px; }
+/* A material's count stands between its two buttons, on one width so the rows line up. */
+.tech-material-count { width: 36px; flex: none; text-align: center; color: var(--tech-text); font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+/* The same buttons on the full form, where the admin theme sets its own padding. */
+.tech-material-lines .tech-wrapup-stepper button.tech-visit-action { width: 64px; min-width: 64px; flex: none; padding-left: 0; padding-right: 0; white-space: nowrap; }
 /* One width for every step button, so the two rows' buttons line up ("−5" is narrower than "−15"). */
 .tech-wrapup-stepper .ui-action.tech-visit-action { width: 60px; min-width: 60px; padding-left: 0; padding-right: 0; }
 /* The pay-link row's hint sits under its label, not after it on the same line. */
