@@ -2689,7 +2689,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass, structured } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
   const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000, facts.serviceLine);
   const procedureEntries = [
-    { name: facts.serviceType, serviceKey: facts.serviceKey, isAddon: false, procedure, lines: lines.filter((l) => !l.source) },
+    { name: facts.serviceType, serviceKey: facts.serviceKey, isAddon: false, procedure, oneTimeLawn: facts.oneTimeLawn, lines: lines.filter((l) => !l.source) },
     ...addons.map((addon) => ({ name: addon.name, serviceKey: addon.serviceKey, isAddon: true, procedure: addon.procedure, lines: lines.filter((l) => l.source === addon.name) })),
   ];
   attachMixCalibrationWarnings(procedureEntries, tank, facts.rig, systems);

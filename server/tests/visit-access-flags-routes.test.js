@@ -46,6 +46,11 @@ jest.mock('../services/visit-access-flags', () => ({
   accessFlagsFor: (...a) => mockAccessFlagsFor(...a),
   tapAccessFlag: (...a) => mockTap(...a),
 }));
+// The home note has its own routes test (home-note-routes.test.js).
+jest.mock('../services/home-note', () => ({
+  ...jest.requireActual('../services/home-note'),
+  readHomeNote: async () => ({ status: 200, note: null, editable: false }),
+}));
 
 const express = require('express');
 const db = require('../models/db');
@@ -139,13 +144,13 @@ describe('GET /:id/visit-brief access flags', () => {
     expect(mockAccessFlagsFor).not.toHaveBeenCalled();
   });
 
-  test('no flags, or a failed read: the key is omitted and the brief still serves', async () => {
+  test('no flags, or a failed read: the key is omitted and the brief still serves; the failed one says something is missing', async () => {
     stubVisit();
     await withServer(async (base) => {
       mockAccessFlagsFor.mockResolvedValueOnce([]);
       expect(await (await call(base, '/admin/schedule/svc-1/visit-brief')).json()).toEqual({ brief: null });
       mockAccessFlagsFor.mockResolvedValueOnce(null);
-      expect(await (await call(base, '/admin/schedule/svc-1/visit-brief')).json()).toEqual({ brief: null });
+      expect(await (await call(base, '/admin/schedule/svc-1/visit-brief')).json()).toEqual({ brief: null, incomplete: true });
     });
   });
 
@@ -203,7 +208,7 @@ describe('GET /:id/visit-brief access flags', () => {
     mockAccessFlagsFor.mockResolvedValue([]);
     await withServer(async (base) => {
       const res = await call(base, '/admin/schedule/svc-1/visit-brief', { role: 'technician' });
-      expect(await res.json()).toEqual({ brief: null });
+      expect(await res.json()).toEqual({ brief: null, incomplete: true });
     });
   });
 });
