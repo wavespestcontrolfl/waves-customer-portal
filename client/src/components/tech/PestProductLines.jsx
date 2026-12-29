@@ -127,19 +127,21 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, onRow
   );
 }
 
-/** `methodOf(row)`: how it goes down. `how(row)`: the picker for that on a product the technician added. `doseOf(row)`: a suggested amount. */
-export default function PestProductLines({ rows, dosageCtx, editingId, methodOf, how, doseOf, ...rest }) {
+/** `methodOf(row)`: how it goes down. `how(row)`: the picker for that on a product the technician added. `doseOf(row)`: a suggested amount.
+ *  `materials`: what the visit counts that is no product on its report (VisitMaterials `tiles`), last in the same row. */
+export default function PestProductLines({ rows, dosageCtx, editingId, methodOf, how, doseOf, materials = null, ...rest }) {
   const over = dosageCtx.blankStart ? null : crosscheckWarning(rows, visitFeet(dosageCtx));
   return (
     <>
       {showsHomeFeet(dosageCtx, rows) && <HomeFeetField rows={rows} dosageCtx={dosageCtx} locked={rest.locked} onScale={rest.onScale} />}
-      <ProductSlides rows={rows}>
+      <ProductSlides rows={materials ? [...rows, ...materials.rows] : rows}>
         {rows.map((row) => (
           <PestProductLine
             key={row.productId} row={row} rows={rows} method={methodOf(row)} justAdded={row.added && row.productId === editingId} waits={dosageCtx.blankStart && !!row.waiting && !row.active}
             suggestedDose={doseLeft(row, doseOf(row))} warning={houseMixKey(row.name) === 'crosscheck' ? over : null} how={row.added ? how(row) : null} {...rest}
           />
         ))}
+        {materials?.lines(rest.locked)}
       </ProductSlides>
     </>
   );
