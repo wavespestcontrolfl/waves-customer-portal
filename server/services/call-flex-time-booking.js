@@ -173,7 +173,7 @@ function hasAgentCommitmentToBook(extraction, transcription) {
   }
   if (scheduling.status === 'confirmed' || scheduling.agent_committed_booking === true) return true;
   if (hasAffirmativeAgentSpeech(transcriptText) || hasAgreedSpokenBooking(transcriptText)) return true;
-  return hasAffirmativeStaffClause(notesRaw) || hasAffirmativeStaffClause(summaryRaw);
+  return [notesRaw, summaryRaw].some((text) => hasAffirmativeStaffClause(text));
 }
 
 function isWaivedFlexFlag(flag, { aniPresent, onFileTrust }) {
