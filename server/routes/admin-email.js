@@ -13,13 +13,14 @@ const { withLikes, likeEmail } = require('../services/email/email-like');
 const { copyRecipients } = require('../services/email/copy-recipients');
 const { receiveFile, storeFile, chosenFiles } = require('../services/email/email-files');
 const { applyListSearch } = require('../services/list-search-sql');
+const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { emailSearchWords } = require('../services/email/email-search-words');
 const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
 const { unansweredIds, WAIT_DAYS } = require('../services/email/no-reply');
 const { DRAFT_READY_SQL, readyDraft } = require('../services/email/agent-drafts');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
-const { parseETDateTime, etParts, etDateString, etWallClockOccurrences } = require('../utils/datetime-et');
+const { parseETDateTime, etParts, etDateString, etWallClockOccurrences, startOfETDay, addETDays } = require('../utils/datetime-et');
 const { countProcessedInvoices } = require('../services/email/invoice-outcome');
 const {
   createStaffOAuthState,
@@ -68,11 +69,31 @@ function snoozeView({ inInbox, search, snoozed }) {
   return { where: search ? null : `NOT ${SNOOZED_SQL}`, order: INBOX_ORDER_SQL };
 }
 // The states typed in the search. Important is Gmail's own mark, kept in step by the mail sync.
-function applyTypedStates(query, { unread, starred, important }) {
+function applyTypedStates(query, { unread, starred, important, sent }) {
   if (unread) query.where('is_read', false);
   if (starred) query.where('is_starred', true);
   if (important) query.whereRaw(hasLabelSql('IMPORTANT'));
+  if (sent) query.whereRaw(hasLabelSql('SENT'));
   return query;
+}
+// Who, what file and when, as typed: "from richard", "cc sam", "has attachment", "last week". A website form comes from our
+// own address and carries the customer as reply-to, so "from" reads that too.
+const FIELD_COLUMNS = {
+  from: ['emails.from_name', 'emails.from_address', 'emails.reply_to'], to: ['emails.to_address'], cc: ['emails.cc_address'], subject: ['emails.subject'],
+};
+function applyTypedFields(query, { fields, hasFile, since, until }) {
+  for (const [field, words] of Object.entries(fields)) query = applyListSearch(query, words, { textExprs: FIELD_COLUMNS[field] });
+  if (hasFile) query.where('emails.has_attachments', true);
+  if (since) query.where('emails.received_at', '>=', startOfETDay(since));
+  if (until) query.where('emails.received_at', '<', startOfETDay(addETDays(startOfETDay(until), 1)));
+  return query;
+}
+// A search reads all mail, as Gmail does: archived and sent too, but no spam, trash or held mail. "Unread" and "snoozed" stay
+// in the inbox: put-away newsletters are unread by the hundred.
+const ALL_MAIL_SQL = `NOT ${hasLabelSql('SPAM', 'TRASH')} AND NOT (COALESCE(emails.auto_action, '') = ANY (?))`;
+function readsAllMail({ category, is_archived: isArchived, is_read: isRead, search }, typed) {
+  const asksForOneList = [category, isArchived, isRead, typed.unread, typed.snoozed, typed.archived].some(Boolean);
+  return !asksForOneList && Boolean(cleanSearchInput(search));
 }
 // A word that stands for several labels: "customer" is scheduling mail too, and "billing" is the Business & Billing view.
 const inClasses = (classes) => `emails.classification IN (${classes.map((name) => `'${name}'`).join(', ')})`;
@@ -95,6 +116,9 @@ const LABEL_SEARCH_SQL = "regexp_replace(lower(btrim(?::text, '%')), 's$', '') =
 const SEARCH_WORD_REGEX_SQL = "regexp_replace(regexp_replace(?::text, '^%|%$', '', 'g'), '([.+*\\?()[\\]{}|^$])', '\\\\\\1', 'g')";
 const HTML_WORDS_SQL = `(COALESCE(emails.body_text, '') = '' AND (NOT emails.is_archived OR ${hasLabelSql('SENT')})
   AND emails.body_html ~* ('(^|>)[^<]*' || ${SEARCH_WORD_REGEX_SQL} || '[^<]*($|<(\\?!/style))'))`;
+// Read on its own so it can use emails_body_text_trgm_idx: beside the other checks every message would be opened.
+const BODY_TEXT_SQL = 'emails.id IN (SELECT found.id FROM emails found WHERE found.body_text ILIKE ?)';
+const FILE_NAME_SQL = 'EXISTS (SELECT 1 FROM email_attachments file WHERE file.email_id = emails.id AND file.filename ILIKE ?)';
 const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address',
   'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
   'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids', 'draft_office_note', 'snoozed_until'];
@@ -254,8 +278,10 @@ router.get('/oauth/status', async (req, res) => {
 router.get('/inbox', async (req, res) => {
   try {
     const { category, is_read, is_archived, page = 1, limit = 50 } = req.query;
-    const { text: search, archived, ...typed } = emailSearchWords(req.query.search);
-    const inArchive = archived || is_archived === 'true';
+    const typed = emailSearchWords(req.query.search, etDateString());
+    const search = typed.text;
+    const allMail = readsAllMail(req.query, typed);
+    const inArchive = typed.archived || is_archived === 'true';
     const parsedLimit = Math.min(Math.max(parseInt(limit) || 50, 1), MAX_PAGE_LIMIT);
     const parsedPage = Math.max(parseInt(page) || 1, 1);
     const offset = (parsedPage - 1) * parsedLimit;
@@ -264,20 +290,20 @@ router.get('/inbox', async (req, res) => {
     // The plain inbox also holds sent mail nobody has answered.
     const plain = ![category, is_read, is_archived, req.query.search].some(Boolean);
     const waiting = plain ? await unansweredIds(db) : [];
-    let query = held
-      ? db('emails').whereIn('auto_action', SPAM_HOLD_ACTIONS)
-      : db('emails').where((mail) => mail.where('is_archived', inArchive).orWhereIn('emails.id', waiting));
-    query = query.whereRaw(NOT_A_DRAFT_SQL);
+    let query = db('emails').whereRaw(NOT_A_DRAFT_SQL);
+    if (held) query.whereIn('auto_action', SPAM_HOLD_ACTIONS);
+    else if (allMail) query.whereRaw(ALL_MAIL_SQL, [SPAM_HOLD_ACTIONS]);
+    else query.where((mail) => mail.where('is_archived', inArchive).orWhereIn('emails.id', waiting));
     if (!held && inArchive && !search) query = query.whereRaw(PUT_AWAY_SQL);
 
     query = applyView(query, { category, is_read });
-    query = applyTypedStates(query, typed);
-    const snooze = snoozeView({ inInbox: !held && !inArchive, search, snoozed: typed.snoozed });
+    query = applyTypedFields(applyTypedStates(query, typed), typed);
+    const snooze = snoozeView({ inInbox: !held && !inArchive && !allMail, search, snoozed: typed.snoozed });
     if (snooze.where) query = query.whereRaw(snooze.where);
     if (search) {
       query = applyListSearch(query, search, {
-        textExprs: ['emails.subject', 'emails.from_name', 'emails.from_address', 'emails.to_address', 'emails.reply_to', 'emails.snippet'],
-        unitExistsSqls: [LABEL_SEARCH_SQL, LABEL_GROUP_SEARCH_SQL, 'emails.body_text ILIKE ?', HTML_WORDS_SQL],
+        textExprs: ['emails.subject', 'emails.from_name', 'emails.from_address', 'emails.to_address', 'emails.cc_address', 'emails.bcc_address', 'emails.reply_to', 'emails.snippet'],
+        unitExistsSqls: [LABEL_SEARCH_SQL, LABEL_GROUP_SEARCH_SQL, BODY_TEXT_SQL, FILE_NAME_SQL, HTML_WORDS_SQL],
       });
     }
 

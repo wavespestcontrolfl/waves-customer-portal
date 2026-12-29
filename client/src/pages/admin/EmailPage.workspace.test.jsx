@@ -269,6 +269,13 @@ describe("Email workspace feedback and request ownership", () => {
     expect(screen.queryByText("To: riley@example.invalid")).not.toBeInTheDocument();
   });
 
+  it("a search that finds mail we sent shows who it went to", async () => {
+    const sent = { ...a, is_archived: true, label_ids: ["SENT"], to_address: "riley@example.invalid" };
+    overrides.set("/api/admin/email/inbox", () => response({ total: 2, emails: [sent, b] }));
+    mount();
+    expect(await screen.findByText("To: riley@example.invalid")).toBeInTheDocument();
+  });
+
   it("shows the time an email came, and its first two files by name", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-29T18:10:00Z") });
     const mail = (id, received_at, attachment_names) => ({ ...a, id, subject: id, received_at, attachment_names });
