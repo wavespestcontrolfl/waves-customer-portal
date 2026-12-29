@@ -120,7 +120,9 @@ describe("Referrals queue: inbound referrals", () => {
     });
     const box = screen.getByRole("searchbox", { name: "Search referrers" });
     fireEvent.change(box, { target: { value: "smi" } });
+    await waitFor(() => expect(answers.smi).toBeTruthy());
     fireEvent.change(box, { target: { value: "smith" } });
+    await waitFor(() => expect(answers.smith).toBeTruthy());
     answers.smith("Newest");
     expect(await screen.findByText("Newest Neighbor")).toBeInTheDocument();
     answers.smi("Older");

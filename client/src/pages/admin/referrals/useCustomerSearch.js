@@ -1,17 +1,16 @@
 // admin-ui-standard: v1
-import { useRef, useState } from "react";
+import { useState } from "react";
+import useCustomerSuggestions from "../../../hooks/useCustomerSuggestions";
 
 // State of the one customer search the enroll, convert and submit dialogs share.
-// custReq numbers each lookup so a reply for an older query, or one landing after
-// a pick, a clear or a close (resetCustSearch), is dropped.
+// resetCustSearch (a pick, a clear or a close) shows its text without searching for it.
 export function useCustomerSearch() {
-  const [custSearch, setCustSearch] = useState("");
-  const [custResults, setCustResults] = useState([]);
-  const custReq = useRef(0);
-  const resetCustSearch = (text = "") => {
-    custReq.current += 1;
-    setCustSearch(text);
-    setCustResults([]);
+  const [{ text, typed }, setAsked] = useState({ text: "", typed: false });
+  const custFound = useCustomerSuggestions(text, typed);
+  return {
+    custSearch: text,
+    custFound,
+    setCustSearch: (next) => setAsked({ text: next, typed: true }),
+    resetCustSearch: (next = "") => setAsked({ text: next, typed: false }),
   };
-  return { custSearch, setCustSearch, custResults, setCustResults, custReq, resetCustSearch };
 }

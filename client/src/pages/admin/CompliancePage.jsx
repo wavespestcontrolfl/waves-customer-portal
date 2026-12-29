@@ -184,14 +184,14 @@ function ProductLimitsTab({ token }) {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const allLawn = nitrogenData?.customers || [];
   const lawnCustomers = allLawn.filter((customer) => words.every((word) => `${customer.customerName} ${customer.city}`.toLowerCase().includes(word)));
-  const { results, failed } = useCustomerSuggestions(search);
+  const { results, failed, paging } = useCustomerSuggestions(search);
   const others = results.filter((customer) => !allLawn.some((listed) => String(listed.customerId) === String(customer.id)));
   return <div className="space-y-6 md:scroll-mt-36" ref={topRef}>
     <SearchInput aria-label="Search customers" value={search} onChange={(event) => setSearch(event.target.value)} />
     {loading && <ActionFeedback>Checking…</ActionFeedback>}
     {lookupError && <ErrorState onRetry={lookupError.retry}>{lookupError.text}</ErrorState>}
     {result?.limits && <LimitsResult result={result} />}
-    <OtherCustomers customers={others} failed={failed} onPick={check} />
+    <OtherCustomers customers={others} failed={failed} paging={paging} onPick={check} />
     <Card>
       <CardHeader><CardTitle>Lawn customers</CardTitle></CardHeader>
       <CardBody className={lawnCustomers.length ? "p-0" : undefined}>

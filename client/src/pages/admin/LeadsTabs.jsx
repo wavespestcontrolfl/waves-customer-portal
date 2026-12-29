@@ -1,4 +1,6 @@
 // admin-ui-standard: v1
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import AdminLink from "../../components/admin/AdminLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
@@ -464,29 +466,12 @@ const CUSTOMER_MATCH_NOTE = {
 // usually one tap away.
 function LeadCustomerPicker({ lead, selectedId, onPick }) {
   const [query, setQuery] = useState(lead?.phone || (lead && leadName(lead)) || "");
-  const [customers, setCustomers] = useState([]);
-  const [note, setNote] = useState(null);
+  const { results: customers, status, paging } = useCustomerSuggestions(query);
   const linkedId = lead?.customer_id;
   useEffect(() => {
-    const term = query.trim();
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      const data = term.length < 2
-        ? { customers: [], short: true }
-        : await adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=8&suggest=1&view=compact`)
-          .catch(() => null);
-      if (cancelled) return;
-      const rows = data?.customers || [];
-      setCustomers(rows);
-      setNote(data?.short || rows.length ? null : data ? "none" : "error");
-      const linked = rows.find((row) => row.id === linkedId);
-      if (linked) onPick((current) => current || linked.id);
-    }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [query, linkedId, onPick]);
+    if (customers.some((row) => row.id === linkedId)) onPick((current) => current || linkedId);
+  }, [customers, linkedId, onPick]);
+  const note = status === "done" && !customers.length ? "none" : status;
   return (
     <div className="mb-3 grid gap-2">
       <Field label="Customer" required>
@@ -495,13 +480,12 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            // Never convert to a customer that is not on screen: the pick goes, and so do the rows of the old search.
-            setCustomers([]);
+            // Never convert to a customer that is not on screen: the pick goes with the rows of the old search.
             onPick(null);
           }}
         />
       </Field>
-      <div role="group" aria-label="Matching customers" className="grid gap-2">
+      <div role="group" aria-label="Matching customers" className="grid max-h-60 gap-2 overflow-y-auto">
         {renderWithDidYouMean(customers, (customer) => {
           const picked = customer.id === selectedId;
           return (
@@ -523,8 +507,9 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
             </button>
           );
         }, { style: { padding: 0, border: 0, background: "none", color: "var(--text-secondary)" } })}
+        <MoreMatches {...paging} className="px-0" />
       </div>
-      {note && <p role="status" className="m-0 text-ui-body text-ink-secondary">{CUSTOMER_MATCH_NOTE[note]}</p>}
+      {CUSTOMER_MATCH_NOTE[note] && <p role="status" className="m-0 text-ui-body text-ink-secondary">{CUSTOMER_MATCH_NOTE[note]}</p>}
     </div>
   );
 }

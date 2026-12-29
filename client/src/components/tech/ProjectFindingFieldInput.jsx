@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { renderWithDidYouMean } from '../admin/DidYouMean';
+import MoreMatches from '../admin/MoreMatches';
 import { useMemo, useState } from 'react';
 import AddressAutocomplete from '../AddressAutocomplete';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
@@ -393,7 +394,7 @@ function noDictationInputProps(field = {}) {
 
 function CustomerSearchInput({ id, name, value, onChange, placeholder, field }) {
   const [focused, setFocused] = useState(false);
-  const { results, failed } = useCustomerSuggestions(value, focused);
+  const { results, failed, paging } = useCustomerSuggestions(value, focused);
 
   return (
     <div className="relative" data-own-mic="true">
@@ -413,7 +414,7 @@ function CustomerSearchInput({ id, name, value, onChange, placeholder, field }) 
         <div role="status" className="mt-1 text-14 text-zinc-500">Couldn't search customers. Try again.</div>
       )}
       {focused && results.length > 0 && (
-        <div className={MENU}>
+        <div className={MENU} onMouseDown={(event) => event.preventDefault()}>
           {renderWithDidYouMean(results, (customer) => {
             const label = customerDisplayName(customer) || 'Customer';
             return (
@@ -424,6 +425,7 @@ function CustomerSearchInput({ id, name, value, onChange, placeholder, field }) 
               />
             );
           })}
+          <MoreMatches {...paging} />
         </div>
       )}
     </div>

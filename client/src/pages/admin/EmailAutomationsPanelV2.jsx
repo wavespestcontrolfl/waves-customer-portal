@@ -30,6 +30,8 @@
 //   from a JSON payload. Watch for any unescaped HTML rendering on
 //   the preview side that could XSS the operator from a malformed
 //   template body.
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { SearchInput } from "../../components/ui/SearchInput";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
@@ -194,17 +196,11 @@ const SEGMENT_LOCATION_OPTIONS = [
 // ── Manual send modal — one customer (search by name) or a whole segment
 //    (preview count → explicit confirm; built for announcement automations
 //    like Pricing Update). The server responds with exactly what happened.
-function CustomerSearchNote({ results }) {
-  if (!results) return <div role="alert" className="text-14 text-alert-fg">Customers could not be searched. Change the text to try again.</div>;
-  return results.length === 0 && <div className="text-14 text-ink-secondary">No customers found.</div>;
-}
-
 function SendAutomationModal({ template, onClose, onSent }) {
   const [mode, setMode] = useState("single");
   const [search, setSearch] = useState("");
-  const [results, setResults] = useState([]);
-  const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState(null);
+  const { results, loading: searching, status, failed: searchFailed, paging } = useCustomerSuggestions(search, !selected);
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState(null);
   // Segment mode
@@ -285,39 +281,6 @@ function SendAutomationModal({ template, onClose, onSent }) {
       setSending(false);
     }
   };
-
-  useEffect(() => {
-    if (selected) return undefined;
-    const q = search.trim();
-    if (q.length < 2) {
-      // Clearing back below 2 chars cancels any in-flight debounce; reset the
-      // spinner too, or it stays stuck on "Searching…" with an empty input.
-      setResults([]);
-      setSearching(false);
-      return undefined;
-    }
-    let cancelled = false;
-    // Drop results from the previous query so a stale row can't be clicked
-    // and enrolled under the new search text during the debounce window.
-    setResults([]);
-    setSearching(true);
-    const t = setTimeout(async () => {
-      try {
-        const data = await adminFetch(
-          `/admin/customers?search=${encodeURIComponent(q)}&limit=8&suggest=1`,
-        );
-        if (!cancelled) setResults(data?.customers || []);
-      } catch {
-        if (!cancelled) setResults(null); // null = the search failed
-      } finally {
-        if (!cancelled) setSearching(false);
-      }
-    }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [search, selected]);
 
   // GET /admin/customers maps rows to camelCase (firstName/lastName); accept
   // snake_case too so a mapper change can't blank every result row.
@@ -432,10 +395,9 @@ function SendAutomationModal({ template, onClose, onSent }) {
               {searching && (
                 <div className="text-14 text-ink-secondary">Searching…</div>
               )}
-              {!searching && search.trim().length >= 2 && (
-                <CustomerSearchNote results={results} />
-              )}
-              {results?.length > 0 && (
+              {searchFailed && <div role="alert" className="text-14 text-alert-fg">Customers could not be searched. Change the text to try again.</div>}
+              {status === "done" && results.length === 0 && <div className="text-14 text-ink-secondary">No customers found.</div>}
+              {results.length > 0 && (
                 <div className="border-hairline border-zinc-200 rounded-sm divide-y divide-zinc-100 max-h-60 overflow-y-auto">
                   {renderWithDidYouMean(results, (c) => (
                     <button
@@ -443,7 +405,6 @@ function SendAutomationModal({ template, onClose, onSent }) {
                       type="button"
                       onClick={() => {
                         setSelected(c);
-                        setResults([]);
                       }}
                       className="w-full text-left px-3 py-2 hover:bg-zinc-50"
                     >
@@ -455,6 +416,7 @@ function SendAutomationModal({ template, onClose, onSent }) {
                       </div>
                     </button>
                   ))}
+                  <MoreMatches {...paging} />
                 </div>
               )}
             </>

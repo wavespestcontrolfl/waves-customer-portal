@@ -60,6 +60,9 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { ScheduleAccessSection } from './ScheduleAccess';
 import EmailBouncedNote from './EmailBouncedNote';
 import NoCardMark from '../admin/NoCardMark';
+import { renderWithDidYouMean } from '../admin/DidYouMean';
+import MoreMatches from '../admin/MoreMatches';
+import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import { VisitAddressAsk } from './AddressAskBox';
 import { useUiDensity } from '../ui';
 
@@ -1242,34 +1245,11 @@ export default function MobileAppointmentDetailSheet({
 function NewCallerLinkPanel({ serviceId, onLinked }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState(null);
-  const [searchFailed, setSearchFailed] = useState(false);
+  const search = useCustomerSuggestions(query, open);
   const [picked, setPicked] = useState(null);
   const [sendConfirmation, setSendConfirmation] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    const term = query.trim();
-    setResults(null);
-    setSearchFailed(false);
-    if (!open || term.length < 2) return undefined;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=10`)
-        .then((data) => {
-          if (cancelled) return;
-          setResults(Array.isArray(data?.customers) ? data.customers : []);
-          setSearchFailed(false);
-        })
-        .catch(() => {
-          if (cancelled) return;
-          setResults(null);
-          setSearchFailed(true);
-        });
-    }, 300);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [open, query]);
 
   const nameOf = (customer) => [customer.firstName, customer.lastName].filter(Boolean).join(' ') || 'This customer';
   const link = async () => {
@@ -1313,28 +1293,28 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
             value={query}
             onChange={(e) => { setQuery(e.target.value); setPicked(null); }}
           />
-          {searchFailed && (
+          {search.failed && (
             <div className="text-alert-fg" style={{ fontSize: 14 }}>The search did not load. Type again to retry.</div>
           )}
-          {Array.isArray(results) && results.length === 0 && (
+          {search.status === 'done' && search.results.length === 0 && (
             <div className="text-ink-secondary" style={{ fontSize: 14 }}>No customer matches.</div>
           )}
-          {Array.isArray(results) && results.length > 0 && (
-            <ul className="flex flex-col" style={{ gap: 4, listStyle: 'none', margin: 0, padding: 0 }}>
-              {results.map((customer) => (
-                <li key={customer.id}>
-                  <button
-                    type="button"
-                    aria-pressed={picked?.id === customer.id}
-                    onClick={() => setPicked(customer)}
-                    className={`w-full text-left border border-hairline border-solid rounded-sm px-3 ${picked?.id === customer.id ? 'border-[var(--waves-ocean)] bg-[var(--waves-ice)]' : 'border-[var(--border-default)] bg-[var(--surface-primary)]'}`}
-                    style={{ fontSize: 14, minHeight: 44 }}
-                  >
-                    {nameOf(customer)}{customer.phone ? ` · ${customer.phone}` : ''}{customer.address ? ` · ${customer.address}` : ''}
-                  </button>
-                </li>
+          {search.results.length > 0 && (
+            <div className="flex max-h-60 flex-col overflow-y-auto" style={{ gap: 4 }}>
+              {renderWithDidYouMean(search.results, (customer) => (
+                <button
+                  key={customer.id}
+                  type="button"
+                  aria-pressed={picked?.id === customer.id}
+                  onClick={() => setPicked(customer)}
+                  className={`w-full shrink-0 text-left border border-hairline border-solid rounded-sm px-3 ${picked?.id === customer.id ? 'border-[var(--waves-ocean)] bg-[var(--waves-ice)]' : 'border-[var(--border-default)] bg-[var(--surface-primary)]'}`}
+                  style={{ fontSize: 14, minHeight: 44 }}
+                >
+                  {nameOf(customer)}{customer.phone ? ` · ${customer.phone}` : ''}{customer.address ? ` · ${customer.address}` : ''}
+                </button>
               ))}
-            </ul>
+              <MoreMatches {...search.paging} />
+            </div>
           )}
           {picked && (
             <>

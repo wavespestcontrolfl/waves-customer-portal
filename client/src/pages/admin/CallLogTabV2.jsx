@@ -22,12 +22,13 @@
 //   silent truncation that hides recent calls.
 // - Disposition gap: missed calls that lack an operator-set
 //   disposition should surface in a clear "needs review" state.
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { callFailureMessage } from "../../components/admin/CallBridgeLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import {
   describeMatchedRecipient,
-  fetchRecipientMatches,
   isPhoneLikeRecipient,
   normalizeDirectPhoneInput,
   recipientSearchQuery,
@@ -722,7 +723,10 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const [callToSearch, setCallToSearch] = useState("");
   const [callToCustomerId, setCallToCustomerId] = useState(null);
   const [callToCustomerIdHint, setCallToCustomerIdHint] = useState(null);
-  const [callToResults, setCallToResults] = useState([]);
+  // The words the To box searches for: empty once a recipient is picked.
+  const [callToLookup, setCallToLookup] = useState("");
+  const callToFound = useCustomerSuggestions(callToLookup);
+  const callToResults = callToFound.results;
   const [callLimit, setCallLimit] = useState(CALL_PAGE);
   const [calling, setCalling] = useState(false);
   const [callResult, setCallResult] = useState(null);
@@ -733,8 +737,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const [processResult, setProcessResult] = useState(null);
   const [selected360Id, setSelected360Id] = useState(null);
   const didMountSearchRef = useRef(false);
-  const callToSearchSeqRef = useRef(0);
-  const callToAbortRef = useRef(null);
   // Dead-air voicemails are hidden from the voicemail bucket by default;
   // the Dead air button under the list flips this to reveal them.
   const [showDeadAir, setShowDeadAir] = useState(false);
@@ -897,9 +899,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
 
   useEffect(() => {
     loadCalls();
-    return () => {
-      callToAbortRef.current?.abort();
-    };
   }, []);
   useRetainedCallsRefresh(active, loadCalls);
   useEffect(() => { if (callLimit > CALL_PAGE) loadCalls(); }, [callLimit]);
@@ -941,9 +940,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       });
       assertCallInitiated(res, "Call could not be initiated.");
       setCallResult({ ok: true, text: "Call initiated. Your phone will ring shortly." });
-      callToAbortRef.current?.abort();
-      callToSearchSeqRef.current += 1;
-      setCallToResults([]);
+      setCallToLookup("");
       setCallTo("");
       setCallToSearch("");
       setCallToCustomerId(null);
@@ -1173,39 +1170,18 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                 type="text"
                 aria-label="Search by name or enter phone number"
                 value={callToSearch || callTo}
-                onChange={async (e) => {
+                onChange={(e) => {
                   const val = e.target.value;
-                  callToAbortRef.current?.abort();
-                  const seq = (callToSearchSeqRef.current += 1);
                   setCallToCustomerId(null);
                   setCallToCustomerIdHint(null);
-                  setCallToResults([]);
-                  const phoneLike = isPhoneLikeRecipient(val);
-                  if (phoneLike) {
+                  if (isPhoneLikeRecipient(val)) {
                     setCallTo(normalizeDirectPhoneInput(val));
                     setCallToSearch("");
                   } else {
                     setCallToSearch(val);
                     setCallTo("");
                   }
-                  const lookup = recipientSearchQuery(val);
-                  if (!lookup) return;
-                  const controller = new AbortController();
-                  callToAbortRef.current = controller;
-                  try {
-                    const customers = await fetchRecipientMatches({
-                      apiBase: API_BASE,
-                      query: lookup,
-                      signal: controller.signal,
-                    });
-                    if (seq === callToSearchSeqRef.current) {
-                      setCallToResults(customers || []);
-                    }
-                  } catch {
-                    if (seq === callToSearchSeqRef.current) {
-                      setCallToResults([]);
-                    }
-                  }
+                  setCallToLookup(recipientSearchQuery(val));
                 }}
                 className={cn(
                   callToSearch ? "" : "font-mono u-nums",
@@ -1226,15 +1202,13 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                         disabled={!selectable}
                         onClick={() => {
                           if (!selectable) return;
-                          callToAbortRef.current?.abort();
-                          callToSearchSeqRef.current += 1;
                           setCallTo(selection.phone);
                           setCallToCustomerId(selection.customerId);
                           setCallToCustomerIdHint(selection.customerIdHint);
                           setCallToSearch(
                             `${c.firstName} ${c.lastName} — ${selection.phone}`,
                           );
-                          setCallToResults([]);
+                          setCallToLookup("");
                         }}
                         className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] border-b border-zinc-200 last:border-0 hover:bg-zinc-50 disabled:opacity-60 disabled:cursor-not-allowed text-14"
                       >
@@ -1253,6 +1227,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                       </button>
                     );
                   })}
+                  <MoreMatches {...callToFound.paging} />
                 </div>
               )}
             </div>{" "}

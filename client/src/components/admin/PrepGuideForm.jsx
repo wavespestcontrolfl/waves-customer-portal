@@ -1,8 +1,10 @@
 // admin-ui-standard: v1
 import { SearchInput } from "../ui/SearchInput";
 import { renderWithDidYouMean } from "./DidYouMean";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
+import MoreMatches from "./MoreMatches";
 import { Button } from "../ui/Button";
 import { Radio } from "../ui/Radio";
 
@@ -66,39 +68,12 @@ export default function PrepGuideForm({ active, guide, initialSearch = "", initi
   const emailOnly = howTo || Boolean(again);
   const [channel, setChannel] = useState(initialChannel);
   const [search, setSearch] = useState(initialSearch);
-  const [results, setResults] = useState([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState(null);
   const [selected, setSelected] = useState(null);
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState(null);
   const sendInFlight = useRef(false);
 
-  useEffect(() => {
-    if (!active || selected || search.trim().length < 2) {
-      setResults([]);
-      setSearching(false);
-      setSearchError(null);
-      return undefined;
-    }
-    let cancelled = false;
-    setResults([]);
-    setSearching(true);
-    setSearchError(null);
-    const timer = setTimeout(async () => {
-      try {
-        const response = await adminFetch(`/admin/customers?search=${encodeURIComponent(search.trim())}&limit=8&suggest=1&view=compact`);
-        if (!response.ok) throw new Error("Couldn't search customers. Try again.");
-        const data = await response.json();
-        if (!cancelled) setResults(data.customers || []);
-      } catch (err) {
-        if (!cancelled) setSearchError(err.message);
-      } finally {
-        if (!cancelled) setSearching(false);
-      }
-    }, 250);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [active, search, selected]);
+  const { results, loading: searching, failed: searchFailed, status, paging } = useCustomerSuggestions(search, active && !selected);
 
   const handleSend = async (event) => {
     event.preventDefault();
@@ -160,19 +135,20 @@ export default function PrepGuideForm({ active, guide, initialSearch = "", initi
               onChange={(event) => { setSearch(event.target.value); setResult(null); }}
             />
             {searching && <p role="status" className="text-zinc-600">Searching…</p>}
-            {searchError && <p role="alert" className="text-alert-fg">{searchError}</p>}
-            {!searching && !searchError && search.trim().length >= 2 && !results.length && (
+            {searchFailed && <p role="alert" className="text-alert-fg">Couldn&apos;t search customers. Try again.</p>}
+            {status === "done" && !results.length && (
               <p className="text-zinc-600">No customers found.</p>
             )}
             <div className="empty:hidden border-hairline border-zinc-200 rounded-sm divide-y divide-zinc-100 max-h-60 overflow-y-auto">
               {renderWithDidYouMean(results, (customer) => (
                 <button key={customer.id} type="button" className="w-full text-left px-3 py-3 border-0 bg-transparent hover:bg-zinc-50 u-focus-ring"
-                  onClick={() => { setSelected(customer); setResults([]); setResult(null); }}>
+                  onClick={() => { setSelected(customer); setResult(null); }}>
                   <span className="block font-medium">{customerName(customer)}</span>
                   <span className="block text-zinc-600 break-all">{customer.email || "No email"}</span>
                   <span className="block text-zinc-600">{customer.phone || "No phone"}</span>
                 </button>
               ))}
+              <MoreMatches {...paging} />
             </div>
           </>
         )}
