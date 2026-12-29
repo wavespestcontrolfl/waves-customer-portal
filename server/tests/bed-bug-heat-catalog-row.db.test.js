@@ -16,8 +16,10 @@ jest.setTimeout(60000);
 const SKIP = !process.env.DATABASE_URL;
 const CHEMICAL = { key: 'bed_bug_treatment', name: 'Bed Bug Treatment Service' };
 const HEAT = { key: 'bed_bug_heat_treatment', name: 'Bed Bug Heat Treatment Service' };
-// One room, light, ready, single-family home of 1,500 sq ft: the engine's prices before this row existed.
-const SOLD = [['CHEMICAL', 449, CHEMICAL], ['HEAT', 1150, HEAT], ['HYBRID', 1400, HEAT]];
+// One room of 200 sq ft, light, ready, single-family home of 1,500 sq ft: the prices for a new quote, and for one made before
+// the prices of 2026-12-29, which it keeps.
+const SOLD = [['CHEMICAL', 549, CHEMICAL], ['HEAT', 1295, HEAT], ['HYBRID', 1545, HEAT]];
+const SOLD_BEFORE = [['CHEMICAL', 449, CHEMICAL], ['HEAT', 1150, HEAT], ['HYBRID', 1400, HEAT]];
 
 (SKIP ? describe.skip : describe)('bed bug heat work has its own catalog row (real PG)', () => {
   const migration = require('../models/migrations/20261228235700_bed_bug_heat_catalog_row');
@@ -31,12 +33,12 @@ const SOLD = [['CHEMICAL', 449, CHEMICAL], ['HEAT', 1150, HEAT], ['HYBRID', 1400
 
   const service = (key) => trx('services').where({ service_key: key }).first();
 
-  function quote(method) {
+  function quote(method, stamp = {}) {
     const { generateEstimate } = require('../services/pricing-engine');
     const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
     const engineResult = generateEstimate({
-      homeSqFt: 1500, stories: 1, lotSqFt: 8000, propertyType: 'single_family',
-      services: { bedBug: { method, rooms: 1, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily', equipment: 'INHOUSE', heatScope: 'ROOMS_ONLY' } },
+      homeSqFt: 1500, stories: 1, lotSqFt: 8000, propertyType: 'single_family', ...stamp,
+      services: { bedBug: { method, rooms: 1, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily', equipment: 'INHOUSE', heatScope: 'ROOMS_ONLY', heatAreaSqFt: 200 } },
     });
     return { engineResult, result: mapV1ToLegacyShape(engineResult) };
   }
@@ -74,8 +76,8 @@ const SOLD = [['CHEMICAL', 449, CHEMICAL], ['HEAT', 1150, HEAT], ['HYBRID', 1400
   }
 
   test.each(SOLD)('a new %s estimate at $%i books its own service', (method, price, row) => expectBooks(quote(method), price, row));
-  test.each(SOLD)('a %s estimate saved before the key books the same service at the same price', (method, price, row) => (
-    expectBooks(withoutKey(quote(method)), price, row)));
+  test.each(SOLD_BEFORE)('a %s estimate saved before the key books the same service at the same price', (method, price, row) => (
+    expectBooks(withoutKey(quote(method, { legacyBedBugPrices1228: true })), price, row)));
 
   const saved = (item) => ({ result: { oneTime: { total: 900, items: [], specItems: [{ price: 900, ...item }] } } });
 
@@ -120,7 +122,7 @@ const SOLD = [['CHEMICAL', 449, CHEMICAL], ['HEAT', 1150, HEAT], ['HYBRID', 1400
     expect(await service(HEAT.key)).toMatchObject({ id: before[0].id, is_active: false });
     expect((await service(CHEMICAL.key)).engine_keys).toEqual(['bed_bug', 'bed_bug_chemical', 'bed_bug_heat']);
     // Rolled back, the office form books heat on the bed bug row again.
-    expect((await officeLines(await saveEstimate(quote('HEAT'), 1150))).map((line) => line.serviceKey)).toEqual([CHEMICAL.key]);
+    expect((await officeLines(await saveEstimate(quote('HEAT'), 1295))).map((line) => line.serviceKey)).toEqual([CHEMICAL.key]);
     await migration.up(trx);
     expect(await service(HEAT.key)).toMatchObject({ id: before[0].id, is_active: true });
     expect((await service(CHEMICAL.key)).engine_keys).toEqual(['bed_bug', 'bed_bug_chemical']);

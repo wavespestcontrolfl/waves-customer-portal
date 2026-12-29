@@ -29,7 +29,7 @@ const { sendCustomerMessage } = require('../services/messaging/send-customer-mes
 
 jest.setTimeout(120000);
 
-const PERSON = { firstName: 'Nia', lastName: 'Sample', phone: '9415550142', email: 'nia@example.invalid', addressLine1: '12 Test Way', city: 'Bradenton', state: 'FL', zip: '34205', notes: 'Met at the next house.' };
+const PERSON = { firstName: 'Nia', lastName: 'Sample', phone: '7275550100', email: 'nia@example.invalid', addressLine1: '12 Test Way', city: 'Bradenton', state: 'FL', zip: '34205', notes: 'Met at the next house.' };
 
 postgres('a technician adds a customer against migrated PostgreSQL', () => {
   let database;
