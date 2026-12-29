@@ -44,7 +44,9 @@
  *     from a line-scoped product.
  *   - a product with no inventory_on_hand is skipped (same posture as
  *     deductProductInventory: no count → nothing to deduct).
- *   - negative stock is allowed (advisory, matches the chemical policy).
+ *   - none on hand, none left in the yard: an item short of one visit's use is
+ *     skipped, never taken below zero (the sticker was set up at 0). Nobody
+ *     entered this use, unlike a chemical a technician logged.
  *   - NEVER throws — the closeout must not depend on this.
  */
 const logger = require('./logger');
@@ -114,6 +116,8 @@ function kitProducts(db) {
     .select('id', 'name', 'per_completion_usage', 'per_completion_service_lines', 'inventory_on_hand', 'inventory_unit');
 }
 
+const noneOnHand = (product) => Number(product.inventory_on_hand) < Number(product.per_completion_usage);
+
 // Why the LOCKED row is not deductible now, or null. Eligibility is
 // re-derived from the locked row: a retire or a service-line edit between
 // the scan and the lock must not deduct (pre-push codex P1).
@@ -124,6 +128,7 @@ function lockedSkipReason(locked, serviceLine) {
   if (!Number.isFinite(usage) || usage <= 0) return 'no_usage';
   if (locked.inventory_on_hand == null || locked.inventory_on_hand === '') return 'no_on_hand';
   if (!Number.isFinite(Number(locked.inventory_on_hand))) return 'non_numeric_on_hand';
+  if (noneOnHand(locked)) return 'none_on_hand';
   return null;
 }
 
@@ -165,7 +170,8 @@ async function lookupSettled(db, { scheduledServiceId, serviceLine }) {
     const products = await kitProducts(db);
     // A corrupt scope is owed too (its hand-off is a product bell the retry
     // may never have reached): fail closed, keep the visit bell.
-    const owed = products.filter((p) => parseLines(p.per_completion_service_lines) === INVALID_LINES || appliesToLine(p.per_completion_service_lines, serviceLine));
+    // An item with none on hand is never taken, so it has no movement to wait for.
+    const owed = products.filter((p) => !noneOnHand(p)).filter((p) => parseLines(p.per_completion_service_lines) === INVALID_LINES || appliesToLine(p.per_completion_service_lines, serviceLine));
     for (const p of owed) {
       if (!await db('product_inventory_movements').where({ product_id: p.id, scheduled_service_id: scheduledServiceId, movement_type: 'usage' }).first('id')) return false;
     }

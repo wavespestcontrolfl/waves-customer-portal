@@ -303,6 +303,13 @@ describe('service-line scope', () => {
   });
 });
 
+test('none on hand → skipped, never below zero (the sticker was set up at 0)', async () => {
+  const { db, updates, inserts } = fakeDb({ products: [{ ...sign, inventory_on_hand: '0.0000' }] });
+  const res = await consumeCompletionSupplies(db, args);
+  expect(res.skipped).toEqual([{ productId: 'prod-sign', reason: 'none_on_hand' }]);
+  expect([updates, inserts]).toEqual([[], []]);
+});
+
 test('no inventory_on_hand → skipped, no movement', async () => {
   const { db, updates, inserts } = fakeDb({ products: [{ ...sign, inventory_on_hand: null }] });
   const res = await consumeCompletionSupplies(db, args);
