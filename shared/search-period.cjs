@@ -28,8 +28,14 @@ function calendarDay(year, month, date) {
   return day === `${year}-${String(month).padStart(2, '0')}-${String(date).padStart(2, '0')}` ? day : null;
 }
 
-// With no year typed: the last time it came round, or with `ahead` (a calendar) the nearest time, past or coming.
-function yearMeant(startIn, today, ahead) {
+// With no year typed: the last time it came round, or with `ahead` (a calendar) the nearest time, past or coming. In a
+// range, `after` is the start its end follows, and `before` the end its start comes before.
+function yearMeant(startIn, { today, ahead, after, before }) {
+  if (after || before) {
+    const near = Number((after || before).slice(0, 4));
+    const fits = after ? startIn(near) >= after : startIn(near) && startIn(near) <= before;
+    return fits ? near : near + (after ? 1 : -1);
+  }
   const thisYear = Number(today.slice(0, 4));
   const years = [thisYear, thisYear - 1, ...(ahead ? [thisYear + 1] : [])].filter((year) => startIn(year) && (ahead || startIn(year) <= today));
   const away = (year) => Math.abs(ms(startIn(year)) - ms(today));
@@ -37,14 +43,14 @@ function yearMeant(startIn, today, ahead) {
   return years[0] ?? thisYear;
 }
 
-function dated(month, date, typedYear, { today, ahead }) {
+function dated(month, date, typedYear, when) {
   if (typedYear) return calendarDay(Number(typedYear) + (Number(typedYear) < 100 ? 2000 : 0), month, date);
-  return calendarDay(yearMeant((year) => calendarDay(year, month, date), today, ahead), month, date);
+  return calendarDay(yearMeant((year) => calendarDay(year, month, date), when), month, date);
 }
 
-function monthTyped(word, typedYear, { today, ahead }) {
+function monthTyped(word, typedYear, when) {
   const index = monthIndex(word);
-  return monthRun(Number(typedYear) || yearMeant((year) => monthRun(year, index).from, today, ahead), index);
+  return monthRun(Number(typedYear) || yearMeant((year) => monthRun(year, index).from, when), index);
 }
 
 function unitRun(which, unit, today) {
@@ -131,6 +137,20 @@ function bounded(word, { from, to }, last = null) {
   return { from, to: last || to };
 }
 
+// The first day in the text and the end of its range, if one follows. The two share the years nobody typed.
+function readRange(text, when) {
+  const first = firstRun(text, when);
+  if (!first) return {};
+  const rest = text.slice(first.end);
+  const read = (more) => firstRun(rest, { ...when, ...more });
+  const typed = read();
+  if (!typed || !THROUGH.test(rest.slice(0, typed.at))) return { first };
+  const second = [typed, read({ after: first.run.from })].find((end) => end?.at === typed.at && end.run.to >= first.run.from);
+  if (second) return { first, second };
+  const earlier = firstRun(text, { ...when, before: typed.run.to });
+  return earlier?.at === first.at && typed.run.to >= earlier.run.from ? { first: earlier, second: typed } : { first };
+}
+
 // 'invoice since dec 1' -> { from: '2026-12-01', to: null, words: 'invoice' }. No day typed: both null, words as typed.
 // `ahead` is for a calendar, where "jan 5" said in December is next week.
 function readSearchPeriod(raw, today, { ahead = false } = {}) {
@@ -138,12 +158,10 @@ function readSearchPeriod(raw, today, { ahead = false } = {}) {
   const typed = cleanSearchInput(raw);
   // Words in quotes are looked for as they stand: "last week" there is no day.
   const text = typed.replace(/"[^"]*"/g, (quoted) => '\u0000'.repeat(quoted.length));
-  const first = firstRun(text, when);
+  const { first, second } = readRange(text, when);
   if (!first) return { from: null, to: null, words: typed };
   const before = LEAD.exec(text.slice(0, first.at));
   const lead = before || START.exec(text.slice(first.at, first.end));
-  const next = firstRun(text.slice(first.end), when);
-  const second = next && THROUGH.test(text.slice(first.end, first.end + next.at)) && next.run.to >= first.run.from ? next : null;
   const end = first.end + (second?.end || 0);
   const start = before ? before.index : first.at;
   const words = `${typed.slice(0, start)} ${typed.slice(end)}`.trim().replace(/\s+/g, ' ');

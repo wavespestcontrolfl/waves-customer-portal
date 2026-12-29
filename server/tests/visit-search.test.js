@@ -15,6 +15,8 @@ test.each([
   ['smith friday', 'smith', undefined, '2027-01-01', '2027-01-01', false, false],
   ['last friday', '', undefined, '2026-12-25', '2026-12-25', false, true],
   ['smith until friday', 'smith', undefined, TODAY, '2027-01-01', false, false],
+  ['smith june 1 to june 30', 'smith', undefined, '2027-06-01', '2027-06-30', false, false],
+  ['smith dec 20 to jan 5', 'smith', undefined, '2026-12-20', '2027-01-05', false, false],
   ['smith until dec 1', 'smith', undefined, EVER, '2026-12-01', false, true],
   ['jan smith', 'jan smith', undefined, TODAY, null, true, false],
 ])('%s', (typed, search, status, from, to, upcomingOnly, newestFirst) => {

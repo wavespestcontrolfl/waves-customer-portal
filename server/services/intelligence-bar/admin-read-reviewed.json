@@ -1259,9 +1259,11 @@
       "unresolved": [
         "services/invoice.js#database.transaction",
         "services/invoice.js#read",
+        "shared/search-period.cjs#iso (depth limit)",
+        "shared/search-period.cjs#ms (depth limit)",
         "shared/search-period.cjs#startIn"
       ],
-      "hash": "a6da35eae0d9d2ba01d4cf2933df042a"
+      "hash": "a2bd300da247bdec35585634493ce080"
     },
     {
       "endpoint": "/admin/invoices/:id",
@@ -2112,7 +2114,6 @@
         "credential_table:scheduled_services",
         "effect_call:saveTimePromiseGuardLive",
         "effect_call:sendKey",
-        "effect_call:startIn",
         "effect_call:startOfETDay",
         "effect_call:stopPromise",
         "write:transaction"
@@ -2145,11 +2146,17 @@
         "services/no-show-detector.js#withdrawnOf",
         "services/property-notification-prefs.js#isQuietRelationship (depth limit)",
         "services/reminder-24h-channel.js#isReminder24hAlwaysEmailEnabled (depth limit)",
+        "shared/search-period.cjs#calendarDay (depth limit)",
         "shared/search-period.cjs#iso (depth limit)",
+        "shared/search-period.cjs#monthIndex (depth limit)",
+        "shared/search-period.cjs#monthRun (depth limit)",
         "shared/search-period.cjs#ms (depth limit)",
-        "shared/search-period.cjs#startIn"
+        "shared/search-period.cjs#oneDay (depth limit)",
+        "shared/search-period.cjs#shift (depth limit)",
+        "shared/search-period.cjs#yearMeant (depth limit)",
+        "shared/search-period.cjs#yearRun (depth limit)"
       ],
-      "hash": "2cc3d2944f017714a9e16700163f9596"
+      "hash": "561baa7898188f407c6d52c190bb1510"
     },
     {
       "endpoint": "/admin/schedule/next-visit",

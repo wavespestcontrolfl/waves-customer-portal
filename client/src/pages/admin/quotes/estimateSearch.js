@@ -9,7 +9,7 @@ import { etDateString } from "../../../lib/timezone";
 
 // [list, the words a link or a row of the Open chart puts in the box, what else finds it]. The first match wins.
 const LISTS = [
-  ["call_today", "Call today", /\b(calls? today|today s calls|calls? list|to call)\b/],
+  ["call_today", "Call today", /\b(calls?\W+today|today\W?s\W+calls|calls?\W+list|to\W+call)\b/i],
   ["follow_up_overdue", "Follow-up overdue", /\bfollow ?ups?( overdue)?\b/],
   ["going_cold", "Going cold", /\bgoing cold\b/],
   ["pricing_warning", "Pricing warnings", /\bpricing warnings?\b/],
@@ -55,7 +55,7 @@ export function readEstimateSearch(text, now = Date.now()) {
   };
   // "Call today" is a list, not a day.
   const callToday = take(LISTS[0][2]);
-  const { from, to, words: undated } = callToday ? { words } : readPeriod(text, now);
+  const { from, to, words: undated } = readPeriod(text.replace(LISTS[0][2], " "), now);
   words = normalizeSearchText(undated);
   const list = callToday ? LISTS[0][0] : LISTS.find(([, , re]) => take(re))?.[0] || "all";
   const period = from || to ? { from, to } : null;

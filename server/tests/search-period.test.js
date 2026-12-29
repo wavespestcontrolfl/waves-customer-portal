@@ -37,6 +37,11 @@ test.each([
   ['last month to today', '2026-11-01', '2026-12-29', ''],
   ['in december 2025', '2025-12-01', '2025-12-31', ''],
   ['gate between dec 1 and dec 5', '2026-12-01', '2026-12-05', 'gate'],
+  // An end with no year follows its start; a start with no year comes before an end that has one.
+  ['nov 15 to jan 15', '2026-11-15', '2027-01-15', ''],
+  ['dec 1 to dec 30', '2026-12-01', '2026-12-30', ''],
+  ['dec 1 to dec 5 2025', '2025-12-01', '2025-12-05', ''],
+  ['in march 2026 to feb 2025', '2026-03-01', '2026-03-31', 'to feb 2025'],
   ['since dec 1 until dec 5', '2026-12-01', '2026-12-05', ''],
   ['after 12/1 to 12/5', '2026-12-02', '2026-12-05', ''],
   ['signed report since december', '2026-12-01', null, 'signed report'],
@@ -72,4 +77,8 @@ test('on a calendar a day with no year is the nearest one, and "this friday" is 
 // Names, house numbers and other numbers stay words.
 test.each(['may smith', 'jan smith', 'april', 'june allen', 'august way', '1450 main', '2/30', '13/40', '#12/19', 'bid 24/7', '941-555-0100', '555-1234', '100 days inn', 'marching', 'november@example.com', 'see you tomorrow', 'next week', 'invoice_2026-12-01.pdf', '2026-12-01_invoice.pdf', 'invoice 2026-12-01.pdf', 'report.12/1/2026', '"last week"', ''])('%s is no date', (typed) => {
   expect(read(typed)).toEqual([null, null, typed]);
+});
+
+test('a February 29 with no such day in the next year ends no range', () => {
+  expect(readSearchPeriod('june 1 2028 to feb 29', '2028-12-29')).toEqual({ from: '2028-06-01', to: '2028-06-01', words: 'to feb 29' });
 });

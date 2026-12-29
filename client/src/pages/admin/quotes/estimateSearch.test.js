@@ -23,6 +23,7 @@ describe("readEstimateSearch", () => {
 
   it.each([
     ["Call today.", "call_today", ""],
+    ["today's calls ann", "call_today", "ann"],
     ["draft smith", "drafts", "smith"],
     ["archive", "archived", ""],
     ["no reason", "pick_reason", ""],
@@ -33,6 +34,13 @@ describe("readEstimateSearch", () => {
 
   it.each([["oldest", "oldest"], ["won highest first", "amount-desc"], ["lowest", "amount-asc"], ["newest", "newest"]])(
     "%s sets the order", (text, sort) => expect(readEstimateSearch(text)).toMatchObject({ sort, words: "" }));
+});
+
+it("takes Call today and a period together", () => {
+  expect(readEstimateSearch("call today last month ann", new Date("2026-12-31T18:00:00Z"))).toMatchObject({
+    list: "call_today", period: { from: "2026-11-01", to: "2026-11-30" }, words: "ann",
+  });
+  expect(readEstimateSearch("call today").period).toBeNull();
 });
 
 it.each([
