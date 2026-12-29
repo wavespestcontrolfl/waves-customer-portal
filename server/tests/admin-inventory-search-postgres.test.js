@@ -143,4 +143,10 @@ postgres('Inventory product search (live Postgres)', () => {
     expect(products.total).toBe((await search({ listed: '1' })).total);
     expect(products.lowStock).toBe((await search({ listed: '1', stock: 'low' })).total);
   });
+
+  test('Archived still lists an archived product, which is switched off with no stock', async () => {
+    await addProduct('Zzarchived', { active: false, archived_at: new Date() });
+    expect((await search({ listed: '1', stock: 'archived' })).names).toContain('Zzarchived');
+    expect((await search({ listed: '1' })).names).not.toContain('Zzarchived');
+  });
 });

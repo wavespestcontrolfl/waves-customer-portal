@@ -1,11 +1,13 @@
 ---
 title: AI Call Triage — Discovery + Strategy v2
-status: implementation contract (post-ChatGPT review)
+status: record of the April 2026 plan, not a list of work to do
 date: 2026-04-29
 author: Claude Code (Opus 4.7) + Adam + ChatGPT review
 ---
 
 # AI Call Triage — Discovery + Strategy v2
+
+> **Record of April 2026.** The tables this plan describes were built, and code comments cite its sections. Its line numbers, counts, "today" notes and PR plan are from then, and some files it names were never built or have other names. Read the code for how calls work now.
 
 > **Read this if you have 60 seconds.**
 > The naive prompt asks Claude Code to "build a call-triage pipeline." ~80% of that pipeline is already shipping (Twilio webhooks → Gemini extraction → routing into customers/appointments + SMS confirmations). The actual gap is **silent hallucinations writing to canonical customer/appointment data with no audit and no second-source check**. Strategy v2 inserts a deterministic enrichment layer (Google **Address Validation** API, behind a provider abstraction) and an evidence-based Anthropic validation layer between the existing Gemini extraction and the existing routing branches, plus an outbox for SMS, a `route_decisions` immutable record, a `customer_field_candidates` staging table, a `triage_items` review queue (decoupled from `scheduled_services.status`), Twilio signature validation across all 5 webhooks, and an FL-consent recording disclosure fix in the inbound greeting. Phased across 4 reversible PRs.

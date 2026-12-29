@@ -20,6 +20,8 @@ const APP_VOICE_URL =
 const VOICE_FALLBACK_URL =
   process.env.TWILIO_EXPECTED_VOICE_FALLBACK_URL || 'https://images-2066.twil.io/voice-fallback.xml';
 const PORTAL_ORIGIN = new URL(APP_VOICE_URL).origin;
+// The staff-only Waves Tech voice line (TECH_VOICE_NUMBER) has its own webhook in both modes; /voice refuses its calls.
+const TECH_VOICE_URL = `${PORTAL_ORIGIN}/api/webhooks/twilio/tech-voice`;
 
 function studioVoiceUrl(accountSid) {
   return `https://webhooks.twilio.com/v1/Accounts/${accountSid}/Flows/${FLOW_SID}`;
@@ -32,6 +34,7 @@ function expectedVoiceUrl(mode) {
 }
 
 function voiceUrlMatches(url, mode) {
+  if (mode === 'tech-voice') return String(url || '') === TECH_VOICE_URL;
   if (mode === 'app') return String(url || '') === APP_VOICE_URL;
   return String(url || '').includes(`/Flows/${FLOW_SID}`);
 }
@@ -97,6 +100,7 @@ function routingDrift(resource, contract = APP_ROUTING) {
 module.exports = {
   FLOW_SID,
   APP_VOICE_URL,
+  TECH_VOICE_URL,
   APP_ROUTING,
   SMS_ROUTING,
   SANDBOX_ROUTING,

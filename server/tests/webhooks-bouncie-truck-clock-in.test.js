@@ -396,7 +396,7 @@ describe('Bouncie tracking webhook, engine-off arrival', () => {
     test('reconciles a delayed trip-data awaiting_engine_off against an already-logged same-trip trip-end', async () => {
       const sampleAt = msBefore(4 * 1000);
       const logTable = installReconcileDb([
-        { id: 90, payload: JSON.stringify(TRIP_END_NO_GPS) },
+        { id: 90, payload: JSON.stringify(TRIP_END_NO_GPS), webhook_verified: true },
       ]);
       const syncedStatus = { ...TECH_STATUS, lat: 27.4387, lng: -82.3719, location_updated_at: sampleAt };
       pingTechLocation.mockResolvedValue(syncedStatus);
@@ -430,14 +430,60 @@ describe('Bouncie tracking webhook, engine-off arrival', () => {
           last_location_gap_s: 4,
         }),
       });
-      // Clock-in receives the arrival result with the verified trip-data point timestamp.
+      // Paid time starts at the engine-off, not at the earlier sample.
       expect(truckClockIn.maybeClockInFromTruck).toHaveBeenCalledWith(expect.objectContaining({
         eventType: 'trip-data',
-        point: expect.objectContaining({ reported_at: sampleAt }),
+        point: expect.objectContaining({ lat: 27.4387, lng: -82.3719, reported_at: ENDED_AT }),
         arrival: { ok: true, arrivalMarked: true, serviceId: 'svc-1' },
         verified: true,
       }));
       expect(logTable.update).toHaveBeenCalledWith({ processed: true });
+    });
+
+    test.each([
+      ['a verified engine-off 8 minutes later sets the start', true, true, true],
+      ['an engine-off that was not verified never sets a paid start', false, true, false],
+      ['a late sample that was not verified never sets a paid start', true, false, false],
+    ])('%s', async (_label, tripEndVerified, sampleVerified, expected) => {
+      const sampleAt = msBefore(8 * 60 * 1000);
+      installReconcileDb([{ id: 90, payload: JSON.stringify(TRIP_END_NO_GPS), webhook_verified: tripEndVerified }]);
+      pingTechLocation.mockResolvedValue({ ...TECH_STATUS, location_updated_at: sampleAt });
+      gpsArrivalDetector.maybeMarkArrivedFromGps
+        .mockResolvedValueOnce({ ok: false, reason: 'awaiting_engine_off' })
+        .mockResolvedValueOnce({ ok: true, arrivalMarked: true, serviceId: 'svc-1' });
+
+      await router._test.processTrackingEvent({
+        logId: 91,
+        eventType: 'tripData',
+        payload: { eventType: 'tripData', imei: 'imei-1', transactionId: 't-1', data: [{ timestamp: sampleAt, speed: 1, gps: { lat: 27.3, lon: -82.5 } }] },
+        verified: sampleVerified,
+      });
+
+      expect(truckClockIn.maybeClockInFromTruck).toHaveBeenCalledTimes(1);
+      expect(truckClockIn.maybeClockInFromTruck).toHaveBeenCalledWith(expect.objectContaining({
+        point: expect.objectContaining({ reported_at: ENDED_AT }), verified: expected,
+      }));
+    });
+
+    test('an engine-off that marks no arrival leaves clock-in with the sample as it came', async () => {
+      const sampleAt = msBefore(4 * 1000);
+      installReconcileDb([{ id: 90, payload: JSON.stringify(TRIP_END_NO_GPS), webhook_verified: true }]);
+      pingTechLocation.mockResolvedValue({ ...TECH_STATUS, location_updated_at: sampleAt });
+      const waiting = { ok: false, reason: 'awaiting_engine_off' };
+      gpsArrivalDetector.maybeMarkArrivedFromGps
+        .mockResolvedValueOnce(waiting)
+        .mockResolvedValueOnce({ ok: false, reason: 'engine_off_outside_radius' });
+
+      await router._test.processTrackingEvent({
+        logId: 91,
+        eventType: 'tripData',
+        payload: { eventType: 'tripData', imei: 'imei-1', transactionId: 't-1', data: [{ timestamp: sampleAt, speed: 1, gps: { lat: 27.3, lon: -82.5 } }] },
+        verified: true,
+      });
+
+      expect(truckClockIn.maybeClockInFromTruck).toHaveBeenCalledWith(expect.objectContaining({
+        point: expect.objectContaining({ reported_at: sampleAt }), arrival: waiting, verified: true,
+      }));
     });
 
     test('reconciles a 1-point blank-speed trip-data arriving within 60s before its logged trip-end', async () => {

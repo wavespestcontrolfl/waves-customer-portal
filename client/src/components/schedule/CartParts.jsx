@@ -124,12 +124,20 @@ export function StoreHead({ store, right }) {
   );
 }
 
+// Why an order stopped. Where a new Order fixes it (`byHand` false, from the server), it says so: the reason alone read like a fault.
+const stoppedText = ({ state, why, name, byHand }) => {
+  const reason = name ? `${why}: ${name}` : why;
+  if (state !== 'stopped' || byHand !== false) return reason;
+  const said = /^not ordered/i.test(reason) ? reason : `Not ordered: ${reason[0].toLowerCase()}${reason.slice(1)}`;
+  return `${said}. Tap Order to try again.`;
+};
+
 // The store's own answer to Order (owner 2026-12-23): its total for these lines, and Buy at exactly that. `branch` is said
 // here only where there is no choice of branches next to it.
 export function StoreQuote({ quote, store, branch, buying, disabled, onBuy }) {
   if (!quote) return null;
   if (quote.state === 'asked') return <ActionFeedback>Checking price...</ActionFeedback>;
-  const why = quote.why && <ActionFeedback error>{quote.name ? `${quote.why}: ${quote.name}` : quote.why}</ActionFeedback>;
+  const why = quote.why && <ActionFeedback error>{stoppedText(quote)}</ActionFeedback>;
   if (quote.totalCents == null) return why;
   // Everything in stock is the normal case, and Buy says the amount: neither is said again.
   const ready = quote.state === 'ready';

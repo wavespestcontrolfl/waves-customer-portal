@@ -1,5 +1,7 @@
 # ConversationRelay → Autonomous Booking — Integration Plan
 
+> **Retired 2026-11-29.** This is the plan for the old Sandy. Production AI calls now go to GPT-Live, behind `GATE_VOICE_GPT_LIVE_PRODUCTION` (`docs/gates-and-env.md`). Kept because the shared code in `server/services/voice-agent/` is still used and its comments cite this page.
+
 Status: **Phase 0 built (dark, gated off)** + **no-answer backstop wired into `/voice` (gated, fail-closed)** · Owner: Waves · Lane started 2026-06-27
 
 For the short, current summary — capabilities, permissions, env/config

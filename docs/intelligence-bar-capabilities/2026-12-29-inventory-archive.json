@@ -1,0 +1,28 @@
+[
+  {
+    "id": "929a246d71b12a1050de0574",
+    "module": "inventoryCompactHelpers.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/inventoryCompactHelpers.jsx",
+      "line": 327,
+      "handler": "send"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/inventory/:param:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Fo2oSTyMjIv3T-m-jYg829BrycNoGAM0qEiGllmO48Q",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/InventoryPage.archive.test.jsx",
+      "client/src/pages/admin/InventoryPage.delete-confirm.test.jsx",
+      "server/tests/admin-inventory-products-postgres.test.js"
+    ],
+    "exception": {
+      "review": "2026-12-29: one request line for three owner actions on a product: DELETE /:id (moved here unchanged from deleteProduct in InventoryPage.jsx), POST /:id/archive and POST /:id/restore. Traced to server/routes/admin-inventory.js; all three are requireAdmin.",
+      "reason": "Operator-only, one product at a time. Delete and Archive sit behind an on-screen confirm, and Restore undoes Archive. No Intelligence Bar capability is claimed for them."
+    }
+  }
+]

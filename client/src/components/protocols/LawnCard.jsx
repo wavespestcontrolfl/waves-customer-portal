@@ -4,6 +4,8 @@
 // equipment, the spots known here and the next visit come from server/services/lawn-card.js.
 import React, { useContext, useEffect, useReducer, useState } from "react";
 import { Package } from "lucide-react";
+import { genericFirst } from "@generic-first";
+import { genericForProduct } from "../../lib/approved-product-generics";
 import { fieldName } from "../../lib/field-names";
 import { amountText, spotText } from "../../lib/lawn-doses";
 import { measureWith } from "../../lib/measure-with";
@@ -23,7 +25,13 @@ const G_PER_OZ = 28.3495;
 const Picture = ({ url, name }) => (url ? <ProductPhoto url={url} size={56} enlarge={name} />
   : <span className="flex h-14 w-14 shrink-0 items-center justify-center text-ink-secondary"><Package size={28} aria-hidden /></span>);
 // A tap on the picture shows it large, except on a row that itself opens something.
-const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={<Picture url={url} name={row.onOpen ? undefined : name} />} />;
+const Item = ({ url, name, pictured = name, ...row }) => <OpenRow name={name} {...row} picture={<Picture url={url} name={row.onOpen ? undefined : pictured} />} />;
+// The approved cheaper generic first, its brand as the backup (owner 2026-12-28). A brand that stays first shows alone.
+const shown = (product) => {
+  const { name, tag, swapped } = genericFirst(fieldName(product), genericForProduct(product));
+  return swapped ? { first: name, both: name + tag } : { first: fieldName(product), both: fieldName(product) };
+};
+const Product = ({ name, ...row }) => <Item name={shown(name).both} pictured={fieldName(name)} {...row} />;
 const sqftText = (sqft) => `${Math.round(sqft).toLocaleString("en-US")} sq ft`;
 const pounds = (lb) => `${Number(lb.toFixed(2))} lb`;
 
@@ -103,7 +111,7 @@ function wholeRows(whole, products, visitId) {
     return [{ ...row, planned, water, dial: spreader, value: planned && amountText(planned) }];
   });
 }
-const Whole = ({ rows }) => rows.map(({ name, picture, note, value }) => <Item key={name} url={picture} name={fieldName(name)} note={note} value={value} />);
+const Whole = ({ rows }) => rows.map(({ name, picture, note, value }) => <Product key={name} url={picture} name={name} note={note} value={value} />);
 
 function Bring({ ways, rows, gear, pictures, chinch, layer }) {
   const [opens, page] = useEquipmentSteps(Object.fromEntries(Object.entries(gear).map(([key, { steps }]) => [key, steps])), layer);
@@ -176,7 +184,7 @@ function Spray({ rows, onStop }) {
     </RowCard>
     {today.length > 0 && <RowCard title="Full tank">
       <OpenRow name="Water" value={`${TANK_GAL} gal`} />
-      {today.map((row) => <OpenRow key={row.name} name={fieldName(row.name)} value={tankAmount(row)} />)}
+      {today.map((row) => <OpenRow key={row.name} name={shown(row.name).both} value={tankAmount(row)} />)}
     </RowCard>}
     <KeepOff stains={rows.some(({ stains }) => stains)} />
     <SheetRows title="If it lands on pavement" lines={["Rinse it onto the grass before it dries", "Never toward a street or drain"]} />
@@ -199,7 +207,7 @@ function Weeds({ weeds, rateFor }) {
   const row = ({ name, picture, rate }, note) => {
     const own = rateFor(name, rate, "Weeds");
     const value = inTank(own, PACK_GAL, { cup: name === "Celsius WG" });
-    return <Item key={name} url={picture} name={fieldName(name)} note={[note || measureWith(name, value), own.note].filter(Boolean).join(". ") || null} value={value} />;
+    return <Product key={name} url={picture} name={name} note={[note || measureWith(shown(name).first, value), own.note].filter(Boolean).join(". ") || null} value={value} />;
   };
   const { gal } = rateFor(weeds.mix[0].name, weeds.mix[0].rate, "Weeds");
   return <>
@@ -222,7 +230,7 @@ const SpotUse = ({ use, see, rateFor }) => {
   const { title, value, note } = useAmount(use, see, rateFor);
   return <>
     <RowCard title={use.when || title}>
-      <Item url={use.picture} name={fieldName(use.product)} note={[use.when && title !== "Use" && title, note].filter(Boolean).join(". ") || null} value={value} />
+      <Product url={use.picture} name={use.product} note={[use.when && title !== "Use" && title, note].filter(Boolean).join(". ") || null} value={value} />
     </RowCard>
     <SheetRows title="How" lines={use.how} />
     <SheetRows title="Do not use" lines={use.stop} />
@@ -240,7 +248,7 @@ function Spots({ weeds, spots, seen, open, go, onOpen, rateFor }) {
     </>;
   }
   const all = [weeds && { see: "Weeds", picture: weeds.mix[0].picture, note: weeds.alone ? "Celsius alone" : "Celsius mix" },
-    ...spots.map(({ see, note, uses }) => ({ see, picture: uses[0].picture, note: [note, uses.map(({ product }) => fieldName(product)).join(", ")].filter(Boolean).join(". ") }))].filter(Boolean);
+    ...spots.map(({ see, note, uses }) => ({ see, picture: uses[0].picture, note: [note, uses.map(({ product }) => shown(product).first).join(", ")].filter(Boolean).join(". ") }))].filter(Boolean);
   const row = ({ see, picture, note }) => <Item key={see} url={picture} name={see} note={[seen[see], note].filter(Boolean).join(". ")} onOpen={() => onOpen(see)} />;
   const known = all.filter(({ see }) => seen[see]);
   return <>

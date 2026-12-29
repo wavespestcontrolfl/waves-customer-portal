@@ -114,6 +114,11 @@ npm run twilio:inbound:set-url -- --mode=app --apply
 npm run twilio:inbound:audit -- --mode=app --expected-drift=0 --days=1
 ```
 
+Without `--number`, the command covers every number in `server/config/twilio-numbers.js`. That
+includes the Waves Tech voice line when `TECH_VOICE_NUMBER` is set. That line has its own URL,
+`/api/webhooks/twilio/tech-voice`: pointed at the shared one, its calls are refused. While it is
+set up, change one number at a time with `--number`.
+
 Do not edit the Studio Flow as if it were production primary. If Studio is
 modified for rollback readiness, export a fresh snapshot and document why.
 

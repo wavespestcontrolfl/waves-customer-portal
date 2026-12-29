@@ -158,7 +158,7 @@ export function ProductNameButton({ product, expanded }) {
       <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
         <span className="inv-row-name">
           {label}
-          {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
+          {product.active === false && !product.archivedAt && <span className="inv-row-inactive"> · Inactive</span>}
           {product.missingDocuments?.length > 0 && <span className="block text-alert-fg">{product.missingDocuments.join(", ")}</span>}
         </span>
       </button>
@@ -187,6 +187,7 @@ function productFilters(products, canAuthor) {
     ...(canAuthor ? [
       { key: "priced", label: "Priced", value: products.priced },
       { key: "needs_price", label: "Needs Price", value: products.needsPrice },
+      { key: "archived", label: "Archived", value: products.archived },
     ] : []),
   ];
 }
@@ -305,5 +306,52 @@ export function ConfirmDeleteDialog({ title, action, onCancel, onConfirm, childr
         </div>
       </DialogFooter>
     </Dialog>
+  );
+}
+
+const PRODUCT_QUESTIONS = {
+  Delete: { method: "DELETE", path: "", done: "Deleted", says: "This also deletes its vendor prices and price history. It cannot be undone." },
+  Archive: { method: "POST", path: "/archive", done: "Archived", says: "It leaves Inventory and can no longer be picked. Its history stays, and you can restore it from Archived." },
+};
+
+// An opened product's buttons. An archived one is only restored; it is changed once it is back.
+export function ProductRowActions({ product, expanded, onEdit, onChanged, showToast }) {
+  const [asking, setAsking] = useState(null);
+  const [restoring, setRestoring] = useState(false);
+  const question = PRODUCT_QUESTIONS[asking];
+  const send = async (path, method, done) => {
+    await adminFetch(`/admin/inventory/${product.id}${path}`, { method });
+    showToast(`${done} ${product.name}`);
+    setAsking(null);
+    onChanged();
+  };
+  const restore = async () => {
+    setRestoring(true);
+    try {
+      await send("/restore", "POST", "Restored");
+    } catch (e) {
+      showToast(`Failed: ${e.message}`);
+      setRestoring(false);
+    }
+  };
+  return (
+    <div onClick={(e) => e.stopPropagation()} className="grid auto-cols-fr grid-flow-col gap-2 xl:flex xl:justify-end xl:gap-1">
+      {product.archivedAt ? <Button variant="row" loading={restoring} onClick={restore}>Restore</Button> : (
+        <>
+          {expanded && Object.keys(PRODUCT_QUESTIONS).map((label) => <Button key={label} variant="ghost" onClick={() => setAsking(label)}>{label}</Button>)}
+          <Button variant="row" onClick={onEdit}>Edit</Button>
+        </>
+      )}
+      {question && (
+        <ConfirmDeleteDialog
+          title={`${asking} ${product.name}?`}
+          action={`${asking} product`}
+          onCancel={() => setAsking(null)}
+          onConfirm={() => send(question.path, question.method, question.done)}
+        >
+          {question.says}
+        </ConfirmDeleteDialog>
+      )}
+    </div>
   );
 }
