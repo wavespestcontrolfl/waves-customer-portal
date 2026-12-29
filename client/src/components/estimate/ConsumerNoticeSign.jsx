@@ -111,7 +111,7 @@ export default function ConsumerNoticeSign({ token, consumerNotice, onRefusal = 
       <div style={body}>
         {state === 'awaiting'
           ? 'Your consumer notice is ready for your signature. Pick up where you left off.'
-          : 'Florida law asks you to read and sign the state’s Consumer Notice Form (FDACS-13692) before you accept a termite treatment. It takes about a minute.'}
+          : 'Florida law asks you to read and sign the state’s Consumer Notice Form (FDACS-13692) before you accept a wood-destroying organism agreement. It takes about a minute.'}
       </div>
       <button
         type="button"
