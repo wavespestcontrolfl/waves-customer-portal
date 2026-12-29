@@ -49,6 +49,18 @@ it('a new payer needs only a name, and shows as not confirmed without an email',
   expect(screen.getByText('Payer not confirmed')).toBeVisible();
 });
 
+it('a payer still saving when somebody else is picked never takes the pick back', async () => {
+  await show({ customerId: 'a' });
+  pick('new');
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Late Homes' } });
+  let answer;
+  adminFetch.mockReturnValueOnce(new Promise((done) => { answer = done; }));
+  fireEvent.click(screen.getByRole('button', { name: '+ Payer' }));
+  pick('customer');
+  await act(async () => { answer({ payer: { id: 9, display_name: 'Late Homes' } }); });
+  expect(payer.bodyFields).toEqual({ selfPayOverride: true });
+});
+
 it('a payer that did not save says why and keeps the booking waiting', async () => {
   await show({ customerId: 'a' });
   pick('new');
@@ -83,7 +95,7 @@ it('stays with a new customer once they are saved, and never carries to another 
 it("starts on the account's own payer; choosing Customer bills the customer for this booking", async () => {
   const { rerender } = await show({ customerId: 'a', answer: { customerId: 'a', payer: OAK } });
   expect(screen.getByLabelText('Who pays?')).toHaveValue('7');
-  expect(payer).toMatchObject({ unfinished: false, bodyFields: { payerId: 7 } });
+  expect(payer).toMatchObject({ unfinished: false, payerId: 7, bodyFields: {} }); // the server uses the account's own
   expect(payer.asks(true)).toBe(false);
   pick('customer');
   expect(payer.bodyFields).toEqual({ selfPayOverride: true });

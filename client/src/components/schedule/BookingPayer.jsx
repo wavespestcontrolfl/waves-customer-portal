@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // "Who pays?" on New Appointment (owner 2026-12-29). A new payer: their name is enough to book; without an invoice email
 // they are "not confirmed", and the office is asked for it.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Field, Input, SearchInput, Select, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { isAdminLogin } from '../../lib/adminAuth';
@@ -15,10 +15,11 @@ const startOf = (customerId, answer) => {
   return { other: unread && isAdminLogin() ? null : Boolean(payer), payer };
 };
 
-// Choosing Customer always says so to the server, which would otherwise use the account's payer.
+// Only a choice the office made is sent: untouched, the server uses the account's own payer. Choosing Customer always says so.
 const bodyOf = ({ payer, chosen, other }) => {
+  if (!chosen) return {};
   if (payer) return { payerId: payer.id };
-  return chosen && other === false ? { selfPayOverride: true } : {};
+  return other ? {} : { selfPayOverride: true };
 };
 
 // The choice belongs to one customer: picking another starts again. One made while a new customer is still being typed goes
@@ -42,14 +43,16 @@ const nameOf = (payer) => [payer.display_name, payer.company_name].filter((name,
 function NewPayer({ onSaved }) {
   const [draft, setDraft] = useState(EMPTY);
   const [state, setState] = useState({ saving: false, error: '' });
+  const open = useRef(true);
+  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
   const set = (key) => (e) => setDraft((d) => ({ ...d, [key]: e.target.value }));
   const add = async () => {
     setState({ saving: true, error: '' });
     try {
       const { payer } = await adminFetch('/admin/payers', { method: 'POST', body: JSON.stringify({ ...draft, dedupeByEmail: true }) });
-      onSaved(payer);
+      if (open.current) onSaved(payer); // somebody else picked meanwhile stays picked
     } catch (err) {
-      setState({ saving: false, error: err.message || 'Not saved. Try again.' });
+      if (open.current) setState({ saving: false, error: err.message || 'Not saved. Try again.' });
     }
   };
   return (

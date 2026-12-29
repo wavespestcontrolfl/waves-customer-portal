@@ -7559,7 +7559,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               <input type="checkbox" checked={sendSms} onChange={e => setSendSms(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
               <span style={{ fontSize: 14, color: D.text }}>Text confirmation</span>
             </label>
-            <BookingPayer value={bookingPayer} disabled={saving} /> {cardLinkAvailable && (inPersonAvailable ? (
+            <BookingPayer value={bookingPayer} disabled={[saving, partialCommitLocked].some(Boolean)} /> {cardLinkAvailable && (inPersonAvailable ? (
               <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <legend style={{ ...labelStyle, fontSize: 14, padding: 0, marginBottom: 2 }}>Card for Auto Pay</legend>
                 {[

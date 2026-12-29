@@ -9491,9 +9491,9 @@ async function planCreateSeriesDates(conn, {
 // that line moves that visit up instead of booking. null = no fold (gate off, a recurring booking, not a re-service, not a
 // free one without add-on lines, no plan visit in range); otherwise services/reservice-fold.js moveFoldTarget's { moved, answer | warning }.
 async function officeReserviceFold({ req, customerId, serviceKey, isRecurring, isCallback, scheduledDate, windowStart, free,
-  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes, parsedOnSiteContact }) {
+  customerAskedTime, bookingProperty, technicianId, notifyCustomer, customerRequest, notes, internalNotes, parsedOnSiteContact, payerStamp }) {
   if (require('../config/feature-gates').reserviceFoldLive?.() !== true) return null;
-  if (parsedOnSiteContact?.action === 'set') return null;
+  if ([parsedOnSiteContact?.action === 'set', Object.keys(payerStamp).length].some(Boolean)) return null; // a moved plan visit keeps its own bill-to
   const fold = require('../services/reservice-fold');
   const lane = fold.foldLaneForServiceKey(serviceKey);
   if (isRecurring || !isCallback || !free || !lane || !customerId) return null;
@@ -10318,7 +10318,7 @@ async function scheduleCreateHandler(req, res, next) {
       // or found = undefined (the plan visit keeps its own).
       bookingProperty, technicianId: assignmentMode === 'unassigned' ? null : (resolvedTechId || undefined),
       notifyCustomer: sendConfirmationSms === undefined ? true : !!sendConfirmationSms,
-      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact,
+      customerRequest: officeCustomerRequest, notes: combinedNotes, internalNotes: internalNotes || null, parsedOnSiteContact, payerStamp,
     });
     if (reserviceFold?.moved) return res.status(200).json(reserviceFold.answer);
     if (reserviceFold?.warning) bookingWarnings.push(reserviceFold.warning);

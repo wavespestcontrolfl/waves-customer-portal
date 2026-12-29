@@ -277,6 +277,7 @@ describe("card choice in the booking window", () => {
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(2));
     expect(screen.queryByRole("heading", { name: "Booked" })).toBeNull();
+    expect(screen.getByLabelText("Who pays?")).toBeDisabled(); // half is booked: the rest bills the same
 
     await submit();
     expect(await screen.findByRole("heading", { name: "Booked" })).toBeInTheDocument();
