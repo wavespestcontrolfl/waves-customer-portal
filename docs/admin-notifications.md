@@ -543,6 +543,7 @@ customer's message by this rule.
 | `stock-unit:` | the unit needs review | the unit is set |
 | `may-cancel:` | the latest health score is at risk | the score recovers |
 | `card-expiring:` | an Auto Pay card expires within 7 days | the card is updated or no longer charged |
+| `bank-approval-ended:` | a customer's bank approval was withdrawn or rejected and that turned Auto Pay off; always by name (owner 2026-12-29) | Auto Pay is switched on again, or off by a person, or the customer is no longer active |
 | `customer-duplicate:` | two customers look like one person (the Duplicates page's own lists) | they are merged, or marked as not a duplicate |
 | `neighborhood-duplicate:` | two neighborhoods look like one place | they are merged, or marked as different places |
 | `visit-billed-twice:` | one visit has two live bills | one bill is left |
