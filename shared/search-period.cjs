@@ -82,7 +82,8 @@ const WAYS = [
   ['month', `(?:in|since|before|after|during) ${MONTH}`],
   ['last month named', `(?:(?:in|since|before|after|during) )?last ${MONTH}`],
   ['month', `(${PLAIN_MONTHS})`],
-].map(([kind, way]) => [kind, new RegExp(`(?<![\\p{L}\\p{N}/#$-])${way}(?![\\p{L}\\p{N}/@-])`, 'iu')]);
+// A day stands by itself: "invoice_2026-12-01.pdf" is a file.
+].map(([kind, way]) => [kind, new RegExp(`(?<![\\p{L}\\p{N}/#$_.@-])${way}(?![\\p{L}\\p{N}/@_-]|\\.[\\p{L}\\p{N}])`, 'iu')]);
 
 // What the typed parts of one way mean: a day, a run of days, or null when it is not on the calendar.
 function meaning(kind, [a, b, c], when) {
