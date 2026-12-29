@@ -11,8 +11,7 @@ never used). It feeds the automatic Gmail draft only, with a 120-word budget. Th
 AI Draft button and `draft_email_reply` keep their own prompt; since #8847
 (2026-11-28) they read shared facts through `draftFactsFor` in
 `server/services/intelligence-bar/email-tools.js`. A first reply to a new
-lead's email can now send itself, behind `GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY`. The rest of
-this page is the September plan, kept as a record.
+lead's email can now send itself, behind `GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY`.
 
 The implementation slices and rollout criteria below are proposals. Start
 with the shared context contract; live activation and trigger expansion are

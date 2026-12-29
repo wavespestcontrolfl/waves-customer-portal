@@ -1,6 +1,6 @@
 # Inactive plan-total pricing findings
 
-**Removed 2026-11-29 (#8915).** The module and its test are gone. This page is a record only; its commands no longer run.
+**Removed 2026-11-29 (#8915).** The module and its test are gone. The commands below no longer run.
 
 `inspectEmailReplyPlanTotal({ text = '', commercialProposal = false,
 legacyMonthlyPlan = false } = {})` consumes the shared period-relations
