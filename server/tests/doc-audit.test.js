@@ -88,7 +88,7 @@ test('the areas come round once each, and a week keeps its area', () => {
   expect(new Set(Array.from({ length: AREAS.length }, (_, n) => week(n))).size).toBe(AREAS.length);
   expect(areaOf('docs/lawn-material-audit.md')).toBe('Lawn, plants and pests');
   expect(areaOf('docs/admin-notifications.md')).toBe('Admin alerts');
-  expect(areaOf('docs/email-reply-pricing-clauses.md')).toBe('Email replies and texts');
+  expect(areaOf('docs/email-reply-verification.md')).toBe('Email replies and texts');
   expect(areaOf('docs/merge-lock.md')).toBe('How we work and shared lists');
 });
 
