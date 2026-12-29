@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { Calendar, ChevronRight, FileText, User } from 'lucide-react';
 import { Button } from '../ui';
 import MoreMatches from './MoreMatches';
+import { renderWithDidYouMean } from './DidYouMean';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatPhone } from '../../lib/formatPhone';
 import { formatETDate, formatETDateOnly } from '../../lib/timezone';
@@ -79,9 +80,9 @@ async function readPage(scope, words, { page = 1, size }, signal) {
     ? await adminFetch(`/admin/schedule/list?search=${search}&limit=${size}&page=${page}`, options)
     : scope === 'estimates'
     ? await adminFetch(`/admin/estimates?search=${search}&limit=${size}&page=${page}`, options)
-    : await adminFetch(`/admin/customers?search=${search}&limit=${size}&page=${page}&view=compact`, options);
+    : await adminFetch(`/admin/customers?search=${search}&limit=${size}&page=${page}&view=compact&suggest=1`, options);
   const rows = Array.isArray(data?.[scope]) ? data[scope] : [];
-  return { rows: rows.map((row) => ({ id: row.id, ...records[scope].result(row) })), total: data?.total == null ? null : Number(data.total) };
+  return { rows: rows.map((row) => ({ id: row.id, approximate: row.approximate, ...records[scope].result(row) })), total: data?.total == null ? null : Number(data.total) };
 }
 
 // The first five come by themselves. Load then reads whole pages: the first of them holds the five again, so each row is kept once.
@@ -155,7 +156,7 @@ export default function AdminCustomerFinder({ query, onSelect, recent, scope = '
     {status === 'ready' && items.length === 0 && <p role="status" className="px-2 py-1 text-14 text-zinc-500">No matching {noun}.{scope === 'estimates' && ' Archived quotes are not searched.'}</p>}
     {status === 'ready' && items.length > 0 && <>
       <ul aria-label={title} className="m-0 list-none p-0">
-        {items.map((item) => {
+        {renderWithDidYouMean(items, (item) => {
           const { title: label, summary, details, to } = item;
           return <li key={item.id}>
             <Link to={to}

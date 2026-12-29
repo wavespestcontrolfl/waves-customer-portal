@@ -4,6 +4,7 @@ import { Trash2, Upload } from "lucide-react";
 import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Textarea } from "../ui";
 import { fmtMoney } from "../../lib/money";
 import { invoiceCustomerFinder } from "../../lib/invoiceCustomerFinder";
+import { renderWithDidYouMean } from "./DidYouMean";
 import usePagedSearch from "../../hooks/usePagedSearch";
 import MoreMatches from "./MoreMatches";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
@@ -44,7 +45,7 @@ function CustomerPicker({ query, setQuery, search: { results, loading, failed, p
       {!loading && !failed && query.trim().length >= 2 && results.length === 0 && <ActionFeedback>No customers found.</ActionFeedback>}
       {results.length > 0 && (
         <div className="border-hairline border-zinc-200 rounded-md divide-y divide-zinc-200 max-h-44 overflow-y-auto bg-white">
-          {results.map((c) => {
+          {renderWithDidYouMean(results, (c) => {
             const fullName = [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || "Customer";
             return (
               <button key={c.id} type="button" onClick={() => onPick({ id: c.id, name: fullName })} className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 px-3 text-left text-ui-body hover:bg-zinc-50 u-focus-ring">

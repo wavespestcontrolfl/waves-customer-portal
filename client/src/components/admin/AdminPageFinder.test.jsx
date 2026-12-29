@@ -62,6 +62,21 @@ describe('AdminPageFinder customer lookup', () => {
     expect(screen.getByText('No matching quotes. Archived quotes are not searched.')).toBeVisible();
   });
 
+  it('sets names that only sound like the typed one apart from the matches', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ok({
+      customers: [{ id: 'c1', firstName: 'Fixture', lastName: 'Alpha' }, { id: 'c2', firstName: 'Fixcher', lastName: 'Alpha', approximate: true }],
+      total: 1,
+    })));
+    renderFinder();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search pages' }), { target: { value: 'Fixture' } });
+    await act(async () => { vi.advanceTimersByTime(200); });
+    const divider = screen.getByRole('separator', { name: 'Did you mean' });
+    const [exact, alike] = screen.getAllByRole('link', { name: /Alpha/ });
+    expect(exact.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(divider.compareDocumentPosition(alike) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/^Showing/)).toBeNull();
+  });
+
   it('debounces 2+ trimmed chars, renders phone/matched home/matched contact/same names, narrows, and navigates without PII', async () => {
     const fetchMock = vi.fn(async () => ok({
       customers: [
@@ -93,7 +108,7 @@ describe('AdminPageFinder customer lookup', () => {
 
     await act(async () => { vi.advanceTimersByTime(200); });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/customers?search=Fixture&limit=5&page=1&view=compact');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/customers?search=Fixture&limit=5&page=1&view=compact&suggest=1');
 
     const links = screen.getAllByRole('link', { name: /Fixture Alpha/ });
     expect(links).toHaveLength(2);
