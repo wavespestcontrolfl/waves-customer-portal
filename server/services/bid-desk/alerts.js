@@ -178,7 +178,7 @@ function jobWalkReminderSpec(bid, now = new Date()) {
 }
 
 // Every bid still waiting on a decision, in one alert (undecided-alert.js). `bids` come soonest due first and carry
-// their first email's subject and sender, which name a bid whose template had no project.
+// their first email's subject and sender, which name a bid whose template had no project. The caller adds doneWhen.
 function undecidedSpec(bids) {
   const [first] = bids;
   const emailOf = (bid) => ({ subject: bid.first_subject, from_name: bid.first_from_name, from_address: bid.first_from_address });
@@ -198,7 +198,6 @@ function undecidedSpec(bids) {
       severity: 'needs-you',
       link: one ? linkFor(first) : '/admin/bids',
       subject: subjectFor(first),
-      doneWhen: 'bid_decided',
       who: 'person',
     },
     detail: `Waiting for a decision: ${bids.map(lineOf).join('; ')}`,

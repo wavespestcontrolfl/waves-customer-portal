@@ -43,7 +43,7 @@ async function remindUndecidedBids({ now = new Date() } = {}) {
     } else if (inHours(now)) {
       const today = etDateString(now);
       const { spec, detail } = alerts.undecidedSpec(bids);
-      await raiseAdminAlert('lead', spec, {
+      await raiseAdminAlert('lead', { ...spec, doneWhen: 'bid_decided' }, {
         bell: true, bannerKind: BANNER_KIND, dedupeKey: UNDECIDED_KEY, detail,
         // autoCleared: false, so a row that closed itself and rings again can close itself again.
         metadata: { autoCleared: false },

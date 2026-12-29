@@ -16,7 +16,8 @@ const { randomUUID } = require('crypto');
 const logger = require('../services/logger');
 const { remindUndecidedBids, UNDECIDED_KEY } = require('../services/bid-desk/undecided-alert');
 
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(60000);
 
 const NOW = new Date('2026-10-01T14:00:00Z'); // Thursday, 10 AM Eastern
