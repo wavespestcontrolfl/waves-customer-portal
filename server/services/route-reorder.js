@@ -169,9 +169,7 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
   // legs[0] = HQ→stop1, legs[i] = stop(i)→stop(i+1) over the GEOCODED
   // sequence (coordless stops are appended with no legs); usable only when
   // every arrival leg is present and numeric.
-  const useLegs = Array.isArray(legs)
-    && legs.length >= geocodedCount
-    && legs.slice(0, geocodedCount).every((l) => Number.isFinite(l?.durationMinutes));
+  const useLegs = (legs || []).slice(0, geocodedCount).filter((l) => Number.isFinite(l?.durationMinutes)).length === geocodedCount;
   let clock = startMin; // minute-of-day, caller-supplied day open
   let prev = origin; // HQ, or the truck's real position on a day in progress
   let prevStop = null; // for the co-visit check below (route-reorder-window-fit.js)
@@ -209,22 +207,20 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
     // coVisitWork in route-reorder-window-fit.js for why neither the plain
     // sum (the phantom hour) nor the plain max (under-counted real work) is
     // the honest number.
-    if (prevStop && isCoVisitPair(effectiveWindowRange, prevStop, s)) {
+    const range = promisedRange(s) || { startMin: 0, endMin: Infinity };
+    const paired = prevStop && isCoVisitPair(effectiveWindowRange, prevStop, s);
+    // Provably misses the promise. A paired row may have been told an earlier window than its sibling.
+    if ((paired ? prevArrivalMin : clock + travelMin) > range.endMin) return true;
+    if (paired) {
       // One shared arithmetic, not a second copy of it — this loop walks
       // Google's legs itself so it cannot call advanceSim wholesale, but the
       // merge's timing comes from the same function advanceSim uses.
       const merged = advanceCoVisit({ clock, arrivalMin: prevArrivalMin, coFloor, coEstimates, coRamp, coMerged }, s);
       ({ clock, coFloor, coEstimates, coRamp, coMerged } = merged);
-      if (prevArrivalMin > promisedRange(s)?.endMin) return true; // its own told window may close before the sibling's
       prevStop = s;
       continue; // prevArrivalMin stays pinned to the sibling's arrival
     }
-    let startMin = clock + travelMin;
-    const range = promisedRange(s);
-    if (range) {
-      if (startMin > range.endMin) return true; // provably misses the promise
-      startMin = Math.max(startMin, range.startMin); // waiting for open is fine
-    }
+    const startMin = Math.max(clock + travelMin, range.startMin); // waiting for open is fine
     const { duration: stepDur, visitRamp: nextVisitRamp } = visitStepTiming(prevStop, s, visitRamp);
     ({ coFloor, coEstimates, coRamp, coMerged } = startCoVisitChain(s));
     visitRamp = nextVisitRamp;
