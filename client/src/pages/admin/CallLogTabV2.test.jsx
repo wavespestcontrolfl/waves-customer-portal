@@ -10,7 +10,8 @@ import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 beforeEach(_resetAdminReadCacheForTests);
 
-const openCall = (name) => fireEvent.click(screen.getAllByRole("button", { name })[0]);
+// A row's name comes first, then its tags.
+const openCall = (name) => fireEvent.click(screen.getAllByRole("button", { name: name instanceof RegExp ? name : (text) => text === name || text.startsWith(`${name}, `) })[0]);
 const openPart = (title) => fireEvent.click(screen.getAllByRole("button", { name: title })[0]);
 const showDetails = (name) => { openCall(name); openPart("Details"); };
 
@@ -47,7 +48,7 @@ describe("call source history", () => {
     expect(await screen.findByRole("link", { name: "Invoice · paid" })).toHaveAttribute("href", "/admin/invoices?invoice=invoice-1");
     expect(screen.getByRole("link", { name: /May 10 visit · completed/ })).toHaveAttribute("href", "/admin/dispatch?tab=schedule&date=2022-05-10&appointment=visit-1");
     expect(screen.getByRole("link", { name: "Open linked lead · won" })).toHaveAttribute("href", "/admin/leads?lead=lead-1");
-    expect(screen.getAllByText("May 1, 2022, 9:00 PM")).toHaveLength(2);
+    expect(screen.getAllByText("May 1, 2022, 9:00 PM")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Sort by received, descending" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search calls by name or phone" }), { target: { value: "missing" } });
     expect(await screen.findByText("No calls found.")).toBeInTheDocument();
@@ -517,7 +518,7 @@ const INTELLIGENCE = {
   commitments: [{ id: "p1", party: "waves", kind: "callback", description: "Call Dana about the quote", status: "open", source: "ai", evidence: [] }],
 };
 
-describe("CallLogTabV2 Call back section", () => {
+describe("CallLogTabV2 calls by time", () => {
   const at = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   const call = (id, name, over) => ({ id, first_name: name, direction: "inbound", from_phone: `+1941555010${id}`, answered_by: "human", created_at: at(1), ...over });
   const missed = call("1", "Marcus", { answered_by: "missed" });
@@ -527,12 +528,14 @@ describe("CallLogTabV2 Call back section", () => {
   const older = call("5", "Olive", { answered_by: "voicemail", transcription: "Please call me", created_at: at(20) });
   let promises;
   let oldPromised;
+  let recent;
   let waiting;
   let down;
   let writes;
   beforeEach(() => {
     waiting = [missed, stale, older];
-    promises = [{ call_log_id: "3", description: "Call Dana about the quote" }];
+    promises = [{ id: "p1", updated_at: "v1", call_log_id: "3", description: "Call Dana about the quote" }];
+    recent = [plain, missed, promised, stale];
     oldPromised = [];
     down = () => false;
     writes = [];
@@ -545,37 +548,104 @@ describe("CallLogTabV2 Call back section", () => {
         waiting = opts.method === "POST" ? waiting.filter((c) => c.id !== "1") : [missed, ...waiting];
         return ok({ id: "1", voicemail_done_at: opts.method === "POST" ? at(0) : null, voicemail_reopened_at: opts.method === "POST" ? null : new Date(Date.now() + 1000).toISOString() });
       }
+      if (u.includes("/commitments/p1")) {
+        const { action, expected_at } = JSON.parse(opts.body);
+        writes.push(`${opts.method} p1 ${action} ${expected_at}`);
+        promises = action === "fulfill" ? [] : [{ id: "p1", updated_at: "v3", call_log_id: "3", description: "Call Dana about the quote" }];
+        return ok({ commitment: { id: "p1", updated_at: "v2" } });
+      }
       if (u.includes("waiting=1")) return ok({ calls: waiting });
-      if (u.includes("/commitments/open")) return ok({ commitments: promises });
+      if (u.includes("/commitments/open")) return ok({ commitments: promises, enabled: true });
       if (u.includes("/intelligence")) return ok({ features: { commitments: true, admin: true }, intelligence: INTELLIGENCE });
       if (u.includes("promised=1")) return ok({ calls: oldPromised });
       if (u.includes("search=")) return ok({ calls: [missed, plain] });
-      return ok(u.includes("/ai/admin/calls?") ? { calls: [plain, missed, promised, stale] } : {});
+      return ok(u.includes("/ai/admin/calls?") ? { calls: recent } : {});
     }));
   });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  const names = (title) => {
-    const heading = screen.queryByRole("heading", { name: title });
-    return heading ? [...heading.closest("section").querySelectorAll('[id^="call-row-"]')].map((r) => r.id.slice(9)) : [];
-  };
-  const show = async () => { render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>); await screen.findByRole("heading", { name: "Other calls" }); };
+  const rowsOf = (root) => [...root.querySelectorAll('[id^="call-row-"]')].map((r) => r.id.slice(9));
+  const names = (title) => { const heading = screen.queryByRole("heading", { name: title }); return heading ? rowsOf(heading.closest("section")) : []; };
+  const allRows = () => rowsOf(document);
+  const toReturn = () => allRows().filter((id) => [...document.getElementById(`call-row-${id}`).querySelectorAll(".ui-tag")].some((t) => t.textContent === "Call back"));
+  const show = async () => { render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>); await screen.findByText("Dana"); };
+  const showCallBack = async () => { await show(); fireEvent.click(await screen.findByRole("button", { name: /^Call back/ })); };
+  const pulses = (id) => [...document.getElementById(`call-row-${id}`).querySelectorAll(".ui-tag")].filter((t) => t.querySelector(".ui-tag-dot--active")).map((t) => t.textContent);
 
-  it("puts waiting calls and promised callbacks first, each call once, and leaves out a missed call past seven days", async () => {
+  it("lists every call by the time it came in, a call to return among them", async () => {
+    recent = [call("4", "Priya", { created_at: at(0), duration_seconds: 120 }), { ...missed, created_at: at(0.0001) }, promised, stale];
+    waiting = [recent[1], stale, older];
     await show();
-    await waitFor(() => expect(names("Call back").sort()).toEqual(["1", "3", "5"]));
-    expect(names("Other calls")).toEqual(["4", "2"]);
+    await waitFor(() => expect(toReturn()).toEqual(["1", "3"]));
+    // Olive's voicemail is past the week and the list has not reached it: it is under the filter only.
+    expect(allRows()).toEqual(["4", "1", "3", "2"]);
+    expect(names("Yesterday")).toEqual(["3"]);
+    expect(names("Earlier")).toEqual(["2"]);
+    expect(document.getElementById("call-row-4")).toHaveTextContent("Answered, 2 min");
+    expect(pulses("1")).toEqual(["Call back", "Missed"]);
+    expect(pulses("3")).toEqual(["Call back"]);
+  });
+
+  it("has Call and Text on every row, and Done where a call waits", async () => {
+    await show();
+    await waitFor(() => expect(toReturn()).toHaveLength(2));
+    const buttons = (group) => within(screen.getByRole("group", { name: group })).getAllByRole("button").map((b) => b.textContent);
+    expect(buttons("Call or text Priya")).toEqual(["Call", "Text"]);
+    expect(buttons("Actions for Marcus")).toEqual(["Call", "Done", "Text"]);
+    expect(buttons("Actions for Dana")).toEqual(["Call", "Done", "Text"]);
+  });
+
+  it("filters to the calls to return, however old, and counts them", async () => {
+    await showCallBack();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Call back (3)" })).toHaveAttribute("aria-pressed", "true"));
+    expect(allRows().sort()).toEqual(["1", "3", "5"]);
+    expect(names("Older than 7 days")).toEqual(["5"]);
     expect(screen.getByText("Call Dana about the quote")).toBeInTheDocument();
-    // Only the section that needs a call has buttons.
-    expect(screen.getAllByRole("group", { name: /^Actions for/ }).map((g) => g.getAttribute("aria-label")).sort()).toEqual(["Actions for Dana", "Actions for Marcus", "Actions for Olive"]);
+  });
+
+  it("folds a caller's calls of one day into the newest, and never a call that waits", async () => {
+    const from = { from_phone: "+17865550188", created_at: at(0) };
+    const t = (s) => new Date(Date.now() - s * 1000).toISOString();
+    recent = [call("a", "", { ...from, created_at: t(1), answered_by: "voicemail", transcription: "[NO SPEECH]" }), call("b", "", { ...from, created_at: t(2) }),
+      call("c", "", { ...from, created_at: t(3), answered_by: "voicemail", transcription: "Call me" }), call("d", "", { ...from, created_at: t(4) }), promised];
+    waiting = [recent[2]];
+    await show();
+    await waitFor(() => expect(toReturn()).toContain("c"));
+    expect(allRows()).toEqual(["b", "c", "3"]);
+    const row = document.getElementById("call-row-c");
+    expect(row).toHaveTextContent("3 calls");
+    fireEvent.click(within(row).getAllByRole("button")[0]);
+    expect(rowsOf(row)).toEqual(["a", "d"]);
+  });
+
+  it("folds dead air and spam from strangers under one line, never a customer's", async () => {
+    recent = [call("j1", "", { created_at: at(0), answered_by: "voicemail", transcription: "[NO SPEECH]" }), call("j2", "", { created_at: at(0), processing_status: "spam" }),
+      call("k", "Kay", { created_at: at(0), customer_id: "cust-k", processing_status: "spam" }), promised];
+    waiting = [recent[1]];
+    await show();
+    await waitFor(() => expect(toReturn()).toEqual(["3"]));
+    expect(allRows()).toEqual(["k", "3"]);
+    fireEvent.click(screen.getByRole("button", { name: "2 dead air or spam" }));
+    expect(allRows()).toEqual(["k", "j1", "j2", "3"]);
+  });
+
+  it("closes a promised callback with Done, and Undo opens it again", async () => {
+    await show();
+    fireEvent.click(within(await screen.findByRole("group", { name: "Actions for Dana" })).getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Dana is done.")).toBeInTheDocument();
+    await waitFor(() => expect(toReturn()).not.toContain("3"));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(toReturn()).toContain("3"));
+    // Nothing else is written: the call was answered, so only its promise was open. Undo names the version Done saved.
+    expect(writes).toEqual(["PATCH p1 fulfill v1", "PATCH p1 reopen v2"]);
   });
 
   it("keeps a promised callback on a call too old for the list", async () => {
     const text = "Please call me about termites";
     oldPromised = [call("6", "Theo", { created_at: at(200), transcription: text, recording_available: true, transcript_structured: { segments: [{ speaker: "caller", start_ms: 0, end_ms: 2000, text }] } })];
     promises.push({ call_log_id: "6", description: "Call Theo about termites" });
-    await show();
-    await waitFor(() => expect(names("Call back")).toContain("6"));
+    await showCallBack();
+    await waitFor(() => expect(toReturn()).toContain("6"));
     expect(screen.getByText("Call Theo about termites")).toBeInTheDocument();
     // Its transcript follows the recording like any other call's.
     fireEvent.click(screen.getByRole("button", { name: /^Theo/ }));
@@ -586,8 +656,8 @@ describe("CallLogTabV2 Call back section", () => {
   it("keeps a promised callback on a voicemail marked Done, until the promise is closed", async () => {
     oldPromised = [call("7", "Uma", { answered_by: "voicemail", transcription: "Call me", voicemail_done_at: at(0) })];
     promises.push({ call_log_id: "7", description: "Call Uma on Friday" });
-    await show();
-    await waitFor(() => expect(names("Call back")).toContain("7"));
+    await showCallBack();
+    await waitFor(() => expect(toReturn()).toContain("7"));
   });
 
   it("reads every page of open promises", async () => {
@@ -598,36 +668,37 @@ describe("CallLogTabV2 Call back section", () => {
       const more = !String(url).includes("offset=200");
       return { ok: true, status: 200, json: async () => ({ commitments: more ? promises : [{ call_log_id: "8", description: "Call Vic" }], next_offset: more ? 200 : null }) };
     });
-    await show();
-    await waitFor(() => expect(names("Call back")).toEqual(expect.arrayContaining(["3", "8"])));
+    await showCallBack();
+    await waitFor(() => expect(toReturn()).toEqual(expect.arrayContaining(["3", "8"])));
   });
 
-  it("drops a callback from the section once its promise is closed inside the call", async () => {
+  it("drops the tag from a call once its promise is closed inside the call", async () => {
     await show();
     fireEvent.click(await screen.findByRole("button", { name: /^Dana/ }));
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     const done = await waitFor(() => within(document.getElementById("call-intel-3")).getByRole("button", { name: "Done" }));
     promises = [];
     fireEvent.click(done);
-    await waitFor(() => expect(names("Call back")).not.toContain("3"));
-    expect(names("Other calls")).toContain("3");
+    await waitFor(() => expect(toReturn()).not.toContain("3"));
+    expect(allRows()).toContain("3");
   });
 
-  it("marks a missed call done, moves it down, and can undo it", async () => {
+  it("marks a missed call done where it stands, and can undo it", async () => {
     await show();
     fireEvent.click(within(await screen.findByRole("group", { name: "Actions for Marcus" })).getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Marcus is done.")).toBeInTheDocument();
-    await waitFor(() => expect(names("Other calls")).toContain("1"));
+    await waitFor(() => expect(toReturn()).not.toContain("1"));
+    expect(allRows()).toContain("1");
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(names("Call back")).toContain("1"));
+    await waitFor(() => expect(toReturn()).toContain("1"));
     expect(writes).toEqual(["POST /api/admin/voicemail/1/done", "DELETE /api/admin/voicemail/1/done"]);
   });
 
   it("shows only what a search found", async () => {
     await show();
     fireEvent.change(screen.getByLabelText("Search calls by name or phone"), { target: { value: "a" } });
-    await waitFor(() => expect(names("Call back")).toEqual(["1"]));
-    expect(names("Other calls")).toEqual(["4"]);
+    await waitFor(() => expect(allRows()).toEqual(["1", "4"]));
+    expect(toReturn()).toEqual(["1"]);
   });
 
   it("says so when the waiting calls cannot load, and lists every call; a 403 on promises is not an error", async () => {
@@ -637,18 +708,18 @@ describe("CallLogTabV2 Call back section", () => {
     expect(screen.getByText("Marcus")).toBeInTheDocument();
     down = (u) => (u.includes("/commitments/open") ? 403 : 0);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(names("Call back")).toEqual(["1", "5"]));
+    await waitFor(() => expect(toReturn()).toEqual(["1"]));
     expect(screen.queryByText(/Could not load every call to return/)).not.toBeInTheDocument();
   });
 
   it("shows the arrow only for text that is cut off, and opens it in place", async () => {
     const heights = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function read() { return this.textContent === "Please call me" ? 60 : 0; });
-    await show();
+    await showCallBack();
     const arrow = await screen.findByRole("button", { name: "Show all of the text from Olive" });
     expect(screen.queryByRole("button", { name: "Show all of the text from Dana" })).not.toBeInTheDocument();
     fireEvent.click(arrow);
     expect(screen.getByRole("button", { name: "Show less of the text from Olive" })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("button", { name: "Olive, Voicemail" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Olive, Call back, Voicemail" })).toHaveAttribute("aria-expanded", "false");
     heights.mockRestore();
   });
 });

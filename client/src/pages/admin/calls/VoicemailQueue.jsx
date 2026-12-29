@@ -39,7 +39,15 @@ function useReturned(voicemails, refreshKey) {
 // A row's newest Done or Reopen, as ms.
 const writtenAt = (r) => Math.max(Date.parse(r?.voicemail_done_at) || 0, Date.parse(r?.voicemail_reopened_at) || 0);
 
-// Done, Reopen and Undo for a waiting call: a voicemail on either tab, or a missed call on Calls.
+// A promised callback closes through the promise itself. The answer carries the version Undo has to name.
+async function savePromise(promise, done) {
+  const body = { action: done ? "fulfill" : "reopen", expected_at: promise.updated_at };
+  const { commitment } = await adminFetch(`/admin/call-recordings/commitments/${encodeURIComponent(promise.id)}`, { method: "PATCH", body: JSON.stringify(body) });
+  return { id: promise.id, updated_at: commitment.updated_at };
+}
+
+// Done, Reopen and Undo for a waiting call: a voicemail on either tab, or a missed call or a promised callback on Calls.
+// `owed`: the promises Done closes, and whether the call itself waits too.
 export function useCallDone(returned, reload) {
   // id -> { doneAt, at }: this screen's last write, kept only until the list catches up with it, so a later
   // return or another screen's change shows.
@@ -52,26 +60,34 @@ export function useCallDone(returned, reload) {
     const back = returned[c.id]?.at;
     return c.voicemail_done_at || (Date.parse(back) > writtenAt(c) ? back : null);
   };
-  const setDone = async (c, done, name) => {
+  const setDone = async (c, done, name, { itself = true, promises = [] } = {}) => {
     setSavingId(c.id);
     setNotice(null);
     try {
-      const row = await adminFetch(`/admin/voicemail/${encodeURIComponent(c.id)}/done`, { method: done ? "POST" : "DELETE" });
-      setOverrides((prev) => ({ ...prev, [c.id]: { doneAt: row?.voicemail_done_at || null, at: writtenAt(row) } }));
-      setNotice(done ? { call: c, name, text: `${name} is done.` } : null);
-      reload();
+      if (itself) {
+        const row = await adminFetch(`/admin/voicemail/${encodeURIComponent(c.id)}/done`, { method: done ? "POST" : "DELETE" });
+        setOverrides((prev) => ({ ...prev, [c.id]: { doneAt: row?.voicemail_done_at || null, at: writtenAt(row) } }));
+      }
+      const saved = [];
+      for (const promise of promises) saved.push(await savePromise(promise, done));
+      setNotice(done ? { call: c, name, owed: { itself, promises: saved }, text: `${name} is done.` } : null);
+      reload(done ? c.id : null);
     } catch (err) {
+      reload(); // part of it may have saved, or someone else closed it first
       setNotice({ error: true, text: err?.message || "Could not save. Try again." });
     } finally {
       setSavingId(null);
     }
   };
-  const doneAction = (c, name) => ({ key: "done", disabled: savingId === c.id, onClick: () => setDone(c, !doneAt(c), name),
-    label: savingId === c.id ? "Saving…" : doneAt(c) ? "Reopen" : "Done" });
+  const doneAction = (c, name, owed) => {
+    const done = !owed && doneAt(c);
+    return { key: "done", disabled: savingId === c.id, onClick: () => setDone(c, !done, name, owed),
+      label: savingId === c.id ? "Saving…" : done ? "Reopen" : "Done" };
+  };
   const feedback = notice && (
     <ActionFeedback error={notice.error}>
       {notice.text}
-      {notice.call && <Button size="sm" className="ml-2" disabled={!!savingId} onClick={() => setDone(notice.call, false, notice.name)}>Undo</Button>}
+      {notice.call && <Button size="sm" className="ml-2" disabled={!!savingId} onClick={() => setDone(notice.call, false, notice.name, notice.owed)}>Undo</Button>}
     </ActionFeedback>
   );
   return { doneAt, doneAction, feedback };

@@ -66,7 +66,7 @@ describe("CallLogTabV2 Customer 360 drawer deactivation and router hash sync", (
       </MemoryRouter>,
     );
 
-    const callerBtn = await screen.findByRole("button", { name: "Elena Vance" });
+    const callerBtn = await screen.findByRole("button", { name: /^Elena Vance/ });
     fireEvent.click(callerBtn);
     fireEvent.click(screen.getByRole("button", { name: "Profile" }));
     expect(await screen.findByTestId("call-log-c360-drawer")).toHaveTextContent("cust-42");
