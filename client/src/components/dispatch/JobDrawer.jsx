@@ -58,7 +58,8 @@ import { VisitAddressAsk } from '../schedule/AddressAskBox';
 // facts in V2 zinc.
 import { fmtMoney, quotedLineLabel, quotedTermsLabel } from '../../pages/tech/visitBrief';
 import { formatTimeWindow } from '../schedule/timeWindow';
-import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
+import { toldEarlierText } from '../schedule/dayOnlyPromise';
+import useSavedVisits from '../../hooks/useSavedVisits';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -200,10 +201,13 @@ function VisitExtras({ extras }) {
   );
 }
 
+const NO_ROWS = [];
+
 // The visit's own hour, then the window its customer was told when that is another one.
-function formatWindow(job) {
-  const hour = formatTimeWindow(job.window_start, job.window_end) || 'Anytime';
-  return job.told_window_start ? `${hour} · Told: ${formatArrivalWindow2h(job.told_window_start)}` : hour;
+function VisitWindow({ job }) {
+  const { told } = useSavedVisits([job.id], NO_ROWS)[job.id] || {};
+  const toldText = toldEarlierText({ told, windowStart: job.window_start, scheduledDate: job.scheduled_date });
+  return [formatTimeWindow(job.window_start, job.window_end) || 'Anytime', toldText].filter(Boolean).join(' · ');
 }
 
 export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
@@ -539,7 +543,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
               </a><VisitAddressAsk visitId={job.id} customerId={job.customer_id} status={job.status} onChanged={() => fetchJob(job.id)} />
             </Field>
             <Field label="Window">
-              {formatWindow(job)}
+              <VisitWindow key={job.id} job={job} />
             </Field>
             <div className="mb-3">
               <div className="text-14 font-medium text-ink-tertiary mb-1">

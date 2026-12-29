@@ -1,0 +1,3 @@
+[
+  {"id":"a25a839b9f6cef7cca3e8c9b","module":"ConversationRecords.jsx","ui":{"file":"client/src/components/admin/ConversationRecords.jsx","line":20,"handler":"readVisit"},"operation":{"method":"GET","endpoint":"/admin/schedule/list","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"b9Wph7xGxjPRIW427X9Tkk7RPQu63j9W5Mw9Ono5FqM","exception":{"review":"client/src/pages/admin/CommunicationsPageV2.inbox.test.jsx; PR #11965","reason":"Reads the window the customer was told, so the visit details opened from Messages name it when the visit moved later. Read only; no Intelligence Bar action or parity claim."}}
+]

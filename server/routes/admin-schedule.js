@@ -1853,36 +1853,22 @@ async function recordOfficeMoveIntent(conn, ids, body) {
   return require('../services/time-promise').recordCustomerAskedTime(conn, ids, body?.customerAskedTime === true);
 }
 
-// GATE_BOOKING_ROUTE_OFFERS: a stop may start later than the hour its customer was told, so the technician's day shows the same
-// `told` window as the office's. The office-only fields (the customer's ask, the staff lock, the reminder) stay out.
-async function attachTechnicianToldWindows(rows) {
-  if (!require('../services/scheduling/booking-route-offers').bookingRouteOffersOn()) return;
-  const fields = await require('../services/time-promise').loadToldWindows(db, rows);
-  for (const row of rows) if (fields.get(row.id)?.told) row.told = fields.get(row.id).told;
-}
-
 // GATE_DAY_ONLY_PROMISE part E: stamps each office row with what the customer was told (`told: { level, dayOnly }`, visits of
 // the next 14 days) and the stored "customer asked for this time" choice (`customerAskedTime`), for the visit card and the
 // edit window, plus whether the customer's 24-hour reminder will go out (`reminder24hOn`, for the phone-script hint). ONE bulk read
 // per fact for the whole payload (time-promise.loadOfficeToldFields), never per row.
-// A technician's feed is the field view and gets only `told` (attachTechnicianToldWindows). Never throws: a failed read leaves the payload as is.
+// A technician's feed is the field view and gets only `told`, and only with GATE_BOOKING_ROUTE_OFFERS on (a stop
+// may then start later than the hour its customer was told). Never throws: a failed read leaves the payload as is.
 async function attachOfficeToldFields(req, rows) {
   try {
     if (!Array.isArray(rows) || !rows.length) return;
-    if (isTechnicianRequest(req)) {
-      await attachTechnicianToldWindows(rows);
-      return;
-    }
+    const technician = isTechnicianRequest(req);
+    if (technician && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn()) return;
     const fields = await require('../services/time-promise').loadOfficeToldFields(db, rows);
-    const saveGuardEnabled = require('../config/feature-gates').saveTimePromiseGuardLive?.() === true;
+    const guard = !technician && require('../config/feature-gates').saveTimePromiseGuardLive?.() === true ? { saveTimePromiseGuard: true } : {};
     for (const row of rows) {
-      const found = fields.get(row.id);
-      if (saveGuardEnabled) row.saveTimePromiseGuard = true;
-      if (!found) continue;
-      if (found.customerAskedTime !== undefined) row.customerAskedTime = found.customerAskedTime;
-      if (found.autoDispatchLocked !== undefined) row.autoDispatchLocked = found.autoDispatchLocked;
-      if (found.told) row.told = found.told;
-      if (found.reminder24hOn !== undefined) row.reminder24hOn = found.reminder24hOn;
+      const found = fields.get(row.id) || {};
+      Object.assign(row, guard, technician ? found.told && { told: found.told } : found);
     }
   } catch (err) {
     logger.warn(`[admin-schedule] told fields failed (${err.code || err.name || 'error'})`);
