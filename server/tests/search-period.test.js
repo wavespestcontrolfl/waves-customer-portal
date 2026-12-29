@@ -36,6 +36,9 @@ test.each([
   ['dec 1 to 12/15', '2026-12-01', '2026-12-15', ''],
   ['last month to today', '2026-11-01', '2026-12-29', ''],
   ['in december 2025', '2025-12-01', '2025-12-31', ''],
+  ['gate between dec 1 and dec 5', '2026-12-01', '2026-12-05', 'gate'],
+  ['since dec 1 until dec 5', '2026-12-01', '2026-12-05', ''],
+  ['after 12/1 to 12/5', '2026-12-02', '2026-12-05', ''],
   ['signed report since december', '2026-12-01', null, 'signed report'],
   ['"last week" ants yesterday', '2026-12-28', '2026-12-28', '"last week" ants'],
 ])('%s', (typed, from, to, words) => {
