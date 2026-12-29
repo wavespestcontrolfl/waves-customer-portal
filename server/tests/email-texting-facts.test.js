@@ -53,6 +53,13 @@ describe('the texting agent\'s facts in an email reply', () => {
     expect(await loadTextingFacts(CONTEXT)).toContain('never offer or promise a free return visit');
   });
 
+  test('coverage stays confirmed when only the booking link is off', async () => {
+    drafter.fetchReserviceFactState.mockResolvedValue({ lanes: [], booked: {}, linkDownLanes: ['lawn'] });
+    const text = await loadTextingFacts(CONTEXT);
+    expect(text).toContain('covers a free return visit for lawn problems between regular visits. The office books it');
+    expect(text).not.toContain('never offer or promise');
+  });
+
   test('no customer gives no facts', async () => {
     expect(await loadTextingFacts(null)).toBe('');
     expect(await loadTextingFacts({ customer: {} })).toBe('');
@@ -70,8 +77,9 @@ describe('the office note', () => {
   });
 
   test('a price counts as known only when the records or the email hold it', () => {
-    const given = 'Your estimate lists Lawn Care at $65.00 per application. - open_invoice [present] = {"amountDue":75,"n":1200.5}';
-    expect(unknownPrices('It is $65 per application, and $75 is due. $1,200.50 total.', given)).toEqual([]);
+    const given = 'Your estimate lists Lawn Care at $65.00 per application. - open_invoice [present] = {"amountDue":75} - outstanding_balance [present] = 80.5 - recent_payment [present] = {"amount":"1200.50"} - upcoming_visit [present] = {"home":"123 Example St","count":44}';
+    expect(unknownPrices('It is $65 per application, and $75 is due of $80.50. $1,200.50 is paid.', given)).toEqual([]);
+    expect(unknownPrices('Your price is $123, or $44.', given)).toEqual(['$123', '$44']);
     expect(unknownPrices('That is $585 a year.', given)).toEqual(['$585']);
   });
 });

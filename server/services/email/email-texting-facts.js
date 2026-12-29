@@ -50,6 +50,8 @@ function returnVisitLines(state) {
   if (!state) return [];
   const booked = Object.entries(state.booked || {}).map(([lane, visit]) => `- A free return visit for ${lane} is already booked${visit?.date ? ` for ${day(visit.date)}` : ''}.`);
   const covered = state.lanes?.length ? [`- Their plan covers a free return visit for ${state.lanes.join(' and ')} problems between regular visits.`] : [];
+  // Covered, but their own booking link is off right now: the office books it.
+  if (state.linkDownLanes?.length) covered.push(`- Their plan covers a free return visit for ${state.linkDownLanes.join(' and ')} problems between regular visits. The office books it: offer no link and no time.`);
   return booked.length || covered.length ? [...booked, ...covered] : ['- Not confirmed: never offer or promise a free return visit.'];
 }
 

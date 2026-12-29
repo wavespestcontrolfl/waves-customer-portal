@@ -23,9 +23,10 @@ function splitOfficeNote(text) {
 }
 
 const cents = (figure) => Math.round(Number(figure.replace(/,/g, '')) * 100);
-const MONEY_RE = /\$\s?(\d[\d,]*(?:\.\d{1,2})?)/g;
-// The records also hold amounts as bare JSON numbers ("amountDue":75).
-const JSON_AMOUNT_RE = /(?:":|= )"?(\d+(?:\.\d+)?)(?=[",}\s])/g;
+const MONEY_RE = /\$\s?(\d+(?:,\d{3})*(?:\.\d{1,2})?)/g;
+// The account facts hold amounts as bare numbers, under these names only (email-reply-context.js accountBillingFacts and billingLaneFact).
+// Any other number there is a date, a count or a street address, never a price.
+const JSON_AMOUNT_RE = /(?:"(?:amountDue|amount|base|surcharge|total)":"?|\boutstanding_balance \[present\] = )(\d+(?:\.\d+)?)/g;
 
 /** The dollar figures in a reply that are nowhere in what the model was given. No `given` = this draft is not checked. */
 function unknownPrices(reply, given) {
