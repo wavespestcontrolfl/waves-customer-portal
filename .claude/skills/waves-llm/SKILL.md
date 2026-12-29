@@ -127,13 +127,12 @@ the `ROUTES` map in `models.js`, dispatched through
 Responses / Gemini generateContent / Anthropic SDK).
 
 Currently live:
-- **`OPENAI_BALANCED`** (code default `gpt-5.6-terra`; env `MODEL_OPENAI_BALANCED`, legacy
+- **`OPENAI_BALANCED`** (code default in `models.js`; env `MODEL_OPENAI_BALANCED`, legacy
   alias `MODEL_OPENAI_BEST`): knowledge-base Q&A (`knowledge-bridge.js`,
   `ROUTES.knowledgeAnswer`), estimate assistant (`estimate-assistant.js`,
   `ROUTES.estimateAssistant`).
-- **`OPENAI_FAST`** (env `MODEL_OPENAI_FAST`, code default `gpt-5.6-luna`;
-  production has overridden it, GPT-6.1 Sol since 2026-10-25 per the
-  `models.js` note): lead-triage classification (`lead-triage.js`,
+- **`OPENAI_FAST`** (env `MODEL_OPENAI_FAST`, code default in `models.js`;
+  production can override it): lead-triage classification (`lead-triage.js`,
   `ROUTES.leadClassify`). Read the live variable before you name the model.
 - **Lawn visit read + paired recheck** (`MODEL_GEMINI_LAWN_ASSESSMENT`, default
   `gemini-3.8-flash`, owner 2026-10-24): their own Gemini selector, so the lawn
@@ -271,8 +270,8 @@ service.
 ## 5. The exceptions
 
 - **Call transcription + extraction** keep their own providers/models in
-  `call-recording-processor.js` (transcription `gpt-4o-transcribe-diarize`
-  with Gemini fallback; V2 extraction routes `CALL_EXTRACTION_PROVIDER` /
+  `call-recording-processor.js` (transcription `OPENAI_TRANSCRIPTION_MODEL`,
+  default in that file, with Gemini fallback; V2 extraction routes `CALL_EXTRACTION_PROVIDER` /
   `CALL_EXTRACTION_MODEL`, default `openai`/`gpt-5.6-sol` with a
   registry-pinned Claude Opus fallback — 25-call bake-off 2026-07-18; kill =
   `CALL_EXTRACTION_PROVIDER=gemini`). Pipeline-specific by design; it is
