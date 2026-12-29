@@ -275,7 +275,7 @@ it("keeps the project action column and lets the other columns be hidden", async
   expect(screen.getByRole("columnheader", { name: "Source" })).toBeInTheDocument();
   expect(screen.queryByText("Fixture Build Co")).toBeNull();
   expect(screen.getAllByRole("button", { name: /^Open / })).not.toHaveLength(0);
-  expect(table.style.getPropertyValue("--bid-desk-table-min-width")).toBe("680px");
+  expect(table.style.getPropertyValue("--bid-desk-table-min-width")).toBe("730px");
 });
 
 it("round-trips current table settings for the verified user", async () => {
@@ -325,7 +325,7 @@ it("sanitizes restored columns and always restores the required project action",
   expect(screen.getByRole("columnheader", { name: "Project" })).toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: "Buyer" })).toBeInTheDocument();
   expect(screen.queryByRole("columnheader", { name: "Source" })).toBeNull();
-  expect(screen.getByRole("table").style.getPropertyValue("--bid-desk-table-min-width")).toBe("460px");
+  expect(screen.getByRole("table").style.getPropertyValue("--bid-desk-table-min-width")).toBe("410px");
   fireEvent.click(screen.getByRole("button", { name: "Columns" }));
   expect(screen.getByLabelText("Project / action")).toBeChecked();
   expect(screen.getByLabelText("Project / action")).toBeDisabled();
@@ -644,7 +644,18 @@ it("keeps a way back to the list while a bid loads and when it cannot be loaded"
   expect(screen.queryByText(/Bid not found/)).toBeNull();
 });
 
-it("on a phone lists the name, the buyer and the due date, and names a date that needs work", async () => {
+it("names each bid's trade in the table and finds a bid by it", async () => {
+  route({ "GET /admin/bid-desk/": () => reply({ bids: [bid({ trades: ["termite", "pest"] }), bid({ id: "b7", project_title: "Mowed Plaza", trades: ["other"] }), bid({ id: "b8", project_title: "Vague Plaza", trades: [] })] }) });
+  renderPage();
+  const table = within(await screen.findByRole("table"));
+  expect(table.getByRole("columnheader", { name: "Trade" })).toBeInTheDocument();
+  for (const label of ["Termite, Pest", "Not our trade", "Trade unclear"]) expect(table.getByRole("cell", { name: label })).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "termite" } });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Open Mowed Plaza" })).toBeNull());
+  expect(screen.getByRole("button", { name: "Open Sample Ridge Residences" })).toBeInTheDocument();
+});
+
+it("on a phone lists the name, the trade, the buyer and the due date, and names a date that needs work", async () => {
   vi.stubGlobal("innerWidth", 390);
   route({
     "GET /admin/bid-desk/": () => reply({ bids: [...LIST, bid({ id: "b5", project_title: "Going Plaza", status: "bid", due_confirmed: true }), bid({ id: "b6", project_title: "Moved Plaza", needs_date_confirmation: true, due_confirmed: true })] }),
@@ -653,7 +664,7 @@ it("on a phone lists the name, the buyer and the due date, and names a date that
   renderPage();
   const row = async (name) => within(await screen.findByRole("button", { name: `Open ${name}` }));
   const first = await row("Sample Ridge Residences");
-  expect(first.getByText("Fixture Build Co")).toBeInTheDocument();
+  expect(first.getByText("Trade unclear · Fixture Build Co")).toBeInTheDocument();
   expect(first.getByText("Tue, Oct 20, 2026 · 19 days")).toBeInTheDocument();
   expect(first.getByText("Unconfirmed")).toBeInTheDocument();
   expect(first.getByText("New")).toBeInTheDocument();

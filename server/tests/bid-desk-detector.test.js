@@ -100,8 +100,16 @@ describe('detectBidEmail', () => {
     expect(detectBidEmail(email({ from_address: 'noreply@opengov.com', subject: 'Your weekly digest' })).bid).toBe(false);
   });
 
-  test('"solicitation", "request for bid" and "new bid:" count only from a government or bid-portal sender', () => {
-    for (const subject of ['Notice of Solicitation: Pest Control Services', 'Request for Bids 27-10', 'New bid: Pest Control Services']) {
+  test('"bid request" and "request for bid" count from any sender, but OpenGov is still judged by trade', () => {
+    for (const subject of ['Bid Request - Sample Diner Remodel - Termite / Pest Control', 'Request for Bids 27-10', 'request for bid: lawn treatment']) {
+      expect(detectBidEmail(email({ from_address: 'bids@sample-builder.example', subject }))).toMatchObject({ bid: true, source: 'email_subject' });
+      expect(detectBidEmail(email({ from_address: 'noreply@opengov.com', provider_verified_strict: true, subject })).bid).toBe(false);
+    }
+    expect(detectBidEmail(email({ from_address: 'ads@sample.example', subject: 'Maximize conversions bidding: your request' })).bid).toBe(false);
+  });
+
+  test('"solicitation" and "new bid:" count only from a government or bid-portal sender', () => {
+    for (const subject of ['Notice of Solicitation: Pest Control Services', 'New bid: Pest Control Services']) {
       expect(detectBidEmail(email({ from_address: 'purchasing@samplecity.gov', subject }))).toMatchObject({ bid: true, source: 'gov_email' });
       expect(detectBidEmail(email({ from_address: 'noreply@demandstar.com', subject })).bid).toBe(true);
       expect(detectBidEmail(email({ from_address: 'manager@sample-hoa.example', subject })).bid).toBe(false);

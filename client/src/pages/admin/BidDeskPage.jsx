@@ -17,7 +17,7 @@ import BidChecklistPanel, { UNCONFIRMED_MESSAGE } from "./BidChecklistPanel";
 import { BidEmails, BidSummary, DecisionForm, DueDateForm } from "./BidDetailParts";
 import BidReadinessCard from "./BidReadinessCard";
 import BidWorkflowBanners from "./BidWorkflowBanners";
-import { STATUS_LABEL, SOURCE_LABEL, buyerOf, daysText, dueText, titleOf } from "./bidWords";
+import { STATUS_LABEL, SOURCE_LABEL, buyerOf, daysText, dueText, titleOf, tradeOf } from "./bidWords";
 
 // Bid Desk. Bid invites the email sync stored, filed by a job. The page only reads them and
 // records the operator's decisions; nothing here sends a message to a buyer or a contractor.
@@ -30,6 +30,7 @@ const FILTERS = [
 ];
 const BID_COLUMNS = [
   { id: "project", label: "Project / action", required: true },
+  { id: "trade", label: "Trade" },
   { id: "buyer", label: "Buyer" },
   { id: "source", label: "Source" },
   { id: "due", label: "Due" },
@@ -37,7 +38,7 @@ const BID_COLUMNS = [
   { id: "status", label: "Status" },
 ];
 const ALL_BID_COLUMNS = BID_COLUMNS.map((column) => column.id);
-const BID_COLUMN_WIDTHS = { project: 280, buyer: 180, source: 160, due: 240, deadline: 120, status: 120 };
+const BID_COLUMN_WIDTHS = { project: 250, trade: 130, buyer: 160, source: 155, due: 210, deadline: 95, status: 100 };
 const SORTS = [
   { value: "workflow", label: "Default order" },
   { value: "due", label: "Due soonest" },
@@ -90,6 +91,7 @@ async function api(path, options = {}) {
 const searchTextOf = (bid) => [
   bid.project_title,
   bid.package_name,
+  tradeOf(bid),
   bid.first_subject,
   bid.gc_or_agency,
   bid.buyer_name,
@@ -155,11 +157,12 @@ function BidTable({ bids, onSelect, visibleColumns = ALL_BID_COLUMNS, adaptiveCo
       <THead>
         <TR>
           <TH scope="col">Project</TH>
-          {visible.has("buyer") && <TH scope="col" className="w-[180px]">Buyer</TH>}
-          {visible.has("source") && <TH scope="col" className="w-[160px]">Source</TH>}
-          {visible.has("due") && <TH scope="col" className="w-[240px]">Due</TH>}
-          {visible.has("deadline") && <TH scope="col" className="w-[120px]">Deadline</TH>}
-          {visible.has("status") && <TH scope="col" className="w-[120px]">Status</TH>}
+          {visible.has("trade") && <TH scope="col" className="w-[130px]">Trade</TH>}
+          {visible.has("buyer") && <TH scope="col" className="w-[160px]">Buyer</TH>}
+          {visible.has("source") && <TH scope="col" className="w-[155px]">Source</TH>}
+          {visible.has("due") && <TH scope="col" className="w-[210px]">Due</TH>}
+          {visible.has("deadline") && <TH scope="col" className="w-[95px]">Deadline</TH>}
+          {visible.has("status") && <TH scope="col" className="w-[100px]">Status</TH>}
         </TR>
       </THead>
       <TBody>
@@ -176,18 +179,17 @@ function BidTable({ bids, onSelect, visibleColumns = ALL_BID_COLUMNS, adaptiveCo
                 >
                   <span className="min-w-0 break-words">{titleOf(bid)}</span>
                 </Button>
-                {(bid.historical || bid.checklist_progress?.required > 0) && (
-                  <span className="flex flex-wrap gap-x-3 gap-y-1">
-                    {bid.historical && <Badge className="whitespace-nowrap">Earlier</Badge>}
-                    {bid.checklist_progress?.required > 0 && (
-                      <Badge className="whitespace-nowrap" tone={bid.checklist_progress.checked === bid.checklist_progress.required ? "strong" : "neutral"}>
-                        {`${bid.checklist_progress.checked} of ${bid.checklist_progress.required} checked`}
-                      </Badge>
-                    )}
-                  </span>
-                )}
+                <span className="flex flex-wrap gap-x-3 gap-y-1 empty:hidden">
+                  {bid.historical && <Badge className="whitespace-nowrap">Earlier</Badge>}
+                  {bid.checklist_progress?.required > 0 && (
+                    <Badge className="whitespace-nowrap" tone={bid.checklist_progress.checked === bid.checklist_progress.required ? "strong" : "neutral"}>
+                      {`${bid.checklist_progress.checked} of ${bid.checklist_progress.required} checked`}
+                    </Badge>
+                  )}
+                </span>
               </div>
             </TD>
+            {visible.has("trade") && <TD data-label="Trade">{tradeOf(bid)}</TD>}
             {visible.has("buyer") && <TD data-label="Buyer">{buyerOf(bid)}</TD>}
             {visible.has("source") && <TD data-label="Source">{SOURCE_LABEL[bid.source] || bid.source}</TD>}
             {visible.has("due") && <TD data-label="Due" className="bid-desk-due-cell"><DueCell bid={bid} /></TD>}
@@ -200,7 +202,7 @@ function BidTable({ bids, onSelect, visibleColumns = ALL_BID_COLUMNS, adaptiveCo
   );
 }
 
-// The phone's list: the name, who is asking and when it is due. The rest is in the bid, one tap away.
+// The phone's list: the name, the trade, who is asking and when it is due. The rest is in the bid, one tap away.
 function BidRows({ bids, onSelect }) {
   return (
     <ul className="m-0 grid list-none gap-2 p-0" aria-label="Bid desk projects">
@@ -211,7 +213,7 @@ function BidRows({ bids, onSelect }) {
             className="ui-card u-focus-ring rounded-md grid w-full gap-0.5 border-hairline border-zinc-200 bg-white px-4 py-3 text-left text-ui-body text-zinc-900"
           >
             <span className="break-words font-semibold">{titleOf(bid)}</span>
-            {buyerOf(bid) && <span className="break-words text-ink-secondary">{buyerOf(bid)}</span>}
+            <span className="break-words text-ink-secondary">{[tradeOf(bid), buyerOf(bid)].filter(Boolean).join(" · ")}</span>
             <span className="flex flex-wrap items-center gap-x-2">
               {bid.due_at && <span>{[dueText(bid.due_at), OPEN.includes(bid.status) && daysText(bid.days_left)].filter(Boolean).join(" · ")}</span>}
               {dateWarning(bid) && <Badge tone="warn">{dateWarning(bid)}</Badge>}
