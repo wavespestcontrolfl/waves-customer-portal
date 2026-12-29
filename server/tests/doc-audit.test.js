@@ -70,10 +70,24 @@ test('the score compares today with a week ago and leaves no extra worktree', ()
   expect(git('worktree', 'list').trim().split('\n')).toHaveLength(1);
 });
 
-test('ten weeks in a row cover every area once, and a week keeps its area', () => {
+test('gone files are listed newest removal first, once for each doc, with the date and the commit', () => {
+  merge('Add', { 'server/old/first.js': '', 'server/old/second.js': '', 'docs/old.md': 'Uses `server/old/first.js`, `first.js` and `server/old/second.js`.' }, 72);
+  fs.rmSync(path.join(root, 'server/old/first.js'));
+  merge('Remove the first', {}, 48);
+  fs.rmSync(path.join(root, 'server/old/second.js'));
+  merge('Remove the second', {}, 2);
+  const listed = daily(root, 1).missing.filter((line) => line.startsWith('docs/old.md'));
+  expect(listed).toHaveLength(2);
+  expect(listed[0]).toMatch(/second\.js \(removed \d{4}-\d{2}-\d{2} [0-9a-f]+\)$/);
+  expect(listed[1]).toMatch(/first\.js \(removed /);
+});
+
+test('the areas come round once each, and a week keeps its area', () => {
   const week = (n) => areaForDate(new Date(Date.UTC(2027, 0, 3 + 7 * n, 9)));
   expect(new Set(Array.from({ length: AREAS.length }, (_, n) => week(n))).size).toBe(AREAS.length);
   expect(areaOf('docs/lawn-material-audit.md')).toBe('Lawn, plants and pests');
+  expect(areaOf('docs/admin-notifications.md')).toBe('Admin alerts');
+  expect(areaOf('docs/email-reply-pricing-clauses.md')).toBe('Email replies and texts');
   expect(areaOf('docs/merge-lock.md')).toBe('How we work and shared lists');
 });
 

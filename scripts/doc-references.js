@@ -190,9 +190,14 @@ function linkReference(target, doc, live) {
   return file.startsWith('..') || live.paths.has(file) ? null : file;
 }
 
-/** Does the text around a match say the thing is gone? */
+// A ruling keeps its words, so its retirement stands in the paragraph right after it.
+const GONE_NOTE = /^\s*(?:> |\*\*)?(?:Retired|Removed) \d{4}-\d{2}-\d{2}/;
+
+/** Does the text around a match, or a dated note right after its paragraph, say the thing is gone? */
 function saysGone(text, m) {
-  return SAYS_GONE.test(text.slice(Math.max(0, m.index - NEAR), m.index + m[0].length + NEAR));
+  if (SAYS_GONE.test(text.slice(Math.max(0, m.index - NEAR), m.index + m[0].length + NEAR))) return true;
+  const end = text.indexOf('\n\n', m.index);
+  return end !== -1 && GONE_NOTE.test(text.slice(end, end + 40));
 }
 
 function missingInDoc(doc, text, live) {

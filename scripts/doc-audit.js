@@ -29,10 +29,11 @@ const NAMED_BY_AT_MOST = 4; // a file more docs than this name is shared plumbin
 // The weekly deep audit takes one area at a time. A doc belongs to the first
 // area whose pattern matches its path; the last area takes the rest.
 const AREAS = [
+  ['Admin alerts', /admin-notifications/i],
+  ['Email replies and texts', /email|sms|communications|gratitude|twilio-studio/i],
   ['Lawn, plants and pests', /lawn|irrigation|plant|photo-id|species|bug-identifier|tree-shrub|pest-forecast|specialty|termite|treatment|label-weather|mosquito|incident-eval/i],
   ['Prices and estimates', /pric|estimat|bid-|commercial-bid|discount|recovery-attribution|onetime-services/i],
   ['Money', /billing|payer|invoice|prepay|card-|card_|deposit|WavesPay|quarterly-tax/i],
-  ['Email replies and texts', /email|sms|communications|gratitude|twilio-studio|admin-notifications/i],
   ['Calls and voice', /call|voice|sandy|conversationrelay/i],
   ['Schedule and visits', /schedul|dispatch|visit|rider|trip-link|combined-service|closeout|routing-rules|property|county-map/i],
   ['Website, content and search', /blog|content|seo|GSC|backlink|editorial|affiliate|entity-consensus|citation|newsletter|growthbook|posthog|PR1_SCOPE|cloudflare/i],
@@ -74,6 +75,30 @@ function namesInDocs(root, docs) {
   return names;
 }
 
+/** Newest removal of each file main no longer has: path -> "date commit". */
+function removals(root) {
+  const removed = new Map();
+  const log = git(root, 'log', '--first-parent', '-m', '--diff-filter=D', '--no-renames', '--name-only', '--format=%x01%cs %h', MAIN);
+  for (const entry of log.split('\x01').slice(1)) {
+    const [when, ...files] = entry.split('\n').filter(Boolean);
+    for (const file of files) if (!removed.has(file)) removed.set(file, when);
+  }
+  return removed;
+}
+
+/** The misses, newest removal first. A doc that names one file by a short and a full path gets one line. */
+function datedMisses(misses, removed) {
+  const lines = new Map();
+  for (const miss of misses) {
+    const [doc, name] = miss.split(' :: ');
+    const file = [...removed.keys()].find((known) => known === name || known.endsWith(`/${name}`));
+    const line = { when: removed.get(file) || '', text: file ? `${miss} (removed ${removed.get(file)})` : miss };
+    const key = `${doc} :: ${file || name}`;
+    if (!lines.has(key)) lines.set(key, line);
+  }
+  return [...lines.values()].sort((a, b) => b.when.localeCompare(a.when)).map((line) => line.text);
+}
+
 /** Names the window's merges took out of the code while a doc still uses them. */
 function lostNames(root, merges, files, docs) {
   if (!merges.length) return [];
@@ -111,7 +136,7 @@ function daily(root, hours) {
   const merges = mergesSince(root, hours);
   return {
     merges: merges.length,
-    missing: missingReferences(root, files),
+    missing: datedMisses(missingReferences(root, files), removals(root)),
     lost: lostNames(root, merges, files, docs),
     changes: quietRuleChanges(root, merges, docs),
   };

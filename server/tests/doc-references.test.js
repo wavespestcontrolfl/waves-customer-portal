@@ -78,6 +78,12 @@ test('a doc may name a removed thing where it says so, and history is not checke
   expect(missesFor(`Retired things live elsewhere.${' filler'.repeat(40)} \`server/routes/dogs.js\``)).toEqual(['server/routes/dogs.js']);
 });
 
+test('a dated note right after a ruling settles what the ruling names, and a later note does not', () => {
+  const ruling = `Dogs are walked by \`server/routes/dogs.js\` (owner 2026-08-01). ${'They go out twice a day. '.repeat(12)}`;
+  expect(missesFor(`${ruling}\n\nRetired 2026-08-10 (#12).`)).toEqual([]);
+  expect(missesFor(`${ruling}\n\nCats stay in.\n\nRetired 2026-08-10 (#12).`)).toEqual(['server/routes/dogs.js']);
+});
+
 test('only misses outside the baseline fail', () => {
   expect(newMisses(['a.md :: x.js', 'a.md :: y.js'], ['a.md :: x.js', 'b.md :: y.js'])).toEqual(['a.md :: y.js']);
 });
