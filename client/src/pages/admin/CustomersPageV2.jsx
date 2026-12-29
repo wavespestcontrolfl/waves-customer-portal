@@ -540,13 +540,14 @@ function useDirectoryState(options, {
   // Until the server answers, the rows on screen belong to the query before: never keep them as this one's.
   const waiting = options.active && settledQuery !== query;
   const ready = !waiting && options.ready;
-  useKeepLastList(lastListKey(query), list, options.active && ready, ANY_WIDTH);
+  const answered = options.active && ready;
+  useKeepLastList(lastListKey(query), list, answered, ANY_WIDTH);
   const last = waiting ? readLastList(lastListKey(query), ANY_WIDTH) : null;
   const held = Boolean(last);
   useTabReady("customers", options.active, ready);
   useAdminTableScroll({ ...options, ready: ready || held });
   const place = savedList?.options.query === query ? savedList : null;
-  usePhoneListPosition(outlet, "customers", place, options.active && (ready || held), { query, tableState });
+  usePhoneListPosition(outlet, "customers", place, answered || held, { query, tableState });
   return {
     held,
     list: last || list,
