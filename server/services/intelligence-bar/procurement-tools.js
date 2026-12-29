@@ -24,7 +24,8 @@ const { analysesIn } = require('../../utils/fertilizer-analysis');
 const { isToolFailure } = require('./outcomes');
 const { shippingLabel } = require('../price-scan/shipping-rules');
 const { moneyByLine } = require('../service-charts');
-const { etDateString, addETDays } = require('../../utils/datetime-et');
+const { etDateString, addETDays, etParts } = require('../../utils/datetime-et');
+const { getQuoteMargin } = require('../quote-margin');
 
 const PROCUREMENT_TOOLS = [
   {
@@ -134,6 +135,28 @@ Use for: "what are our margins?", "cost breakdown for pest control service", "wh
         service_type: { type: 'string', description: 'Filter by service type: pest, lawn, mosquito, termite, tree_shrub' },
         days_back: { type: 'number', description: 'How many days of visits (default 90)' },
       },
+    },
+  },
+  {
+    name: 'quote_margin',
+    description: `The margin a proposed price would leave, before it is sold: labor, drive, products for the chosen months, office fee and free return visits, each with where it comes from and its date. Read-only: it changes no price. Give what the home has (home, lawn, lot or bed size). Pass on its notes, and say what is not known.
+Use for: "what would we make at $89 a visit?", "margin on a proposed quote", "is this price high enough?" For visits already done use analyze_margins.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        service_type: { type: 'string', description: 'The service as it is booked, e.g. "Quarterly Pest Control", "Lawn Care"' },
+        price_per_visit: { type: 'number', exclusiveMinimum: 0, description: 'Dollars for one visit, after discounts, before tax' },
+        visits_per_year: { type: 'integer', minimum: 1, maximum: 52, description: '1 for a one-time job. Lawn plans are 6, 9 or 12' },
+        months: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 12 }, description: 'Months of the visits, 1 to 12. For a year give every visit month. Default: this month' },
+        home_sqft: { type: 'number' },
+        ground_floor_sqft: { type: 'number', description: 'Only when the home has more than one floor' },
+        lawn_sqft: { type: 'number' },
+        lot_sqft: { type: 'number' },
+        bed_sqft: { type: 'number' },
+        grass: { type: 'string', description: 'e.g. st_augustine, bahia' },
+        minutes_on_job: { type: 'number', description: 'Only when the service has no standard time' },
+      },
+      required: ['service_type', 'price_per_visit', 'visits_per_year'],
     },
   },
   {
@@ -261,27 +284,31 @@ Use for: "I ordered the Bifen", "the SiteOne order arrived", "cancel that Prodia
 
 // ─── EXECUTION ──────────────────────────────────────────────────
 
+const EXECUTORS = new Map([
+  ['query_products', queryProducts],
+  ['query_vendors', queryVendors],
+  ['compare_vendor_pricing', compareVendorPricing],
+  ['find_cheapest_vendor', findCheapestVendor],
+  ['run_price_lookup', runPriceLookup],
+  ['get_approval_queue', getApprovalQueue],
+  ['approve_price', approvePrice],
+  ['analyze_margins', analyzeMargins],
+  ['quote_margin', quoteMargin],
+  ['get_price_trends', getPriceTrends],
+  ['get_unpriced_summary', getUnpricedSummary],
+  ['query_stock', queryStock],
+  ['get_stock_movements', getStockMovements],
+  ['get_restock_queue', getRestockQueue],
+  ['adjust_stock', adjustStock],
+  ['create_restock_request', createRestockRequest],
+  ['update_restock_request', updateRestockRequest],
+]);
+
 async function executeProcurementTool(toolName, input, actionContext = {}) {
+  const execute = EXECUTORS.get(toolName);
+  if (!execute) return { error: `Unknown procurement tool: ${toolName}` };
   try {
-    switch (toolName) {
-      case 'query_products': return await queryProducts(input);
-      case 'query_vendors': return await queryVendors(input);
-      case 'compare_vendor_pricing': return await compareVendorPricing(input);
-      case 'find_cheapest_vendor': return await findCheapestVendor(input);
-      case 'run_price_lookup': return await runPriceLookup(input);
-      case 'get_approval_queue': return await getApprovalQueue(input);
-      case 'approve_price': return await approvePrice(input);
-      case 'analyze_margins': return await analyzeMargins(input);
-      case 'get_price_trends': return await getPriceTrends(input);
-      case 'get_unpriced_summary': return await getUnpricedSummary();
-      case 'query_stock': return await queryStock(input);
-      case 'get_stock_movements': return await getStockMovements(input);
-      case 'get_restock_queue': return await getRestockQueue(input, actionContext);
-      case 'adjust_stock': return await adjustStock(input, actionContext);
-      case 'create_restock_request': return await createRestockRequest(input, actionContext);
-      case 'update_restock_request': return await updateRestockRequest(input, actionContext);
-      default: return { error: `Unknown procurement tool: ${toolName}` };
-    }
+    return await execute(input, actionContext);
   } catch (err) {
     logger.error(`[intelligence-bar:procurement] Tool ${toolName} failed:`, err);
     return { error: err.message, code: err.code, preview_changed: err.code === 'preview_changed' };
@@ -794,6 +821,19 @@ async function analyzeMargins(input) {
   };
 }
 
+
+function quoteMargin(input) {
+  const months = [...new Set(input.months || [])];
+  return getQuoteMargin(db, {
+    serviceType: input.service_type,
+    price: Number(input.price_per_visit),
+    visitsPerYear: Number(input.visits_per_year),
+    months: months.length ? months : [etParts(new Date()).month],
+    grass: input.grass,
+    minutesOnJob: Number(input.minutes_on_job) || null,
+    sizes: { home: input.home_sqft, ground: input.ground_floor_sqft, lawn: input.lawn_sqft, lot: input.lot_sqft, beds: input.bed_sqft },
+  });
+}
 
 async function getPriceTrends(input) {
   const { product_name, days_back = 90 } = input;

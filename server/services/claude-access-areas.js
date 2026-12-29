@@ -58,7 +58,7 @@ const PLACES = [
     get_top_revenue_customers match_existing_customer get_customer_estimate_context get_estimate_detail get_customer_detail find_overdue_customers
     get_kpi_snapshot compare_periods get_closeout_bill_preview get_visit_prices get_customer_billing`],
   ['customers schedule equipment', 'get_mix_sheet'],
-  ['schedule money equipment', 'search_knowledge_base search_field_intelligence analyze_margins'],
+  ['schedule money equipment', 'search_knowledge_base search_field_intelligence analyze_margins quote_margin'],
   ['customers schedule marketing', 'get_outreach_candidates'],
   ['customers messages money', 'query_leads get_stale_leads'],
   ['customers messages staff', 'get_csr_overview'],
