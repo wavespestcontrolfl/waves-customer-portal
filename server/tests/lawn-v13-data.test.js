@@ -30,6 +30,7 @@ const moleCricketRows = require('../models/migrations/20261023141000_lawn_v13_mo
 const spotLinesMigration = require('../models/migrations/20261101170000_lawn_v13_spot_lines');
 const fungusPreventionMigration = require('../models/migrations/20261101200000_lawn_v13_fungus_prevention');
 const fungicidePestsMigration = require('../models/migrations/20261208130000_lawn_v13_fungicide_and_2026_pests');
+const chinchMigration = require('../models/migrations/20261229040000_lawn_v13_chinch_arena_then_tetrino');
 
 const LAWN_V13_VERSION = migration.V13_VERSION;
 // Three tracks: the bahia track is deleted (owner 2026-10-06; Celsius and Blindside are not labeled for bahiagrass).
@@ -411,6 +412,8 @@ describe('staged migration 20261005120000', () => {
         .map((name) => (name === migration.NAMES.TAL ? 'LESCO Crosscheck Plus' : name));
       if (fungicidePestsMigration.SUPRADO_WINDOWS.includes(windowKey) && !activeSpots.includes(fungicidePestsMigration.NAMES.SUPRADO)) activeSpots.push(fungicidePestsMigration.NAMES.SUPRADO);
       if (fungicidePestsMigration.DISMISS_WINDOWS.includes(windowKey) && !activeSpots.includes(migration.NAMES.DIS)) activeSpots.push(migration.NAMES.DIS);
+      // 20261229040000 (Arena, then Tetrino): both stand in every window from April to October. May's Tetrino was in it from the start.
+      if (chinchMigration.WINDOWS.includes(windowKey)) activeSpots.push(...[migration.NAMES.ARE, ...(month === 5 ? [] : [migration.NAMES.TET])].filter((name) => !activeSpots.includes(name)));
       expect(activeSpots.sort()).toEqual(currentConditional.sort());
       // Spot products are application_mode spot except the granular Dylox; broadcast only for the tool.
       for (const s of rowsForWindow) {

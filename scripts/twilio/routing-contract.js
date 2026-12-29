@@ -89,9 +89,19 @@ const SANDBOX_ROUTING = Object.freeze({
   statusCallbackMethod: APP_ROUTING.statusCallbackMethod,
 });
 
+// The Waves Tech voice line: its own voice URL, everything else as on the sandbox and production lines. Its voice
+// fallback is left out: it is a TwiML Bin holding only <Reject/>, made at go-live (docs/gates-and-env.md), whose
+// address is not known here. The customer fallback would be wrong for a staff-only line.
+const TECH_VOICE_ROUTING = Object.freeze({
+  ...SANDBOX_ROUTING,
+  ...SMS_ROUTING,
+  voiceUrl: TECH_VOICE_URL,
+  smsApplicationSid: '',
+});
+
 // Names of the contract's fields whose value on `resource` differs — exact
 // string comparison, so an http:// URL never passes for the https:// contract.
-// `resource` is an IncomingPhoneNumber (APP_ROUTING, SANDBOX_ROUTING) or a
+// `resource` is an IncomingPhoneNumber (APP_ROUTING, SANDBOX_ROUTING, TECH_VOICE_ROUTING) or a
 // Messaging Service's effective inbound fields (SMS_ROUTING).
 function routingDrift(resource, contract = APP_ROUTING) {
   return Object.keys(contract).filter((field) => String(resource[field] == null ? '' : resource[field]) !== contract[field]);
@@ -104,6 +114,7 @@ module.exports = {
   APP_ROUTING,
   SMS_ROUTING,
   SANDBOX_ROUTING,
+  TECH_VOICE_ROUTING,
   studioVoiceUrl,
   expectedVoiceUrl,
   voiceUrlMatches,

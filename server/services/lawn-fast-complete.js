@@ -565,8 +565,10 @@ function programRateFor(item, programRows) {
     const carrierGalPer1000 = Number(row.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : 2;
     return { concentrationPct, carrierGalPer1000 };
   }
-  if (!(Number(row.ratePer1000) > 0) || !row.rateUnit) return water;
-  return { ratePer1000: Number(row.ratePer1000), rateUnit: row.rateUnit, ...water };
+  // The plan's own spot rate first: it carries Tetrino's raised rate, the stored row does not.
+  const rate = Number(item.spot?.ratePer1000 || row.ratePer1000);
+  if (!(rate > 0) || !row.rateUnit) return water;
+  return { ratePer1000: rate, rateUnit: row.rateUnit, ...water };
 }
 
 // The water a spray's rate goes down in (owner 2026-12-26: every spray reads per gallon, amount = gallons / carrier x rate):
@@ -893,8 +895,9 @@ async function loadPlan(svc, knex, tetrinoScout) {
     ...(decision.eligible ? { selectedConditionalProductNames: [TETRINO_NAME] } : {}),
   });
   const withProduct = (list) => (Array.isArray(list) ? list : []).filter((item) => item?.product?.id);
+  // Only May's row waits for the scouting record (tetrinoDecision); the backup row of another month has no scouting block.
   const tetrinoLine = [...withProduct(plan?.mixCalculator?.items), ...withProduct(plan?.mixCalculator?.conditionalOptions)]
-    .find((item) => item.product?.name === TETRINO_NAME);
+    .find((item) => item.product?.name === TETRINO_NAME && item.tetrinoDecision);
   return {
     plan,
     // The plan's own eligibility for this visit: the rule behind the items and the add-ons.

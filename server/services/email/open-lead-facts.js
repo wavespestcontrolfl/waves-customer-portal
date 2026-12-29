@@ -37,6 +37,12 @@ async function findSenderLead(conn, sender, leadId) {
   return rows.length === 1 ? rows[0] : null;
 }
 
+// Only an estimate its own page would show them. An expired one is judged without its end date: its line says that it expired.
+async function estimateMayBeNamed(conn, row) {
+  return await require('../sms-staff-facts').estimateOnCustomerSurface({ ...row, expires_at: null }, conn) === true
+    && require('../pricing-authority-gate').estimateDeliverableUnderGate(conn, row);
+}
+
 // An estimate is theirs when it names their address, or names no address and is tied to this lead alone.
 function belongsToSender(estimate, lead, sender) {
   const addressed = normalizeAddress(estimate.customer_email);
@@ -57,10 +63,9 @@ async function findSentEstimates(conn, lead, sender) {
     })
     .orderBy('sent_at', 'desc')
     .select('*');
-  const { estimateDeliverableUnderGate } = require('../pricing-authority-gate');
   const theirs = [];
   for (const row of rows) {
-    if (belongsToSender(row, lead, sender) && await estimateDeliverableUnderGate(conn, row)) theirs.push(row);
+    if (belongsToSender(row, lead, sender) && await estimateMayBeNamed(conn, row)) theirs.push(row);
   }
   return theirs;
 }
@@ -72,7 +77,8 @@ function estimateLine(estimate, now) {
   return `- ${[
     names.length ? `includes ${names.join(', ')}` : 'services not listed here',
     `sent ${formatETDayDate(new Date(estimate.sent_at))}`,
-    expired ? 'EXPIRED: it needs a new one before they can approve it' : 'open: they can approve it from the estimate we sent',
+    expired ? 'EXPIRED: it needs a new one before they can approve it'
+      : `open${expires ? ` until ${formatETDayDate(expires)}` : ''}: they can approve it from the estimate we sent`,
   ].join(' | ')}`;
 }
 
@@ -113,4 +119,4 @@ async function withOpenLeadFacts(prompt, { email, customer, tone, leadId }) {
   return facts ? { ...prompt, system: `${prompt.system}\n${facts}` } : prompt;
 }
 
-module.exports = { loadOpenLeadFacts, withOpenLeadFacts };
+module.exports = { estimateLine, estimateMayBeNamed, loadOpenLeadFacts, withOpenLeadFacts };

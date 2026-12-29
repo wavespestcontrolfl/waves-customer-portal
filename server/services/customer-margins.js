@@ -130,4 +130,4 @@ function getCustomerMargins(db, { year, now = new Date() }) {
   return db.transaction((trx) => readCustomerMargins(trx, year, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
-module.exports = { TARGET_PCT, costOf, getCustomerMargins };
+module.exports = { TARGET_PCT, averageProducts, costOf, getCustomerMargins };

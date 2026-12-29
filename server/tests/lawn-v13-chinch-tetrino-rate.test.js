@@ -62,7 +62,7 @@ describe('the rule', () => {
   });
 
   test.each(TRACKS)('%s: the recipe May line states the rule\'s normal rate in the shape the text rewrite reads', (track) => {
-    expect(visitOf(track, 'May').secondary).toMatch(/^Tetrino Insecticide — 0\.367 fl oz per 1,000 sq ft, /);
+    expect(visitOf(track, 'May').secondary).toMatch(/^Tetrino Insecticide — 0\.367 fl oz per 1,000 sq ft, /m);
   });
 
   test('one May pass at the raised rate is half the label\'s 64 fl oz per acre a year (1.469 fl oz per 1,000 sq ft)', () => {
@@ -92,7 +92,7 @@ describe('visitNutrientTargets for the May visit', () => {
     expect(found.nitrogenCut).toBeNull();
     expect(found.targets).toEqual(engine.parseVisitNutrientTargets(visitOf(track, 'May').notes));
     expect(found.visit.primary).toBe(visitOf(track, 'May').primary);
-    expect(found.visit.secondary.split('\n')[0]).toMatch(/^Tetrino Insecticide — 0\.735 fl oz per 1,000 sq ft, .*high current chinch pressure plus mapped history$/);
+    expect(found.visit.secondary.split('\n').find((line) => line.startsWith('Tetrino'))).toMatch(/^Tetrino Insecticide — 0\.735 fl oz per 1,000 sq ft, .*high current chinch pressure plus mapped history$/);
     expect(mockHasArea).toHaveBeenCalledWith({}, service.property_id, 'chinch', { withinDays: 365 });
   });
 

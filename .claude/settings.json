@@ -65,6 +65,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*__create_session",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-brief-check.js\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

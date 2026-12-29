@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 // The four search and website charts: AI answers, rankings, Google clicks and visits.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import SmoothLine from "../../../components/dashboard/SmoothLine";
 import { BarRows, ChartSlides, Exhibit, TONE } from "../../../components/dashboard/exhibits";
 import { ActionFeedback } from "../../../components/ui";
@@ -98,18 +98,10 @@ export function visitWindows(daily, days, today = etDateString()) {
 }
 
 // The two windows for the period on screen. An answer for a period no longer picked is dropped.
-export function useVisits(days) {
-  const [visits, setVisits] = useState(null);
-  const picked = useRef(days);
-  picked.current = days;
-  const load = () => {
-    const show = (next) => picked.current === days && setVisits(next);
-    return adminFetch(`/admin/analytics/trends?period=${days * 2 + 5}`)
-      .then((data) => show(visitWindows(data?.daily, days)))
-      .catch(() => show({ failed: true }));
-  };
-  return [visits, load];
-}
+export const readVisits = (days) =>
+  adminFetch(`/admin/analytics/trends?period=${days * 2 + 5}`)
+    .then((data) => visitWindows(data?.daily, days))
+    .catch(() => ({ failed: true }));
 
 export function VisitsExhibit({ windows, days, onRetry }) {
   if (!windows) return null;

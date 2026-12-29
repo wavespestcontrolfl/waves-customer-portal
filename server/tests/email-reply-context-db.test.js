@@ -161,6 +161,23 @@ suite('email reply context PostgreSQL contract', () => {
     } finally { unsure.mockRestore(); }
   });
 
+  test('the writer is told when each estimate ends today, never an archived one, one held off its page, a draft or another customer\'s', async () => {
+    const { loadTextingFacts } = require('../services/email/email-texting-facts');
+    const [other] = await mockDb('customers').insert({ first_name: 'Other', phone: '+15555550199', active: true, pipeline_stage: 'active_customer' }).returning('*');
+    const sentAt = new Date(Date.now() - 5 * 86400000);
+    const quote = (more) => ({ customer_id: customer.id, status: 'viewed', sent_at: sentAt, monthly_total: 40, expires_at: new Date(Date.now() + 3 * 86400000), ...more });
+    await mockDb('estimates').insert([quote({}), quote({ expires_at: new Date(Date.now() - 86400000) }), quote({ archived_at: new Date() }), quote({ status: 'draft' }),
+      // Made from a phone call that can no longer be read: its page is closed, and nothing on the estimate itself says so.
+      quote({ expires_at: new Date(Date.now() + 9 * 86400000), estimate_data: JSON.stringify({ estimatorEngine: { callLogId: randomUUID() } }) }),
+      quote({ customer_id: other.id })]);
+    const facts = await loadTextingFacts({ known: true, customer: { id: customer.id } });
+    const lines = facts.split('\n\n').find((section) => section.startsWith('ESTIMATES WE SENT')).split('\n').slice(1);
+    const { formatETDayDate } = require('../utils/datetime-et');
+    expect(lines).toHaveLength(2);
+    expect(lines.join()).toContain(`open until ${formatETDayDate(new Date(Date.now() + 3 * 86400000))}: they can approve it`);
+    expect(lines.join()).toContain('EXPIRED: it needs a new one');
+  });
+
   test('thread selection excludes other participants, drafts, and future replies before limiting', async () => {
     const base = { gmail_thread_id: inbound.gmail_thread_id, received_at: new Date(now - 60000),
       from_address: customer.email, to_address: mailboxAddress, cc_address: '', bcc_address: '', reply_to_invalid: false, customer_id: customer.id,

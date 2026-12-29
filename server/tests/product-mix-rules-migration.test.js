@@ -42,9 +42,11 @@ describe('the table', () => {
 });
 
 describe('the seed rules', () => {
+  // The applied seed keeps the words the card had then; the card's own words since.
+  const REWORDED = { 'Sunny turf only, at least 25 ft from water, applied alone.': 'At least 25 ft from water, applied alone.' };
   // Every double-quoted passage in a source names text that is in the card or catalog row it cites.
   test.each(migration._SEED.map((rule) => [rule.reason, rule]))('%s: quotes text that exists in its source', (_reason, rule) => {
-    const quotes = [...rule.source.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    const quotes = [...rule.source.matchAll(/"([^"]+)"/g)].map((m) => REWORDED[m[1]] || m[1]);
     expect(quotes.length).toBeGreaterThan(0);
     const haystack = rule.source.startsWith('Catalog row') ? catalogSeed : `${lawnCard}\n${protocols}`;
     for (const quote of quotes) {

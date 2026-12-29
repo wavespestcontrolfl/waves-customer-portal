@@ -128,4 +128,4 @@ async function checkCodeNotLive(nowDate, { running = process.env.RAILWAY_GIT_COM
   };
 }
 
-module.exports = { loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive };
+module.exports = { DEPLOYED_FILE, loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive };

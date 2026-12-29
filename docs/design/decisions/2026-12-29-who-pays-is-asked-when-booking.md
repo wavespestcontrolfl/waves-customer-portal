@@ -8,3 +8,4 @@
 - Every visit of the booking carries the payer (`scheduled_services.payer_id`), at its own price: a tenant's membership never covers a visit someone else pays for. Prepay with a payer is refused.
 - The bell `payer-unconfirmed:` stays until the email is added or no booked visit bills to that payer.
 - Only the office can set who pays. A technician sees that the payer is not confirmed, never who it is.
+- A payer named on a call: Book on a held call opens "Who pays?" on New payer with the name, email and phone the caller gave, and nothing is saved until "+ Payer". When the AI books, a payer with an email is linked as before; one with only a name and phone is linked too, and is "not confirmed". The caller, the customer or two different people are never picked; a name alone keeps the existing billing hold.

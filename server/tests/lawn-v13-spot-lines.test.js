@@ -48,12 +48,11 @@ describe('spot lines: the recipe', () => {
     expect(lineOf(grass, 'Jul', 'Acelepryn Insecticide')).toBe(lineOf(grass, 'Aug', 'Acelepryn Insecticide'));
   });
 
-  test.each(TRACKS)('%s: Talak for caterpillars in October and November (no chinch wording), and July keeps its own chinch line', (grass) => {
-    for (const month of ['Oct', 'Nov']) {
+  test.each(TRACKS)('%s: Talak for caterpillars in October and November (no chinch wording), and in July since Arena and Tetrino took chinch bugs (owner 2026-12-29)', (grass) => {
+    for (const month of ['Jul', 'Oct', 'Nov']) {
       expect(lineOf(grass, month, 'LESCO Crosscheck Plus')).toBe(TALAK_LINE);
       expect(TALAK_LINE).not.toMatch(/chinch|Arena/i);
     }
-    expect(lineOf(grass, 'Jul', 'LESCO Crosscheck Plus')).toBe('LESCO Crosscheck Plus — bifenthrin for chinch bugs, second product after Arena, or for caterpillars if Acelepryn does not hold at the 7-day recheck; delay watering 24 hours');
     for (const month of ['Aug', 'Sep', 'Dec', 'Jan']) expect(lineOf(grass, month, 'LESCO Crosscheck Plus')).toBeUndefined();
   });
 

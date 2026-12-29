@@ -23,7 +23,8 @@
  * The relay sandbox line (VOICE_RELAY_SANDBOX_NUMBER) is the one owned number
  * that is supposed to fail 1 and 2: it stays out of the registry (or parked under
  * `unassigned`) and routes to /relay-sandbox. It is reported on its own and never
- * counted against the fleet. A "live" Trust Hub product = twilio-approved with at
+ * counted against the fleet. The Waves Tech voice line (TECH_VOICE_NUMBER) is
+ * checked against its own routing (/tech-voice). A "live" Trust Hub product = twilio-approved with at
  * least one assigned number; duplicate / empty leftovers are listed, never
  * treated as coverage. scripts/twilio/audit-inbound-routing.js is the companion
  * TRAFFIC audit (call legs + call_log over N days, Studio rollback contract);
@@ -40,7 +41,7 @@ const path = require('path');
 const twilio = require('twilio');
 const REGISTRY = require(path.join(__dirname, '..', '..', 'server', 'config', 'twilio-numbers.js'));
 const { toE164 } = require(path.join(__dirname, '..', '..', 'server', 'utils', 'phone.js'));
-const { APP_ROUTING, SMS_ROUTING, SANDBOX_ROUTING, routingDrift } = require(path.join(__dirname, '..', '..', 'scripts', 'twilio', 'routing-contract.js'));
+const { APP_ROUTING, SMS_ROUTING, SANDBOX_ROUTING, TECH_VOICE_ROUTING, routingDrift } = require(path.join(__dirname, '..', '..', 'scripts', 'twilio', 'routing-contract.js'));
 
 const TOLL_FREE = /^\+1(800|833|844|855|866|877|888)\d{7}$/;
 // Twilio's fixed Trust Hub policy SIDs. The A2P Messaging Profile bundle never
@@ -72,6 +73,8 @@ const day = (d) => new Date(d).toISOString().slice(0, 10);
 // Display only: drops the https:// everyone shares; any other scheme stays visible.
 const short = (u) => (u ? String(u).replace(/^https:\/\//, '') : '(none)');
 
+const contractFor = (phoneNumber) => (REGISTRY.isTechVoiceLine(phoneNumber) ? TECH_VOICE_ROUTING : APP_ROUTING);
+
 // ── 1 + 2. Registry membership and routing, per owned number ─────────────
 function auditRouting(numbers, sandbox, ownedNumbers) {
   const defects = [];
@@ -79,11 +82,12 @@ function auditRouting(numbers, sandbox, ownedNumbers) {
   for (const n of numbers) {
     const reg = REGISTRY.findByNumber(n.phoneNumber)
       || (n.phoneNumber === REGISTRY.mainLine.number ? { type: 'main_line', label: REGISTRY.mainLine.label } : null);
-    const drift = routingDrift(n);
+    const contract = contractFor(n.phoneNumber);
+    const drift = routingDrift(n, contract);
     const caps = missingCaps(n, ['voice', 'sms']);
     console.log(`${n.phoneNumber}  "${n.friendlyName}"  ${reg ? [reg.type, reg.label, reg.domain].filter(Boolean).join(' / ') : 'NOT IN REGISTRY'}${drift.length ? `  DRIFT ${drift.map(f => `${f}=${short(n[f])}`).join(' ')}` : ''}${caps.length ? `  NO ${caps.join('/').toUpperCase()} CAPABILITY` : ''}`);
     if (!reg) defects.push(`${n.phoneNumber}  not in server/config/twilio-numbers.js — inbound SMS dropped, calls log as 'unknown'`);
-    if (drift.length) defects.push(`${n.phoneNumber}  routing drift — ${drift.map(f => `${f}=${short(n[f])} (expected ${short(APP_ROUTING[f]) || 'empty'})`).join(', ')}`);
+    if (drift.length) defects.push(`${n.phoneNumber}  routing drift — ${drift.map(f => `${f}=${short(n[f])} (expected ${short(contract[f]) || 'empty'})`).join(', ')}`);
     if (caps.length) defects.push(`${n.phoneNumber}  Twilio reports no ${caps.join(' / ')} capability — the routing contract cannot apply`);
   }
   // Ownership is checked against EVERY owned number — the sandbox line may
@@ -251,7 +255,11 @@ async function main() {
   process.exit(defects.length ? 1 : 0);
 }
 
-main().catch((err) => {
-  console.error('twilio-number-audit failed:', err.message);
-  process.exit(2);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error('twilio-number-audit failed:', err.message);
+    process.exit(2);
+  });
+}
+
+module.exports = { auditRouting };

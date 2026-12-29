@@ -1087,6 +1087,14 @@
     "approval": null,
     "scope": "none"
   },
+  "quote_margin": {
+    "module": "procurement-tools.js",
+    "domain": "procurement",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
+  },
   "get_product_info": {
     "module": "tech-tools.js",
     "domain": "tech",

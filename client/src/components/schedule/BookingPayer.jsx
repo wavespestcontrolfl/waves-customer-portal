@@ -6,13 +6,15 @@ import { Badge, Button, Field, Input, SearchInput, Select, UiSurface } from '../
 import { adminFetch } from '../../utils/admin-fetch';
 import { isAdminLogin } from '../../lib/adminAuth';
 
-const EMPTY = { displayName: '', apEmail: '', apPhone: '' };
+// What the caller said about the payer, for the new payer's boxes.
+const draftOf = (said) => ({ displayName: said?.name || '', apEmail: said?.email || '', apPhone: said?.phone || '' });
 
-// Starts on the account's own payer, else on the customer. `answer` is what the server said about one customer; when it could
-// not be read, nothing is picked (`other` null) and the booking waits for the office to say.
-const startOf = (customerId, answer) => {
+// Starts on the account's own payer, else on a new payer when the caller `said` who pays, else on the customer. `answer` is
+// what the server said about one customer; when it could not be read, nothing is picked (`other` null) and the booking waits for the office to say.
+const startOf = (customerId, answer, said) => {
   const { payer = null, unread = false } = (answer?.customerId === customerId && answer) || {};
-  return { other: unread && isAdminLogin() ? null : Boolean(payer), payer };
+  if (!isAdminLogin()) return { other: Boolean(payer), payer };
+  return { other: unread ? null : Boolean(payer || said), payer };
 };
 
 // Only a choice the office made is sent: untouched, the server uses the account's own payer. Choosing Customer always says so.
@@ -24,14 +26,14 @@ const bodyOf = ({ payer, chosen, other }) => {
 
 // The choice belongs to one customer: picking another starts again. One made while a new customer is still being typed goes
 // with them once they are saved.
-export function useBookingPayer(customerId, answer) {
+export function useBookingPayer(customerId, answer, said) {
   const [picked, setPicked] = useState(null);
   if (picked && customerId && !picked.customerId) setPicked({ ...picked, customerId });
-  const start = startOf(customerId, answer);
+  const start = startOf(customerId, answer, said);
   const now = picked && (!picked.customerId || picked.customerId === customerId) ? picked : start;
   const bodyFields = bodyOf(now);
   return {
-    other: now.other, payer: now.payer, payerId: now.payer?.id ?? null, unfinished: now.other !== false && !now.payer, bodyFields,
+    other: now.other, payer: now.payer, payerId: now.payer?.id ?? null, unfinished: now.other !== false && !now.payer, bodyFields, said,
     savedAs: JSON.stringify(bodyFields), // the same words while the choice stands: Save compares them
     refusesPrepay: Boolean(bodyFields.payerId), // the server refuses prepay with a chosen payer
     choose: (next) => setPicked({ customerId, chosen: true, ...next }),
@@ -47,8 +49,8 @@ export function usePrepayOff({ refusesPrepay }, chosen, setters) {
 
 const nameOf = (payer) => [payer.display_name, payer.company_name].filter((name, i, all) => name && all.indexOf(name) === i).join(' · ');
 
-function NewPayer({ onSaved }) {
-  const [draft, setDraft] = useState(EMPTY);
+function NewPayer({ said, onSaved }) {
+  const [draft, setDraft] = useState(() => draftOf(said));
   const [state, setState] = useState({ saving: false, error: '' });
   const open = useRef(true);
   useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
@@ -120,7 +122,7 @@ function PayerPicker({ value, disabled }) {
             <Button type="button" variant="ghost" onClick={retry}>Retry</Button>
           </div>
         )}
-        {shown === 'new' && <NewPayer onSaved={(payer) => value.choose({ other: true, payer })} />}
+        {shown === 'new' && <NewPayer said={value.said} onSaved={(payer) => value.choose({ other: true, payer })} />}
         {value.payer && !value.payer.ap_email && <Badge tone="alert" className="justify-self-start">Payer not confirmed</Badge>}
       </fieldset>
     </UiSurface>

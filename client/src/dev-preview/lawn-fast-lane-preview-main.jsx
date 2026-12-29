@@ -15,6 +15,7 @@
  *   sod-rooted      new sod, day 31: the "Sod mowed twice and does not lift" tick (the fake server saves it)
  *   gallons         photos confirmed, an October plan and the month's weed mix: tap the gallons
  *   spots           December: known trouble areas on every side, and what can be added before any photo
+ *   scouting        May: chinch bugs recorded in the scouting box add Arena; &arena=used, Tetrino
  *   reservice       a lawn re-service: the same weed mix, and the last visit's products waiting for a tap
  *   one-time        a one-time lawn on a satellite-estimated size: photos optional, no condition, sprinklers or mowing day
  *
@@ -43,12 +44,13 @@ document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
 document.body.style.background = '#fafafa';
 
-const STATES = ['start', 'first-visit', 'photos', 'confirmed', 'empty-products', 'sod', 'sod-rooted', 'one-time', 'gallons', 'spots', 'reservice'];
+const STATES = ['start', 'first-visit', 'photos', 'confirmed', 'empty-products', 'sod', 'sod-rooted', 'one-time', 'gallons', 'spots', 'scouting', 'reservice'];
 const requested = new URLSearchParams(window.location.search).get('state');
 const STATE = STATES.includes(requested) ? requested : 'start';
 const ONE_TIME = STATE === 'one-time';
 const CONFIRMED = STATE === 'confirmed' || STATE === 'gallons';
 const SPOTS = STATE === 'spots';
+const SCOUTING = STATE === 'scouting';
 const PLACES = SPOTS || new URLSearchParams(window.location.search).has('places');
 
 // ── synthetic data ──────────────────────────────────────────────────────────
@@ -74,6 +76,7 @@ const CATALOG = [
   { id: IDS.bag, name: 'LESCO 24-0-11 75% PolyPlus OPTI', category: 'fertilizer', formulation: 'granular', analysis_n: 24, inventory_on_hand: '500.0000', inventory_unit: 'lb' },
   // Tagged rows: the lawn sheet lists the lawn-tagged insecticide and not the roach bait.
   { id: '77777777-7777-4777-8777-000000000001', name: 'Arena 50 WDG', category: 'insecticide', formulation: 'WDG', service_lines: ['lawn', 'pest'], default_rate_per_1000: 0.46, default_unit: 'oz/1000sf', inventory_on_hand: '40.0000', inventory_unit: 'oz' },
+  { id: '77777777-7777-4777-8777-000000000008', name: 'Tetrino Insecticide', category: 'insecticide', formulation: 'SC', service_lines: ['lawn'], default_rate_per_1000: 0.367, rate_unit: 'fl_oz', inventory_on_hand: '16.0000', inventory_unit: 'fl_oz' },
   { id: '77777777-7777-4777-8777-000000000003', name: 'Artavia 2 SC (Azoxy)', category: 'fungicide', formulation: 'SC', service_lines: ['lawn'], inventory_on_hand: '64.0000', inventory_unit: 'fl_oz' },
   { id: '77777777-7777-4777-8777-000000000004', name: 'Velista', category: 'fungicide', formulation: 'WDG', service_lines: ['lawn'], inventory_on_hand: '20.0000', inventory_unit: 'oz' },
   { id: '77777777-7777-4777-8777-000000000005', name: 'Dylox 6.2 G Granular Insecticide', category: 'insecticide', formulation: 'granular', service_lines: ['lawn'], inventory_on_hand: '30.0000', inventory_unit: 'lb' },
@@ -116,7 +119,15 @@ const KNOWN_AREAS = SPOTS
 const FUNGUS_ITEMS = [['77777777-7777-4777-8777-000000000004', 'Velista', 0.5, 'oz'], ['77777777-7777-4777-8777-000000000003', 'Artavia 2 SC (Azoxy)', 0.77, 'fl_oz']]
   .map(([productId, name, ratePer1000, rateUnit]) => ({ productId, name, applicationMethod: 'spot_treatment', amount: null, amountUnit: rateUnit, ratePer1000, rateUnit, carrierGalPer1000: 2, gateNotes: [] }));
 const ARENA = { productId: '77777777-7777-4777-8777-000000000001', name: 'Arena 50 WDG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.147, rateUnit: 'oz', carrierGalPer1000: 4, gateNotes: [] };
-const CHINCH = { item: ARENA, note: null, rungIds: [ARENA.productId] };
+const TETRINO = {
+  productId: '77777777-7777-4777-8777-000000000008', name: 'Tetrino Insecticide', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'fl_oz', ratePer1000: 0.367, rateUnit: 'fl_oz', carrierGalPer1000: 2,
+  gateNotes: ['Keep 25 ft from ponds, lakes and canals; skip that strip.', 'Spray it from FlowZone #2 or #3, never the hose.', 'Apply alone: no other product in the tank.'],
+};
+const CHINCH_RUNGS = [ARENA.productId, TETRINO.productId];
+const CHINCH = new URLSearchParams(window.location.search).get('arena') === 'used'
+  ? { item: TETRINO, note: 'Arena yearly limit reached; Tetrino is used in its place.', rungIds: CHINCH_RUNGS }
+  : { item: ARENA, note: null, rungIds: CHINCH_RUNGS };
+const scoutingPlan = () => (SCOUTING ? { month: 5, chinch: CHINCH, tetrinoScout: { offered: true, productId: TETRINO.productId, productName: TETRINO.name } } : {});
 const plannedItems = () => {
   if (STATE === 'gallons' || SPOTS) return OCTOBER;
   if (STATE === 'empty-products' || ONE_TIME) return [];
@@ -213,8 +224,8 @@ const context = () => ({
   visitDate: '2026-10-05',
   turfHeightCapture: SPOTS,
   mowDayCapture: true,
-  plannedProducts: { source: 'plan', items: plannedItems(), ...(STATE === 'gallons' ? { addOns: WEED_ITEMS, month: 10, weedMix: WEED_MIX } : {}), ...(SPOTS ? { addOns: [...WEED_ITEMS, ...FUNGUS_ITEMS], month: 12, weedMix: WEED_MIX, chinch: CHINCH } : {}) },
-  ...(SPOTS ? { treatmentGuide: true } : {}), ...(STATE === 'gallons' || SPOTS ? { spotRules: true, ...(PLACES ? { troubleAreas: { v: 1, places: [], known: KNOWN_AREAS, limitWarned: {} } } : {}) } : {}),
+  plannedProducts: { source: 'plan', items: plannedItems(), ...(STATE === 'gallons' ? { addOns: WEED_ITEMS, month: 10, weedMix: WEED_MIX } : {}), ...(SPOTS ? { addOns: [...WEED_ITEMS, ...FUNGUS_ITEMS], month: 12, weedMix: WEED_MIX, chinch: CHINCH } : {}), ...scoutingPlan() },
+  ...(SPOTS || SCOUTING ? { treatmentGuide: true } : {}), ...(STATE === 'gallons' || SPOTS || SCOUTING ? { spotRules: true, ...(PLACES ? { troubleAreas: { v: 1, places: [], known: KNOWN_AREAS, limitWarned: {} } } : {}) } : {}),
   plannedProductsUnavailable: null,
   methods: [
     { value: 'spot_treatment', label: 'Spot treatment', common: true, requiresSqft: false },

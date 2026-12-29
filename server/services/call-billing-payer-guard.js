@@ -122,6 +122,37 @@ function findDistinctUnresolvedBillingParty(opts) {
   return null;
 }
 
+// The one third party a call says will pay: { name, email, phone }, whatever of it was said. Null when nobody was named, when
+// two different people were, or when the party is the caller or the customer on file. Never a guess.
+function soleBillingParty({ customer, caller, ...input }) {
+  const parties = collectBillingCandidates(input).filter(hasIdentitySignal);
+  if (!parties.length) return null;
+  // Every one is named and agrees with every other: "Morgan" fits both Morgan Jones and Morgan Smith.
+  const samePerson = parties.every((p) => parties.every((q) => samePersonName(p.first_name, p.last_name, q.first_name, q.last_name)));
+  const phones = [...new Set(parties.map((p) => phoneKey10(p.phone)).filter(Boolean))];
+  const emails = [...new Set(parties.map((p) => normEmail(p.email)).filter(Boolean))];
+  if (!samePerson || phones.length > 1 || emails.length > 1) return null;
+  const fullest = parties.find((p) => p.first_name && p.last_name) || parties[0];
+  const party = { ...fullest, phone: phones[0] || null, email: emails[0] || null };
+  if (matchesIdentity(party, buildIdentity(customer)) || !isDistinctFromCaller(party, caller) || emailSet(null, caller.emails).has(party.email)) return null;
+  return { name: formatPartyName(party), email: party.email, phone: party.phone };
+}
+
+// That party with no usable invoice email, as a payer the office still has to confirm. Their phone is needed too: without it, or
+// on a failed save, nobody is linked and the visit keeps its billing hold (persistUnresolvedBillingHoldInTrx).
+async function payerWithoutEmail({ emails, ...input }, logger) {
+  if (emails.length || !input.caller) return null; // two payers with emails, or nobody to tell the caller apart from
+  const party = soleBillingParty({ ...input, customer: input.caller.customer });
+  if (!party?.phone) return null;
+  try {
+    const { payer } = await require('./payer').findOrCreatePayerByNameAndPhone(party);
+    return payer?.id || null;
+  } catch (err) {
+    logger.warn(`[call-proc] payer without an email not saved (${safeErrTag(err)})`);
+    return null;
+  }
+}
+
 async function resolveActiveEffectivePayerId(opts) {
   if (!opts.customer?.id || !opts.scheduledServiceId) return null;
   const payerResolver = opts.resolveForInvoice || ((args) => require('./payer').resolveForInvoice(args));
@@ -311,7 +342,7 @@ async function runSuppressedDeliveryCardAutoSecure({ scheduledServiceId, heldFor
 }
 
 module.exports = {
-  UNRESOLVED_BILLING_PARTY_FLAG, rethrowIfAbort, resolveCallerEmailsForPayerCheck, findDistinctUnresolvedBillingParty,
+  UNRESOLVED_BILLING_PARTY_FLAG, soleBillingParty, payerWithoutEmail, rethrowIfAbort, resolveCallerEmailsForPayerCheck, findDistinctUnresolvedBillingParty,
   persistUnresolvedBillingHoldInTrx, holdCardRequestIfBillingPartyUnresolved, checkOpenUnresolvedBillingPartyHold,
   assertSelfPayVisitNotBillingHeld, assertInvoiceVisitNotBillingHeld, assertVisitNumberConfirmed, isPacketMemberLiveSelfPay, isVisitLiveSelfPayForCharge,
   stampCallSmsClearanceAndRequestCard, runSuppressedDeliveryCardAutoSecure,

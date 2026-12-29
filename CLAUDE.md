@@ -6,6 +6,7 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
 
 - **Read [What's true now](docs/whats-true-now.md) first, whole.** It lists what is retired, what replaced it and the newest rulings, with sources. Before you act on an old doc, issue or code comment, or ask Adam about one, check it there and in current code. Then run `node scripts/ask-first.js <topic or file>`: it finds the rulings (newest first), merges and open PRs on it.
 - Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults). For advice, see [Advisors and Adam's Mac](#advisors-and-adams-mac-owner-2026-12-28).
+- **Before you say "live", "on" or "fixed"**, run `node scripts/live-check.js <PR number or GATE_NAME>` and use the words after SAY. Never name a release time.
 - Start the app only when the authorized task needs runtime verification.
   Read-only audits and explanations do not require startup.
 - Before startup, verify the selected checkout, command hooks, database
@@ -17,6 +18,7 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
   Managed `dev` checks readiness without migrating; `dev:migrate` is explicit.
 - Diagnose task-relevant startup failures. Report unrelated failures and
   continue independent authorized work; do not expand the task to fix them.
+- **Starting another chat:** give it this repository, or put [Adam's rules for any chat](docs/rules-for-any-chat.md) in its brief. A check stops one with neither.
 
 ## Project Overview
 

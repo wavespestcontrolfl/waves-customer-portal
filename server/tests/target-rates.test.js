@@ -47,7 +47,9 @@ const starts = (use) => use.steps.find(({ rate }) => rate === use.defaultRate).l
 test('the 25 answers give the amounts on the owner\'s sheet, starting on medium', () => {
   expect(inTank(usesOf('Cyzmic CS').Spiders)).toEqual([0.53, 1.07, 2.13]);
   expect(inTank(usesOf('Scion Insecticide').Cockroaches)).toEqual([0.43, 0.88, 1.73]);
-  expect(inTank(usesOf('LESCO Crosscheck Plus')['Chinch bugs, lawn'])).toEqual([1, 1.5, 2]);
+  expect(inTank(usesOf('LESCO Crosscheck Plus')['Mole crickets, lawn'])).toEqual([1, 1.5, 2]);
+  // Chinch bugs are Arena, then Tetrino (owner 2026-12-29).
+  expect(usesOf('LESCO Crosscheck Plus')['Chinch bugs, lawn']).toBeUndefined();
   expect(inTank(usesOf('Bifen I/T')['Chinch bugs, lawn'])).toEqual([1, 1.5, 2]);
   expect(inTank(usesOf('Bifen I/T')['Fire ants, lawn'])).toEqual([2]);
   expect(inTank(usesOf('Talstar P')['Fire ants, lawn'])).toEqual([1.2, 1.6, 2]);

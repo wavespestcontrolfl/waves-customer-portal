@@ -124,7 +124,7 @@ describe('chinch mapped, gate on', () => {
   test('the text staff read agrees: the selected line and visit secondary state 0.735, none still says 0.367', async () => {
     const body = await sheet();
     expect(tetrino(body).raw).toMatch(/^Tetrino Insecticide — 0\.735 fl oz per 1,000 sq ft, .*high current chinch pressure plus mapped history$/);
-    expect(body.visit.secondary).toMatch(/^Tetrino Insecticide — 0\.735 fl oz per 1,000 sq ft/);
+    expect(body.visit.secondary).toMatch(/^Tetrino Insecticide — 0\.735 fl oz per 1,000 sq ft/m);
     expect(JSON.stringify([body.items, body.visit])).not.toContain('0.367 fl oz per 1,000');
   });
 });

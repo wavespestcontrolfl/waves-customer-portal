@@ -7,7 +7,7 @@ const featureGates = require('../config/feature-gates');
 const logger = require('./logger');
 const { V13_TROUBLE_N_TARGETS, FUNGUS_NITROGEN_NOTE_KEY, RECLAIMED_N_FRACTION, RECLAIMED_NITROGEN_NOTE_KEY } = require('../config/lawn-v13-nitrogen-targets');
 const { V13_TROUBLE_PRODUCT_SWAPS, PRODUCT_SWAP_NOTE_KEY, swapOnlyRule } = require('../config/lawn-v13-trouble-product-swaps');
-const { V13_CHINCH_TETRINO, CHINCH_TETRINO_NOTE_KEY, CHINCH_TETRINO_NOTE } = require('../config/lawn-v13-chinch-rate');
+const { TETRINO_BACKUP_TRIGGER, V13_CHINCH_TETRINO, CHINCH_TETRINO_NOTE_KEY, CHINCH_TETRINO_NOTE } = require('../config/lawn-v13-chinch-rate');
 const { normalizeGrassType, resolveTrackKey, recordedGrassNamesBahia } = require('./lawn-grass-context');
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { summarizeLedgerRows } = require('./nutrient-ledger');
@@ -688,6 +688,7 @@ const V13_GATE_NOTES = [
   // another season (round 2 reads April's Dimension row in Feb and Mar), so it judges the ban by the REAL date (`realMonthNumber`).
   { key: 'northPortBlocked', required: true, when: (ctx) => isNorthPort(ctx.municipality) && (ctx.realMonthNumber == null || northPortNpBanMonth(ctx.realMonthNumber)), text: () => 'Not allowed in North Port this month; skip this product.' },
   { key: 'northPortProductWindow', required: true, when: (ctx) => isNorthPort(ctx.municipality), text: () => 'North Port holds this product from June to September until the city confirms. Do not apply it at this visit.' },
+  { key: 'flowZone', text: (packs) => `Spray it from FlowZone ${packs}, never the hose.` },
   { key: 'applyAlone', text: () => 'Apply alone: no other product in the tank.' },
   { key: 'ownPass', text: () => 'Apply as its own spreader pass: do not blend with the month\'s granular or any other product.' },
   { key: 'delayWateringOrMowingHours', text: (hours) => `Delay watering (irrigation) or mowing for ${hours} hours after application (label).` },
@@ -1056,11 +1057,13 @@ const TURF_SPECIES_HERBICIDE_REASON = 'turf_species_herbicide_hold';
 // Selecting the optional product is not itself evidence. Keep it unselected
 // until the same request records a qualifying scouting decision. This leaves
 // May as a genuine scout-only visit by default and keeps completion defaults
-// from silently prefilling Tetrino.
+// from silently prefilling Tetrino. Another month's row is only the chinch bug
+// product after Arena (its trigger says so), chosen like any spot product.
 function holdTetrinoWithoutScoutEvidence(items, v13Rows, options = {}) {
   const decision = tetrinoScoutDecision(options);
   return items.map((item) => {
-    if (!item.product || !isChinchTetrinoRow(bermudaRemoval.rowFor(v13Rows, item.product.id, item.bermudaStep === true))) return item;
+    const row = item.product && bermudaRemoval.rowFor(v13Rows, item.product.id, item.bermudaStep === true);
+    if (!isChinchTetrinoRow(row) || row.gates?.trigger === TETRINO_BACKUP_TRIGGER) return item;
     const withDecision = {
       ...item,
       tetrinoDecision: decision,
@@ -1218,9 +1221,12 @@ function nitrogenCutNotes(mix, product, found) {
   return found.fungusAlso && reclaimed.length ? [...reclaimed, { key: FUNGUS_NITROGEN_NOTE_KEY, severity: 'note', text: `Active large patch mapped. ${FUNGUS_EXCLUSION}` }] : reclaimed;
 }
 
-// The line note for a Tetrino line planned at the raised chinch rate. [] for any line the raise did not size.
+// The line note for a Tetrino line planned at the raised chinch rate. [] for any line the raise did not size. A spot row has no amount:
+// its own stated rate is the raised one.
 function chinchTetrinoNotes(row, mix, chinchRate) {
-  if (chinchRate == null || !isChinchTetrinoRow(row) || mix?.rateSource !== 'protocol_rate' || mix.ratePer1000 !== chinchRate) return [];
+  if (chinchRate == null || !isChinchTetrinoRow(row)) return [];
+  const raised = mix ? mix.rateSource === 'protocol_rate' && mix.ratePer1000 === chinchRate : row.applicationMode === 'spot' && Number(row.ratePer1000) === chinchRate;
+  if (!raised) return [];
   return [{ key: CHINCH_TETRINO_NOTE_KEY, severity: 'note', text: CHINCH_TETRINO_NOTE }];
 }
 

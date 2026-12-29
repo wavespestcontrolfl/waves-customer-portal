@@ -48,8 +48,8 @@ describe('recipe: mole cricket nymphs move to June and the July scout visit, wit
     expect(lineFor(visit(grass, 'Jun').secondary, N.ACE)).toBeUndefined();
 
     expect(lineFor(visit(grass, 'Jul').secondary, N.ACE)).not.toMatch(/mole cricket/);
-    // Talak stays where it belongs (chinch bugs, caterpillars) and is gone as the nymph product.
-    expect(lineFor(visit(grass, 'Jul').secondary, HOUSE_BIFENTHRIN)).toBe(`${HOUSE_BIFENTHRIN} — bifenthrin for chinch bugs, second product after Arena, or for caterpillars if Acelepryn does not hold at the 7-day recheck; delay watering 24 hours`);
+    // Bifenthrin stays for caterpillars (chinch bugs are Arena, then Tetrino, owner 2026-12-29) and is gone as the nymph product.
+    expect(lineFor(visit(grass, 'Jul').secondary, HOUSE_BIFENTHRIN)).toBe(`${HOUSE_BIFENTHRIN} — bifenthrin for caterpillars, second product if Acelepryn does not hold at the 7-day recheck; delay watering 24 hours`);
     expect(lineFor(visit(grass, 'Aug').secondary, HOUSE_BIFENTHRIN)).toBeUndefined();
     expect(visit(grass, 'Aug').notes).toMatch(/Mole crickets seen: note them for Dylox 6\.2 G on the next spreader visit/);
     expect(visit(grass, 'Aug').notes).not.toMatch(/Talak/);

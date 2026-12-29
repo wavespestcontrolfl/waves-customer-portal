@@ -1,6 +1,6 @@
 /**
  * The Waves Tech voice line answers on /tech-voice; /voice refuses its calls. The command that sets every number's
- * voice URL must never move it, and the routing audit must expect its own URL. Fake Twilio client: no network.
+ * voice URL must never move it, and both audits must expect its own URL. Fake Twilio client: no network.
  */
 const mockClient = { incomingPhoneNumbers: jest.fn() };
 jest.mock('twilio', () => jest.fn(() => mockClient));
@@ -72,4 +72,18 @@ test.each(['app', 'studio'])('the audit in %s mode expects the tech line on its 
   };
   expect(await techDrift(TECH_URL)).toEqual([]);
   expect(await techDrift(APP_URL)).toEqual([{ number: '+1941***0142', voiceUrl: APP_URL }]);
+});
+
+test('the number audit checks the tech line against its own webhook, and every other line against /voice', () => {
+  jest.resetModules();
+  const { APP_ROUTING, TECH_VOICE_ROUTING } = require('../../scripts/twilio/routing-contract');
+  const { auditRouting } = require('../../ops/agents/twilio-number-audit');
+  const line = (phoneNumber, routing) => ({ phoneNumber, friendlyName: 'x', capabilities: { voice: true, sms: true }, ...routing });
+  const drift = (...numbers) => auditRouting(numbers, null, new Set()).filter((defect) => defect.includes('routing drift'));
+  // As set up at go-live: the fallback is the line's own reject page.
+  const techLine = line(TECH, { ...TECH_VOICE_ROUTING, voiceFallbackUrl: 'https://handler.twilio.com/twiml/EHfake' });
+  expect(techLine.voiceUrl).toBe(TECH_URL);
+  expect(drift(techLine, line(MAIN, APP_ROUTING))).toEqual([]);
+  expect(drift(line(TECH, APP_ROUTING))).toEqual([expect.stringMatching(/^\+19415550142.*voiceUrl=.*\/voice \(expected .*\/tech-voice\)$/)]);
+  expect(drift(line(MAIN, { ...APP_ROUTING, voiceUrl: TECH_URL }))).toHaveLength(1);
 });

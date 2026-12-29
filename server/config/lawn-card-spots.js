@@ -6,6 +6,8 @@
 const NO_WATER = 'No watering for 24 hours';
 const PATCH = 'Only the patches on file or found today';
 const EDGE = 'Count first, at the edge of the damage';
+const TETRINO_PACK = 'By itself in FlowZone #2 or #3';
+const TETRINO_STOP = ['Within 25 ft of water', 'Anything in bloom'];
 
 const VELISTA = { product: 'Velista', stop: ['A third time in a row'] };
 const DISPATCH = 'Mix in Dispatch, the wetting agent';
@@ -25,9 +27,8 @@ const SPOTS = [
     { product: 'Dismiss 64 oz', line: /kyllinga/, stop: ['85°F or hotter', 'Rain in the next 24 hours', 'Coarse sand with little organic matter'], tell: [NO_WATER] },
   ] },
   { see: 'Chinch bugs', look: 'Damage at sunny edges', uses: [
-    { product: 'Tetrino Insecticide', line: /chinch/, when: { May: 'Sunny turf' }, how: [EDGE, 'By itself in the tank'], stop: ['Within 25 ft of water', 'Anything in bloom'] },
-    { product: 'Arena 50 WDG', line: /chinch/, when: { May: 'Outside the sunny turf' }, how: [EDGE, 'Into the thatch', 'Keep the tank stirring', 'Recheck at 5 and 12 days'], stop: ['Used here already this year'] },
-    { product: 'LESCO Crosscheck Plus', line: /chinch/, when: { Jul: 'After Arena' }, tell: [NO_WATER] },
+    { product: 'Arena 50 WDG', line: /chinch/, when: 'First', how: [EDGE, 'Into the thatch', 'Keep the tank stirring', 'Recheck at 5 and 12 days'], stop: ['Used here already this year'] },
+    { product: 'Tetrino Insecticide', line: /chinch/, when: 'Backup, after Arena', how: [EDGE, TETRINO_PACK], stop: [...TETRINO_STOP, 'Used here in the last 4 weeks'] },
     { product: 'Suprado Insecticide', line: /chinch/, when: 'Young bugs that other products did not stop', how: ['Into the thatch'], stop: ['Used here in the last 30 days'],
       tell: ['Water it in within 4 hours, ¼ to ½ in', 'No mowing until it is watered in'] },
   ] },
@@ -41,7 +42,7 @@ const SPOTS = [
     { product: 'Dylox 6.2 G Granular Insecticide', line: /mole crickets/, tell: ['Water it in'] },
   ] },
   { see: 'Grubs', look: 'Grubs', uses: [
-    { product: 'Tetrino Insecticide', line: /grubs/, how: ['Only at egg hatch', 'By itself in the tank'], stop: ['Within 25 ft of water', 'Anything in bloom'] },
+    { product: 'Tetrino Insecticide', line: /grubs/, how: ['Only at egg hatch', TETRINO_PACK], stop: TETRINO_STOP },
     { product: 'Dylox 6.2 G Granular Insecticide', line: /grubs/, tell: ['Water it in'] },
   ] },
   { see: 'Dry spots', look: 'Dry spots', uses: [{ product: 'Dispatch Sprayable Wetting Agent', line: /dry spots/ }] },
