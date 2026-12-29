@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatPhone } from '../../lib/formatPhone';
 import { useConfirmDialog } from '../ui';
 import ContactRequestReview from './ContactRequestReview';
-import { C, FactRows, Labeled, RELATIONSHIPS, btnRow, headingStyle, inputStyle, mutedStyle, primaryBtn, quietBtn, relationshipLabel, SectionButton } from './visitCardParts';
+import { C, FactRows, Labeled, RELATIONSHIPS, btnRow, inputStyle, mutedStyle, primaryBtn, quietBtn, relationshipLabel, SectionButton, SectionHead } from './visitCardParts';
 
 const EMPTY = { name: '', phone: '', email: '', relationship: '' };
 const contactLine = (c) => [relationshipLabel(c.relationship), formatPhone(c.phone), c.email].filter(Boolean).join(' · ') || 'On file';
@@ -39,7 +39,6 @@ function AskForm({ busy, error, onSend, onCancel }) {
 }
 
 function ContactList({ contacts }) {
-  if (!contacts.length) return <p style={mutedStyle}>Not on file</p>;
   return <FactRows rows={contacts.map((c, i) => [c.name || `Contact ${i + 1}`, contactLine(c)])} />;
 }
 
@@ -104,8 +103,10 @@ export default function SecondContactSection({ request, serviceId, customerId, o
     if (sure) await send('/withdraw', { requestId: ask.id }, 'Taken back. Nothing was saved.');
   }
   return (
-    <section aria-label="Second contact" style={{ marginTop: 20 }}>
-      <div style={headingStyle}>Second contact</div>
+    <section aria-label="Second contact">
+      <SectionHead title="Second contact">
+        {data.canAsk && !formOpen && <SectionButton aria-label="Add second contact" onClick={() => { setAsking(true); setState({ busy: false, error: '', notice: '' }); }}>Add</SectionButton>}
+      </SectionHead>
       {data.failed && <p style={{ ...mutedStyle, color: C.amber }}>Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...primaryBtn, marginLeft: 8 }}>Load again</button></p>}
       {!data.failed && <ContactList contacts={contacts} />}
       {state.notice && <p role="status" style={mutedStyle}>{state.notice}</p>}
@@ -115,7 +116,6 @@ export default function SecondContactSection({ request, serviceId, customerId, o
         : <PendingAsk ask={ask} busy={state.busy} onWithdraw={takeBack} />)}
       {confirmDialog}
       {formOpen && <AskForm busy={state.busy} error={state.error} onCancel={() => setAsking(false)} onSend={(draft) => send('', { ...draft, customerId: data.customerId }, 'Sent. The office will check it.')} />}
-      {data.canAsk && !formOpen && <SectionButton aria-label="Add second contact" onClick={() => { setAsking(true); setState({ busy: false, error: '', notice: '' }); }}>Add</SectionButton>}
     </section>
   );
 }

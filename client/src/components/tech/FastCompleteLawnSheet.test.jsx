@@ -633,21 +633,21 @@ describe('the screen', () => {
     expect(completeButton().textContent).toBe('Add Front photo');
   });
 
-  test('the photo list is Front (Required), Close-up (Optional), and Problem spot (Optional)', async () => {
+  test('the photo list asks for Front, and offers Close-up and Problem spot', async () => {
     await openSheet();
     const slots = within(screen.getByTestId('lawn-shot-list')).getAllByRole('listitem');
     expect(slots.map((li) => li.getAttribute('data-testid'))).toEqual(['lawn-shot-front', 'lawn-shot-close_up', 'lawn-shot-trouble']);
-    expect(slots.map((li) => li.querySelector('.font-medium').textContent)).toEqual(['Front · Required', 'Close-up · Optional', 'Problem spot · Optional']);
+    expect(slots.map((li) => li.querySelector('.font-medium').textContent)).toEqual(['FrontRequired', 'Close-up', 'Problem spot']);
     expect(screen.queryByText(/\/8/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Add photo for Close-up' })).toBeTruthy();
   });
 
-  test('a photo with a hidden shot key (blade_crown) still shows, counts, and satisfies Close-up', async () => {
+  test('a photo with a hidden shot key (blade_crown) still shows once, counts, and satisfies Close-up', async () => {
     await openSheet();
     await addPhoto();
     fireEvent.change(screen.getByLabelText('Slot for photo 2'), { target: { value: 'blade_crown' } });
     expect(screen.getByLabelText('Slot for photo 2').value).toBe('blade_crown');
-    expect(screen.getAllByRole('button', { name: 'Remove assessment photo' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /^Remove .+ photo$/ }).map((el) => el.getAttribute('aria-label'))).toEqual(['Remove Front photo', 'Remove Close-up photo']);
     await confirm();
     expect(requests.find((r) => r.path.endsWith('/lawn-assessment/assess')).body.photos[1].zone).toBe('blade_crown');
   });
@@ -662,9 +662,11 @@ describe('the screen', () => {
     expect(document.body.textContent).not.toMatch(/\d+\/100|Density|Weed control|Condition score/);
   });
 
-  test('Retake clears the photos, and Complete says Add Front photo', async () => {
+  test('Retake is offered once the photos are confirmed. It clears them, and Complete says Add Front photo', async () => {
     await openSheet();
     await analyzeOnly();
+    expect(screen.queryByRole('button', { name: 'Retake' })).toBeNull();
+    await confirm();
     fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
     await screen.findByTestId('lawn-shot-list');
     expect(completeButton().textContent).toBe('Add Front photo');
@@ -2176,8 +2178,8 @@ describe('text size and look', () => {
     await openSheet();
     await analyzeOnly();
     expect(screen.getAllByRole('button', { name: 'Confirm photos' })[0].className).toContain('bg-zinc-900');
-    expect(screen.getByRole('button', { name: 'Retake' }).className).toContain('ui-btn-primary');
     await confirm();
+    expect(screen.getByRole('button', { name: 'Retake' }).className).toContain('ui-btn-primary');
     // The confirmed state is a neutral row, not a green box.
     expect(screen.getByText('Photos confirmed').className).toContain('bg-[#F5F5F5]');
     expect(document.body.innerHTML).not.toMatch(/green|emerald|#16A34A|#10B981|rgba?\(22, 163, 74/i);
@@ -2304,29 +2306,26 @@ describe('time on-site', () => {
   });
 });
 
-// ── Time on-site: the page's card look (style only; the clock is branch 2's) ─
-describe('time on-site card look', () => {
-  test('is a card with the small label over the big digits, scoped to the lawn sheet', async () => {
+// ── Time on-site: one line (style only; the clock is branch 2's) ─
+describe('time on-site look', () => {
+  test('is one line with the small label and the time', async () => {
     await openSheet({ props: { service: { ...SERVICE, onSiteAt: '2026-10-05T13:00:00.000Z' } } });
-    const card = screen.getByLabelText('Time on-site');
-    expect(card.classList.contains('tech-visit-on-site')).toBe(true);
-    expect(card.closest('section[role="dialog"].tech-lawn-sheet')).not.toBeNull();
-    expect(card.querySelector('h3.tech-visit-section-title').textContent).toBe('Time on-site');
-    expect(card.querySelector('p.tech-visit-on-site-time')).not.toBeNull();
+    const line = screen.getByLabelText('Time on-site');
+    expect(line.classList.contains('tech-visit-on-site')).toBe(true);
+    expect(line.closest('section[role="dialog"].tech-lawn-sheet')).not.toBeNull();
+    expect(line.querySelector('h3.tech-visit-section-title').textContent).toBe('Time on-site');
+    expect(line.querySelector('p.tech-visit-on-site-time')).not.toBeNull();
   });
 
-  test('the stylesheet gives it the page\'s values on field and Waves V2 tokens in Admin', () => {
+  test('the stylesheet has one look for it on every service, and the cards the page\'s values on field and Waves V2 tokens in Admin', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/styles/tech-workflow.css'), 'utf8');
     const rule = (selector) => css.split('\n').find((line) => line.startsWith(selector)) || '';
     expect(css).toContain('--tech-lawn-card-radius: 16px;');
     expect(css).toContain('--tech-card: #ffffff;');
     expect(css).toContain('--tech-border: #e5e5e5;');
-    expect(rule('.tech-lawn-sheet .tech-visit-on-site {')).toMatch(/padding: 16px; border: 1px solid var\(--tech-border\); border-radius: var\(--tech-lawn-card-radius\); background: var\(--tech-card\)/);
-    const digits = rule('.tech-lawn-sheet .tech-visit-on-site-time');
-    expect(digits).toContain('font-size: 28px');
-    expect(digits).toContain('font-weight: 500');
-    expect(digits).toContain('line-height: 1.15');
-    expect(digits).toContain('tabular-nums');
+    expect(css).not.toContain('.tech-lawn-sheet .tech-visit-on-site');
+    expect(rule('.tech-visit-on-site {')).toContain('justify-content: space-between');
+    expect(rule('.tech-visit-on-site-time')).toContain('tabular-nums');
     expect(rule('.tech-lawn-sheet .tech-visit-section-title')).not.toMatch(/text-transform|letter-spacing/);
     const wavesCss = readFileSync(resolve(process.cwd(), 'src/styles/admin-waves.css'), 'utf8');
     expect(wavesCss).toContain('.admin-shell-v2 .tech-lawn-sheet');

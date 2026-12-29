@@ -89,6 +89,7 @@ import { inUsageUnit, spotAmountText } from '../../lib/lawn-sheet-rows';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
 import SprayGallons from './SprayGallons';
+import ValueRow from './ValueRow';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -1039,7 +1040,6 @@ function PalmDoseHelper({ row, form, setField, locked }) {
 // time's amount, labeled), how it went down, and the server's warnings for it.
 function ProductEditor({ row, form = null, setField = null, locked, quickAmounts = false, onChange, onRemove }) {
   const amountId = useId();
-  const areaId = useId();
   const methodId = useId();
   const choices = fittingChoices(METHOD_CHOICES, row.product, 'tree_shrub', [row.method]);
   return (
@@ -1051,19 +1051,7 @@ function ProductEditor({ row, form = null, setField = null, locked, quickAmounts
       {row.homeSized && <p className="tech-visit-muted">{row.dose.label}</p>}
       {row.needsArea && (
         <div>
-          <label className="tech-product-editor-label" htmlFor={areaId}>{row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'}</label>
-          <input
-            id={areaId}
-            className="ui-control tech-visit-control"
-            type="number"
-            inputMode="decimal"
-            min="0"
-            step="1"
-            value={row.areaValue}
-            disabled={locked}
-            placeholder="Enter bed square feet"
-            onChange={(e) => onChange({ areaValue: e.target.value, areaEstimated: false })}
-          />
+          <ValueRow label={row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'} inputMode="decimal" min="0" step="1" value={row.areaValue} disabled={locked} onChange={(e) => onChange({ areaValue: e.target.value, areaEstimated: false })} />
           <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
           {bedFeedLine(row) && <ProductWarning><p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p></ProductWarning>}
         </div>

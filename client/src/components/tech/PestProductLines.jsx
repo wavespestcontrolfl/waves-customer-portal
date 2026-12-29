@@ -3,7 +3,6 @@
 // The products on a general pest visit, a pest re-service and the visits of protocol-sheet-rows.js (owner 2026-12-26): a tap on the product takes it off or puts it back, and
 // each spray shows its rate and its gallons, with nothing to open. On a phone they slide (ProductSlides).
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Input } from '../ui';
 import { houseMixKey, pestTankPatches } from '../../lib/fast-complete-dosage';
 import { hasAmount } from '../../lib/fast-complete-products';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
@@ -18,12 +17,12 @@ import { ProductNote, ProductSlides } from './ProductList';
 import { AmountEntry, Chip } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
+import ValueRow from './ValueRow';
 
 const ON = { active: true, waiting: false };
 
 /** The feet the planned gallons come from. A home with none on file is asked for them instead (HomeFeetChoice). */
 function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
-  const id = useId();
   const { visitId, dosageHints } = dosageCtx;
   const [text, setText] = useState(() => String(visitFeet(dosageCtx) || ''));
   const estimated = feetEstimated(dosageHints) && Number(text) === pestHomeSize(dosageHints).feet && !pickedFeetByStop.has(visitId);
@@ -39,12 +38,7 @@ function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
     for (const row of rows) if (patches[row.productId] && gallonsOf(row)) patches[row.productId] = { plannedGallons: patches[row.productId].plannedGallons };
     onScale(patches);
   };
-  return (
-    <div className="tech-home-feet">
-      <label htmlFor={id} className="tech-product-editor-label">{`Feet around home${estimated ? ' (estimate)' : ''}`}</label>
-      <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="20" max="2000" disabled={locked} value={text} onChange={(e) => change(e.target.value)} />
-    </div>
-  );
+  return <ValueRow label={`Feet around home${estimated ? ' (estimate)' : ''}`} min="20" max="2000" disabled={locked} value={text} onChange={(e) => change(e.target.value)} />;
 }
 
 const showsHomeFeet = (ctx, rows) => (ctx.houseMix || rows.some((row) => row.homeSized)) && !ctx.blankStart && ctx.propertySizedAutofill && pestHomeSize(ctx.dosageHints).known;

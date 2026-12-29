@@ -64,6 +64,7 @@ import { recordedDimension } from '../../lib/fast-complete-products';
 import { inUsageUnit, lawnAmountText, spotAmountText } from '../../lib/lawn-sheet-rows';
 import { areaRateOf, atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
 import SprayGallons from './SprayGallons';
+import ValueRow from './ValueRow';
 import { gallonsDose, gallonsOf, mixKeyOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
 import {
@@ -84,7 +85,7 @@ import { useDictationOutcome } from '../../lib/dictationOutcome';
 import {
   HandoffAndMessages, StagedSheetBody, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
-import { Button, ActionFeedback, Input } from '../ui';
+import { Button, ActionFeedback } from '../ui';
 import '../../styles/tech-workflow.css';
 import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 
@@ -753,21 +754,9 @@ function RateLine({ rate }) {
 }
 
 function SqftSection({ row, locked, onChange }) {
-  const areaId = useId();
   return (
     <div>
-      <label htmlFor={areaId} className="tech-product-editor-label">Area treated (sq ft)</label>
-      <Input
-        id={areaId}
-        className="tech-visit-control tech-product-amount-input"
-        type="number"
-        inputMode="decimal"
-        min="0"
-        step="any"
-        disabled={locked}
-        value={row.area}
-        onChange={(e) => onChange({ area: e.target.value })}
-      />
+      <ValueRow label="Area treated (sq ft)" className="tech-visit-control tech-product-amount-input" inputMode="decimal" min="0" step="any" disabled={locked} value={row.area} onChange={(e) => onChange({ area: e.target.value })} />
       {row.areaFrom && <p className="tech-visit-muted">{row.areaFrom}</p>}
     </div>
   );

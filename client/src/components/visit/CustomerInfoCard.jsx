@@ -5,8 +5,9 @@
 // with the field tokens and their light fallbacks, because it also sits on screens with their own button sizes.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CONTROLLER_BRANDS, CONTROLLER_MODELS, DAY_KEYS } from '@waves/irrigation-runtime';
+import { Button } from '../ui';
 import SecondContactSection from './SecondContactSection';
-import { C, FactRows, SectionButton, Labeled, btnRow as rowStyle, frameStyle, headingStyle, inputStyle, isBlank, mutedStyle, primaryBtn, quietBtn } from './visitCardParts';
+import { C, FactRows, SectionButton, SectionHead, Labeled, btnRow as rowStyle, frameStyle, headingStyle, inputStyle, isBlank, mutedStyle, onFile, primaryBtn, quietBtn } from './visitCardParts';
 
 const PET_KINDS = [
   ['Dog', 'Dog'], ['Cat', 'Cat'], ['Birds', 'Chickens or other birds'], ['Grass eater', 'Grass eater (rabbit, tortoise)'],
@@ -65,17 +66,11 @@ function DayPicker({ value, disabled, onChange }) {
     <div role="group" aria-label="Watering days">
       <span style={{ display: 'block', fontSize: 14, color: C.text, marginBottom: 4 }}>Watering days</span>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4 }}>
-        {DAY_KEYS.map((day) => {
-          const on = value.includes(day);
-          return (
-            <button
-              key={day} type="button" aria-pressed={on} disabled={disabled} onClick={() => toggle(day)}
-              style={{ minHeight: 48, padding: 0, borderRadius: 6, border: `1px solid ${on ? C.accent : C.border}`, background: on ? C.accent : C.card, color: on ? C.onAccent : C.text, fontSize: 14, fontWeight: on ? 600 : 400, cursor: 'pointer' }}
-            >
-              {day}
-            </button>
-          );
-        })}
+        {DAY_KEYS.map((day) => (
+          <Button key={day} density="touch" className="min-w-0 !px-0" aria-pressed={value.includes(day)} disabled={disabled} onClick={() => toggle(day)}>
+            {day}
+          </Button>
+        ))}
       </div>
     </div>
   );
@@ -262,18 +257,21 @@ function SectionEditor({ name, info, locked, save, onClose }) {
 
 function InfoSection({ name, info, locked, save }) {
   const { title, rows } = SECTIONS[name];
+  const facts = rows(info[name]);
+  const act = onFile(facts).length ? 'Edit' : 'Add';
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState(null);
   const canEdit = info.editable && !locked && !editing;
   return (
-    <section aria-label={title} style={{ marginTop: 20 }}>
-      <div style={headingStyle}>{title}</div>
+    <section aria-label={title}>
+      <SectionHead title={title}>
+        {canEdit && <SectionButton aria-label={`${act} ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }}>{act}</SectionButton>}
+      </SectionHead>
       {notice && <p role={notice.warn ? 'alert' : 'status'} style={{ ...mutedStyle, color: notice.warn ? C.amber : C.muted }}>{notice.text}</p>}
       {info[name].fromLastHome && <p style={{ ...mutedStyle, color: C.amber }}>These are from the customer&apos;s old home. Check the timer here and update them.</p>}
       {editing
         ? <SectionEditor name={name} info={info} locked={locked} save={save} onClose={(text, warn) => { setEditing(false); setNotice(text ? { text, warn } : null); }} />
-        : <FactRows rows={rows(info[name])} />}
-      {canEdit && <SectionButton aria-label={`Edit ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }}>Edit</SectionButton>}
+        : <FactRows rows={facts} />}
     </section>
   );
 }
@@ -285,10 +283,10 @@ function viewOf(status, info, customerId) {
   return status === 'ready' && moved ? 'moved' : status;
 }
 
-// `bare`: no box or title, under a row that already names it.
-const Frame = ({ bare, style, children }) => (
+// `bare`: no box or title, under a row that already names it. One section alone needs no title over its own name.
+const Frame = ({ bare, titled, style, children }) => (
   <div data-testid="customer-info-card" style={{ ...(!bare && frameStyle), ...style }}>
-    {!bare && <div style={{ ...headingStyle, fontSize: 16, fontWeight: 600 }}>Customer info</div>}
+    {!bare && titled && <div style={{ ...headingStyle, fontWeight: 600 }}>Customer info</div>}
     {children}
   </div>
 );
@@ -340,7 +338,7 @@ export default function CustomerInfoCard({ request, serviceId, customerId, secti
   if (!request || !serviceId || status === 'none') return null;
   const view = viewOf(status, info, customerId);
   return (
-    <Frame bare={bare} style={style}>
+    <Frame bare={bare} titled={sections.length > 1} style={style}>
       {view === 'loading' && <p style={mutedStyle}>Loading…</p>}
       {view === 'error' && (
         <p style={{ ...mutedStyle, color: C.red }}>

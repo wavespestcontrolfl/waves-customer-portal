@@ -124,6 +124,7 @@ import { useVisitMaterials } from './VisitMaterials';
 import PestProductLines from './PestProductLines';
 import { blankRows, inOneUnit, insideSprayRows, pestTankOf, tapPatches } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
+import ValueRow from './ValueRow';
 import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
@@ -1559,11 +1560,7 @@ function feetFieldFor({ oneTap, trace, active, draft, value, onChange }) {
 // The feet the tech types for that spray (the trace stays offered beside it).
 function FeetSprayedField({ field, locked }) {
   if (!field) return null;
-  return (
-    <Field label="Feet sprayed" className="tech-visit-field">
-      <Input className="tech-visit-control" type="number" inputMode="numeric" min="1" step="1" value={field.value} disabled={locked} onChange={(e) => field.onChange(e.target.value)} />
-    </Field>
-  );
+  return <ValueRow label="Feet sprayed" min="1" step="1" value={field.value} disabled={locked} onChange={(e) => field.onChange(e.target.value)} />;
 }
 
 // What else holds Send and finish: the report itself; the note's read of
@@ -3207,11 +3204,7 @@ function MethodSection({ form, rows, setField, chooseMethod, locked }) {
           <Chip disabled={locked} key={choice.value} label={choice.label} pressed={form.method === choice.value} onClick={() => chooseMethod(choice.value)} />
         ))}
       </ChoiceSection>
-      {needsLinearFt && (
-        <Field label="Linear ft sprayed" className="tech-visit-field">
-          <Input className="tech-visit-control" type="number" inputMode="decimal" min="0" step="any" value={form.linearFt} onChange={(e) => setField('linearFt', e.target.value)} />
-        </Field>
-      )}
+      {needsLinearFt && <ValueRow label="Linear ft sprayed" inputMode="decimal" min="0" step="any" value={form.linearFt} onChange={(e) => setField('linearFt', e.target.value)} />}
     </>
   );
 }
