@@ -58,6 +58,7 @@ import { VisitAddressAsk } from '../schedule/AddressAskBox';
 // facts in V2 zinc.
 import { fmtMoney, quotedLineLabel, quotedTermsLabel } from '../../pages/tech/visitBrief';
 import { formatTimeWindow } from '../schedule/timeWindow';
+import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -536,7 +537,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
               </a><VisitAddressAsk visitId={job.id} customerId={job.customer_id} status={job.status} onChanged={() => fetchJob(job.id)} />
             </Field>
             <Field label="Window">
-              {formatWindow(job.window_start, job.window_end) || 'Anytime'}
+              {formatWindow(job.window_start, job.window_end) || 'Anytime'}{job.told_window_start && ` · Told: ${formatArrivalWindow2h(job.told_window_start)}`}
             </Field>
             <div className="mb-3">
               <div className="text-14 font-medium text-ink-tertiary mb-1">

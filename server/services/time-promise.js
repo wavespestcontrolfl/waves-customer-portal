@@ -619,6 +619,24 @@ const entryOf = (out, id) => {
   return out.get(id);
 };
 
+/** Map<id, { told }> (toldOf) for the open visits of the next TOLD_HORIZON_DAYS days, in ONE bulk read. A failed read: empty. */
+async function loadToldWindows(conn, rows, now = new Date()) {
+  const out = new Map();
+  try {
+    const first = etDateString(now);
+    const last = etDateString(addETDays(now, TOLD_HORIZON_DAYS));
+    const open = rows.filter((r) => {
+      const day = dayOf(r.scheduled_date !== undefined ? r.scheduled_date : r.scheduledDate);
+      return day && day >= first && day <= last && ![...ENDED_STATUSES, 'rescheduled'].includes(String(r.status || ''));
+    });
+    if (open.length) {
+      const promises = await resolvePromises(conn, open.map((r) => r.id), now, { dropOffDateSeriesTombstones: true });
+      for (const r of open) out.set(r.id, { told: toldOf(promises.get(r.id)) });
+    }
+  } catch { /* no badge */ }
+  return out;
+}
+
 /**
  * What the office's visit cards and edit window need: Map<id, { customerAskedTime, autoDispatchLocked, told }>. Rows carry at least id,
  * scheduled date (`scheduled_date` or `scheduledDate`) and status. ONE bulk read of the CURRENT intent (`customer_asked_time` judged by currentIntent) for every row,
@@ -652,18 +670,7 @@ async function loadOfficeToldFields(conn, rows, now = new Date()) {
     }
     visitsForReminders = stored.map((r) => ({ id: r.id, customer_id: r.customer_id, property_id: r.property_id }));
   } catch { /* no pre-fill: the box starts unchecked */ }
-  try {
-    const first = etDateString(now);
-    const last = etDateString(addETDays(now, TOLD_HORIZON_DAYS));
-    const open = list.filter((r) => {
-      const day = dayOf(r.scheduled_date !== undefined ? r.scheduled_date : r.scheduledDate);
-      return day && day >= first && day <= last && ![...ENDED_STATUSES, 'rescheduled'].includes(String(r.status || ''));
-    });
-    if (open.length) {
-      const promises = await resolvePromises(conn, open.map((r) => r.id), now, { dropOffDateSeriesTombstones: true });
-      for (const r of open) entry(r.id).told = toldOf(promises.get(r.id));
-    }
-  } catch { /* no badge */ }
+  for (const [id, { told }] of await loadToldWindows(conn, list, now)) entry(id).told = told;
   await addReminder24hFields(conn, out, visitsForReminders);
   return out;
 }
@@ -697,6 +704,7 @@ module.exports = {
   loadTimeDisplay,
   ENDED_STATUSES,
   loadOfficeToldFields,
+  loadToldWindows,
   TOLD_HORIZON_DAYS,
   dayOnlyMoveDecision,
   dayOnlyReplayDecision,

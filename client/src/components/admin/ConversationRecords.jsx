@@ -21,7 +21,7 @@ async function readVisit(id, customerId, day, options) {
     service: job.service_type, address: job.address, href: appointmentUrl(id, day),
     fields: [
       ['Date', formatETDateOnly(day, fullDate)],
-      ['Arrival window', formatArrivalWindow2h(job.window_start, job.window_end)],
+      ['Arrival window', formatArrivalWindow2h(job.told_window_start || job.window_start, job.window_end)],
       ['Technician', job.tech_full_name || 'Unassigned'],
       ['Status', job.status === 'confirmed' ? 'Confirmed' : 'Pending'],
     ],

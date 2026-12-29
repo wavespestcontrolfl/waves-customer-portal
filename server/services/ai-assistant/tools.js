@@ -15,6 +15,7 @@ const { listPortalServiceHistory } = require('../portal-service-history');
 const portalOpen = require('./portal-open');
 const threadLane = require('./thread-lane');
 const { DAY_ONLY_ARRIVAL_NOTE, loadDayOnlyCheck } = require('../day-only-ai-context');
+const { atToldStart, toldStarts } = require('../scheduling/told-window');
 const runQuery = (query, turn, stage) => turn ? turn.query(query, stage) : query;
 
 // Tool definitions in Anthropic format
@@ -345,7 +346,7 @@ async function getUpcomingServices(customerId, turn) {
   const isDayOnly = await dayOnlyCheck(services, turn);
 
   return {
-    services: services.map(s => ({
+    services: (await atToldStart(db, services)).map(s => ({
       date: s.scheduled_date,
       type: s.service_type,
       // window_end is the internal job-duration block, not the promised
@@ -434,6 +435,7 @@ async function offerRescheduleLink(customerId, actions, turn, context = {}) {
   const multiProperty = new Set(movable.map((m) => m.property)).size > 1;
   const isDayOnly = await dayOnlyCheck(movable.map((m) => m.row), turn);
   turn?.assertActive('reschedule buttons');
+  const told = await toldStarts(db, movable.map((m) => m.row));
   const visits = movable.map(({ row, property }) => {
     const dateKey = dateKeyOf(row.scheduled_date);
     const type = String(row.service_type || 'visit');
@@ -443,7 +445,7 @@ async function offerRescheduleLink(customerId, actions, turn, context = {}) {
       label: `Reschedule ${type}, ${shortDateLabel(dateKey)}${where}`.slice(0, 80),
       href: `/reschedule/${row.reschedule_token}`,
     });
-    return { date: dateKey, type, window: isDayOnly(row) ? DAY_ONLY_ARRIVAL_NOTE : (arrivalWindowRange(String(row.window_start || '')) || 'TBD') };
+    return { date: dateKey, type, window: isDayOnly(row) ? DAY_ONLY_ARRIVAL_NOTE : (arrivalWindowRange(told.get(String(row.id)) || String(row.window_start || '')) || 'TBD') };
   });
   return {
     available: true,

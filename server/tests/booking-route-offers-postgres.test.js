@@ -60,6 +60,8 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
   let customerId;
   let estimate;
   let ids;
+  let made;
+  let phones = 20;
   const saved = {};
 
   beforeAll(() => {
@@ -83,6 +85,7 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
   async function stop(name, n, hour, pin, extra = {}) {
     ids[name] = randomUUID();
     ids[`${name}Customer`] = randomUUID();
+    made.push(ids[`${name}Customer`]);
     await customer(ids[`${name}Customer`], n, pin);
     await mockConn('scheduled_services').insert({
       id: ids[name], customer_id: ids[`${name}Customer`], technician_id: techId, scheduled_date: DAY, service_type: 'Quarterly Pest Control Service',
@@ -98,6 +101,7 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
     mockConn = database;
     await require('../services/scheduling/customer-windows').refreshCustomerBookingWindowConfig(mockConn);
     ids = {};
+    made = [];
     techId = randomUUID();
     await mockConn('technicians').insert({ id: techId, name: 'Synthetic Offer', employment_status: 'active', field_dispatchable: true });
     await stop('ten', 1, 10, at(-0.31, 0.01));
@@ -115,7 +119,7 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
   });
   afterEach(async () => {
     const visits = () => database('scheduled_services').where({ technician_id: techId });
-    const customers = [customerId, ...Object.entries(ids).filter(([key]) => key.endsWith('Customer')).map(([, id]) => id)];
+    const customers = [customerId, ...made];
     await database('reschedule_log').whereIn('scheduled_service_id', visits().select('id')).del();
     await database('messaging_audit_log').whereIn('customer_id', customers).del();
     await visits().del();
@@ -126,18 +130,55 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
 
   const slotsApi = () => require('../services/estimate-slot-availability');
   const holds = () => require('../services/slot-reservation');
-  async function list() {
-    const result = await slotsApi().getAvailableSlots(estimate.id, { offer: true, bypassCache: true, dateFrom: DAY, dateTo: DAY, serviceMode: 'recurring', selectedFrequency: 'quarterly' });
+  async function list(quote = estimate) {
+    const result = await slotsApi().getAvailableSlots(quote.id, { offer: true, bypassCache: true, dateFrom: DAY, dateTo: DAY, serviceMode: 'recurring', selectedFrequency: 'quarterly' });
     return new Map(result.calendarSlots.filter((s) => s.techId === techId).map((s) => [s.windowStart, s]));
   }
-  const reserve = (slot) => holds().reserveSlot({ estimateId: estimate.id, slotId: slot.slotId, serviceMode: 'recurring', selectedFrequency: 'quarterly' });
-  const accept = (holdId) => holds().commitReservation({
-    scheduledServiceId: holdId, customerId, estimate: { ...estimate, estimate_data: JSON.parse(estimate.estimate_data) },
+  const reserve = (slot, quote = estimate) => holds().reserveSlot({ estimateId: quote.id, slotId: slot.slotId, serviceMode: 'recurring', selectedFrequency: 'quarterly' });
+  const accept = (holdId, quote = estimate) => holds().commitReservation({
+    scheduledServiceId: holdId, customerId: quote.customer_id, estimate: { ...quote, estimate_data: JSON.parse(quote.estimate_data) },
     serviceMode: 'recurring', selectedFrequency: 'quarterly'
   });
   const row = (id) => mockConn('scheduled_services').where({ id }).first();
   const start = async (id) => String((await row(id)).window_start).slice(0, 5);
   const sentAnything = () => Object.entries(mockOutbound).filter(([, fn]) => fn.mock.calls.length > 0).map(([name]) => name);
+
+  // This stop's customer was told `hour` by a delivered 24-hour text.
+  async function told(name, hour) {
+    const time = etHour(hour);
+    const sentAt = new Date(Date.now() - 3600000);
+    await mockConn('messaging_audit_log').insert({
+      to_hash: 'zq', body_hash: 'zq', to_last4: '0000', customer_id: ids[`${name}Customer`], appointment_id: ids[name], purpose: 'appointment_reminder_24h', channel: 'sms', audience: 'customer', provider_message_id: `SM${randomUUID().replace(/-/g, '')}`,
+      sent_at: sentAt, metadata: JSON.stringify({ rendered_slot_ms: time.getTime(), scheduled_service_id: ids[name] }),
+    });
+    await mockConn('appointment_reminders').insert({
+      scheduled_service_id: ids[name], customer_id: ids[`${name}Customer`], appointment_time: time, source: 'admin_manual',
+      confirmation_sent: true, reminder_72h_sent: true, reminder_24h_sent: true, reminder_24h_sent_at: sentAt,
+    });
+    return sentAt;
+  }
+  // A stop moved later by a booking after its customer was told `hour`.
+  async function slidLater(name, hour, to) {
+    await told(name, hour);
+    await mockConn('scheduled_services').where({ id: ids[name] }).update({ window_start: `${to}:00`, window_end: `${to + 1}:00` });
+    await mockConn('reschedule_log').insert({
+      scheduled_service_id: ids[name], customer_id: ids[`${name}Customer`], original_date: DAY, new_date: DAY, original_window: `${hour}:00-${hour + 1}:00`, new_window: `${to}:00-${to + 1}:00`,
+      reason_code: 'other', initiated_by: 'booking_make_room',
+    });
+  }
+  // The day's stops, replaced: { hour: pin }.
+  async function dayOf(stops) {
+    await mockConn('scheduled_services').where({ technician_id: techId }).del();
+    for (const [hour, pin] of Object.entries(stops)) await stop(`at${hour}`, (phones += 1), Number(hour), pin);
+  }
+  // Another customer's live hold on this technician.
+  const holdAt = async (hour, pin) => (await mockConn('scheduled_services').insert({
+    customer_id: null, technician_id: techId, scheduled_date: DAY, service_type: 'Pest Control', status: 'pending', window_start: `${hour}:00`, window_end: `${hour + 1}:00`,
+    estimated_duration_minutes: 60, ...pin, reservation_expires_at: mockConn.raw("NOW() + INTERVAL '15 minutes'"),
+  }).returning('id'))[0].id;
+  const proveHour = (hour) => require('../services/scheduling/booking-route-offers').proveRouteHour(mockConn, {
+    date: DAY, windowStart: `${String(hour).padStart(2, '0')}:00`, techId, durationMinutes: 60, point: PIN, estimateId: estimate.id, prospectiveService: { service_type: 'Quarterly Pest Control Service', is_recurring: true },
+  });
 
   test('the 12 PM hour is offered beside the 12 PM stop, kept by reserve, extend and accept, and driven right after it', async () => {
     const offered = await list();
@@ -200,21 +241,127 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
     await expect(accept(scheduledServiceId)).rejects.toMatchObject({ code: 'SLOT_UNAVAILABLE' });
   });
 
-  describe('make room for a stop that already has its 24-hour text', () => {
-    // The noon customer was told noon by a delivered text; the 1 PM hour after it is made free.
-    async function told(name, hour) {
-      const time = etHour(hour);
-      const sentAt = new Date(Date.now() - 3600000);
-      await mockConn('messaging_audit_log').insert({
-        to_hash: 'zq', body_hash: 'zq', to_last4: '0000', customer_id: ids[`${name}Customer`], appointment_id: ids[name], purpose: 'appointment_reminder_24h', channel: 'sms', audience: 'customer', provider_message_id: `SM${randomUUID().replace(/-/g, '')}`,
-        sent_at: sentAt, metadata: JSON.stringify({ rendered_slot_ms: time.getTime(), scheduled_service_id: ids[name] }),
-      });
-      await mockConn('appointment_reminders').insert({
-        scheduled_service_id: ids[name], customer_id: ids[`${name}Customer`], appointment_time: time, source: 'admin_manual',
-        confirmation_sent: true, reminder_72h_sent: true, reminder_24h_sent: true, reminder_24h_sent_at: sentAt,
-      });
-      return sentAt;
+  describe('minutes to spare', () => {
+    const minutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+    // A stop every hour from 9 to 4, every other one `apart` degrees to the north.
+    const fullDay = (apart) => dayOf(Object.fromEntries([9, 10, 11, 12, 13, 14, 15, 16].map((hour, i) => [hour, at(-0.33 + (i % 2) * apart, 0.004)])));
+    const runsOver = (where, planned) => mockConn('scheduled_services').where({ technician_id: techId, ...where })
+      .update({ service_type: 'Rodent Trapping', is_recurring: false, estimated_duration_minutes: planned });
+    // The least minutes any stop of the proven route, the new visit at `hour` included, has left when its 2-hour window closes.
+    async function leastSpare(hour) {
+      const proof = await proveHour(hour);
+      if (!proof.fit) return null;
+      const starts = new Map((await mockConn('scheduled_services').where({ technician_id: techId }).select('id', 'window_start')).map((r) => [r.id, minutes(r.window_start)]));
+      return Math.min(...proof.fit.arrivals.map((stopAt) => (starts.get(stopAt.id) ?? hour * 60) + 120 - minutes(stopAt.arrival)));
     }
+    beforeEach(() => mockConn('technicians').where({ id: techId }).update({ role: 'admin' }));
+
+    test('a full 9 to 4 day at planned minutes: every shared hour is proven, and no stop has less than 15 minutes left', async () => {
+      await fullDay(0.004);
+      for (const hour of [9, 10, 11, 12, 13, 14, 15, 16]) expect([hour, await leastSpare(hour) >= 15]).toEqual([hour, true]);
+    });
+    test('a day where each visit runs over: the last hour is proven with 32 minutes to spare and refused with 8', async () => {
+      await fullDay(0.122);
+      await runsOver({}, 60);
+      expect(await leastSpare(17)).toBe(32);
+      await fullDay(0.137);
+      await runsOver({}, 60);
+      expect(await leastSpare(17)).toBeNull();
+    });
+    test('a stop that was tight already does not close the day for a visit that leaves it alone, only for one that makes it later', async () => {
+      await dayOf({ 12: at(-0.18, 0.004), 13: at(-0.21, 0.004) });
+      await runsOver({ window_start: '12:00' }, 155);
+      expect(await leastSpare(9)).toBe(13);
+      expect(await leastSpare(16)).toBe(13);
+      expect(await leastSpare(11)).toBeNull();
+    });
+  });
+
+  describe('a live hold of another customer', () => {
+    // The Fable case: stops at 9, 10 and 1 PM, another customer holding 11.
+    const DAY_WITH_GAPS = { 9: at(-0.33, 0.004), 10: at(-0.334, 0.004), 13: at(-0.33, 0.006) };
+    test('it is one more stop of the day: the other hours stay proven, its own hour is never shared', async () => {
+      await dayOf(DAY_WITH_GAPS);
+      const hold = await holdAt(11, at(-0.332, 0.002));
+      expect([...(await list()).keys()]).toEqual(expect.arrayContaining(['09:00', '10:00', '12:00', '13:00']));
+      const proof = await proveHour(9);
+      expect(proof.fit.arrivals.map((stopAt) => stopAt.id)).toContain(hold);
+      // The saved order numbers booked stops only.
+      expect(proof.fit.routeOrder).not.toContain(hold);
+      expect((await proveHour(11)).fit).toBeNull();
+    });
+    test('two customers book the same day against each other: both keep their hour, and one hour is held once', async () => {
+      await dayOf(DAY_WITH_GAPS);
+      const { address_line1: street } = await mockConn('customers').where({ id: ids.at10Customer }).first();
+      const other = { ...estimate, id: randomUUID(), token: randomUUID().replace(/-/g, ''), customer_id: ids.at10Customer, address: `${street}, Test City, FL 00000` };
+      await mockConn('estimates').insert(other);
+      try {
+        const offered = await list();
+        // At the same moment on one hour: one hold wins.
+        const race = await Promise.allSettled([reserve(offered.get('09:00')), reserve(offered.get('09:00'), other)]);
+        expect(race.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+        await mockConn('scheduled_services').where({ technician_id: techId }).whereNull('customer_id').del();
+        const first = await reserve(offered.get('09:00'));
+        const second = await reserve((await list(other)).get('13:00'), other);
+        await expect(accept(first.scheduledServiceId)).resolves.toMatchObject({ customer_id: customerId });
+        await expect(accept(second.scheduledServiceId, other)).resolves.toMatchObject({ customer_id: ids.at10Customer });
+        const day = await mockConn('scheduled_services').where({ technician_id: techId }).orderBy('window_start').pluck('window_start');
+        expect(day).toEqual(['09:00:00', '09:00:00', '10:00:00', '13:00:00', '13:00:00']);
+      } finally {
+        await mockConn('scheduled_services').where({ source_estimate_id: other.id }).del();
+        await mockConn('estimates').where({ id: other.id }).del();
+      }
+    });
+  });
+
+  test('an added hour shares or touches a stop of the day: stops at 9, 10 and 1 PM add nothing from 3 PM on', async () => {
+    await dayOf({ 9: at(-0.33, 0.004), 10: at(-0.334, 0.004), 13: at(-0.33, 0.006) });
+    await mockConn('technicians').where({ id: techId }).update({ role: 'admin' });
+    const pool = [];
+    const slots = await require('../services/scheduling/booking-route-offers').withRouteOffers(pool, {
+      conn: mockConn, coords: PIN, durationMinutes: 60, dateFrom: DAY, dateTo: DAY, onePerHour: false, nearMinutes: 15, budgetMs: 20000,
+      admit: (slot) => slot.techId === techId, pageRules: async (found) => found,
+    });
+    expect(slots.map((slot) => slot.windowStart)).toEqual(['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00']);
+  });
+
+  test('when the list time is spent, no more reads start', async () => {
+    let reads = 0;
+    const count = () => { reads += 1; };
+    const slow = new Proxy(database, { apply: (target, _this, args) => { count(); return target(...args); } });
+    const real = require('../services/scheduling/arrival-route').loadSavedRouteContext;
+    const spy = jest.spyOn(require('../services/scheduling/arrival-route'), 'loadSavedRouteContext').mockImplementation(async (args) => {
+      const loaded = await real(args);
+      await new Promise((resolve) => { setTimeout(resolve, 700); });
+      return loaded;
+    });
+    try {
+      const pageRules = jest.fn(async (found) => found);
+      const pool = [];
+      await expect(require('../services/scheduling/booking-route-offers').withRouteOffers(pool, {
+        conn: slow, coords: PIN, durationMinutes: 60, dateFrom: DAY, dateTo: DAY, onePerHour: false, nearMinutes: 15, budgetMs: 600, admit: () => true, pageRules,
+      })).resolves.toBe(pool);
+      expect(spy).toHaveBeenCalled();
+      const atReturn = reads;
+      await new Promise((resolve) => { setTimeout(resolve, 900); });
+      expect(reads).toBe(atReturn);
+      expect(pageRules).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+
+  test('a stop order that cannot be saved does not undo the accept', async () => {
+    await mockConn('scheduled_services').where({ id: ids.one }).update({ window_start: '15:00', window_end: '16:00' });
+    await slidLater('one', 14, 15);
+    const { scheduledServiceId } = await reserve((await list()).get('12:00'));
+    const spy = jest.spyOn(require('../services/scheduling/arrival-route'), 'writeRouteOrder').mockImplementation((conn) => conn.raw('SELECT no_such_column FROM scheduled_services'));
+    try {
+      await expect(accept(scheduledServiceId)).resolves.toMatchObject({ id: scheduledServiceId, customer_id: customerId });
+      expect(spy).toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+    expect(await row(scheduledServiceId)).toMatchObject({ customer_id: customerId, window_start: '12:00:00' });
+  });
+
+  describe('make room for a stop that already has its 24-hour text', () => {
     const prove = () => slotsApi().verifyMakeRoomOffer({
       conn: mockConn, estimate, coords: PIN, date: DAY, windowStart: '12:00:00', techId, durationMinutes: 60, candidateExpectedMinutes: 45,
     });

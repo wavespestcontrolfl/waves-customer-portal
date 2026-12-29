@@ -8062,6 +8062,8 @@ router.get('/jobs/:id', requireAdmin, async (req, res, next) => {
       scheduled_date: row.scheduled_date,
       window_start: row.window_start || null,
       window_end: row.window_end || null,
+      // The start of the window the customer was told, when the visit moved later since.
+      told_window_start: (await require('../services/scheduling/told-window').toldStarts(db, [{ ...row, id: row.job_id }])).get(String(row.job_id)),
       notes: row.notes || null,
       internal_notes: row.internal_notes || null,
       updated_at: row.updated_at,

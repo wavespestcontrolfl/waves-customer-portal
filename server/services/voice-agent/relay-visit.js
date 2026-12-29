@@ -217,7 +217,8 @@ async function todayEtaText(customerId, { tier = 'redacted', recognisedContact =
   // GATE_DAY_ONLY_PROMISE (part D): a visit whose customer was told only the day is stated as the day, never an hour.
   // A failed read: the day-only wording.
   const dayOnly = (await loadDayOnlyCheck(db, [{ ...row, scheduled_date: today }]))(row);
-  const { windowStart, spokenEnd } = await spokenArrivalWindow(db, row, dayOnly);
+  const [known] = await require('../scheduling/told-window').atToldStart(db, [{ ...row, scheduled_date: today }]);
+  const { windowStart, spokenEnd } = await spokenArrivalWindow(db, known, dayOnly);
 
   const { promptSafe } = require('./relay-context');
   const service = promptSafe(row.service_type, 60);

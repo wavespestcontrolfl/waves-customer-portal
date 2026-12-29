@@ -2485,6 +2485,13 @@ make-room move of the entries above may also slide a stop whose 24-hour text
 is due or sent, later only and within 2 hours of the first told hour, and move
 a stop not told an hour earlier. Auth, token rules, rate limits and error
 codes are unchanged. No text, email or call goes out.
+**The told window after such a move (same gate, owner 2026-12-28).** A visit
+the booking or the day re-plan moved later without a new text keeps showing the
+window its customer was last told, in the fields that already hold the window:
+the appointment page (`arrivalWindow`, the day list, the calendar file), the
+tracking page, the prep page, the report page and the reschedule page's current
+time, and the signed-in schedule reads. Payload shapes, tokens and error codes
+are unchanged. Gate off: no extra read, the row's own hour as before.
 **Estimate picker, service-line map live (`GATE_SERVICE_LINE_MAP=live`, roadmap
 build 4, owner 2026-10-30; ships dark: `shadow`, the prod value, and every other
 value leave these routes byte-identical, with no extra query).**

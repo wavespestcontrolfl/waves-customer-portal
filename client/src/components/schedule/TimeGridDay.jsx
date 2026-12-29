@@ -303,8 +303,8 @@ function clockWithAp(min) {
 //  - source 'told': the promise the customer was told (feed `told`, hour
 //    level, for this day); a planned arrival outside it is the alert;
 //  - a day-only promise has no hour: null (no chip, no alert);
-//  - source 'booked': no recorded promise (none, unreadable, another day, a
-//    technician's feed): the booked start plus 2 hours as a chip only, never
+//  - source 'booked': no recorded promise (none, unreadable, another day,
+//    not on this feed): the booked start plus 2 hours as a chip only, never
 //    the red edge.
 function plannedWindow(svc, plannedStart) {
   const told = svc.told;
@@ -329,8 +329,8 @@ function plannedWindow(svc, plannedStart) {
     outside: false,
     at: plannedStart,
     source: 'booked',
-    // Why no promise is held against: nothing on this feed (no `told`: the
-    // technician's feed, a day past the 14-day read, a gate off), none made,
+    // Why no promise is held against: nothing on this feed (no `told`: a
+    // day past the 14-day read, a gate off, a failed read), none made,
     // a promise whose time cannot be read, or one made for another date.
     reason: !told ? 'not-shown' : told.level !== 'hour' ? 'none' : !recorded ? 'unreadable' : 'other-date',
   };

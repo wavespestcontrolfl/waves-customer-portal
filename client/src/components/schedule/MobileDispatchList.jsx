@@ -22,6 +22,7 @@ import StockOrderRow from './StockOrderRow';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
 import { formatTimeWindow } from './timeWindow';
+import { toldEarlierText } from './dayOnlyPromise';
 import { paidReportNotSent } from './visitInvoice';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import { interleaveMobileRows, mergeCallbackBlockReminders } from './inlineReminders';
@@ -267,6 +268,7 @@ function RainCloud({ rain }) {
 
 function VisitSummary({ service, compact, tags }) {
   const label = compact ? [serviceDisplayName(service), service.technicianId ? service.technicianName : 'Unassigned'].filter(Boolean).join(' · ') : serviceDisplayName(service);
+  const told = toldEarlierText(service);
   const rain = service.rainAtStop;
   const rainLine = (!compact || Number.isFinite(rain)) && (
     <span className="phone-visit-rain block u-nums text-ink-tertiary" style={{ fontSize: 14, marginTop: 3 }}>
@@ -284,6 +286,7 @@ function VisitSummary({ service, compact, tags }) {
   return (
     <>
       {label && <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 1 }}>{label}</span>}
+      {told && <span className="block text-ink-secondary u-nums" style={{ fontSize: 14, marginTop: 1 }}>{told}</span>}
       {/* The day card's tags share the rain line, so the time keeps its corner (owner 2026-12-21). */}
       {tags ? <span className="phone-visit-facts">{rainLine}<span className="phone-visit-tags">{tags}</span></span> : rainLine}
     </>
