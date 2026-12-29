@@ -123,4 +123,24 @@ postgres('Inventory product search (live Postgres)', () => {
     expect(products[1].active).toBe(true);
     expect((await search({ productId: 'not-a-uuid', limit: '5' })).products[0].id).not.toBe(linked.id);
   });
+
+  test('the Products list leaves out a switched-off product with no stock; a search, a link or stock still shows it', async () => {
+    const off = await addProduct('Zzoff Empty', { active: false });
+    await addProduct('Zzoff Zero', { active: false, inventory_on_hand: 0 });
+    await addProduct('Zzoff Stocked', { active: false, inventory_on_hand: 4, low_stock_threshold: 9 });
+    await addProduct('Zzon Low', { inventory_on_hand: 1, low_stock_threshold: 9 });
+    const zz = (names) => names.filter((name) => /^Zzo/.test(name));
+    expect(zz((await search({ listed: '1' })).names)).toEqual(['Zzoff Stocked', 'Zzon Low']);
+    expect(zz((await search({ listed: '1', productId: off.id })).names)).toEqual(['Zzoff Empty', 'Zzoff Stocked', 'Zzon Low']);
+    expect((await search({ listed: '1', search: 'zzoff' })).names).toHaveLength(3);
+    expect(zz((await search({})).names)).toHaveLength(4);
+    expect(zz((await search({ listed: '1', stock: 'low' })).names)).toEqual(['Zzon Low']);
+
+    const layer = router.stack.find((l) => l.route?.path === '/stats' && l.route.methods.get);
+    const res = { json: jest.fn() };
+    await layer.route.stack[0].handle({ query: {}, params: {}, techRole: 'admin' }, res, (err) => { throw err; });
+    const { products } = res.json.mock.calls[0][0];
+    expect(products.total).toBe((await search({ listed: '1' })).total);
+    expect(products.lowStock).toBe((await search({ listed: '1', stock: 'low' })).total);
+  });
 });

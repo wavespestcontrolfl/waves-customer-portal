@@ -239,12 +239,12 @@ const productItem = (row, { templates, why, link, doneWhen }) => item({
   subject: { type: 'check', id: `product:${row.id}` }, refs: { productId: String(row.id) },
 });
 
-// At or under its own low mark, or short for the booked visits in the forecast that still holds against today's count.
+// In use and at or under its own low mark, or short for the booked visits in the forecast that still holds against today's count.
 async function loadLowStock() {
   const forecast = await db('admin_alerts').where({ dedupe_key: 'waveguard_inventory_forecast', status: 'open' }).first('metadata');
   const needed = new Map((forecast?.metadata?.shortProducts || []).map((row) => [String(row.productId), row]));
   const rows = await db('products_catalog').whereNotNull('inventory_on_hand')
-    .where((q) => q.whereRaw('inventory_on_hand <= low_stock_threshold').orWhereRaw('id::text = ANY(?::text[])', [[...needed.keys()]]))
+    .where((q) => q.whereRaw('active IS NOT FALSE AND inventory_on_hand <= low_stock_threshold').orWhereRaw('id::text = ANY(?::text[])', [[...needed.keys()]]))
     .select('id', 'name', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold');
   const stillLow = (row) => {
     if (row.low_stock_threshold != null && Number(row.inventory_on_hand) <= Number(row.low_stock_threshold)) return true;

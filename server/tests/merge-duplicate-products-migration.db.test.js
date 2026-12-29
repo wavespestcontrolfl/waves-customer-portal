@@ -74,7 +74,8 @@ postgres('merge duplicate products (live Postgres)', () => {
     const listed = await get('/', { search: 'Heritage TL', limit: 200 });
     expect(listed.products.map((p) => p.id)).toEqual([keep.id]);
     expect(listed.total).toBe(1);
-    expect(Number((await get('/stats')).products.total)).toBe(Number(before) - 1);
+    // Switched off with no stock, the duplicate was not counted before the merge either (owner 2026-12-29).
+    expect((await get('/stats')).products.total).toBe(before);
     const audits = () => trx('audit_log').where({ resource_id: String(duplicate.id) }).count('* as n').first();
     const first = await audits();
     await migration.up(trx);

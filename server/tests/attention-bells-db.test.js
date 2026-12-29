@@ -272,9 +272,11 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
   });
 
   test('stock: running low clears on a restock, a missing unit once it is set', async () => {
+    const off = await insert('products_catalog', { name: 'Fixture Product Off', active: false, inventory_on_hand: 1, low_stock_threshold: 5, inventory_unit: 'gal' });
     const low = await insert('products_catalog', { name: 'Fixture Product Low', inventory_on_hand: 1, low_stock_threshold: 5, inventory_unit: 'gal' });
     const opened = await opensThenClears('stock-low:', low.id, () => change('products_catalog', low, { inventory_on_hand: 9 }), 'Back in stock');
     expect(opened).toMatchObject({ title: 'Inventory — Fixture Product Low is running low', body: '1 gal left' });
+    expect(await bell(`stock-low:${off.id}`)).toBeUndefined();
     const unit = await insert('products_catalog', { name: 'Fixture Product Unit', inventory_on_hand: 3, inventory_unit: null });
     await opensThenClears('stock-unit:', unit.id, () => change('products_catalog', unit, { inventory_unit: 'gal' }), 'Unit was set');
   });

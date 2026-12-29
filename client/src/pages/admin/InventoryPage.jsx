@@ -1488,7 +1488,7 @@ function UnitReviewTab({ showToast }) {
 const PER_PAGE = 50;
 function productsQuery({ query, page, filter, linkedId }) {
   const linked = linkedId && !query ? `&productId=${encodeURIComponent(linkedId)}` : "";
-  return `search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1${LIST_FILTERS[filter] || ""}${linked}`;
+  return `search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1&listed=1${LIST_FILTERS[filter] || ""}${linked}`;
 }
 
 // A list's place on the page: why it failed, a placeholder of its size, or its rows, locked while they are last time's.

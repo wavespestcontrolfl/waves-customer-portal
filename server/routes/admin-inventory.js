@@ -927,31 +927,33 @@ function productMatchesWord(word, isAdminRequest) {
 // The stock tabs and Missing Documents: each list (GET /) and its count (GET /stats) read one rule.
 const STOCK_RULES = new Map([
   ['in', 'inventory_on_hand > 0'],
-  ['low', 'inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold'],
+  ['low', 'active IS NOT FALSE AND inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold'],
   ['missing_documents', MISSING_DOCUMENTS_SQL],
 ]);
+// The Products list and its counts leave out a switched-off product with no stock (owner 2026-12-29). A search still finds it.
+const LISTED_SQL = '(active IS NOT FALSE OR COALESCE(inventory_on_hand, 0) <> 0)';
 
 function buildInventoryListQuery(params, isAdminRequest) {
-  const { search, category, stock, sort = 'name' } = params;
+  const { search, category, stock, sort } = params;
   // A technician's list carries no price or pricing flag, so a sort or a
   // filter on one would give the hidden value back as an order or a subset.
   const needsPricing = isAdminRequest ? params.needsPricing : undefined;
   let query = db('products_catalog');
   // A linked product lists first, then products matched by name: a link opens
   // past page one, and a picker that shows a few rows keeps the one typed.
-  if (UUID_RE.test(String(params.productId || ''))) query = query.orderByRaw('(id = ?) DESC', [params.productId]);
+  const linkedId = UUID_RE.test(params.productId) ? params.productId : null;
+  if (linkedId) query = query.orderByRaw('(id = ?) DESC', [linkedId]);
   if (search) query = query.orderByRaw('CASE WHEN name ILIKE ? THEN 0 ELSE 1 END', [`%${String(search).trim()}%`]);
   query = query.orderBy(isAdminRequest && sort === 'price' ? 'best_price' : 'name').orderBy('id');
   if (!isAdminRequest) query = query.where('tech_selectable', true);
-  for (const word of String(search || '').split(/\s+/).filter(Boolean)) {
-    query = query.where(productMatchesWord(word, isAdminRequest));
-  }
+  const words = String(search || '').split(/\s+/).filter(Boolean);
+  for (const word of words) query = query.where(productMatchesWord(word, isAdminRequest));
+  if (params.listed === '1' && !words.length) query = query.whereRaw(`(${LISTED_SQL} OR id = ?::uuid)`, [linkedId]);
   if (category) query = query.where('category', category);
-  if (needsPricing === 'true') query = query.where('needs_pricing', true);
   // "Priced" is the card's rule (GET /stats): a reviewed price. A product
   // flagged for a price review lists under Needs Price, even while an older
   // best_price remains (metrics audit 2026-11-01).
-  if (needsPricing === 'false') query = query.where('needs_pricing', false);
+  if (['true', 'false'].includes(needsPricing)) query = query.where('needs_pricing', needsPricing === 'true');
   if (STOCK_RULES.has(stock)) query = query.whereRaw(STOCK_RULES.get(stock));
   // A duplicate merged into another product is that product now, so it is not listed on its own.
   return query.whereNull('merged_into_id');
@@ -2805,7 +2807,7 @@ router.post('/aliases', async (req, res, next) => {
 router.get('/stats', async (req, res, next) => {
   try {
     const [productStats] = await db('products_catalog')
-      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).whereNull('merged_into_id').select(
+      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).whereNull('merged_into_id').whereRaw(LISTED_SQL).select(
       db.raw('COUNT(*) as total_products'),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
