@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Badge, Button, Card, SearchInput, Switch, cn } from "../../components/ui";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 
 const plain = (value) => String(value || "").toLowerCase().replace(/[-_]+/g, " ");
 
@@ -70,10 +71,11 @@ function TemplateGroup({ name, open, onOpenChange, children }) {
   );
 }
 
-export function SmsTemplateList({ templates, search, onSearch, selectedId, isUnsaved, togglingIds, onSelect, onToggle }) {
+export function SmsTemplateList({ templates, loading, held, search, onSearch, selectedId, isUnsaved, togglingIds, onSelect, onToggle }) {
   const [openGroups, setOpenGroups] = useState({});
   // As the screen opened: a text switched off by mistake stays in place, one tap from being switched back on.
-  const [offAtOpen] = useState(() => new Set(templates.filter((t) => !t.is_active).map((t) => t.id)));
+  // "Opened" is the server's first answer: until then (`held`) the rows are the last copy.
+  const offAtOpen = useMemo(() => new Set(templates.filter((t) => !t.is_active).map((t) => t.id)), [held]);
   const groupOf = (t) => (offAtOpen.has(t.id) ? SWITCHED_OFF : categoryLabel(t.category));
   const setGroupOpen = (name, open) => setOpenGroups((prev) => (Boolean(prev[name]) === open ? prev : { ...prev, [name]: open }));
   const selected = templates.find((t) => t.id === selectedId);
@@ -88,8 +90,8 @@ export function SmsTemplateList({ templates, search, onSearch, selectedId, isUns
   return (
     <div className="flex flex-col gap-3">
       <SearchInput aria-label="Search text templates" value={search} onChange={(e) => onSearch(e.target.value)} />
-      {found.length ? (
-        <Card className="overflow-hidden">
+      {loading ? <PhoneListLoading>Loading templates…</PhoneListLoading> : found.length ? (
+        <HoldUntilFresh held={held}><Card className="overflow-hidden">
           {byGroup(found, groupOf).map(([name, rows]) => (
             // A search opens every match without changing which groups were open before it.
             <TemplateGroup
@@ -111,7 +113,7 @@ export function SmsTemplateList({ templates, search, onSearch, selectedId, isUns
               ))}
             </TemplateGroup>
           ))}
-        </Card>
+        </Card></HoldUntilFresh>
       ) : (
         <div role="status" className="flex flex-col items-start gap-2 text-14 text-ink-secondary">
           No text template matches this search.

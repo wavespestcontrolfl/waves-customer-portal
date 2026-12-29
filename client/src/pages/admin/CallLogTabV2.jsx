@@ -105,8 +105,9 @@ function useScrollToLinkedCall(active, focusCallId) {
 }
 import { CallLogFilterBars, PhoneSectionDisclosure } from "./calls/CallLogPhoneControls";
 import CallRow, { CallContact, CallWords } from "./calls/CallRow";
+import KeptRoom from "../../components/KeptRoom";
 import CallSections from "./calls/CallSections";
-import { splitCalls, useWaitingCalls } from "./calls/useWaitingCalls";
+import { splitCalls, useShownCalls, useWaitingCalls } from "./calls/useWaitingCalls";
 import VoicemailQueue, { useCallDone } from "./calls/VoicemailQueue";
 import { DisclosureRow } from "./accounting/LedgerRows";
 import CallTranscriptSync, {
@@ -1049,16 +1050,11 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const historyRows = alternateSort ? sortedResult?.rows || [] : calls;
   const pinnedCall = alternateSort && focusCallId && !historyRows.some((c) => c.id === focusCallId)
     ? calls.find((c) => c.id === focusCallId) : null;
-  const { callBack, others } = splitCalls({
+  const split = splitCalls({
     list: pinnedCall ? [pinnedCall, ...historyRows] : historyRows, recent: calls, waiting, searching: !!loadedSearch, isDone: callDone.doneAt,
   });
-  const { confirmCall, dialog } = useCallDialogs(active, view, { shownCalls: [...callBack, ...others], historyRows, voicemailCalls, calls });
-  if (loading || (view !== "voicemail" && !waiting.loaded))
-    return (
-      <div className="p-10 text-center text-ink-tertiary text-14">
-        Loading calls…
-      </div>
-    );
+  const { confirmCall, dialog } = useCallDialogs(active, view, { shownCalls: [...split.callBack, ...split.others], historyRows, voicemailCalls, calls });
+  const shown = useShownCalls({ split, waiting, loading, not: [loadedSearch, alternateSort, callsError, focusCallId] });
   // Call, then Done, then the rest (owner 2026-12-22).
   const contactActions = (c, vm, doneAction) => {
     const target = getCallBackTarget(c);
@@ -1143,7 +1139,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       )}
       <CallLogFilterBars view={view} onView={onView} />
       {view === "voicemail" && (
-        <VoicemailQueue
+        <KeptRoom id="calls|voicemail" waiting={!voicemailList.loaded}><VoicemailQueue
           voicemails={voicemailCalls}
           deadAirCount={deadAirVoicemails.length}
           showDeadAir={showDeadAir}
@@ -1152,7 +1148,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
           loadState={voicemailList}
           refreshKey={voicemailList.version}
           renderRow={(c, options) => renderCall(c, { vm: true, ...options })}
-        />
+        /></KeptRoom>
       )}
       <PhoneSectionDisclosure title="Call" meta="Dial" mobileActionTarget={mobileActionTarget}>
       <Card>
@@ -1282,8 +1278,8 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
           <SearchInput aria-label="Search calls by name or phone" value={callLogSearch} onChange={(e) => setCallLogSearch(e.target.value)} />
           {callDone.feedback}
           <CallSections
-            callBack={callBack} others={others} waiting={waiting} pending={historyPending} failed={historyError} onRetry={loadCalls}
-            renderCallBack={(c) => renderCall(c, { promise: waiting.promised.get(c.id), doneAction: waiting.rows.some((w) => w.id === c.id) && callDone.doneAction(c, getCallDisplayName(c)) })}
+            shown={shown} waiting={waiting} pending={historyPending} failed={historyError} onRetry={loadCalls}
+            renderCallBack={(c) => renderCall(c, { promise: shown.promised.get(c.id), doneAction: shown.toReturn.some((w) => w.id === c.id) && callDone.doneAction(c, getCallDisplayName(c)) })}
             renderOther={(c) => renderCall(c, { quiet: true })}
             onLoadMore={!loadedSearch && historyRows.length >= callLimit ? () => setCallLimit((n) => n + CALL_PAGE) : null}
             sorting={<>

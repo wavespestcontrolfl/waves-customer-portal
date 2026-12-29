@@ -6,6 +6,9 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import CallLogTabV2, { renderTranscriptWithHighlight } from "./CallLogTabV2";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 const openCall = (name) => fireEvent.click(screen.getAllByRole("button", { name })[0]);
 const openPart = (title) => fireEvent.click(screen.getAllByRole("button", { name: title })[0]);
