@@ -118,7 +118,9 @@ const BOOKING_RETRACTED_RE = /\b(?:hold\s+off|never\s*mind|not\s+(?:yet|ready|su
 // "for four", "at 5 o'clock", "for 11 a.m.": an exact time is not a flexible
 // window, and booking it as "afternoon" would put the visit at the wrong hour.
 const CLOCK_HOUR = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d{1,2}(?::\\d{2})?)';
-const SPOKEN_CLOCK_RE = new RegExp(`\\b${CLOCK_HOUR}\\s*(?:o'?clock|[ap]\\.?m\\b)|\\b(?:for|at|around|about|by)\\s+(?:(?:a|like|around|about)\\s+)*(?:noon|${CLOCK_HOUR})\\b(?!\\s*(?:minutes?|hours?|days?|weeks?|months?|years?)\\b)`, 'i');
+const SPOKEN_CLOCK_RE = new RegExp(`\\d{1,2}:\\d{2}|\\b${CLOCK_HOUR}(?:\\s*(?:o'?clock|[ap]m)|\\s+(?:in\\s+the\\s+(?:morning|afternoon)|thirty|fifteen)|\\s*-?ish)\\b|\\b(?:for|at|around|about|by|between|from)\\s+(?:(?:a|like|around|about)\\s+)*(?:noon|${CLOCK_HOUR})\\b(?!\\s*(?:minutes?|hours?|days?|weeks?|months?|years?)\\b)`, 'i');
+// In the booking sentence itself a bare hour is enough ("Monday morning, 10"); "January 2" is a date.
+const BARE_HOUR_RE = new RegExp(`(?<!\\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\\s+)\\b${CLOCK_HOUR}\\b`, 'i');
 
 // Refusals carry the yes-words too ("Monday is no good for me"), so any "no", "not"
 // or "but" in the caller's answer holds it, and so does a later change of day.
@@ -128,7 +130,7 @@ const DAY_CHANGED_RE = /\b(?:(?:not|cannot|\w+n't)\b[^.!?;]{0,25}\b(?:work|do|ma
 function spokenClauses(transcription) {
   const clauses = [];
   String(transcription || '').split(/\r?\n/).forEach((line, turn) => {
-    const m = line.replace(/\u2019/g, "'").match(/^\s*(Agent|Caller):\s*(.+)$/i);
+    const m = line.replace(/\u2019/g, "'").replace(/\b([ap])\.\s?m\b\.?/gi, '$1m').match(/^\s*(Agent|Caller):\s*(.+)$/i);
     if (!m) return;
     const agent = m[1].toLowerCase() === 'agent';
     for (const text of m[2].match(/[^.!?;]+[.!?;]*/g) || []) clauses.push({ agent, turn, text });
@@ -145,7 +147,7 @@ function hasAgreedSpokenBooking(transcription) {
   const after = clauses.slice(at + 1);
   if (after.some((c) => BOOKING_RETRACTED_RE.test(c.text) || DAY_CHANGED_RE.test(c.text))) return false;
   const nextCallerTurn = after.find((c) => !c.agent)?.turn;
-  const namesClock = (c) => (isBooking(c) || c.turn === clauses[at].turn || c.turn === nextCallerTurn) && SPOKEN_CLOCK_RE.test(c.text);
+  const namesClock = (c) => SPOKEN_CLOCK_RE.test(c.text) || (isBooking(c) && BARE_HOUR_RE.test(c.text));
   if (clauses.some(namesClock)) return false;
   const answer = after.filter((c) => c.turn === nextCallerTurn).map((c) => c.text).join(' ');
   return CALLER_AGREES_RE.test(answer) && !ANSWER_REFUSES_RE.test(answer);

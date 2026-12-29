@@ -87,8 +87,26 @@ describe('staff\'s own booking words', () => {
     "Agent: I'll punch you in for four.",
     "Agent: I'll pop you in for 8 o'clock tomorrow morning.",
     "Agent: I'll put you in for Monday. Say around 10?",
+    "Agent: I'll put you in for Monday morning, 10 a.m.",
+    "Agent: I'll put you in for Monday morning, 10.",
+    "Agent: I'll put you in for Monday, ten in the morning.",
+    "Agent: I'll put you in for Monday. We'll be there 10:30.",
+    "Agent: I'll put you in for Monday, between 8 and 10.",
+    "Agent: I'll put you in for Monday, tenish.",
+    "Agent: I'll put you in for Monday, nine thirty.",
   ])('an exact time is left for the office, never moved to a default hour: %s', (line) => {
     expect(said(line, 'Caller: Okay.')).toBe(false);
+  });
+
+  test('an exact time agreed earlier in the call also holds it', () => {
+    const later = ["Agent: I'll put you in for Monday.", 'Caller: Okay.'];
+    expect(said('Agent: Does 10 a.m. Monday work?', 'Caller: Yes.', ...later)).toBe(false);
+    expect(said('Caller: Can you come at 10 on Monday?', 'Agent: Yep.', ...later)).toBe(false);
+  });
+
+  test('a date or a length of time is not a clock time', () => {
+    expect(said("Agent: I'll put you in for the morning of January 2.", 'Caller: Okay.')).toBe(true);
+    expect(said('Agent: It dries in 20 minutes.', "Agent: I'll put you in for Monday.", 'Caller: Okay.')).toBe(true);
   });
 
   test('needs the caller to answer yes, and nobody to take it back', () => {
