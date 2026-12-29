@@ -419,10 +419,11 @@ function AssessmentForm({ service, request, submission, locked, photos, assessme
     setNote((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text));
   }, []);
 
-  const missingReason = (dictationPending && 'Finish dictating before you complete.')
-    || photoHold
-    || (!note.trim() && 'Tell me about the visit.')
-    || '';
+  const missingReason = [
+    dictationPending && 'Finish dictating before you complete.',
+    photoHold,
+    !note.trim() && 'Tell me about the visit.',
+  ].find(Boolean) || '';
 
   const submit = () => {
     // A held completion (a retry) resends as it is.
