@@ -38,7 +38,9 @@ export default function ScheduleVisitSheet({ arrival, onArrivalClosed, dayServic
   });
   return (
     <>
-      <MobileAppointmentDetailSheet {...sheet} arrivalAlert={arrivalAlert} callAction={arrivalAlert?.callAction} />
+      {/* The alert's own Message stands in for the sheet's. */}
+      <MobileAppointmentDetailSheet {...sheet} arrivalAlert={arrivalAlert} callAction={arrivalAlert?.callAction}
+        onMessage={arrivalAlert?.onMessage ? null : onMessage} beforeLeaving={arrivalAlert?.beforeLeaving} />
       {callBridge.confirmDialog}
     </>
   );

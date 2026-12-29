@@ -2,6 +2,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ProductSlides } from './ProductList';
 import { useVisitMaterials } from './VisitMaterials';
 
 vi.mock('../../lib/adminFetch', () => ({ adminFetch: async () => ({ ok: true, json: async () => ({ photos: {} }) }) }));
@@ -56,6 +57,23 @@ it('keeps what a visit opened again was sent with', () => {
   render(<Sheet restored={{ materialsUsed: [{ productId: 'dap', amount: 0.75 }] }} />);
   expect(screen.getByRole('slider').getAttribute('aria-valuetext')).toBe('¾');
   expect(sent()).toEqual({ materialsUsed: [{ productId: 'dap', amount: 0.75 }] });
+});
+
+it('counts one with the first tap on its tile, more with +1, and a tap on the tile takes it off', () => {
+  function Row() {
+    const materials = useVisitMaterials({ items: [{ label: 'Glue boards', productIds: ['boards'], step: 1 }] });
+    sent = materials.field;
+    return <ProductSlides rows={materials.tiles.rows}>{materials.tiles.lines(false)}</ProductSlides>;
+  }
+  render(<Row />);
+  tap('Glue boards — not used');
+  expect(sent()).toEqual({ materialsUsed: [{ productId: 'boards', amount: 1 }] });
+  tap('1 more: Glue boards');
+  tap('1 more: Glue boards');
+  expect(sent()).toEqual({ materialsUsed: [{ productId: 'boards', amount: 3 }] });
+  tap('Glue boards — 3');
+  expect(sent()).toEqual({});
+  expect(screen.queryByRole('button', { name: '1 more: Glue boards' })).toBeNull();
 });
 
 it('shows nothing on a visit with none', () => {

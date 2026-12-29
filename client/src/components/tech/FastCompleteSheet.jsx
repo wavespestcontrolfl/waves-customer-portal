@@ -594,7 +594,7 @@ const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedTyp
 function houseMixRows({ blankStart, products, taurusYearly, serviceType, home, serviceId }) {
   const baseRows = atMixedRate(applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
     .map(({ product, totalAmount }) => inOneUnit(productRow(product, { serviceType, totalAmount }))), serviceId);
-  const inside = atMixedRate(insideSprayRows(products, (product) => productRow(product, { serviceType })), serviceId);
+  const inside = atMixedRate(insideSprayRows(products, (product) => productRow(product, { serviceType }), blankStart), serviceId);
   if (blankStart) return [...inside, ...blankRows(baseRows, home.dosageHints?.pestBand)];
   return [...applyPropertySizedPestRows(baseRows, home), ...inside];
 }
@@ -2363,7 +2363,7 @@ function ReportFlowForm({
   const noteOutcome = useDictationOutcome('visit_note', { key: service.id, text: form.note, submitted: submission.done, staged: submission.staged });
   const [adjustedMinutes, setAdjustedMinutes] = useDraftState('minutes', () => initialAdjustedMinutes(service)); const materials = useVisitMaterials({ items: ctx.materials, restored: service.restoredFromUndo });
   const tips = useTipLibrary({ base, request });
-  const diagUi = diagnosticInspectionUi(service, form, tips);
+  const diagUi = diagnosticInspectionUi(service, form, tips); const { materialTiles, materialsCard } = placedMaterials(materials, { ctx, service, diagUi });
   const tipsAvailable = !!diagUi.tips;
   const blog = useBlogPostOffer({ base, request });
   const tipBlog = useTipBlogPairing({ service, form, tips: diagUi.tips, blog, setForm });
@@ -2686,8 +2686,8 @@ function ReportFlowForm({
       onTrace={() => openTracer()} outlineReuse={outlineReuse}
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
-      stationBaits={stationBaits} baitAutoAdded={baitAutoAdded} diagUi={diagUi} boraCare={boraCare} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      capture={recordState.capture} stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{materials.card(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      stationBaits={stationBaits} baitAutoAdded={baitAutoAdded} diagUi={diagUi} boraCare={boraCare} materials={materialTiles} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
+      capture={recordState.capture} stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{materialsCard(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
@@ -2784,7 +2784,7 @@ function ReportStep({
 
 function VisitStepProducts({
   hidden, talk, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
-  editAmounts, setEditAmounts, locked, picker, phase1, stationBaits, classic, areaAddOnOwn, boraCare,
+  editAmounts, setEditAmounts, locked, picker, phase1, stationBaits, classic, areaAddOnOwn, boraCare, materials,
 }) {
   const productWarnings = useProductWarnings();
   if (hidden) return null;
@@ -2793,7 +2793,7 @@ function VisitStepProducts({
       <VoiceFillReview voice={productVoice} locked={locked} />
       {productsOpen || !classic ? (
         <ProductsSection
-          products={boraCare.otherProducts}
+          materials={materials} products={boraCare.otherProducts}
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
           other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
@@ -2844,7 +2844,7 @@ function VisitStep({
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, talk, pickCustomer, onNoteBlur, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
   stationBaits, baitAutoAdded, outlineReuse,
-  diagUi, boraCare, capture, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
+  diagUi, boraCare, materials, capture, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
   const onSiteSince = onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt);
@@ -2925,7 +2925,7 @@ function VisitStep({
             hidden={diagUi.active} talk={talk} productVoice={productVoice} products={products} active={active}
             sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
             editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-            phase1={phase1} stationBaits={stationBaits} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn} boraCare={boraCare}
+            phase1={phase1} stationBaits={stationBaits} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn} boraCare={boraCare} materials={materials}
           />
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
@@ -2979,12 +2979,18 @@ function suggestedDoseForRow(row, dosageCtx) {
     || stationBaitDoseFor(row, dosageCtx.stationBaits);
 }
 
+// Whether the visit's products are on the pest lines, one row with what it counts (PestProductLines).
+const slidesProducts = (ctx) => Boolean(ctx?.houseMix || onPestLines(ctx));
+// The counted materials stand in that row where there is one, in their own card everywhere else.
+const placedMaterials = (materials, { ctx, service, diagUi }) => (slidesProducts(ctx) && !keepsClassicCompleteSheet(service) && !diagUi.active
+  ? { materialTiles: materials.tiles, materialsCard: () => null } : { materialTiles: null, materialsCard: materials.card });
+
 // The products of a general pest visit or re-service, each with its gallons or its amount in sight.
-function HouseMixLines({ products, method, dosageCtx, stickyPicks, locked, quickAmounts }) {
+function HouseMixLines({ products, method, dosageCtx, stickyPicks, locked, quickAmounts, materials }) {
   const { rows, editingId, updateRow, scaleRows } = products;
   return (
     <PestProductLines
-      rows={rows} dosageCtx={dosageCtx} editingId={editingId} locked={locked} quickAmounts={quickAmounts} methodOf={(row) => rowMethod(row, method)}
+      materials={materials} rows={rows} dosageCtx={dosageCtx} editingId={editingId} locked={locked} quickAmounts={quickAmounts} methodOf={(row) => rowMethod(row, method)}
       doseOf={(row) => suggestedDoseForRow(row, dosageCtx)} onRow={(id, patch) => updateRow(id, patch, method)} onScale={scaleRows}
       how={(row) => <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={(patch) => updateRow(row.productId, patch, method)} />}
     />
@@ -2993,7 +2999,7 @@ function HouseMixLines({ products, method, dosageCtx, stickyPicks, locked, quick
 
 function ProductsSection({
   products, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse,
-  stickyPicks, taurusNote, quickAmounts, dosageCtx, search, classic,
+  stickyPicks, taurusNote, quickAmounts, dosageCtx, search, classic, materials = null,
 }) {
   const { rows, editingId, setEditingId, updateRow, removeRow, addProtocolPickerProduct, scaleRows } = products;
   const editorId = useId();
@@ -3049,7 +3055,7 @@ function ProductsSection({
             }}
           />
         ))}
-      </div> : (dosageCtx?.houseMix || onPestLines(dosageCtx)) ? <HouseMixLines products={products} method={method} dosageCtx={dosageCtx} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts} /> : (
+      </div> : slidesProducts(dosageCtx) ? <HouseMixLines materials={materials} products={products} method={method} dosageCtx={dosageCtx} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts} /> : (
         <ProductList
           rows={rows} locked={locked} openId={editingId} onOpen={setEditingId} detail={plannedAmountText}
           onActive={(row, active) => updateRow(row.productId, { active })}
