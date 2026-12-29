@@ -313,7 +313,7 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
     afterAll(() => { Object.assign(TREE_SHRUB.routinePalmCareReserve, palmRate); });
 
     // `both`: the staff tool's own request since 2026-12-28, saved with the raw engine lines a real save keeps.
-    async function staffQuote(selectedServices, linkedCustomer = null, manualDiscount = null, preferences = undefined, { pick = 'four_x', both = false, member = false, raw = both } = {}) {
+    async function staffQuote(selectedServices, linkedCustomer = null, manualDiscount = null, preferences = undefined, { pick = 'four_x', both = false, member = false, raw = both, direct = false } = {}) {
       const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
       const { generateEstimate } = require('../services/pricing-engine');
       const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
@@ -323,7 +323,20 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
         hasLargeDriveway: false, nearWater: 'NO', estimatedBedAreaSf: 1400, bedAreaSource: 'manual', estimatedTreeCount: 3, estimatedPalmCount: 4,
       };
       const engineRequest = { profile, selectedServices, options: { treeShrubTier: pick, ...(both ? { treeShrubOfferFourAndSix: true } : {}), treeCount: 3, palmCount: 4, lawnFreq: 9, manualDiscount } };
-      const engineResult = generateEstimate({ ...translateV2CallToV1Input(profile, selectedServices, engineRequest.options), ...(member ? { priorQualifyingServices: ['pest_control'], recurringCustomer: true } : {}) });
+      const engineInputs = translateV2CallToV1Input(profile, selectedServices, engineRequest.options);
+      if (direct) {
+        const { withBothShrubPrograms, bothShrubProgramsSaved } = require('../services/pricing-engine/new-tree-shrub-offer');
+        const { offerFourAndSix: _staffTool, ...treeShrub } = engineInputs.services.treeShrub;
+        engineInputs.services = withBothShrubPrograms({ ...engineInputs.services, treeShrub });
+        engineInputs.measuredTurfSf = 4500; // a lawn sized by a guess is held for the office
+        const priced = generateEstimate(engineInputs);
+        return estimateFixture(mockTransaction, {
+          linkedCustomer,
+          estimateData: { engineInputs, engineResult: priced, ...bothShrubProgramsSaved(priced), setupFeeQuote: { amount: 0, waived: true } },
+          monthly: priced.summary.recurringMonthlyAfterDiscount, annual: priced.summary.recurringAnnualAfterDiscount,
+        });
+      }
+      const engineResult = generateEstimate({ ...engineInputs, ...(member ? { priorQualifyingServices: ['pest_control'], recurringCustomer: true } : {}) });
       const result = mapV1ToLegacyShape(engineResult);
       return estimateFixture(mockTransaction, {
         linkedCustomer,
@@ -506,6 +519,34 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
           expect(rows.map((row) => Number(row.estimated_price))).toEqual(Array(PROGRAM[choose].visits).fill(perVisit));
           expect(Number(customer.per_application_fee)).toBe(perVisit);
         }
+      });
+
+      // Owner 2026-12-29: every new quote. Website, Ask Waves, call and lead quotes save the engine request
+      // itself, with no staff tool request, and the 6-visit program first.
+      test.each(SHAPES.flatMap(([name, ...shape]) => (shape[2] ? [] : ['standard', 'four_x'].map((choose) => [`${name}: customer takes ${PROGRAM[choose].visits}`, choose, ...shape])))
+      )('a quote made outside the staff tool: %s', async (_name, choose, selected, pestCadence, _discount, prices) => {
+        const { page, body, customer, estimateId, invoices } = await acceptOnline(selected, pestCadence, null, undefined, { pick: 'standard', both: true, choose, direct: true });
+        const section = page.pricing.services.find((entry) => entry.key === 'tree_shrub');
+        expect(section.frequencies.map((entry) => [entry.key, entry.perTreatment])).toEqual([['four_x', prices.four_x], ['standard', prices.standard]]);
+        expect(section.defaultFrequencyKey).toBe('standard');
+        const { rows } = await shrubVisits(estimateId, PROGRAM[choose].serviceKey);
+        expect(rows).toHaveLength(PROGRAM[choose].visits);
+        expect([...new Set(rows.slice(1).map((row) => Number(row.estimated_price)))]).toEqual([prices[choose]]);
+        const { completionInvoiceAmount } = require('../services/billing-lane');
+        const firstBill = selected.length === 1
+          ? completionInvoiceAmount({
+            estimatedPrice: rows[0].estimated_price, isCallback: false, perApplicationBilling: true,
+            perApplicationFee: customer.per_application_fee, monthlyRate: customer.monthly_rate, billingMode: customer.billing_mode,
+          })
+          : Number(invoices[0].total);
+        const combo = (page.pricing.serviceCadenceCombos || []).find((entry) => entry.selection.tree_shrub === choose
+          && (!pestCadence || (entry.selection.pest_control === pestCadence && entry.selection.lawn_care === 'enhanced')));
+        const shown = combo ? combo.perServiceTreatments.reduce((sum, line) => sum + line.displayPrice, 0) : prices[choose];
+        expect(firstBill).toBeCloseTo(shown, 2);
+        if (combo) expect(body.invoiceAmount).toBe(firstBill);
+        const { estimate_data: saved } = await mockTransaction('estimates').where({ id: estimateId }).first();
+        expect(saved.engineResult.lineItems.find((item) => item.service === 'tree_shrub')).toMatchObject({ tier: choose, visitsPerYear: PROGRAM[choose].visits });
+        expect(saved.engineInputs.services.treeShrub).toMatchObject({ tier: choose, offerFourAndSix: true });
       });
 
       test('an accept that names no shrub program books the one staff picked', async () => {

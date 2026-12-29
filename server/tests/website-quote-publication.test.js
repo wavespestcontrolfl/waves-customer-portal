@@ -177,6 +177,16 @@ test.each(['lead_id', 'engineInput', 'setupFeeQuote'])('rejects drift or uncerta
   expect(await publishWebsiteQuote(args)).toBeNull();
 });
 
+test('a quote with both shrub programs may differ by its rounded months, and by no more', async () => {
+  rows.estimates[0].estimate_data.result = { results: { ts: [{ tier: 'four_x' }, { tier: 'standard' }] } };
+  args.engineResult.lineItems.push({ service: 'tree_shrub', pricingConfidence: 'high' });
+  const [frequency] = snapshot.sendSnapshot.pricingBundle.frequencies;
+  Object.assign(frequency, { monthly: 33.03, annual: 396.13 });
+  expect(await publishWebsiteQuote(args)).toBeNull();
+  Object.assign(frequency, { monthly: 33.01, annual: 396.12 });
+  expect((await publishWebsiteQuote(args)).token).toMatch(/^[a-f0-9]{32}$/);
+});
+
 test('refuses even one cent of drift between the quote and frozen booking price', async () => {
   snapshot.sendSnapshot.pricingBundle.frequencies[0].annual = 396.01;
   expect(await publishWebsiteQuote(args)).toBeNull();

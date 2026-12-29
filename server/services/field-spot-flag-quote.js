@@ -15,6 +15,7 @@ const { resolveCustomerQualifyingEvidence, loadOwnedRecurringServiceKeys } = req
 const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
 const { autoFillSoldBy } = require('./estimate-sold-by');
+const { withBothShrubPrograms, bothShrubProgramsSaved } = require('./pricing-engine/new-tree-shrub-offer');
 
 const DEDUPE_DAYS = 14, OPEN_OR_ACCEPTED = ['draft', 'scheduled', 'sent', 'viewed', 'accepted'], TIERS = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum' };
 const DIM_FIELDS = ['homeSqFt', 'footprintSqFt', 'lotSqFt', 'lawnSqFt', 'bedArea', 'stories', 'features', 'propertyType'];
@@ -103,7 +104,7 @@ function buildEngineInput({ serviceKey, dims, address, priorQualifying }) {
   if (!dims.propertyType) return null;
   const isCommercial = isCommercialProperty({ propertyType: dims.propertyType }), services = selectServiceForFlag(serviceKey, dims, isCommercial);
   if (!services) return null;
-  const input = { services, isCommercial, category: isCommercial ? 'COMMERCIAL' : 'RESIDENTIAL', propertyType: isCommercial ? 'commercial' : dims.propertyType, stories: dims.stories, storiesSource: dims.storiesKnown ? 'lookup' : 'default', address: address || null, leadSource: 'field_spot_flag' };
+  const input = { services: withBothShrubPrograms(services, { isCommercial }), isCommercial, category: isCommercial ? 'COMMERCIAL' : 'RESIDENTIAL', propertyType: isCommercial ? 'commercial' : dims.propertyType, stories: dims.stories, storiesSource: dims.storiesKnown ? 'lookup' : 'default', address: address || null, leadSource: 'field_spot_flag' };
   if (!isCommercial && dims.homeSqFt) input.homeSqFt = dims.homeSqFt;
   if (isCommercial) Object.assign(input, dims.footprintSqFt ? { footprintSqFt: dims.footprintSqFt, buildingSizeMeasured: true } : { buildingSizeMeasured: false });
   if (dims.lotSqFt) Object.assign(input, { lotSqFt: dims.lotSqFt, lotSizeMeasured: true });
@@ -151,7 +152,7 @@ function buildDraftEstimateData({ lead, spec, spotFlag, spottedBy, completed, en
   const notePart = spotFlag.note ? `: ${spotFlag.note}` : '';
   const reviewNotes = spotFlag.note ? `Spotted on site by ${spottedBy}: ${spotFlag.note}` : `Spotted on site by ${spottedBy} during visit closeout.`;
   return JSON.stringify({
-    engineInputs: stampPestCurveVersion(engineInput, engineResult), engineResult, lead_id: lead.id,
+    engineInputs: stampPestCurveVersion(engineInput, engineResult), engineResult, ...bothShrubProgramsSaved(engineResult), lead_id: lead.id,
     ...(membershipSnapshot ? { membershipSnapshot } : {}),
     ...(priorQualifying.length ? { priorQualifyingServices: priorQualifying } : {}),
     fieldSpotFlag: buildSpotFlagStamp(lead, spec, spotFlag, spottedBy, completed),

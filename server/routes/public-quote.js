@@ -193,6 +193,7 @@ async function findPriorOpenWizardLeadId(dbh, { email, phone, address, serviceKe
 }
 const { COCKROACH_PACKAGE_VISITS, publicSelectableService, quoteServicesForKey, mergeKeyedRequestOptions, LAWN_TRACKS } = require('../services/public-services-menu');
 const { NEW_TERMITE_BAIT_OFFER, savedTermitePlanFields } = require('../services/pricing-engine/new-termite-bait-offer');
+const { withBothShrubPrograms, bothShrubProgramsSaved } = require('../services/pricing-engine/new-tree-shrub-offer');
 const logger = require('../services/logger');
 const { generateEstimate, normalizeRoachType, constants: pricingConstants } = require('../services/pricing-engine');
 const { commercialLowConfidenceRequiresSiteQuote } = require('../services/estimate-delivery-options');
@@ -2222,12 +2223,12 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         && !(Number.isInteger(treeShrubPalms) && treeShrubPalms > 0 && treeShrubPalms <= 200)) {
         return res.status(400).json({ error: 'Palm count must be a whole number between 1 and 200.' });
       }
-      engineInput.services.treeShrub = {
+      engineInput.services = withBothShrubPrograms({ ...engineInput.services, treeShrub: {
         tier: publicQuoteTreeShrubTierInput(services.treeShrub.tier),
         access: services.treeShrub.access || 'easy',
         ...(Number.isFinite(treeShrubCount) && treeShrubCount > 0 ? { treeCount: treeShrubCount } : {}),
         ...(palmsSupplied ? { palmCount: treeShrubPalms } : {}),
-      };
+      } }, engineInput);
     }
     if (services.palm) {
       const parsedPalm = parsePublicQuotePalmInput(services.palm);
@@ -3772,7 +3773,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
           reason: quoteRequiredReason || 'manual_quote_required',
         }];
         estimateDataObj.result = buildQuoteRequiredEstimateResult(estimate, specLines);
-      }
+      } else Object.assign(estimateDataObj, bothShrubProgramsSaved(estimate));
       const existingEst = await db('estimates')
         .where({ source: 'quote_wizard', status: 'draft' })
         .whereRaw("estimate_data->>'lead_id' = ?", [lead.id])

@@ -1,4 +1,4 @@
-// A new staff quote with tree & shrub saves both programs, 4 and 6 visits, and the customer
+// A new quote with tree & shrub saves both programs, 4 and 6 visits, and the customer
 // picks (owner 2026-12-28). Real accepts are in estimate-accept-multi-unit-per-unit-pricing.
 // Here: each program costs what it costs alone, and nobody else gets the choice.
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -9,6 +9,7 @@ const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-map
 const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
 const { acceptedEstimateDataForSelection, buildPricingBundle, retiredTreeShrubRequoteNeeded } =require('../routes/estimate-public');
 const { movePick } = require('../services/tree-shrub-visit-choice');
+const { withBothShrubPrograms, bothShrubProgramsSaved } = require('../services/pricing-engine/new-tree-shrub-offer');
 
 const PROFILE = {
   address: 'TEST-VISIT-CHOICE', propertyType: 'single_family', category: 'residential', homeSqFt: 2000, lotSqFt: 9000,
@@ -210,9 +211,38 @@ describe('who is not offered the choice', () => {
     expect(engine.lineItems.some((line) => line.offerFourAndSix)).toBe(false);
   });
 
-  test('the Intelligence Bar', () => {
+  // `result` is what lets the customer accept: a lawn sized by a guess stays with the office.
+  test('a new quote whose lawn still needs the office keeps its hold', () => {
+    const services = withBothShrubPrograms({ lawn: { track: 'st_augustine', tier: 'enhanced' }, treeShrub: { tier: 'standard' } });
+    const home = { homeSqFt: 2137, lotSqFt: 9311, stories: 1, propertyType: 'single_family', features: {}, services };
+    expect(bothShrubProgramsSaved(generateEstimate(home))).toEqual({});
+    expect(bothShrubProgramsSaved(generateEstimate({ ...home, measuredTurfSf: 4711 })).result.results.ts.map((row) => row.tier)).toEqual(['standard', 'four_x']);
+  });
+});
+
+describe('every new quote made outside the staff tool asks for both', () => {
+  const home = { homeSqFt: 2137, lotSqFt: 9311, stories: 1, propertyType: 'single_family' };
+
+  test('Ask Waves takes the request it handed back, with the choice on it', () => {
     const { validateAgentEngineInput } = require('../services/intelligence-bar/estimate-tools')._private;
-    expect(validateAgentEngineInput({ homeSqFt: 2000, services: { treeShrub: { offerFourAndSix: true } } })).toMatch(/Leave it out/);
-    expect(validateAgentEngineInput({ homeSqFt: 2000, services: { treeShrub: {} } })).toBeNull();
+    expect(validateAgentEngineInput({ ...home, services: { treeShrub: { offerFourAndSix: true } } })).toBeNull();
+  });
+
+  test('a call or text draft, and never a commercial one', () => {
+    const { buildEngineInput } = require('../services/estimator-engine/draft-builder');
+    const build = (commercial) => buildEngineInput({ intent: { is_commercial: commercial, services: { treeShrub: { tier: 'standard' } } }, propertyFacts: home }).services.treeShrub.offerFourAndSix;
+    expect([build(false), build(true)]).toEqual([true, undefined]);
+  });
+
+  // Its beds were never measured. The office finishes it in the estimate tool, which offers both.
+  test('a lead that asked for shrub care waits for the office, so it saves no choice to accept', async () => {
+    const { buildAutomatedLeadDraftEstimate, evaluateLeadEstimateAutomationReadiness } = require('../services/lead-estimate-automation');
+    const intake = {
+      email: 'lead@example.com', serviceInterest: 'Tree & Shrub Care', fullAddress: '123 Main St, Venice, FL 34285',
+      normalizedAddress: { line1: '123 Main St', city: 'Venice', state: 'FL', zip: '34285' },
+    };
+    const readiness = evaluateLeadEstimateAutomationReadiness({ phone: '+19415550199', intake });
+    const draft = await buildAutomatedLeadDraftEstimate({ readiness, intake, body: { homeSqFt: 2200, lotSqFt: 9000 }, measurements: null });
+    expect([draft.quoteRequired, draft.monthly]).toEqual([true, 0]);
   });
 });

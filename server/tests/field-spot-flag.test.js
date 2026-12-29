@@ -626,6 +626,9 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     expect(await prepareSpotFlagDraftQuote(tsKnex, {
       status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'tree_shrub', service: 'Tree & Shrub Care', note: 'Scale on palms',
     }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'draft_created', draftCreated: true, estimateId: 'est-draft-1' });
+    // A new shrub quote holds 4 and 6 visits, and the customer picks (owner 2026-12-29).
+    const shrubs = JSON.parse(tsKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data);
+    expect(shrubs.result.results.ts.map((row) => row.tier)).toEqual(['standard', 'four_x']);
   });
 
   test('P0-1: secondary properties never inherit primary turf/customer dimensions and visited property sqft beats account turf profile', async () => {
