@@ -2656,8 +2656,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
     const MODELS = require('../../config/models');
     const { dispatchWithFallback } = require('../llm/call');
     // The greeting name comes ONLY from the customer record: the From name is attacker-typed and this lands in the SYSTEM channel.
-    const firstName = String(customer?.first_name || '')
-      .replace(/[^A-Za-z' -]/g, '').trim().slice(0, 40) || 'there';
+    const firstName = String(customer?.first_name || '').replace(/[^A-Za-z' -]/g, '').trim().slice(0, 40) || 'there';
     const unifiedOn = require('../../config/feature-gates').emailUnifiedReplyContextLive();
     const prompt = await buildEmailReplyPrompt({ email, customer, tone, firstName, unifiedOn, leadId });
     // Rules ride the SYSTEM channel; the message and any untrusted context ride user text only, so an email never outranks the rules.
@@ -2679,9 +2678,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
     // Model output is HTML-ESCAPED before markup conversion — even a
     // successfully injected payload cannot smuggle tags/links into a
     // Waves-authored draft.
-    const escapeHtml = (v) => String(v)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const { escapeHtml } = require('../pest-insider/markup');
     const { reply, note: officeNote } = require('./email-office-note').splitOfficeNote(result.text);
     const replyText = greetLeadByName(stripPlaceholderSignOff(reply), { email, extracted, tone });
     const effectiveLeadId = leadId || email.lead_id || null;
