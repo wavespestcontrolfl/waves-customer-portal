@@ -173,11 +173,35 @@ function alteredSentences(passage, now) {
   return lost.length ? lost : [`(words added) ${passage.slice(0, 200)}`];
 }
 
+const FILE_NAME = /([\w@./-]*[\w-]\.[A-Za-z]\w*)/;
+const endsAs = (file, name) => file === name || file.endsWith(`/${name}`);
+
+/** Files main moved or renamed: old path -> the path that exists now. A file deleted with no successor is not here. */
+function movedFiles(root, live) {
+  const next = new Map();
+  const log = git(root, 'log', '--first-parent', '-m', '-M', '--diff-filter=R', '--name-status', '--format=', MAIN);
+  for (const line of log.split('\n').filter(Boolean)) {
+    const [, from, to] = line.split('\t');
+    if (!live.has(from) && !next.has(from)) next.set(from, next.get(to) || to); // newest first, so a later move is known
+  }
+  return new Map([...next].filter(([, to]) => live.has(to)));
+}
+
+/** Is one passage the other with nothing changed but names of moved files (owner 2026-12-28)? */
+function onlyMovedNames(before, after, moved, live) {
+  const old = before.split(FILE_NAME);
+  const now = after.split(FILE_NAME);
+  const swapped = (from, to) => ![...live].some((file) => endsAs(file, from))
+    && [...moved].some(([was, is]) => endsAs(was, from) && endsAs(is, to));
+  return old.length === now.length && old.every((part, at) => part === now[at] || (at % 2 === 1 && swapped(part, now[at])));
+}
+
 /**
  * What this branch did that a doc job may not do alone: change a file that is
  * not a doc, or alter a passage that cites a ruling. The whole passage must
  * still stand as it was, so an exception added at its end counts too. Moved
  * whole to another doc is fine, but not to the archive, which agents ignore.
+ * The one edit allowed inside it is the name of a file main moved or renamed.
  */
 function checkBranch(root) {
   const base = git(root, 'merge-base', MAIN, 'HEAD').trim();
@@ -187,8 +211,11 @@ function checkBranch(root) {
   const current = docs.filter((doc) => !doc.startsWith('docs/archive/')).map((doc) => at('HEAD', doc));
   const now = current.map(oneLine).join('\n');
   const standing = new Set(current.flatMap(passages));
+  const live = new Set(git(root, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n'));
+  const moved = movedFiles(root, live);
+  const stands = (passage) => standing.has(passage) || [...standing].some((other) => onlyMovedNames(passage, other, moved, live));
   const rulings = docs.filter((doc) => !doc.startsWith('docs/archive/')).flatMap((doc) => passages(at(base, doc))
-    .filter((passage) => RULING.test(passage) && !standing.has(passage))
+    .filter((passage) => RULING.test(passage) && !stands(passage))
     .flatMap((passage) => alteredSentences(passage, now).map((sentence) => `${doc} :: ${sentence}`)));
   return { notDocs: names.filter((file) => !MAY_CHANGE.test(file)), rulings };
 }

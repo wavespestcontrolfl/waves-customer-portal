@@ -124,6 +124,43 @@ describe('what a doc job may change', () => {
     expect(branch({ 'docs/tips.md': '# Tips\n', 'docs/archive/tips.md': `# Tips\n\n${RULING}\n` }).rulings).not.toEqual([]);
   });
 
+  describe('a file name inside a ruling', () => {
+    const BODY = 'module.exports = function splitTipsByHour(tips, hours) {\n  return tips / hours;\n};\n'.repeat(4);
+    const CITED = '- Tips are split by `server/pay/tips-split.js`, on at 9 with `GATE_TIPS` (owner 2026-10-12).';
+    const page = (text) => ({ 'docs/tips.md': `# Tips\n\n${text}\n` });
+    // main holds the ruling, then moves the file twice and deletes another.
+    beforeEach(() => {
+      merge('Split', { 'server/pay/tips-split.js': BODY, 'server/pay/gone.js': 'gone();', 'server/pay/live.js': 'live();', ...page(CITED) }, 5);
+      for (const [from, to] of [['server/pay/tips-split.js', 'server/pay/split.js'], ['server/pay/split.js', 'server/wages/tip-shares.js']]) {
+        fs.rmSync(path.join(root, from));
+        merge('Move', { [to]: BODY }, 4);
+      }
+      fs.rmSync(path.join(root, 'server/pay/gone.js'));
+      merge('Delete', {}, 3);
+    });
+
+    test.each(['server/wages/tip-shares.js', 'tip-shares.js'])('may become the name the file has now: %s', (name) => {
+      expect(branch(page(CITED.replace('server/pay/tips-split.js', name))).rulings).toEqual([]);
+    });
+
+    test.each([
+      ['a file it was not moved to', (text) => text.replace('server/pay/tips-split.js', 'server/pay/live.js')],
+      ['a name the file had in between', (text) => text.replace('tips-split.js', 'split.js')],
+      ['the right name and another number', (text) => text.replace('server/pay/tips-split.js', 'server/wages/tip-shares.js').replace('9', '10')],
+      ['the right name and another gate', (text) => text.replace('server/pay/tips-split.js', 'server/wages/tip-shares.js').replace('GATE_TIPS', 'GATE_WAGES')],
+      ['the right name and another date', (text) => text.replace('server/pay/tips-split.js', 'server/wages/tip-shares.js').replace('10-12', '10-13')],
+      ['the right name and a new sentence', (text) => `${text.replace('server/pay/tips-split.js', 'server/wages/tip-shares.js')} Only on Friday.`],
+    ])('may not become %s', (_, edit) => {
+      expect(branch(page(edit(CITED))).rulings).not.toEqual([]);
+    });
+
+    test.each(['gone.js', 'live.js'])('stays when the file was deleted or is still there: %s', (name) => {
+      const cited = CITED.replace('tips-split.js', name);
+      merge('Cite', page(cited), 1);
+      expect(branch(page(cited.replace(`server/pay/${name}`, 'server/wages/tip-shares.js'))).rulings).not.toEqual([]);
+    });
+  });
+
   test('a change to code is caught', () => {
     expect(branch({ 'server/bells.js': 'const bellLimit = 9;' }).notDocs).toEqual(['server/bells.js']);
   });
