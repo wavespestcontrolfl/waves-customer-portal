@@ -12,6 +12,8 @@ const logger = require('../logger');
 const { driveMin, haversine } = require('./geo');
 const { toDateStr } = require('./dates');
 const { countList } = require('./skip-reasons-audit');
+const { resolveVisitPin, visitsWithPins, MATCH_RADIUS_METERS } = require('../bouncie-visit-proof');
+const { distanceMeters } = require('../gps-arrival-detector');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 
 const DAYS = 7;
@@ -21,6 +23,7 @@ const UNMEASURED_TEXT = {
   moved_again: 'moved again afterwards',
   no_estimate: 'saved as part of a bigger swap, with no estimate of its own',
   shared_stop: 'done with another visit at the same home',
+  no_address: 'no map location for the address',
   no_trip: 'no matching GPS trip',
   more_drives: 'driven to more than once that day',
 };
@@ -63,17 +66,30 @@ function sharedStop({ planned, estimate, arrivals }) {
   return arrivals === 1 && estimate.after === 0 ? { planned, actual: estimate.before } : { skip: 'shared_stop' };
 }
 
-function measure(move, { savedMinutes, tripsByDay, homes }) {
+const hourOf = (time) => String(time || '').slice(0, 5);
+const movedAgain = (move) => toDateStr(move.new_scheduled_date) !== toDateStr(move.scheduled_date)
+  || String(move.new_technician_id || '') !== String(move.technician_id || '')
+  || Boolean(move.new_window_start && hourOf(move.new_window_start) !== hourOf(move.window_start));
+
+// A trip that ended at the visit's own address. The mileage log tags a trip by the customer's main home, so for another
+// property its tag can be wrong or missing: the address decides, and a trip tagged as somebody else's visit is not ours.
+function endsHere(trip, { day, ids, pin }) {
+  if (toDateStr(trip.trip_date) !== day || (trip.job_id && !ids.includes(String(trip.job_id)))) return false;
+  const end = point(trip.end_lat, trip.end_lng);
+  return Boolean(end) && distanceMeters(pin.lat, pin.lng, end.lat, end.lng) <= MATCH_RADIUS_METERS;
+}
+
+function measure(move, { savedMinutes, tripsByDay, homes, pins }) {
   const id = String(move.scheduled_service_id);
-  if (toDateStr(move.new_scheduled_date) !== toDateStr(move.scheduled_date)
-    || String(move.new_technician_id || '') !== String(move.technician_id || '')) return { skip: 'moved_again' };
+  if (movedAgain(move)) return { skip: 'moved_again' };
   const estimate = estimateOf(move, savedMinutes);
   if (!estimate) return { skip: 'no_estimate' };
   const planned = estimate.before - estimate.after;
-  const day = toDateStr(move.scheduled_date);
+  const pin = pins.get(id);
+  if (!pin) return { skip: 'no_address' };
   const shared = homes.shared.get(id);
   const ids = [...(homes.group.get(id) || [id]), ...(shared || [])];
-  const isHere = (trip) => toDateStr(trip.trip_date) === day && ids.includes(String(trip.job_id || ''));
+  const isHere = (trip) => endsHere(trip, { day: toDateStr(move.scheduled_date), ids, pin });
   const arrivals = tripsByDay.flat().filter(isHere).length;
   if (shared) return sharedStop({ planned, estimate, arrivals });
   // Left and came back: the drives in between are not all on record as this visit's.
@@ -86,8 +102,9 @@ function measure(move, { savedMinutes, tripsByDay, homes }) {
 // The last move of each visit that is now done.
 const loadDoneMoves = async (conn, from, to) => (await conn.raw(`
   SELECT * FROM (
-    SELECT DISTINCT ON (l.scheduled_service_id) l.scheduled_service_id, l.new_scheduled_date, l.new_technician_id,
-      l.route_metrics_snapshot, l.constraints_checked, ss.scheduled_date, ss.technician_id, c.first_name, c.last_name, c.city
+    SELECT DISTINCT ON (l.scheduled_service_id) l.scheduled_service_id, l.new_scheduled_date, l.new_technician_id, l.new_window_start,
+      l.route_metrics_snapshot, l.constraints_checked, ss.scheduled_date, ss.technician_id, ss.window_start,
+      c.first_name, c.last_name, c.city
     FROM auto_dispatch_audit_logs l JOIN scheduled_services ss ON ss.id = l.scheduled_service_id
     LEFT JOIN customers c ON c.id = ss.customer_id
     WHERE l.action = 'changed' AND ss.status = 'completed' AND ss.scheduled_date BETWEEN ? AND ?
@@ -113,6 +130,9 @@ async function loadSameHome(conn, ids) {
   return homes;
 }
 
+const loadPins = async (conn, ids) => new Map((await visitsWithPins(conn).whereIn('ss.id', ids))
+  .map((visit) => [String(visit.id), resolveVisitPin(visit)]));
+
 async function loadTripsByDay(conn, from, to) {
   const trips = await conn('mileage_log').whereBetween('trip_date', [from, to])
     .orderBy(['vehicle_id', 'trip_date', 'trip_sequence', 'created_at', 'id'])
@@ -132,8 +152,9 @@ async function loadMovePayoff(conn, nowDate, { savedMinutes }) {
     const moves = await loadDoneMoves(conn, from, to);
     if (!moves.length) return { measured: [], unmeasured: [] };
     const tripsByDay = await loadTripsByDay(conn, from, to);
-    const homes = await loadSameHome(conn, moves.map((move) => move.scheduled_service_id));
-    const results = moves.map((move) => ({ move, ...measure(move, { savedMinutes, tripsByDay, homes }) }));
+    const ids = moves.map((move) => move.scheduled_service_id);
+    const [homes, pins] = [await loadSameHome(conn, ids), await loadPins(conn, ids)];
+    const results = moves.map((move) => ({ move, ...measure(move, { savedMinutes, tripsByDay, homes, pins }) }));
     const counts = new Map();
     for (const { skip } of results) if (skip) counts.set(skip, (counts.get(skip) || 0) + 1);
     return { measured: results.filter((result) => !result.skip),

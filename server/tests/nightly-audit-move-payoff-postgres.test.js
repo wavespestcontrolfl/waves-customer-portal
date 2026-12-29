@@ -48,7 +48,8 @@ postgres('did past moves pay off', () => {
   afterAll(async () => { await database.destroy(); });
 
   const visit = async (extra = {}) => (await trx('scheduled_services').insert({ customer_id: customerId, technician_id: technicianId,
-    scheduled_date: DONE_DAY, service_type: 'Fixture Service', status: 'completed', ...extra }).returning('id'))[0].id;
+    scheduled_date: DONE_DAY, service_type: 'Fixture Service', status: 'completed',
+    lat: HOME.lat, lng: HOME.lng, ...extra }).returning('id'))[0].id;
   // A move from a day where the visit added 40 minutes to one where it should add `after`.
   const move = (id, { after = 10, metrics = {}, constraints = {}, ...extra } = {}) => trx('auto_dispatch_audit_logs').insert({
     auto_dispatch_run_id: runId, scheduled_service_id: id, customer_id: customerId, action: 'changed',
@@ -93,6 +94,30 @@ postgres('did past moves pay off', () => {
     await move(id, { metrics: { drive_saving_minutes: 12, road: { current_detour_minutes: 20, candidate_detour_minutes: 8 } } });
     await drive(id, 8);
     expect((await run()).measured[0]).toMatchObject({ planned: 12 });
+  });
+
+  test('a visit given another hour after the move is not judged as that move', async () => {
+    const id = await visit({ window_start: '14:00', window_end: '16:00' });
+    await move(id, { new_window_start: '09:00', new_window_end: '11:00' });
+    await drive(id, 60);
+    expect(await skips()).toEqual({ moved_again: 1 });
+    await trx('scheduled_services').where({ id }).update({ window_start: '09:00' });
+    expect((await run()).measured).toHaveLength(1);
+  });
+
+  test('a trip counts by where it ended, whatever visit it was tagged with', async () => {
+    const id = await visit();
+    await move(id);
+    // Tagged as this visit, but the truck was somewhere else.
+    await trip(A, B, 10, 1, id);
+    await trip(B, A, 10, 2);
+    expect(await skips()).toEqual({ no_trip: 1 });
+    // No tag, and the truck was here.
+    await trip(A, HOME, 10, 3);
+    await trip(HOME, B, 12, 4);
+    expect((await run()).measured).toHaveLength(1);
+    await trx('scheduled_services').where({ id }).update({ lat: null, lng: null });
+    expect(await skips()).toEqual({ no_address: 1 });
   });
 
   test('missing trips are never guessed', async () => {

@@ -68,7 +68,7 @@ function gapsOf(counts) {
   }
   return gaps;
 }
-const isFarOff = ({ shelf, stock }) => Math.abs(shelf - stock) > GAP_SHARE * Math.max(Math.abs(shelf), Math.abs(stock));
+const isFarOff = ({ shelf, stock }) => Math.abs(shelf - stock) > GAP_SHARE * Math.abs(stock);
 
 const itemOf = (name, ids, title, detail) => ({
   ...groupOf(name, ids), bucket: 'adam', title, detail, dollarImpact: 0, urgent48h: false, link: COUNT_LINK,

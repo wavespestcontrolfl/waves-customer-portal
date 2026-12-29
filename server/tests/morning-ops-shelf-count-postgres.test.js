@@ -96,6 +96,14 @@ postgres('weekly shelf count', () => {
     expect(await run()).toEqual([]);
   });
 
+  test('more on the shelf than in stock is judged by the same 10% as less', async () => {
+    await count(await product('Fixture Over'), 100, 111);
+    await count(await product('Fixture Even'), 100, 110);
+    const [item] = await run();
+    expect(item.title).toBe('The shelf did not match stock for 1 shelf count');
+    expect(item.detail).toContain('Fixture Over: stock said 100 oz, the shelf had 111. 1 other count matched');
+  });
+
   test('two counts with use between them are each judged on their own stock number', async () => {
     const id = await product('Fixture Twice');
     await count(id, 100, 80);
