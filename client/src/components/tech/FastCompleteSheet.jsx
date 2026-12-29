@@ -2106,13 +2106,13 @@ function asInstall(record, { plan }) {
 function useTypedRecord(service, request, note = '') {
   const typed = routedTypedOf(service);
   const schema = typed && service.typedSchema?.type === typed ? service.typedSchema : null;
-  const [typedRecord, setTypedRecord] = useDraftState(schema && `typed:${typed}`, EMPTY_TYPED_RECORD);
+  const [typedRecord, setTypedRecord] = useDraftState(`typed:${typed}`, EMPTY_TYPED_RECORD);
   const ref = useRef(typedRecord);
   ref.current = typedRecord;
   // A typed inspection's credit toward booked service (the office form's
   // toggle), on unless the tech turns it off; sent only where it is offered.
   const creditOffered = !!schema && service.inspectionCredit === true;
-  const [offerCredit, setOfferCredit] = useDraftState(schema && `credit:${typed}`, true);
+  const [offerCredit, setOfferCredit] = useDraftState(`credit:${typed}`, true);
   // A bait station visit routed with the station map on (GATE_STATION_FAST_COMPLETE):
   // the stations load, the note names exceptions and the station counts come
   // from the stations, as the full form's map fills them. Inert otherwise.

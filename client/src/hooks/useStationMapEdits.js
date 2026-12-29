@@ -55,6 +55,22 @@ const editCount = (edits) => edits.added.length + Object.keys(edits.moves).lengt
 // A found pin's picture is too big for a draft; the pin and its name come back without it.
 const keptEdits = (edits, roster) => (editCount(edits) ? { roster, edits: { ...edits, added: edits.added.map(({ picture: _picture, ...pin }) => pin) } } : undefined);
 
+// Pins not saved yet come back with the sheet's draft, once the stations have loaded and are still the ones they were placed on.
+function useKeptPins({ name, registry, edits, seqRef, setEdits, setOpen }) {
+  const roster = registry.stations.map((station) => station.id).join();
+  const kept = useDraftSaved(name);
+  const [waiting, setWaiting] = useState(Boolean(kept));
+  useEffect(() => {
+    if (!waiting || registry.state !== 'ready') return;
+    setWaiting(false);
+    if (roster !== kept.roster) return;
+    seqRef.current = Math.max(0, ...kept.edits.added.map((pin) => Number(pin.key.slice('new-'.length)))); // past every kept pin's key
+    setEdits(kept.edits);
+    setOpen(true);
+  }, [waiting, registry.state, roster, kept, seqRef, setEdits, setOpen]);
+  useDraftPart(name, waiting ? kept : keptEdits(edits, roster));
+}
+
 export default function useStationMapEdits({ serviceId, request, program, registry, onRosterChanged, onMoved }) {
   const [open, setOpen] = useState(false);
   const [edits, setEdits] = useState(NO_EDITS);
@@ -63,21 +79,7 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   const [error, setError] = useState('');
   const seqRef = useRef(0);
   const planned = registry.planned === true;
-  const roster = registry.stations.map((station) => station.id).join();
-
-  // Pins not saved yet come back with the sheet's draft, once the stations have loaded and are still the ones they were placed on.
-  const draftName = `stationMap:${program}`;
-  const kept = useDraftSaved(program && draftName);
-  const [waiting, setWaiting] = useState(Boolean(kept));
-  useEffect(() => {
-    if (!waiting || registry.state !== 'ready') return;
-    setWaiting(false);
-    if (roster !== kept.roster) return;
-    seqRef.current = kept.edits.added.length + 1000; // past every key a kept pin has
-    setEdits(kept.edits);
-    setOpen(true);
-  }, [waiting, registry.state, roster, kept]);
-  useDraftPart(program && draftName, waiting ? kept : keptEdits(edits, roster));
+  useKeptPins({ name: `stationMap:${program}`, registry, edits, seqRef, setEdits, setOpen });
 
   const reset = useCallback((nextOpen) => {
     setEdits(NO_EDITS);

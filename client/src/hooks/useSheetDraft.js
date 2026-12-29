@@ -30,7 +30,8 @@ const text = (value) => JSON.stringify(value, pack);
 const same = (a, b) => text(a) === text(b);
 
 // An object with named answers is kept answer by answer; anything else whole.
-const hasFields = (value) => Object.prototype.toString.call(value) === '[object Object]' && Object.keys(value).length > 0;
+const kindOf = (value) => Object.prototype.toString.call(value);
+const hasFields = (value) => kindOf(value) === '[object Object]' && Object.keys(value).length > 0;
 const changedFields = (value, base) => Object.fromEntries(Object.entries(value).filter(([key, field]) => !same(field, base[key])));
 
 function changeOf(value, base) {
@@ -193,7 +194,9 @@ export function useDraftPart(name, change) {
 function restoredValue(base, saved, restore) {
   if (saved === undefined) return base;
   try {
-    return withChange(base, restore ? restore(saved) : saved);
+    const fitted = restore ? restore(saved) : saved;
+    // Kept by an older version of the sheet in another form: today's stands.
+    return base === null || kindOf(fitted) === kindOf(base) ? withChange(base, fitted) : base;
   } catch { return base; }
 }
 

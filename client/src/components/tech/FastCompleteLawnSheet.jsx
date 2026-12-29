@@ -2076,7 +2076,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
       <VisitBody service={service} ctx={ctx} {...picker.coverProps} showFieldContact
         contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         <ClockHeader enabled={phase1} since={onSiteAt} service={service} standardMinutes={20}><TimeOnSite since={onSiteAt} /></ClockHeader>
-        <DraftStatusNote testId="lawn-draft-status" status={(draft.hasDraft && 'saved') || (initialDraft && 'restored')} />
+        <DraftStatusNote testId="lawn-draft-status" restored={Boolean(initialDraft)} saved={draft.hasDraft} />
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <HandoffAndMessages enabled={phase1} ctx={ctx} />

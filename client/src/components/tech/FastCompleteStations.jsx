@@ -133,7 +133,7 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   const { read, dropped } = useKeptStationRead({ note, program, registry });
   // How the visit ended: completed (every station checked) unless the tech says it was
   // an inspection only, which is not billed and claims only the stations tapped.
-  const [outcomeId, setOutcomeId] = useDraftState(program && `stationOutcome:${program}`, 'completed');
+  const [outcomeId, setOutcomeId] = useDraftState(`stationOutcome:${program}`, 'completed');
   const outcome = OUTCOMES[outcomeId];
   const { inspectionOnly, declined } = outcome;
   const marks = useStationMarks({ program, registry, registryRef, visitOutcome: outcomeId });

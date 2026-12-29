@@ -371,16 +371,19 @@ export function VisitBody({ service, ctx, children, contact, showFieldContact = 
 }
 
 /** One line saying the sheet's draft is kept, or came back. `testId`: the lawn sheet's own. */
-export function DraftStatusNote({ status, testId = 'sheet-draft-status' }) {
-  if (!status) return null;
+export function DraftStatusNote({ restored, saved, testId = 'sheet-draft-status' }) {
+  if (!restored && !saved) return null;
   return (
     <div role="status" data-testid={testId} className="tech-visit-muted" style={{ fontSize: 14, marginTop: 4 }}>
-      {status === 'saved' ? 'Draft saved on this device' : 'Draft restored'}
+      {saved ? 'Draft saved on this device' : 'Draft restored'}
     </div>
   );
 }
 
-const SheetDraftLine = () => <DraftStatusNote status={useSheetDraftStatus()} />;
+function SheetDraftLine() {
+  const status = useSheetDraftStatus();
+  return <DraftStatusNote restored={status === 'restored'} saved={status === 'saved'} />;
+}
 
 /** Every service's sheet has the one title (owner 2026-12-27); `title` is for a sheet that is not a service visit. No `service`: the
  *  body names the customer in both portals (lawn). */
