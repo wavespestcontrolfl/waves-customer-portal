@@ -3,7 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { forgetCardScreen } from '../admin/NoCardMark';
+import NoCardMark, { forgetCardScreen } from '../admin/NoCardMark';
 import MobileDispatchList from './MobileDispatchList';
 import RouteListDay from './RouteListDay';
 import TimeGridDay from './TimeGridDay';
@@ -20,7 +20,7 @@ const visit = (id, customerName, windowStart, windowEnd, extra) => ({
 });
 const VISITS = [
   visit('a', 'Nora Nocard', '09:00', '10:00', { noCardOnFile: true, prepaidAmount: 400 }),
-  visit('b', 'Carl Card', '13:00', '14:00', { noCardOnFile: false }),
+  visit('b', 'Carl Card', '13:00', '14:00', { noCardOnFile: false, savedMethod: 'visa' }),
 ];
 
 let cardScreenOn;
@@ -58,6 +58,29 @@ it.each(VIEWS)('%s marks the customer with no card, prepaid or not, and nobody e
   await waitFor(() => { expect(screen.getAllByText(/Carl Card/).length).toBeGreaterThan(0); });
   while (!within(block).queryByText(/Nora Nocard|Carl Card/)) block = block.parentElement;
   expect(within(block).getByText(/Nora Nocard/)).toBeInTheDocument();
+});
+
+it.each(VIEWS)('%s shows the logo of the saved card, on that customer only', async (_name, view) => {
+  render(view());
+  const logo = await screen.findByRole('img', { name: 'Visa on file' });
+  expect(screen.getAllByRole('img', { name: 'Visa on file' })).toHaveLength(1);
+  expect(logo).toHaveAttribute('src', '/card-brands/visa.svg');
+  let block = logo;
+  while (!within(block).queryByText(/Nora Nocard|Carl Card/)) block = block.parentElement;
+  expect(within(block).getByText(/Carl Card/)).toBeInTheDocument();
+});
+
+it.each([
+  ['mastercard', 'Mastercard on file'], ['amex', 'Amex on file'], ['discover', 'Discover on file'],
+  ['jcb', 'JCB on file'], ['card', 'Card on file'], ['bank', 'Bank account on file'],
+])('a saved %s is named', (savedMethod, name) => {
+  render(<NoCardMark service={{ id: 'a', noCardOnFile: false, savedMethod }} />);
+  expect(screen.getByRole('img', { name })).toBeInTheDocument();
+});
+
+it('shows nothing when the answer is not known', () => {
+  const { container } = render(<NoCardMark service={{ id: 'a', noCardOnFile: false, savedMethod: null }} />);
+  expect(container).toBeEmptyDOMElement();
 });
 
 it.each(VIEWS)('%s: a tap on the icon opens the code for that visit and nothing else on the row', async (name, view) => {

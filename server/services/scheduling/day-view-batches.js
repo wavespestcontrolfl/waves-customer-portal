@@ -31,16 +31,19 @@ async function loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPr
   return db('payment_methods')
     .where({ customer_id: customerId, processor: 'stripe' })
     .whereNotNull('stripe_payment_method_id')
-    .select('method_type', 'ach_status', 'exp_month', 'exp_year');
+    .orderBy([{ column: 'updated_at', order: 'desc' }, { column: 'id', order: 'asc' }])
+    .select('id', 'method_type', 'ach_status', 'exp_month', 'exp_year', 'is_default', 'card_brand');
 }
 
 // Can we charge anything this customer saved: a card that has not expired, or a bank account while ACH is not blocked.
+function methodCanBeCharged(method, achStatus) {
+  if (!isBankMethodType(method.method_type)) return !isExpiredCardMethod(method);
+  if (achStatus && achStatus !== 'active') return false;
+  return !['pending_verification', 'verification_failed'].includes(method.ach_status);
+}
+
 function walletCanBeCharged(methods, achStatus) {
-  return methods.some((method) => {
-    if (!isBankMethodType(method.method_type)) return !isExpiredCardMethod(method);
-    if (achStatus && achStatus !== 'active') return false;
-    return !['pending_verification', 'verification_failed'].includes(method.ach_status);
-  });
+  return methods.some((method) => methodCanBeCharged(method, achStatus));
 }
 
 // The schedule's red card icon (owner 2026-12-29, "all customers"): this customer has nothing saved we can charge,
@@ -52,6 +55,23 @@ async function noCardOnFile(db, visit, preloadedPaymentMethodsPromise) {
     return !walletCanBeCharged(await loadWalletMethodsForGap(db, visit.customer_id, preloadedPaymentMethodsPromise), visit.ach_status);
   } catch {
     return false;
+  }
+}
+
+// The logo the schedule shows when something is saved (owner 2026-12-29): the card's brand, 'card' when the brand is
+// not known, or 'bank'. The Auto Pay method comes first, then the default, then the newest. Null wherever the red icon
+// has no answer either: someone else pays, or the wallet cannot be read.
+async function savedMethodOnFile(db, visit, preloadedPaymentMethodsPromise) {
+  if (!visit.customer_id || visit.billed_to_payer_id) return null;
+  try {
+    const usable = (await loadWalletMethodsForGap(db, visit.customer_id, preloadedPaymentMethodsPromise))
+      .filter((method) => methodCanBeCharged(method, visit.ach_status));
+    const method = usable.find((m) => String(m.id) === String(visit.autopay_payment_method_id))
+      || usable.find((m) => m.is_default) || usable[0];
+    if (!method) return null;
+    return isBankMethodType(method.method_type) ? 'bank' : String(method.card_brand || 'card').toLowerCase();
+  } catch {
+    return null;
   }
 }
 
@@ -181,6 +201,7 @@ module.exports = {
   loadWalletMethodsForGap,
   walletCanBeCharged,
   noCardOnFile,
+  savedMethodOnFile,
   loadBatchPrepaidApplied,
   monthlyMembershipCustomerIds,
   duesMonthKeysForDates,

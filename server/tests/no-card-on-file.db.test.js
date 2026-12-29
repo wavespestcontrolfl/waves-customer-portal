@@ -5,7 +5,7 @@ const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
-const { noCardOnFile } = require('../services/scheduling/day-view-batches');
+const { noCardOnFile, savedMethodOnFile } = require('../services/scheduling/day-view-batches');
 const { loadBatchStripePaymentMethods } = require('../services/autopay-eligibility');
 
 postgres('no card on file, against migrated PostgreSQL', () => {
@@ -17,6 +17,12 @@ postgres('no card on file, against migrated PostgreSQL', () => {
     const row = { customer_id: customerId, ...visit };
     const batch = loadBatchStripePaymentMethods(trx, [customerId]);
     const answers = await Promise.all([noCardOnFile(trx, row, batch), noCardOnFile(trx, row)]);
+    expect(answers[0]).toBe(answers[1]);
+    return answers[0];
+  };
+  const logo = async (visit = {}) => {
+    const row = { customer_id: customerId, ...visit };
+    const answers = await Promise.all([savedMethodOnFile(trx, row, loadBatchStripePaymentMethods(trx, [customerId])), savedMethodOnFile(trx, row)]);
     expect(answers[0]).toBe(answers[1]);
     return answers[0];
   };
@@ -53,6 +59,26 @@ postgres('no card on file, against migrated PostgreSQL', () => {
     await save({ method_type: 'us_bank_account' });
     expect(await icon()).toBe(false);
     expect(await icon({ ach_status: 'suspended' })).toBe(true);
+  });
+
+  test('names the saved card: the Auto Pay one, then the default, and never an expired one', async () => {
+    expect(await logo()).toBeNull();
+    await save({ method_type: 'card', card_brand: 'VISA', exp_month: '12', exp_year: '2099', is_default: true });
+    const [other] = await save({ method_type: 'card', card_brand: 'MASTERCARD', exp_month: '12', exp_year: '2099', is_default: false }).returning('id');
+    expect(await logo()).toBe('visa');
+    expect(await logo({ autopay_payment_method_id: other.id })).toBe('mastercard');
+    await trx('payment_methods').where({ customer_id: customerId, card_brand: 'VISA' }).update({ exp_year: '2020' });
+    expect(await logo()).toBe('mastercard');
+    expect(await logo({ billed_to_payer_id: 7 })).toBeNull();
+    expect(await savedMethodOnFile(trx, { customer_id: customerId }, Promise.reject(new Error('down')))).toBeNull();
+  });
+
+  test('a saved bank account is a bank, and a card with no brand is a card', async () => {
+    await save({ method_type: 'us_bank_account' });
+    expect(await logo()).toBe('bank');
+    expect(await logo({ ach_status: 'suspended' })).toBeNull();
+    await trx('payment_methods').where({ customer_id: customerId }).update({ method_type: 'card', exp_month: '12', exp_year: '2099' });
+    expect(await logo()).toBe('card');
   });
 
   test('never when someone else pays, and never when the wallet cannot be read', async () => {
