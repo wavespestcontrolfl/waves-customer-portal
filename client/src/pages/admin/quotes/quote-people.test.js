@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buttonOrder, draftHold, groupPeople, isOpenEstimate, isUrgent, lastEvent, orderPeople } from "./quote-people";
+import { buttonOrder, draftHold, followUpOwed, groupPeople, isOpenEstimate, isUrgent, lastEvent, orderPeople } from "./quote-people";
 
 const lead = (id, extra) => ({ id, status: "new", first_contact_at: "2026-12-20T15:00:00Z", ...extra });
 const estimate = (id, extra) => ({ id, status: "sent", createdAt: "2026-12-20T15:00:00Z", sentAt: "2026-12-21T16:30:00Z", ...extra });
@@ -32,6 +32,27 @@ describe("who is one person", () => {
     for (const leads of [[ann, bea], [bea, ann], [ann, bea, ann]]) expect(keys(leads)).toContainEqual(["phone:9415550101", "e1"]);
     // Someone who asked twice is one person.
     expect(keys([ann, lead("l3", { ...phone, first_name: "ann" })])).toContainEqual(["lead:l1", "e1"]);
+  });
+
+  it("puts every open lead of a person in one row, and speaks for the lead whose estimate is out", () => {
+    const ann = { phone: "+19415550101", first_name: "Ann", last_name: "Lee" };
+    const leads = [lead("new", { ...ann, first_contact_at: "2026-12-22T15:00:00Z" }), lead("quoted", { ...ann, first_name: "ann", estimate_id: "e1", status: "estimate_viewed" })];
+    const [person, ...rest] = group({ leads, openLeads: leads, found: [estimate("e1")], estimates: [estimate("e1")] });
+    expect(rest).toEqual([]);
+    expect([person.lead.id, person.leads.map((l) => l.id)]).toEqual(["quoted", ["quoted", "new"]]);
+    expect(group({ leads })[0].lead.id).toBe("new");
+    // Finding one of their leads finds the person, with the others.
+    expect(group({ leads: [leads[0]], openLeads: leads })[0].leads).toHaveLength(2);
+  });
+
+  it.each([
+    ["one name, no phone", {}, {}],
+    ["one name on two phones", { phone: "+19415550101" }, { phone: "+19415550102" }],
+    ["one name and phone, two customers", { phone: "+19415550101", customer_id: "c1" }, { phone: "+19415550101", customer_id: "c2" }],
+    ["one lead closed", { phone: "+19415550101", status: "lost" }, { phone: "+19415550101" }],
+  ])("keeps two leads apart: %s", (_why, a, b) => {
+    const name = { first_name: "Ann", last_name: "Lee" };
+    expect(group({ leads: [lead("l1", { ...name, ...a }), lead("l2", { ...name, ...b })] })).toHaveLength(2);
   });
 
   it("puts every estimate of a person in one row, and speaks for the one that is open", () => {
@@ -69,7 +90,26 @@ describe("what happened last", () => {
     [{}, { lastCallOutcome: { outcome: "no_answer", at: "2026-12-25T14:42:00Z" } }, "No answer, Dec 25, 9:42 AM"],
     [{}, { lastCalledAt: "2027-01-05T14:42:00Z" }, "Sent Dec 21, 11:30 AM, not opened"], // a time still ahead has not happened
   ])("%j %j reads %s", (l, e, text) => {
-    expect(lastEvent(lead("l1", l), e ? [estimate("e1", e)] : [], now).text).toBe(text);
+    expect(lastEvent([lead("l1", l)], e ? [estimate("e1", e)] : [], now).text).toBe(text);
+  });
+});
+
+describe("the follow-up still owed", () => {
+  const due = "2026-12-22T22:00:00Z"; // 5 PM ET
+  it.each([
+    ["nobody acted", {}, {}, due],
+    ["the estimate went out earlier that day", {}, { sentAt: "2026-12-22T15:00:00Z" }, undefined],
+    ["the estimate went out before a later callback", {}, { sentAt: "2026-12-21T15:00:00Z" }, due],
+    ["the call that set it", { response_time_minutes: 5 }, {}, due],
+    ["they answered a call after it", { last_called_at: "2026-12-23T15:00:00Z" }, {}, undefined],
+    ["staff texted after it", {}, { sentAt: null, lastStaffFollowUpAt: "2026-12-23T15:00:00Z" }, undefined],
+  ])("%s", (_why, l, e, owed) => {
+    const estimates = Object.keys(e).length ? [estimate("e1", e)] : [];
+    expect(followUpOwed({ leads: [lead("l1", { next_follow_up_at: due, ...l })], estimates })).toBe(owed);
+  });
+  it("is the first of a person's", () => {
+    const leads = ["2026-12-24T15:00:00Z", due].map((at, i) => lead(`l${i}`, { next_follow_up_at: at }));
+    expect(followUpOwed({ leads, estimates: [] })).toBe(due);
   });
 });
 
@@ -113,7 +153,7 @@ it("holds a draft that is not ready, in plain words, only on the lead it belongs
 });
 
 it("is urgent for an urgent lead or a flagged estimate that is still open", () => {
-  expect(isUrgent({ lead: lead("l1", { urgency: "urgent" }), estimates: [] })).toBe(true);
-  expect(isUrgent({ lead: null, estimates: [estimate("e1", { isPriority: true })] })).toBe(true);
-  expect(isUrgent({ lead: null, estimates: [estimate("e1", { isPriority: true, status: "declined" })] })).toBe(false);
+  expect(isUrgent({ leads: [lead("l1", { urgency: "urgent" })], estimates: [] })).toBe(true);
+  expect(isUrgent({ leads: [], estimates: [estimate("e1", { isPriority: true })] })).toBe(true);
+  expect(isUrgent({ leads: [], estimates: [estimate("e1", { isPriority: true, status: "declined" })] })).toBe(false);
 });

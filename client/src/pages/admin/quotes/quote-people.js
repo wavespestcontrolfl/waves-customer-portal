@@ -2,7 +2,7 @@
 // Quotes lists people (owner 2026-12-25): a lead and its estimates are one row, and an estimate with no open lead is a
 // row of its own. Pure: no React, no fetches. docs/design/decisions/2026-12-25-quotes-are-one-list-of-people.md
 import { STILL_DECIDING_HELP, CALL_OUTCOMES, lastEngagementMs, staffFollowedUp } from "@estimate-call-today";
-import { formatETDateTime } from "../../../lib/timezone";
+import { etDateString, formatETDateTime } from "../../../lib/timezone";
 import { isPickReasonEstimate } from "../PipelineAnalytics";
 
 const OUT = ["sent", "viewed"];
@@ -26,6 +26,22 @@ export const isOutWithCustomer = (e) => Boolean(e) && !e.archivedAt && OUT.inclu
 
 const fullName = (lead) => [lead.first_name, lead.last_name].filter(Boolean).join(" ").trim().toLowerCase();
 const samePerson = (a, b) => a.id === b.id || Boolean((a.customer_id && a.customer_id === b.customer_id) || (fullName(a) && fullName(a) === fullName(b)));
+
+const onePerson = (a, b) => (a.customer_id && b.customer_id
+  ? a.customer_id === b.customer_id
+  : Boolean(phoneKey(a.phone)) && phoneKey(a.phone) === phoneKey(b.phone) && samePerson(a, b));
+
+// Someone who asked more than once is one row with all their open leads. A closed lead stays a row of its own.
+function leadGroups(leads) {
+  const groups = [];
+  new Map(leads.map((lead) => [lead.id, lead])).forEach((lead) => {
+    const isOpen = (other) => !CLOSED_LEAD.includes(other.status);
+    const group = isOpen(lead) && groups.find(([first, ...rest]) => isOpen(first) && [first, ...rest].some((other) => onePerson(other, lead)));
+    if (group) group.push(lead);
+    else groups.push([lead]);
+  });
+  return groups;
+}
 
 // The lead an estimate belongs to: its own link first, then the customer, then a phone that only one person has. Two
 // different people who share a phone stay two rows, and an estimate with nothing but that phone is a row of its own.
@@ -64,24 +80,31 @@ function mainEstimate(estimates, found) {
  * @param {object[]} estimates  every estimate read, so a person's others are inside the row
  */
 export function groupPeople({ leads, openLeads = [], found, estimates }) {
+  const known = [...openLeads, ...leads];
   const leadOf = leadFinder([...leads, ...openLeads]);
+  const groupOf = new Map(leadGroups(known).flatMap((group) => group.map((lead) => [lead.id, group])));
   const foundIds = new Set(found.map((e) => e.id));
   const people = new Map();
-  const personFor = (key, lead) => {
-    if (!people.has(key)) people.set(key, { key, lead, estimates: [], shown: false });
+  const personFor = (lead, e) => {
+    const group = lead ? groupOf.get(lead.id) : [];
+    const key = lead ? `lead:${group[0].id}` : ownKey(e);
+    if (!people.has(key)) people.set(key, { key, leads: group, estimates: [], shown: false });
     return people.get(key);
   };
-  leads.forEach((lead) => { personFor(`lead:${lead.id}`, lead).shown = true; });
+  leads.forEach((lead) => { personFor(lead).shown = true; });
   const all = new Map([...found, ...estimates].map((e) => [e.id, e]));
   all.forEach((e) => {
-    const lead = leadOf(e);
-    const person = personFor(lead ? `lead:${lead.id}` : ownKey(e), lead);
+    const person = personFor(leadOf(e), e);
     person.estimates.push(e);
     person.shown = person.shown || foundIds.has(e.id);
   });
   return [...people.values()].filter((p) => p.shown).map(({ shown, ...person }) => {
     const estimate = mainEstimate(person.estimates, foundIds);
-    return { ...person, estimate, last: lastEvent(person.lead, person.estimates) };
+    // The row speaks for the lead its estimate belongs to, or for the newest one.
+    const quoted = estimate && leadOf(estimate);
+    const own = (lead) => (lead.id === quoted?.id ? 1 : 0);
+    const mine = [...person.leads].sort((a, b) => own(b) - own(a) || time(b.first_contact_at) - time(a.first_contact_at));
+    return { ...person, leads: mine, lead: mine[0] || null, estimate, last: lastEvent(mine, person.estimates) };
   });
 }
 
@@ -127,20 +150,28 @@ function estimateEvents(e) {
 }
 
 // The server keeps how long the first answer took, so the time of it is that long after the lead came in.
-function leadEvents(lead) {
-  if (!lead) return [];
-  const answered = lead.response_time_minutes != null && lead.first_contact_at
-    ? new Date(time(lead.first_contact_at) + Number(lead.response_time_minutes) * 60000).toISOString() : null;
-  return [
-    [lead.first_contact_at, (when) => `Asked ${when}`],
-    [answered, (when) => `Answered ${when}`],
-  ];
+const answeredAt = (lead) => (lead.response_time_minutes != null && lead.first_contact_at
+  ? new Date(time(lead.first_contact_at) + Number(lead.response_time_minutes) * 60000).toISOString() : null);
+const leadEvents = (lead) => [
+  [lead.first_contact_at, (when) => `Asked ${when}`],
+  [answeredAt(lead), (when) => `Answered ${when}`],
+];
+
+/** The first follow-up still owed, or undefined. A quote sent that day or later, or a talk after it was due, settles it. */
+export function followUpOwed({ leads, estimates }) {
+  const day = (stamp) => etDateString(new Date(stamp));
+  const settled = ({ next_follow_up_at: due, ...lead }) => (
+    estimates.some((e) => e.sentAt && day(e.sentAt) >= day(due))
+    || [answeredAt(lead), lead.last_called_at, ...estimates.flatMap((e) => [e.lastCalledAt, e.lastStaffFollowUpAt])].some((at) => time(at) > time(due))
+  );
+  return leads.filter((lead) => lead.next_follow_up_at && !settled(lead)).map((lead) => lead.next_follow_up_at)
+    .sort((a, b) => time(a) - time(b))[0];
 }
 
 /** What happened last with a person, on any of their estimates, with its date and time: "Sent Dec 21, 11:30 AM, not opened". A time still ahead is not an event. */
-export function lastEvent(lead, estimates, now = Date.now()) {
+export function lastEvent(leads, estimates, now = Date.now()) {
   let last = { at: 0, text: "" };
-  for (const [stamp, say] of [...leadEvents(lead), ...estimates.flatMap(estimateEvents)]) {
+  for (const [stamp, say] of [...leads.flatMap(leadEvents), ...estimates.flatMap(estimateEvents)]) {
     const at = time(stamp);
     if (at && at <= now && at >= last.at) last = { at, text: say(eventTime(at)) };
   }
@@ -155,7 +186,7 @@ export const estimateStage = (e) => (e.archivedAt ? "Archived" : ESTIMATE_STAGE[
 
 export const stageWord = sentence;
 
-export const isUrgent = ({ lead, estimates }) => lead?.urgency === "urgent" || estimates.some((e) => e.isPriority && isOpenEstimate(e));
+export const isUrgent = ({ leads, estimates }) => leads.some((lead) => lead.urgency === "urgent") || estimates.some((e) => e.isPriority && isOpenEstimate(e));
 
 // Why a lead's draft is not ready to send.
 const DRAFT_HOLD_LABELS = {
