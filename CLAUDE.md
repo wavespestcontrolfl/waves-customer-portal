@@ -98,10 +98,11 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
 | Advisor | What it is | How to reach it |
 | --- | --- | --- |
 | **Fable** | Claude Fable 5.2 | Every session, cloud included: the Agent tool with `model: "fable"`. This is Adam's standing yes to use that model for advice. |
-| **Astra** | OpenAI's GPT-6.3 Astra | Adam's login on his Mac, through the Codex command line: `codex exec --sandbox read-only`. |
-| **Neon** | Google's Gemini 4 Neon | Adam's login on his Mac, through the `/agy` command there. Cloud sessions do not have that command. |
+| **Astra** | OpenAI's GPT-6.3 Astra | Adam's login on his Mac, through the Codex command line: `codex exec --sandbox read-only -m <model>`. The model is `OPENAI_FRONTIER` in `server/config/models.js`. |
+| **Neon** | Google's Gemini 4 Neon | Adam's login on his Mac, through the `/agy` command there, with the model set to Gemini 4 Neon. Cloud sessions do not have that command. |
 
 - **Fable first.** In a cloud session, connect to the Mac for Astra or Neon when Adam asks for them, or when the call is big enough that a second company's view could change it. A helper agent never connects by itself.
+- **Pick the right model before you ask.** Opening the tool is not enough: it can start on another model. Choose Astra or Neon by name and check that the tool shows it. If you cannot choose it or cannot tell, do not say Astra or Neon advised.
 - **Ask well.** Send the question, the evidence and the files to read, not your own answer. Advice is read-only: an advisor edits, pushes and sends nothing.
 - **Astra and Neon are outside companies.** Never send them customer details, staff details, keys or passwords.
 - **You still decide.** Check what they say in current code. Their yes is never Adam's yes, and never the Codex review. Name who advised in the PR body.
