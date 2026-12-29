@@ -39,7 +39,8 @@ function takeStates(typed, asked) {
     else if (!(skipMailWord && MAIL_WORD.test(word))) text.push(word);
     skipMailWord = isState || (skipMailWord && !text.length);
   }
-  return { ...found, text: text.join(' ') };
+  // The quotes kept their words together until here. The mail itself has none.
+  return { ...found, text: text.join(' ').replace(/"/g, '').trim() };
 }
 
 // What the Email search was asked for: "unread invoices from richard last week" -> unread, from: 'richard', since and until
