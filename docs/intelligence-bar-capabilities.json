@@ -3457,7 +3457,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "T8kKUTkp_ymN6ctHPbhLek35mF6CB2a3DQCDlcszUCw",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "mSbQaxMJDpN_sY1enEjSp51InkBjzQRO_-FDUe2-1bU",
+      "exception": {
+        "review": "client/src/components/schedule/CreateAppointmentModal.in-person-card.test.jsx; server/tests/new-customer-card-ask.db.test.js",
+        "reason": "Reads whether the card ask shows, and whether it is locked on for the customer picked in New Appointment. It only sets up that window and changes nothing."
+      }
     },
     {
       "id": "14561253a756c09c2ce293bc",

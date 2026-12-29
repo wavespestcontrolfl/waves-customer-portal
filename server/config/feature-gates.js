@@ -384,7 +384,8 @@
  *   GATE_UNASSIGNED_VISIT_GUARD=true (owner 2026-10-25, second technician starts early 2027: an office visit must not silently land with no technician. On, the office create modal's "Auto" technician choice picks a real technician: the one technician assignable that day (active, field-dispatchable, not off that day or absent, not Off for the service category), or, when several qualify, the existing scheduling pick when that is active; otherwise the visit is saved unassigned and the response and modal say so (the old tech-matcher path never existed, so Auto always saved it unassigned). A daily 6:10 PM ET check also reports timed visits tomorrow through 3 days out that have no technician as one standing Schedule bell (rings when a new visit joins, clears at zero). Strict opt-in: exactly 'true', read at call time via unassignedVisitGuardLive(). Ships DARK; off = Auto behaves exactly as before and the check does nothing, no query. Sends nothing to a customer.)
  *   GATE_SMS_LINE_ADDRESS_FALLBACK=true (customer location line: blank/unmapped city falls through ZIP → geocode instead of the Bradenton default; mapped cities unchanged)
  *   GATE_HOME_LINE=true (each customer's outbound texts and staff-placed calls use their stored home line — config/locations.js homeLineLocationId — over any per-call office; read at call time via homeLineLive(); the daily sweep stamps it)
- *   GATE_IN_PERSON_CARD=true (Book at the Table, owner 2026-11-02: when staff book a visit from an estimate at the customer's table, the booking window offers "Customer saves it here, now". After the booking saves, a Booked sheet lets staff hand the phone to the customer (the secure card page), show a QR code of it, text the link, or skip. POST /:id/card-request/in-person runs the normal card ask with the first-time-customers-only rule lifted for this trigger only; every other card rule stays. Card or wallet only, nothing is charged, no new texts, the booking stays if no card is saved. Read at call time via inPersonCardLive(); ships DARK; off = today's booking window, byte-identical, and the route answers 404)
+ *   GATE_IN_PERSON_CARD=true (Book at the Table, owner 2026-11-02: when staff book a visit from an estimate at the customer's table, the booking window offers "Show the code". After the booking saves, a Booked sheet lets staff hand the phone to the customer (the secure card page), show a QR code of it, text the link, or skip. POST /:id/card-request/in-person runs the normal card ask with the first-time-customers-only rule lifted for this trigger only; every other card rule stays. Card or wallet only, nothing is charged, no new texts, the booking stays if no card is saved. Read at call time via inPersonCardLive(); ships DARK; off = today's booking window, byte-identical, and the route answers 404)
+ *   GATE_NEW_CUSTOMER_CARD_ASK=true (owner 2026-12-29, "locked": New Appointment always asks a new customer with no card on file for one: by text, or by the code when GATE_IN_PERSON_CARD is on. Someone who had a visit, has a card, or whose bill goes to someone else is not locked. It texts customers, so it ships DARK; read at call time via newCustomerCardAskLive(); off = the office picks per booking)
  *   GATE_TAP_SAVE_CARD=true (owner ruling 2026-11-02, "Book at the Table", PR 2: a technician saves a customer's card for Auto Pay with Tap to Pay on iPhone and NO charge. On, an admin can POST /api/stripe/terminal/save-card-handoff with a texted secure-card token, the consent version the app showed and agreed=true; that creates a card_present SetupIntent for the request's Stripe customer, mints the 60-second wavespay://save-card handoff, and /validate-save-card-handoff and /complete-setup finish it through the same completion tail as the /secure page (card saved, consent recorded under admin_tap_to_pay, Auto Pay enrolled). A save-card terminal token can never reach /payment-intent or /apply-surcharge. Read via isEnabled('tapSaveCard') at boot, strict 'true', dark by default; off = the mint route answers 404 and nothing changes today. Costs no card charge and no extra service.)
  *   GATE_SERVICE_REPORT_COMPLETION_CHOICES=true (searchable completion choices plus prior same-line recommendations; dark by default)
  *   GATE_TWILIO_VOICE=true      (enable voice call handling)
@@ -4018,6 +4019,8 @@ const gates = {
   pestFrequencyChange: process.env.GATE_PEST_FREQUENCY_CHANGE === 'true',
   // GATE_IN_PERSON_CARD: read at CALL time via inPersonCardLive(); this entry is for logGateStatus.
   inPersonCard: process.env.GATE_IN_PERSON_CARD === 'true',
+  // GATE_NEW_CUSTOMER_CARD_ASK: read at CALL time via newCustomerCardAskLive(); this entry is for logGateStatus.
+  newCustomerCardAsk: process.env.GATE_NEW_CUSTOMER_CARD_ASK === 'true',
   // GATE_TAP_SAVE_CARD: dark by default (owner ruling 2026-11-02). Gates POST /api/stripe/terminal/save-card-handoff only; a minted token finishes even if the gate is turned off mid-flow.
   tapSaveCard: process.env.GATE_TAP_SAVE_CARD === 'true',
 
@@ -6717,9 +6720,14 @@ function liveCallUpsetAlertLive() {
 
 // GATE_IN_PERSON_CARD read at CALL time — strict `=== 'true'`, dark in every
 // environment. The canonical reader for the in-person card route and the
-// booking window's "Customer saves it here, now" choice.
+// booking window's "Show the code" choice.
 function inPersonCardLive() {
   return process.env.GATE_IN_PERSON_CARD === 'true';
+}
+
+// GATE_NEW_CUSTOMER_CARD_ASK read at CALL time (owner 2026-12-29, "locked"): it texts customers, so it is dark by default.
+function newCustomerCardAskLive() {
+  return process.env.GATE_NEW_CUSTOMER_CARD_ASK === 'true';
 }
 
 // GATE_SMS_LINK_WRAP read at CALL time — strict `=== 'true'`, same convention
@@ -8759,6 +8767,8 @@ module.exports.techSnapIdLive = techSnapIdLive;
 module.exports.reserviceAsksLive = reserviceAsksLive;
 // GATE_IN_PERSON_CARD reader, on its own line so gate PRs never conflict.
 module.exports.inPersonCardLive = inPersonCardLive;
+// GATE_NEW_CUSTOMER_CARD_ASK reader, on its own line so gate PRs never conflict.
+module.exports.newCustomerCardAskLive = newCustomerCardAskLive;
 
 
 // GATE_DAY_REPLAN read at CALL time (so a flip needs no redeploy): exactly 'shadow' or 'true', anything else

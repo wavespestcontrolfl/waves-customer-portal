@@ -36,7 +36,7 @@ async function book(names, { live = ['termite', 'rodent'], replies = [], visitPe
       posts.push(JSON.parse(options.body));
       return replies[posts.length - 1] || json({ id: `visit-${posts.length}` });
     }
-    if (url.endsWith('/card-request-availability')) return json({ enabled: false, stationsWithPest: live, visitPerService });
+    if (url.includes('/card-request-availability')) return json({ enabled: false, stationsWithPest: live, visitPerService });
     if (url.endsWith('/admin/discounts')) return json([]);
     if (url.endsWith('/slot-check')) return json({ results: [{ conflicts: [] }] });
     return json({ items: [], properties: [], estimates: [], technicians: [], enabled: false, gated: true });

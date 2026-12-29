@@ -11722,7 +11722,7 @@ async function scheduleCreateHandler(req, res, next) {
         await sendBookingConfirmations(require('../services/appointment-reminders'), db, createdAppointments, { ...req.body, customerId });
 
         // Office opted in to the secure-card / Auto Pay setup text (the
-        // "Text card-on-file link" checkbox, OFF by default). Parent visit
+        // "Text card link" checkbox, or the card ask locked on for a new customer). Parent visit
         // only — a recurring series must never fan the link out per
         // occurrence; every policy check (payer exemption, saved-card
         // auto-secure, one-text-ever claim, gate + template levers) lives
@@ -26436,9 +26436,10 @@ router.get('/:id/estimate-source', async (req, res, next) => {
 
 // GET /api/admin/schedule/card-request-availability — are BOTH dark
 // levers of the secure-card lane on (env gate + active SMS template)?
-// The New Appointment modal hides its "Text card-on-file link" checkbox
+// The New Appointment modal hides its "Text card link" checkbox
 // on false (Codex #2921 P2: an offered option that silently no-ops while
-// the lane is dark reads as a sent link). No per-visit data — the
+// the lane is dark reads as a sent link). No per-visit data (customerId only
+// answers whether the card ask is locked for that customer) — the
 // router-level requireTechOrAdmin gate is sufficient.
 router.get('/card-request-availability', async (req, res, next) => {
   try {
@@ -26449,6 +26450,8 @@ router.get('/card-request-availability', async (req, res, next) => {
     // exact body it always did. It follows the same lane readiness.
     const gates = require('../config/feature-gates');
     const payload = { enabled };
+    // New customer, no card on file: the window locks the ask on (owner 2026-12-29).
+    if (enabled && await require('../services/new-customer-card-ask').newCustomerCardAskRequired(req.query.customerId || null)) payload.cardRequired = true;
     if (gates.inPersonCardLive()) payload.inPerson = enabled;
     if (gates.onsiteContactAutoTextsLive()) payload.onsiteContactAutoTextsEnabled = true;
     // The bait station visits New Appointment books beside a pest visit, for one sheet to finish.

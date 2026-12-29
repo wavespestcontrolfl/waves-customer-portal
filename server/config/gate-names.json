@@ -413,6 +413,7 @@
   "GATE_INVENTORY_UNIT_AUTOFIX": ["Automatic inventory unit fixes", "Each night, corrects stock unit spellings that have only one clear meaning, such as Gallons to gal."],
   "GATE_INVOICE_ESTIMATE_DISCOUNT_LINES": ["Show discounts on invoices", "Lists plan and estimate discounts as separate lines on invoices for visits booked from estimates."],
   "GATE_INVOICE_ISSUED_CLOSES_VISIT": ["Invoice closes out visit", "Marks a visit complete, without messaging or charging, when its invoice is sent or paid."],
+  "GATE_NEW_CUSTOMER_CARD_ASK": ["Always ask new customers for a card", "Booking a new customer with no card on file always sends the card link or shows the code."],
   "GATE_IN_PERSON_CARD": ["Save card at the table", "Lets staff booking in person hand over the phone or text a link so the customer can save a card."],
   "GATE_IRRIGATION_APP_PLAN": ["Watering plan in customer app", "Shows the weekly lawn watering plan in the customer app and lets property alerts notify customers about it."],
   "GATE_IRRIGATION_WEEKLY_EMAIL": ["Weekly watering advice email", "Emails lawn customers each Monday whether to water more or less based on last week's rain."],

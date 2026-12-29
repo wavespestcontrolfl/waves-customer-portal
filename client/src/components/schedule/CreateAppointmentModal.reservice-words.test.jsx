@@ -57,7 +57,7 @@ function installFetch({ serviceKey = 'pest_re_service', serviceName = 'Pest Re-S
     if (url.endsWith('/admin/technicians')) return Promise.resolve(json({ technicians: [] }));
     if (url.endsWith('/admin/discounts')) return Promise.resolve(json([]));
     if (url.endsWith('/annual-prepay-availability')) return Promise.resolve(json({ enabled: false }));
-    if (url.endsWith('/card-request-availability')) return Promise.resolve(json({ enabled: false }));
+    if (url.includes('/card-request-availability')) return Promise.resolve(json({ enabled: false }));
     if (url.endsWith('/admin/dispatch/slot-check')) return Promise.resolve(json({ ok: true, results: [{ conflicts: [] }] }));
     if (url.includes('/admin/schedule/find-time')) return Promise.resolve(json({ gated: true }));
     if (url.endsWith('/admin/schedule/preview') && options.method === 'POST') {

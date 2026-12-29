@@ -209,7 +209,7 @@ function installModalFetch({
       if (Array.isArray(prepayInvoiceResponses) && prepayInvoiceResponses.length) return Promise.resolve(prepayInvoiceResponses.shift());
       return prepayInvoiceRequest?.promise || Promise.resolve(jsonResponse({ invoice: {}, delivery: {} }));
     }
-    if (url.endsWith('/card-request-availability')) return Promise.resolve(jsonResponse({ enabled: false }));
+    if (url.includes('/card-request-availability')) return Promise.resolve(jsonResponse({ enabled: false }));
     if (url.endsWith('/admin/dispatch/slot-check')) {
       return Promise.resolve(jsonResponse({ ok: true, results: [{ conflicts: [] }] }));
     }
