@@ -12,6 +12,7 @@ Fetched: 2026-12-22.
 | `diy-pest-control.png` | DIY Pest Control | `https://diypestcontrol.com/media/favicon/stores/1/favicon.png` |
 | `domyown.jpg` | DoMyOwn | `https://www.youtube.com/@domyown` (channel picture) |
 | `ewing.ico` | Ewing | `https://www.ewingoutdoorsupply.com/favicon.ico` |
+| `foremost-hat.png` | Foremost Hat | `https://shop.foremosthat.com/cdn/shop/files/10001.png?v=1757647979&width=180` (fetched 2026-12-29) |
 | `forestry-distributing.ico` | Forestry Distributing | `https://www.forestrydistributing.com/favicon.ico` |
 | `gci-turf-academy.png` | GCI Turf Academy | `https://gciturfacademy.com/cdn/shop/files/gciturfacademy-logo-400_180x.png?v=1614030323` |
 | `gemplers.png` | Gemplers | `https://gemplers.com/cdn/shop/files/Favicon-Retail_updated_2_180x180.png?v=1795557579` |
@@ -33,6 +34,7 @@ Fetched: 2026-12-22.
 | `target-specialty.png` | Target Specialty Products | `https://www.target-specialty.com/media/favicon/stores/1/favicon-48x48.png` |
 | `veseris.png` | Veseris | `https://veseris.com/media/favicon/stores/1/apple-icon-57x57.png` |
 | `walmart.ico` | Walmart | `https://www.walmart.com/favicon.ico` |
+| `webstaurantstore.png` | WebstaurantStore | `https://cdnimg.webstaurantstore.com/uploads/design/2024/9/favicon/icon-96x96.png` (fetched 2026-12-29) |
 
 # Payee logos (money screens)
 
