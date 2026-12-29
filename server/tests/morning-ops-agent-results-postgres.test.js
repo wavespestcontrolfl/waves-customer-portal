@@ -8,7 +8,8 @@ const { checkAdFillerRunning, checkPriceMatchStores } = require('../services/mor
 const { SOURCE } = require('../services/price-scan/keep-prices');
 const { addETDays } = require('../utils/datetime-et');
 
-const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
 jest.setTimeout(120000);
 
 postgres('agents that ran for nothing', () => {
