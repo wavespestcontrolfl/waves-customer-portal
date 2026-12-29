@@ -44,8 +44,5 @@
   "client/src/pages/admin/knowledge/KnowledgeReader.jsx": 1,
   "client/src/pages/admin/seo/seoRequests.jsx": 1,
   "client/src/pages/admin/social/SocialAnalytics.jsx": 1,
-  "client/src/pages/admin/staff/DashboardTab.jsx": 1,
-  "client/src/pages/admin/staff/TeamRoster.jsx": 1,
-  "client/src/pages/admin/staff/TimesheetTab.jsx": 1,
   "client/src/pages/admin/truck/TruckSheet.jsx": 1
 }

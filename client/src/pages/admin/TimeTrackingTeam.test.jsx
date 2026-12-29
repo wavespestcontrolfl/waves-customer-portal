@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import { addStaffCalendarDays } from '../../lib/staffTimeDate';
 import { etDateString } from '../../lib/timezone';
@@ -20,6 +21,7 @@ function apiResponse(body) {
 
 describe('TimeTrackingPage team account actions', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.clear();
     localStorage.setItem('waves_admin_token', 'admin-token');
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));

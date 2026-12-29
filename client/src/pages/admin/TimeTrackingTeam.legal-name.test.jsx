@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import { TeamTab } from './staff/TeamTab';
 import { personButton } from './staff/rosterTestKit';
@@ -28,6 +29,7 @@ function setup(tech) {
 
 describe('TeamTab legal name', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.clear();
     localStorage.setItem('waves_admin_token', 'admin-token');
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));

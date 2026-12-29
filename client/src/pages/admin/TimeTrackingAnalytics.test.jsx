@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import { AnalyticsTab } from './staff/AnalyticsTab';
 
@@ -44,7 +45,10 @@ function stubReads({ fail = false } = {}) {
 const card = (name) => screen.getByRole('region', { name });
 
 describe('Staff Analytics tab', () => {
-  beforeEach(() => localStorage.setItem('waves_admin_token', 'synthetic-token'));
+  beforeEach(() => {
+    _resetAdminReadCacheForTests();
+    localStorage.setItem('waves_admin_token', 'synthetic-token');
+  });
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();

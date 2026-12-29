@@ -6,6 +6,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EntriesTab } from "./staff/EntriesTab";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
 const row = (id, tech_name) => ({ id, tech_name, entry_type: "shift", status: "completed", duration_minutes: 480 });
@@ -15,7 +16,7 @@ beforeEach(() => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
   localStorage.setItem("waves_admin_user", JSON.stringify({ role: "admin" }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+afterEach(() => { _resetAdminReadCacheForTests(); cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe("entries load order", () => {
   it("keeps the newer technician's rows when an older response lands late", async () => {

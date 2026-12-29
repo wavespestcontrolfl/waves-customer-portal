@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TimeTrackingPage from "./TimeTrackingPage";
 import NewsletterPage from "./NewsletterPage";
 import AccountingPage from "./AccountingPage";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
@@ -20,6 +21,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  _resetAdminReadCacheForTests();
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();

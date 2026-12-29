@@ -18441,7 +18441,7 @@
       "module": "staff",
       "ui": {
         "file": "client/src/pages/admin/staff/EntriesTab.jsx",
-        "line": 50,
+        "line": 123,
         "handler": "EntriesTab"
       },
       "operation": {
@@ -18450,11 +18450,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "OCF8Eo2guFWwBGSqqXS4s3ir4jjg3thBDIq1WMFYGsY",
+      "reviewedFingerprint": "yN9kYe_fO0MNTldlsGpdiL1OzcrPGj6JG4aHSTRzf1I",
       "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (2dbfd3d1a8fcee3216a30b1f) to client/src/pages/admin/staff/EntriesTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Staff entries or documents view. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+      ]
     },
     {
       "id": "6f099a4bb23aab31ec501351",
@@ -25670,7 +25674,7 @@
       "module": "staff",
       "ui": {
         "file": "client/src/pages/admin/staff/DocumentsTab.jsx",
-        "line": 102,
+        "line": 112,
         "handler": "DocumentsTab"
       },
       "operation": {
@@ -25679,11 +25683,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "MFhDzR1kPvtJxZxFknhKRJlzTbXLB4SwuOZU02mCNTE",
+      "reviewedFingerprint": "HKadA4B5GaIr6D4Xo85p53NYhRZ8fuy2LOBUUbWAmZY",
       "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (8e4fc12bd008bfea57070538) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Staff entries or documents view. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+      ]
     },
     {
       "id": "9ad4f1fe422fe881fa53bd2b",

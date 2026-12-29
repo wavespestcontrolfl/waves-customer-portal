@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import { DocumentsTab } from './staff/DocumentsTab';
 
@@ -22,6 +23,7 @@ const rowOf = (title) => screen.getByText(title).closest('tr');
 
 describe('Staff document list', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-21T17:00:00Z'));
     localStorage.setItem('waves_admin_token', 'synthetic-token');
