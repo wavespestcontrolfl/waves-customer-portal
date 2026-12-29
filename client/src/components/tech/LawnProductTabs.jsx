@@ -1,7 +1,8 @@
 // client/src/components/tech/LawnProductTabs.jsx
 //
-// The lawn sheet's products (owner 2026-12-28): Herbicide, Fungicide, Insecticide, Fertilizer. A tap on a card saves the product, a second
-// takes it off, and it stays when the tab changes: its amount is on its card and its tab counts it. Under the cards, only what the tab's own
+// The lawn sheet's products (owner 2026-12-28): Herbicide, Fungicide, Insecticide, Fertilizer. Each tab is a list with pictures (owner
+// 2026-12-29): this month's, what is in stock, then what is out, folded. A tap on a row saves the product, a second takes it off, and it
+// stays when the tab changes: its amount is on its row and its tab counts it. Under the list, only what the tab's own
 // products ask: the gallons each tank sprayed, the amount of what was spread, and how one the plan did not bring went down. Every rule and
 // number is the sheet's (FastCompleteLawnSheet.jsx); this file draws them.
 import React, { useId, useState } from 'react';
@@ -11,30 +12,57 @@ import GallonsPicker from './GallonsPicker';
 import { QuickOrderButton, QuickOrderNotice, useQuickOrders } from './QuickOrder';
 import { fieldName } from '../../lib/field-names';
 import { hasAmount } from '../../lib/fast-complete-products';
-import { PRODUCT_TABS, isByHand, isExact, productsForTab, stockState, tabOf, tankKeyOf, takesSurfactant } from '../../lib/lawn-product-tabs';
+import { PRODUCT_TABS, isByHand, isExact, needsSurfactant, productSections, productsForTab, stockState, tabOf, tankKeyOf } from '../../lib/lawn-product-tabs';
 
 const STOCK = { low: 'Low stock', out: 'Out of stock' };
 const sameId = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
 // A note says which product it is about, once.
 const noteText = ({ name }, note) => ([name, fieldName(name)].some((said) => note.toLowerCase().startsWith(said.toLowerCase())) ? note : `${fieldName(name)}: ${note}`);
 
-function ProductCard({ product, entry, withSurfactant, surfactantOn, locked, quick, onTap, onSurfactant }) {
+function ProductRow({ product, entry, underOut = false, surfactant, locked, quick, onTap, onSurfactant }) {
   const stock = stockState(product);
   const name = fieldName(product.name);
   const on = !!entry;
+  const said = STOCK[underOut ? '' : stock];
   return (
-    <div className={cn('tech-product-card', on && 'tech-product-card--on', stock === 'out' && 'tech-product-card--out')}>
+    <div className={cn('tech-product-row', on && 'tech-product-row--on', stock === 'out' && 'tech-product-row--out')}>
       <ProductTileButton
-        row={{ productId: product.id, name }} added={on} disabled={locked} ariaProps={{ 'aria-pressed': on }} onClick={onTap}
-        detail={<>{on && <span className="tech-product-card-amount">{entry.detail}</span>} {stock && <span className="tech-product-card-stock">{STOCK[stock]}</span>}</>}
+        row={{ productId: product.id, name }} added={on} disabled={locked} ariaProps={{ 'aria-pressed': on }} onClick={onTap} pictureSize={56}
+        detail={<>{on && <span className="tech-product-row-amount">{entry.detail}</span>} {said && <span className="tech-product-row-stock">{said}</span>}</>}
       />
-      {withSurfactant && (
-        <label className="tech-product-card-box">
-          <Checkbox checked={on && surfactantOn} disabled={locked} onChange={onSurfactant} aria-label={`Surfactant with ${name}`} />
+      <QuickOrderButton productId={product.id} name={name} quick={quick} />
+      {on && surfactant.id && needsSurfactant(product) && (
+        <label className="tech-product-row-box">
+          <Checkbox checked={surfactant.on} disabled={locked} onChange={onSurfactant} aria-label={`Surfactant with ${name}`} />
           <span>Surfactant</span>
         </label>
       )}
-      <QuickOrderButton productId={product.id} name={name} quick={quick} />
+    </div>
+  );
+}
+
+function ProductRows({ title, products, draw }) {
+  if (!products.length) return null;
+  return (
+    <section aria-label={title}>
+      <h4 className="tech-product-list-title">{title}</h4>
+      <div className="tech-product-list">{products.map((product) => draw(product))}</div>
+    </section>
+  );
+}
+
+// What is out, folded to one line. One that is on the visit stays in sight.
+function OutOfStock({ products, isOn, draw }) {
+  const [open, setOpen] = useState(false);
+  if (!products.length) return null;
+  const shown = open ? products : products.filter(isOn);
+  return (
+    <div className="tech-product-list tech-product-list--out">
+      <button type="button" className="u-focus-ring tech-product-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>Out of stock</span>
+        <span className="u-nums">{products.length} <span aria-hidden="true" className="tech-product-fold-mark">›</span></span>
+      </button>
+      {shown.map((product) => draw(product, true))}
     </div>
   );
 }
@@ -88,16 +116,24 @@ function TabAsks({ entries, boxed, locked, onGallons, onAmount, onChange }) {
 /**
  * `entries`: the rows on the visit, `{ row, shown, detail, rate, byGallons, gallons, most, how }`. `surfactant`: the product the boxes add, or null.
  * `notesOf(row)`: what must stay in sight while a product is on the visit, whichever tab is open.
- * `onToggle(product)`, `onSurfactant(product)`, `onGallons(entry, patch)`, `onAmount(entry, patch)`, `onChange(entry, patch)`.
+ * `onToggle(product)`, `onSurfactant()`, `onGallons(entry, patch)`, `onAmount(entry, patch)`, `onChange(entry, patch)`.
  */
 export default function LawnProductTabs({ request, catalog, monthIds, entries, surfactant, notesOf, locked, onToggle, onSurfactant, onGallons, onAmount, onChange }) {
   const [tab, setTab] = useState(PRODUCT_TABS[0]);
-  // The boxes' surfactant, while a product on the visit has its box. One that no box shows has a card, to take it off by.
-  const boxed = entries.some(({ row }) => takesSurfactant(row)) && entries.find(({ row }) => sameId(row.productId, surfactant?.id));
+  // The boxes' surfactant, while a product on the visit has its box. One that no box shows has a row, to take it off by.
+  const boxed = entries.some(({ row }) => needsSurfactant(row)) && entries.find(({ row }) => sameId(row.productId, surfactant?.id));
   const own = entries.filter((entry) => entry !== boxed);
   const inTab = (list, name) => list.filter(({ row }) => tabOf(row.product || row) === name);
   const products = productsForTab(tab, { catalog, monthIds, onIds: own.map(({ row }) => row.productId) });
   const quick = useQuickOrders(request, products.map((product) => product.id));
+  const sections = productSections(products, monthIds);
+  const entryFor = (product) => own.find(({ row }) => sameId(row.productId, product.id));
+  const draw = (product, underOut) => (
+    <ProductRow
+      key={product.id} product={product} entry={entryFor(product)} underOut={underOut} locked={locked} quick={quick} onTap={() => onToggle(product)}
+      surfactant={{ id: surfactant?.id, on: !!boxed }} onSurfactant={onSurfactant}
+    />
+  );
   return (
     <>
       <Tabs value={tab} onValueChange={setTab} className="tech-product-tabs">
@@ -105,14 +141,10 @@ export default function LawnProductTabs({ request, catalog, monthIds, entries, s
           {PRODUCT_TABS.map((name) => <Tab key={name} value={name}>{name}{inTab(own, name).length > 0 && <span className="u-nums tech-product-tab-count"> {inTab(own, name).length}</span>}</Tab>)}
         </TabList>
         <TabPanel key={tab} value={tab}>
-          <div className="u-scroll-strip tech-product-cards">
-            {products.map((product) => (
-              <ProductCard
-                key={product.id} product={product} entry={own.find(({ row }) => sameId(row.productId, product.id))} locked={locked} quick={quick} onTap={() => onToggle(product)}
-                withSurfactant={!!surfactant && takesSurfactant(product)} surfactantOn={!!boxed} onSurfactant={() => onSurfactant(product)}
-              />
-            ))}
-          </div>
+          <ProductRows title="This month" products={sections.month} draw={draw} />
+          <ProductRows title="In stock" products={sections.inStock} draw={draw} />
+          <ProductRows title="Not counted" products={sections.uncounted} draw={draw} />
+          <OutOfStock products={sections.out} isOn={(product) => !!entryFor(product)} draw={draw} />
           <TabAsks entries={inTab(entries, tab)} boxed={boxed} locked={locked} onGallons={onGallons} onAmount={onAmount} onChange={onChange} />
         </TabPanel>
       </Tabs>

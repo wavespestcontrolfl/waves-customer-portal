@@ -147,7 +147,7 @@ import { newSodOf, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { MAX_GALLONS, convertAmount, gallonsDose, gallonsOf, isGallonSpot, withLawnGallons } from '../../lib/lawn-weed-gallons';
-import { inSharedWater, keepTankGallons, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
+import { inSharedWater, keepTankGallons, needsSurfactant, surfactantOf, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
 import LawnProductTabs from './LawnProductTabs';
 import { areaRateOf, tankRateOf } from '../../lib/spray-gallons';
 import { MOST_LAWN_GALLONS, atLawnSize, dialText, inUsageUnit, lawnRateText, lawnSizeWarnings, lawnTank, rateWorkedOut, spotAmountText, visitLawnSqft } from '../../lib/lawn-sheet-rows';
@@ -2183,16 +2183,12 @@ function useProductTaps({ ctx, catalog, products, surfactant }) {
     else pickProduct(product);
   };
   const remove = (id) => {
-    const others = rows.some((row) => !sameId(row.productId, id) && takesSurfactant(row));
+    const others = rows.some((row) => !sameId(row.productId, id) && needsSurfactant(row));
     removeRow(rows.find((row) => sameId(row.productId, id)).productId);
-    if (surfactant && takesSurfactant(rows.find((row) => sameId(row.productId, id))) && !others && has(surfactant.id)) removeRow(surfactant.id);
+    if (surfactant && needsSurfactant(rows.find((row) => sameId(row.productId, id))) && !others && has(surfactant.id)) removeRow(surfactant.id);
   };
   const toggle = (product) => (has(product.id) ? remove(product.id) : add(product));
-  const toggleSurfactant = (product) => {
-    if (!has(product.id)) add(product);
-    else if (has(surfactant.id)) { removeRow(surfactant.id); return; }
-    if (!has(surfactant.id)) add(surfactant);
-  };
+  const toggleSurfactant = () => (has(surfactant.id) ? removeRow(surfactant.id) : add(surfactant));
   return { toggle, toggleSurfactant };
 }
 
