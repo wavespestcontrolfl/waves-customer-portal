@@ -28,22 +28,27 @@ function calendarDay(year, month, date) {
   return day === `${year}-${String(month).padStart(2, '0')}-${String(date).padStart(2, '0')}` ? day : null;
 }
 
-// With no year typed, the last time that day or month came round.
-function dated(month, date, typedYear, today) {
+// With no year typed: the last time it came round, or with `ahead` (a calendar) the nearest time, past or coming.
+function yearMeant(startIn, today, ahead) {
   const thisYear = Number(today.slice(0, 4));
-  if (typedYear) return calendarDay(Number(typedYear) + (Number(typedYear) < 100 ? 2000 : 0), month, date);
-  const day = calendarDay(thisYear, month, date);
-  return day && day <= today ? day : calendarDay(thisYear - 1, month, date);
+  const years = [thisYear, thisYear - 1, ...(ahead ? [thisYear + 1] : [])].filter((year) => startIn(year) && (ahead || startIn(year) <= today));
+  const away = (year) => Math.abs(ms(startIn(year)) - ms(today));
+  if (ahead) years.sort((a, b) => away(a) - away(b));
+  return years[0] ?? thisYear;
 }
 
-function monthTyped(word, typedYear, today) {
+function dated(month, date, typedYear, { today, ahead }) {
+  if (typedYear) return calendarDay(Number(typedYear) + (Number(typedYear) < 100 ? 2000 : 0), month, date);
+  return calendarDay(yearMeant((year) => calendarDay(year, month, date), today, ahead), month, date);
+}
+
+function monthTyped(word, typedYear, { today, ahead }) {
   const index = monthIndex(word);
-  const run = monthRun(Number(typedYear || today.slice(0, 4)), index);
-  return typedYear || run.from <= today ? run : monthRun(Number(today.slice(0, 4)) - 1, index);
+  return monthRun(Number(typedYear) || yearMeant((year) => monthRun(year, index).from, today, ahead), index);
 }
 
 function unitRun(which, unit, today) {
-  const back = which === 'last' ? 1 : 0;
+  const back = { last: 1, this: 0, next: -1 }[which];
   const [year, month] = today.split('-').map(Number);
   if (unit === 'year') return yearRun(year - back);
   if (unit === 'month') return monthRun(year, month - 1 - back);
@@ -51,9 +56,11 @@ function unitRun(which, unit, today) {
   return { from: monday, to: shift(monday, 6) };
 }
 
-// "last friday", and "friday" itself on a Friday, is the latest one before or on today.
-function weekdayRun(which, name, today) {
+// "last friday" is the latest one before today, "next friday" the first one after it. "This friday" is the latest, or
+// with `ahead` the coming one, today counted.
+function weekdayRun(which, name, { today, ahead }) {
   const back = (new Date(ms(today)).getUTCDay() - WEEKDAYS.indexOf(name) + 7) % 7;
+  if (which === 'next' || (which === 'this' && ahead)) return oneDay(shift(today, back || which === 'next' ? 7 - back : 0));
   return oneDay(shift(today, -(which === 'last' && back === 0 ? 7 : back)));
 }
 
@@ -67,36 +74,37 @@ const WAYS = [
   ['slashed', '(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?'],
   ['month day', `${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?(?:,? ${YEAR})?`],
   ['month', `${MONTH} ${YEAR}`],
-  ['back', "(today|yesterday)(?:'s)?"],
-  ['unit', '(this|last) (week|month|year)'],
+  ['back', "(today|yesterday|tomorrow)(?:'s)?"],
+  ['unit', '(this|last|next) (week|month|year)'],
   ['count', '(?:last|past) (\\d{1,3}) (day|week|month|year)s?'],
-  ['weekday', `(last|this) (${WEEKDAYS.join('|')})`],
+  ['weekday', `(last|this|next) (${WEEKDAYS.join('|')})`],
   ['month', `(?:in|since|before|after|during) ${MONTH}`],
   ['last month named', `(?:(?:in|since|before|after|during) )?last ${MONTH}`],
   ['month', `(${PLAIN_MONTHS})`],
 ].map(([kind, way]) => [kind, new RegExp(`(?<![\\p{L}\\p{N}/#$-])${way}(?![\\p{L}\\p{N}/-])`, 'iu')]);
 
 // What the typed parts of one way mean: a day, a run of days, or null when it is not on the calendar.
-function meaning(kind, [a, b, c], today) {
+function meaning(kind, [a, b, c], when) {
+  const { today } = when;
   switch (kind) {
     case 'iso': return calendarDay(Number(a), Number(b), Number(c));
-    case 'slashed': return dated(Number(a), Number(b), c, today);
-    case 'month day': return dated(monthIndex(a) + 1, Number(b), c, today);
-    case 'month': return monthTyped(a, b, today);
-    case 'back': return shift(today, a === 'today' ? 0 : -1);
+    case 'slashed': return dated(Number(a), Number(b), c, when);
+    case 'month day': return dated(monthIndex(a) + 1, Number(b), c, when);
+    case 'month': return monthTyped(a, b, when);
+    case 'back': return shift(today, { today: 0, yesterday: -1, tomorrow: 1 }[a]);
     case 'unit': return unitRun(a, b, today);
     case 'count': return { from: shift(today, -a * DAYS_IN[b]), to: today };
-    case 'weekday': return weekdayRun(a, b, today);
+    case 'weekday': return weekdayRun(a, b, when);
     // Said in December, "last december" is a year ago.
-    default: return monthTyped(a, monthIndex(a) === Number(today.slice(5, 7)) - 1 ? today.slice(0, 4) - 1 : null, today);
+    default: return monthTyped(a, monthIndex(a) === Number(today.slice(5, 7)) - 1 ? today.slice(0, 4) - 1 : null, { today });
   }
 }
 
 // The first way that reads: where it stands in the text and what it means.
-function firstRun(text, today) {
+function firstRun(text, when) {
   for (const [kind, pattern] of WAYS) {
     const found = pattern.exec(text);
-    const run = found && meaning(kind, found.slice(1).map((part) => part?.toLowerCase()), today);
+    const run = found && meaning(kind, found.slice(1).map((part) => part?.toLowerCase()), when);
     if (run) return { at: found.index, end: found.index + found[0].length, run: typeof run === 'string' ? oneDay(run) : run };
   }
   return null;
@@ -115,13 +123,15 @@ function bounded(word, { from, to }) {
 }
 
 // 'invoice since dec 1' -> { from: '2026-12-01', to: null, words: 'invoice' }. No day typed: both null, words as typed.
-function readSearchPeriod(raw, today) {
+// `ahead` is for a calendar, where "jan 5" said in December is next week.
+function readSearchPeriod(raw, today, { ahead = false } = {}) {
+  const when = { today, ahead };
   const text = cleanSearchInput(raw);
-  const first = firstRun(text, today);
+  const first = firstRun(text, when);
   if (!first) return { from: null, to: null, words: text };
   const lead = LEAD.exec(text.slice(0, first.at)) || START.exec(text.slice(first.at, first.end));
   let { run, end } = first;
-  const second = firstRun(text.slice(end), today);
+  const second = firstRun(text.slice(end), when);
   if (second && THROUGH.test(text.slice(end, end + second.at)) && second.run.to >= run.from) {
     run = { from: run.from, to: second.run.to };
     end += second.end;

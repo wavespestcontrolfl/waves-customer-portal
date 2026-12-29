@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { readSearchPeriod } from "@search-period";
 import { normalizeSearchText } from "@search-query";
 import { etDateString } from "../../../lib/timezone";
 
@@ -24,26 +25,16 @@ const LISTS = [
   ["sent_group", "Sent", /\bsent\b/],
 ];
 
-const DAY = 86400000;
-const within = (from, to = 0) => (at, now) => now - at <= from * DAY && now - at >= to * DAY;
-const dayOf = (at) => etDateString(new Date(at));
-const monthOf = (at) => dayOf(at).slice(0, 7);
-function monthBefore(at) {
-  const [year, month] = monthOf(at).split("-").map(Number);
-  return month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, "0")}`;
-}
-// The day before the ET date, counted on the calendar so a clock change cannot skip or repeat one.
-const yesterdayOf = (now) => new Date(Date.parse(`${dayOf(now)}T12:00:00Z`) - DAY).toISOString().slice(0, 10);
+// "30 days", "week" and "month" alone mean the last 30 days, this week and this month.
+const inFull = (text) => text
+  .replace(/(?<!\b(?:last|past) )\b(\d{1,3} days?)\b/i, "last $1")
+  .replace(/(?<!\b(?:this|last|next) |\d )\b(?:past )?(week|month)\b/i, "this $1");
+const readPeriod = (text, now) => readSearchPeriod(inFull(text), etDateString(new Date(now)));
 
-const PERIODS = [
-  [/\b(?:last |past )?(\d{1,3}) days?\b/, (found) => within(Number(found[1]))],
-  [/\btoday\b/, () => (at, now) => dayOf(at) === dayOf(now)],
-  [/\byesterday\b/, () => (at, now) => dayOf(at) === yesterdayOf(now)],
-  [/\blast week\b/, () => within(14, 7)],
-  [/\b(?:this |past )?week\b/, () => within(7)],
-  [/\blast month\b/, () => (at, now) => monthOf(at) === monthBefore(now)],
-  [/\b(?:this )?month\b/, () => (at, now) => monthOf(at) === monthOf(now)],
-];
+const inPeriod = ({ from, to }, at) => {
+  const day = etDateString(new Date(at));
+  return (!from || day >= from) && (!to || day <= to);
+};
 
 const SORTS = [
   ["oldest", /\boldest( first)?\b/],
@@ -55,48 +46,56 @@ const SORTS = [
 export const estimateListWords = (list) => LISTS.find(([key]) => key === list)?.[1] || "";
 
 // `list` is "all" and `period` and `sort` are null when nothing typed asks for one.
-export function readEstimateSearch(text) {
+export function readEstimateSearch(text, now = Date.now()) {
   let words = normalizeSearchText(text);
   const take = (re) => {
     const found = words.match(re);
     if (found) words = words.replace(re, " ");
     return found;
   };
-  const list = LISTS.find(([, , re]) => take(re))?.[0] || "all";
-  let period = null;
-  for (const [re, toPeriod] of PERIODS) {
-    const found = !period && take(re);
-    if (found) period = toPeriod(found);
-  }
+  // "Call today" is a list, not a day.
+  const callToday = take(LISTS[0][2]);
+  const { from, to, words: undated } = callToday ? { words } : readPeriod(text, now);
+  words = normalizeSearchText(undated);
+  const list = callToday ? LISTS[0][0] : LISTS.find(([, , re]) => take(re))?.[0] || "all";
+  const period = from || to ? { from, to } : null;
   const sort = SORTS.find(([, re]) => take(re))?.[0] || null;
   const asks = list !== "all" || Boolean(period || sort);
   return { list, period, sort, asks, words: words.trim().replace(/\s+/g, " ") };
 }
 
+// "840", "$1,284" or "96.50" alone finds a quote for that amount; with no cents typed, any cents. Beside other words a
+// number is a house number.
+export function isTypedAmount(amounts, text) {
+  const [, dollars, cents] = /^\$?([\d,]+)(\.\d{1,2})?$/.exec(text.trim()) || [];
+  if (!dollars) return false;
+  const typed = Number(dollars.replace(/,/g, "") + (cents || ""));
+  return typed > 0 && amounts.some((amount) => (cents ? Number(amount) : Math.floor(Number(amount))) === typed);
+}
+
 // What is left to look for in the leads. An order ("oldest") or a period ("this month") narrows the leads read; neither
 // is a name.
-export function leadSearchWords(text) {
-  const period = readEstimateSearch(text).period && PERIODS.find(([re]) => re.test(text.toLowerCase()));
-  return [...SORTS.map(([, re]) => re), ...(period ? [period[0]] : [])]
-    .reduce((words, re) => words.replace(new RegExp(re.source, "gi"), " "), text).trim().replace(/\s+/g, " ");
+export function leadSearchWords(text, now = Date.now()) {
+  const undated = readEstimateSearch(text, now).period ? readPeriod(text, now).words : text;
+  return SORTS.reduce((words, [, re]) => words.replace(new RegExp(re.source, "gi"), " "), undated).trim().replace(/\s+/g, " ");
 }
 
 // Whether a lead came in during the typed period. One whose own name or address holds the typed words always counts.
-export function leadInPeriod(lead, { period }, text, now = Date.now()) {
+export function leadInPeriod(lead, { period }, text) {
   if (!period) return true;
   const own = normalizeSearchText([lead.first_name, lead.last_name, lead.address, lead.city].filter(Boolean).join(" "));
-  return period(Date.parse(lead.first_contact_at || lead.created_at), now) || own.includes(normalizeSearchText(text));
+  return inPeriod(period, lead.first_contact_at || lead.created_at) || own.includes(normalizeSearchText(text));
 }
 
 // Whether the search finds an estimate. A row whose own name or address holds the typed words always counts, so
 // "Lost Creek Drive" finds the street as well as the lost list.
-export function estimateSearchFinds(estimate, text, typed, { inList, matchesText, now = Date.now() }) {
+export function estimateSearchFinds(estimate, text, typed, { inList, matchesText }) {
   const shown = typed.list === "archived" || !estimate.archivedAt;
   if (text.trim() && shown && matchesText(estimate, text)) return true;
   if (text.trim() && !typed.asks) return false;
   // Words beside a bare period or order search every live quote, as a plain name search does.
   const listed = typed.list === "all" && typed.words ? !estimate.archivedAt : inList(estimate, typed.list);
   if (!listed) return false;
-  if (typed.period && !(estimate.createdAt && typed.period(new Date(estimate.createdAt).getTime(), now))) return false;
+  if (typed.period && !(estimate.createdAt && inPeriod(typed.period, estimate.createdAt))) return false;
   return matchesText(estimate, typed.words);
 }
