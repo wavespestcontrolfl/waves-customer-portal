@@ -828,15 +828,15 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
       date: /^\d{4}-\d{2}-\d{2}$/.test(visitDay || '') ? visitDay : new Date(),
       yard,
     });
-    // Every tip this customer was ever sent, with no cut-off: the picker
-    // repeats none until all were seen (owner 2026-12-24).
+    // Every tip and blog post this customer was ever sent, with no cut-off:
+    // neither repeats until all were seen (owner 2026-12-24, 2026-12-29).
     let sentRows = [];
     let prefs = null;
     if (svc.customer_id) {
       [sentRows, prefs] = await Promise.all([
         db('service_records')
           .where({ customer_id: svc.customer_id })
-          .whereRaw("structured_notes->'techTips' IS NOT NULL")
+          .whereRaw("(structured_notes->'techTips' IS NOT NULL OR structured_notes->'blogPost' IS NOT NULL)")
           // "sent" means the customer could open it: typedReportDelivery is
           // frozen only for non-auto_send postures (review_only /
           // internal_only / disabled), which reports-public 404s.
@@ -844,7 +844,7 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
           // an incomplete closeout freezes its picks but delivers no report
           .whereRaw("COALESCE(structured_notes->>'visitOutcome', '') <> 'incomplete'")
           .orderBy('service_date', 'desc')
-          .select('service_date', db.raw("structured_notes->'techTips' AS tech_tips"))
+          .select('service_date', db.raw("structured_notes->'techTips' AS tech_tips"), db.raw("structured_notes->'blogPost'->>'url' AS blog_post_url"))
           .catch(() => []),
         // The real settings, never irrigation_system (defaults on since
         // 20260828000002 — proves nothing about the schedule the tip asks for).
@@ -863,11 +863,16 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
         .filter((tip) => tip?.id && day)
         .map((tip) => [tip.id, day]);
     }).reverse());
+    const lastSentPosts = Object.fromEntries(sentRows
+      .filter((row) => row.blog_post_url)
+      .map((row) => [row.blog_post_url, dateOnlyString(row.service_date) || ''])
+      .reverse());
     res.json({
       available: true,
       completionChoicesEnabled,
       ...library,
       lastSent,
+      lastSentPosts,
       conditions: { irrigation_on_file: irrigationSettingsOnFile(prefs) },
       ...(completionChoicesEnabled ? { previousRecommendations } : {}),
       // Tips with facts: what the tips were matched to, for the picker's

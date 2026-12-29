@@ -126,8 +126,12 @@ function tipsForService(library) {
 /** The tip a sheet starts with, or ''. */
 export const suggestedTipId = (library) => tipsForService(library)[0]?.id || '';
 
-/** The post that goes with the starting tip: its own, else the first one this service's tips link to. */
+/**
+ * The post that goes with the starting tip: its own, else the first one this service's tips link to. One this customer
+ * already had waits until every other was sent; then the one sent longest ago comes back (owner 2026-12-29).
+ */
 export function suggestedPost(library) {
-  const tip = tipsForService(library).find(({ id }) => library?.blogPosts?.[id]);
-  return library?.blogPosts?.[suggestedTipId(library)] || (tip && library.blogPosts[tip.id]) || null;
+  const posts = tipsForService(library).map(({ id }) => library?.blogPosts?.[id]).filter(Boolean);
+  const sent = library?.lastSentPosts || {};
+  return posts.sort((a, b) => String(sent[a.url] || '').localeCompare(String(sent[b.url] || '')))[0] || null;
 }
