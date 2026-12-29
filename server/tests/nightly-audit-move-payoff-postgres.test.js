@@ -56,10 +56,17 @@ postgres('did past moves pay off', () => {
     old_scheduled_date: '2026-12-17', new_scheduled_date: DONE_DAY, new_technician_id: technicianId,
     route_metrics_snapshot: { current_detour_minutes: 40, candidate_detour_minutes: after, drive_saving_minutes: 40 - after, ...metrics },
     constraints_checked: constraints, ...extra });
-  const trip = (from, to, minutes, sequence, jobId = null) => trx('mileage_log').insert({ vehicle_id: 'fixture-truck', trip_date: DONE_DAY,
-    technician_id: technicianId,
-    distance_miles: 5, duration_minutes: minutes, trip_sequence: sequence, job_id: jobId,
-    start_lat: from.lat, start_lng: from.lng, end_lat: to.lat, end_lng: to.lng });
+  // `sequence` is the order driven; the log's own number is the order saved.
+  const trip = async (from, to, minutes, sequence, jobId = null, saved = sequence) => {
+    const tripId = randomUUID();
+    const endedAt = `${DONE_DAY}T${14 + sequence}:00:00Z`;
+    await trx('bouncie_webhook_log').insert({ event_type: 'trip-end', vehicle_imei: 'fixture-truck', received_at: endedAt,
+      payload: JSON.stringify({ transactionId: tripId, end: { timestamp: endedAt } }) });
+    await trx('mileage_log').insert({ vehicle_id: 'fixture-truck', trip_date: DONE_DAY, bouncie_trip_id: tripId,
+      technician_id: technicianId,
+      distance_miles: 5, duration_minutes: minutes, trip_sequence: saved, job_id: jobId,
+      start_lat: from.lat, start_lng: from.lng, end_lat: to.lat, end_lng: to.lng });
+  };
   // In, then out, so that the visit really adds `added` minutes.
   const drive = async (id, added) => {
     await trip(A, HOME, 10, 1, id);
@@ -142,6 +149,17 @@ postgres('did past moves pay off', () => {
     expect(await skips()).toEqual({ no_trip: 1 });
     await trx('technicians').where({ id: technicianId }).update({ bouncie_imei: 'fixture-truck' });
     expect((await run()).measured).toHaveLength(1);
+  });
+
+  test('trips are paired in the order they were driven, not the order they were saved', async () => {
+    const id = await visit();
+    await move(id);
+    // The drive to the visit reached the log last.
+    await trip(HOME, B, 12, 2, null, 1);
+    await trip(A, HOME, 10, 1, id, 2);
+    expect((await run()).measured).toHaveLength(1);
+    await trx('bouncie_webhook_log').where({ vehicle_imei: 'fixture-truck' }).del();
+    expect(await skips()).toEqual({ no_order: 1 });
   });
 
   test('missing trips are never guessed', async () => {

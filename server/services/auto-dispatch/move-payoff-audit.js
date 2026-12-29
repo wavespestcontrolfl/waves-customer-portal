@@ -13,6 +13,7 @@ const { driveMin, haversine } = require('./geo');
 const { toDateStr } = require('./dates');
 const { countList } = require('./skip-reasons-audit');
 const { resolveVisitPin, visitsWithPins, MATCH_RADIUS_METERS } = require('../bouncie-visit-proof');
+const { loadTripEndTimes } = require('../bouncie-mileage');
 const { distanceMeters } = require('../gps-arrival-detector');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 
@@ -26,6 +27,7 @@ const UNMEASURED_TEXT = {
   no_address: 'no map location for the address',
   no_trip: 'no matching GPS trip',
   more_drives: 'driven to more than once that day',
+  no_order: 'the order of the GPS trips that day is not known',
 };
 
 const finite = (value) => (value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null);
@@ -101,6 +103,7 @@ function measure(move, { savedMinutes, tripsByDay, homes, pins }) {
   // Left and came back: the drives in between are not all on record as this visit's.
   if (arrivals > 1) return { skip: 'more_drives' };
   const trips = tripsByDay.find((list) => list.some(isHere));
+  if (trips?.some((trip) => !trip.endedAt)) return { skip: 'no_order' };
   const added = trips ? drivenDetour(trips, isHere) : null;
   return added == null ? { skip: 'no_trip' } : { planned, actual: estimate.before - added };
 }
@@ -139,10 +142,14 @@ async function loadSameHome(conn, ids) {
 const loadPins = async (conn, ids) => new Map((await visitsWithPins(conn).whereIn('ss.id', ids))
   .map((visit) => [String(visit.id), { pin: resolveVisitPin(visit), imei: String(visit.bouncie_imei || '').trim() }]));
 
+// In the order they were driven. The log numbers trips as they are saved, and a trip can be saved late, so only the time
+// each one ended says which came next.
 async function loadTripsByDay(conn, from, to) {
-  const trips = await conn('mileage_log').whereBetween('trip_date', [from, to])
-    .orderBy(['vehicle_id', 'trip_date', 'trip_sequence', 'created_at', 'id'])
-    .select('vehicle_id', 'technician_id', 'trip_date', 'job_id', 'duration_minutes', 'start_lat', 'start_lng', 'end_lat', 'end_lng');
+  const rows = await conn('mileage_log').whereBetween('trip_date', [from, to])
+    .select('bouncie_trip_id', 'vehicle_id', 'technician_id', 'trip_date', 'job_id', 'duration_minutes', 'start_lat', 'start_lng', 'end_lat', 'end_lng');
+  const ends = await loadTripEndTimes(conn, rows);
+  const trips = rows.map((trip) => ({ ...trip, endedAt: ends.get(String(trip.bouncie_trip_id))?.getTime() || null }))
+    .sort((a, b) => a.endedAt - b.endedAt);
   const byDay = new Map();
   for (const trip of trips) {
     const key = `${trip.vehicle_id}|${toDateStr(trip.trip_date)}`;

@@ -29,6 +29,7 @@ postgres('weekly shelf count', () => {
     trx = await database.transaction();
     // CI suites share the database: whatever they left must not count here.
     await trx('product_inventory_movements').update({ created_at: new Date('2020-01-01') });
+    await trx('service_records').update({ service_date: '2020-01-01' });
   });
   afterEach(async () => { await trx.rollback(); });
   afterAll(async () => { await database.destroy(); });
@@ -70,6 +71,26 @@ postgres('weekly shelf count', () => {
     await count(id, 40, 40);
     expect(await run()).toEqual([]);
     expect((await run(new Date('2026-12-21T10:30:00Z')))[0].title).toBe('Weekly shelf count: 1 product to count');
+  });
+
+  test('a product with no stock number is ranked by the visits that reported it, and a visit with both counts once', async () => {
+    const [{ id: customerId }] = await trx('customers').insert({ first_name: 'Synthetic', last_name: 'Shelf', phone: '+12025550126',
+      email: `${randomUUID()}@example.invalid`, property_type: 'residential' }).returning('id');
+    const never = await product('Fixture Never Counted', { inventory_on_hand: null });
+    const stocked = await product('Fixture Stocked');
+    const report = async (day, status, productIds) => {
+      const [{ id }] = await trx('service_records').insert({ customer_id: customerId, service_date: day, service_type: 'Fixture', status }).returning('id');
+      for (const productId of productIds) await trx('service_products').insert({ service_record_id: id, product_id: productId, product_name: 'Fixture' });
+      return id;
+    };
+    const first = await report('2026-12-09', 'completed', [never, stocked]);
+    await trx('product_inventory_movements').insert({ product_id: stocked, movement_type: 'usage', quantity: 1, unit: 'oz',
+      service_record_id: first, created_at: LAST_WEEK });
+    await report('2026-12-10', 'completed', [never]);
+    await report('2026-12-10', 'cancelled', [stocked]);
+    await report('2026-12-14', 'completed', [stocked]);
+    const [item] = await run();
+    expect(item.detail).toMatch(/^Fixture Never Counted \(2 visits\), Fixture Stocked \(1 visit\)\./);
   });
 
   test('a delivery or a loss is not a count', async () => {

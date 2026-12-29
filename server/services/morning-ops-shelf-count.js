@@ -25,14 +25,24 @@ function weekStart(nowDate) {
   return parseETDateTime(`${etDateString(addETDays(nowDate, -sinceMonday))}T00:00`);
 }
 
-// Ranked on the weeks before Monday, so the list stays the same all week and only gets shorter.
+// Ranked on the weeks before Monday, so the list stays the same all week and only gets shorter. What a visit's report says
+// was used counts too: a product that never had a stock number has no stock movement, and needs its first count the most.
 async function mostUsed(conn, monday) {
+  const from = addETDays(monday, -USED_DAYS);
   const { rows } = await conn.raw(`
-    SELECT p.id, p.name, COUNT(DISTINCT COALESCE(m.scheduled_service_id, m.service_record_id, m.id))::int AS visits
-    FROM product_inventory_movements m JOIN products_catalog p ON p.id = m.product_id
-    WHERE m.movement_type = 'usage' AND m.created_at >= ? AND m.created_at < ?
-      AND p.active = true AND COALESCE(p.category, '') <> 'supplies'
-    GROUP BY p.id, p.name ORDER BY visits DESC, p.name LIMIT ${PRODUCTS}`, [addETDays(monday, -USED_DAYS), monday]);
+    SELECT p.id, p.name, COUNT(DISTINCT used.visit)::int AS visits
+    FROM (
+      SELECT m.product_id, COALESCE(m.scheduled_service_id, sr.scheduled_service_id, m.service_record_id, m.id) AS visit
+      FROM product_inventory_movements m LEFT JOIN service_records sr ON sr.id = m.service_record_id
+      WHERE m.movement_type = 'usage' AND m.created_at >= ? AND m.created_at < ?
+      UNION
+      SELECT sp.product_id, COALESCE(sr.scheduled_service_id, sr.id)
+      FROM service_products sp JOIN service_records sr ON sr.id = sp.service_record_id
+      WHERE sr.status = 'completed' AND sr.service_date >= ? AND sr.service_date < ?
+    ) used JOIN products_catalog p ON p.id = used.product_id
+    WHERE p.active = true AND COALESCE(p.category, '') <> 'supplies'
+    GROUP BY p.id, p.name ORDER BY visits DESC, p.name LIMIT ${PRODUCTS}`,
+  [from, monday, etDateString(from), etDateString(monday)]);
   return rows;
 }
 
