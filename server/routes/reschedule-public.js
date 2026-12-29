@@ -943,7 +943,7 @@ function rescheduleEligibleDateFor(svc) {
 // The map pin a list was built at, on the list itself. A symbol key: no payload carries it.
 const BUILT_AT = Symbol('builtAt');
 
-async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart }) {
+async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, timeOfDay, offer = false, singleMove, allowMakeRoom, makeRoomTargetStart, review = null }) {
   const booking = require('./booking');
   const { resolveBookingCoords, buildBookingAvailability, normalizeBookingServiceKey, bookInsertionOffersLive } = booking._internals;
 
@@ -1025,6 +1025,8 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
     // The visit's own technician, else the line and territory ranking.
     ...(await offerTechnicianScope(svc)),
     mintSignedOffers: false,
+    // The nightly audit reads this list (auto-dispatch/picker-audit.js): at its own time, nothing bought, other visits left out.
+    ...(review ? { today: review.today, excludeServiceIds: [svc.id, ...review.without], paidLookups: false } : {}),
   });
   if (!availability) return availability;
   availability[BUILT_AT] = { latitude: lat, longitude: lng };

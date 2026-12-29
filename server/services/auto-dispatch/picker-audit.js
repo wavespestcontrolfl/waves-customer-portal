@@ -131,34 +131,42 @@ function planTakes(pick) {
   return (date) => rules.every((takes) => takes(date));
 }
 
-// What the online pages would list for this stop now: their own builder (hours, time between stops, unassigned visits), with
-// nothing bought, no signed offer and no other visit moved.
-async function pageDays(ctx, pick, { dateFrom, dateTo, without = [] }) {
+const SURFACES = { 'booking page': 'book', estimate: 'estimate', 're-service': 'reservice' };
+const PAGE_DAYS = 14;
+
+// What the online pages would list for this stop now: their own builder (hours, time between stops, unassigned visits, the
+// route check), with nothing bought, no signed offer and no other visit moved. From today, as a page's list starts.
+async function pageDays(ctx, pick, { dateTo, without = [] }) {
   inTime(ctx);
   const geo = resolveGeo(pick);
   const booking = require('../../routes/booking')._internals;
   const [service, more] = pick.services || [pick];
   const { days } = await (ctx.build || booking.buildBookingAvailability)({
-    lat: geo.lat, lng: geo.lng, duration: minutesOf(pick), rangeFrom: dateFrom, rangeTo: dateTo, config: ctx.config, today: ctx.nowDate,
+    lat: geo.lat, lng: geo.lng, duration: minutesOf(pick), config: ctx.config, today: ctx.nowDate,
+    rangeFrom: ctx.today, rangeTo: laterOf(dateTo, shiftDateStr(ctx.today, PAGE_DAYS)),
     technicianId: pick.technician_id, excludeServiceIds: [...idsOf(pick), ...without],
     // Several services at once: the whole time counts, never one service's shorter usual time.
     ...(more ? {} : { serviceKey: booking.normalizeBookingServiceKey(service.service_type), serviceIdentity: { catalogServiceKey: service.service_key_snapshot || null, serviceType: service.service_type || null } }),
-    expandOpenDays: true, selfServeNotice: true, capacityPlacement: booking.bookInsertionOffersLive(),
-    paidLookups: false, allowMakeRoom: false, mintSignedOffers: false, verifiedOnly: true,
+    surface: SURFACES[pick.from], expandOpenDays: true, selfServeNotice: true, capacityPlacement: booking.bookInsertionOffersLive(),
+    bookArrivalGrace: pick.from !== 'estimate', paidLookups: false, allowMakeRoom: false, mintSignedOffers: false,
   });
   return days;
 }
 
-// The same days as the reschedule page lists them: its whole range, then its late-move limit and its drive limit.
-async function reschedulePageDays(ctx, pick, inPlan, without) {
-  const { loadById, bookingRange, applyMoveLimit, applyDriveLimit } = require('../../routes/reschedule-public')._internals;
-  const range = bookingRange(ctx.config, ctx.nowDate);
-  const days = (await pageDays(ctx, pick, { dateFrom: range.rangeFrom, dateTo: range.rangeTo, without })).filter((day) => inPlan(day.date));
-  const visit = await loadById(pick.id, ctx.conn);
+// The reschedule page's list for a moved visit, built by the page itself: its whole range, then its late-move and drive limits.
+async function reschedulePageDays(ctx, pick, without = []) {
+  inTime(ctx);
+  const page = require('../../routes/reschedule-public')._internals;
+  const range = page.bookingRange(ctx.config, ctx.nowDate);
+  const geo = resolveGeo(pick);
+  // The pin is known, so the page never looks the address up; services moved together are one stop.
+  const visit = { ...await page.loadById(pick.id, ctx.conn), latitude: geo.lat, longitude: geo.lng, estimated_duration_minutes: minutesOf(pick) };
   const limit = await moveLimits.loadMoveLimit(visit, { database: ctx.conn, now: ctx.nowDate });
-  const list = { days, slots: [] };
+  const list = await (ctx.build || page.buildAvailabilityForService)(visit, {
+    ...range, config: ctx.config, offer: !limit?.lastDate, allowMakeRoom: false, review: { today: ctx.nowDate, without: [...idsOf(pick), ...without] },
+  });
   // A pick is a visit still to come, so never one the page treats as missed.
-  return applyDriveLimit(visit, { missed: false }, applyMoveLimit(limit, list, list, range)).availability.days;
+  return page.applyDriveLimit(visit, { missed: false }, page.applyMoveLimit(limit, list, list, range)).availability.days;
 }
 
 // The times a customer could still take that add no more than `most` minutes: from tomorrow, on dates their page and their
@@ -167,7 +175,7 @@ async function offered(ctx, times, pick, range, most) {
   const inPlan = planTakes(pick);
   const taken = times.filter((slot) => slot.date > ctx.today && slot.detour_minutes <= most && ctx.takes(pick.from)(slot.date) && inPlan(slot.date));
   if (!taken.length) return taken;
-  const days = pick.from === 'reschedule' ? await reschedulePageDays(ctx, pick, inPlan, range.without) : await pageDays(ctx, pick, range);
+  const days = pick.from === 'reschedule' ? await reschedulePageDays(ctx, pick, range.without) : await pageDays(ctx, pick, range);
   const listed = new Set(days.flatMap((day) => day.slots.map((slot) => `${day.date}|${startOf(slot.start_time)}`)));
   return taken.filter((slot) => listed.has(`${slot.date}|${startOf(slot.start_time)}`));
 }

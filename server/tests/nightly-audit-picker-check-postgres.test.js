@@ -27,7 +27,7 @@ const NEAR_DAY = '2097-06-12';
 const HQ = { lat: 27.4330885, lng: -82.4056801 };
 const EAST = { lat: HQ.lat, lng: HQ.lng + 0.16 };
 const NORTH = { lat: HQ.lat + 0.12, lng: HQ.lng };
-const GATES = { GATE_RESCHEDULE_MOVE_LIMITS: undefined, GATE_SLOT_TRAVEL_GAP: undefined, SLOT_TRAVEL_BUFFER_MINUTES: undefined, GATE_AUTO_DISPATCH_FLEX_TIER: 'true', GATE_ADMIN_ARRIVAL_WINDOWS: 'true', GATE_SCHEDULING_CAPACITY: undefined, GATE_TECH_SHIFT_HOURS: undefined, GATE_TECH_START_POINTS: undefined };
+const GATES = { GATE_CUSTOMER_ROUTE_CHECK: undefined, GATE_BOOK_CAPACITY_COMMIT: undefined, GATE_RESCHEDULE_MOVE_LIMITS: undefined, GATE_SLOT_TRAVEL_GAP: undefined, SLOT_TRAVEL_BUFFER_MINUTES: undefined, GATE_AUTO_DISPATCH_FLEX_TIER: 'true', GATE_ADMIN_ARRIVAL_WINDOWS: 'true', GATE_SCHEDULING_CAPACITY: undefined, GATE_TECH_SHIFT_HOURS: undefined, GATE_TECH_START_POINTS: undefined };
 const words = { label: (r) => `${r.first_name} (${r.city})`, day: (d) => d, time: (t) => String(t).slice(0, 5) };
 
 maybeDescribe('nightly picker check on real PostgreSQL', () => {
@@ -235,5 +235,29 @@ maybeDescribe('nightly picker check on real PostgreSQL', () => {
     const run = async (days) => (await runPickerCheck(mockConn, NOW, { find, build: async () => ({ days: [listed(NEAR_DAY, '10:00', 35), ...days] }) })).picks[0];
     expect((await run(closer.slice(1))).best).toMatchObject({ date: NEAR_DAY });
     expect(await run(closer)).toMatchObject({ compared: true, best: null });
+  });
+
+  test('each pick is listed by its own page: the route check by name, a moved visit by the reschedule page, nothing bought', async () => {
+    const booking = require('../routes/booking')._internals;
+    const build = jest.spyOn(booking, 'buildBookingAvailability');
+    try {
+      await visit('North', PICKED_DAY, 9, NORTH);
+      await visit('East', NEAR_DAY, 9, EAST);
+      await estimatePick('Pat', PICKED_DAY, 13, EAST, hoursAgo(5));
+      const moved = await visit('Remy', PICKED_DAY, 15, EAST, { is_recurring: true, recurring_pattern: 'quarterly' });
+      await mockConn('reschedule_log').insert({
+        scheduled_service_id: moved.id, customer_id: moved.customerId, original_date: NEAR_DAY, new_date: PICKED_DAY, reason_code: 'customer_request',
+        initiated_by: 'customer_self_serve', original_window: '10:00-11:00', new_window: '15:00-16:00', created_at: hoursAgo(3),
+      });
+      const check = await runPickerCheck(mockConn, NOW);
+      expect(check.picks.map((r) => r.compared)).toEqual([true, true]);
+      const bySurface = Object.fromEntries(build.mock.calls.map(([args]) => [args.surface, args]));
+      expect(Object.keys(bySurface).sort()).toEqual(['estimate', 'reschedule']);
+      for (const args of Object.values(bySurface)) expect(args).toMatchObject({ paidLookups: false, allowMakeRoom: false, mintSignedOffers: false, today: NOW, technicianId: techId });
+      expect(bySurface.reschedule).toMatchObject({ routeCheckServiceId: moved.id, capacityPlacement: false });
+      expect(bySurface.reschedule.excludeServiceIds).toContain(moved.id);
+    } finally {
+      build.mockRestore();
+    }
   });
 });
