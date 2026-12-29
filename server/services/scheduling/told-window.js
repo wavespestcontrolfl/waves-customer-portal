@@ -6,7 +6,9 @@
  * an assistant that quotes "row start + 2 hours" names a window nobody was told, and a route check that uses it may let the
  * technician arrive after the told window ends. Every such reader asks this module, so they all give the same answer.
  *
- * Only stops moved by those two writers are looked up. A staff or customer move keeps the row's own time, as before.
+ * Only a stop that still stands where one of those two writers last put it is looked up. After a staff or customer move
+ * the row's own time stands, as before, also when that edit wrote no reschedule_log row (the office's edit window).
+ * withToldWindows (new offers) is stricter: it keeps every told window, whoever moved the stop.
  */
 
 const { dateOnlyString } = require('../../utils/date-only');
@@ -51,10 +53,21 @@ async function withToldWindows(conn, context, now) {
   return { ...context, rows: keepToldWindows(context.rows, facts, context.date) };
 }
 
+// The rows whose newest placement is a silent mover's, and which still have the date and start that move gave them.
+async function silentlyMoved(conn, rows) {
+  const { placementSql } = require('../auto-dispatch/eligibility');
+  const moves = await conn('reschedule_log as rl').whereIn('rl.scheduled_service_id', rows.map((row) => row.id))
+    .whereIn('rl.initiated_by', SILENT_MOVERS).whereRaw(placementSql('rl.'))
+    .whereRaw(`rl.created_at = (SELECT max(r2.created_at) FROM reschedule_log r2
+      WHERE r2.scheduled_service_id = rl.scheduled_service_id AND r2.new_date IS NOT NULL AND ${placementSql('r2.')})`)
+    .select('rl.scheduled_service_id', 'rl.new_date', 'rl.new_window');
+  const slot = (id, date, start) => `${id} ${dateOnlyString(date)} ${minutesOf(start)}`;
+  const standing = new Set(moves.map((move) => slot(move.scheduled_service_id, move.new_date, move.new_window)));
+  return rows.filter((row) => standing.has(slot(row.id, row.scheduled_date, row.window_start)));
+}
+
 async function readToldStarts(conn, rows, now) {
-  const moved = new Set((await conn('reschedule_log').whereIn('scheduled_service_id', rows.map((row) => row.id))
-    .whereIn('initiated_by', SILENT_MOVERS).distinct('scheduled_service_id')).map((log) => String(log.scheduled_service_id)));
-  const candidates = rows.filter((row) => moved.has(String(row.id)));
+  const candidates = await silentlyMoved(conn, rows);
   if (!candidates.length) return new Map();
   const facts = await require('../auto-dispatch/told-visits').loadPromiseFacts(conn, candidates.map((row) => row.id), now);
   const starts = new Map();

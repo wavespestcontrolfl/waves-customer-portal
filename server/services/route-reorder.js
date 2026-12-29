@@ -215,6 +215,7 @@ function violatesWindowFeasibility(RouteOptimizer, orderedStops, sourceStops, le
       // merge's timing comes from the same function advanceSim uses.
       const merged = advanceCoVisit({ clock, arrivalMin: prevArrivalMin, coFloor, coEstimates, coRamp, coMerged }, s);
       ({ clock, coFloor, coEstimates, coRamp, coMerged } = merged);
+      if (prevArrivalMin > promisedRange(s)?.endMin) return true; // its own told window may close before the sibling's
       prevStop = s;
       continue; // prevArrivalMin stays pinned to the sibling's arrival
     }

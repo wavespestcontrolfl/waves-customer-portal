@@ -93,6 +93,34 @@ maybeDescribe('the window a customer was told, after its stop moved later', () =
     expect((await told().toldStarts(mockConn, [await row()])).size).toBe(0);
   });
 
+  test('after a later staff move the staff time stands, with or without a move record', async () => {
+    const promise = async () => (await require('../services/auto-dispatch/told-visits').loadPromiseFacts(mockConn, [visit])).get(visit);
+    const shown = async () => (await (await get('/schedule')).json()).upcoming[0].windowStart;
+    expect(await shown()).toMatch(/^12:00/);
+    // The office's edit window saves a new hour without a move record; the promise record still holds noon.
+    await mockConn('scheduled_services').where({ id: visit }).update({ window_start: '14:00', window_end: '15:00' });
+    expect((await promise()).start).toEqual(parseETDateTime(`${DAY}T12:00`));
+    expect((await told().toldStarts(mockConn, [await row()])).size).toBe(0);
+    expect(await shown()).toMatch(/^14:00/);
+    // Recorded staff moves to 2 PM and back to 1 PM: the newest move decides, not the hour alone.
+    const staffMove = (from, to, minutes) => mockConn('reschedule_log').insert({
+      scheduled_service_id: visit, customer_id: mockCustomerId, original_date: DAY, new_date: DAY, original_window: from, new_window: to,
+      reason_code: 'other', initiated_by: 'admin', created_at: new Date(Date.now() + minutes * 60000),
+    });
+    await staffMove('13:00-14:00', '14:00-15:00', 1);
+    await staffMove('14:00-15:00', '13:00-14:00', 2);
+    await mockConn('scheduled_services').where({ id: visit }).update({ window_start: '13:00', window_end: '14:00' });
+    expect(await shown()).toMatch(/^13:00/);
+  });
+
+  test('a longer visit saved by staff at the same start keeps the told window', async () => {
+    await mockConn('reschedule_log').insert({
+      scheduled_service_id: visit, customer_id: mockCustomerId, original_date: DAY, new_date: DAY, original_window: '13:00-14:00', new_window: '13:00-14:30',
+      reason_code: 'other', initiated_by: 'admin', created_at: new Date(Date.now() + 60000),
+    });
+    expect(await told().toldStarts(mockConn, [await row()])).toEqual(new Map([[visit, '12:00']]));
+  });
+
   test('a failed read leaves the booked window and the transaction usable', async () => {
     const rows = [{ id: 'not-a-uuid', scheduled_date: DAY, window_start: '13:00' }];
     expect(await told().atToldStart(mockConn, rows)).toBe(rows);
