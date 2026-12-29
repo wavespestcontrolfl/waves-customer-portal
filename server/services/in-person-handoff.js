@@ -109,7 +109,10 @@ async function visitNeedsTerms(visitId) {
 }
 
 // The visit whose estimate terms a request holds for: its own, or on a customer's link the one staff opened it from.
-const termsVisitOf = (request) => (request.kind === 'customer' ? request.terms_visit_id : request.scheduled_service_id);
+// `stillOpen` is the check its card save runs before it saves.
+const termsHoldOf = (request) => (request.kind === 'customer'
+  ? { visitId: request.terms_visit_id, stillOpen: require('./autopay-setup-link').customerLinkStillOpen }
+  : { visitId: request.scheduled_service_id, stillOpen: require('./appointment-card-request').secureVisitStillNeedsCard });
 
 // The same hold on a customer's link (the card screen, once the visit's own page is over). Answers whether it holds:
 // false = the customer already saved a card on it, or is saving one.
@@ -150,8 +153,8 @@ const TERMS_PAGE_STATES = new Set(['ready', 'prepay_selected']);
 async function buildTermsPayload({ token, data }) {
   if (!data || !TERMS_PAGE_STATES.has(data.state) || !featureGates.inPersonCardLive()) return null;
   const request = await db('appointment_card_requests').where({ token }).first('kind', 'scheduled_service_id', 'terms_visit_id', 'in_person_terms_required');
-  if (!request?.in_person_terms_required || !termsVisitOf(request)) return null;
-  const { estimate } = await linkedEstimateFor(termsVisitOf(request));
+  if (!request?.in_person_terms_required || !termsHoldOf(request).visitId) return null;
+  const { estimate } = await linkedEstimateFor(termsHoldOf(request).visitId);
   const context = await termsContextFor(estimate);
   const block = {};
   if (context) {
@@ -166,9 +169,9 @@ async function buildTermsPayload({ token, data }) {
 // Applies only to a marked request while the gate is live and the estimate's terms are
 // still outstanding; a read error propagates (fail closed).
 async function assertTermsRecorded(request) {
-  if (!request?.in_person_terms_required || !termsVisitOf(request)) return null;
+  if (!request?.in_person_terms_required || !termsHoldOf(request).visitId) return null;
   if (!featureGates.inPersonCardLive()) return null;
-  const { estimate } = await linkedEstimateFor(termsVisitOf(request));
+  const { estimate } = await linkedEstimateFor(termsHoldOf(request).visitId);
   return (await termsContextFor(estimate)) ? refusal(409, 'terms_required', TERMS_REQUIRED_MESSAGE) : null;
 }
 
@@ -177,11 +180,11 @@ async function assertTermsRecorded(request) {
 // `request` is the appointment_card_requests row the token names.
 async function recordCardPageTerms({ request, termsVersion, termsScope, consumerNoticeShown, ip = null, userAgent = null }) {
   // Not a marked request: the same answer as an unknown token (no oracle).
-  if (!request?.in_person_terms_required || !termsVisitOf(request) || !featureGates.inPersonCardLive()) {
+  if (!request?.in_person_terms_required || !termsHoldOf(request).visitId || !featureGates.inPersonCardLive()) {
     return refusal(404, 'not_found', 'Not found');
   }
   if (request.status !== 'pending') return refusal(409, 'request_closed', REQUEST_CLOSED_MESSAGE);
-  const visitId = termsVisitOf(request);
+  const visitId = termsHoldOf(request).visitId;
   if (termsVersion !== acceptanceTerms.ACCEPTANCE_TERMS_VERSION) {
     // Same words as a scope change: the app relays only the message, and the
     // page offers Reload on exactly that text.
@@ -208,9 +211,7 @@ async function recordCardPageTerms({ request, termsVersion, termsScope, consumer
     // (The marker itself only ever goes false → true, so it needs no re-check.)
     const lockedRequest = await trx('appointment_card_requests').where({ id: request.id }).forUpdate().first();
     if (lockedRequest?.status !== 'pending') return refusal(409, 'request_closed', REQUEST_CLOSED_MESSAGE);
-    const stillNeeded = request.kind === 'customer'
-      ? await require('./autopay-setup-link').customerLinkStillOpen(lockedRequest, { database: trx })
-      : await require('./appointment-card-request').secureVisitStillNeedsCard(lockedRequest, { database: trx });
+    const stillNeeded = await termsHoldOf(request).stillOpen(lockedRequest, { database: trx });
     if (!stillNeeded.ok) {
       return stillNeeded.code === 'no_longer_needed'
         ? refusal(409, 'request_closed', REQUEST_CLOSED_MESSAGE)
