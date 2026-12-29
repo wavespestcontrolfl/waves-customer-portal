@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UiSurface } from "../../ui";
 import { INTEGRATION_CATEGORIES, buildHubItems, filterHubItems, normalizeCategoryKey } from "./integrationsHubCatalog";
 import IntegrationsHubTab from "./IntegrationsHubTab";
+import { _resetAdminReadCacheForTests } from "../../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../../hooks/useIsMobile", () => ({ default: () => false }));
 

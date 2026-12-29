@@ -3,12 +3,14 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../../lib/adminReadCache";
 import SocialAnalytics from "./SocialAnalytics";
 
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const routeFetch = ({ analytics }) => fetch.mockImplementation(analytics);
 
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   vi.stubGlobal("localStorage", { getItem: () => "synthetic-admin-token" });
   vi.stubGlobal("fetch", vi.fn());
 });

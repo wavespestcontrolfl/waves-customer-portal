@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActionFeedback, Button, Card, CardBody, SearchInput } from "../../ui";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ActionFeedback, Button, Card, CardBody, SearchInput, cn } from "../../ui";
+import useKeptRead from "../../../hooks/useKeptRead";
+import KeptRows from "../KeptRows";
 import { AdminMobileAction } from "../AdminMobileActionSlot";
 import { handleAdminUnauthorized } from "../../../lib/adminAuth";
 import IntegrationCard from "./IntegrationCard";
@@ -28,10 +30,10 @@ function fetchAdminJson(path, options = {}) {
   }).then(async (response) => {
     if (response.status === 401) {
       handleAdminUnauthorized(sentToken || "");
-      throw new Error("Session expired");
+      throw Object.assign(new Error("Session expired"), { status: 401 });
     }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
+    if (!response.ok) throw Object.assign(new Error(data?.error || `HTTP ${response.status}`), { status: response.status });
     return data;
   });
 }
@@ -71,72 +73,32 @@ function stripOAuthParams() {
   }
 }
 
+const ANY_WIDTH = { anyWidth: true };
+const readHealth = async () => (await fetchAdminJson("/admin/integrations/health"))?.integrations || [];
+const readGbp = async () => (await fetchAdminJson("/admin/gbp/locations"))?.locations || [];
+const readTokens = async () => (await fetchAdminJson("/admin/kb/tokens/status"))?.tokens || [];
+const saysWhy = (read, what) => (read.error ? `Could not load ${what}. ${read.error.message || "Request failed."}` : null);
+const NONE = [];
+
+// Four reads, drawn together: a card that came late would push the others down. A read that fails says so by itself, and
+// its cards never repeat what they said last time.
 function useIntegrationsData() {
-  const [integrations, setIntegrations] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [gbpLocations, setGbpLocations] = useState(null);
-  const [gbpError, setGbpError] = useState(null);
-  const [linkedinStatus, setLinkedinStatus] = useState(null);
-  const [linkedinError, setLinkedinError] = useState(null);
-  const [extraTokens, setExtraTokens] = useState([]);
-  const [tokensError, setTokensError] = useState(null);
-
-  const loadHealth = useCallback(() => {
-    setLoadError(null);
-    return fetchAdminJson("/admin/integrations/health")
-      .then((data) => setIntegrations(data?.integrations || []))
-      .catch((err) => setLoadError(err.message || "Request failed."))
-      .finally(() => setLoading(false));
-  }, []);
-
-  const loadGbp = useCallback(() => {
-    setGbpError(null);
-    return fetchAdminJson("/admin/gbp/locations")
-      .then((data) => setGbpLocations(data?.locations || []))
-      .catch((err) => {
-        setGbpLocations([]);
-        setGbpError(`Could not load the Google Business Profile locations. ${err.message || "Request failed."}`);
-      });
-  }, []);
-
-  const loadLinkedin = useCallback(() => {
-    setLinkedinError(null);
-    return fetchAdminJson("/admin/settings/linkedin/status")
-      .then((data) => setLinkedinStatus(data))
-      .catch((err) => {
-        setLinkedinStatus(null);
-        setLinkedinError(`Could not load the LinkedIn connection status. ${err.message || "Request failed."}`);
-      });
-  }, []);
-
-  const loadTokens = useCallback(() => {
-    setTokensError(null);
-    return fetchAdminJson("/admin/kb/tokens/status")
-      .then((data) => setExtraTokens(data?.tokens || []))
-      .catch((err) => {
-        setExtraTokens([]);
-        setTokensError(`Could not load additional token checks. ${err.message || "Request failed."}`);
-      });
-  }, []);
-
-  useEffect(() => {
-    loadHealth();
-    loadGbp();
-    loadLinkedin();
-    loadTokens();
-  }, [loadHealth, loadGbp, loadLinkedin, loadTokens]);
-
-  const retryHealth = () => {
-    setLoading(true);
-    loadHealth();
-  };
-
+  const health = useKeptRead("settings:integrations", readHealth, ANY_WIDTH);
+  const gbp = useKeptRead("settings:gbp", readGbp, ANY_WIDTH);
+  const linkedin = useKeptRead("settings:linkedin", () => fetchAdminJson("/admin/settings/linkedin/status"), ANY_WIDTH);
+  const tokens = useKeptRead("settings:tokens", readTokens, ANY_WIDTH);
+  const all = [health, gbp, linkedin, tokens];
   return {
-    integrations, loading, loadError, retryHealth, loadHealth,
-    gbpLocations, gbpError, loadGbp,
-    linkedinStatus, linkedinError, loadLinkedin,
-    extraTokens, tokensError, loadTokens,
+    integrations: health.value || NONE,
+    health: { ...health, value: all.every((read) => read.answered) ? health.value : undefined },
+    held: all.some((read) => !read.known && !read.error),
+    loadError: health.error?.message || null, retryHealth: health.reread, loadHealth: health.reread,
+    gbpLocations: gbp.error ? NONE : gbp.value || null,
+    gbpError: saysWhy(gbp, "the Google Business Profile locations"), loadGbp: gbp.reread,
+    linkedinStatus: linkedin.error ? null : linkedin.value || null,
+    linkedinError: saysWhy(linkedin, "the LinkedIn connection status"), loadLinkedin: linkedin.reread,
+    extraTokens: tokens.error ? NONE : tokens.value || NONE,
+    tokensError: saysWhy(tokens, "additional token checks"), loadTokens: tokens.reread,
   };
 }
 
@@ -256,15 +218,7 @@ function InlineCategoryRow({ activeKey, onChange }) {
   );
 }
 
-function HubContent({ loading, loadError, retryHealth, visibleItems, query, onClearQuery, onOpen }) {
-  if (loading) return <ActionFeedback className="min-h-20">Loading integrations...</ActionFeedback>;
-  if (loadError) {
-    return (
-      <ActionFeedback error onRetry={retryHealth} className="min-h-20">
-        Failed to load integrations: {loadError}
-      </ActionFeedback>
-    );
-  }
+function HubContent({ visibleItems, query, onClearQuery, onOpen }) {
   if (visibleItems.length === 0) {
     // An empty tab shows nothing. A search with no match says so.
     if (!query.trim()) return null;
@@ -294,7 +248,7 @@ function HubToolbar({ counts, query, onQueryChange, mobileActionTarget, checking
   ].filter(Boolean).join(" ");
   return (
     <div className="flex flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-between">
-      <div className="order-2 text-ui-body text-ink-secondary u-nums empty:hidden md:order-1">
+      <div className={cn("order-2 text-ui-body text-ink-secondary u-nums md:order-1", counts ? "empty:hidden" : "min-h-[1.5em]")}>
         {summaryText}
       </div>
       <div className="order-1 flex flex-col gap-2.5 md:order-2 md:ml-auto md:flex-row md:items-center">
@@ -369,22 +323,21 @@ export default function IntegrationsHubTab({
         <InlineCategoryRow activeKey={activeCategory} onChange={handleCategoryChange} />
       )}
       <HubToolbar
-        counts={data.loading || data.loadError ? null : counts}
+        counts={data.health.value && !data.loadError ? counts : null}
         query={query}
         onQueryChange={setQuery}
         mobileActionTarget={mobileActionTarget}
         checking={actions.checking}
         onCheckAll={actions.runCheckAll}
       />
-      <HubContent
-        loading={data.loading}
-        loadError={data.loadError}
-        retryHealth={data.retryHealth}
-        visibleItems={visibleItems}
-        query={query}
-        onClearQuery={() => setQuery("")}
-        onOpen={openDetail}
-      />
+      <KeptRows
+        read={data.health}
+        what="integrations"
+        held={data.held}
+        failed={(message, retry) => <ActionFeedback error onRetry={retry} className="min-h-20">Failed to load integrations: {message}</ActionFeedback>}
+      >
+        <HubContent visibleItems={visibleItems} query={query} onClearQuery={() => setQuery("")} onOpen={openDetail} />
+      </KeptRows>
       <IntegrationDetailSheet
         item={selectedItem} onClose={() => setSelectedId(null)}
         checking={actions.checking} checkError={actions.checkError}

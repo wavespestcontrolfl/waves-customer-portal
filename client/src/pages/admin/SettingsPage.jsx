@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { hasLeaveGuards } from "../../lib/navigation-guard";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Settings as SettingsIcon, X } from "lucide-react";
 import AccessCard from "../../components/admin/AccessCard";
@@ -12,12 +12,15 @@ import {
   INTEGRATION_CATEGORIES,
   normalizeCategoryKey,
 } from "../../components/admin/integrations/integrationsHubCatalog";
+import KeptRows from "../../components/admin/KeptRows";
 import PortalUsageTab from "../../components/admin/PortalUsageTab";
 import ReferralPartnersCard from "../../components/admin/ReferralPartnersCard";
+import useKeptRead from "../../hooks/useKeptRead";
 import BookCostsSection from "./BookCostsSection";
 import CostCardsSection from "./CostCardsSection";
+import SettingsRead, { useKeepNow } from "./settings/SettingsRead";
 import { trackAdminPageView } from "../../lib/adminUsage";
-import { handleAdminUnauthorized } from "../../lib/adminAuth";
+import { getAdminUser, handleAdminUnauthorized } from "../../lib/adminAuth";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { formatETDate, formatETDateTime } from "../../lib/timezone";
@@ -54,6 +57,12 @@ import {
 } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
+const ANY_WIDTH = { anyWidth: true };
+// The reports settings that the server holds, or the defaults they start from.
+const reportSettings = (data) => {
+  if (!data?.config && !data?.defaults) throw new Error("The reply had no settings.");
+  return { config: data.config || data.defaults, defaults: data.defaults || data.config };
+};
 
 function adminFetch(path, options = {}) {
   const sentToken = localStorage.getItem("waves_admin_token");
@@ -67,13 +76,13 @@ function adminFetch(path, options = {}) {
   }).then(async (r) => {
     if (r.status === 401) {
       handleAdminUnauthorized(sentToken || "");
-      throw new Error("Session expired");
+      throw Object.assign(new Error("Session expired"), { status: 401 });
     }
     const data = await r.json().catch(() => ({}));
     // Reject on any non-2xx so save handlers hit their catch instead of showing
     // "saved" on a 403/500 (the body carries the server's error message).
     if (!r.ok) {
-      throw new Error(data?.error || `Request failed (${r.status})`);
+      throw Object.assign(new Error(data?.error || `Request failed (${r.status})`), { status: r.status });
     }
     return data;
   });
@@ -197,13 +206,13 @@ function trackSettingsTab(leafKey) {
 }
 
 const SETTINGS_PANELS = {
-  "link-library": LinkLibraryTab,
+  "link-library": LinkLibraryPanel,
   "gates": FeatureGatesTab,
-  "service-reports": ServiceCoverageSettingsTab,
-  "blackout-days": BlackoutDaysTab,
+  "service-reports": ReportSettingsTab,
+  "blackout-days": BlackoutDaysPanel,
   "day-start": DayStartTab,
-  "kpi-targets": KpiTargetsSettingsTab,
-  "operating-costs": OperatingCostsSettingsTab,
+  "kpi-targets": KpiTargetsPanel,
+  "operating-costs": OperatingCostsPanel,
 };
 
 function getSecondaryHeaderProps({ shownTab, activeGroup, searchParams, setSearchParams, selectTab }) {
@@ -241,13 +250,21 @@ function getSecondaryHeaderProps({ shownTab, activeGroup, searchParams, setSearc
   };
 }
 
+// The verified profile. After a read that got no answer there is no profile, so no role: the owner's settings stay hidden.
+function useSettingsProfile() {
+  const read = useKeptRead("settings:me", () => adminFetch("/admin/auth/me"), ANY_WIDTH);
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => { setRetrying(true); void read.reread().then(() => setRetrying(false)); };
+  const user = read.error && !read.known ? null : read.value ?? null;
+  const loading = retrying || !read.answered;
+  // Until the first answer this login's own role draws the tabs, so they keep their place, and no panel opens.
+  return { user, loading, isAdminRole: (loading ? getAdminUser() : user)?.role === "admin", retry };
+}
+
 export default function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [mobileActionSlot, setMobileActionSlot] = useState(null);
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-  // Bumped by "Try again" when the profile read failed; reruns the reads below.
-  const [profileAttempt, setProfileAttempt] = useState(0);
+  const { user, loading, isAdminRole, retry: retryProfile } = useSettingsProfile();
   const [tab, setTab] = useState(() => leafFromQuery(searchParams));
   const { ask, dialog } = useAdminDialogs(tab);
 
@@ -275,17 +292,6 @@ export default function SettingsPage() {
     trackSettingsTab(leaf);
   }, [searchParams]);
 
-  useEffect(() => {
-    // Only the verified profile gates the settings page.
-    let current = true;
-    adminFetch("/admin/auth/me").catch(() => null).then((profile) => {
-      if (!current) return;
-      setUser(profile);
-      setLoading(false);
-    });
-    return () => { current = false; };
-  }, [profileAttempt]);
-
   // A ?tab= deep link into an owner-only group resolves to General once the
   // server-verified profile arrives. Declared ABOVE the early returns —
   // hooks must run on every render path or React throws "Rendered more
@@ -297,18 +303,7 @@ export default function SettingsPage() {
     // selectTab is stable; errors-only lint config has no exhaustive-deps.
   }, [user, tab]);
 
-  if (loading) {
-    return (
-      <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary">
-        <AdminCommandHeader variant="workspace" title="Settings" icon={SettingsIcon} />
-        <ActionFeedback className="min-h-20">Loading settings...</ActionFeedback>
-      </UiSurface>
-    );
-  }
-
   // Other roles never see owner-only groups, whose panels could only 403 (2026-08-25 role lockdown).
-  // `user` is the server-verified /auth/me row; a failed read leaves it null, which counts as non-admin.
-  const isAdminRole = user?.role === "admin";
   const visibleGroups = SETTINGS_TAB_GROUPS.map((g) => (
     isAdminRole
       ? g
@@ -318,7 +313,8 @@ export default function SettingsPage() {
   // General at once: the redirect effect above runs only after this render,
   // and by then the leaf would have mounted and fired its owner-only read.
   const shownTab = !isAdminRole && OWNER_ONLY_SETTINGS_LEAVES.includes(tab) ? "general" : tab;
-  const Panel = SETTINGS_PANELS[shownTab];
+  const openTab = loading ? null : shownTab;
+  const Panel = SETTINGS_PANELS[openTab];
   const activeGroup = visibleGroups.find((g) => g.tabs.includes(shownTab)) || visibleGroups[0];
   const secondaryNav = getSecondaryHeaderProps({ shownTab, activeGroup, searchParams, setSearchParams, selectTab });
 
@@ -340,7 +336,8 @@ export default function SettingsPage() {
         {...secondaryNav.headerProps}
         secondaryNavGridClassName="grid-cols-2 md:grid-cols-4"
       />
-      {shownTab === "general" && (
+      {loading && <ActionFeedback className="min-h-20">Loading settings...</ActionFeedback>}
+      {openTab === "general" && (
         <div className="space-y-5">
           {searchParams.get("passwordChanged") === "1" && (
             <ActionFeedback>Password updated. Older staff sessions have been signed out.</ActionFeedback>
@@ -349,10 +346,7 @@ export default function SettingsPage() {
           {!user && (
             <ActionFeedback
               error
-              onRetry={() => {
-                setLoading(true);
-                setProfileAttempt((n) => n + 1);
-              }}
+              onRetry={retryProfile}
             >
               Could not load your account, so owner settings are hidden.
             </ActionFeedback>
@@ -362,11 +356,11 @@ export default function SettingsPage() {
         </div>
       )}
       {Panel && <Panel />}
-      {shownTab === "integrations" && (
+      {openTab === "integrations" && (
         <IntegrationsHubTab category={secondaryNav.category} onCategoryChange={secondaryNav.onCategoryChange} hideInlineCategoryNav mobileActionTarget={mobileActionSlot} />
       )}
-      {shownTab === "system" && <SystemTab />}
-      {shownTab === "usage" && <PortalUsageTab canAdmin={isAdminRole} />}
+      {openTab === "system" && <SystemTab />}
+      {openTab === "usage" && <PortalUsageTab canAdmin={isAdminRole} />}
     </UiSurface>
   );
 }
@@ -374,23 +368,12 @@ export default function SettingsPage() {
 // Live gate list for Advanced → Features and System. Owner-only route: the
 // public /api/health reply stopped carrying gates in #2853.
 function useGateList() {
-  const [gates, setGates] = useState(null);
-  const [flipAvailable, setFlipAvailable] = useState(false);
-  const [error, setError] = useState(null);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    adminFetch("/admin/settings/gates")
-      .then((d) => {
-        if (cancelled) return;
-        setGates(Array.isArray(d?.gates) ? d.gates : []);
-        setFlipAvailable(d?.flipAvailable === true);
-      })
-      .catch((e) => { if (!cancelled) setError(e.message || "Could not load gates"); });
-    return () => { cancelled = true; };
-  }, [attempt]);
-  return { gates, flipAvailable, error, retry: () => setAttempt((n) => n + 1) };
+  const read = useKeptRead("settings:gates", async () => {
+    const d = await adminFetch("/admin/settings/gates");
+    return { gates: Array.isArray(d?.gates) ? d.gates : [], flipAvailable: d?.flipAvailable === true };
+  }, ANY_WIDTH);
+  // Once the switches are on screen, a reload that fails leaves them there and is made again by itself.
+  return { read: read.known ? { ...read, error: null } : read, gates: read.value?.gates, flipAvailable: read.value?.flipAvailable === true };
 }
 
 // The badge shows the SETTING: what the variable holds in Railway now. It
@@ -677,7 +660,7 @@ function FeatureGatesList({ gates, query, setQuery, flipAvailable, written, setF
 }
 
 function FeatureGatesTab() {
-  const { gates, flipAvailable, error, retry } = useGateList();
+  const { read, gates, flipAvailable } = useGateList();
   const [flipRequest, setFlipRequest] = useState(null);
   const [query, setQuery] = useState("");
   const [written, setWritten] = useState({});
@@ -697,25 +680,28 @@ function FeatureGatesTab() {
     <Card className="ui-tags-plain">
       <CardHeader>
         <CardTitle>Switches</CardTitle>
-        {gates && (
-          <p className="mt-1 text-ui-body text-ink-secondary u-nums">
-            {`${gates.filter((g) => g.readsOn).length} on. Search finds the ${gates.filter((g) => !g.set && !g.readsOn).length} not set.`}
-          </p>
-        )}
+        <p className="mt-1 min-h-[1.5em] text-ui-body text-ink-secondary u-nums">
+          {gates && `${gates.filter((g) => g.readsOn).length} on. Search finds the ${gates.filter((g) => !g.set && !g.readsOn).length} not set.`}
+        </p>
       </CardHeader>
       <CardBody>
-        {error && <ActionFeedback error onRetry={retry}>Could not load switches. {error}</ActionFeedback>}
-        {!gates && !error && <ActionFeedback>Loading switches...</ActionFeedback>}
-        {gates && (
-          <FeatureGatesList
-            gates={gates}
-            query={query}
-            setQuery={setQuery}
-            flipAvailable={flipAvailable}
-            written={written}
-            setFlipRequest={setFlipRequest}
-          />
-        )}
+        <KeptRows
+          read={read}
+          what="switches"
+          held={!read.known}
+          failed={(message, retry) => <ActionFeedback error onRetry={retry}>Could not load switches. {message}</ActionFeedback>}
+        >
+          {gates && (
+            <FeatureGatesList
+              gates={gates}
+              query={query}
+              setQuery={setQuery}
+              flipAvailable={flipAvailable}
+              written={written}
+              setFlipRequest={setFlipRequest}
+            />
+          )}
+        </KeptRows>
         <p className="mt-4 rounded-md bg-[var(--surface-hover)] p-3 text-ui-body text-ink-secondary">
           {flipAvailable ? "Every change restarts the portal." : "Change a switch in Railway. Every change restarts the portal."}
         </p>
@@ -727,7 +713,7 @@ function FeatureGatesTab() {
           onDone={(name, value) => {
             setWritten((prev) => ({ ...prev, [name]: value }));
             if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
-            reloadTimerRef.current = setTimeout(retry, 90 * 1000);
+            reloadTimerRef.current = setTimeout(read.reread, 90 * 1000);
           }}
         />
         )}
@@ -751,12 +737,13 @@ function SystemTab() {
   }, [attempt]);
   // The server's own words, read as words. Anything but "ok" is a problem and shows in red.
   const word = (value) => (value === "ok" ? "OK" : value && `${value[0].toUpperCase()}${value.slice(1)}`);
+  // The rows are there before the answer, so the card keeps its height. An old answer is never shown as now.
   const fields = health ? [
     { label: "Environment", value: word(health.environment) },
     { label: "Status", value: word(health.status), problem: health.status !== "ok" },
     { label: "Database", value: word(health.database), problem: health.database !== "ok" },
     { label: "Server time", value: health.timestamp && formatETDateTime(health.timestamp) },
-  ].filter((field) => field.value) : [];
+  ].filter((field) => field.value) : ["Environment", "Status", "Database", "Server time"].map((label) => ({ label, value: "Checking…" }));
   return (
     <Card>
       <CardHeader className="flex flex-wrap items-center justify-between gap-3">
@@ -765,8 +752,7 @@ function SystemTab() {
       </CardHeader>
       <CardBody>
         {failed && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>Could not load system status.</ActionFeedback>}
-        {!failed && !health && <ActionFeedback>Loading system status...</ActionFeedback>}
-        {!failed && fields.length > 0 && (
+        {!failed && (
           <dl className="divide-y divide-zinc-200 md:max-w-md">
             {fields.map((field) => (
               <div key={field.label} className="flex justify-between gap-3 py-3 first:pt-0 last:pb-0">
@@ -825,38 +811,26 @@ function deepMergeConfig(base = {}, override = {}) {
 
 const RESTORE_DEFAULTS_OPTS = { title: "Restore defaults", confirmLabel: "Restore defaults" };
 
-function VisitTimelineSettingsCard() {
+function VisitTimelineSettingsCard({ initial, keep }) {
   const { ask, dialog } = useAdminDialogs();
-  const [config, setConfig] = useState(null);
-  const [savedSnapshot, setSavedSnapshot] = useState(null);
-  const [loadError, setLoadError] = useState(null);
-  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [config, setConfig] = useState(initial);
+  const [savedSnapshot, setSavedSnapshot] = useState(() => JSON.stringify(initial));
   // "save" or "restore": the button that was pressed shows the spinner.
   const [busy, setBusy] = useState(null);
   const saving = busy !== null;
   const [message, setMessage] = useState(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoadError(null);
-    adminFetch("/admin/settings/visit-timeline")
-      .then((data) => {
-        if (cancelled) return;
-        if (!data?.config && !data?.defaults) throw new Error("The reply had no settings.");
-        const loaded = data.config || data.defaults;
-        setConfig(loaded);
-        setSavedSnapshot(JSON.stringify(loaded));
-      })
-      .catch((err) => { if (!cancelled) setLoadError(err.message || "Request failed."); });
-    return () => { cancelled = true; };
-  }, [loadAttempt]);
+  const settle = (next) => {
+    setConfig(next);
+    setSavedSnapshot(JSON.stringify(next));
+    keep(next);
+  };
 
   useSnapshotLeaveGuard(config, savedSnapshot);
   // An edit clears the last result: "saved" must not sit over unsaved changes.
-  const update = (patch) => { setMessage(null); setConfig((current) => ({ ...(current || {}), ...patch })); };
+  const update = (patch) => { setMessage(null); setConfig((current) => ({ ...current, ...patch })); };
 
   const save = async () => {
-    if (!config) return;
     // The box may be emptied while retyping; an empty one is never sent (the server would store 5).
     if (!(Number(config.minimumDurationMinutes) >= 1)) return setMessage({ text: "Enter the minimum reliable duration in minutes.", error: true });
     setBusy("save");
@@ -866,9 +840,7 @@ function VisitTimelineSettingsCard() {
         method: "PUT",
         body: JSON.stringify({ config }),
       });
-      const saved = data.config || config;
-      setConfig(saved);
-      setSavedSnapshot(JSON.stringify(saved));
+      settle(data.config || config);
       setMessage({ text: "Visit timeline settings saved.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save visit timeline settings.", error: true });
@@ -882,19 +854,12 @@ function VisitTimelineSettingsCard() {
     try {
       const data = await adminFetch("/admin/settings/visit-timeline/reset", { method: "POST" });
       if (!data?.config) throw new Error("The reply had no settings.");
-      setConfig(data.config);
-      setSavedSnapshot(JSON.stringify(data.config));
+      settle(data.config);
       setMessage({ text: "Visit timeline settings restored to defaults.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not restore visit timeline settings.", error: true });
     } finally { setBusy(null); }
   };
-
-  if (!config) {
-    return loadError
-      ? <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-20">Could not load visit timeline settings. {loadError}</ActionFeedback>
-      : <ActionFeedback className="min-h-20">Loading visit timeline settings...</ActionFeedback>;
-  }
 
   return (
     <Card data-swipe-free>
@@ -941,6 +906,8 @@ function VisitTimelineSettingsCard() {
   );
 }
 
+const targetsByMetric = (targets) => Object.fromEntries(targets.map((row) => [row.metric, row]));
+
 // Editable red/amber/green thresholds for the dashboard KPI tiles
 // The owner's own office time (company_financials owner_office_*): hours a month x an
 // hourly rate = the allowance the dashboard's "Office cost per stop" card adds to the
@@ -957,32 +924,12 @@ const OWNER_OFFICE_NUMBER = /^\d+(\.\d{1,2})?$/;
 // An owner rate is a placeholder until he sets a final one: the help line names the figure in the box (stored or typed).
 const rateHelp = (f, value) => (f.rate && Number(value) > 0 ? `$${Number(value)} an hour is a placeholder, not a final rate.` : undefined);
 
-function OperatingCostsSettingsTab() {
-  const [row, setRow] = useState(null); // latest company_financials row
+function OperatingCostsSettingsTab({ initial, keep }) {
+  const [row, setRow] = useState(initial); // latest company_financials row
   const [dirty, setDirty] = useState({}); // { ovhKey: string input value }
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null); // { text, error }
-  // A failed read, kept apart from save results so a retry that works leaves
-  // no stale error above the form. "Try again" bumps loadAttempt.
-  const [loadError, setLoadError] = useState(null);
-  const [loadAttempt, setLoadAttempt] = useState(0);
-
   useUnsavedLeaveGuard(Object.keys(dirty).length > 0);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoadError(null);
-    adminFetch("/admin/revenue/settings")
-      .then((data) => {
-        if (cancelled) return;
-        if (!data || typeof data !== "object" || !("settings" in data)) {
-          throw new Error(data?.error || "Could not load operating costs.");
-        }
-        setRow(data.settings || {});
-      })
-      .catch((err) => { if (!cancelled) setLoadError(err.message || "Could not load operating costs."); });
-    return () => { cancelled = true; };
-  }, [loadAttempt]);
 
   const valueOf = (f) =>
     dirty[f.key] !== undefined ? dirty[f.key] : row?.[f.col] != null ? String(parseFloat(row[f.col])) : "";
@@ -1014,7 +961,10 @@ function OperatingCostsSettingsTab() {
         body: JSON.stringify(body),
       });
       if (result?.error) throw new Error(result.error);
-      if (result?.settings) setRow(result.settings);
+      if (result?.settings) {
+        setRow(result.settings);
+        keep(result.settings);
+      }
       // Clear only what this save sent: a figure typed while it ran stays
       // "Unsaved" instead of being dropped.
       setDirty((current) => Object.fromEntries(Object.entries(current).filter(([key, value]) => value !== submitted[key])));
@@ -1026,55 +976,63 @@ function OperatingCostsSettingsTab() {
     }
   };
 
-  // Fail closed — no inputs until the latest row actually loaded (editing on
-  // top of a failed load could clobber entered figures with blanks).
-  if (!row) {
-    return loadError
-      ? <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-20">{loadError}</ActionFeedback>
-      : <ActionFeedback className="min-h-20">Loading operating costs...</ActionFeedback>;
-  }
-
   // The snapshot's rounding (services/monthly-snapshot-buyer-columns.js timeAllowance): hundredths of an hour x cents, rounded once.
   const ownerAllowance = Math.round(
     (Math.round((Number(valueOf(OWNER_OFFICE_FIELDS_UI[0])) || 0) * 100) * Math.round((Number(valueOf(OWNER_OFFICE_FIELDS_UI[1])) || 0) * 100)) / 100,
   ) / 100;
   return (
+    <Card data-swipe-free>
+      <CardHeader className="flex items-center justify-between gap-3">
+        <CardTitle>Your own office time</CardTitle>
+        <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>Save</Button>
+      </CardHeader>
+      {message && <CardBody><ActionFeedback error={message.error}>{message.text}</ActionFeedback></CardBody>}
+      <CardBody className="divide-y divide-zinc-200">
+        {OWNER_OFFICE_FIELDS_UI.map((f) => (
+          <div key={f.key} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-end sm:justify-between">
+            <Field label={f.label} help={rateHelp(f, valueOf(f))} className="min-w-0 flex-1 sm:max-w-md">
+              <Input
+                type="number"
+                step="0.01"
+                min="0"
+                max={f.max}
+                value={valueOf(f)}
+                onChange={(ev) => setDirty((d) => ({ ...d, [f.key]: ev.target.value }))}
+                className="u-nums"
+              />
+            </Field>
+            {dirty[f.key] !== undefined && <Badge tone="neutral" className="self-start sm:mb-3 sm:self-auto">Unsaved</Badge>}
+          </div>
+        ))}
+        {/* Nothing counted yet = no line: a $0 here would read as a figure. */}
+        {ownerAllowance > 0 && (
+          <div className="flex justify-between gap-3 pt-4">
+            <span className="text-ink-secondary">Monthly office allowance counted</span>
+            <span className="font-medium text-ink-primary u-nums">
+              ${ownerAllowance.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+            </span>
+          </div>
+        )}
+      </CardBody>
+    </Card>
+  );
+}
+
+function OperatingCostsPanel() {
+  return (
     <div className="space-y-5">
       <BookCostsSection api={adminFetch} />
-      <Card data-swipe-free>
-        <CardHeader className="flex items-center justify-between gap-3">
-          <CardTitle>Your own office time</CardTitle>
-          <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>Save</Button>
-        </CardHeader>
-        {message && <CardBody><ActionFeedback error={message.error}>{message.text}</ActionFeedback></CardBody>}
-        <CardBody className="divide-y divide-zinc-200">
-          {OWNER_OFFICE_FIELDS_UI.map((f) => (
-            <div key={f.key} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-end sm:justify-between">
-              <Field label={f.label} help={rateHelp(f, valueOf(f))} className="min-w-0 flex-1 sm:max-w-md">
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  max={f.max}
-                  value={valueOf(f)}
-                  onChange={(ev) => setDirty((d) => ({ ...d, [f.key]: ev.target.value }))}
-                  className="u-nums"
-                />
-              </Field>
-              {dirty[f.key] !== undefined && <Badge tone="neutral" className="self-start sm:mb-3 sm:self-auto">Unsaved</Badge>}
-            </div>
-          ))}
-          {/* Nothing counted yet = no line: a $0 here would read as a figure. */}
-          {ownerAllowance > 0 && (
-            <div className="flex justify-between gap-3 pt-4">
-              <span className="text-ink-secondary">Monthly office allowance counted</span>
-              <span className="font-medium text-ink-primary u-nums">
-                ${ownerAllowance.toLocaleString("en-US", { maximumFractionDigits: 2 })}
-              </span>
-            </div>
-          )}
-        </CardBody>
-      </Card>
+      <SettingsRead
+        name="operating-costs"
+        what="operating costs"
+        read={async () => {
+          const data = await adminFetch("/admin/revenue/settings");
+          if (!data || typeof data !== "object" || !("settings" in data)) throw new Error(data?.error || "The reply had no settings.");
+          return data.settings || {};
+        }}
+      >
+        {(row, keep) => <OperatingCostsSettingsTab initial={row} keep={keep} />}
+      </SettingsRead>
       <CostCardsSection />
     </div>
   );
@@ -1084,39 +1042,15 @@ function OperatingCostsSettingsTab() {
 // snapshot metric is listed — ones without a target simply have no tone until
 // the owner sets one. The dashboard falls back to DEFAULT_KPI_TARGETS when a
 // row is missing, so clearing a field here never blanks a tile.
-function KpiTargetsSettingsTab() {
-  const [rows, setRows] = useState(null); // { [metric]: stored row }
+function KpiTargetsSettingsTab({ initial, keep }) {
+  const [rows, setRows] = useState(initial); // { [metric]: stored row }
+  useKeepNow(rows, keep);
   const [dirty, setDirty] = useState({}); // { [metric]: { target?, amberBandPct?, lowerIsBetter? } }
   const [saving, setSaving] = useState(false);
   // { text, error } — an explicit flag, not a substring heuristic, so server
   // validation rejections can never render green as if the save succeeded.
   const [message, setMessage] = useState(null);
-  // As in OperatingCostsSettingsTab: a failed read stays apart from save results.
-  const [loadError, setLoadError] = useState(null);
-  const [loadAttempt, setLoadAttempt] = useState(0);
-
   useUnsavedLeaveGuard(Object.keys(dirty).length > 0);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoadError(null);
-    adminFetch("/admin/kpi-targets")
-      .then((data) => {
-        if (cancelled) return;
-        // adminFetch resolves non-2xx JSON bodies too — treat anything
-        // without a real targets array as a failed load. Editing off
-        // fallback defaults while the store didn't load would let a save
-        // overwrite owner-set targets with the defaults.
-        if (!Array.isArray(data?.targets)) {
-          throw new Error(data?.error || "Could not load KPI targets.");
-        }
-        const byMetric = {};
-        for (const row of data.targets) byMetric[row.metric] = row;
-        setRows(byMetric);
-      })
-      .catch((err) => { if (!cancelled) setLoadError(err.message || "Could not load KPI targets."); });
-    return () => { cancelled = true; };
-  }, [loadAttempt]);
 
   // Stored row, overlaid by unsaved edits, falling back to the tile default.
   const effective = (metric) => ({
@@ -1164,9 +1098,7 @@ function KpiTargetsSettingsTab() {
       // until a reload.
       const fresh = await adminFetch("/admin/kpi-targets").catch(() => null);
       if (Array.isArray(fresh?.targets)) {
-        const byMetric = {};
-        for (const row of fresh.targets) byMetric[row.metric] = row;
-        setRows(byMetric);
+        setRows(targetsByMetric(fresh.targets));
       } else {
         // Refresh hiccup after a successful save — keep the UI reflecting
         // what was saved rather than blanking.
@@ -1188,15 +1120,6 @@ function KpiTargetsSettingsTab() {
       setSaving(false);
     }
   };
-
-  // Fail closed: no editable table until a load actually succeeded — the
-  // fallback defaults are for the dashboard tiles, not for editing, and a
-  // save on top of them could clobber owner-set targets that failed to load.
-  if (!rows) {
-    return loadError
-      ? <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-20">{loadError}</ActionFeedback>
-      : <ActionFeedback className="min-h-20">Loading KPI targets...</ActionFeedback>;
-  }
 
   return (
     <div data-swipe-free className="space-y-5">
@@ -1283,6 +1206,22 @@ function KpiTargetsSettingsTab() {
   );
 }
 
+function KpiTargetsPanel() {
+  return (
+    <SettingsRead
+      name="kpi-targets"
+      what="KPI targets"
+      read={async () => {
+        const data = await adminFetch("/admin/kpi-targets");
+        if (!Array.isArray(data?.targets)) throw new Error(data?.error || "The reply had no targets.");
+        return targetsByMetric(data.targets);
+      }}
+    >
+      {(rows, keep) => <KpiTargetsSettingsTab initial={rows} keep={keep} />}
+    </SettingsRead>
+  );
+}
+
 // ── Blackout days (owner ask 2026-07-14) ─────────────────────────────────
 // Take a day off: any date added here disappears from every customer-facing
 // offer surface (booking funnel, reschedule links, estimate slots, Waves AI
@@ -1303,10 +1242,19 @@ const LINK_LIBRARY_CATEGORIES = [
 ];
 const LINK_LIBRARY_CATEGORY_LABELS = Object.fromEntries(LINK_LIBRARY_CATEGORIES);
 
-function LinkLibraryTab() {
+const readLinkLibrary = async () => {
+  const d = await adminFetch("/admin/communications/link-library");
+  return {
+    links: Array.isArray(d.links) ? d.links : [],
+    partners: Array.isArray(d.allReferralPartners) ? d.allReferralPartners : [],
+    notifyEnabled: d.partnerNotifySmsEnabled === true,
+  };
+};
+
+function LinkLibraryTab({ initial, keep }) {
   const { ask, dialog } = useAdminDialogs();
-  const [links, setLinks] = useState(null);
-  const [partnerData, setPartnerData] = useState({ partners: [], notifyEnabled: false });
+  const [library, setLibrary] = useState(initial);
+  useKeepNow(library, keep);
   const [loadErr, setLoadErr] = useState(null);
   const [notice, setNotice] = useState(null); // { ok, text }
   const [syncing, setSyncing] = useState(false);
@@ -1322,17 +1270,12 @@ function LinkLibraryTab() {
   const load = () => {
     const seq = ++loadSeq.current;
     setLoadErr(null);
-    adminFetch("/admin/communications/link-library")
-      .then((d) => {
-        if (seq !== loadSeq.current) return;
-        setLinks(Array.isArray(d.links) ? d.links : []);
-        setPartnerData({ partners: Array.isArray(d.allReferralPartners) ? d.allReferralPartners : [], notifyEnabled: d.partnerNotifySmsEnabled === true });
-      })
+    readLinkLibrary()
+      .then((next) => { if (seq === loadSeq.current) setLibrary(next); })
       .catch((e) => {
         if (seq === loadSeq.current) setLoadErr(e.message);
       });
   };
-  useEffect(load, []);
 
   const handleSync = async (force = false) => {
     // A sync that would delete more than the shrinkage cap is refused (a
@@ -1391,7 +1334,7 @@ function LinkLibraryTab() {
     }
   };
 
-  const all = links || [];
+  const all = library.links;
   const q = search.trim().toLowerCase();
   const matches = (l) =>
     q.split(/\s+/).every((t) =>
@@ -1413,7 +1356,7 @@ function LinkLibraryTab() {
         </CardHeader>
         <CardBody className="space-y-3">
         <p className="text-ui-caption text-ink-secondary u-nums">
-          {links === null ? (loadErr ? "" : "Loading…") : `${all.length} links`}
+          {all.length} links
         </p>
         {loadErr && <ActionFeedback error onRetry={load}>{loadErr}</ActionFeedback>}
         {notice && (
@@ -1450,7 +1393,7 @@ function LinkLibraryTab() {
               </div>
             );
           })}
-          {links !== null && q && !visible.length && (
+          {q && !visible.length && (
             <div className="py-6 text-center text-ink-secondary">
               No links match &ldquo;{search.trim()}&rdquo;.
             </div>
@@ -1470,19 +1413,31 @@ function LinkLibraryTab() {
           <Button type="submit" loading={saving} className="sm:justify-self-start">Add link</Button>
         </form></CardBody>
       </Card>
-      <ReferralPartnersCard partners={partnerData.partners} partnerNotifySmsEnabled={partnerData.notifyEnabled} onChanged={load} />
+      <ReferralPartnersCard partners={library.partners} partnerNotifySmsEnabled={library.notifyEnabled} onChanged={load} />
     </div>
   );
 }
 
-function BlackoutDaysTab() {
+function LinkLibraryPanel() {
+  return (
+    <SettingsRead name="link-library" what="the link library" read={readLinkLibrary}>
+      {(library, keep) => <LinkLibraryTab initial={library} keep={keep} />}
+    </SettingsRead>
+  );
+}
+
+const readBlackoutDays = async () => {
+  const d = await adminFetch("/admin/schedule/blackout-dates");
+  return { blackouts: d.blackouts || [], weeklyDaysOff: d.weeklyDaysOff || [], holidays: d.holidays || [] };
+};
+
+function BlackoutDaysTab({ initial, keep }) {
   const { ask, dialog } = useAdminDialogs();
-  const [blackouts, setBlackouts] = useState([]);
-  const [weeklyDaysOff, setWeeklyDaysOff] = useState([]);
+  const [blackouts, setBlackouts] = useState(initial.blackouts);
+  const [weeklyDaysOff, setWeeklyDaysOff] = useState(initial.weeklyDaysOff);
   const [weeklySaving, setWeeklySaving] = useState(false);
-  const [holidays, setHolidays] = useState([]);
+  const [holidays, setHolidays] = useState(initial.holidays);
   const [holidaySaving, setHolidaySaving] = useState(false);
-  const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [date, setDate] = useState("");
   const [reason, setReason] = useState("");
@@ -1502,13 +1457,12 @@ function BlackoutDaysTab() {
     const seq = ++loadSeq.current;
     readsInFlight.current += 1;
     setLoadError(null);
-    adminFetch("/admin/schedule/blackout-dates")
+    readBlackoutDays()
       .then((d) => {
         if (seq !== loadSeq.current) return;
-        setBlackouts(d.blackouts || []);
-        setWeeklyDaysOff(d.weeklyDaysOff || []);
-        setHolidays(d.holidays || []);
-        setLoaded(true);
+        setBlackouts(d.blackouts);
+        setWeeklyDaysOff(d.weeklyDaysOff);
+        setHolidays(d.holidays);
       })
       .catch((e) => {
         if (seq === loadSeq.current) setLoadError(e.message);
@@ -1517,7 +1471,7 @@ function BlackoutDaysTab() {
         readsInFlight.current -= 1;
       });
   };
-  useEffect(load, []);
+  useKeepNow(useMemo(() => ({ blackouts, weeklyDaysOff, holidays }), [blackouts, weeklyDaysOff, holidays]), keep);
 
   // After a write lands: a read still in flight may predate it, so start a
   // newer one (load() retires the older read).
@@ -1634,29 +1588,12 @@ function BlackoutDaysTab() {
     } catch { return d; }
   };
 
-  const header = <CardHeader><CardTitle>Blackout days</CardTitle></CardHeader>;
-
-  // No controls until a read lands: a weekly chip clicked on the empty
-  // default would PUT a whole array that erases every stored day off.
-  if (!loaded) {
-    return (
-      <Card>
-        {header}
-        <CardBody>
-          {loadError
-            ? <ActionFeedback error onRetry={load} className="min-h-16">Could not load blackout days. {loadError}</ActionFeedback>
-            : <ActionFeedback className="min-h-16">Loading…</ActionFeedback>}
-        </CardBody>
-      </Card>
-    );
-  }
-
   // Errors show where the tap was: under the form, under the weekday chips, or in the holiday's own row.
   const errorLine = (at) => error?.at === at && <ActionFeedback error className="mb-3">{error.text}</ActionFeedback>;
 
   return (
     <Card>
-      {header}
+      <CardHeader><CardTitle>Blackout days</CardTitle></CardHeader>
       <CardBody>
       <div className="mb-4 grid items-end gap-3 md:grid-cols-[minmax(180px,0.6fr)_minmax(240px,1fr)_auto]">
         <Field label="Blackout date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
@@ -1733,6 +1670,16 @@ function BlackoutDaysTab() {
   );
 }
 
+// No controls until a read lands: a weekly chip tapped on an empty default would
+// PUT a whole array that erases every stored day off.
+function BlackoutDaysPanel() {
+  return (
+    <SettingsRead name="blackout-days" what="blackout days" read={readBlackoutDays}>
+      {(days, keep) => <BlackoutDaysTab initial={days} keep={keep} />}
+    </SettingsRead>
+  );
+}
+
 // The 9 times Settings accepts: 6:00 AM to 8:00 AM in 15-minute steps. The
 // server (scheduling/departure-time.js) refuses anything else.
 const DEPARTURE_TIME_OPTIONS = Array.from({ length: 9 }, (_, i) => {
@@ -1742,53 +1689,14 @@ const DEPARTURE_TIME_OPTIONS = Array.from({ length: 9 }, (_, i) => {
   return { value: `${String(hour).padStart(2, "0")}:${minute}`, label: `${hour}:${minute} AM` };
 });
 
-function DayStartBody({ loaded, value, inUse, saving, saved, error, onValueChange, onSave }) {
-  return (
-    <>
-      <div className="grid items-end gap-3 md:grid-cols-[minmax(180px,240px)_auto] md:justify-start">
-        <Field label="Van leaves at">
-          <Select data-swipe-free value={value} onChange={(e) => onValueChange(e.target.value)} disabled={saving || loaded === null}>
-            {DEPARTURE_TIME_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </Select>
-        </Field>
-        <Button onClick={onSave} loading={saving} disabled={saving || loaded === null || value === loaded}>Save</Button>
-      </div>
-      {loaded !== null && !inUse && <p className="mt-3 text-ui-body text-ink-secondary">Not in use yet</p>}
-      {saved && <ActionFeedback className="mt-3">Saved.</ActionFeedback>}
-      {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
-    </>
-  );
-}
-
-function DayStartTab() {
-  const [loaded, setLoaded] = useState(null); // time the server holds
-  const [value, setValue] = useState("");
-  const [inUse, setInUse] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [loadAttempt, setLoadAttempt] = useState(0);
+function DayStartForm({ initial, keep }) {
+  const [held, setHeld] = useState(initial); // what the server holds
+  const [value, setValue] = useState(initial.departureTime);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [saved, setSaved] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/schedule/departure-time")
-      .then((d) => {
-        if (cancelled) return;
-        if (d?.error || !d?.departureTime) throw new Error(d?.error || "The reply had no day start time.");
-        setLoaded(d.departureTime);
-        setValue(d.departureTime);
-        setInUse(d.inUse === true);
-      })
-      .catch((e) => { if (!cancelled) setLoadError(e.message || "Request failed."); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [loadAttempt]);
-
-  useSnapshotLeaveGuard(value, loaded !== null ? JSON.stringify(loaded) : null);
+  useKeepNow(held, keep);
+  useSnapshotLeaveGuard(value, JSON.stringify(held.departureTime));
 
   const save = async () => {
     if (saving || !value) return;
@@ -1801,9 +1709,9 @@ function DayStartTab() {
         body: JSON.stringify({ departureTime: value }),
       });
       if (d?.error) throw new Error(d.error);
-      setLoaded(d.departureTime || value);
-      setValue(d.departureTime || value);
-      setInUse(d.inUse === true);
+      const departureTime = d.departureTime || value;
+      setHeld({ departureTime, inUse: d.inUse === true });
+      setValue(departureTime);
       setSaved(true);
     } catch (e) {
       setError(e.message);
@@ -1813,65 +1721,63 @@ function DayStartTab() {
   };
 
   return (
+    <>
+      <div className="grid items-end gap-3 md:grid-cols-[minmax(180px,240px)_auto] md:justify-start">
+        <Field label="Van leaves at">
+          <Select data-swipe-free value={value} onChange={(e) => { setValue(e.target.value); setSaved(false); }} disabled={saving}>
+            {DEPARTURE_TIME_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </Select>
+        </Field>
+        <Button onClick={save} loading={saving} disabled={saving || value === held.departureTime}>Save</Button>
+      </div>
+      {!held.inUse && <p className="mt-3 text-ui-body text-ink-secondary">Not in use yet</p>}
+      {saved && <ActionFeedback className="mt-3">Saved.</ActionFeedback>}
+      {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
+    </>
+  );
+}
+
+function DayStartTab() {
+  return (
     <Card>
       <CardHeader>
         <CardTitle>Day start</CardTitle>
       </CardHeader>
       <CardBody>
-        {loading ? (
-          <ActionFeedback className="min-h-16">Loading…</ActionFeedback>
-        ) : loadError && loaded === null ? (
-          <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-16">
-            Could not load Day start settings. {loadError}
-          </ActionFeedback>
-        ) : (
-          <DayStartBody
-            loaded={loaded}
-            value={value}
-            inUse={inUse}
-            saving={saving}
-            saved={saved}
-            error={error}
-            onValueChange={(next) => { setValue(next); setSaved(false); }}
-            onSave={save}
-          />
-        )}
+        <SettingsRead
+          name="day-start"
+          what="Day start settings"
+          read={async () => {
+            const d = await adminFetch("/admin/schedule/departure-time");
+            if (d?.error || !d?.departureTime) throw new Error(d?.error || "The reply had no day start time.");
+            return { departureTime: d.departureTime, inUse: d.inUse === true };
+          }}
+        >
+          {(time, keep) => <DayStartForm initial={time} keep={keep} />}
+        </SettingsRead>
       </CardBody>
     </Card>
   );
 }
 
-function ServiceCoverageSettingsTab() {
+function ServiceCoverageSettingsTab({ initial, defaults, keep }) {
   const { ask, dialog } = useAdminDialogs();
-  const [config, setConfig] = useState(null);
-  const [savedSnapshot, setSavedSnapshot] = useState(null);
-  const [defaults, setDefaults] = useState(null);
-  const [loadError, setLoadError] = useState(null);
-  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [config, setConfig] = useState(initial);
+  const [savedSnapshot, setSavedSnapshot] = useState(() => JSON.stringify(initial));
   const [serviceLine, setServiceLine] = useState("pest");
   const [busy, setBusy] = useState(null); // "save" or "restore", as on the card above
   const saving = busy !== null;
   const [message, setMessage] = useState(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoadError(null);
-    adminFetch("/admin/settings/service-coverage")
-      .then((data) => {
-        if (cancelled) return;
-        if (!data?.config && !data?.defaults) throw new Error("The reply had no settings.");
-        const loaded = data.config || data.defaults;
-        setConfig(loaded);
-        setSavedSnapshot(JSON.stringify(loaded));
-        setDefaults(data.defaults || data.config);
-      })
-      .catch((err) => { if (!cancelled) setLoadError(err.message || "Request failed."); });
-    return () => { cancelled = true; };
-  }, [loadAttempt]);
+  const settle = (next) => {
+    setConfig(next);
+    setSavedSnapshot(JSON.stringify(next));
+    keep(next);
+  };
 
   useSnapshotLeaveGuard(config, savedSnapshot);
 
-  const update = (patch) => { setMessage(null); setConfig((current) => deepMergeConfig(current || defaults || {}, patch)); };
+  const update = (patch) => { setMessage(null); setConfig((current) => deepMergeConfig(current, patch)); };
 
   const save = async () => {
     setBusy("save");
@@ -1881,9 +1787,7 @@ function ServiceCoverageSettingsTab() {
         method: "PUT",
         body: JSON.stringify({ config }),
       });
-      const saved = data.config || config;
-      setConfig(saved);
-      setSavedSnapshot(JSON.stringify(saved));
+      settle(data.config || config);
       setMessage({ text: "Service coverage settings saved.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save service coverage settings.", error: true });
@@ -1896,29 +1800,12 @@ function ServiceCoverageSettingsTab() {
     setMessage(null);
     try {
       const data = await adminFetch("/admin/settings/service-coverage/reset", { method: "POST" });
-      const restored = data.config || defaults;
-      setConfig(restored);
-      setSavedSnapshot(JSON.stringify(restored));
+      settle(data.config || defaults);
       setMessage({ text: "Service coverage settings restored to defaults.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not restore service coverage settings.", error: true });
     } finally { setBusy(null); }
   };
-
-  // A failed load says so, with a retry; never an endless "Loading". Visit
-  // Timeline has its own read, so it shows whatever happens here. It is the
-  // first child in both returns, so React keeps it, unsaved edits included,
-  // when this card finishes loading.
-  if (!config) {
-    return (
-      <div className="space-y-5">
-        <VisitTimelineSettingsCard />
-        {loadError
-          ? <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-20">Could not load service coverage settings. {loadError}</ActionFeedback>
-          : <ActionFeedback className="min-h-20">Loading service coverage settings...</ActionFeedback>}
-      </div>
-    );
-  }
 
   // The picked service line's own title and intro: the boxes show them, and the preview falls back to the default line.
   const lineTitle = serviceLine === "default" ? config.defaultTitle : config.titleByServiceLine?.[serviceLine];
@@ -1926,8 +1813,6 @@ function ServiceCoverageSettingsTab() {
 
   return (
     <div className="space-y-5">
-      <VisitTimelineSettingsCard />
-
       <Card>
         <CardHeader className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <CardTitle>Service coverage</CardTitle>
@@ -2043,6 +1928,20 @@ function ServiceCoverageSettingsTab() {
         />
       </div>
       {dialog}
+    </div>
+  );
+}
+
+// Two reads: either card works when the other one fails.
+function ReportSettingsTab() {
+  return (
+    <div className="space-y-5">
+      <SettingsRead name="visit-timeline" what="visit timeline settings" read={() => adminFetch("/admin/settings/visit-timeline").then(reportSettings)}>
+        {({ config, defaults }, keep) => <VisitTimelineSettingsCard initial={config} keep={(next) => keep({ config: next, defaults })} />}
+      </SettingsRead>
+      <SettingsRead name="service-coverage" what="service coverage settings" read={() => adminFetch("/admin/settings/service-coverage").then(reportSettings)}>
+        {({ config, defaults }, keep) => <ServiceCoverageSettingsTab initial={config} defaults={defaults} keep={(next) => keep({ config: next, defaults })} />}
+      </SettingsRead>
     </div>
   );
 }

@@ -1,10 +1,12 @@
 // admin-ui-standard: v1
 // Settings > Account > Access (owner "Yes." 2026-12-28): what Claude reaches in the portal, and the iPhones that take
 // commands from the glasses. The owner's login only; for anyone else the server says no and the card stays away.
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDate, formatETDateTime } from "../../lib/timezone";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import { ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle, CloseButton, Input, Switch } from "../ui";
 
 const DAY = { month: "short", day: "numeric", year: "numeric" };
@@ -147,23 +149,18 @@ function GlassesAccess({ phones, setPhones }) {
   );
 }
 
+const ANY_WIDTH = { anyWidth: true };
+const REFUSED = { phones: [404], access: [403] }; // no glasses here; not the owner's login
+const failedRead = (read, refused) => Boolean(read.error) && !refused.includes(read.error.status);
+
 export default function AccessCard() {
-  const [access, setAccess] = useState(null);
-  const [phones, setPhones] = useState([]);
-  const [failed, setFailed] = useState(false);
   const { ask, dialog } = useAdminDialogs("access");
-  const load = useCallback(async () => {
-    setFailed(false);
-    try {
-      setAccess(await call("/admin/claude-access"));
-    } catch (err) {
-      setFailed(err.status !== 403); // 403: not the owner's login
-      return;
-    }
-    // Glasses switched off answers 404: no iPhones to show.
-    call("/admin/glasses/passes").then((answer) => setPhones(answer.phones), (err) => setFailed(err.status !== 404));
-  }, []);
-  useEffect(() => { load(); }, [load]);
+  const reach = useKeptRead("settings:claude-access", () => call("/admin/claude-access"), ANY_WIDTH);
+  const access = reach.value;
+  const passes = useKeptRead("settings:glasses-passes", async () => (await call("/admin/glasses/passes")).phones, { ...ANY_WIDTH, enabled: Boolean(access) });
+  const failed = failedRead(reach, REFUSED.access) || failedRead(passes, REFUSED.phones);
+  const load = () => { if (reach.error) void reach.reread(); if (passes.error) void passes.reread(); };
+  const phones = passes.value || [];
 
   if (!access && !failed) return null;
   return (
@@ -172,8 +169,12 @@ export default function AccessCard() {
       <CardHeader><CardTitle>Access</CardTitle></CardHeader>
       <CardBody>
         {failed && <ActionFeedback error onRetry={load}>Could not load all of Access.</ActionFeedback>}
-        {access && <ClaudeAccess access={access} setAccess={setAccess} ask={ask} />}
-        <GlassesAccess phones={phones} setPhones={setPhones} />
+        <HoldUntilFresh held={!reach.known}>
+          {access && <ClaudeAccess access={access} setAccess={(next) => reach.change(() => next)} ask={ask} />}
+        </HoldUntilFresh>
+        <HoldUntilFresh held={!passes.known}>
+          <GlassesAccess phones={phones} setPhones={(next) => passes.change(() => next)} />
+        </HoldUntilFresh>
       </CardBody>
     </Card>
   );

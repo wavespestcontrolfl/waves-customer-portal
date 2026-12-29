@@ -6,6 +6,9 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
 import { trackAdminPageView } from "../../lib/adminUsage";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => true }));
 vi.mock("../../lib/adminUsage", () => ({ trackAdminPageView: vi.fn() }));

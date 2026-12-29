@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
 import { trackAdminPageView } from "../../lib/adminUsage";
 import { KPI_METRIC_LABELS } from "./dashboard/kpi-targets";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
 vi.mock("../../lib/adminUsage", () => ({ trackAdminPageView: vi.fn() }));
@@ -545,12 +548,12 @@ describe("Settings audit fixes", () => {
     let fail = true;
     override({ [path]: (options) => (fail && !options.method ? response({ error: "Read failed" }, 503) : undefined) });
     mount(tab);
-    expect((await screen.findByText("Read failed")).closest('[role="alert"]')).not.toBeNull();
+    expect((await screen.findByText(/Read failed$/)).closest('[role="alert"]')).not.toBeNull();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(title, { exact: true })).toBeInTheDocument();
     // The failed read leaves no stale error above the loaded form.
-    expect(screen.queryByText("Read failed")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Read failed$/)).not.toBeInTheDocument();
   });
 
   it("offers no blackout controls until the days off have loaded", async () => {
@@ -594,7 +597,7 @@ describe("Settings audit fixes", () => {
       "/admin/communications/link-library": (options) => (options.method ? undefined : response({ error: "Links read failed" }, 500)),
     });
     mount("link-library");
-    expect(await screen.findByText("Links read failed")).toBeInTheDocument();
+    expect(await screen.findByText(/Links read failed$/)).toBeInTheDocument();
     expect(screen.queryByText(/0 links/)).not.toBeInTheDocument();
   });
 
@@ -1138,6 +1141,7 @@ describe("Settings function fixes (2026-12-28 audit)", () => {
     expect(recordedLeaves()).toEqual(["?tab=blackout-days", "?tab=day-start"]);
     // A reload, a shared link and a reopened phone tab all start from that address.
     cleanup();
+    _resetAdminReadCacheForTests();
     mount("day-start");
     expect(await screen.findByLabelText("Van leaves at")).toBeInTheDocument();
   });

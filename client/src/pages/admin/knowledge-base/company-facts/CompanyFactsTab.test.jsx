@@ -5,6 +5,7 @@ import { webcrypto } from "node:crypto";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../../../lib/adminReadCache";
 import { UiSurface } from "../../../../components/ui";
 import { adminFetch } from "../../../../utils/admin-fetch";
 import CompanyFactsTab from "./CompanyFactsTab";
@@ -104,6 +105,7 @@ function mount(showFeedback = vi.fn()) {
 
 describe("Company facts tab", () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     adminFetch.mockReset();
     if (!globalThis.crypto?.subtle) vi.stubGlobal("crypto", webcrypto);
   });

@@ -6,7 +6,7 @@ Single source of truth for what this engine prices, how, and with what constants
 
 **Public callers:**
 - `server/routes/public-quote.js` — wavespestcontrol.com estimate and quote forms
-- `client/src/pages/admin/EstimatePage.jsx` — admin estimate tool (full coverage)
+- `client/src/pages/admin/EstimateToolViewV2.jsx` — admin estimate tool (full coverage), through `server/routes/property-lookup-v2.js`
 
 ---
 
@@ -52,9 +52,9 @@ Single source of truth for what this engine prices, how, and with what constants
 | Tree & Shrub | ✅ standard 6x and 4x `four_x`, both on a staff quote for the customer to pick; every other surface sells 6x (light retired 2026-09-24, 9x 2026-12-24) | — | ✅ |
 | Palm Injection | ✅ (see the treatment table in §6; public quote is assessment-only) | — | ❌ flat credit in V1 only; $0 under `GATE_PALM_PRICING_V2` |
 | Mosquito | ✅ Seasonal/Monthly | ✅ treatable area | ✅ |
-| Termite Bait | ✅ quarterly monitoring billed per application | install only | ✅ |
+| Termite Bait | ✅ new home quotes: the yearly plan (station setup, one yearly fee); businesses and saved quotes: quarterly monitoring billed per application (§8) | install or station setup | ✅ |
 | Rodent | ✅ quarterly bait program + one-time trapping | — | ✅ bait program; trapping is separate |
-| WDO Inspection | — | ✅ ($250 flat code default) | — |
+| WDO Inspection | — | ✅ $150 to $275 by size and construction (§13) | — |
 | Dead Rodent Removal (`GATE_DEAD_ANIMAL_REMOVAL`; see §9) | — | ✅ one fixed price per tier: easy reach $199, attic search $299, inside a wall or ceiling = custom quote; other rodent work does not lower it | — (no tier credit; takes the one-time recurring-customer perk like other rodent one-time lines) |
 | Specialty (plugging, trenching, BoraCare, pre-slab Termidor, foam-drill, German roach, bed bug, flea, wasp, exclusion) | varies | mostly one-time | varies |
 
@@ -202,6 +202,8 @@ The call pipeline (`estimator-engine/draft-builder.js`) puts a trusted lookup pa
 
 `priceAreaAddOn(addOnKey, { areaSqFt, visitContext, carriesDrive, carriesAdmin })` — one-time treatments sold on top of a base program (owner rulings 2026-10-08). **Version 1 sells ONE application per add-on per estimate**: the price is for one visit and bills once, exactly like plugging; a second application is a new estimate, and recurring add-ons are a later PR. There is no application count in the pricer, the list pricer or the mapper, and a caller that sends `applications` is refused (400), never priced as one. The yearly limit (`maxPerYear`, `minDaysApart`, `limitProduct`) is stated once in `AREA_ADDONS` and read by the pricer, the catalog payload (`areaAddOnCatalog()`), the job card and the accept recheck (below).
 
+Retired 2026-12-28 (#11653): all six area add-ons are off new sales (`REMOVED_SERVICES` in `retired-sale-catalog.js`).
+
 **Estimate input (dark, `GATE_AREA_ADDONS`):** `generateEstimate({ services: { areaAddOns: [{ key, areaSqFt }, ...], areaAddOnVisit } })` prices one `area_addon` line per entry; several add-ons can share an estimate and each stays its own line (a repeated key is refused). **The visit is a property of the GROUP** (`areaAddOnVisit`: `'standalone'` default | `'sameTripAddOn'`), not of each add-on: several add-ons are one visit and one trip. On their own visit the group carries exactly ONE drive allowance, on the FIRST listed add-on that is priced (a custom-quote or commercial manual-quote add-on never carries it); every other add-on prices with no drive. On a same visit no add-on carries a drive. A per-entry `visitContext` is refused (400, `metadata.reason` `AREA_ADDON_VISIT_PER_ENTRY`) so an old client cannot double-charge. Each line keeps the `visitContext` it was priced as, `carriesVisitDrive` (the one line that carries the drive) and `carriesJobAdmin` (the one priced line that carries the visit's $8 admin; on a same visit it is the only overhead any add-on carries). A grass of `null` on a label-bound entry means "not chosen" (a custom quote, like the client's `unknown`); only an ABSENT grass takes the estimate's. The gate is read at call time inside the pricer, so with it off `priceAreaAddOn` and any non-empty `areaAddOns` throw a 400 `AREA_ADDONS_GATED` (`failClosed`). A non-array `areaAddOns`, an entry that is not a plain object, an unknown or differently cased `key`, a bad `visitContext`/`areaSqFt`, or the same `key` listed twice throws a 400 `PricingError`; nothing is skipped (one shared normaliser, `normalizeAreaAddOnInput`, validates for both `priceAreaAddOn` and the engine, and it runs before the commercial manual-quote branch). **Same-visit add-ons need a ONE-TIME host (Codex round 9):** `areaAddOnVisit: 'sameTripAddOn'` is valid in `generateEstimate` only when the same estimate has a priced ONE-TIME service line that is not an area add-on (`one_time_pest`, another specialty). The add-ons are booked by the one-time accept (a recurring accept of an estimate that carries an add-on is refused, `AREA_ADDONS_ONE_TIME_ACCEPT_ONLY`), so a recurring service (`RECURRING_SERVICES` in `v1-legacy-mapper.js`), the first-visit roach fee that rides a recurring plan (`pest_initial_roach` with `standalone: false`; the Cockroach Treatment sold ALONE, `standalone: true`, is priced field work booked as its own visit and DOES host (Codex round 18)), a fee, bond, rental, rider, surcharge or setup (`rodent_bait_setup`, `termite_bond`, `termite_station_rental`, `rodent_guarantee`, `rodent_trapping_emergency_surcharge`, the trap-only retainer, setup and callback lines, `waveguard_setup`), a discount row, an add-on, and a custom-quote or commercial manual-quote line are never a host. A pest estimate that only OFFERS the one-time choice (`show_one_time_option` is a flag on the saved row, not a priced line) has no host either, so the customer's choice can never change which price applies. With no host it throws a 400 `AREA_ADDON_HOST_MISSING` with the staff message "Same visit needs a one-time service on this estimate. Sell the add-on on its own visit, or on its own estimate." (list order does not matter; the check runs on the final line list). A recurring-host booking path would lift this; until it exists the add-on is sold on its own visit or its own estimate. Selling a same-visit add-on to an EXISTING customer against an already booked visit is not supported yet (it needs scheduling evidence), so `priorQualifyingServices` is not a host. A direct `priceAreaAddOn` call still prices same-trip; the engine owns the host check. With the gate off, a SAVED estimate that carries an add-on is refused at send, accept, manual accept, linked booking, slots/card intents and re-price (`estimateDataCarriesAreaAddOns` / `estimateAreaAddOnsGated` in `v1-legacy-mapper.js`; see `docs/gates-and-env.md`). Add-on lines never count toward the WaveGuard tier.
 
 **Identity:** each add-on has its own catalog service (`services.service_key` `area_addon_<addOnKey>`, migration `20261008200000`; `AREA_ADDONS.items[key].serviceKey`) and a family (`category`: web sweep = pest control, the other five lawn care). The engine line and the mapped row carry `catalogServiceKey`, `addOnCategory`, `addOnKey`, `areaSqFt`, `tierSqFt`, `visitContext`, `carriesVisitDrive`, `carriesJobAdmin` and `onSiteMinutes` (the engine on-site minutes, no drive), so the estimate page, the converter and the booking path never guess a service from the display name (`areaAddOnConfig(row)` in `constants.js`). `v1-legacy-mapper.js` emits each priced line as its own one-time row named from the line's `name` (equal to the catalog name); an unpriced custom-quote line becomes an unpriced `oneTime.specItems` row. A commercial property gets the commercial manual-quote line (`commercial_pest` for `web_sweep`, `commercial_lawn` for the rest) instead of a price.
@@ -264,7 +266,7 @@ Palm injection pricing requires explicit `treatmentType` and positive integer `p
 
 **Live V1 baseline (default when `GATE_PALM_PRICING_V2` is unset):**
 - **Minimum per visit:** $75 (`annual = max(rawPerVisit, 75) x appsPerYear`). Palm services are not WaveGuard tier qualifiers and are excluded from percentage discounts. Gold+ members get a capped $10/palm/year flat credit after gross annual pricing is calculated.
-- **Treatments:** Palm Nutrition ($35/palm, 1x or 2x/yr), Preventive Palm Insecticide ($45/$55/$75, 2x/yr), Palm Fungal Treatment (quote-based, `PHOSPHO-Jet` or `Propizol`), Lethal Bronzing Preventive OTC ($125+/palm/app, 4x/yr, 24-month minimum), Tree-Age G-4 (DBH <=10 $65, <=15 $85, <=20 $110, >20 custom, 24-month interval). Nutrition + Insecticide `combo` is retired on new quotes (preserved only on legacy replay).
+- **Treatments:** Palm Nutrition ($35/palm, 1x or 2x/yr), Preventive Palm Insecticide ($45/$55/$75, 1x/yr per the IMA-jet label), Palm Fungal Treatment (quote-based, `PHOSPHO-Jet` or `Propizol`), Lethal Bronzing Preventive OTC ($125+/palm/app, 4x/yr, 24-month minimum), Tree-Age G-4 (DBH <=10 $65, <=15 $85, <=20 $110, >20 custom, 1x/yr; a saved 24-month quote replays as sold). Nutrition + Insecticide `combo` is retired on new quotes (preserved only on legacy replay).
 
 **Gated V2 rules (`GATE_PALM_PRICING_V2=true`, owner flips):**
 - Retires trunk `nutrition` on fresh quotes (saved pre-V2 nutrition quotes replay cleanly via `palmPricingV2` / `palmLegacyNutritionReplay`).
@@ -315,13 +317,15 @@ anchor at their top edge. The terminal ACRE anchor location is derived by
 - **Advance compatibility default:** $13.16/station, $5.25 labor/material, $0.75 misc
 - **Trelona config fallback:** $24/station, same labor/misc. Fresh quotes may use an approved catalog-linked cost, and saved estimates may replay a stamped pricing snapshot.
 
+**New home quotes sell the yearly plan** (`annual_monitoring`, `new-termite-bait-offer.js`, #10857): a one-time setup per station, one yearly fee and one yearly inspection. The install and quarterly prices here still price saved quotes, and a new quote only when the office names the quarterly plan. Business bait has its own pricer.
+
 **Quarterly monitoring:** the legacy Basic/Premier price distinction is
 retired. The code-default monthly equivalent is
 `$19 + $5 × max(0, ceil(stations / 5) − 2)` (≤10 stations $19; 11–15 $24;
 16–20 $29; 21–25 $34; and so on). The customer-facing amount is displayed
 and billed per quarterly application: monthly equivalent × 12 ÷ 4.
 
-The gated annual protection plan is a distinct model. See
+The gated annual protection plan (`annual_protection`) is a third model. See
 [`docs/TERMITE-PRICING.md`](../../../docs/TERMITE-PRICING.md); do not infer
 that its gate is enabled from the presence of engine support.
 

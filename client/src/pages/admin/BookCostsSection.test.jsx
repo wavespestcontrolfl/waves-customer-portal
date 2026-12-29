@@ -5,6 +5,9 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import BookCostsSection from "./BookCostsSection";
 import { costsHead, leftOutHead, softwareHead } from "./bookCostHeads";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 afterEach(cleanup);
 const line = (key, label, amount, charges = []) => ({ key, label, amount, charges, jobs: [{ name: "Bank sync", failing: false }, { name: "Buy list", failing: true }] });

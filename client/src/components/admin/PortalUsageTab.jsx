@@ -4,8 +4,10 @@ import { tabTimingSummary } from "../../hooks/useMobileTabTiming";
  * PortalUsageTab — Settings → Advanced → Portal Usage.
  * Reads the first-party page-view log written by AdminLayoutV2.
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
+import useKeptRead from "../../hooks/useKeptRead";
+import KeptRows from "./KeptRows";
 import { ADMIN_NAV_ITEMS } from "../../config/adminNavigation";
 import { BarRows, Exhibit } from "../dashboard/exhibits";
 import { usageHeadline } from "../../lib/teamHeadlines";
@@ -114,33 +116,11 @@ function PhoneTabTimings() {
 export default function PortalUsageTab({ canAdmin }) {
   const [days, setDays] = useState(30);
   const [scope, setScope] = useState("me");
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [attempt, setAttempt] = useState(0); // bumped by Retry after a failed read
+  const read = useKeptRead(`usage:${days}:${scope}`, () => adminFetch(`/admin/usage/summary?days=${days}&scope=${scope}`), { anyWidth: true });
+  const data = read.value;
 
   const labelMap = useMemo(buildLabelMap, []);
   const labelFor = (pageKey) => labelMap[pageKey] || prettifySlug(pageKey);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    adminFetch(`/admin/usage/summary?days=${days}&scope=${scope}`)
-      .then((next) => {
-        if (cancelled) return;
-        setData(next);
-        setLoading(false);
-      })
-      .catch((nextError) => {
-        if (cancelled) return;
-        setError(nextError);
-        setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [days, scope, attempt]);
 
   const pages = data?.pages || [];
   const insights = useMemo(() => {
@@ -193,18 +173,21 @@ export default function PortalUsageTab({ canAdmin }) {
         )}
       </div>
 
-      {loading && <ActionFeedback className="min-h-20">Loading usage…</ActionFeedback>}
-      {!loading && error && (
-        <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>
-          {isRateLimitError(error) ? "Too many requests. Wait a few seconds, then retry." : "Could not load usage data."}
-        </ActionFeedback>
-      )}
-      {!loading && !error && !pages.length && (
+      <KeptRows
+        read={read}
+        what="usage"
+        failed={(_, retry) => (
+          <ActionFeedback error onRetry={retry}>
+            {isRateLimitError(read.error) ? "Too many requests. Wait a few seconds, then retry." : "Could not load usage data."}
+          </ActionFeedback>
+        )}
+      >
+      {data && !pages.length && (
         <p className="text-ui-body text-ink-secondary">No page views in the last {days} days.</p>
       )}
 
-      {!loading && !error && pages.length > 0 && (
-        <>
+      {pages.length > 0 && (
+        <div className="space-y-5">
           <p className="text-ui-body text-ink-secondary u-nums">
             {data.totals.views} page views across {data.totals.activeDays} active{" "}
             {data.totals.activeDays === 1 ? "day" : "days"} in the last {data.windowDays} days
@@ -259,8 +242,9 @@ export default function PortalUsageTab({ canAdmin }) {
               </Table>
             </CardBody>
           </Card>
-        </>
+        </div>
       )}
+      </KeptRows>
     </UiSurface>
   );
 }

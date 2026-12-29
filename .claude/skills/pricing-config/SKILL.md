@@ -50,9 +50,9 @@ environment that carries the row (prod does), **editing
   (the suite lives in the `server` workspace), then hand-apply the delta
   to `pricing-engine.baseline.json`.
 - Known client-mirror sites:
-  `client/src/lib/estimateEngine.js` (mosquito ×2 blocks),
-  `EstimateToolViewV2.jsx` (approx preview), `PortalPage`, `EstimatePage.jsx`.
-  Mosquito price changes must sync ALL of them in the SAME PR, and the
+  `client/src/lib/estimateEngine.js` (recurring mosquito anchors and the
+  one-time ladder) and a mosquito `basePrice` in `PortalPage.jsx` that no
+  screen shows. Mosquito price changes must sync both in the SAME PR, and the
   pre-push suite set must include `client-estimate-engine-pricing-drift`
   + `mosquito-estimator-adapter`.
 

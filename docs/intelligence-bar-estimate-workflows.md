@@ -22,8 +22,9 @@ lead, appointment, customer message or scheduled send is created.
   IDs inside a message body do not select targets. Revision cards identify the
   saved estimate being changed.
 - New drafts use the portal's nine-application default; revisions preserve
-  their saved six/nine/twelve cadence unless a change is requested. Other
-  service mixes refuse with an explicit unsupported-capability outcome.
+  a saved nine or twelve cadence unless a change is requested. A saved
+  six-application estimate is refused until nine or twelve is chosen (six is
+  retired for new sales since 2026-09-24). Other service mixes refuse with an explicit unsupported-capability outcome.
 - Live DB pricing must synchronize successfully. The shared engine computes
   price and current membership tier; its result digest is bound to approval
   and checked again by final persistence. An upward or downward membership

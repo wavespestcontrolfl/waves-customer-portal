@@ -32,7 +32,7 @@ async function loadWalletMethodsForGap(db, customerId, preloadedPaymentMethodsPr
     .where({ customer_id: customerId, processor: 'stripe' })
     .whereNotNull('stripe_payment_method_id')
     .orderBy([{ column: 'updated_at', order: 'desc' }, { column: 'id', order: 'asc' }])
-    .select('id', 'method_type', 'ach_status', 'exp_month', 'exp_year', 'is_default', 'card_brand');
+    .select('id', 'method_type', 'ach_status', 'exp_month', 'exp_year', 'is_default', 'card_brand', 'bank_name');
 }
 
 // Can we charge anything this customer saved: a card that has not expired, or a bank account while ACH is not blocked.
@@ -48,7 +48,7 @@ function walletCanBeCharged(methods, achStatus) {
 
 // The schedule's card mark (owner 2026-12-29, "all customers"), whether or not this visit is already paid (annual
 // prepay, paid in full). noCardOnFile, the red icon: nothing saved we can charge. savedMethod, the logo: the card's
-// brand, 'card' when the brand is not known, or 'bank'; the Auto Pay method first, then the default, then the newest.
+// brand, 'card' when the brand is not known, or 'bank' with its name in savedBank; the Auto Pay method first, then the default, then the newest.
 // Neither when someone else pays the bill or the wallet cannot be read.
 async function cardMark(db, visit, preloadedPaymentMethodsPromise) {
   const unknown = { noCardOnFile: false, savedMethod: null };
@@ -59,8 +59,8 @@ async function cardMark(db, visit, preloadedPaymentMethodsPromise) {
     if (!usable.length) return { noCardOnFile: true, savedMethod: null };
     const method = usable.find((m) => String(m.id) === String(visit.autopay_payment_method_id))
       || usable.find((m) => m.is_default) || usable[0];
-    const savedMethod = isBankMethodType(method.method_type) ? 'bank' : String(method.card_brand || 'card').toLowerCase();
-    return { noCardOnFile: false, savedMethod };
+    if (isBankMethodType(method.method_type)) return { noCardOnFile: false, savedMethod: 'bank', savedBank: method.bank_name || null };
+    return { noCardOnFile: false, savedMethod: String(method.card_brand || 'card').toLowerCase() };
   } catch {
     return unknown;
   }

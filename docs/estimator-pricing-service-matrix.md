@@ -4,6 +4,8 @@ Generated 2026-09-02 from `docs/estimator-pricing-service-matrix.csv` (the CSV i
 
 Legend: `n/a` = not applicable · `none` = nothing exists · `-` = archived row, not assessed · `report-only` = computed and surfaced but never moves the price · **NO PRICER** = catalog row with no engine price path (manual quote).
 
+**Sold today (2026-12-29):** the rows below keep their 2026-09-02 status unless they say otherwise. Many have since left new sales. Check `RETIRED_SALE_SERVICE_KEYS` in `server/services/pricing-engine/retired-sale-catalog.js` before calling a row sold or asking if it is.
+
 ## Summary counts
 
 - Catalog rows: 92 (active 77 — every status beginning `active`, matching the prod overview); engine-only keys without a catalog row: 8.

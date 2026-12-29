@@ -448,6 +448,8 @@ Sequence (risk × dependency):
 10. **Manual FIXED discount cap** (today a FIXED discount can zero an estimate).
 11. **Commercial tax copy** on per-application quotes (TAX-001) and whether commercial lawn/T&S should stay untaxed.
 
+**Update 2026-12-29:** much of item 7 is settled. Quarterly lawn, termite liquid, pretreatment and monitoring, fire ant, tick, wildlife, rodent general one-time and the trap-only retainers are off new sales (`RETIRED_SALE_SERVICE_KEYS` in `retired-sale-catalog.js`). Do not ask about those again. MAT-001 is fixed too: trenching costs read the catalog (`db-bridge.js` `syncTrenchingContainerCostsFromCatalog`).
+
 Prior open rulings restated: in-flight legacy count-less termite links (monthly pin vs refuse), expired-prepay lane roll (DATA-002), tier hand-pick permanence (kept).
 
 ---

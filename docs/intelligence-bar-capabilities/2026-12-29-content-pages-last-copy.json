@@ -1,0 +1,74 @@
+[
+  {
+    "id": "e9afb3adc2c7690204f82ec4",
+    "module": "knowledge-base",
+    "ui": {
+      "file": "client/src/pages/admin/knowledge-base/company-facts/HowItWillRead.jsx",
+      "line": 11,
+      "handler": "readPreview"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/company-facts/preview",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Q8IAFF_q5Z9ilVEyG03ai0mN0Sj3da4aA22F7oHxqcM",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/ContentPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the facts preview, the knowledge health check or the social charts. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "aaeda4013ea84f8c6fed6854",
+    "module": "knowledge",
+    "ui": {
+      "file": "client/src/pages/admin/knowledge/KnowledgeReader.jsx",
+      "line": 59,
+      "handler": "readHealth"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/knowledge/health",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "bnz-sBr1C8qiiBoo8DvVatfrMEAgUrmEoTWeV02SMes",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/ContentPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the facts preview, the knowledge health check or the social charts. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "865453c904e52e33361af7ef",
+    "module": "social",
+    "ui": {
+      "file": "client/src/pages/admin/social/SocialAnalytics.jsx",
+      "line": 143,
+      "handler": "readAnalytics"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/social-media/analytics",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "vYl5pLb5kpx7hHucGq5Y0p7n684BVNjTgRNqFGfAics",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/ContentPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the facts preview, the knowledge health check or the social charts. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

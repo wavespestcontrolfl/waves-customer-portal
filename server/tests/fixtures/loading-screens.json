@@ -1,6 +1,5 @@
 {
   "client/src/components/admin/AdminBellPanel.jsx": 1,
-  "client/src/components/admin/CallRoutingSettingsV2.jsx": 1,
   "client/src/components/admin/CollectionHoldNotice.jsx": 1,
   "client/src/components/admin/Customer360OutlinesSection.jsx": 1,
   "client/src/components/admin/Customer360ProfileV2.jsx": 2,
@@ -10,7 +9,6 @@
   "client/src/components/admin/MistingLayoutDesigner.jsx": 1,
   "client/src/components/admin/RateReviewSendPanel.jsx": 1,
   "client/src/components/admin/RecordCheckDepositModal.jsx": 1,
-  "client/src/components/admin/integrations/IntegrationsHubTab.jsx": 1,
   "client/src/components/schedule/CalendarViewsV2.jsx": 2,
   "client/src/components/schedule/MobileCardOnFileSheet.jsx": 1,
   "client/src/components/schedule/SeriesMoveNotice.jsx": 1,
@@ -34,12 +32,7 @@
   "client/src/pages/admin/ProjectsPage.jsx": 1,
   "client/src/pages/admin/ProtocolReferenceTabV2.jsx": 1,
   "client/src/pages/admin/SchedulePage.jsx": 1,
-  "client/src/pages/admin/SettingsPage.jsx": 1,
   "client/src/pages/admin/accounting/ChartOfAccountsTab.jsx": 1,
-  "client/src/pages/admin/blog/PostList.jsx": 1,
-  "client/src/pages/admin/knowledge-base/company-facts/CompanyFactsTab.jsx": 1,
-  "client/src/pages/admin/knowledge/KnowledgeReader.jsx": 1,
   "client/src/pages/admin/seo/seoRequests.jsx": 1,
-  "client/src/pages/admin/social/SocialAnalytics.jsx": 1,
   "client/src/pages/admin/truck/TruckSheet.jsx": 1
 }

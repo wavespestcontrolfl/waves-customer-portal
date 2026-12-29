@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 // The header as the page fills it: its actions in order, the section row, the collections row.
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
@@ -109,6 +110,7 @@ const headerActions = () => within(screen.getByRole("group", { name: "Header act
 
 describe("KnowledgeHubPage unified 3-tab workspace", () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.clear();
     vi.stubGlobal("fetch", vi.fn(async (url) => ({
       ok: true,
