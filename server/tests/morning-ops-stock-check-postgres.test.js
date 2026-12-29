@@ -88,7 +88,7 @@ postgres('service reports against stock', () => {
     await line(await visit({ daysAgo: 3 }));
     const [item] = await run();
     expect(item).toMatchObject({ bucket: 'adam', title: 'Stock is off for 1 product line of service reports' });
-    expect(item.detail).toContain('Fixture Granules (Synthetic S) is on the report but never came off');
+    expect(item.detail).toContain('On the report but never came off: Fixture Granules (Synthetic S)');
     await count(1);
     expect(await run()).toEqual([]);
   });
@@ -96,7 +96,7 @@ postgres('service reports against stock', () => {
   test('a product taken off the report later is listed, and a line written again is not', async () => {
     const done = await closed();
     await trx('service_products').where({ id: done.lineId }).del();
-    expect((await run())[0].detail).toContain('Fixture Granules (Synthetic S) came off but is no longer on the report');
+    expect((await run())[0].detail).toContain('Came off but no longer on the report: Fixture Granules (Synthetic S)');
     await line(done);
     expect(await run()).toEqual([]);
   });
@@ -111,7 +111,30 @@ postgres('service reports against stock', () => {
     await takeOff({ stopId: second.stopId, recordId: again.id }, await line({ recordId: again.id }));
     const [item] = await run();
     expect(item.title).toBe('Stock is off for 2 product lines of service reports');
-    expect(item.detail).toContain('came off twice');
+    expect(item.detail).toContain('Came off twice: Fixture Granules (Synthetic S), Fixture Granules (Synthetic S).');
+  });
+
+  test('a double is still found after a recap writes the lines again, and two real lines are still not one', async () => {
+    const doubled = await closed();
+    await takeOff(doubled, doubled.lineId);
+    const twoLines = await visit();
+    const [a, b] = [await line(twoLines), await line(twoLines)];
+    const saved = [];
+    for (const id of [a, b]) saved.push({ productId, status: 'deducted', movementId: await takeOff(twoLines, id), serviceProductId: id });
+    await trx('service_records').where({ id: twoLines.recordId }).update({ structured_notes: JSON.stringify({ inventoryDeductions: saved }) });
+    for (const recapped of [doubled, twoLines]) {
+      await trx('service_products').where({ service_record_id: recapped.recordId }).del();
+      await line(recapped);
+    }
+    const [item] = await run();
+    expect(item.title).toBe('Stock is off for 1 product line of service reports');
+    expect(item.detail).toContain('Came off twice: Fixture Granules (Synthetic S).');
+  });
+
+  test('every mismatch is named, however many', async () => {
+    for (let i = 0; i < 5; i += 1) await line(await visit());
+    const [item] = await run();
+    expect(item.detail.match(/Fixture Granules \(Synthetic S\)/g)).toHaveLength(5);
   });
 
   test('a line the completion could not take off is counted once, from the Missed list', async () => {
@@ -120,7 +143,7 @@ postgres('service reports against stock', () => {
     const items = await run();
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ title: 'Stock is off for 1 product line of service reports', link: '/admin/inventory?tab=missed-stock' });
-    expect(items[0].detail).toContain('Fixture Granules did not come off');
+    expect(items[0].detail).toContain('Did not come off when the visit was closed: 1, listed in Inventory under Missed');
   });
 
   test('a visit with no product is listed only when that service nearly always has one', async () => {

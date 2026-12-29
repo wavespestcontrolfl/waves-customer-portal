@@ -16,7 +16,6 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 const { plural, groupOf } = require('./morning-ops-audit-list-checks');
 
 const DAYS = 7;
-const SHOWN = 3;
 // A visit with no product stands out only where at least 8 in 10 finished visits of that service have one.
 const USUAL_DAYS = 90;
 const USUAL_MIN_VISITS = 5;
@@ -50,6 +49,12 @@ const TAKEN_OFF_REPORT = `
     AND NOT EXISTS (SELECT 1 FROM service_products sp WHERE sp.service_record_id = sr.id
       AND (sp.product_id = m.product_id OR LOWER(TRIM(sp.product_name)) = LOWER(TRIM(p.name))))`;
 
+// The line of the report a movement was for. A recap writes the lines again and clears it on the movement, so then it is read
+// from what the completion saved. A movement with neither is one nobody saved: a second run of the same line.
+const savedAs = (m) => `(SELECT line.saved FROM ${SAVED_LINES} AS line(saved) WHERE line.saved->>'movementId' = ${m}.id::text LIMIT 1)`;
+const lineOf = (m) => `COALESCE(${m}.service_product_id::text, ${savedAs(m)}->>'serviceProductId')`;
+const unsaved = (m) => `(${m}.service_product_id IS NULL AND ${savedAs(m)} IS NULL)`;
+
 // The same amount of one product off twice on one visit: for one line of the report, by two closings, or as a line and
 // again with the yard sign. Two lines of one report may each use the same amount, so those are left out.
 const TAKEN_TWICE = `
@@ -61,7 +66,7 @@ const TAKEN_TWICE = `
   WHERE sr.service_date >= ? AND m.movement_type = 'usage' AND again.movement_type = 'usage'
     AND m.stock_after <> m.stock_before AND again.stock_after <> again.stock_before
     AND (again.created_at, again.id) > (m.created_at, m.id)
-    AND (again.service_product_id = m.service_product_id OR again.service_record_id <> m.service_record_id
+    AND (${lineOf('again')} = ${lineOf('m')} OR ${unsaved('again')} OR ${unsaved('m')} OR again.service_record_id <> m.service_record_id
       OR COALESCE(again.metadata->>'source' = 'completion_consumable', false) <> COALESCE(m.metadata->>'source' = 'completion_consumable', false))`;
 
 const NO_PRODUCT = `
@@ -83,23 +88,24 @@ async function stillOff(conn, rows) {
 }
 
 const linesOf = async (conn, sql, since, finding) => (await stillOff(conn, (await conn.raw(sql, [since])).rows))
-  .map((row) => ({ finding, id: `${finding}-${row.record_id}-${row.product_id || row.product}`, text: `${row.product} (${row.customer}) ${finding}` }));
+  .map((row) => ({ finding, id: `${finding}-${row.record_id}-${row.product_id || row.product}`, text: `${row.product} (${row.customer})` }));
 
 async function missedLines(conn, nowDate) {
   const { products } = await listMissedStock({ conn, now: nowDate });
-  return products.flatMap(({ productId, name, visits }) => visits.map((visit) => ({
-    finding: 'did not come off', id: `missed-${visit.recordId}-${productId}`, text: `${name} did not come off`,
-  })));
+  return products.flatMap(({ productId, visits }) => visits.map((visit) => ({ id: `missed-${visit.recordId}-${productId}` })));
 }
 
-function stockItem(lines) {
-  const shown = [...new Set(lines.map((line) => line.text))];
-  const more = shown.length > SHOWN ? `; and ${shown.length - SHOWN} more` : '';
+// Every one is named: no screen lists them, and the email counts them all as shown. The Missed tab lists its own.
+function stockItem(findings, missed) {
+  const lines = [...findings, ...missed];
+  const kinds = [...new Set(findings.map((line) => line.finding))]
+    .map((kind) => `${kind}: ${findings.filter((line) => line.finding === kind).map((line) => line.text).join(', ')}`);
+  if (missed.length) kinds.push(`Did not come off when the visit was closed: ${missed.length}, listed in Inventory under Missed`);
   return {
     ...groupOf('report-stock', lines.map((line) => line.id)),
     bucket: 'adam',
     title: `Stock is off for ${plural(lines.length, 'product line')} of service reports`,
-    detail: `${shown.slice(0, SHOWN).join('; ')}${more}. Count the product in Inventory to put it right`,
+    detail: `${kinds.join('. ')}. Count the product in Inventory to put it right`,
     dollarImpact: 0,
     urgent48h: false,
     link: STOCK_LINK,
@@ -107,12 +113,11 @@ function stockItem(lines) {
 }
 
 function noProductItem(visits) {
-  const names = visits.slice(0, SHOWN).map((visit) => `${visit.customer} (${visit.service_type})`).join(', ');
   return {
     ...groupOf('report-no-product', visits.map((visit) => visit.record_id)),
     bucket: 'office',
     title: `${plural(visits.length, 'finished visit')} with no product on the report`,
-    detail: `${names}${visits.length > SHOWN ? `, and ${visits.length - SHOWN} more` : ''}. Visits like these nearly always have one`,
+    detail: `${visits.map((visit) => `${visit.customer} (${visit.service_type})`).join(', ')}. Visits like these nearly always have one`,
     dollarImpact: 0,
     urgent48h: false,
     link: '/admin/dispatch',
@@ -121,16 +126,16 @@ function noProductItem(visits) {
 
 async function checkReportStock(conn, nowDate) {
   const since = etDateString(addETDays(nowDate, -DAYS));
-  const twice = await linesOf(conn, TAKEN_TWICE, since, 'came off twice');
-  const added = await linesOf(conn, ADDED_LATER, since, 'is on the report but never came off');
-  const removed = await linesOf(conn, TAKEN_OFF_REPORT, since, 'came off but is no longer on the report');
+  const twice = await linesOf(conn, TAKEN_TWICE, since, 'Came off twice');
+  const added = await linesOf(conn, ADDED_LATER, since, 'On the report but never came off');
+  const removed = await linesOf(conn, TAKEN_OFF_REPORT, since, 'Came off but no longer on the report');
   const missed = await missedLines(conn, nowDate);
   const usualSince = etDateString(addETDays(nowDate, -USUAL_DAYS));
   const noProduct = (await conn.raw(NO_PRODUCT, [usualSince, since])).rows.filter((row) => !NO_PRODUCTS_EXPECTED.test(row.service_type || ''));
   // Counts only: no names in the log.
   logger.info(`[report-stock] ${JSON.stringify({ twice: twice.length, added: added.length, removed: removed.length, missed: missed.length, no_product: noProduct.length })}`);
-  const lines = [...twice, ...added, ...removed, ...missed];
-  return { items: [...(lines.length ? [stockItem(lines)] : []), ...(noProduct.length ? [noProductItem(noProduct)] : [])] };
+  const findings = [...twice, ...added, ...removed];
+  return { items: [...(findings.length || missed.length ? [stockItem(findings, missed)] : []), ...(noProduct.length ? [noProductItem(noProduct)] : [])] };
 }
 
 module.exports = { checkReportStock };
