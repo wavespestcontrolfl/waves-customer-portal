@@ -34,16 +34,16 @@ const SPOTS = [
   ] },
   { see: 'Caterpillars', look: 'Chewed grass', uses: [
     { product: 'Acelepryn Insecticide', line: /caterpillars/, how: ['Recheck in 7 days'], tell: ['No watering or mowing for 24 hours'] },
-    { product: 'LESCO Crosscheck Plus', line: /caterpillars/, when: 'Asenra did not hold at 7 days', tell: [NO_WATER] },
+    { product: 'LESCO Crosscheck Plus', line: /caterpillars/, site: 'armyworms_lawn', when: 'Asenra did not hold at 7 days', tell: ['No watering or mowing for 24 hours'] },
   ] },
   { see: 'Mole crickets', look: 'Tunnels in the soil', uses: [
     { product: 'Advion Insect Granule', line: /mole cricket/, how: ['Dry soil: water the spot lightly first', 'Late in the day, on dry grass', 'Sweep it off hard surfaces'],
       stop: ['Spot already baited this year'], tell: ['No watering that spot for 3 days'] },
-    { product: 'Dylox 6.2 G Granular Insecticide', line: /mole crickets/, tell: ['Water it in'] },
+    { product: 'Dylox 6.2 G Granular Insecticide', line: /mole crickets/, site: 'mole_crickets', tell: ['Water it in'] },
   ] },
   { see: 'Grubs', look: 'Grubs', uses: [
     { product: 'Tetrino Insecticide', line: /grubs/, how: ['Only at egg hatch', TETRINO_PACK], stop: TETRINO_STOP },
-    { product: 'Dylox 6.2 G Granular Insecticide', line: /grubs/, tell: ['Water it in'] },
+    { product: 'Dylox 6.2 G Granular Insecticide', line: /grubs/, site: 'grubs', tell: ['Water it in'] },
   ] },
   { see: 'Dry spots', look: 'Dry spots', uses: [{ product: 'Dispatch Sprayable Wetting Agent', line: /dry spots/ }] },
   { see: 'Fairy ring', look: 'Rings', uses: [{ ...VELISTA, line: /fairy ring/, how: [DISPATCH, 'Can repeat every 14 to 21 days'] }] },

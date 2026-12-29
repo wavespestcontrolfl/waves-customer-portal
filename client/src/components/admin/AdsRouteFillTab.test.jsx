@@ -3,7 +3,10 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 import AdsRouteFillTab from "./AdsRouteFillTab";
+
+beforeEach(_resetAdminReadCacheForTests);
 
 const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 

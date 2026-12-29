@@ -2066,7 +2066,7 @@
     {"id":"61a9392cfdc7ee8cf0f286f2","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/CertificateRecords.jsx","line":152,"handler":"RecordsDialog"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"tIx717bUDnKeJbQiML4aQc0DcwV2cdZLWHS-RiOFkkw","exception":{"review":"Training records (owner 2026-12-21 \"yes build\"): certificates and course hours on Compliance > Licenses. The routes are admin-only.","reason":"Read-only list of one staff member's certificates and course hours. It sends nothing to a technician or a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {"id":"ae94d909a2d56b51317671c3","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/complianceShared.jsx","line":17,"handler":"useFetch"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"u1IsMwiGCSVpp-KAUVj5w3mdyFbN3O5zGZnr3uOZzmc","exception":{"review":"Training records (owner 2026-12-21 \"yes build\"): certificates and course hours on Compliance > Licenses. The routes are admin-only.","reason":"The Compliance page's shared read hook, moved here from CompliancePage.jsx unchanged. It sends nothing to a technician or a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {"id":"b825025b890b70bc75428b59","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/CertificateRecords.jsx","line":61,"handler":"open"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"tCYMfxmv7AzT1OEoAIOd1qsSKIRZR4TlZ7gu2NRm7b8","exception":{"review":"Training records (owner 2026-12-21 \"yes build\"): certificates and course hours on Compliance > Licenses. The routes are admin-only.","reason":"Downloads a proof file through the existing audited Staff > Documents link. It sends nothing to a technician or a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
-    {"id":"33a7bdab83cb5254662b2405","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/SoloClearanceTab.jsx","line":52,"handler":"SoloClearanceTab"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"QWtVncCipD7P5c7LYrWfV3nBV5KbMRGYL8EMhGtuhVc","exception":{"review":"Cleared to work alone (owner 2026-12-21 \"yes build\"), Compliance > Work alone. The write is owner-account only on the server.","reason":"Read-only list of field days, certificates and clearance decisions. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
+    {"id":"33a7bdab83cb5254662b2405","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/SoloClearanceTab.jsx","line":54,"handler":"SoloClearanceTab"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"2Ci6Fr2b23fCNMkkjHHliuvEjEXtODqjt-vi0kk9Zns","exception":{"review":"Cleared to work alone (owner 2026-12-21 \"yes build\"), Compliance > Work alone. The write is owner-account only on the server. 2026-12-29: the same read now keeps its last answer.","reason":"Read-only list of field days, certificates and clearance decisions. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {
       "id": "07938555b18a4325dd5dfb6a",
       "module": "shared admin",
@@ -2335,7 +2335,7 @@
       "module": "CompliancePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/CompliancePage.jsx",
-        "line": 702,
+        "line": 394,
         "handler": "LicensesTab"
       },
       "operation": {
@@ -2343,8 +2343,16 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "9BkKB2GMy91PGzRAtfEahCOAsJSPzInkFi7h3qgmAyg",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "0vHSsbryAvK8Wg1KY9CG4w7_IyDoBCkyBR4KWgiaiew",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/PpcCompliance.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Compliance view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "0c9d47d14a3ecadc9d7900c9",
@@ -4346,7 +4354,7 @@
       "module": "CompliancePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/CompliancePage.jsx",
-        "line": 135,
+        "line": 39,
         "handler": "DashboardTab"
       },
       "operation": {
@@ -4354,8 +4362,16 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "3oQMILvfWWEIx7p3E-WEU-ifgOxYWYGwnUFcfqBfPmA",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "WQZilihCap0br-SQJIn632eW3HekKur5W_yLijVybHY",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/PpcCompliance.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Compliance view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "192a75435b431fac623ee0f9",
@@ -6160,7 +6176,7 @@
       "module": "CompliancePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/CompliancePage.jsx",
-        "line": 492,
+        "line": 155,
         "handler": "ProductLimitsTab"
       },
       "operation": {
@@ -6168,8 +6184,16 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "3oQMILvfWWEIx7p3E-WEU-ifgOxYWYGwnUFcfqBfPmA",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "WQZilihCap0br-SQJIn632eW3HekKur5W_yLijVybHY",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/PpcCompliance.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Compliance view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "2489278a3524150b27c73791",
@@ -16604,7 +16628,7 @@
       "module": "CompliancePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/CompliancePage.jsx",
-        "line": 134,
+        "line": 38,
         "handler": "DashboardTab"
       },
       "operation": {
@@ -16612,8 +16636,16 @@
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "zwxH-lXOfaxuDBzEFPlnui5nC5tAL_mKM_1oMfXX_aM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "ZKgU2XWKKmIT-mqrSrQPHEK-OaHmBYW2fWDkZZ1EPCU",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/PpcCompliance.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Compliance view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "6443fa1ae2e93603127880f0",

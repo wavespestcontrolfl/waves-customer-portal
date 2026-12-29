@@ -865,7 +865,7 @@
       "LESCO 13-0-13 bed fertilizer: On the Feb, Mar, Apr, May, Oct, Nov and Dec cards, only when a documented plant or site need supports feeding and the history rule says it is due. Timing alone is not a need. Spring and late fall only, at most twice in 12 months, at least 5 months apart, never June 1 to Sept. 30. Beds 0.75 lb per 100 sq ft; trees and large shrubs ½ lb per inch of trunk diameter, never more than 0.75 lb per 100 sq ft of the area under the canopy. The bag allows 1 to 1½ lb per 100 sq ft, but that is over the county 1 lb nitrogen per 1,000 sq ft limit, so do not raise the rate. Sequestar 6% Fe EDDHA is for iron chlorosis only. Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
       "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review. When office-approved outside restrictions: soil drench 1.25-1.5 fl oz/gal (0.5-1 gal/in DBH or ft canopy); deep root injection 16 fl oz/gal alone or 8 fl oz/gal tank-mixed (6-8 in deep on an 18 in on-center grid).",
       "Soil drench & deep root equipment rules: use a calibrated bucket or FlowZone soil injector kit for DBH-dosed systemic insecticides (Merit 2F / Zylam Liquid / Safari 20 SG — never the 110-gal tank). Tree & Shrub plan visits never use the 110-gal tank. Green Garde Heavy Duty Root Feeder (38919 + 4-hole tip 38901) needs Tank #2, so it is for separately quoted jobs only: nutrients and root biostimulants only (2-3 ft grid inside drip line, 4-8 in deep, low pressure). Never put Sequestar 6% Fe EDDHA in Tank #2 (stains concrete, pavers, and stucco red — dedicated bucket or watering can only, and irrigate in the same day).",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Asenra SC (or Acelepryn Insecticide), Atticus Defiance 0.86 EC (or Distance IGR), LESCO Bandit 2F — T&O only (or Merit 2F), Quali-Pro Abamectin 0.15 EC (or Avid)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Asenra SC (or Acelepryn Insecticide), Atticus Defiance 0.86 EC (or Distance IGR), LESCO Bandit 2F — T&O only (or Merit 2F), Quali-Pro Abamectin 0.15 EC (or Avid). Bifenamite 2SC (or Floramite SC): log the one you sprayed."
     ],
     "safety_rules": [
       "CRM ordinance zone required before fertilizer",
@@ -938,7 +938,7 @@
         "4A/neonic: TriStar 8.5 SL (acetamiprid) counts toward the annual 4A log; whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale.",
         "Oil/contact: TriTek spray oil for crawlers, mites, and soft-bodied pests when plant/weather safe.",
         "Spinosyn: Conserve for caterpillar/thrips-type work where labeled.",
-        "Miticide: Floramite for confirmed mites only."
+        "Miticide: Bifenamite 2SC (or Floramite) for confirmed mites only."
       ],
       "fungicide_disease": [
         "P07: Reliant Systemic Fungicide (phosphite) for root/oomycete/Phytophthora-type support where justified.",
@@ -3497,7 +3497,7 @@
     "safety_rules": [
       "Long sleeves, long pants, shoes and socks, chemical-resistant gloves and eyewear for every injection (IMA-jet label).",
       "Never inject a palm whose fruit or nuts anyone eats, sells or gives away: Arbor-OTC is for non-food palms, IMA-jet and TREE-äge bar food use, and PHOSPHO-jet is our own rule.",
-      "Disinfect the bit and the needle between palms; flame the bit between palms when taking test samples.",
+      "Wipe the bit and the needle with rubbing alcohol between palms; flame the bit between palms when taking test samples. Keep the alcohol away from the torch.",
       "Stay with the palm while it takes up the dose; keep people back from the palm only while you inject."
     ],
     "visits": [
@@ -3557,7 +3557,7 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Palm Injection Application\nBefore drilling: confirm the tag, the test or diagnosis, and the screen-out list\nDrill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; disinfect the bit and needle before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
+        "primary": "Palm Injection Application\nBefore drilling: confirm the tag, the test or diagnosis, and the screen-out list\nDrill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
         "secondary": "Lethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nInsects after a diagnosis (royal palm bug, whitefly, mealybug, soft scale): IMA-jet 10, undiluted. Dose from the label's table for that pest, its pressure (light or severe) and the trunk width. Not in flower; no palm that will bear food within 365 days; no repeat inside a year\nPalmetto weevil or leaf skeletonizer on a valuable palm, before crown damage: TREE-äge G4. Dose from the LOW column of the label's table for the trunk width; may be diluted 1 to 9 with water. Carry the Florida 2(ee) bulletin. No food palms\nCoconut bud rot, lab-confirmed Phytophthora only: PHOSPHO-jet, 2 tsp to 1 fl oz diluted to 1 to 2 fl oz. No other palm and never for Fusarium wilt\nNutrients, last resort after soil fertilizer fails: PALM-jet Mg. Dose from the label's table for the palm's size. Alone, max 3 a year, not within 2 weeks of any other injection, not above 90°F\nDiagnosed manganese or iron pattern: Mn-Jet Fe. Dose from the label's palm table by canopy width; one hole; late summer or fall",
         "lineMeta": {
           "Palm Injection Application": {
@@ -3572,7 +3572,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Stay with the palm; log uptake time; disinfect the bit and needle before the next palm": {
+          "Stay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm": {
             "scope": "plant",
             "treatmentApplied": false
           },
@@ -3580,7 +3580,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Drill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector": {
+          "Drill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector": {
             "scope": "plant",
             "treatmentApplied": false
           },
@@ -3740,7 +3740,7 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Lethal Bronzing Prevention\nConfirm a negative test (first visit) or the 3-month plan\nScreen out: symptoms, dead spear leaf, fruit or nuts anyone eats, sells or gives away\nLethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nDrill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; disinfect the bit and needle before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
+        "primary": "Lethal Bronzing Prevention\nConfirm a negative test (first visit) or the 3-month plan\nScreen out: symptoms, dead spear leaf, fruit or nuts anyone eats, sells or gives away\nLethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nDrill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
         "secondary": "Palm with symptoms: no dose; test it alone; recommend removal only on its own positive result\nTell the customer: keep the palm base clear; plugs stay; we return every 3 months. Keep people and pets off a leak until cleaned up",
         "lineMeta": {
           "Lethal Bronzing Prevention": {
@@ -3755,7 +3755,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Stay with the palm; log uptake time; disinfect the bit and needle before the next palm": {
+          "Stay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm": {
             "scope": "plant",
             "treatmentApplied": false
           },
@@ -3763,7 +3763,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Drill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector": {
+          "Drill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector": {
             "scope": "plant",
             "treatmentApplied": false
           },

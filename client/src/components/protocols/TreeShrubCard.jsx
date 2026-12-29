@@ -136,7 +136,7 @@ function Find({ find, pictures, onBack }) {
     <RowCard title={find.see}>
       <Item url={find.picture} name={find.name} value={pounds(find)} />
       <Item url={pictures[gloves.picture]} name={gloves.name} note={gloves.note} />
-      {find.labelUrl && <OpenRow name="Label" href={find.labelUrl} />}
+      {find.labelUrl && <OpenRow name={find.labelName} href={find.labelUrl} />}
     </RowCard>
     {find.skip && <RowCard title="Skip today"><OpenRow name={find.name} note={<ProductWarning of={find.skip}>{find.skip}</ProductWarning>} /></RowCard>}
     {spray && SPRAYERS.map(([name, gallons]) => <RowCard key={name} title={name}>{amountRows(spray, gallons).map(([label, value]) => <OpenRow key={label} name={label} note={forPlants && spray.where} value={value} />)}</RowCard>)}

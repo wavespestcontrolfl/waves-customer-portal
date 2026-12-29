@@ -66,6 +66,16 @@ test('spot rates and water are those of the use\'s own words', async () => {
   expect(uses(await card('Oct'), 'Take-all')[0].rate).toEqual({ low: 3, high: null, unit: 'fl oz', gal: 5 });
 });
 
+test('a line that names no rate has the mix sheet\'s for that pest, on every grass (owner 2026-12-29)', async () => {
+  const dylox = { low: 3, high: null, unit: 'lb', gal: null };
+  const crosscheck = { low: 0.18, high: 0.25, unit: 'fl oz', gal: 2 }; // EPA 10404-120, armyworms, cutworms and sod webworms
+  for (const grass of Object.keys(v13)) {
+    const october = await card('Oct', grass);
+    for (const see of ['Grubs', 'Mole crickets']) expect(uses(october, see).find(({ product }) => /Dylox/.test(product)).rate).toEqual(dylox);
+    for (const month of ['Jul', 'Oct', 'Nov']) expect(uses(await card(month, grass), 'Caterpillars').find(({ product }) => /Crosscheck/.test(product)).rate).toEqual(crosscheck);
+  }
+});
+
 test('chinch bugs are Arena, then Tetrino, in every month from April to October, and Tetrino is a FlowZone product (owner 2026-12-29)', async () => {
   for (const grass of Object.keys(v13)) {
     for (const month of ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct']) {

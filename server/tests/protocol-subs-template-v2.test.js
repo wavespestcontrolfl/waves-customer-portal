@@ -225,6 +225,7 @@ describe('approved generic names on protocol cards (brand names unchanged)', () 
     expect(tsGuide.products.acelepryn.generic).toBe('Atticus Asenra SC');
     expect(tsGuide.products.distance.generic).toBe('Atticus Defiance 0.86 EC');
     expect(tsGuide.products.merit.generic).toBe('LESCO Bandit 2F');
+    expect(tsGuide.products.floramite.mixRates[0]).toMatchObject({ product: 'Floramite SC', generic: 'Bifenamite 2SC', perGallon: { amount: 0.04, amountMax: 0.08 } });
     expect(tsGuide.products.reliant.generic).toBeUndefined(); // Fungi-Phite has no Florida registration
 
     const guide = treeShrubFieldGuide({
