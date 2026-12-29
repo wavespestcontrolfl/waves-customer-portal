@@ -34,12 +34,17 @@ const oneCustomer = (leads) => new Set(leads.map((lead) => lead.customer_id).fil
 
 // Someone who asked more than once is one row with all their open leads. A closed lead stays a row of its own.
 function leadGroups(leads) {
-  const groups = [];
+  const isOpen = (lead) => !CLOSED_LEAD.includes(lead.status);
+  let groups = [];
   new Map(leads.map((lead) => [lead.id, lead])).forEach((lead) => {
-    const isOpen = (other) => !CLOSED_LEAD.includes(other.status);
-    const group = isOpen(lead) && groups.find((theirs) => isOpen(theirs[0]) && oneCustomer([...theirs, lead]) && theirs.some((other) => onePerson(other, lead)));
-    if (group) group.push(lead);
-    else groups.push([lead]);
+    // A lead can connect two groups, so it takes in every one it matches, whatever order they came in.
+    let mine = [lead];
+    const others = groups.filter((theirs) => {
+      const same = isOpen(lead) && isOpen(theirs[0]) && oneCustomer([...theirs, ...mine]) && theirs.some((other) => onePerson(other, lead));
+      if (same) mine = [...theirs, ...mine];
+      return !same;
+    });
+    groups = [...others, mine];
   });
   return groups;
 }

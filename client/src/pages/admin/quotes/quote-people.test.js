@@ -58,6 +58,16 @@ describe("who is one person", () => {
     expect(group({ leads: [lead("l1", { ...name, ...a }), lead("l2", { ...name, ...b })] })).toHaveLength(2);
   });
 
+  it("joins two groups when a later lead belongs to both, in any order", () => {
+    const ann = { first_name: "Ann", last_name: "Lee" };
+    const a = lead("a", { ...ann, phone: "+19415550101", customer_id: "c1" });
+    const b = lead("b", { ...ann, phone: "+19415550102" });
+    const c = lead("c", { ...ann, phone: "+19415550102", customer_id: "c1" });
+    for (const order of [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) {
+      expect(group({ leads: order }).map((p) => p.leads.length)).toEqual([3]);
+    }
+  });
+
   it("never joins two customers through a lead that has none", () => {
     const ann = { phone: "+19415550101", first_name: "Ann", last_name: "Lee" };
     const leads = [lead("a", { ...ann, customer_id: "c1" }), lead("none", ann), lead("b", { ...ann, customer_id: "c2" })];
