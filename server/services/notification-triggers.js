@@ -1368,6 +1368,21 @@ const TRIGGER_REGISTRY = {
       link: p.alertLink || '/admin/estimates',
     }),
   },
+  // The phone banner for bids with no decision: one a day for all of them. bid-desk/undecided-alert.js writes the one
+  // standing row, names this kind with notifyAdmin's bannerKind and closes it; `build` takes the row's own words.
+  bids_undecided: {
+    label: 'Bids still need a decision',
+    category: 'lead',
+    priority: 'normal',
+    group: 'Leads & Sales',
+    rule: { area: 'Estimates', severity: 'needs-you', who: 'person', doneWhen: 'bid_decided', closedBy: 'server/services/bid-desk/undecided-alert.js' },
+    adminRoleOnly: true,
+    build: (p) => ({
+      title: p.alertTitle || 'Bids need a decision',
+      body: p.alertBody || 'Open Bids and mark each one Bid or No bid.',
+      link: p.alertLink || '/admin/bids',
+    }),
+  },
   // The phone banner for a phone-yes card (owner 2026-11-18 "ok go", phone-yes step 1; under GATE_CALL_PHONE_YES_ACCEPT):
   // a call booked a visit while the customer's estimate was open, so its card waits for the office, or time runs short
   // on an open card. call-phone-yes-bell.js writes the bell row and names this kind with notifyAdmin's bannerKind;
