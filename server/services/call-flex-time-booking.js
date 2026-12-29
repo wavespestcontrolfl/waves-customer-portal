@@ -114,7 +114,11 @@ const SPOKEN_VISIT = '(?:re-?service|service|treatment|visit|appointment)';
 const SPOKEN_DOING = "(?:(?:i|we)(?:'ll|\\s+will)|(?:i'm|i\\s+am|we're|we\\s+are)\\s+(?:gonna|going\\s+to)|let's|let\\s+me)(?:\\s+(?:just|go\\s+ahead\\s+and))*";
 const SPOKEN_BOOKING_RE = new RegExp(`\\b${SPOKEN_DOING}\\s+(?:punch|put|pop)\\s+you\\s+(?:(?:in|down)\\s+(?:for|on|at)\\s+(?:[\\w']+\\s+){0,4}?(?:${SPOKEN_WHEN}|${SPOKEN_VISIT})\\b|(?:in|on)\\s+(?:the|our)\\s+calendar\\b)`, 'i');
 const SPOKEN_HEDGE_RE = /\b(?:maybe|might|could|can|would|should|able|if|unless|probably|possibly|perhaps|not|never|nobody|cannot|\w+n't|want|once|when|until|before|after\s+(?:i|we|you|he|she|they|the)|as\s+soon|tentative(?:ly)?|hopefully|like|try|estimate|quote|call|queue)\b|\?/i;
+// A plain yes and nothing else: small talk is stripped, and any word left over (a
+// condition, a question, a refusal) holds the call.
+const THANKS_NAME_RE = /(?<=\b[Tt]hank(?:s| you)),?\s+(?!No\b)[A-Z][a-z]+(?=\s*(?:[.!]|$))/g;
 const CALLER_AGREES_RE = /\b(?:yes|yeah|yep|yup|sure|okay|ok|perfect|great|good|fine|works|absolutely|awesome|thanks|thank\s+you)\b/i;
+const PLAIN_YES_RE = /\b(?:yes|yeah|yep|yup|sure|okay|ok|perfect|great|good|fine|works?|absolutely|awesome|excellent|wonderful|cool|alright|all\s+right|right|sounds|that(?:'s|'ll|'d|\s+would|\s+will)?|it|be|is|for\s+(?:me|us)|then|very|so|much|a\s+lot|thanks|thank\s+you|i\s+appreciate|appreciate|no\s+(?:problem|worries)|see\s+(?:you|ya)|(?:on\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|um+|uh+|oh|and|bye)\b|[^a-z?]+/gi;
 const BOOKING_RETRACTED_RE = /\b(?:hold\s+off|never\s*mind|not\s+(?:yet|ready|sure)|cancel|let\s+me\s+(?:think|talk|check|call|text|get\s+back)|(?:i'll|i\s+will|i'd)\s+(?:have\s+to\s+|need\s+to\s+)?(?:think|let\s+you\s+know|get\s+back|call\s+you)|(?:can't|cannot|won't|don't|not)\s+(?:be\s+able\s+to\s+)?(?:punch|put|pop|book|schedule)\b)/i;
 
 // "for four", "at 5 o'clock", "for 11 a.m.": an exact time is not a flexible
@@ -124,9 +128,8 @@ const SPOKEN_CLOCK_RE = new RegExp(`\\d{1,2}:\\d{2}|\\b${CLOCK_HOUR}(?:\\s*(?:o'
 // In the booking sentence itself a bare hour is enough ("Monday morning, 10"); "January 2" is a date.
 const BARE_HOUR_RE = new RegExp(`(?<!\\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\\s+)\\b${CLOCK_HOUR}\\b`, 'i');
 
-// Refusals carry the yes-words too ("Monday is no good for me"), so any "no", "not"
-// or "but" in the caller's answer holds it, and so does a later change of day.
-const ANSWER_REFUSES_RE = /\b(?:no(?!\s+(?:problem|worries))|nope|nah|not(?!\s+a\s+problem)|\w+n't|cannot|but|except|instead|rather)\b/i;
+// After the yes: a later change of day (either side), or a condition the caller adds.
+const CALLER_CONDITION_RE = /\b(?:if|unless|until|depend(?:s|ing)|pending|assuming|(?:have|need|got|gotta|want)\s+(?:to\s+)?(?:check|ask|talk|see|confirm)|(?:ask|check\s+with)\s+my)\b/i;
 const DAY_CHANGED_RE = /\b(?:(?:not|cannot|\w+n't)\b[^.!?;]{0,25}\b(?:work|do|make|good|there|here|home|around|available)|no\s+good|instead|rather|better|actually|(?:another|different|other)\s+(?:day|time|date)|re-?schedule|(?:is|are|we're|i'm)\s+(?:full|booked))\b/i;
 
 function spokenClauses(transcription) {
@@ -147,12 +150,13 @@ function hasAgreedSpokenBooking(transcription) {
   const at = clauses.findLastIndex(isBooking);
   if (at < 0) return false;
   const after = clauses.slice(at + 1);
-  if (after.some((c) => BOOKING_RETRACTED_RE.test(c.text) || DAY_CHANGED_RE.test(c.text))) return false;
+  if (after.some((c) => BOOKING_RETRACTED_RE.test(c.text) || DAY_CHANGED_RE.test(c.text)
+    || (!c.agent && CALLER_CONDITION_RE.test(c.text)))) return false;
   const nextCallerTurn = after.find((c) => !c.agent)?.turn;
   const namesClock = (c) => SPOKEN_CLOCK_RE.test(c.text) || (isBooking(c) && BARE_HOUR_RE.test(c.text));
   if (clauses.some(namesClock)) return false;
   const answer = after.filter((c) => c.turn === nextCallerTurn).map((c) => c.text).join(' ');
-  return CALLER_AGREES_RE.test(answer) && !ANSWER_REFUSES_RE.test(answer);
+  return CALLER_AGREES_RE.test(answer) && answer.replace(THANKS_NAME_RE, '').replace(PLAIN_YES_RE, '') === '';
 }
 
 function hasAffirmativeStaffClause(text) {
@@ -497,7 +501,10 @@ async function selectAutoDispatchSlotForFlexCall(opts = {}) {
     dateFrom: valid.searchDateFrom,
     dateTo: opts.dateTo,
     topN: 500,
-    dayStartHour: valid.bounds.dayStartHour,
+    // The window floors the START; the route day still opens at 8, so the drive in
+    // comes before noon and a noon start is offered.
+    dayStartHour: TIME_OF_DAY_WINDOWS.any.dayStartHour,
+    earliestStartMin: valid.bounds.dayStartHour * 60,
     dayEndHour: valid.bounds.dayEndHour,
     slotStepMinutes: 60,
     everyStepStart: true,

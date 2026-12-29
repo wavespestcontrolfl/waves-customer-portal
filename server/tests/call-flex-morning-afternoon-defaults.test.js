@@ -159,6 +159,33 @@ describe('a refusal is never a yes', () => {
     expect(said(offer, 'Caller: Okay.', 'Agent: Great.', later)).toBe(false);
   });
 
+  test.each([
+    'Caller: Okay, if my husband agrees.',
+    'Caller: Okay, I need to check with my husband first.',
+    'Caller: Yeah, pending what my wife says.',
+    'Caller: Sure, assuming the rain stops.',
+    'Caller: Okay. How much is it?',
+    'Caller: Good question.',
+    'Caller: Thanks, No.',
+  ])('a yes with anything attached is left for the office: %s', (answer) => {
+    expect(said(offer, answer)).toBe(false);
+  });
+
+  test.each([
+    'Caller: I just have to ask my husband.',
+    "Caller: That's only if the gate is fixed.",
+    'Caller: It depends on the weather.',
+  ])('a condition added after an okay: %s', (later) => {
+    expect(said(offer, 'Caller: Okay.', 'Agent: Great.', later)).toBe(false);
+  });
+
+  test.each([
+    'Caller: Okay. All right. Thanks so much.', 'Caller: Yes, that works for me.', 'Caller: Perfect, see you Monday.', 'Caller: Awesome. Thanks, Sam.',
+    "Caller: Um, yeah, that'd be great. Thank you.",
+  ])('a plain yes agrees: %s', (answer) => {
+    expect(said(offer, answer)).toBe(true);
+  });
+
   test.each(['Caller: No problem, thank you.', 'Caller: Yeah, no worries. Sounds good.'])('a friendly "no" still agrees: %s', (answer) => {
     expect(said(offer, answer)).toBe(true);
   });
