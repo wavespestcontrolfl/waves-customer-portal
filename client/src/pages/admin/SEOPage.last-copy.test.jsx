@@ -19,19 +19,23 @@ const ANSWERS = {
   '/analytics/overview': { totals: { sessions: 4321 } },
   '/backlink-agent/queue': { items: [{ id: 'q1', url: 'https://synthetic.example', domain: NAME, status: 'pending' }] },
 };
+let failing; // a path that fails
 let waiting; // reads held back, or null to answer at once
 const answerAll = () => act(async () => { const held = waiting; waiting = null; held.forEach((go) => go()); });
 
 beforeEach(() => {
   _resetAdminReadCacheForTests();
   waiting = null;
+  failing = '';
   localStorage.setItem('waves_admin_token', 'synthetic-test');
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'seo-test', role: 'admin' }));
   vi.stubGlobal('fetch', vi.fn((input) => {
     const url = new URL(String(input), 'http://localhost');
     const path = url.pathname.replace('/api/admin', '');
     const body = url.searchParams.get('days') === '7' ? { totals: { calls: 77 } } : ANSWERS[path] || {};
-    const answer = { ok: true, status: 200, json: async () => body };
+    const answer = path === failing
+      ? { ok: false, status: 503, statusText: 'Outage', clone() { return this; }, json: async () => ({}) }
+      : { ok: true, status: 200, json: async () => body };
     return waiting ? new Promise((resolve) => { waiting.push(() => resolve(answer)); }) : Promise.resolve(answer);
   }));
 });
@@ -72,4 +76,28 @@ it('drops an answer for days no longer picked', async () => {
   await answerAll();
   expect(await screen.findByText('4,321')).toBeInTheDocument();
   expect(screen.queryByText('77')).not.toBeInTheDocument();
+});
+
+it('keeps an agent list that failed locked, and the ones that answered open', async () => {
+  ANSWERS['/backlink-agent/targets'] = { targets: [{ id: 't1', x_username: 'sample', is_active: true }] };
+  mount('?view=backlinks&linksTab=agent');
+  await screen.findByRole('button', { name: 'Skip' });
+  cleanup();
+  failing = '/backlink-agent/queue';
+  mount('?view=backlinks&linksTab=agent');
+  await screen.findByText('Some backlink data could not be loaded.');
+  expect(screen.getByRole('button', { name: 'Skip' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled();
+
+  failing = '';
+  fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0]);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled());
+});
+
+it('waits for the saved report before new advice can be asked for', async () => {
+  waiting = [];
+  mount('?view=advisor');
+  expect(await screen.findByRole('button', { name: 'Get advice' })).toBeDisabled();
+  await answerAll();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Get advice' })).toBeEnabled());
 });

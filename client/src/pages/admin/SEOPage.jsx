@@ -145,7 +145,7 @@ function KpiCard({ label, value, sub, color }) {
   );
 }
 // ── Stub tabs that fetch from existing endpoints ──
-function SeoAdvisorRunBar({ lastRun, generating, onRun }) {
+function SeoAdvisorRunBar({ lastRun, generating, ready, onRun }) {
   const lastRunDate = lastRun && formatETDateOnly(String(lastRun).slice(0, 10), { month: "long", day: "numeric", year: "numeric" });
   return (
     <UiCard className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -154,7 +154,7 @@ function SeoAdvisorRunBar({ lastRun, generating, onRun }) {
         {lastRunDate && <div>Last run {lastRunDate}</div>}
       </div>
       {onRun && (
-        <Button onClick={onRun} disabled={generating}>
+        <Button onClick={onRun} disabled={generating || !ready}>
           {generating ? "Getting advice..." : "Get advice"}
         </Button>
       )}
@@ -203,6 +203,7 @@ function AdvisorTab() {
     <SeoAdvisorRunBar
       lastRun={report?.date}
       generating={generating}
+      ready={read.known} // a saved report still on its way would replace a new one
       onRun={canRunSeoActions ? generate : null}
     />
   );
@@ -4471,20 +4472,27 @@ function LinkPolicyPanel() {
   );
 }
 const NO_AGENT = { stats: null, queue: [], profiles: [], targets: [] };
-// The four lists of the agent. One that fails keeps what `last` holds, and `failed` says so.
-async function readAgent(last) {
+// The four lists of the agent. One that fails keeps what `last` holds, and `failed` says so. `confirmed` names the lists the
+// server has answered since the panel opened: a last copy it has not is still locked.
+async function readAgent(last, confirmed) {
   const answers = await Promise.allSettled([
     adminFetch("/admin/backlink-agent/stats").then((stats) => ({ stats })),
     adminFetch("/admin/backlink-agent/queue?limit=50").then((d) => ({ queue: d.items || [] })),
     adminFetch("/admin/backlink-agent/profiles").then((d) => ({ profiles: d.profiles || [] })),
     adminFetch("/admin/backlink-agent/targets").then((d) => ({ targets: d.targets || [] })),
   ]);
-  return Object.assign({}, last, ...answers.map((a) => a.value), { failed: answers.some((a) => a.status === "rejected") });
+  const answered = Object.assign({}, ...answers.map((a) => a.value));
+  return {
+    ...last,
+    ...answered,
+    confirmed: [...confirmed, ...Object.keys(answered)],
+    failed: answers.some((a) => a.status === "rejected"),
+  };
 }
 // `loadError` is why the last press failed, else that a list could not be read. Reading again clears it.
 function useAgentLists() {
   const last = useRef(NO_AGENT);
-  const read = useSeoKept("agent", () => readAgent(last.current));
+  const read = useSeoKept("agent", () => readAgent(last.current, read.known ? last.current.confirmed : []));
   last.current = read.data || NO_AGENT;
   const [pressError, setPressError] = useState(null);
   const loadError = pressError || (last.current.failed && "Some backlink data could not be loaded.");
@@ -4492,10 +4500,11 @@ function useAgentLists() {
     setPressError(null);
     return read.reload();
   };
-  return { ...last.current, read, known: read.known, loadError, loadData, setPressError };
+  const held = (list) => !read.known || !last.current.confirmed.includes(list);
+  return { ...last.current, read, known: read.known, held, loadError, loadData, setPressError };
 }
 function BacklinkAgentPanel() {
-  const { stats, queue, profiles, targets, read, known, loadError, loadData, setPressError } = useAgentLists();
+  const { stats, queue, profiles, targets, read, known, held, loadError, loadData, setPressError } = useAgentLists();
   // one refresh key for the Registry card and the Owner queue: a mutation in either reloads both
   const [linkRefresh, setLinkRefresh] = useState(0);
   const bumpLinkRefresh = () => setLinkRefresh((n) => n + 1);
@@ -4663,7 +4672,7 @@ function BacklinkAgentPanel() {
             />{" "}
             <Button onClick={handleAddTarget}>Add target</Button>{" "}
           </div>
-          <HoldUntilFresh noted held={!known}>
+          <HoldUntilFresh noted held={held("targets")}>
           {targets.length > 0 && (
             <div className="grid [grid-template-columns:repeat(auto-fit,_minmax(180px,_1fr))] [gap:8px]">
               {targets.map((target) => (
@@ -4802,7 +4811,7 @@ function BacklinkAgentPanel() {
           {/* overflowX spelled explicitly (overflow-y alone computes x to auto
               but never serializes "overflow-x: auto", so the index.css
               scroll-shadow affordance selector would miss this wrapper). */}
-          <HoldUntilFresh held={!known}>
+          <HoldUntilFresh held={held("queue")}>
           {!read.data && <SeoReadState read={read} what="Queue" />}
           <div className="[max-height:400px] overflow-y-auto overflow-x-auto">
             {queue.length > 0 && (
