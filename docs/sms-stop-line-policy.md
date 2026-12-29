@@ -91,7 +91,7 @@ the line.
 
 Seed it without the line unless one of the two tests above says otherwise.
 `server/tests/stop-line-off-remaining-transactional-migration.test.js` pins
-both keep-lists as they stood at that sweep. The template editor refuses to drop the
+both keep-lists; if a new template belongs on one, add it there too. The template editor refuses to drop the
 line from `lead_consultation_link` and `assessment_report_link` only
 (`REQUIRED_STOP_LINE_KEYS` in `server/routes/admin-sms-templates.js`).
 
