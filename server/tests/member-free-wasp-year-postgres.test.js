@@ -6,7 +6,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const { randomUUID } = require('node:crypto');
 
-const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
 const FREE_WASP = JSON.stringify({ result: { oneTime: { specItems: [{ service: 'stinging_insect', price: 0, memberFreeTier1WaspApplied: true }] } } });
 const IN_2026 = new Date('2026-12-31T17:00:00Z');
 const IN_2027 = new Date('2027-01-20T17:00:00Z');
