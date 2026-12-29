@@ -14,6 +14,7 @@ const { billingTech, fenceTechRoute, techHandlesBilling, billingAccess, alertTec
 const { recordAuditEvent } = require('../services/audit-log');
 const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
+const { visitSearchFilters } = require('../services/visit-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const areaAddOnRows = require('../services/area-addon-visit-rows');
 const mistingRefill = require('../services/misting-refill');
@@ -11893,10 +11894,10 @@ const APPROXIMATE_APPOINTMENT_LIMIT = 25;
 // GET /api/admin/schedule/list — paginated list view with filters
 router.get('/list', async (req, res, next) => {
   try {
-    const {
-      from, to, status, techId, serviceType, prepaid, search,
-      page: pageParam, limit: limitParam,
-    } = req.query;
+    const { techId, serviceType, prepaid, page: pageParam, limit: limitParam } = req.query;
+    // `typed=1` (the Schedule search): the days and "past", "cancelled" or "completed" come from the typed words.
+    const typed = req.query.typed === '1' ? visitSearchFilters(req.query.search) : null;
+    const { from, to, status, search } = typed || req.query;
     const page = Math.max(1, parseInt(pageParam) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(limitParam) || 25));
     const offset = (page - 1) * limit;
@@ -12025,7 +12026,7 @@ router.get('/list', async (req, res, next) => {
         'technicians.name as tech_name'
       );
     const byDate = (qb) => qb
-      .orderBy('scheduled_services.scheduled_date')
+      .orderBy('scheduled_services.scheduled_date', typed?.newestFirst ? 'desc' : 'asc')
       .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.id'); // id: ties never move between pages
     const exactServices = await byDate(listColumns(q)).limit(limit).offset(offset);
 
@@ -12129,6 +12130,7 @@ router.get('/list', async (req, res, next) => {
     res.json({
       services: mapped,
       ...(customerSearchFuzzy && search ? { approximateCount: approximateServices.length } : {}),
+      ...(typed ? { upcomingOnly: typed.upcomingOnly } : {}),
       total,
       page,
       pageSize: limit,
