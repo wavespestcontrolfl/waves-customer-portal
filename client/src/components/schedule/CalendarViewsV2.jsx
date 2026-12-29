@@ -2,7 +2,7 @@
 import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useLayoutEffect, useCallback, useMemo } from 'react';
 import { Button, Card, CardBody, cn } from '../ui';
 import { BarRows, Exhibit } from '../dashboard/exhibits';
 import { workloadHeadline } from '../../lib/teamHeadlines';
@@ -17,13 +17,9 @@ import {
 } from '@dnd-kit/core';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './seriesMove';
-import { etDateString } from '../../lib/timezone';
-
-function formatDayLabel(isoDate) {
-  if (!isoDate) return '';
-  const d = new Date(isoDate + 'T12:00:00');
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-}
+import useKeptRead from '../../hooks/useKeptRead';
+import KeptRoom from '../KeptRoom';
+import { blankMonth, GridHold } from './calendarWaiting';
 
 function minutesToLabelMonth(min) {
   const h24 = Math.floor(min / 60);
@@ -51,7 +47,7 @@ function adminFetch(path, options = {}) {
     if (r.status === 401) { window.location.href = '/admin/login'; throw new Error('Session expired'); }
     if (!r.ok) {
       const text = await r.text().catch(() => '');
-      throw new Error(text || `HTTP ${r.status}`);
+      throw Object.assign(new Error(text || `HTTP ${r.status}`), { status: r.status });
     }
     return r.json();
   });
@@ -130,143 +126,6 @@ function CalendarLoadError({ label, onRetry }) {
         Couldn&rsquo;t load the {label}. Check your connection and try again.
       </div>
       <Button variant="primary" density="comfortable" className="min-h-11" onClick={onRetry}>Retry</Button>
-    </div>
-  );
-}
-
-
-// ─── WEEK VIEW ───────────────────────────────────────────────────
-
-export function WeekViewV2({ startDate, onDateClick }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [retryTick, setRetryTick] = useState(0);
-
-  useEffect(() => {
-    // Cancelled flag: rapid week navigation fires overlapping fetches, and an
-    // older response landing last would render the wrong week (or a stale
-    // error over a fresh load).
-    let cancelled = false;
-    setLoading(true);
-    setError(false);
-    const d = new Date(startDate + 'T12:00:00');
-    const day = d.getDay();
-    const monday = new Date(d);
-    monday.setDate(d.getDate() - (day === 0 ? 6 : day - 1));
-    const mondayStr = etDateString(monday);
-
-    adminFetch(`/admin/schedule/week?start=${mondayStr}`)
-      .then((res) => { if (cancelled) return; setData(res); setLoading(false); })
-      .catch(() => { if (cancelled) return; setError(true); setLoading(false); });
-    return () => { cancelled = true; };
-  }, [startDate, retryTick]);
-
-  if (loading) return <div className="py-10 text-center text-14 text-[color:var(--text-secondary)]">Loading week…</div>;
-  if (error) return <CalendarLoadError label="week" onRetry={() => setRetryTick((t) => t + 1)} />;
-  if (!data?.days) return null;
-
-  const today = etDateString(new Date());
-  const totalServices = data.days.reduce((sum, d) => sum + d.count, 0);
-  const completedServices = data.days.reduce(
-    (sum, d) => sum + d.services.filter((s) => s.status === 'completed').length,
-    0
-  );
-
-  return (
-    <div>
-      {/* Week grid — horizontal scroll on mobile (≤768px); 7 equal cols on desktop */}
-      <div className="-mx-4 md:mx-0 overflow-x-auto mb-4">
-        <div className="grid grid-cols-7 gap-2 px-4 md:px-0 min-w-[700px]">
-        {data.days.map((day) => {
-          const isToday = day.date === today;
-          const isSelected = day.date === startDate;
-          const isWeekend = new Date(day.date + 'T12:00:00').getDay() % 6 === 0;
-          const dim = isWeekend && day.count === 0;
-
-          return (
-            <button
-              key={day.date}
-              onClick={() => onDateClick(day.date)}
-              className={cn(
-                'text-left rounded-[14px] p-3 transition-colors u-focus-ring min-h-[140px] border-hairline',
-                isToday
-                  ? 'bg-[var(--surface-primary)] border-[var(--waves-ocean)] ring-1 ring-[var(--waves-ocean)]'
-                  : isSelected
-                    ? 'border-[var(--waves-ice-border)] bg-[var(--waves-ice)]'
-                    : 'border-[var(--border-default)] bg-[var(--surface-primary)] hover:bg-[var(--surface-hover)]',
-                dim && 'opacity-60'
-              )}
-            >
-              {/* Day header */}
-              <div className="flex items-start justify-between mb-2">
-                <div>
-                  <div className="text-14 text-[color:var(--text-secondary)]">{day.dayOfWeek}</div>
-                  <div className="u-nums text-22 font-medium tracking-tight mt-0.5 text-[color:var(--text-primary)] leading-none">
-                    {day.dayNum}
-                  </div>
-                </div>
-                {day.count > 0 && (
-                  <span className="u-nums text-14 font-medium text-[color:var(--text-primary)]">
-                    {day.count}
-                  </span>
-                )}
-              </div>
-
-              {/* Service list (compact) */}
-              <div className="space-y-1">
-                {day.services.slice(0, 5).map((s) => (
-                  <div
-                    key={s.id}
-                    className={cn(
-                      'text-14 truncate rounded-md px-1.5 py-0.5 font-medium',
-                      statusBlockClasses(s.status),
-                      s.status === 'completed' && 'line-through'
-                    )}
-                    style={{ background: statusBlockFill(s.status) || undefined }}
-                  >
-                    {s.windowStart ? `${minutesToLabelMonth(parseHHMM(s.windowStart) || 0)} ` : ''}{s.customerName?.split(' ')[0] || '—'}
-                  </div>
-                ))}
-              </div>
-              {day.count > 5 && (
-                <div className="text-14 text-[color:var(--text-secondary)] mt-1">
-                  +{day.count - 5} more
-                </div>
-              )}
-
-              {/* Zone dots show density */}
-              {Object.keys(day.zones || {}).length > 0 && (
-                <div className="flex gap-1 mt-2 flex-wrap">
-                  {Object.entries(day.zones).map(([zone, count]) => (
-                    <span
-                      key={zone}
-                      title={`${zone}: ${count}`}
-                      className="u-dot u-dot--filled"
-                    />
-                  ))}
-                </div>
-              )}
-            </button>
-          );
-        })}
-        </div>
-      </div>
-
-      {/* Week summary bar */}
-      <Card>
-        <CardBody className="py-3 px-5 flex items-center justify-center gap-6 text-14 text-[color:var(--text-secondary)]">
-          <span>
-            <strong className="u-nums text-[color:var(--text-primary)] font-medium">{totalServices}</strong>{' '}
-            services this week
-          </span>
-          <span className="u-hairline w-px h-4 bg-[var(--border-default)]" aria-hidden />
-          <span>
-            <strong className="u-nums text-[color:var(--text-primary)] font-medium">{completedServices}</strong>{' '}
-            completed
-          </span>
-        </CardBody>
-      </Card>
     </div>
   );
 }
@@ -381,41 +240,19 @@ function TechWorkload({ summary, month }) {
 }
 
 export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
   const [optimistic, setOptimistic] = useState(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
-  // Latest-wins guard: reload is also called after a reschedule commit, so
-  // rapid month navigation (or a retry racing an in-flight fetch) can have
-  // overlapping requests — only the newest one may write state.
-  const reloadSeqRef = useRef(0);
+  const [retrying, setRetrying] = useState(false);
 
   const yearMonth = date.slice(0, 7); // "2026-04"
-
-  const reload = useCallback(() => {
-    const seq = ++reloadSeqRef.current;
-    setOptimistic(null);
-    setError(false);
-    return adminFetch(`/admin/schedule/month?month=${yearMonth}`)
-      .then((res) => {
-        if (reloadSeqRef.current !== seq) return res;
-        setData(res); setLoading(false);
-        return res;
-      })
-      .catch(() => {
-        if (reloadSeqRef.current !== seq) return;
-        setError(true); setLoading(false);
-      });
-  }, [yearMonth]);
-
-  useEffect(() => {
-    setLoading(true);
-    reload();
-    // refreshKey: host page bumps it after out-of-band reschedules (e.g. the
-    // sidebar's Reschedule modal) so the month payload doesn't go stale.
-  }, [reload, refreshKey]);
+  // refreshKey: host page bumps it after out-of-band reschedules (e.g. the
+  // sidebar's Reschedule modal) so the month payload doesn't go stale.
+  const read = useKeptRead(`schedule-month|${yearMonth}`, () => adminFetch(`/admin/schedule/month?month=${yearMonth}`), { again: refreshKey, anyWidth: true });
+  const { value: data, reread } = read;
+  const held = !read.fresh;
+  // A dropped visit belongs to the month it was dropped in.
+  useLayoutEffect(() => setOptimistic(null), [yearMonth, refreshKey]);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
@@ -502,7 +339,9 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
       if (Array.isArray(result?.warnings) && result.warnings.length) {
         showScheduleSaveNotice(`Moved.\n\n${result.warnings.join('\n\n')}`);
       }
-      await reload();
+      // The visit stays where it was dropped until the month is read again.
+      await reread();
+      setOptimistic(null);
       setPending(null);
     } catch (err) {
       // A refused collective-move ack carries a refreshed preview — the modal
@@ -514,18 +353,18 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
     } finally {
       setBusy(false);
     }
-  }, [pending, reload]);
+  }, [pending, reread]);
 
   const cancelReschedule = useCallback(() => {
     setOptimistic(null);
     setPending(null);
   }, []);
 
-  const viewData = optimistic || data;
+  const blank = useMemo(() => blankMonth(yearMonth), [yearMonth]);
+  const viewData = optimistic || data || blank;
+  const retry = () => { setRetrying(true); void reread().then(() => setRetrying(false)); };
 
-  if (loading) return <div className="py-10 text-center text-14 text-[color:var(--text-secondary)]">Loading calendar…</div>;
-  if (error) return <CalendarLoadError label="calendar" onRetry={() => { setLoading(true); reload(); }} />;
-  if (!viewData?.weeks) return null;
+  if (read.error && !retrying) return <CalendarLoadError label="calendar" onRetry={retry} />;
 
   const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const { summary } = viewData;
@@ -539,6 +378,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
 
   return (
     <div>
+      <GridHold held={held} blank={viewData === blank}>
       <div className="mb-4 grid grid-cols-4 gap-3">
         {SUMMARY_STATS.map((stat) => (
           <Card key={stat.label}>
@@ -553,6 +393,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
       </div>
 
       {/* Category breakdown */}
+      <KeptRoom id="schedule-month-types" waiting={viewData === blank}>
       {Object.keys(summary.byCategory || {}).length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
           {Object.entries(summary.byCategory)
@@ -571,8 +412,10 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
         </div>
       )}
 
+      </KeptRoom>
+
       {/* Calendar grid — drag blocks to reschedule across days */}
-      <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
+      <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={(event) => { if (!held) onDragEnd(event); }}>
         <Card className="overflow-hidden">
           {/* Day of week headers */}
           <div
@@ -588,8 +431,8 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
 
           {/* Weeks */}
           {viewData.weeks.map((week, wi) => (
+            <KeptRoom key={wi} id={`schedule-month-week-${wi}`} waiting={viewData === blank}>
             <div
-              key={wi}
               className="grid grid-cols-7"
               style={wi < viewData.weeks.length - 1 ? { borderBottom: '1px solid var(--border-default)' } : undefined}
             >
@@ -597,12 +440,14 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
                 <MonthDayCell key={day.date} day={day} di={di} onDateClick={onDateClick} onViewCustomer={onViewCustomer} />
               ))}
             </div>
+            </KeptRoom>
           ))}
         </Card>
         {busy && (
           <div className="mt-2 text-14 text-[color:var(--text-secondary)] text-center">Saving…</div>
         )}
       </DndContext>
+      </GridHold>
 
       <RescheduleConfirmModal
         open={!!pending}
@@ -628,5 +473,3 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
     </div>
   );
 }
-
-export default { ViewModeSelectorV2, WeekViewV2, MonthViewV2 };
