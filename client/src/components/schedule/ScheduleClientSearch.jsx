@@ -262,9 +262,7 @@ export default function ScheduleClientSearch({ onSelect, className }) {
                       {svc.serviceType || 'Service'}
                     </span>
                     <span className="u-nums text-14 text-ink-secondary">
-                      {formatDateLabel(svc.scheduledDate)}
-                      {formatWindow(svc) ? ` · ${formatWindow(svc)}` : ''}
-                      {ENDED[svc.status] ? ` · ${ENDED[svc.status]}` : ''}
+                      {[formatDateLabel(svc.scheduledDate), formatWindow(svc), ENDED[svc.status]].filter(Boolean).join(' · ')}
                     </span>
                     {svc.address && <span className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{svc.address}</span>}
                   </button>

@@ -29,4 +29,12 @@ function visitSearchFilters(raw, today = etDateString()) {
   return { search: text, status, from, to, upcomingOnly, newestFirst: from < today && !(to >= today) };
 }
 
-module.exports = { visitSearchFilters };
+// What a list request asks for. `typed=1` (the Schedule search) reads the days and the state from the typed words; the list
+// view sends them as filters and its words stay words.
+function visitListRequest({ typed, from, to, status, search }) {
+  if (typed !== '1') return { from, to, status, search, order: 'asc', answer: {} };
+  const { newestFirst, upcomingOnly, ...filters } = visitSearchFilters(search);
+  return { ...filters, order: newestFirst ? 'desc' : 'asc', answer: { upcomingOnly } };
+}
+
+module.exports = { visitSearchFilters, visitListRequest };

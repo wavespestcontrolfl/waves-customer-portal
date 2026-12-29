@@ -14,7 +14,7 @@ const { billingTech, fenceTechRoute, techHandlesBilling, billingAccess, alertTec
 const { recordAuditEvent } = require('../services/audit-log');
 const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
-const { visitSearchFilters } = require('../services/visit-search');
+const { visitListRequest } = require('../services/visit-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const areaAddOnRows = require('../services/area-addon-visit-rows');
 const mistingRefill = require('../services/misting-refill');
@@ -11895,9 +11895,7 @@ const APPROXIMATE_APPOINTMENT_LIMIT = 25;
 router.get('/list', async (req, res, next) => {
   try {
     const { techId, serviceType, prepaid, page: pageParam, limit: limitParam } = req.query;
-    // `typed=1` (the Schedule search): the days and "past", "cancelled" or "completed" come from the typed words.
-    const typed = req.query.typed === '1' ? visitSearchFilters(req.query.search) : null;
-    const { from, to, status, search } = typed || req.query;
+    const { from, to, status, search, order, answer } = visitListRequest(req.query);
     const page = Math.max(1, parseInt(pageParam) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(limitParam) || 25));
     const offset = (page - 1) * limit;
@@ -12026,7 +12024,7 @@ router.get('/list', async (req, res, next) => {
         'technicians.name as tech_name'
       );
     const byDate = (qb) => qb
-      .orderBy('scheduled_services.scheduled_date', typed?.newestFirst ? 'desc' : 'asc')
+      .orderBy('scheduled_services.scheduled_date', order)
       .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.id'); // id: ties never move between pages
     const exactServices = await byDate(listColumns(q)).limit(limit).offset(offset);
 
@@ -12130,7 +12128,7 @@ router.get('/list', async (req, res, next) => {
     res.json({
       services: mapped,
       ...(customerSearchFuzzy && search ? { approximateCount: approximateServices.length } : {}),
-      ...(typed ? { upcomingOnly: typed.upcomingOnly } : {}),
+      ...answer,
       total,
       page,
       pageSize: limit,

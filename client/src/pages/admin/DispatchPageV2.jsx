@@ -1121,9 +1121,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     if (!svc?.scheduledDate || !svc.id) return;
     // No day shows a cancelled visit: its customer opens.
     if (svc.status === "cancelled") { openScheduleCustomer(svc); return; }
-    const next = new URLSearchParams(searchParams);
-    next.set("date", svc.scheduledDate);
-    next.set("appointment", svc.id);
+    const next = { ...Object.fromEntries(searchParams), date: svc.scheduledDate, appointment: svc.id };
     setSearchParams(next, { replace: true });
   }, [searchParams, setSearchParams, openScheduleCustomer]);
 
