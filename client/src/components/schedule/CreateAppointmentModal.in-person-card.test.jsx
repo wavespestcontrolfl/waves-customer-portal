@@ -161,12 +161,15 @@ describe("card choice in the booking window", () => {
     expect(JSON.parse(schedulePosts(fetcher)[0][1].body).sendCardOnFileLink).toBe(true);
   });
 
-  it("a read that fails locks nothing and does not stop the booking", async () => {
+  it("a read that fails locks no card ask, and the booking goes once the office says who pays", async () => {
     const fetcher = installFetch({ availability: () => Promise.reject(new Error("down")) });
     await mountWithService(handlers());
+    fireEvent.click(await screen.findByRole("button", { name: "Customer" }));
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
-    expect(JSON.parse(schedulePosts(fetcher)[0][1].body)).not.toHaveProperty("sendCardOnFileLink");
+    const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
+    expect(body).not.toHaveProperty("sendCardOnFileLink");
+    expect(body.selfPayOverride).toBe(true);
   });
 
   it("a new customer who saves it by the code is not also texted the link", async () => {

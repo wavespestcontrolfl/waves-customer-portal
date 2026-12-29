@@ -8,10 +8,17 @@ import { isAdminLogin } from '../../lib/adminAuth';
 
 const EMPTY = { displayName: '', apEmail: '', apPhone: '' };
 
-// Starts on the account's own payer, else on the customer. `answer` is what the server said about one customer.
+// Starts on the account's own payer, else on the customer. `answer` is what the server said about one customer; when it could
+// not be read, nothing is picked (`other` null) and the booking waits for the office to say.
 const startOf = (customerId, answer) => {
-  const payer = (answer?.customerId === customerId && answer?.payer) || null;
-  return { other: Boolean(payer), payer };
+  const { payer = null, unread = false } = (answer?.customerId === customerId && answer) || {};
+  return { other: unread && isAdminLogin() ? null : Boolean(payer), payer };
+};
+
+// Choosing Customer always says so to the server, which would otherwise use the account's payer.
+const bodyOf = ({ payer, chosen, other }) => {
+  if (payer) return { payerId: payer.id };
+  return chosen && other === false ? { selfPayOverride: true } : {};
 };
 
 // The choice belongs to one customer: picking another starts again. One made while a new customer is still being typed goes
@@ -21,12 +28,12 @@ export function useBookingPayer(customerId, answer) {
   if (picked && customerId && !picked.customerId) setPicked({ ...picked, customerId });
   const start = startOf(customerId, answer);
   const now = picked && (!picked.customerId || picked.customerId === customerId) ? picked : start;
-  const bodyFields = now.payer ? { payerId: now.payer.id } : (start.payer ? { selfPayOverride: true } : {});
+  const bodyFields = bodyOf(now);
   return {
-    other: now.other, payer: now.payer, payerId: now.payer?.id ?? null, unfinished: now.other && !now.payer, bodyFields,
+    other: now.other, payer: now.payer, payerId: now.payer?.id ?? null, unfinished: now.other !== false && !now.payer, bodyFields,
     savedAs: JSON.stringify(bodyFields), // the same words while the choice stands: Save compares them
-    choose: (next) => setPicked({ customerId, ...next }),
-    asks: (cardAsk) => cardAsk && !now.other, // nobody asks the customer for a card when someone else pays
+    choose: (next) => setPicked({ customerId, chosen: true, ...next }),
+    asks: (cardAsk) => cardAsk && now.other === false, // nobody asks the customer for a card when someone else pays
   };
 }
 
@@ -56,7 +63,24 @@ function NewPayer({ onSaved }) {
   );
 }
 
-function OtherPayer({ value, payers }) {
+// The server lists 100 at a time. Only a longer list needs the search box.
+const PAGE = 100;
+function usePayers() {
+  const [state, setState] = useState({ payers: [], long: false });
+  const [search, setSearch] = useState('');
+  useEffect(() => {
+    let live = true;
+    const read = () => adminFetch(`/admin/payers${search ? `?search=${encodeURIComponent(search)}` : ''}`)
+      .then((r) => { const payers = r?.payers || []; if (live) setState((s) => ({ payers, long: s.long || payers.length >= PAGE })); })
+      .catch(() => { if (live) setState((s) => ({ ...s, payers: [] })); });
+    const timer = setTimeout(read, search ? 250 : 0);
+    return () => { live = false; clearTimeout(timer); };
+  }, [search]);
+  return { ...state, search, setSearch };
+}
+
+function OtherPayer({ value }) {
+  const { payers, long, search, setSearch } = usePayers();
   const [adding, setAdding] = useState(false);
   const list = value.payer && !payers.some((p) => p.id === value.payer.id) ? [value.payer, ...payers] : payers;
   const pick = (id) => {
@@ -65,6 +89,7 @@ function OtherPayer({ value, payers }) {
   };
   return (
     <>
+      {long && <Input aria-label="Search payers" type="search" placeholder="Search payers" value={search} onChange={(e) => setSearch(e.target.value)} />}
       <Select aria-label="Payer" value={adding ? 'new' : String(value.payerId ?? '')} onChange={(e) => pick(e.target.value)}>
         <option value="">Choose</option>
         <option value="new">New payer</option>
@@ -77,13 +102,7 @@ function OtherPayer({ value, payers }) {
 }
 
 export default function BookingPayer({ value, disabled }) {
-  const [payers, setPayers] = useState([]);
-  const office = isAdminLogin(); // who is billed is the office's to set
-  const { other: someoneElse } = value;
-  useEffect(() => {
-    if (office && someoneElse) adminFetch('/admin/payers').then((r) => setPayers(r?.payers || [])).catch(() => setPayers([]));
-  }, [office, someoneElse]);
-  if (!office) return null;
+  if (!isAdminLogin()) return null; // who is billed is the office's to set
   return (
     <UiSurface>
       <fieldset disabled={disabled} className="m-0 mb-3 grid gap-2 border-0 p-0">
@@ -93,7 +112,7 @@ export default function BookingPayer({ value, disabled }) {
             <Button key={label} type="button" variant={value.other === other ? 'primary' : 'secondary'} aria-pressed={value.other === other} onClick={() => value.choose({ other, payer: null })}>{label}</Button>
           ))}
         </div>
-        {value.other && <OtherPayer value={value} payers={payers} />}
+        {value.other && <OtherPayer value={value} />}
       </fieldset>
     </UiSurface>
   );

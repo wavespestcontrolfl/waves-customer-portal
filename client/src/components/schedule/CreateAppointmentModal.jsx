@@ -2831,7 +2831,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         setInPersonAvailable(!!r?.enabled && r?.inPerson === true); setOnsiteAutoTextsEnabled(r?.onsiteContactAutoTextsEnabled === true);
         setOwnVisits(ownVisitKinds(r));
       })
-      .catch(() => { if (!cancelled) setCardAnswer({ customerId: cardCustomerId, required: false }); });
+      .catch(() => { if (!cancelled) setCardAnswer({ customerId: cardCustomerId, required: false, unread: Boolean(cardCustomerId) }); });
     return () => { cancelled = true; };
   }, [cardCustomerId]);
   // "Customer's words" on a pest/lawn re-service.

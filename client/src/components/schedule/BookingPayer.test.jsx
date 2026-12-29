@@ -16,7 +16,8 @@ function Form({ customerId, answer }) {
   payer = useBookingPayer(customerId, answer);
   return <BookingPayer value={payer} />;
 }
-const someoneElse = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Someone else' })); }); };
+const settle = (ms) => act(() => new Promise((done) => { setTimeout(done, ms); }));
+const someoneElse = async () => { fireEvent.click(screen.getByRole('button', { name: 'Someone else' })); await settle(20); };
 const pick = (value) => fireEvent.change(screen.getByLabelText('Payer'), { target: { value } });
 
 beforeEach(() => { isAdminLogin.mockReturnValue(true); adminFetch.mockResolvedValue({ payers: [OAK] }); });
@@ -80,8 +81,29 @@ it("starts on the account's own payer; choosing Customer bills the customer for 
   expect(payer.bodyFields).toEqual({});
 });
 
+it("an account that could not be read has nobody picked and waits; Customer then says so to the server", () => {
+  render(<Form customerId="a" answer={{ customerId: 'a', unread: true }} />);
+  expect(payer.unfinished).toBe(true);
+  expect(payer.asks(true)).toBe(false);
+  expect(screen.getByRole('button', { name: 'Customer' })).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(screen.getByRole('button', { name: 'Customer' }));
+  expect(payer).toMatchObject({ unfinished: false, bodyFields: { selfPayOverride: true } });
+});
+
+it('a list too long to show whole can be searched on the server', async () => {
+  const many = Array.from({ length: 100 }, (_, i) => ({ id: i + 100, display_name: `Payer ${i}` }));
+  adminFetch.mockImplementation(async (url) => ({ payers: url.includes('search=zed') ? [{ id: 900, display_name: 'Zed Homes', ap_email: 'z@z.example' }] : many }));
+  render(<Form customerId="a" />);
+  await someoneElse();
+  fireEvent.change(screen.getByLabelText('Search payers'), { target: { value: 'zed' } });
+  await settle(320);
+  pick('900');
+  expect(payer.bodyFields).toEqual({ payerId: 900 });
+});
+
 it('is not shown to a technician', () => {
   isAdminLogin.mockReturnValue(false);
-  render(<Form customerId="a" />);
+  render(<Form customerId="a" answer={{ customerId: 'a', unread: true }} />);
+  expect(payer.unfinished).toBe(false);
   expect(screen.queryByText('Who pays?')).toBeNull();
 });
