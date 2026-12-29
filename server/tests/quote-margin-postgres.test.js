@@ -107,6 +107,26 @@ postgres('the margin of a proposed price (live Postgres)', () => {
     expect(after).toBeCloseTo(58 - cost.return_visits, 1);
   });
 
+  it('counts a return visit with no known cost as the others, and gives no figure when none is known', async () => {
+    await visit('Quarterly Pest Control Service', { revenue: 100 });
+    await visit('Pest Control Re-Service', { revenue: 0 }, { is_callback: true }); // nothing logged
+    const unknown = await quote();
+    expect(unknown).toMatchObject({ margin_pct: 58, margin_after_return_visits_pct: null, cost_per_visit: { return_visits: null } });
+    expect(unknown.notes.join(' ')).toContain('1 of those return visits have no known cost');
+    await visit('Pest Control Re-Service', { revenue: 0, products_cost: 8 }, { is_callback: true });
+    const both = (await quote()).cost_per_visit.return_visits;
+    await trx('job_costs').where({ products_cost: 0, revenue: 0 }).update({ products_cost: 8, total_cost: 8 });
+    expect(both).toBe((await quote()).cost_per_visit.return_visits); // two of the known one
+  });
+
+  it('never takes the products of another service in the same row of Margins', async () => {
+    await visit('Palm Injection Service', { revenue: 90, products_cost: 40 });
+    const shrub = { serviceType: 'Tree & Shrub Care', visitsPerYear: 6 };
+    expect(await quote(shrub)).toMatchObject({ margin_pct: null, cost_per_visit: { products: null } });
+    await visit('Bi-Monthly Tree & Shrub Care Service', { revenue: 90, products_cost: 7 });
+    expect((await quote(shrub)).cost_per_visit.products).toBe(7);
+  });
+
   it('prices a lawn by the program step of each month, for its size', async () => {
     const one = await quote({ serviceType: 'Lawn Care', visitsPerYear: 12, months: [12], sizes: { lawn: 5000 } });
     expect(one.cost_per_visit.products).toBe(3); // 6 fl oz for 1,000 sq ft
@@ -161,7 +181,7 @@ postgres('the margin of a proposed price (live Postgres)', () => {
     await visit('Tree & Shrub Care Service', { revenue: 90, products_cost: 7 });
     const answer = await quote({ serviceType: 'Tree & Shrub Care', visitsPerYear: 6 });
     expect(answer.cost_per_visit.products).toBe(7);
-    expect(answer.where_from.products).toMatch(/^average of 1 finished Tree and shrub visits/);
+    expect(answer.where_from.products).toMatch(/^average of 1 finished Tree & Shrub Care visits/);
     expect(answer.notes.join(' ')).toContain('fewer than 10');
   });
 

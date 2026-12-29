@@ -205,6 +205,7 @@ function priceVisit(visit, context) {
     day: dateOnlyString(visit.service_date),
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
+    serviceType: visit.service_type,
     billed: toCents(visit.revenue),
     products,
     other: toCents(visit.total_cost) - toCents(visit.labor_cost) - toCents(visit.drive_cost) - products,

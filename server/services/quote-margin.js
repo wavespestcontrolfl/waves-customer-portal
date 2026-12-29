@@ -31,27 +31,36 @@ const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item
 const pct = (billed, cost) => (cost == null ? null : Math.round(((billed - cost) / billed) * 1000) / 10);
 const mean = (list) => (list.some((value) => value == null) ? null : sum(list, (value) => value) / list.length);
 
+/** The name of a service without how often it comes: a palm injection is no shrub visit, though Pricing > Margins has them in one row. */
+const sameService = (name) => String(name).toLowerCase().replace(/&/g, 'and').replace(/\b(quarterly|(bi-?)?monthly|(semi-?)?annual(ly)?|every \d+ weeks|service|program|plan)\b/g, '').replace(/[^a-z]+/g, ' ').trim();
+
+/** A product nobody costed, or a visit with nothing logged that should have used some, is not free. */
+const productsKnown = (visit) => !visit.noProducts && visit.listed.every((used) => Number(used.line) > 0 || Number(used.unit_cost) > 0);
+
 /** The year behind the averages: what each service's visits used, and what the free return visits cost for each paid one. */
 async function lastYear(db, now) {
   const [from, to] = [etDateString(addETDays(now, -365)), etDateString(now)];
   const { visits } = await pricedVisits(db, from, to);
   const returns = visits.filter((visit) => visit.key === 'returns');
   const paid = visits.filter((visit) => visit.billed > 0);
-  return { from, to, visits, returns, paid, perPaidVisit: paid.length ? sum(returns, costOf) / paid.length : null };
+  // A return visit with an unknown cost counts as the average of the others. With none known, there is no figure.
+  const known = returns.filter((visit) => productsKnown(visit) && !visit.noTime);
+  const each = returns.length ? sum(known, costOf) / known.length : 0;
+  return { from, to, visits, returns, known, paid, perPaidVisit: paid.length && Number.isFinite(each) ? (each * returns.length) / paid.length : null };
 }
 
 /** Products of one visit in each month: planned where a plan exists, else the service's average. */
 async function productsByMonth(db, quote, year) {
   const planned = await quotedProducts(db, quote);
   if (planned) return { ...planned, from: planned.list };
-  const done = year.visits.filter((visit) => visit.key === quote.key);
-  const own = done.filter((visit) => !visit.noProducts && visit.listed.every((used) => Number(used.line) > 0 || Number(used.unit_cost) > 0)); // a product nobody costed is not free
+  const done = year.visits.filter((visit) => visit.key === quote.key && sameService(visit.serviceType) === sameService(quote.serviceType));
+  const own = done.filter(productsKnown);
   const average = averageProducts(own).get(quote.key) ?? null;
   return {
     months: quote.months.map((month) => ({ month, cents: average })),
     ids: [],
     missing: [],
-    from: own.length ? `average of ${own.length} finished ${serviceName(quote.key)} visits, ${year.from} to ${year.to}` : 'none on file',
+    from: own.length ? `average of ${own.length} finished ${quote.serviceType} visits, ${year.from} to ${year.to}` : 'none on file',
     few: own.length < FEW_VISITS,
     leftOut: done.length - own.length,
   };
@@ -98,6 +107,7 @@ function notesFor(quote, { products, year, minutes }) {
     quote.visitsPerYear === 1 && 'The whole yearly office fee is on this one visit.',
     `Pricing > Margins plans ${PLANNED_DRIVE_MINUTES} minutes of driving and has no office fee in a service. Do not compare its margins with this one.`,
     year.perPaidVisit != null && `Return visits: ${year.returns.length} free ones for ${year.paid.length} paid visits, all services together, ${year.from} to ${year.to}.`,
+    year.returns.length > year.known.length && `${year.returns.length - year.known.length} of those return visits have no known cost${year.known.length ? ' and count as the average of the others' : ', so there is no margin after return visits'}.`,
     'Bought supplies, card fees and sales tax are not in it.',
   ].filter(Boolean);
 }
