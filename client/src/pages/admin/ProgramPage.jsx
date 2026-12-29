@@ -60,7 +60,9 @@ export default function ProgramPage({ renderHubHeader }) {
   const [params, setParams] = useSearchParams();
   const [open, setOpen] = useState(null);
   const { value, error, reread } = useKeptRead('program:by-month', readProgram, { anyWidth: true });
-  const view = SERVICES.find(({ key }) => key === params.get('view'))?.key || 'lawn';
+  // Lawn is left out while its program is off (GATE_LAWN_V13).
+  const services = value ? SERVICES.filter(({ key }) => value.services.some((service) => service.key === key)) : SERVICES;
+  const view = (services.find(({ key }) => key === params.get('view')) || services[0]).key;
   const visits = value?.services.find(({ key }) => key === view)?.visits;
   const visit = visits && pick(visits, params.get('month'));
   const go = (name) => (key) => setParams((had) => {
@@ -70,7 +72,7 @@ export default function ProgramPage({ renderHubHeader }) {
   }, { replace: true });
   return (
     <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6">
-      {renderHubHeader({ secondarySections: SERVICES, secondaryActiveKey: view, onSecondaryChange: go('view'), secondaryAriaLabel: 'Service' })}
+      {renderHubHeader({ secondarySections: services, secondaryActiveKey: view, onSecondaryChange: go('view'), secondaryAriaLabel: 'Service' })}
       <KeptRoom id={`program|${view}`} waiting={!visit}>
         <div className="mx-auto w-full min-w-0 max-w-[720px] space-y-5">
           {error && <ActionFeedback error onRetry={reread}>{value ? 'Program is not up to date.' : 'Could not load Program.'}</ActionFeedback>}

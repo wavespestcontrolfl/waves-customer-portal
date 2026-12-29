@@ -70,6 +70,13 @@ it('a product measured two ways shows both, the amount per gallon first', async 
   expect(amount.getAllByRole('listitem').map((line) => line.textContent)).toEqual(['0.08 to 0.16 oz per gallon', '0.2 to 0.7 oz of product per 1,000 sq ft treated']);
 });
 
+it('a service whose program is off is left out, and the next one opens', async () => {
+  adminFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ ...PROGRAM, services: PROGRAM.services.slice(1) }) });
+  show();
+  expect(await screen.findByText('Navigator SC (or Taurus)')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Lawn' })).toBeNull();
+});
+
 it('a failed read says so, keeps the service names and can be tried again', async () => {
   adminFetch.mockResolvedValueOnce({ ok: false, status: 500 });
   show();
