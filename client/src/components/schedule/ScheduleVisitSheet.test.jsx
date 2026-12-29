@@ -8,7 +8,7 @@ import ScheduleVisitSheet from './ScheduleVisitSheet';
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
 vi.mock('./MobileAppointmentDetailSheet', async () => {
   const { default: Header } = await vi.importActual('./ArrivalAlertHeader');
-  return { default: ({ service, arrivalAlert, onSheetMove }) => <div>Details {service.id}<Header arrivalAlert={arrivalAlert} canMoveHere onMoveHere={onSheetMove} /></div> };
+  return { default: ({ service, arrivalAlert, onSheetMove, onMessage, beforeLeaving }) => <div>Details {service.id}{beforeLeaving && <i>Finishing waits</i>}{onMessage && <i>Sheet Message</i>}<Header arrivalAlert={arrivalAlert} canMoveHere onMoveHere={onSheetMove} /></div> };
 });
 
 const today = '2026-12-24';
@@ -25,6 +25,7 @@ it('starts with the alert: Map, En route, Message, Call, Move and an X that leav
   show();
   await screen.findByRole('button', { name: 'Call' });
   expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') || b.textContent)).toEqual(['Dismiss alert', 'Map', 'En route', 'Message', 'Call', 'Move']);
+  expect(screen.getByText('Finishing waits')).toBeInTheDocument(); expect(screen.queryByText('Sheet Message')).toBeNull();
   expect(screen.getByText('Arrive by 1:00 PM')).toBeInTheDocument();
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   fireEvent.click(screen.getByRole('button', { name: 'Map' }));
@@ -46,6 +47,7 @@ it.each([
   ['a saved copy of the day', { offlineSnapshotAt: '2026-12-24T12:00:00Z' }],
 ])('shows plain details for %s', async (_name, props) => {
   show(props);
-  expect(screen.getByText('Details v1')).toBeInTheDocument();
+  expect(screen.getByText(/Details v1/)).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Dismiss alert' })).toBeNull());
+  expect(screen.queryByText('Finishing waits')).toBeNull(); expect(screen.getByText('Sheet Message')).toBeInTheDocument();
 });

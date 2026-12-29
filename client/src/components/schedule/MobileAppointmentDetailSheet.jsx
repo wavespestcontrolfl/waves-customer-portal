@@ -370,7 +370,7 @@ export default function MobileAppointmentDetailSheet({
   openCancelPanel,
   // Actionable arrival-alert header + Waves press-1 call bridge + stored-group hold guard (owner 2026-12-19).
   arrivalAlert = null,
-  callAction = null,
+  callAction = null, beforeLeaving, // "Leave now" and not en route: finishing the visit waits
   isStoredVisitGroup = false,
   notesEditable = true,
   onActiveFlowChange = null,
@@ -787,7 +787,7 @@ export default function MobileAppointmentDetailSheet({
 
       <div className="px-4 pt-4 mx-auto max-w-[560px] pb-[calc(140px+env(safe-area-inset-bottom,0px))]">
         <ArrivalAlertHeader arrivalAlert={arrivalAlert} wrapAction={withSavedNote} savingNote={savingNote} canMoveHere={canRainOut} onMoveHere={() => setShowRainOut(true)} />
-        {!arrivalAlert?.beforeLeaving && <div className={canCompleteService ? 'grid grid-cols-2 gap-2' : ''}>
+        {!beforeLeaving && <div className="grid grid-flow-col auto-cols-fr gap-2">
         {canCompleteService && (
           <button
             type="button"
@@ -892,7 +892,7 @@ export default function MobileAppointmentDetailSheet({
             <EmailBouncedNote bounced={service.emailBounced} office={adminActions} className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }} />
             <CustomerMessageAction
               service={service}
-              onMessage={arrivalAlert?.onMessage ? null : onMessage}
+              onMessage={onMessage}
               adminActions={adminActions}
               savingNote={savingNote}
               onTrigger={() => withSavedNote(() => {
