@@ -3,6 +3,8 @@ const { UUID_PATTERN } = require('./tech-notice-scope');
 const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
 const { excludeHeld } = require('./visit-hold');
 const { stampedLine2Sql } = require('./stamped-address');
+const { loadDriveMinutes } = require('./no-show-tracking-rules');
+const logger = require('./logger');
 
 const UUID_RE = new RegExp(UUID_PATTERN, 'i');
 
@@ -66,4 +68,24 @@ async function attachCardVisits(cards, technicianId, conn) {
   });
 }
 
-module.exports = { attachCardVisits };
+/**
+ * How far the technician's truck is now from an open "Leave now" visit: the schedule's own free estimate, the one that
+ * timed the alert. Read as the alert is opened, since the truck moves after it was sent. Only on a visit the card already
+ * carries (attachCardVisits). Left out when it is not known; a failed read never costs the technician the feed.
+ */
+async function attachDriveMinutes(cards, conn) {
+  const isTracking = (card) => card.type === 'follow_through_tracking' && card.visits?.length;
+  const ids = [...new Set(cards.filter(isTracking).flatMap((card) => card.visits.map((visit) => visit.id)))];
+  if (!ids.length) return cards;
+  let drives;
+  try {
+    drives = await loadDriveMinutes(conn, ids);
+  } catch (err) {
+    logger.warn(`[tech-notice-visits] drive minutes not read (${err?.code || err?.name || 'error'})`);
+    return cards;
+  }
+  const withDrive = (visit) => (drives.has(visit.id) ? { ...visit, driveMinutes: drives.get(visit.id) } : visit);
+  return cards.map((card) => (isTracking(card) ? { ...card, visits: card.visits.map(withDrive) } : card));
+}
+
+module.exports = { attachCardVisits, attachDriveMinutes };
