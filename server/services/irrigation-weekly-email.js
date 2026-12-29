@@ -618,9 +618,7 @@ function decideWeeklyEmail({
   // due this week, so a setup email goes out as the plain rain report.
   setupAskQuiet = false,
   // true = the sweep found the mowing ask due (mowingAskLive), or a replay's frozen answer.
-  mowingAsk,
-  // The recent lawn visits' watering steps (irrigation-treatment-watering.js); absent = none.
-  treatmentWatering,
+  mowingAsk, treatmentWatering,
   now = new Date(),
 } = {}, rawArgs = {}) {
   const table = resolveRateTable(rateTable);
@@ -958,8 +956,7 @@ function decideWeeklyEmail({
       lawnSqft,
       waterSaved,
       waterSource,
-      now,
-      treatmentWatering,
+      now, treatmentWatering,
     });
     // A moved home's schedule is not quoted as last week's watering — the
     // narrative is rain-only until the settings are re-saved.
@@ -1401,7 +1398,7 @@ async function findEligibleCustomers({ now = new Date(), customerId = null, incl
 // the sweep pins the live one once per customer. Omitted = a NEW decision: the live gate is read ONCE here, and that one
 // table feeds both the move guard below and (through the returned `rateTable`) the decision, so the two can never
 // disagree about a runtime near the plausibility ceiling.
-function weeklyInputsForCustomer(customer, { weekEnding, weekWeather, priorWeek = null, weekPlanEnabled, planWeekEnd, now, rateTable = undefined, waterSaved = undefined, setupAskQuiet = false, mowingAsk = false, treatment = undefined }) {
+function weeklyInputsForCustomer(customer, { weekEnding, weekWeather, priorWeek = null, weekPlanEnabled, planWeekEnd, now, rateTable = undefined, waterSaved = undefined, setupAskQuiet = false, mowingAsk = false, treatment }) {
   const table = resolveRateTable(rateTable);
   // After a move, every NON-NULL sizing field must have been re-saved
   // (irrigation_confirmed_fields, reset by the move, accrues one field
@@ -2025,8 +2022,7 @@ async function runWeeklyIrrigationEmailSweep({ now = null, clock = null, maxSend
         // A published row keeps its own answer; a new decision asks the history once.
         setupAskQuiet: frozen ? frozen.setupAskQuiet === true
           : !setupAskDue(await loadSetupAskHistory({ customerId: customer.id, weekEnding }), tick()),
-        mowingAsk: frozen ? frozen.mowingAsk === true : await mowingAskLive(customer, { weekEnding, now: tick() }),
-        treatment: publishedTreatment(frozen),
+        mowingAsk: frozen ? frozen.mowingAsk === true : await mowingAskLive(customer, { weekEnding, now: tick() }), treatment: publishedTreatment(frozen),
       });
       // Replay already validated this premise and the current settings. Keep
       // its saved spelling so a formatting edit cannot change the claim hash.

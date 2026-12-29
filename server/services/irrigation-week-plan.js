@@ -139,9 +139,7 @@ function decideWeekPlan({
   // the block is computed from this decision's inputs. A replay passes the snapshot's stored
   // block (or null for a row without one), so a lawn-size edit never re-decides it.
   waterSaved = undefined,
-  // The recent lawn visits' watering steps ('irrigation-treatment-watering.js'); absent = none.
-  treatmentWatering,
-  now = new Date(),
+  treatmentWatering, now = new Date(),
 } = {}) {
   const table = resolveRateTable(rateTable);
   const restriction = currentRestrictionPolicy(now, { county, horizonEnd: planWeekEnd });
@@ -186,7 +184,6 @@ function decideWeekPlan({
   const countedInches = priorWeekCreditedInches != null
     ? Math.round((priorWeekCreditedInches + (rainKnown && lastWeekRain != null ? lastWeekRain : 0)) * 100) / 100
     : (advice?.appliedInchesPerWeek ?? null);
-  // Water a treatment asked for last week, beyond what is already counted (assumed done, like the prior plan).
   const { credit: treatmentCreditInches, applied: lastWeekAppliedInches } = countTreatment(treatmentWatering, { counted: countedInches, priorInches: priorWeekPrescribedInches, priorEvents });
   const plan = buildPlanWithTreatment({
     targetInchesPerWeek,
@@ -202,8 +199,7 @@ function decideWeekPlan({
     explicitInchesPerWeek,
     rainSensor,
     rainKnown,
-    priorWeekEvents: priorEventsWithTreatment(priorWeekEvents, treatmentWatering),
-    rainOnlyCarryover,
+    priorWeekEvents: priorEventsWithTreatment(priorWeekEvents, treatmentWatering), rainOnlyCarryover,
     // One head rate table for every reader; a stored legacy row passes 'package'.
     rates: ratesForTable(table),
   }, treatmentWatering);
@@ -258,8 +254,7 @@ function decideWeekPlan({
     ...rateTableInputs(table),
     // The "water you saved" gallons, frozen with the decision (key only while the gate is live AND a lawn area is on
     // file, so every other snapshot is byte-identical to before).
-    ...(waterSavedBlock ? { waterSaved: waterSavedBlock } : {}),
-    ...treatmentKeys(treatmentWatering, treatmentCreditInches),
+    ...(waterSavedBlock ? { waterSaved: waterSavedBlock } : {}), ...treatmentKeys(treatmentWatering, treatmentCreditInches),
   };
   return { plan, restriction, decisionInputs };
 }

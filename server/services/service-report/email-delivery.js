@@ -951,7 +951,6 @@ async function sendServiceReportV1Email(recordId, {
   }
 
   const serviceLabel = serviceDisplayName(data);
-  const wateringSteps = reportEmailWatering(frozenVisitInstruction(service.structured_notes));
   const templateOutcomes = await Promise.allSettled(
     recipients.map((recipient) => ({ ...SENDS_ALONE, ...meet }).sendTemplate({
         templateKey: 'service.report_ready',
@@ -963,8 +962,7 @@ async function sendServiceReportV1Email(recordId, {
           serviceLabel,
           pdf,
           inspectionCreditNote,
-          firstReport, petProfile: recipientPetProfile(recipient, petProfile),
-          wateringSteps,
+          firstReport, petProfile: recipientPetProfile(recipient, petProfile), wateringSteps: reportEmailWatering(frozenVisitInstruction(service.structured_notes)),
         }),
         bodyAppend: reportRecipientBodyAppend(recipient, { pendingAgreementAppend, offerLine }),
         recipientType: 'customer',

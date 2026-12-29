@@ -24,9 +24,7 @@ const { buildWeekPlan, WEEK_PLAN_CONSTANTS } = require('@waves/irrigation-runtim
 const { formatInches, _private: { formatWhen } } = require('./service-report/lawn-watering-instruction');
 const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-et');
 const { stampedDivergesSql } = require('./stamped-address');
-const featureGates = require('../config/feature-gates');
-
-const gateLive = () => typeof featureGates.lawnWateringInEmailsLive === 'function' && featureGates.lawnWateringInEmailsLive();
+const { lawnWateringInEmailsLive } = require('../config/feature-gates');
 
 const DAY_MS = 86400000;
 const DRY_HOLD_MS = 6 * 3600000; // an until-dry hold has no clock end; the instruction's own drying floor
@@ -136,7 +134,7 @@ function openSteps(instruction, now) {
 
 // The service report email's callout; '' (no box) when the gate is off or no step is left.
 function reportEmailWatering(instruction, now = new Date()) {
-  if (!gateLive() || !instruction) return '';
+  if (!lawnWateringInEmailsLive() || !instruction) return '';
   const open = openSteps(instruction, now);
   return open ? `Watering: ${open.steps}` : '';
 }
@@ -188,7 +186,7 @@ function treatmentInputs(customer, { weekEnding, now, frozen }) {
     const newer = visits.some((visit) => time(visit.completed_at) > time(frozen.visitsThrough));
     return { treatmentWatering: frozen, ...(newer ? {} : { recentWaterInVisit: false }) };
   }
-  if (!gateLive() || !visits.length) return {};
+  if (!lawnWateringInEmailsLive() || !visits.length) return {};
   const nowMs = now.getTime();
   const read = visits.map((visit) => ({ at: time(visit.completed_at), instruction: toldInstruction(visit, customer.irrigation_home_changed_at) }));
   const told = read.filter((visit) => visit.instruction);
@@ -322,9 +320,10 @@ function unscheduledTreatment(treatment, { rain, target, wet, restriction, hasNe
   const open = treatment?.open;
   const credit = treatmentCredit(treatment, { counted: rain });
   if (!open) return { callout: '', covered: false, credit };
-  const oneRun = Boolean(open.inches) && !open.soak && restriction?.maxDaysPerWeek === 1;
-  const enough = Boolean(open.inches) && (wet(rain + credit) || round2(target - open.inches) < WEEK_PLAN_CONSTANTS.HOLD_BELOW_INCHES);
-  const banned = Boolean(open.inches) && restriction?.maxDaysPerWeek === 0;
+  if (!open.inches) return { callout: fromVisit(open), covered: false, credit };
+  const oneRun = !open.soak && restriction?.maxDaysPerWeek === 1;
+  const enough = wet(rain + credit) || round2(target - open.inches) < WEEK_PLAN_CONSTANTS.HOLD_BELOW_INCHES;
+  const banned = restriction?.maxDaysPerWeek === 0;
   const covered = enough || oneRun;
   const closing = covered && !banned && !hasNewSod ? ` ${enough ? COVERED : USES_THE_RUN}` : '';
   return { callout: `${fromVisit(open)}${closing}`, covered: covered || banned, credit };
