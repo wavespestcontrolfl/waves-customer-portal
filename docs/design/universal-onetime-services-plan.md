@@ -211,10 +211,9 @@ WDO through the typed `/complete` path:
 `pre_treatment_termite_certificate` follows the same W1 treatment (it shares
 the compliance posture via `COMPANION_EXCLUDED_TYPES`).
 
-Cleanup rider (either option): the tech quick-estimator's flat WDO $125
-(`client/src/pages/tech/TechEstimatorPage.jsx:57`) disagrees with the invoice
-tiers $150/$200/$250 on `structure_sqft` (`admin-projects.js:2079-2083`) —
-reconcile with the owner (pricing change ⇒ pricing-config checklist).
+Cleanup rider: settled. The page with the flat WDO $125 and the invoice tiers
+are gone. Quote prices are `wdo` in `server/services/pricing-engine/constants.js`; the
+invoice follows `server/services/wdo-inspection-fee.js`.
 
 ## 5. Proposed phases
 
