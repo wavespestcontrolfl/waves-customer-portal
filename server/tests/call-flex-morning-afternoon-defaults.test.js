@@ -67,6 +67,10 @@ describe('staff\'s own booking words', () => {
     "Agent: And then I'll put you in for the morning of the second.",
     'Agent: I’ll pop you in for a reservice on Wednesday.',
     "Agent: I'll put you on the calendar for Monday.",
+    "Agent: I'm gonna pop you in for Monday.",
+    'Agent: We will go ahead and put you in for Monday.',
+    "Agent: Let's pop you in for Monday.",
+    "Agent: I'll pop you in for a reservice the week after next.",
   ])('books: %s', (line) => {
     expect(said(line, 'Caller: Okay. Sounds good.')).toBe(true);
   });
@@ -79,6 +83,17 @@ describe('staff\'s own booking words', () => {
     "Agent: I'll put you in for a quote on Monday.",
     "Agent: I'll put you in the queue and they'll reach out.",
     "Agent: I can't put you in for Monday.",
+    "Agent: I haven't put you in for Monday yet.",
+    "Agent: I didn't put you in for Monday.",
+    'Agent: Nobody put you in for Monday.',
+    'Agent: He was supposed to put you in for Monday.',
+    'Agent: I forgot to put you in for Monday.',
+    'Agent: Did they put you in for Monday.',
+    'Agent: I thought we put you in for Monday.',
+    "Agent: Once he confirms, I'll put you in for Monday.",
+    "Agent: I'll put you in for Monday as soon as the office calls back.",
+    "Agent: I'll put you in for Monday tentatively.",
+    "Agent: I'll put you in for Monday after he calls.",
   ])('does not book: %s', (line) => {
     expect(said(line, 'Caller: Okay.')).toBe(false);
   });

@@ -106,12 +106,14 @@ function extractAgentTurnsText(transcription) {
 
 // The owner's own booking words: "I'll punch you in for the second", "pop you in
 // for around 5 o'clock", "put you in the calendar" (owner 2026-12-29). The same
-// verbs also send estimates and put callers in queues, so the clause must name a
-// day, a time or a visit (or the calendar) and must not hedge.
+// verbs also send estimates, put callers in queues and tell of visits nobody booked,
+// so the clause must say staff is doing it ("I'll", "we're going to", "let's"), name
+// a day, a time or a visit (or the calendar), and carry no hedge or condition.
 const SPOKEN_WHEN = '(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow|weekend|morning|afternoon|noon|first|second|third|(?:\\w+-)?(?:four|fif|six|seven|eigh|nin|ten|eleven|twelf|thir|twentie|thirtie)\\w*th|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d{1,2}(?:st|nd|rd|th)?)';
 const SPOKEN_VISIT = '(?:re-?service|service|treatment|visit|appointment)';
-const SPOKEN_BOOKING_RE = new RegExp(`\\b(?:punch|put|pop)\\s+you\\s+(?:(?:in|down)\\s+(?:for|on|at)\\s+(?:[\\w']+\\s+){0,4}?(?:${SPOKEN_WHEN}|${SPOKEN_VISIT})\\b|(?:in|on)\\s+(?:the|our)\\s+calendar\\b)`, 'i');
-const SPOKEN_HEDGE_RE = /\b(?:maybe|might|could|can|would|should|able|if|unless|probably|possibly|perhaps|not|never|can't|won't|want|like|try|estimate|quote|call|queue)\b|\?/i;
+const SPOKEN_DOING = "(?:(?:i|we)(?:'ll|\\s+will)|(?:i'm|i\\s+am|we're|we\\s+are)\\s+(?:gonna|going\\s+to)|let's|let\\s+me)(?:\\s+(?:just|go\\s+ahead\\s+and))*";
+const SPOKEN_BOOKING_RE = new RegExp(`\\b${SPOKEN_DOING}\\s+(?:punch|put|pop)\\s+you\\s+(?:(?:in|down)\\s+(?:for|on|at)\\s+(?:[\\w']+\\s+){0,4}?(?:${SPOKEN_WHEN}|${SPOKEN_VISIT})\\b|(?:in|on)\\s+(?:the|our)\\s+calendar\\b)`, 'i');
+const SPOKEN_HEDGE_RE = /\b(?:maybe|might|could|can|would|should|able|if|unless|probably|possibly|perhaps|not|never|nobody|cannot|\w+n't|want|once|when|until|before|after\s+(?:i|we|you|he|she|they|the)|as\s+soon|tentative(?:ly)?|hopefully|like|try|estimate|quote|call|queue)\b|\?/i;
 const CALLER_AGREES_RE = /\b(?:yes|yeah|yep|yup|sure|okay|ok|perfect|great|good|fine|works|absolutely|awesome|thanks|thank\s+you)\b/i;
 const BOOKING_RETRACTED_RE = /\b(?:hold\s+off|never\s*mind|not\s+(?:yet|ready|sure)|cancel|let\s+me\s+(?:think|talk|check|call|text|get\s+back)|(?:i'll|i\s+will|i'd)\s+(?:have\s+to\s+|need\s+to\s+)?(?:think|let\s+you\s+know|get\s+back|call\s+you)|(?:can't|cannot|won't|don't|not)\s+(?:be\s+able\s+to\s+)?(?:punch|put|pop|book|schedule)\b)/i;
 
