@@ -295,6 +295,7 @@ jest.setTimeout(30000);
     // An open page sets its timer by this.
     expect(Math.abs((await stats()).snooze_back_in_ms - (new Date(morningIso) - Date.now()))).toBeLessThan(60000);
     expect(await list({ search: 'zebranap' })).toEqual(['later']);
+    expect(await list({ search: 'unread subject:zebranap' })).toEqual(['later']);
     expect(await list({ search: 'snoozed' })).toEqual(['later']);
     // Its time has come: first in the list, though it is years old.
     await database('emails').where({ id }).update({ snoozed_until: database.raw("now() + interval '0 seconds'") });
