@@ -27904,7 +27904,7 @@
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 1200,
+        "line": 1303,
         "handler": "deleteLead"
       },
       "operation": {
@@ -27912,8 +27912,12 @@
         "endpoint": "/admin/leads/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "f56qSP1LoU36igDYepZL4J7QlSu2j27DXbvFa2FwXJU",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "0TaCfu8_mq_632dyvdsd-4MOyimAjYCtnB7ZvrrUFdY",
+      "exception": {
+        "review": "2026-12-29, one row per person: Delete lead removes every open lead in the row, after the confirm step. Covered by client/src/pages/admin/LeadsTabs.queue.test.jsx; docs/design/decisions/2026-12-29-one-row-for-everything-a-person-asked.md.",
+        "reason": "Staff delete from the row after a confirm step. Same DELETE per lead as before; the bar is not offered it here."
+      }
     },
     {
       "id": "a8ca0ee0e5ac8ee16d7f6236",
@@ -29915,7 +29919,7 @@
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 1410,
+        "line": 1250,
         "handler": "updateLeadStatus"
       },
       "operation": {
@@ -29924,9 +29928,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "0i6UeRHnaF9mt9s_HHKiCtvWD-bUNpe7gMOErPv901U",
+      "reviewedFingerprint": "Eta7RB0nsVjDOS6M8GnB7wtEA334pmbo6AcWPsudXow",
       "exception": {
-        "review": "#5477: the Leads stage dropdown and board drop now also send seen_status + seen_updated_at (the lead as the page shows it), so PUT /admin/leads/:id refuses (409) a change made from a view loaded before the customer's /book booking closed the request as handled. Covered by server/tests/lead-statuses-handled.test.js.",
+        "review": "#5477: the Leads stage dropdown and board drop now also send seen_status + seen_updated_at (the lead as the page shows it), so PUT /admin/leads/:id refuses (409) a change made from a view loaded before the customer's /book booking closed the request as handled. Covered by server/tests/lead-statuses-handled.test.js. 2026-12-29, one row per person: A stage picked on a row is sent for every open lead that person has, one PUT each. Covered by client/src/pages/admin/LeadsTabs.queue.test.jsx; docs/design/decisions/2026-12-29-one-row-for-everything-a-person-asked.md.",
         "reason": "Intelligence Bar status changes go through its own update_lead_status tool, which pins the same status + updated_at on its confirmation card (#5477 r18); this UI call only gained stale-view fields."
       }
     },
@@ -33270,7 +33274,7 @@
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 1254,
+        "line": 1340,
         "handler": "submitForm"
       },
       "operation": {
@@ -33278,8 +33282,12 @@
         "endpoint": "/admin/leads/:param/lost",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "WLiD0N7SdXz0PToaAe2jBtFkrskFWq_w9nNT8p70Ae4",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "XnVz3PQAUrRg6C-22AQbg_byhHffyCmbOq7UORhnk_c",
+      "exception": {
+        "review": "2026-12-29, one row per person: Lost closes every open lead that person has, with the same reason, one POST each. Covered by client/src/pages/admin/LeadsTabs.queue.test.jsx; docs/design/decisions/2026-12-29-one-row-for-everything-a-person-asked.md.",
+        "reason": "Staff mark a person lost from the row, with a reason. Same POST per lead as before; the bar is not offered it here."
+      }
     },
     {
       "id": "c7d17fbd683dd388b3ee69ab",
