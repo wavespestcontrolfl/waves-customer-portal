@@ -74,7 +74,7 @@ test('holds every amount it cannot compare to the one read by hand', () => {
     'tea-scale': '0.4 fl oz per foot of shrub height',
     'florida-wax-scale': '0.4 fl oz per foot of shrub height',
     'cycad-aulacaspis-scale': '0.4 fl oz per foot of cycad height',
-    'ficus-whitefly': '1 oz per foot of hedge height for every 100 ft of hedge',
+    'ficus-whitefly': '0.25 oz (7 g) per foot of hedge height for every 100 ft of hedge',
     'spiraling-whitefly': '0.21 oz (5.9 g) per inch of trunk width at chest height',
     anthracnose: '0.06 oz (1.7 g) per gallon',
     'leaf-spot-fungi': '0.06 oz (1.7 g) per gallon',
@@ -112,6 +112,14 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   expect(ANSWERS.find(({ slug }) => slug === 'bermudagrass')).toMatchObject({ answer: 'adam', line: expect.stringContaining('bermuda removal add-on, in April and June') });
   ['doveweed', 'purple-nutsedge', 'yellow-nutsedge', 'crabgrass'].forEach((slug) => expect(use(slug).limits).toContain('No rain or watering for 24 hours after'));
   parts.filter(([, { products }]) => products.includes('Taurus SC')).forEach(([, { limits }]) => expect(limits).toMatch(/2 a year at a home at most.*Navigator and Termidor/));
+  // Read from the caps the finish sheet holds, so a line cannot drift from them.
+  const [neonic] = require('../config/tree-shrub-neonic-caps').NEONIC_CAPS;
+  const safari = neonic.products.find(({ shortName }) => shortName === 'Safari').perAcreYear / 43.56;
+  ['ficus-whitefly', 'spiraling-whitefly'].forEach((slug) => expect(use(slug).limits).toContain(`${safari.toFixed(1)} g per 1,000 sq ft of beds a year at most, Zylam counted with it`));
+  parts.filter(([, { products }]) => products.includes('Headway Fungicide')).forEach(([, { limits }]) => expect(limits).toContain('23.75 fl oz per 1,000 sq ft a year at most'));
+  ['sri-lankan-weevil', 'millipede'].forEach((slug) => expect(use(slug).limits).toMatch(/1 fl oz per 1,000 sq ft a year at most.*all bifenthrin together/));
+  expect(use('sri-lankan-weevil').repeat).toContain('Once more a year at most');
+  expect(use('millipede').repeat).toContain('Not on grass again this year');
   expect(use('mole-cricket').limits).toContain('mid June through July only');
   const spot = ANSWERS.find(({ slug }) => slug === 'mole-cricket');
   expect(lawn).toContain('A spot is baited once a year, at 3 lb');
