@@ -45,6 +45,7 @@ suite('a change Claude asks for', () => {
     app.use(express.json());
     app.use('/api/mcp-admin', mcpAdmin);
     app.use('/api/admin/claude-access', require('../routes/admin-claude-access'));
+    app.use('/api/admin/equipment', require('../routes/admin-equipment'));
     app.use(IB, require('../middleware/admin-auth').adminAuthenticate, require('../routes/admin-intelligence-bar'));
     server = await new Promise((resolve) => { const running = app.listen(0, '127.0.0.1', () => resolve(running)); });
     origin = `http://127.0.0.1:${server.address().port}`;
@@ -197,6 +198,8 @@ suite('a change Claude asks for', () => {
     expect((await rpc('initialize', {})).instructions).toContain('look-ups only');
     expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access.changes).toBe(false);
     expect((await access({ changes: 'yes' })).status).toBe(400);
+    expect((await access({ asksFirst: 'no' })).status).toBe(400);
+    expect((await access({})).body.asksFirst).toBe(true);
   });
 
   test('an area that is off, the write pause, an unknown name and a wrong input each refuse with no card', async () => {
@@ -266,6 +269,103 @@ suite('a change Claude asks for', () => {
       await db('document_template_versions').insert({ template_id: paper, version_number: 2, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
       await confirm(item.card);
       expect(await versions()).toHaveLength(2);
+    });
+  });
+
+  describe('with "Ask me first" off', () => {
+    const make = (city = 'Nokomis', extra = {}) => use('make_change', { change: 'update_customer', input: { customer_id: customer, updates: { city } }, why: 'Fix the city for Test Customer', ...extra });
+    const actions = () => db('ib_pending_actions').where({ requested_by: owner });
+    beforeEach(async () => { expect((await access({ asksFirst: false })).body.asksFirst).toBe(false); });
+
+    test('one change happens at once, once, with its action row, and nothing waits or rings', async () => {
+      const made = await make();
+      expect(made.data).toMatchObject({ changed: true, outcome: 'completed' });
+      expect(await cityNow()).toBe('Nokomis');
+      const [row, ...rest] = await actions();
+      expect(rest).toEqual([]);
+      expect(row).toMatchObject({ status: 'confirmed', tool_name: 'update_customer', consumed_at: expect.any(Date) });
+      expect(await waiting()).toEqual([]);
+      expect(await bells()).toEqual([]);
+      expect((await db('ib_tasks').where({ actor_id: owner }))[0]).toMatchObject({ state: 'responded' });
+    });
+
+    test('the two ways never show together, and the instructions say which one it is', async () => {
+      const names = async () => (await rpc('tools/list')).tools.map((tool) => tool.name);
+      expect(await names()).toEqual(expect.arrayContaining(['find_changes', 'make_change', 'find_screen_changes', 'make_screen_change']));
+      expect(await names()).not.toContain('suggest_change');
+      expect(await rename()).toEqual({ error: 'unknown tool: suggest_change' });
+      expect((await rpc('initialize', {})).instructions).toContain('change the live portal at once');
+      await access({ asksFirst: true });
+      expect(await names()).toContain('suggest_change');
+      expect(await names()).not.toEqual(expect.arrayContaining(['make_change']));
+      expect(await names()).not.toEqual(expect.arrayContaining(['make_screen_change']));
+      expect(await make()).toEqual({ error: 'unknown tool: make_change' });
+      expect(await cityNow()).toBe('Venice');
+    });
+
+    test('a refused change says so, changes nothing and leaves nothing waiting', async () => {
+      await access({ areasOff: ['money'] });
+      expect((await make()).code).toBe('area_off');
+      await access({ areasOff: [] });
+      process.env.IB_WRITES_DISABLED = 'true';
+      expect((await make()).code).toBe('writes_disabled');
+      delete process.env.IB_WRITES_DISABLED;
+      expect((await make('Osprey', { input: { customer_id: crypto.randomUUID(), updates: { city: 'Osprey' } } })).error).toBeTruthy();
+      expect((await use('make_change', { change: 'request_instant_payout', input: {}, why: 'x' })).code).toBe('unknown_change');
+      expect(await cityNow()).toBe('Venice');
+      expect((await actions()).filter((row) => row.status === 'pending')).toEqual([]);
+    });
+
+    test('"Make changes" off takes this away too, and a new key keeps the choice', async () => {
+      await access({ changes: false });
+      expect(await make()).toEqual({ error: 'unknown tool: make_change' });
+      expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access).toMatchObject({ changes: false, asksFirst: false });
+    });
+
+    describe('on a screen with no named change', () => {
+      const name = `Synthetic sprayer ${owner.slice(0, 8)}`;
+      const onScreen = (method, endpoint, more = {}) => use('make_screen_change', { method, endpoint, why: 'Update the sprayer', ...more });
+      const audits = () => db('audit_log').where({ actor_id: owner, resource_type: 'claude_screen_change' }).orderBy('created_at').select('action', 'metadata');
+      beforeAll(() => { require('../config').port = server.address().port; });
+      afterEach(async () => {
+        await db('maintenance_records').whereIn('equipment_id', db('equipment').where({ name }).select('id')).del();
+        await db('equipment').where({ name }).del();
+        await db('audit_log').where({ actor_id: owner }).del();
+      });
+
+      test('a machine is added, edited and serviced through its own screen, and each is written down', async () => {
+        const found = (await use('find_screen_changes', { words: 'equipment maintenance' })).data.changes;
+        expect(found).toContainEqual(expect.objectContaining({ method: 'POST', endpoint: '/admin/equipment/equipment/:id/maintenance', fields: expect.arrayContaining(['service_type', 'cost']) }));
+        const added = (await onScreen('POST', '/admin/equipment/equipment', { body: { name, category: 'tool' } })).data;
+        expect(added).toMatchObject({ changed: true, answer: { equipment: { name } } });
+        const params = { id: added.answer.equipment.id };
+        expect((await onScreen('PUT', '/admin/equipment/equipment/:id', { params, body: { make: 'Synthetic' } })).data.changed).toBe(true);
+        expect((await onScreen('POST', '/admin/equipment/equipment/:id/maintenance', { params, body: { service_type: 'Oil change' } })).data.changed).toBe(true);
+        expect(await db('equipment').where(params).first('make')).toEqual({ make: 'Synthetic' });
+        expect(await db('maintenance_records').where({ equipment_id: params.id }).select('task_name')).toEqual([{ task_name: 'Oil change' }]);
+        const rows = await audits();
+        expect(rows.map((row) => row.action)).toEqual(['sent', 'answered', 'sent', 'answered', 'sent', 'answered'].map((step) => `claude.screen_change.${step}`));
+        expect(rows[3].metadata).toMatchObject({ method: 'PUT', params, fields: ['make'], status: 200, outcome: 'saved' });
+      });
+
+      test('the screen\'s own refusal comes back, and nothing is claimed', async () => {
+        expect(await onScreen('POST', '/admin/equipment/equipment', { body: { category: 'tool' } })).toEqual({ error: 'Equipment name is required', code: 'screen_refused' });
+        expect((await audits())[1].metadata).toMatchObject({ status: 400, outcome: 'refused' });
+      });
+
+      test('Claude cannot reach its own access, a sign-in, a gate or a screen that is not listed', async () => {
+        for (const endpoint of ['/admin/claude-access', '/admin/settings/gates/:name/commit', '/admin/auth/register', '/admin/intelligence-bar/confirm-action', '/admin/nothing']) {
+          for (const method of ['POST', 'PUT']) expect((await onScreen(method, endpoint, { body: {} })).code).toBe('unknown_change');
+        }
+        await access({ areasOff: ['equipment'] });
+        expect((await onScreen('POST', '/admin/equipment/equipment', { body: { name } })).code).toBe('area_off');
+        await access({ areasOff: ['money'] });
+        expect((await onScreen('POST', '/admin/invoices/:id/void', { params: { id: crypto.randomUUID() } })).code).toBe('area_off');
+        process.env.IB_WRITES_DISABLED = 'true';
+        expect((await onScreen('POST', '/admin/equipment/equipment', { body: { name } })).code).toBe('writes_disabled');
+        expect(await db('equipment').where({ name })).toEqual([]);
+        expect(await audits()).toEqual([]);
+      });
     });
   });
 

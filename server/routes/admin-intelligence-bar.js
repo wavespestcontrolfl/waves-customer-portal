@@ -4073,20 +4073,37 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
   return true;
 }
 
+// The change is made (or not) by the time the task is saved, so a task that fails to save never hides the outcome.
+async function commitForClaude(req, { task, actorId, taskContext, card }) {
+  const done = await OwnerDirect.runDirectCommit(card, {
+    commit: (id, contractHash) => commitPendingAction(req, { id, contractHash }),
+    cancel: (id) => PendingActions.cancelPendingAction(id, actorId),
+  });
+  const state = done.uncertain || done.partial ? 'outcome_unknown' : done.failed ? 'failed' : 'responded';
+  await IbTasks.checkpoint(task.id, actorId, { runnerToken: task.runner_token, target: taskContext, state,
+    response: { response: done.failed ? 'This change did not complete.' : 'Claude made this change.', pendingActions: [] } })
+    .catch((err) => logger.error(`[intelligence-bar] a change Claude made could not save its task (code=${err.code || err.name || 'unknown'})`));
+  return done.result;
+}
+
 // A change Claude asks for with the owner's key (services/claude-changes.js): one request, one card, no model. It waits in
 // Approvals (voice-waiting.js) and only the owner's own tap on it commits. `req` is his login, read fresh there.
-async function proposeForClaude(req, { tool, input, why, context }) {
+// `direct`: he turned "Ask me first" off, so the card is committed at once through the same commit path (its pins, receipt
+// and action row stay) and the answer carries `direct`, what happened.
+async function proposeForClaude(req, { tool, input, why, context, direct = false }) {
   const actorId = getAdminActorId(req);
   const taskContext = TaskContext.ownerDirectContext({});
   const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude' }, pageContext: {} });
   if (error) return { failed: true, modelResult: { error } };
   const proposed = await proposePendingWrite({ req, context, task, taskContext, requestStartedAt: Date.now(),
+    ownerDirectVerdict: direct ? () => ({ direct: true }) : null,
     toolUse: { type: 'tool_use', id: `toolu_claude_${task.id.replace(/-/g, '')}`, name: tool, input } })
     .catch((err) => {
       logger.error(`[intelligence-bar] a change Claude asked for failed (${tool}, code=${err.code || err.name || 'unknown'})`);
       return { failed: true, modelResult: null };
     });
   const waiting = !proposed.failed && Boolean(proposed.clientPayload);
+  if (waiting && direct) return { ...proposed, direct: await commitForClaude(req, { task, actorId, taskContext, card: proposed.clientPayload }) };
   await IbTasks.checkpoint(task.id, actorId, { runnerToken: task.runner_token, target: taskContext, state: waiting ? 'awaiting_approval' : 'failed',
     response: { response: waiting ? 'Claude asked for this change.' : 'This change could not be prepared.', pendingActions: waiting ? [proposed.clientPayload] : [] } });
   if (waiting) await ApprovalsBell.ring(actorId, proposed.clientPayload.id);
