@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ActionFeedback, Badge, Button, Card } from "../ui";
+import KeptRows from "./KeptRows";
+import useKeptRead from "../../hooks/useKeptRead";
 import AdsGapRulePanel from "./AdsGapRulePanel";
 import AdsLsaSimulationPanel from "./AdsLsaSimulationPanel";
 import { ChartGrid } from "../dashboard/ChartsTab";
@@ -209,42 +211,20 @@ function RecentChangesCard({ changes }) {
   );
 }
 
-export default function AdsRouteFillTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const reqIdRef = useRef(0);
+async function readRouteFill() {
+  const res = await fetch(`${API_BASE}/admin/ads/route-fill`, { headers: authHeaders() });
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body) throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), { status: res.ok ? 502 : res.status });
+  return body;
+}
 
-  const load = useCallback(async () => {
-    const id = ++reqIdRef.current;
-    setLoading(true);
-    setError("");
-    try {
-      const res = await fetch(`${API_BASE}/admin/ads/route-fill`, { headers: authHeaders() });
-      const body = await res.json().catch(() => null);
-      if (reqIdRef.current !== id) return;
-      if (!res.ok || !body) throw new Error(body?.error || `HTTP ${res.status}`);
-      setData(body);
-    } catch (err) {
-      if (reqIdRef.current !== id) return;
-      setError(`Route Fill status did not load: ${err?.message || "request failed"}`);
-      setData(null);
-    } finally {
-      if (reqIdRef.current === id) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); return () => { reqIdRef.current += 1; }; }, [load]);
-
-  if (loading) return <div className="py-10 text-center text-ui-body text-ink-secondary">Loading Route Fill status...</div>;
-  if (error || !data) return <Card className="p-4"><ActionFeedback error onRetry={load}>{error || "Route Fill status could not load."}</ActionFeedback></Card>;
-
+function RouteFill({ data }) {
   const alerts = [...collectHealthAlerts(data.health, data.gates), ...collectPortfolioAlerts(data.portfolio, data.gates), ...collectCampaignAlerts(data.campaigns)];
   const campaigns = data.campaigns || [];
   const showPerLineCapacity = !data.capacityPool?.sharedPool;
 
   return (
-    <div className="flex flex-col gap-5 pb-8">
+    <div className="flex flex-col gap-5">
       {alerts.length > 0 && (
         <div className="flex flex-col gap-3" role="region" aria-label="Route Fill alerts">
           {alerts.map((item) => (
@@ -264,7 +244,18 @@ export default function AdsRouteFillTab() {
         </div>
       )}
       <RecentChangesCard changes={data.recentBudgetChanges || []} />
-      <AdsGapRulePanel onHoldChanged={load} />
+    </div>
+  );
+}
+
+const failed = (why, retry) => <Card className="p-4"><ActionFeedback error onRetry={retry}>Route Fill status did not load: {why}</ActionFeedback></Card>;
+
+export default function AdsRouteFillTab() {
+  const read = useKeptRead("ads:route-fill", readRouteFill, { anyWidth: true });
+  return (
+    <div className="flex flex-col gap-5 pb-8">
+      <KeptRows read={read} what="Route Fill status" failed={failed}><RouteFill data={read.value} /></KeptRows>
+      {read.value && !read.error && <AdsGapRulePanel onHoldChanged={read.reread} />}
     </div>
   );
 }

@@ -389,6 +389,11 @@ const LABEL_RAIN_RULES = Object.freeze({
     label: '101563-00130-20251113.pdf',
     wind: { mph: 15, page: 4, quote: 'Do not apply when winds are greater than 15 mph and avoid gusty and windless conditions.' },
   },
+  '70506-537': {
+    product: 'Floramite SC',
+    label: '070506-00537-20240911.pdf',
+    wind: { mph: 10, page: 5, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' },
+  },
   '42750-320': {
     product: 'Bifenamite 2SC',
     label: '042750-00320-20191129.pdf',

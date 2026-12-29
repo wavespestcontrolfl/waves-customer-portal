@@ -6,9 +6,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Card, Table, TBody, TD, TH, THead, TR } from "../ui";
 import { Exhibit } from "../dashboard/exhibits";
 import { openPlacesHeadline } from "../../lib/adsHeadlines";
+import { readLastList, startLastList } from "../../lib/adminReadCache";
+import KeptRoom from "../KeptRoom";
 import { formatETDateOnly, formatETTime } from "../../lib/timezone";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
+const LAST = "ads:lsa-simulation";
+const ANY_WIDTH = { anyWidth: true };
 const REFRESH_MS = 5 * 60 * 1000;
 const OPEN_MINUTE = 7 * 60; // the ad runs from 7 AM to 7 PM
 const OPEN_MINUTES = 12 * 60;
@@ -129,16 +133,21 @@ function routeSentence(pool) {
 }
 
 export default function AdsLsaSimulationPanel({ pool }) {
-  const [state, setState] = useState({ data: undefined, readAt: null, error: "" });
+  // It opens on its last numbers, with the time they were read (contract rule 28).
+  const [state, setState] = useState(() => readLastList(LAST, ANY_WIDTH) || { data: undefined, readAt: null, error: "" });
   const latest = useRef(0);
 
   const load = useCallback(async () => {
     const id = ++latest.current;
+    const keep = startLastList(LAST, ANY_WIDTH);
     try {
       const res = await fetch(`${API_BASE}/admin/ads/lsa-simulation`, { headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` } });
       const body = await res.json().catch(() => undefined);
       if (!res.ok || body === undefined) throw new Error(body?.error || `HTTP ${res.status}`);
-      if (latest.current === id) setState({ data: body, readAt: new Date(), error: "" });
+      if (latest.current !== id) return;
+      const next = { data: body, readAt: new Date(), error: "" };
+      keep(next);
+      setState(next);
     } catch (err) {
       // A failed refresh keeps the last good numbers; their time stays on the panel.
       if (latest.current === id) setState((old) => (old.data ? old : { ...old, error: `The LSA simulation did not load: ${err?.message || "request failed"}` }));
@@ -154,12 +163,12 @@ export default function AdsLsaSimulationPanel({ pool }) {
   const { data, readAt, error } = state;
   if (data === null) return null;
   if (error) return <Card className="p-4"><ActionFeedback error onRetry={load}>{error}</ActionFeedback></Card>;
-  if (!data) return <Card className="p-4"><div className="text-ui-body text-ink-secondary">Loading the LSA simulation...</div></Card>;
+  if (!data) return <KeptRoom id="ads|lsa" waiting><Card className="p-4"><div className="text-ui-body text-ink-secondary">Loading the LSA simulation...</div></Card></KeptRoom>;
 
   const { ad, text } = data;
   const route = routeSentence(pool);
   return (
-    <Card className="p-4 flex flex-col gap-3" data-testid="lsa-simulation">
+    <KeptRoom id="ads|lsa" waiting={false}><Card className="p-4 flex flex-col gap-3" data-testid="lsa-simulation">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="m-0 text-ui-body font-medium text-ink-primary">LSA simulation</h2>
         <Badge tone={ad.kind === "real" ? "accent" : "neutral"}>{ad.kind === "real" ? "Real ad" : "Practice money"}</Badge>
@@ -178,6 +187,6 @@ export default function AdsLsaSimulationPanel({ pool }) {
         </div>
       </div>
       <div className="text-ui-body text-ink-secondary">Read at {formatETTime(readAt)}. {ad.kind === "real" ? "Google's calls come in once an hour." : "A new call shows a few minutes after it ends."}</div>
-    </Card>
+    </Card></KeptRoom>
   );
 }
