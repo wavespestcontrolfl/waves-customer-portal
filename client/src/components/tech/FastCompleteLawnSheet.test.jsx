@@ -13,7 +13,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
   ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
 }));
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { dropProduct, openLine, amountIn, onLawnVisit, pickProduct, productCard, searchProducts, surfactantBox, tapCard } from './productLinesTestKit';
+import { amountBlock, cardAmount, howSelect, lawnNotes, onLawnVisit, pickProduct, productCard, productNames, searchProducts, surfactantBox, tapCard, typeAmount } from './productLinesTestKit';
 import FastCompleteLawnSheet, { plainRefusalMessage } from './FastCompleteLawnSheet';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -244,16 +244,15 @@ const completeButton = () => document.querySelector('.tech-visit-footer .tech-vi
 const completeCalls = () => requests.filter((r) => r.path.endsWith('/complete'));
 const confirmCalls = () => requests.filter((r) => r.path.endsWith('/lawn-assessment/confirm'));
 const AREA_LABEL = 'Area sprayed (sq ft)';
-const editorFor = (name) => openLine(name);
 // The gallons under the cards: one pick for every product of the tank.
 const pressGallons = (name) => fireEvent.click(within(screen.getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name }));
 // The warning under a row of a product the latest decision holds (owner 2026-11-26: only warned, never blocked).
 const HELD_ROW_NOTE = 'Not suggested for this lawn today. You can still use it and complete; the visit record keeps it.';
-// The product card's method dropdown ("How"), its selected label, and a pick by label.
-const methodSelect = (editor) => within(editor).getByRole('combobox', { name: /^Method for / });
-const pressedMethod = (editor) => { const sel = methodSelect(editor); return sel.value ? sel.options[sel.selectedIndex].textContent : null; };
-const pickMethod = (editor, label) => {
-  const sel = methodSelect(editor);
+// How an added product went down: its choices, the one picked, and a pick by label.
+const methodsOf = (name) => [...howSelect(name).options].map((o) => o.textContent);
+const pressedMethod = (name) => { const sel = howSelect(name); return sel.value ? sel.options[sel.selectedIndex].textContent : null; };
+const pickMethod = (name, label) => {
+  const sel = howSelect(name);
   fireEvent.change(sel, { target: { value: [...sel.options].find((o) => o.textContent === label).value } });
 };
 const footerNote = () => document.querySelector('.tech-visit-footer [role="status"]')?.textContent || '';
@@ -292,7 +291,8 @@ describe('May Tetrino scouting', () => {
     fireEvent.change(screen.getByPlaceholderText(/Counts at the damaged edge/), { target: { value: '14 counted at the south damaged edge' } });
     fireEvent.click(screen.getByRole('button', { name: 'High' }));
     fireEvent.click(screen.getByRole('button', { name: 'Use this decision in the plan' }));
-    await screen.findByRole('group', { name: 'Tetrino Insecticide' });
+    await screen.findByRole('tab', { name: 'Insecticide 2' });
+    expect(onLawnVisit('Tetrino Insecticide')).toBe(true);
     await analyzeAndComplete();
     const body = completeCalls().at(-1).body;
     expect(body.lawnFast.tetrinoScout).toEqual({ target: 'chinch', currentObservations: '14 counted at the south damaged edge', pressure: 'high', grubTimingEvidence: '', tetrinoApplied: true });
@@ -308,7 +308,7 @@ describe('May Tetrino scouting', () => {
     const tetrino = spot(P_TETRINO, 'Tetrino Insecticide', 0.367);
     const open = async (offered) => {
       const plannedProducts = { source: 'plan', items: PLANNED, addOns: [], chinch: offered, tetrinoScout: offer };
-      await openSheet({ request: makeRequest({ ctx: (path) => context({ spotRules: true, treatmentGuide: true, plannedProducts: { ...plannedProducts, addOns: path.includes('tetrinoTarget') ? [tetrino] : [] } }) }) });
+      await openSheet({ request: makeRequest({ ctx: (path) => context({ spotRules: true, treatmentGuide: true, plannedProducts: { ...plannedProducts, addOns: path.includes('tetrinoTarget') ? [tetrino] : [] } }) }), props: { catalog: [...CATALOG, { id: P_ARENA, name: 'Arena 50 WDG', category: 'insecticide' }] } });
     };
     const record = (target, words) => {
       fireEvent.click(screen.getByRole('button', { name: target }));
@@ -320,21 +320,25 @@ describe('May Tetrino scouting', () => {
       await open(chinch(arena));
       record('Chinch bugs', /Counts at the damaged edge/);
       use();
-      await screen.findByRole('group', { name: 'Arena 50 WDG' });
-      expect(screen.queryByRole('group', { name: 'Tetrino Insecticide' })).toBeNull();
+      await screen.findByRole('tab', { name: 'Insecticide 2' });
+      expect(onLawnVisit('Arena 50 WDG')).toBe(true);
+      expect(onLawnVisit('Tetrino Insecticide')).toBe(false);
       expect(document.body.textContent).not.toContain('Update the plan with the recorded scouting decision.');
       record('Grubs', /Current grub signs/);
       fireEvent.change(screen.getByLabelText(/Local peak-flight or egg-hatch evidence/), { target: { value: 'Eggs hatching this week' } });
+      productCard('Arena 50 WDG');
       use();
-      await screen.findByRole('group', { name: 'Tetrino Insecticide' });
-      expect(screen.queryByRole('group', { name: 'Arena 50 WDG' })).toBeNull();
+      await waitFor(() => expect(screen.getByRole('tabpanel').textContent).toContain('Tetrino'));
+      expect(onLawnVisit('Tetrino Insecticide')).toBe(true);
+      expect(onLawnVisit('Arena 50 WDG')).toBe(false);
     });
 
     test('Tetrino once the lawn has had its Arena', async () => {
       await open(chinch(tetrino, 'Arena yearly limit reached; Tetrino is used in its place.'));
       record('Chinch bugs', /Counts at the damaged edge/);
       use();
-      await screen.findByRole('group', { name: 'Tetrino Insecticide' });
+      await screen.findByRole('tab', { name: 'Insecticide 2' });
+      expect(onLawnVisit('Tetrino Insecticide')).toBe(true);
     });
 
     test('neither: the lawn\'s own reason, and no product', async () => {
@@ -342,7 +346,7 @@ describe('May Tetrino scouting', () => {
       record('Chinch bugs', /Counts at the damaged edge/);
       use();
       expect((await screen.findByRole('alert')).textContent).toBe('The yearly limit is reached for the chinch bug products on this lawn.');
-      expect(screen.queryByRole('group', { name: 'Tetrino Insecticide' })).toBeNull();
+      expect(onLawnVisit('Tetrino Insecticide')).toBe(false);
     });
   });
 
@@ -388,8 +392,9 @@ describe('May Tetrino scouting', () => {
     fireEvent.change(screen.getByPlaceholderText(/Counts at the damaged edge/), { target: { value: '14 counted at the south damaged edge' } });
     fireEvent.click(screen.getByRole('button', { name: 'High' }));
     fireEvent.click(screen.getByRole('button', { name: 'Use this decision in the plan' }));
-    await screen.findByRole('group', { name: 'Tetrino Insecticide' });
-    dropProduct('Tetrino Insecticide');
+    // The plan's Talak, and now Tetrino.
+    await screen.findByRole('tab', { name: 'Insecticide 2' });
+    tapCard('Tetrino Insecticide');
     await analyze();
     await waitFor(() => expect(footerWarnings()).toEqual(['Update the plan with the recorded scouting decision. You can still complete.', 'No amount entered for Iron Plus.']));
     await waitFor(() => expect(completeButton().disabled).toBe(false));
@@ -421,7 +426,7 @@ describe('May Tetrino scouting', () => {
     await openSheet({ request: makeRequest({ ctx }), props: { catalog } });
     await addProductByName('Tetrino Insecticide');
     expect(footerWarnings()).toEqual(['Record the May insect scouting decision. You can still complete.']);
-    fireEvent.change(amountIn(editorFor('Tetrino Insecticide')), { target: { value: '12' } });
+    typeAmount('Tetrino Insecticide', '12');
     expect(footerWarnings()).toEqual([
       'Record the May insect scouting decision. You can still complete.',
       'The high Tetrino rate needs high current chinch pressure recorded on this visit. You can still complete.',
@@ -445,7 +450,7 @@ describe('May Tetrino scouting', () => {
     await waitFor(() => expect(footerNote() || completeButton().textContent).toMatch(/Wait for the scout decision to save\./));
     expect(completeButton().disabled).toBe(true);
     release();
-    await screen.findByRole('group', { name: 'Tetrino Insecticide' });
+    await screen.findByRole('tab', { name: 'Insecticide 2' });
     await waitFor(() => expect(completeButton().disabled).toBe(false));
   });
 
@@ -685,7 +690,7 @@ describe('what Complete says while it is off', () => {
     expect(completeButton().disabled).toBe(false);
     // Iron Plus is planned with no amount: said, and Complete stays on until it is entered or not.
     expect(footerNote()).toBe('No amount entered for Iron Plus.');
-    fireEvent.change(amountIn(editorFor('Iron Plus')), { target: { value: '6' } });
+    typeAmount('Iron Plus', '6');
     expect(footerNote()).toBe('');
   });
 
@@ -880,19 +885,16 @@ describe('a confirmed assessment when the detail lookup fails', () => {
 });
 
 describe('products', () => {
-  test('a recurring visit opens with the plan\'s products on: name, amount, and the whole-lawn area as text', async () => {
+  test('a recurring visit opens with the plan\'s products on: each card says its amount, its tab counts it, and there is no list of them', async () => {
     await openSheet();
-    const talak = editorFor('Talak 7.9%');
-    // The plan's own area for this product (6,000) is not the saved whole lawn (5,000): it is named a planned area.
-    expect(within(talak).getByText('Planned area, 6,000 sq ft')).toBeTruthy();
-    expect(amountIn(talak).value).toBe('6.4');
-    expect(within(talak).getByText('6.4 fl oz')).toBeTruthy();
-    const iron = editorFor('Iron Plus');
-    // A spot treatment goes down on no area, so none is named.
-    expect(within(iron).queryByText(/sq ft/)).toBeNull();
-    // The plan had no quantity for this one: blank, and said so, never invented.
-    expect(amountIn(iron).value).toBe('');
-    expect(within(iron).getByText('No amount entered. It is recorded without one.')).toBeTruthy();
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Herbicide', 'Fungicide', 'Insecticide 1', 'Fertilizer 1']);
+    expect(cardAmount('Talak 7.9%')).toBe('6.4 fl oz');
+    // The plan had no quantity for this one: never invented.
+    expect(cardAmount('Iron Plus')).toBe('How much?');
+    expect(screen.queryByText('On this visit')).toBeNull();
+    // How the plan's own products go down is the plan's: it is not asked.
+    expect(howSelect('Talak 7.9%')).toBeNull();
+    expect(howSelect('Iron Plus')).toBeNull();
   });
 
   test('no area box and no rate box', async () => {
@@ -906,12 +908,11 @@ describe('products', () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }) });
     await addProductByName('Talak 7.9%');
     await addProductByName('Iron Plus');
-    const talak = editorFor('Talak 7.9%');
-    expect([...methodSelect(talak).options].map((o) => o.textContent)).toEqual(['Spot treatment', 'Broadcast spray']);
-    expect([...methodSelect(editorFor('Iron Plus')).options].map((o) => o.textContent)).toEqual(['Broadcast spray']);
-    expect(within(talak).queryByRole('group', { name: 'How' })).toBeNull();
-    expect(within(talak).queryByLabelText('More methods for Talak 7.9%')).toBeNull();
-    expect(within(talak).queryByText('Perimeter spray? Use Full form.')).toBeNull();
+    expect(methodsOf('Iron Plus')).toEqual(['Broadcast spray']);
+    expect(methodsOf('Talak 7.9%')).toEqual(['Spot treatment', 'Broadcast spray']);
+    expect(screen.queryByRole('group', { name: 'How' })).toBeNull();
+    expect(screen.queryByLabelText('More methods for Talak 7.9%')).toBeNull();
+    expect(screen.queryByText('Perimeter spray? Use Full form.')).toBeNull();
   });
 
   describe('granular method default', () => {
@@ -934,13 +935,13 @@ describe('products', () => {
   test('an older context with no methods still offers the common ones that fit', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME({ methods: undefined }) }) });
     await addProductByName('Talak 7.9%');
-    expect([...methodSelect(editorFor('Talak 7.9%')).options].map((o) => o.textContent)).toEqual(['Spot treatment', 'Broadcast spray']);
+    expect(methodsOf('Talak 7.9%')).toEqual(['Spot treatment', 'Broadcast spray']);
   });
 
   test('a catalog rate unit spelled with a space ("fl oz/1000sf") still figures, and the rate rides the record as fl_oz', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: [{ ...CATALOG[0], default_rate_per_1000: 2, default_unit: 'fl oz/1000sf' }] } });
     await addProductByName('Talak 7.9%');
-    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('10');
+    expect(cardAmount('Talak 7.9%')).toBe('10 fl oz');
     await analyze();
     await submit();
     expect(completeCalls()[0].body.products[0]).toMatchObject({ totalAmount: 10, amountUnit: 'fl_oz', rate: 2, rateUnit: 'fl_oz' });
@@ -952,12 +953,8 @@ describe('products', () => {
   test('an added sprayed product is figured from the catalog rate per 1,000 sq ft on the whole lawn, says so, and sends that amount with no rate keys', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
     await addProductByName('Talak 7.9%');
-    const talak = editorFor('Talak 7.9%');
     // 2 fl oz per 1,000 on the 5,000 sq ft lawn.
-    expect(amountIn(talak).value).toBe('10');
-    expect(within(talak).getByText('10 fl oz')).toBeTruthy();
-    expect(within(talak).getByText('2 fl oz per 1,000 sq ft')).toBeTruthy();
-    expect(within(talak).queryByText('No amount entered. It is recorded without one.')).toBeNull();
+    expect(cardAmount('Talak 7.9%')).toBe('10 fl oz');
     await analyze();
     await submit();
     const sent = completeCalls()[0].body.products.find((p) => p.productId === P_TALAK);
@@ -969,7 +966,7 @@ describe('products', () => {
     keepVisitRates(VISIT.id, { [P_TALAK]: { label: 'High', amount: 3, unit: 'fl oz', per: '1000', carrier: 2 } }, true);
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
     await addProductByName('Talak 7.9%');
-    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('15');
+    expect(cardAmount('Talak 7.9%')).toBe('15 fl oz');
     await analyze();
     await submit();
     expect(completeCalls()[0].body.products.find((p) => p.productId === P_TALAK)).toMatchObject({ totalAmount: 15, rate: 3, rateUnit: 'fl_oz' });
@@ -980,27 +977,24 @@ describe('products', () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: perAcre } });
     await addProductByName('Talak 7.9%');
     // 43.56 fl oz an acre is 1 per 1,000 sq ft, on 5,000 sq ft.
-    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('5');
+    expect(cardAmount('Talak 7.9%')).toBe('5 fl oz');
     cleanup();
     localStorage.clear();
     keepVisitRates(VISIT.id, { [P_TALAK]: { label: 'High', amount: 3, unit: 'fl oz', per: '1000', carrier: 2 } }, true);
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: perAcre } });
     await addProductByName('Talak 7.9%');
-    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('15');
+    expect(cardAmount('Talak 7.9%')).toBe('15 fl oz');
   });
 
   test('a granular product is figured in its dry unit, and a small liquid dose in fl oz', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
     await addProductByName('Green Granules');
-    const granules = editorFor('Green Granules');
-    expect(amountIn(granules).value).toBe('15');
-    expect(within(granules).getByText('15 lb')).toBeTruthy();
+    expect(cardAmount('Green Granules')).toBe('15 lb');
     // 0.1 fl oz per 1,000 on 5,000 sq ft is half a fluid ounce.
     cleanup();
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: [{ ...RATED[0], default_rate_per_1000: 0.1 }] } });
     await addProductByName('Talak 7.9%');
-    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('0.5');
-    expect(within(editorFor('Talak 7.9%')).getByText('0.5 fl oz')).toBeTruthy();
+    expect(cardAmount('Talak 7.9%')).toBe('0.5 fl oz');
     await analyze();
     await submit();
     expect(completeCalls()[0].body.products[0]).toMatchObject({ totalAmount: 0.5, amountUnit: 'fl_oz' });
@@ -1010,12 +1004,11 @@ describe('products', () => {
     const dial = [{ lbPer1000: 2.3, dial: '9½', walkFt: null }, { lbPer1000: 3, dial: '10½', walkFt: 8 }];
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED.map((product) => (product.name === 'Green Granules' ? { ...product, dial_rates: dial } : product)) } });
     await addProductByName('Green Granules');
-    const granules = editorFor('Green Granules');
-    expect(granules.textContent).toContain('3 lb per 1,000 sq ft · Dial 10½, walk 8 ft apart');
-    fireEvent.change(amountIn(granules), { target: { value: '11.5' } });
-    expect(editorFor('Green Granules').textContent).toContain('2.3 lb per 1,000 sq ft · Dial 9½');
-    fireEvent.change(amountIn(editorFor('Green Granules')), { target: { value: '25' } });
-    expect(editorFor('Green Granules').textContent).not.toContain('Dial');
+    expect(amountBlock('Green Granules').textContent).toContain('3 lb per 1,000 sq ft · Dial 10½, walk 8 ft apart');
+    typeAmount('Green Granules', '11.5');
+    expect(amountBlock('Green Granules').textContent).toContain('2.3 lb per 1,000 sq ft · Dial 9½');
+    typeAmount('Green Granules', '25');
+    expect(amountBlock('Green Granules').textContent).not.toContain('Dial');
   });
 
   test('a tiny liquid dose is rounded once, to the record\'s precision, and still recorded (never zeroed by a two-decimal pre-round)', async () => {
@@ -1023,35 +1016,30 @@ describe('products', () => {
     // (not an eighth of a teaspoon), so it stays in fl oz at three decimals.
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: [{ ...RATED[0], default_rate_per_1000: 0.0008 }] } });
     await addProductByName('Talak 7.9%');
-    const talak = editorFor('Talak 7.9%');
-    expect(amountIn(talak).value).toBe('0.004');
-    expect(within(talak).queryByText('No amount entered. It is recorded without one.')).toBeNull();
+    expect(cardAmount('Talak 7.9%')).toBe('0.004 fl oz');
     await analyze();
     await submit();
     expect(completeCalls()[0].body.products[0]).toMatchObject({ totalAmount: 0.004, amountUnit: 'fl_oz', rate: 0.0008, rateUnit: 'fl_oz' });
   });
 
-  test('without the spot rules, a product moved to Spot treatment has no area, so nothing is figured and the box is empty again', async () => {
+  test('without the spot rules, a product moved to Spot treatment has no area, so nothing is figured and its card asks again', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
     await addProductByName('Talak 7.9%');
-    const talak = editorFor('Talak 7.9%');
-    pickMethod(talak, 'Spot treatment');
-    expect(amountIn(talak).value).toBe('');
-    expect(within(talak).getByText('No amount entered. It is recorded without one.')).toBeTruthy();
-    pickMethod(talak, 'Broadcast spray');
-    expect(amountIn(talak).value).toBe('10');
+    pickMethod('Talak 7.9%', 'Spot treatment');
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    pickMethod('Talak 7.9%', 'Broadcast spray');
+    expect(cardAmount('Talak 7.9%')).toBe('10 fl oz');
   });
 
-  test('with the spot rules, a product with no water rate added and moved to Spot treatment keeps its amount box, at its rate on the whole lawn until the tech types one', async () => {
+  test('with the spot rules, a product with no water rate of its own goes by the usual 2 gallons per 1,000 sq ft, at its rate on the whole lawn until the tech types an amount', async () => {
     await openSheet({ request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, plannedProducts: { source: 'plan', items: [], month: 10 } }) }), props: { catalog: RATED } });
     await addProductByName('Talak 7.9%');
-    const row = editorFor('Talak 7.9%');
-    expect(amountIn(row).value).toBe('10');
-    pickMethod(row, 'Spot treatment');
-    expect(within(row).queryByLabelText(AREA_LABEL)).toBeNull();
-    expect(within(row).queryByRole('group', { name: /Gallons/ })).toBeNull();
-    expect(amountIn(row).value).toBe('10');
-    fireEvent.change(amountIn(row), { target: { value: '1' } });
+    expect(cardAmount('Talak 7.9%')).toBe('10 fl oz');
+    pickMethod('Talak 7.9%', 'Spot treatment');
+    expect(screen.queryByLabelText(AREA_LABEL)).toBeNull();
+    expect(within(screen.getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: '10' }).getAttribute('aria-pressed')).toBe('true');
+    expect(cardAmount('Talak 7.9%')).toBe('10 fl oz');
+    typeAmount('Talak 7.9%', '1');
     await analyzeAndComplete();
     const sent = completeCalls()[0].body;
     expect(sent.products.find((p) => p.productId === P_TALAK)).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 1 });
@@ -1061,12 +1049,12 @@ describe('products', () => {
   test('an amount the tech clears stays empty: the figured one does not come back, and the row is recorded without one', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
     await addProductByName('Talak 7.9%');
-    const talak = editorFor('Talak 7.9%');
-    expect(amountIn(talak).value).toBe('10');
-    fireEvent.change(amountIn(talak), { target: { value: '' } });
-    expect(amountIn(talak).value).toBe('');
-    expect(within(talak).queryByText(/per 1,000 sq ft/)).toBeNull();
-    expect(within(talak).getByText('No amount entered. It is recorded without one.')).toBeTruthy();
+    expect(cardAmount('Talak 7.9%')).toBe('10 fl oz');
+    typeAmount('Talak 7.9%', '12');
+    typeAmount('Talak 7.9%', '');
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    // The box stays open to enter another.
+    expect(within(amountBlock('Talak 7.9%')).getByLabelText('How much?').value).toBe('');
     await analyze();
     await submit();
     const sent = completeCalls()[0].body.products[0];
@@ -1078,11 +1066,10 @@ describe('products', () => {
   test('an amount the tech types wins over the figured one and survives a method change', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
     await addProductByName('Talak 7.9%');
-    const talak = editorFor('Talak 7.9%');
-    fireEvent.change(amountIn(talak), { target: { value: '12' } });
-    expect(within(talak).getByText('2.4 fl oz per 1,000 sq ft')).toBeTruthy();
-    pickMethod(talak, 'Spot treatment');
-    expect(amountIn(talak).value).toBe('12');
+    typeAmount('Talak 7.9%', '12');
+    expect(within(amountBlock('Talak 7.9%')).getByText('2.4 fl oz per 1,000 sq ft')).toBeTruthy();
+    pickMethod('Talak 7.9%', 'Spot treatment');
+    expect(cardAmount('Talak 7.9%')).toBe('12 fl oz');
     await analyze();
     await submit();
     const typed = completeCalls()[0].body.products[0];
@@ -1098,19 +1085,16 @@ describe('products', () => {
     const catalog = [RATED[0], { ...CATALOG[1], default_rate_per_1000: 4, default_unit: 'fl_oz' }, RATED[2]];
     await openSheet({ request: makeRequest({ ctx }), props: { catalog } });
     // The plan's 6.4 stands, not 2 x 6 = 12.
-    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('6.4');
-    expect(within(editorFor('Talak 7.9%')).getByText('1.067 fl oz per 1,000 sq ft')).toBeTruthy();
+    expect(cardAmount('Talak 7.9%')).toBe('6.4 fl oz');
     // 4 fl oz per 1,000 on the plan's 1,500 sq ft spot area.
-    expect(amountIn(editorFor('Iron Plus')).value).toBe('6');
-    expect(within(editorFor('Iron Plus')).getByText('4 fl oz per 1,000 sq ft')).toBeTruthy();
+    expect(cardAmount('Iron Plus')).toBe('6 fl oz');
   });
 
   test('a planned row the plan gave a rate but no quantity for records the rate it was figured from, not the plan\'s', async () => {
     // The plan's rate (1 fl oz) and no amount; the catalog says 2 fl oz per 1,000 on the plan's 6,000 sq ft.
     const ctx = plannedOne('broadcast_spray', { amount: null, treatedSqft: 6000, areaUnit: 'sqft', ratePer1000: 1, rateUnit: 'fl_oz' });
     await openSheet({ request: makeRequest({ ctx }), props: { catalog: RATED } });
-    const talak = editorFor('Talak 7.9%');
-    expect(amountIn(talak).value).toBe('12');
+    expect(cardAmount('Talak 7.9%')).toBe('12 fl oz');
     await analyze();
     await submit();
     expect(completeCalls()[0].body.products[0]).toMatchObject({ totalAmount: 12, amountUnit: 'fl_oz', rate: 2, rateUnit: 'fl_oz', areaValue: 6000 });
@@ -1120,19 +1104,20 @@ describe('products', () => {
     ['a per-gallon rate', { default_rate_per_1000: 2, default_unit: 'fl_oz/gal' }],
     ['a rate in mL', { default_rate_per_1000: 2, default_unit: 'ml' }],
     ['no catalog rate', {}],
-  ])('%s figures nothing: the box stays empty', async (_label, fields) => {
+  ])('%s figures nothing: its card asks how much', async (_label, fields) => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: [{ ...CATALOG[0], ...fields }] } });
     await addProductByName('Talak 7.9%');
-    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('');
-    expect(within(editorFor('Talak 7.9%')).getByText('No amount entered. It is recorded without one.')).toBeTruthy();
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    // With no rate there are no gallons to work it out from: its amount box is there.
+    expect(screen.queryByRole('group', { name: /^Gallons/ })).toBeNull();
+    expect(screen.getByLabelText('How much?').value).toBe('');
   });
 
   test('a method past the common three is sent as is (a drench the catalog sets on the product)', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: [{ ...CATALOG[0], application_method: 'soil_drench' }, ...CATALOG.slice(1)] } });
     await addProductByName('Talak 7.9%');
-    const talak = editorFor('Talak 7.9%');
-    pickMethod(talak, 'Soil drench');
-    expect(pressedMethod(talak)).toBe('Soil drench');
+    pickMethod('Talak 7.9%', 'Soil drench');
+    expect(pressedMethod('Talak 7.9%')).toBe('Soil drench');
     await analyze();
     await submit();
     expect(completeCalls()[0].body.products.find((p) => p.productId === P_TALAK)).toMatchObject({ applicationMethod: 'soil_drench' });
@@ -1202,15 +1187,13 @@ describe('products', () => {
     expect(onFullForm).toHaveBeenCalledTimes(1);
   });
 
-  test('a tap on a planned amount opens its box; what is typed is recorded and stands when the lawn size changes', async () => {
+  test('Other opens the exact amount of what is in the tank; what is typed is recorded and stands when the lawn size changes', async () => {
     await openSheet();
+    productCard('Talak 7.9%');
     expect(screen.queryByLabelText('How much?')).toBeNull();
-    const talak = editorFor('Talak 7.9%');
-    const box = within(talak).getByLabelText('How much?');
-    expect(onLawnVisit('Talak 7.9%')).toBe(true);
-    fireEvent.change(box, { target: { value: '9' } });
+    typeAmount('Talak 7.9%', '9');
     fireEvent.change(screen.getByLabelText('Lawn (sq ft)'), { target: { value: '10000' } });
-    expect(within(talak).getByText('9 fl oz')).toBeTruthy();
+    expect(cardAmount('Talak 7.9%')).toBe('9 fl oz');
     await analyzeAndComplete();
     const sent = completeCalls()[0].body.products[0];
     // Its own planned area follows the lawn's size: 6,000 of 5,000 becomes 12,000 of 10,000.
@@ -1223,7 +1206,7 @@ describe('products', () => {
     const size = screen.getByLabelText('Lawn (sq ft)');
     fireEvent.change(size, { target: { value: '50' } });
     expect(screen.getByText('Lawn size must be 100 to 500,000 sq ft. 5,000 sq ft is used.')).toBeTruthy();
-    expect(within(editorFor('Talak 7.9%')).getByText('6.4 fl oz')).toBeTruthy();
+    expect(cardAmount('Talak 7.9%')).toBe('6.4 fl oz');
     for (const value of ['10000', '']) {
       fireEvent.change(size, { target: { value } });
       expect(screen.queryByText(/^Lawn size must be/)).toBeNull();
@@ -1233,7 +1216,7 @@ describe('products', () => {
   test('a planned amount nobody typed follows the lawn size at the plan\'s rate', async () => {
     await openSheet();
     fireEvent.change(screen.getByLabelText('Lawn (sq ft)'), { target: { value: '10000' } });
-    expect(within(editorFor('Talak 7.9%')).getByText('12.8 fl oz')).toBeTruthy();
+    expect(cardAmount('Talak 7.9%')).toBe('12.8 fl oz');
     await analyzeAndComplete();
     expect(completeCalls()[0].body.products[0]).toMatchObject({ totalAmount: 12.8, rate: 1.07, rateUnit: 'fl_oz', areaValue: 12000 });
   });
@@ -1252,21 +1235,22 @@ describe('products', () => {
     const oneTime = () => openSheet({ request: makeRequest({ ctx: ONE_TIME() }) });
     keepVisitPick(VISIT.id, 'lawn', P_IRON);
     await oneTime();
-    await waitFor(() => expect(onLawnVisit('Iron Plus')).toBe(true));
+    await screen.findByRole('tab', { name: 'Fertilizer 1' });
+    expect(onLawnVisit('Iron Plus')).toBe(true);
     cleanup();
     await oneTime();
-    await waitFor(() => expect(onLawnVisit('Iron Plus')).toBe(true));
+    await screen.findByRole('tab', { name: 'Fertilizer 1' });
+    expect(onLawnVisit('Iron Plus')).toBe(true);
     cleanup();
     keepVisitPick(VISIT.id, 'lawn', P_IRON, false);
     await oneTime();
-    expect(screen.queryByRole('group', { name: 'Iron Plus' })).toBeNull();
+    expect(onLawnVisit('Iron Plus')).toBe(false);
   });
 
   test('a product added from the picker joins on its own default method; a tap takes it off', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }) });
     await addProductByName('Iron Plus');
-    const editor = editorFor('Iron Plus');
-    expect(within(editor).getByRole('combobox', { name: /^Method for / }).value).toBe('broadcast_spray');
+    expect(howSelect('Iron Plus').value).toBe('broadcast_spray');
     tapCard('Iron Plus');
     expect(onLawnVisit('Iron Plus')).toBe(false);
   });
@@ -1274,7 +1258,7 @@ describe('products', () => {
   test('a sprayed product the tech adds goes down on the WHOLE-lawn area (the property\'s saved one), not a planned product\'s area; nobody types one', async () => {
     await openSheet();
     await addProductByName('Green Granules');
-    expect(within(editorFor('Green Granules')).queryByText(/sq ft/)).toBeNull();
+    expect(within(amountBlock('Green Granules')).queryByText(/sq ft/)).toBeNull();
     await analyzeAndComplete();
     expect(completeCalls()[0].body.products.find((p) => p.productId === P_GRANULE)).toMatchObject({ areaValue: 5000, areaUnit: 'sqft' });
     // The planned Talak row keeps its own area.
@@ -1288,10 +1272,11 @@ describe('products', () => {
     ] } });
     await openSheet({ request: makeRequest({ ctx }) });
     // Named for what it is: never "whole lawn" for a partial area.
-    expect(within(editorFor('Talak 7.9%')).getByText('Planned area, 1,437.5 sq ft')).toBeTruthy();
-    expect(within(editorFor('Talak 7.9%')).queryByText(/whole lawn/)).toBeNull();
+    expect(amountBlock('Talak 7.9%').textContent).toContain('Planned area, 1,437.5 sq ft');
+    expect(amountBlock('Talak 7.9%').textContent).not.toContain('whole lawn');
+    typeAmount('Talak 7.9%', '2');
     await addProductByName('Green Granules');
-    expect(within(editorFor('Green Granules')).queryByText(/sq ft/)).toBeNull();
+    expect(within(amountBlock('Green Granules')).queryByText(/sq ft/)).toBeNull();
     await analyzeAndComplete();
     const { body } = completeCalls()[0];
     expect(body.products.find((p) => p.productId === P_TALAK)).toMatchObject({ areaValue: 1437.5, areaUnit: 'sqft' });
@@ -1302,13 +1287,15 @@ describe('products', () => {
   test('a planned row\'s own area equal to the saved whole lawn needs no area line', async () => {
     propertyAreasAnswer = areasAnswer({ lawn: { sqft: 6000, source: 'recorded', reviewedAt: null } });
     await openSheet();
-    await waitFor(() => expect(within(editorFor('Talak 7.9%')).queryByText(/^Planned area/)).toBeNull());
+    await screen.findByDisplayValue('6000');
+    expect(amountBlock('Talak 7.9%').textContent).not.toContain('Planned area');
   });
 
   test('plan area only, property areas off: the planned row completes with its own area, and no visit coverage is sent', async () => {
     propertyAreasAnswer = { enabled: false };
     await openSheet({ request: makeRequest({ ctx: plannedOne('broadcast_spray', { treatedSqft: 1437.5, areaUnit: 'sqft' }) }) });
-    expect(within(editorFor('Talak 7.9%')).getByText('Planned area, 1,437.5 sq ft')).toBeTruthy();
+    expect(amountBlock('Talak 7.9%').textContent).toContain('Planned area, 1,437.5 sq ft');
+    typeAmount('Talak 7.9%', '2');
     await analyzeAndComplete();
     expect(completeCalls()[0].body.products[0]).toMatchObject({ areaValue: 1437.5 });
     expect(completeCalls()[0].body).not.toHaveProperty('propertyServiceArea');
@@ -1335,7 +1322,8 @@ describe('products', () => {
 
   test('a plan with no area uses the lawn area its own property has recorded (the primary property), read from the visit, never the customer\'s turf profile', async () => {
     const { request } = await openSheet({ request: makeRequest({ ctx: plannedOne('broadcast_spray') }) });
-    expect(within(editorFor('Talak 7.9%')).queryByText(/^Planned area/)).toBeNull();
+    expect(amountBlock('Talak 7.9%').textContent).not.toContain('Planned area');
+    typeAmount('Talak 7.9%', '2');
     await analyzeAndComplete();
     expect(completeCalls()[0].body.products[0]).toMatchObject({ areaValue: 5000, areaUnit: 'sqft' });
     expect(request.mock.calls.some(([path]) => path === '/admin/schedule/svc-lawn/property-areas')).toBe(true);
@@ -1345,7 +1333,8 @@ describe('products', () => {
   test('a secondary property\'s own reviewed area is the one used', async () => {
     propertyAreasAnswer = areasAnswer({ lawn: { sqft: 2200, source: 'measured', reviewedAt: '2026-09-01T00:00:00.000Z', reviewedBy: 'tech-1' } }, { propertyId: 'prop-2' });
     await openSheet({ request: makeRequest({ ctx: plannedOne('broadcast_spray') }) });
-    expect(within(editorFor('Talak 7.9%')).queryByText(/^Planned area/)).toBeNull();
+    expect(amountBlock('Talak 7.9%').textContent).not.toContain('Planned area');
+    typeAmount('Talak 7.9%', '2');
     await analyzeAndComplete();
     expect(completeCalls()[0].body.products[0]).toMatchObject({ areaValue: 2200, areaUnit: 'sqft' });
   });
@@ -1551,8 +1540,8 @@ describe('a product the plan lists twice', () => {
 
   test('is one row with the first amount (as the full form keeps the first)', async () => {
     await openSheet({ request: makeRequest({ ctx: twice() }) });
-    expect(screen.getAllByRole('group', { name: /^Talak/ })).toHaveLength(1);
-    expect(amountIn(editorFor('Talak 7.9%')).value).toBe('3');
+    expect(cardAmount('Talak 7.9%')).toBe('3 fl oz');
+    expect(screen.getAllByRole('button', { name: /^Talak/ })).toHaveLength(1);
     await analyzeAndComplete();
     const { body } = completeCalls()[0];
     expect(body.products.map((p) => p.productId)).toEqual([P_TALAK, P_IRON]);
@@ -1635,7 +1624,7 @@ describe('the submit body', () => {
   test('echoes the context and sends no mowing height (not asked for) or watering token', async () => {
     await openSheet();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Synthetic note' } });
-    fireEvent.change(amountIn(editorFor('Iron Plus')), { target: { value: '2' } });
+    typeAmount('Iron Plus', '2');
     await analyzeAndComplete();
     const { body } = completeCalls()[0];
     expect(body.expectedVisit).toEqual(VISIT);
@@ -1715,7 +1704,7 @@ describe('application rate on the product rows', () => {
   });
 
   test.each([
-    ['the amount', () => fireEvent.change(amountIn(editorFor('Talak 7.9%')), { target: { value: '3' } })],
+    ['the amount', () => typeAmount('Talak 7.9%', '3')],
   ])('a change to %s sends no rate keys', async (_label, change) => {
     await run(planned(), change);
     noRateKeys();
@@ -1740,7 +1729,7 @@ describe('application rate on the product rows', () => {
     const catalog = [{ ...CATALOG[0], default_unit: 'fl_oz', default_rate_per_1000: 2, max_label_rate_per_1000: 1 }, CATALOG[1], CATALOG[2]];
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog } });
     await addProductByName('Talak 7.9%');
-    fireEvent.change(amountIn(editorFor('Talak 7.9%')), { target: { value: '2' } });
+    typeAmount('Talak 7.9%', '2');
     await analyzeAndComplete();
     noRateKeys();
   });
@@ -2353,7 +2342,7 @@ describe('the plan\'s opt-in products', () => {
     expect(onLawnVisit('Green Granules')).toBe(false);
     tapCard('Green Granules');
     expect(screen.queryByText(/In place of|If thin turf/)).toBeNull();
-    expect(within(editorFor('Green Granules')).getByText('Granular product: apply on a spreader visit, not from the hose pass.')).toBeTruthy();
+    expect(lawnNotes('Green Granules')).toEqual(['Granular product: apply on a spreader visit, not from the hose pass.']);
   });
 
   // Owner 2026-12-29: "the month's products or protocols should be for recurring lawn care services".
@@ -2363,7 +2352,7 @@ describe('the plan\'s opt-in products', () => {
     const cards = async (plannedProducts, extra = {}) => {
       await openSheet({ request: makeRequest({ ctx: context({ ...extra, plannedProducts }) }), props: { catalog } });
       productCard('Ace Feed');
-      return [...document.querySelectorAll('.tech-product-card .tech-visit-product-name')].map((el) => el.textContent);
+      return productNames();
     };
 
     test('a recurring lawn with no program has the month\'s products first, and nothing is picked for it', async () => {
@@ -2381,12 +2370,27 @@ describe('the plan\'s opt-in products', () => {
     });
   });
 
+  test('a product\'s note stays in sight when another tab is open', async () => {
+    await openSheet({ request: makeRequest({ ctx: withAddOns() }) });
+    tapCard('Green Granules');
+    fireEvent.click(screen.getByRole('tab', { name: /^Herbicide/ }));
+    expect(productNames()).not.toContain('Green Granules');
+    expect(lawnNotes('Green Granules')).toEqual(['Granular product: apply on a spreader visit, not from the hose pass.']);
+  });
+
+  test('a planned product the catalog does not list has its card, to take it off by', async () => {
+    const ghost = { ...PLANNED[0], productId: 'aaaaaaaa-0000-4000-8000-000000000099', name: 'Ghost Spray' };
+    await openSheet({ request: makeRequest({ ctx: context({ plannedProducts: { source: 'plan', items: [ghost] } }) }) });
+    expect(onLawnVisit('Ghost Spray')).toBe(true);
+    tapCard('Ghost Spray');
+    expect(onLawnVisit('Ghost Spray')).toBe(false);
+  });
+
   test('a tapped add-on opens with the plan\'s amount and method, marked from the protocol, sends the plan rate, and is never a skipped plan product', async () => {
     await openSheet({ request: makeRequest({ ctx: withAddOns() }) });
     tapCard('Green Granules');
-    const granules = editorFor('Green Granules');
-    expect(pressedMethod(granules)).toBe('Granular broadcast');
-    expect(amountIn(granules).value).toBe('20');
+    expect(pressedMethod('Green Granules')).toBe('Granular broadcast');
+    expect(cardAmount('Green Granules')).toBe('20 lb');
     await analyze();
     await submit();
     const body = completeCalls()[0].body;
@@ -2447,7 +2451,7 @@ describe('weed spots and the spot area', () => {
     tapCard('Lead WG');
     tapCard('Cert Herbicide');
     expect(onLawnVisit('Lead WG') && onLawnVisit('Cert Herbicide')).toBe(true);
-    expect(onLawnVisit('Tank Surfactant')).toBe(false);
+    expect(screen.getByRole('tab', { name: 'Herbicide 2' })).toBeTruthy();
     tapCard('Cert Herbicide');
     expect(onLawnVisit('Cert Herbicide')).toBe(false);
     await analyzeAndComplete();
@@ -2459,10 +2463,13 @@ describe('weed spots and the spot area', () => {
     const rename = (item, id) => ({ ...item, name: named[id] || item.name });
     const ctx = weedContext(MIX(), { plannedProducts: { source: 'plan', items: [PLANNED[0]], addOns: ADD_ONS.map((item) => rename(item, item.productId)), month: 10, weedMix: MIX() } });
     await openSheet({ request: makeRequest({ ctx }), props: { catalog: WEED_CATALOG.map((item) => rename(item, item.id)) } });
-    const surfactant = () => onLawnVisit('LESCO 90/10 Nonionic Surfactant');
+    // One line under the gallons, never a card of its own, and its tab counts the weed killers only.
+    const surfactant = () => !!document.querySelector('.tech-tank-surfactant');
     expect(surfactantBox('Blind Herbicide')).toBeNull();
     fireEvent.click(surfactantBox('Celsius WG'));
     expect(onLawnVisit('Celsius WG') && surfactant()).toBe(true);
+    expect(productCard('LESCO 90/10 Nonionic Surfactant')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Herbicide 1' })).toBeTruthy();
     tapCard('Certainty Turf Herbicide');
     expect(surfactantBox('Certainty Turf Herbicide').checked).toBe(true);
     tapCard('Celsius WG');
@@ -2476,17 +2483,29 @@ describe('weed spots and the spot area', () => {
     expect(onLawnVisit('Celsius WG')).toBe(true);
     fireEvent.click(surfactantBox('Celsius WG'));
     pressGallons('4');
+    expect(screen.getByText('1.28 fl oz').parentElement.textContent).toBe('Surfactant 1.28 fl oz');
     await analyzeAndComplete();
     expect(sentProduct(P_SURF)).toMatchObject({ sprayedGallons: 4, totalAmount: 1.28, amountUnit: 'fl_oz', rate: 0.32, rateUnit: 'fl_oz/gal' });
   });
 
-  test('a pick stays when the tab changes', async () => {
+  test('a surfactant that no box shows has a card, and a tap takes it off', async () => {
+    await open();
+    pickProduct('Tank Surfactant');
+    expect(screen.getByRole('tab', { name: 'Herbicide 1' })).toBeTruthy();
+    tapCard('Tank Surfactant');
+    expect(productCard('Tank Surfactant')).toBeNull();
+    await analyzeAndComplete();
+    expect(sentProduct(P_SURF)).toBeUndefined();
+  });
+
+  test('a pick stays when the tab changes, and its tab counts it', async () => {
     await open();
     tapCard('Lead WG');
     fireEvent.click(screen.getByRole('tab', { name: 'Fertilizer' }));
+    expect(productNames()).not.toContain('Lead WG');
+    fireEvent.click(screen.getByRole('tab', { name: 'Herbicide 1' }));
     expect(onLawnVisit('Lead WG')).toBe(true);
-    fireEvent.click(screen.getByRole('tab', { name: 'Herbicide' }));
-    expect(within(productCard('Lead WG')).getAllByRole('button')[0].getAttribute('aria-pressed')).toBe('true');
+    expect(cardAmount('Lead WG')).toBe('12 g');
   });
 
   // Owner 2026-10-09: every lawn product is in the search. Owner 2026-10-30: a yearly limit is a warning, never a block, so a limit keeps none out.
@@ -2548,7 +2567,7 @@ describe('weed spots and the spot area', () => {
     const ctx = weedContext(null, { plannedProducts: { source: 'plan', items: [PLANNED[0]], month: 10, weedMix: null, addOns: [] } });
     await openSheet({ request: makeRequest({ ctx }), props: { catalog } });
     fireEvent.click(surfactantBox('Celsius WG'));
-    pickMethod(editorFor('Celsius WG'), label);
+    pickMethod('Celsius WG', label);
     pressGallons('4');
     await analyzeAndComplete();
     expect(sentProduct(P_LEAD)).toMatchObject({ applicationMethod: method });
@@ -2574,14 +2593,14 @@ describe('weed spots and the spot area', () => {
 
     test('gallons picked before the second product still give each its own rate, and taking one off brings the other back', async () => {
       await open(twoSprays());
-      const amount = () => within(screen.getByRole('group', { name: 'Blind Herbicide' })).getByText(/fl oz/).textContent;
+      const amount = () => cardAmount('Blind Herbicide');
       tapCard('Blind Herbicide');
       pressGallons('4');
-      expect(amount()).toContain('4 fl oz');
+      expect(amount()).toBe('4 fl oz');
       tapCard('Cert Herbicide');
-      expect(amount()).toContain('2 fl oz');
+      expect(amount()).toBe('2 fl oz');
       tapCard('Cert Herbicide');
-      expect(amount()).toContain('4 fl oz');
+      expect(amount()).toBe('4 fl oz');
       tapCard('Cert Herbicide');
       await analyzeAndComplete();
       // 4 gallons at 2 per 1,000 sq ft cover 2,000 sq ft.
@@ -2589,28 +2608,33 @@ describe('weed spots and the spot area', () => {
       expect(sentProduct(P_CERT)).toMatchObject({ totalAmount: 1, amountUnit: 'fl_oz' });
     });
 
-    const cert = () => within(screen.getByRole('group', { name: 'Cert Herbicide' })).getByText(/fl oz/).textContent;
+    const cert = () => cardAmount('Cert Herbicide');
     const joined = async () => {
       await open(twoSprays());
       tapCard('Blind Herbicide');
       pressGallons('4');
       tapCard('Cert Herbicide');
-      expect(cert()).toContain('1 fl oz');
+      expect(cert()).toBe('1 fl oz');
     };
 
     test.each([
       ['is taken off', () => tapCard('Blind Herbicide')],
-      ['gets its own amount', () => fireEvent.change(amountIn(editorFor('Blind Herbicide')), { target: { value: '3' } })],
-      ['goes to spots', () => pickMethod(editorFor('Blind Herbicide'), 'Spot treatment')],
+      ['gets its own amount', () => {
+        pressGallons('Other');
+        fireEvent.change(screen.getByRole('spinbutton', { name: 'Gallons sprayed' }), { target: { value: '4' } });
+        typeAmount('Blind Herbicide', '3');
+        expect(cardAmount('Blind Herbicide')).toBe('3 fl oz');
+      }],
+      ['goes to spots', () => pickMethod('Blind Herbicide', 'Spot treatment')],
     ])('the gallons stay with the tank when the product they were picked on %s', async (_what, change) => {
       await joined();
       change();
-      expect(cert()).toContain('1 fl oz');
+      expect(cert()).toBe('1 fl oz');
     });
 
     test('a product moved to its own spot tank is worked out from its gallons there: 4 gallons at 1 fl oz a gallon', async () => {
       await joined();
-      pickMethod(editorFor('Blind Herbicide'), 'Spot treatment');
+      pickMethod('Blind Herbicide', 'Spot treatment');
       await analyzeAndComplete();
       expect(sentProduct(P_BLIND)).toMatchObject({ applicationMethod: 'spot_treatment', sprayedGallons: 4, totalAmount: 4, amountUnit: 'fl_oz' });
       expect(sentProduct(P_CERT)).toMatchObject({ totalAmount: 1 });
@@ -2620,52 +2644,56 @@ describe('weed spots and the spot area', () => {
       await joined();
       tapCard('Blind Herbicide');
       pressGallons('2');
-      expect(cert()).toContain('0.5 fl oz');
+      expect(cert()).toBe('0.5 fl oz');
     });
 
     test('an amount typed after the gallons stands when a product joins the tank', async () => {
       await open(twoSprays());
       tapCard('Blind Herbicide');
       pressGallons('4');
-      fireEvent.change(amountIn(editorFor('Blind Herbicide')), { target: { value: '3' } });
+      typeAmount('Blind Herbicide', '3');
       tapCard('Cert Herbicide');
+      expect(cardAmount('Blind Herbicide')).toBe('3 fl oz');
       await analyzeAndComplete();
       expect(sentProduct(P_BLIND)).toMatchObject({ totalAmount: 3, amountUnit: 'fl_oz' });
     });
   });
 
-  test('"Other" opens a number box; a new pick replaces the gallons', async () => {
+  test('"Other" opens a box for the gallons and one for each product\'s exact amount; a new pick replaces the gallons', async () => {
     await open();
     tapCard('Lead WG');
     pressGallons('Other');
     const box = () => screen.queryByRole('spinbutton', { name: 'Gallons sprayed' });
     expect(box().value).toBe('');
+    expect(screen.getByRole('group', { name: 'Amount of Lead WG' })).toBeTruthy();
     fireEvent.change(box(), { target: { value: '41' } });
     expect(screen.getByText('Enter 40 gallons or less.')).toBeTruthy();
     fireEvent.change(box(), { target: { value: '5' } });
-    expect(within(screen.getByRole('group', { name: 'Lead WG' })).getByText(/6(\.\d+)? g/)).toBeTruthy();
+    expect(cardAmount('Lead WG')).toMatch(/^6(\.\d+)? g$/);
     pressGallons('½');
     expect(box()).toBeNull();
-    expect(within(screen.getByRole('group', { name: 'Lead WG' })).getByText(/0\.6\d* g/)).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Amount of Lead WG' })).toBeNull();
+    expect(cardAmount('Lead WG')).toMatch(/^0\.6\d* g$/);
   });
 
-  // Owner 2026-12-26: a spray is entered in the gallons used, and its line shows the rate per gallon.
+  // Owner 2026-12-26: a spray is entered in the gallons used.
   const gallons = () => within(screen.getByRole('group', { name: 'Gallons sprayed' }));
   const soloContext = (item, extra = {}) => weedContext(MIX(), {
     plannedProducts: { source: 'plan', items: [PLANNED[0]], month: 10, weedMix: MIX({ mode: 'none', productIds: [], groupProductIds: [], surfactant: null }), addOns: [{ ...addOn(P_LEAD, 'Lead WG'), ...item }] },
     ...extra,
   });
 
-  test('a program spot spray opens at the gallons the whole lawn takes, with the rate per gallon and nothing else to fill in', async () => {
+  test('a program spot spray opens at the gallons the whole lawn takes, with nothing else to fill in', async () => {
     await open(soloContext({ ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2, line: 'Lead WG — a long protocol paragraph' }));
     tapCard('Lead WG');
-    const lead = screen.getByRole('group', { name: 'Lead WG' });
     // 5,000 sq ft at 2 gallons per 1,000 is 10 gallons; 0.5 oz in 2 gallons is 7.087 g in each.
-    expect(within(lead).getByText('70.9 g')).toBeTruthy();
-    expect(within(lead).queryByRole('spinbutton')).toBeNull();
-    for (const gone of [/Treating/, /Area sprayed/, /^How$/, /protocol paragraph/, /^(All|Front|Back|Left|Right)( side)?$/]) expect(within(lead).queryByText(gone)).toBeNull();
+    expect(cardAmount('Lead WG')).toBe('70.9 g');
+    const panel = within(screen.getByRole('tabpanel'));
+    expect(panel.queryByRole('spinbutton')).toBeNull();
+    expect(howSelect('Lead WG')).toBeNull();
+    for (const gone of [/Treating/, /Area sprayed/, /^How$/, /protocol paragraph/, /^(All|Front|Back|Left|Right)( side)?$/]) expect(panel.queryByText(gone)).toBeNull();
     fireEvent.click(gallons().getByRole('button', { name: '4' }));
-    expect(within(lead).getByText('28.4 g')).toBeTruthy();
+    expect(cardAmount('Lead WG')).toBe('28.4 g');
     await analyzeAndComplete();
     // The gallons and the program's rate go on the record; no area is worked out from the gallons.
     expect(sentProduct(P_LEAD)).toMatchObject({ applicationMethod: 'spot_treatment', sprayedGallons: 4, rate: 0.5, rateUnit: 'oz' });
@@ -2673,16 +2701,14 @@ describe('weed spots and the spot area', () => {
     for (const gone of ['areaValue', 'areaUnit', 'areaPlaces', 'areaPlace', 'troubleType']) expect(sentProduct(P_LEAD)[gone]).toBeUndefined();
   });
 
-  test('a whole-lawn spray looks the same: rate per gallon, gallons, amount; other gallons change the amount and never the area', async () => {
+  test('a whole-lawn spray looks the same: gallons, amount; other gallons change the amount and never the area', async () => {
     const whole = { ...PLANNED[0], amount: 5, treatedSqft: 5000, ratePer1000: 1, carrierGalPer1000: 2 };
     await open(weedContext(MIX(), { plannedProducts: { source: 'plan', items: [whole], month: 10, weedMix: MIX(), addOns: [] } }));
-    productCard('Talak 7.9%');
-    const line = screen.getByRole('group', { name: 'Talak 7.9%' });
-    expect(within(line).getByText('5 fl oz')).toBeTruthy();
+    expect(cardAmount('Talak 7.9%')).toBe('5 fl oz');
     const names = gallons().getAllByRole('button').map((button) => button.textContent.trim());
     expect(names).toEqual(['10', '¼', '½', '¾', '1', '2', '3', '4', 'Other']);
     fireEvent.click(gallons().getByRole('button', { name: '4' }));
-    expect(within(line).getByText('2 fl oz')).toBeTruthy();
+    expect(cardAmount('Talak 7.9%')).toBe('2 fl oz');
     await analyzeAndComplete();
     expect(sentProduct(P_TALAK)).toMatchObject({ applicationMethod: 'broadcast_spray', totalAmount: 2, amountUnit: 'fl_oz', areaValue: 5000 });
     // The plan's rate no longer describes that amount.
@@ -2693,16 +2719,15 @@ describe('weed spots and the spot area', () => {
     const whole = { ...PLANNED[0], amount: 5, treatedSqft: 5000, ratePer1000: 1, carrierGalPer1000: 2 };
     await open(weedContext(MIX(), { plannedProducts: { source: 'plan', items: [whole], month: 10, weedMix: MIX(), addOns: [] } }));
     productCard('Talak 7.9%');
-    const line = screen.getByRole('group', { name: 'Talak 7.9%' });
     const typed = (value) => fireEvent.change(gallons().getByRole('spinbutton', { name: 'Gallons sprayed' }), { target: { value } });
     await analyze();
     fireEvent.click(gallons().getByRole('button', { name: 'Other' }));
-    expect(within(line).queryByText(/5 fl oz$/)).toBeNull();
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
     for (const bad of ['3', '', '3', '0', '3', '5000']) {
       typed(bad);
-      if (bad === '3') expect(within(line).getByText('1.5 fl oz')).toBeTruthy();
+      if (bad === '3') expect(cardAmount('Talak 7.9%')).toBe('1.5 fl oz');
       else {
-        expect(within(line).queryByText(/fl oz$/)).toBeNull();
+        expect(cardAmount('Talak 7.9%')).toBe('How much?');
         expect(footerNote()).toBe('Pick how many gallons of Talak 7.9% you sprayed.');
       }
     }
@@ -2712,25 +2737,23 @@ describe('weed spots and the spot area', () => {
     await open(soloContext({ ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2 }));
     fireEvent.change(await screen.findByLabelText('Search products'), { target: { value: 'Lead WG' } });
     fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /^Lead WG/ }));
-    const lead = screen.getByRole('group', { name: 'Lead WG' });
-    expect(within(lead).getByText('70.9 g')).toBeTruthy();
+    expect(cardAmount('Lead WG')).toBe('70.9 g');
     expect(screen.getByRole('group', { name: 'Gallons sprayed' })).toBeTruthy();
-    expect(within(lead).queryByRole('spinbutton')).toBeNull();
+    expect(within(screen.getByRole('tabpanel')).queryByRole('spinbutton')).toBeNull();
   });
 
-  test('a program spot spray with no water rate on file is never guessed: it keeps the amount box', async () => {
+  test('a program spot spray with no water rate of its own goes by the usual 2 gallons per 1,000 sq ft', async () => {
     await open(soloContext({ ratePer1000: 0.5, rateUnit: 'oz' }));
     tapCard('Lead WG');
-    const lead = editorFor('Lead WG');
-    expect(within(lead).queryByRole('group', { name: /Gallons/ })).toBeNull();
-    expect(amountIn(lead)).toBeTruthy();
+    expect(gallons().getByRole('button', { name: '10' }).getAttribute('aria-pressed')).toBe('true');
+    expect(cardAmount('Lead WG')).toBe('70.9 g');
   });
 
-  test('a planned spot row never carries the plan\'s estimated quantity: no box value, and Complete waits for the amount', async () => {
+  test('a planned spot row never carries the plan\'s estimated quantity: its card asks, and Complete waits for the amount', async () => {
     // The plan sized this spot from its own estimate of the area (9 fl oz on 1,500 sq ft).
     const planned = { ...PLANNED[1], amount: 9, amountUnit: 'fl_oz', treatedSqft: 1500, areaUnit: 'sqft' };
     await open(weedContext(MIX({ mode: 'none', productIds: [], note: null, surfactant: null }), { plannedProducts: { source: 'plan', items: [planned], addOns: [], month: 10 } }));
-    expect(amountIn(editorFor('Iron Plus')).value).toBe('');
+    expect(cardAmount('Iron Plus')).toBe('How much?');
     await analyze();
     await waitFor(() => expect(footerNote()).toBe('Enter the amount used for Iron Plus.'));
   });
@@ -2740,7 +2763,7 @@ describe('weed spots and the spot area', () => {
     await analyze();
     await waitFor(() => expect(footerNote()).toBe('Enter the amount used for Iron Plus.'));
     // Its own control, since it is not a weed-mix row.
-    fireEvent.change(amountIn(editorFor('Iron Plus')), { target: { value: '3' } });
+    typeAmount('Iron Plus', '3');
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
     expect(sentProduct(P_IRON)).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 3 });
@@ -2760,7 +2783,7 @@ describe('weed spots and the spot area', () => {
     test('a spot row sized by a typed amount is not named (its card says plain "Spot treatment"); nothing is sent when no row has an area', async () => {
       await open(weedContext(MIX({ mode: 'none', productIds: [], note: null, surfactant: null }), { lawnReportFacts: true, plannedProducts: { source: 'plan', items: [{ ...PLANNED[1], amount: null }], addOns: [], month: 10 } }));
       await analyze();
-      fireEvent.change(amountIn(editorFor('Iron Plus')), { target: { value: '3' } });
+      typeAmount('Iron Plus', '3');
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       await submit();
       expect(sentProduct(P_IRON)).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 3 });
@@ -2770,8 +2793,8 @@ describe('weed spots and the spot area', () => {
 
   test('a whole-lawn row has no area box and is unchanged', async () => {
     await open(weedContext(MIX({ mode: 'none', productIds: [], note: null, surfactant: null })));
-    const talak = editorFor('Talak 7.9%');
-    expect(within(talak).queryByLabelText(AREA_LABEL)).toBeNull();
+    productCard('Talak 7.9%');
+    expect(screen.queryByLabelText(AREA_LABEL)).toBeNull();
     await analyze();
     await submit();
     expect(sentProduct(P_TALAK)).toMatchObject({ applicationMethod: 'broadcast_spray', areaValue: 6000, areaUnit: 'sqft' });
@@ -2864,7 +2887,7 @@ describe('suggested from this lawn', () => {
     await waitFor(() => expect(guideCalls().length).toBeGreaterThan(0));
     await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
   };
-  const present = (name) => screen.queryAllByRole('group', { name }).length > 0;
+  const present = (name) => onLawnVisit(name);
   const cardGroup = (title) => screen.getByRole('group', { name: `${title} suggestion` });
   const sentProduct = (id) => completeCalls()[0].body.products.find((p) => p.productId === id);
   const sentGuide = () => completeCalls()[0].body.lawnFast.treatmentGuide;
@@ -2985,8 +3008,7 @@ describe('suggested from this lawn', () => {
     const group = await suggested();
     expect(within(group).getByText('Chinch bugs at the edge of the damage: Arena 50 WDG, spot treatment, recheck at 5 and 12 days.')).toBeTruthy();
     fireEvent.click(within(group).getByRole('button', { name: 'Found at the edge. Add it' }));
-    const arena = editorFor('Arena 50 WDG');
-    expect(within(arena).getByRole('button', { name: /Arena 50 WDG|Arena/ })).toBeTruthy();
+    expect(present('Arena 50 WDG')).toBe(true);
   });
 
   test('the chinch fallback names why the bifenthrin product is offered, and adds that product', async () => {
@@ -2997,8 +3019,8 @@ describe('suggested from this lawn', () => {
     const group = await suggested();
     expect(within(group).getByText(note)).toBeTruthy();
     fireEvent.click(within(group).getByRole('button', { name: 'Found at the edge. Add it' }));
-    expect(screen.getByRole('group', { name: 'Atticus Talak 7.9 F' })).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'Arena 50 WDG' })).toBeNull();
+    expect(present('Atticus Talak 7.9 F')).toBe(true);
+    expect(present('Arena 50 WDG')).toBe(false);
   });
 
   test('"Nothing found" dismisses its card only', async () => {
@@ -3022,7 +3044,7 @@ describe('suggested from this lawn', () => {
     await analyze();
     await answered();
     expect(present('Arena 50 WDG')).toBe(true);
-    fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
+    typeAmount('Arena 50 WDG', '2');
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
     expect(sentGuide()).toEqual({ v: 1, cards: [] });
@@ -3037,7 +3059,7 @@ describe('suggested from this lawn', () => {
     const card = () => within(cardGroup('Insects: check for chinch bugs'));
     fireEvent.click(card().getByRole('button', { name: 'Found at the edge. Add it' }));
     expect(card().getByRole('button', { name: /on the sheet/ }).disabled).toBe(true);
-    fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
+    typeAmount('Arena 50 WDG', '2');
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
     expect(sentGuide().cards).toEqual([{ kind: 'chinch', shown: true, checked: 'found', taken: true, productIds: [P_ARENA] }]);
@@ -3062,7 +3084,7 @@ describe('suggested from this lawn', () => {
     fireEvent.click(within(group).getByRole('button', { name: 'Add weed spots' }));
     fireEvent.click(within(group).getByRole('button', { name: 'I checked. Add it' }));
     fireEvent.click(within(cardGroup('Insects: check for chinch bugs')).getByRole('button', { name: 'Nothing found' }));
-    fireEvent.change(amountIn(editorFor('Art Fungicide')), { target: { value: '2' } });
+    typeAmount('Art Fungicide', '2');
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
     expect(completeCalls()[0].body.lawnFast).toEqual({
@@ -3162,9 +3184,9 @@ describe('suggested from this lawn', () => {
       await waitFor(() => expect(guideCalls()).toHaveLength(1));
       expect(screen.queryByRole('group', { name: 'Suggested from this lawn' })).toBeNull();
       tapCard('Arena 50 WDG');
-      expect(screen.getByRole('group', { name: 'Arena 50 WDG' })).toBeTruthy();
+      expect(present('Arena 50 WDG')).toBe(true);
       // And nothing is sent as a guide record.
-      fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
+      typeAmount('Arena 50 WDG', '2');
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       await submit();
       expect(completeCalls()[0].body.lawnFast).toEqual({ visitType: 'recurring' });
@@ -3182,7 +3204,7 @@ describe('suggested from this lawn', () => {
       fireEvent.click(within(group).getByRole('button', { name: 'Add weed spots' }));
       fireEvent.click(within(group).getByRole('button', { name: 'Found at the edge. Add it' }));
       tapCard('Vel Fungicide');
-      expect(screen.getAllByRole('group', { name: /^(Lead WG|Arena 50 WDG|Vel Fungicide)$/ })).toHaveLength(3);
+      for (const name of ['Lead WG', 'Arena 50 WDG', 'Vel Fungicide']) expect(present(name)).toBe(true);
       // Retake and confirm again: the second answer replaces the first.
       fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
       await screen.findByTestId('lawn-shot-list');
@@ -3191,11 +3213,12 @@ describe('suggested from this lawn', () => {
       await answered();
       // Owner 2026-11-26: only warned, never blocked. The rows the tech chose stay, each says it is no longer suggested.
       for (const name of ['Lead WG', 'Arena 50 WDG']) {
-        expect(within(editorFor(name)).getByText(new RegExp(HELD_ROW_NOTE.slice(0, 40)))).toBeTruthy();
+        expect(present(name)).toBe(true);
+        expect(lawnNotes(name)).toContain(HELD_ROW_NOTE);
       }
       expect(screen.queryByText(/^Removed:/)).toBeNull();
       // A row the tech added from the generic list is not the guide's and carries no such warning.
-      expect(within(editorFor('Vel Fungicide')).queryByText(new RegExp(HELD_ROW_NOTE.slice(0, 40)))).toBeNull();
+      expect(lawnNotes('Vel Fungicide')).toEqual([]);
       expect(footerNote()).not.toMatch(/not offered for this lawn|Wait for the lawn guide/);
       expect(guideCalls()).toHaveLength(2);
     });
@@ -3210,7 +3233,7 @@ describe('suggested from this lawn', () => {
       await analyze();
       await waitFor(() => expect(guideCalls()).toHaveLength(2));
       await answered();
-      expect(screen.getByRole('group', { name: 'Art Fungicide' })).toBeTruthy();
+      expect(present('Art Fungicide')).toBe(true);
       expect(screen.queryByText(/The limits changed/)).toBeNull();
     });
   });
@@ -3222,7 +3245,7 @@ describe('suggested from this lawn', () => {
     expect(within(await suggested()).queryByRole('button')).toBeNull();
     // Owner 2026-11-26: a hold only warns.
     pickProduct('Art Fungicide');
-    expect(within(screen.getByRole('group', { name: 'Art Fungicide' })).getByText(new RegExp(HELD_ROW_NOTE.slice(0, 40)))).toBeTruthy();
+    expect(lawnNotes('Art Fungicide')).toContain(HELD_ROW_NOTE);
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
     expect(sentProduct(P_ART)).toBeTruthy();
@@ -3233,7 +3256,7 @@ describe('suggested from this lawn', () => {
     await open();
     await analyze();
     fireEvent.click(within(await suggested()).getByRole('button', { name: 'Found them. Add it' }));
-    fireEvent.change(amountIn(editorFor('Ace Insecticide')), { target: { value: '2' } });
+    typeAmount('Ace Insecticide', '2');
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
     expect(sentGuide().cards).toEqual([{ kind: 'caterpillars', shown: true, checked: 'found', taken: true, productIds: [P_ACE] }]);
@@ -3251,7 +3274,7 @@ describe('suggested from this lawn', () => {
       const group = await suggested();
       expect(within(group).getByText(HOLD)).toBeTruthy();
       fireEvent.click(within(group).getByRole('button', { name: 'Found at the edge. Add it' }));
-      expect(within(editorFor('Atticus Talak 7.9 F')).getByText(HOLD)).toBeTruthy();
+      expect(lawnNotes('Atticus Talak 7.9 F')).toEqual([HOLD]);
     });
 
     test('a plan add-on row carries its notes the same way', async () => {
@@ -3261,7 +3284,7 @@ describe('suggested from this lawn', () => {
       await analyze();
       await answered();
       tapCard('Ace Insecticide');
-      expect(within(editorFor('Ace Insecticide')).getByText(/Delay watering \(irrigation\)/)).toBeTruthy();
+      expect(lawnNotes('Ace Insecticide')).toEqual(heldAddOn.gateNotes);
     });
   });
 
@@ -3385,8 +3408,8 @@ describe('suggested from this lawn', () => {
       await analyze();
       expect(await searchState('Lead WG', /^Lead WG/)).toBe('addable');
       pickProduct('Lead WG');
-      const row = await screen.findByRole('group', { name: 'Lead WG' });
-      expect(within(row).getByText(`${capped} You can still complete. The office gets an alert.`)).toBeTruthy();
+      expect(onLawnVisit('Lead WG')).toBe(true);
+      expect(screen.getByText(`${capped} You can still complete. The office gets an alert.`)).toBeTruthy();
     });
 
     test('a failed guide request keeps the context\'s read limits as warnings: Arena at its yearly limit and Talak are both listed', async () => {
@@ -3400,8 +3423,8 @@ describe('suggested from this lawn', () => {
       expect(await searchState('Arena', /^Arena 50 WDG/)).toBe('addable');
       // The row added through the search carries the context decision's own words (the interval), not the generic yearly line.
       pickProduct('Arena 50 WDG');
-      const row = await screen.findByRole('group', { name: 'Arena 50 WDG' });
-      expect(within(row).getByText(`${interval} You can still complete. The office gets an alert.`)).toBeTruthy();
+      expect(onLawnVisit('Arena 50 WDG')).toBe(true);
+      expect(screen.getByText(`${interval} You can still complete. The office gets an alert.`)).toBeTruthy();
     });
 
     test('weed members are judged one by one: the member read as capped is listed (a warning), its sibling is released', async () => {
@@ -3464,7 +3487,6 @@ describe('suggested from this lawn', () => {
 
     // Owner 2026-11-26: a new decision never drops a row the tech chose. A row the new decision no longer offers (or holds)
     // stays and carries the held warning; there is no "Removed" line.
-    const HELD_RE = new RegExp(HELD_ROW_NOTE.slice(0, 40));
     // The weed mix says it once, on its card.
     const ALL_ROWS = ['Blind Herbicide', 'Atticus Talak 7.9 F', 'Art Fungicide', 'Vel Fungicide'];
     test.each([
@@ -3485,8 +3507,7 @@ describe('suggested from this lawn', () => {
       await move();
       for (const name of ALL_ROWS) expect(present(name)).toBe(true);
       for (const name of ALL_ROWS) {
-        const has = !!within(screen.getAllByRole('group', { name })[0]).queryByText(HELD_RE);
-        expect([name, has]).toEqual([name, warned.includes(name)]);
+        expect([name, lawnNotes(name).includes(HELD_ROW_NOTE)]).toEqual([name, warned.includes(name)]);
       }
       expect(screen.queryByText(/^Removed:/)).toBeNull();
       expect(footerNote()).not.toMatch(/not offered for this lawn/);
@@ -3516,7 +3537,7 @@ describe('suggested from this lawn', () => {
       // Now the read succeeds: the city holds Art; Disp and the lead are only at a yearly limit (a warning, never a block).
       guideAnswer = {
         ...answerOf([], { ...MX_WEED, mode: 'none', productIds: [], blockedIds: [P_LEAD, P_CERT, P_BLIND] }, CLEAN_CHINCH, [P_ART]),
-        limitWarned: { [P_DISP]: 'Disp: 3/3 applications in 2026 — LIMIT REACHED.' },
+        limitWarned: { [P_DISP]: 'Disp Wetting Agent: 3/3 applications in 2026 — LIMIT REACHED.' },
       };
       await analyze();
       await waitFor(() => expect(guideCalls()).toHaveLength(2));
@@ -3524,22 +3545,22 @@ describe('suggested from this lawn', () => {
       // Owner 2026-11-26: the city hold only warns. The row stays, says so, and the visit record keeps it.
       expect(screen.queryByText(/^Removed:/)).toBeNull();
       expect(present('Art Fungicide')).toBe(true);
-      expect(within(editorFor('Art Fungicide')).getByText(new RegExp(HELD_ROW_NOTE.slice(0, 40)))).toBeTruthy();
+      expect(lawnNotes('Art Fungicide')).toContain(HELD_ROW_NOTE);
       expect(present('Lead WG')).toBe(true);
       expect(present('Disp Wetting Agent')).toBe(true);
       expect(present('Vel Fungicide')).toBe(true);
       // The rows at a limit say so in the limit's own words and promise the office an alert; Complete is not held by the guide.
-      expect(screen.getByText('Disp: 3/3 applications in 2026 — LIMIT REACHED. You can still complete. The office gets an alert.')).toBeTruthy();
-      expect(screen.getByText('A yearly limit is reached for this product. You can still complete. The office gets an alert.')).toBeTruthy();
+      expect(lawnNotes('Disp Wetting Agent')).toEqual(['3/3 applications in 2026 — LIMIT REACHED. You can still complete. The office gets an alert.']);
+      expect(lawnNotes('Lead WG')).toEqual(['A yearly limit is reached for this product. You can still complete. The office gets an alert.']);
       expect(footerNote()).not.toMatch(/not offered for this lawn|Wait for the lawn guide/);
     });
 
-    test('a product whose limit could not be read says so on its line', async () => {
+    test('a product whose limit could not be read says so', async () => {
       guideAnswer = UNREADABLE_ANSWER();
       await mxOpen(); await analyze(); await answered();
       for (const name of ['Lead WG', 'Arena 50 WDG', 'Art Fungicide', 'Vel Fungicide']) tapCard(name);
-      for (const name of ['Lead WG', 'Arena 50 WDG', 'Art Fungicide']) expect(screen.getByRole('group', { name }).textContent).toContain(UNREADABLE);
-      expect(screen.getByRole('group', { name: 'Vel Fungicide' }).textContent).not.toContain(UNREADABLE);
+      for (const name of ['Lead WG', 'Arena 50 WDG', 'Art Fungicide']) expect(lawnNotes(name).join()).toContain(UNREADABLE);
+      expect(lawnNotes('Vel Fungicide').join()).not.toContain(UNREADABLE);
     });
 
     test('failed on the first read, then a changed answer: the rows stay, and the held one says so', async () => {
@@ -3559,9 +3580,9 @@ describe('suggested from this lawn', () => {
       // Nothing is dropped (owner 2026-11-26): each row the new decision no longer offers keeps its place and says so.
       expect(screen.queryByText(/^Removed:/)).toBeNull();
       for (const name of ['Lead WG', 'Arena 50 WDG', 'Art Fungicide']) expect(present(name)).toBe(true);
-      expect(within(editorFor('Art Fungicide')).getByText(new RegExp(HELD_ROW_NOTE.slice(0, 40)))).toBeTruthy();
+      expect(lawnNotes('Art Fungicide')).toContain(HELD_ROW_NOTE);
       expect(present('Vel Fungicide')).toBe(true);
-      expect(within(editorFor('Vel Fungicide')).queryByText(new RegExp(HELD_ROW_NOTE.slice(0, 40)))).toBeNull();
+      expect(lawnNotes('Vel Fungicide')).toEqual([]);
     });
 
     test('the belt is a warning only: a planned row of a held pick stays, says so, and never holds Complete', async () => {
@@ -3572,7 +3593,7 @@ describe('suggested from this lawn', () => {
       await mxOpen(mxContext({ plannedProducts: { source: 'plan', items: planned, addOns: ADD_ONS, month: 7, weedMix: MX_WEED, guidedProductIds: [P_ART, P_ACE, P_DISP], chinch: CLEAN_CHINCH } }));
       await analyze();
       await answered();
-      await waitFor(() => expect(within(editorFor('Art Fungicide')).getByText(new RegExp(HELD_ROW_NOTE.slice(0, 40)))).toBeTruthy());
+      await waitFor(() => expect(lawnNotes('Art Fungicide')).toContain(HELD_ROW_NOTE));
       expect(footerNote()).not.toMatch(/not offered for this lawn/);
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       await submit();
@@ -3682,7 +3703,7 @@ describe('suggested from this lawn', () => {
         expect(hasCard()).toBe(false);
         expect(headFound()).toBe(true);
         pickProduct('Head Fungicide');
-        expect(within(editorFor('Head Fungicide')).getByText(new RegExp(HELD_ROW_NOTE.slice(0, 40)))).toBeTruthy();
+        expect(lawnNotes('Head Fungicide')).toContain(HELD_ROW_NOTE);
       });
 
       test('the guide is OFF and nothing is held: the row stays a plain add-on and searchable', async () => {
@@ -3717,7 +3738,7 @@ describe('suggested from this lawn', () => {
       await answered();
       await addProductByName('Head Fungicide');
       // The take-all note and the held note both show (the card holds the product).
-      for (const note of [HEAD_NOTE, HELD_ROW_NOTE]) expect(within(editorFor('Head Fungicide')).getByText(note)).toBeTruthy();
+      for (const note of [HEAD_NOTE, HELD_ROW_NOTE]) expect(lawnNotes('Head Fungicide')).toContain(note);
       expect(footerNote()).not.toMatch(/not offered for this lawn/);
       await waitFor(() => expect(completeButton().disabled).toBe(false));
     });
@@ -3737,7 +3758,7 @@ describe('suggested from this lawn', () => {
       await analyze();
       await waitFor(() => expect(guideCalls()).toHaveLength(1));
       await addProductByName('Head Fungicide');
-      expect(within(editorFor('Head Fungicide')).getByText(`${UNREAD_NOTE} ${HEAD_NOTE}`)).toBeTruthy();
+      expect(lawnNotes('Head Fungicide')).toContain(`${UNREAD_NOTE} ${HEAD_NOTE}`);
     });
 
     test('the fresh guide answer\'s take-all ids replace the context\'s once it settles', async () => {

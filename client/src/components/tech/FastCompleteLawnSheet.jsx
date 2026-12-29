@@ -21,7 +21,8 @@
 //     mode, an added one on its category's default.
 //     The products stand in four tabs (LawnProductTabs.jsx, owner 2026-12-28): Herbicide, Fungicide, Insecticide, Fertilizer. On a
 //     recurring lawn the month's own are first (the plan's rows and the context's `plannedProducts.addOns`, or its `monthProductIds`
-//     where no program is assigned), then what is in stock, low, out. A tap saves one; the plan's are on already. Every card has Order (QuickOrder.jsx), and the surfactant is a box on the products that take it.
+//     where no program is assigned), then what is in stock, low, out. A tap saves one and its amount is on its card; the plan's are on
+//     already. Every card has Order (QuickOrder.jsx), and the surfactant is a box on the products that take it.
 //     An add-on is seeded from its plan item and is never recorded as a skipped plan product.
 //     Nobody types an amount on a fast complete (owner 2026-10-05): a row with no
 //     plan quantity is figured from the catalog's rate per 1,000 sq ft times
@@ -130,7 +131,7 @@ import {
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, SheetHeader, useFastCompleteCloseGuard,
+  CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, SheetHeader, useFastCompleteCloseGuard,
   DraftStatusNote, RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, fittingChoices, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
   techTipsOf, unitLabel, useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock,
   SEND_LABEL,
@@ -147,7 +148,7 @@ import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { MAX_GALLONS, convertAmount, gallonsDose, gallonsOf, isGallonSpot, withLawnGallons } from '../../lib/lawn-weed-gallons';
 import { inSharedWater, keepTankGallons, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
-import LawnProductTabs, { VisitProducts } from './LawnProductTabs';
+import LawnProductTabs from './LawnProductTabs';
 import { areaRateOf, tankRateOf } from '../../lib/spray-gallons';
 import { MOST_LAWN_GALLONS, atLawnSize, dialText, inUsageUnit, lawnRateText, lawnSizeWarnings, lawnTank, rateWorkedOut, spotAmountText, visitLawnSqft } from '../../lib/lawn-sheet-rows';
 import { lawnGallonsPatch, spotGallonsPatch } from './SprayGallons';
@@ -2148,20 +2149,25 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
 
 // ── products ────────────────────────────────────────────────────────────────
 
-// The rows as the tabs and the list read them. `byGallons`: entered in the gallons of its tank.
-function entryOf(row, lawnSqft) {
+// The technician says how a product they added went down: spots or the whole lawn. A program spot spray stays one, and the plan says for the rest.
+const asksHow = (row) => (row.added || !row.method) && !(row.fromProtocol && isGallonSpot(row));
+
+// The rows as the tabs read them. `byGallons`: entered in the gallons of its tank. `how`: the ways it may have gone down, when that is asked.
+function entryOf(row, { lawnSqft, methods }) {
   const shown = inUsageUnit(row);
   const tank = tankOf(row);
   const spot = isGallonSpot(row);
   const area = requirementOf(row)?.unit === 'sqft' ? areaOf(row, lawnSqft) : null;
   const putDown = rateOf(row) || rateWorkedOut(shown, area);
+  const ownArea = area && area !== lawnSqft ? `Planned area, ${area.toLocaleString('en-US')} sq ft` : '';
   return {
-    row, shown, tank, area,
+    row, shown, tank,
     byGallons: spot || !!tank,
     gallons: tank && !row.gallonsOther ? tank.gallons : row.sprayedGallons,
     most: spot ? MAX_GALLONS : MOST_LAWN_GALLONS,
-    rate: [lawnRateText(shown, putDown), dialText(shown, putDown)].filter(Boolean).join(' · '),
+    rate: [lawnRateText(shown, putDown), dialText(shown, putDown), ownArea].filter(Boolean).join(' · '),
     detail: spotAmountText(shown, null),
+    how: asksHow(row) ? fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method]) : null,
   };
 }
 
@@ -2187,7 +2193,7 @@ function useProductTaps({ ctx, catalog, products, surfactant }) {
     else if (has(surfactant.id)) { removeRow(surfactant.id); return; }
     if (!has(surfactant.id)) add(surfactant);
   };
-  return { toggle, toggleSurfactant, remove };
+  return { toggle, toggleSurfactant };
 }
 
 // The month's own products, in the program's order. One that is held, or for mapped take-all areas only, is never put first.
@@ -2201,16 +2207,16 @@ function ProductsSection({ ctx, request, newSod = null, weedMix, gov, rows, prod
   const { updateRow, addProduct } = products;
   const shown = useProductWarnings();
   const monthIds = monthIdsOf(ctx, gov);
-  // A planned product the catalog does not list still has its card.
-  const listed = [...catalog, ...uniquePlanned(ctx.planned).filter((item) => !catalog.some((product) => sameId(product.id, item.productId))).map((item) => catalogProductFor(item, catalog))];
+  // Whatever is planned or on the visit has its card, in the catalog or not.
+  const listed = [...new Map([...uniquePlanned(ctx.planned).map((item) => catalogProductFor(item, catalog)), ...rows.map((row) => row.product), ...catalog].map((product) => [String(product.id).toLowerCase(), product])).values()];
   const surfactant = surfactantOf(catalog, monthIds);
   const taps = useProductTaps({ ctx, catalog, products, surfactant });
-  const entries = rows.map((row) => entryOf(row, lawnSqft));
+  const entries = rows.map((row) => entryOf(row, { lawnSqft, methods: ctx.methods }));
   const onGallons = ({ row, shown: usage, tank }, patch) => updateRow(row.productId, tank ? lawnGallonsPatch(usage, tank, patch) : spotGallonsPatch(row, patch));
-  const onAmount = (row, usage, patch) => updateRow(row.productId, { amountUnit: usage.amountUnit, amountPicked: true, ...patch });
+  const onAmount = ({ row, shown: usage }, patch) => updateRow(row.productId, { amountUnit: usage.amountUnit, amountPicked: true, ...patch });
   // The server left the surfactant out of this visit's mix, for the heat.
   const surfactantNote = (row) => (shown && weedMix?.surfactant?.included === false && sameId(row.productId, weedMix.surfactant.productId) ? weedMix.surfactant.note : '');
-  const notesOf = (row) => [...new Set([...rowNotes(row, { ctx, newSod, gov, rows, shown }), ...(row.gateNotes || []), surfactantNote(row), hasAmount(row) || isMissingSpot(row) ? '' : 'No amount entered. It is recorded without one.'].filter(Boolean))];
+  const notesOf = (row) => [...new Set([...rowNotes(row, { ctx, newSod, gov, rows, shown }), ...(row.gateNotes || []), surfactantNote(row)].filter(Boolean))];
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={inlineSearch} />
@@ -2220,10 +2226,9 @@ function ProductsSection({ ctx, request, newSod = null, weedMix, gov, rows, prod
       {newSod?.noWholeLawn && <p className="tech-visit-muted" role="status">{newSod.noWholeLawn}</p>}
       <LawnSizeField {...lawnSize} locked={locked} />
       {propertyAreasSlot}
-      <LawnProductTabs request={request} catalog={listed} monthIds={monthIds} entries={entries} surfactant={surfactant} locked={locked} onToggle={taps.toggle} onSurfactant={taps.toggleSurfactant} onGallons={onGallons} onAmount={({ row, shown: usage }, patch) => onAmount(row, usage, patch)} />
+      <LawnProductTabs request={request} catalog={listed} monthIds={monthIds} entries={entries} surfactant={surfactant} locked={locked} onToggle={taps.toggle} onSurfactant={taps.toggleSurfactant} onGallons={onGallons} onAmount={onAmount} onChange={({ row }, patch) => updateRow(row.productId, patch)} notesOf={notesOf} />
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
-      <VisitProducts entries={entries} locked={locked} notesOf={notesOf} onRemove={(row) => taps.remove(row.productId)} details={(row) => <ProductDetails entry={entries.find((entry) => entry.row === row)} methods={ctx.methods} lawnSqft={lawnSqft} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onAmount={onAmount} />} />
       {!inlineSearch && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
@@ -2341,19 +2346,5 @@ function ChinchNymphConfirmCheckbox({ kind = 'chinch', locked }) {
       <input type="checkbox" checked={confirmed === true} disabled={locked} onChange={(e) => setConfirmed(e.target.checked)} style={{ width: 18, height: 18 }} />
       <span>Live chinch bug nymphs confirmed</span>
     </label>
-  );
-}
-
-// A product's own line, opened: its rate, its exact amount, and how it went down (a program spot spray stays one).
-function ProductDetails({ entry, methods, lawnSqft, locked, onChange, onAmount }) {
-  const amountId = useId();
-  const { row, shown, rate, area } = entry;
-  return (
-    <>
-      {rate && <p className="tech-visit-muted">{rate}</p>}
-      <AmountEntry id={amountId} row={shown} locked={locked} oneUnit onChange={(patch) => onAmount(row, shown, patch)} />
-      {(row.added || !row.method) && !(row.fromProtocol && isGallonSpot(row)) && <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />}
-      {area && area !== lawnSqft ? <p className="tech-visit-muted">{`Planned area, ${area.toLocaleString('en-US')} sq ft`}</p> : null}
-    </>
   );
 }

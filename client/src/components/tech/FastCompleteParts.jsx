@@ -575,7 +575,7 @@ function SuggestedDoseChip({ suggestedDose, value, amountUnit, disabled, onPick 
 // `oneUnit`: the product's one unit is named, with no other to pick.
 export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false, suggestedDose = null, oneUnit = false }) {
   return (
-    <div>
+    <div className={oneUnit ? 'tech-one-amount' : undefined}>
       <label htmlFor={id} className="tech-product-editor-label">How much?</label>
       <div className="tech-product-editor-amount">
         <Input
@@ -739,14 +739,14 @@ export function methodChoicesOf(data) {
 // under "How" and the rest in a "More methods" select; `layout="select"` (the
 // lawn sheet, owner 2026-10-05) is one dropdown with every method, the common
 // ones first. `footnote` is the sheet's own line under the control, if any.
-export function MethodSection({ row, methods, locked, onChange, footnote = null, layout = 'chips' }) {
+export function MethodSection({ row, methods, locked, onChange, footnote = null, layout = 'chips', label = 'How' }) {
   const methodId = useId();
   if (layout === 'select') {
     const ordered = [...methods.filter((choice) => choice.common), ...methods.filter((choice) => !choice.common)];
     const known = ordered.some((choice) => choice.value === row.method);
     return (
       <div className="tech-visit-amount-row tech-visit-method-row">
-        <label htmlFor={methodId} className="tech-visit-amount-label">How</label>
+        <label htmlFor={methodId} className="tech-visit-amount-label">{label}</label>
         <Select
           id={methodId}
           aria-label={`Method for ${row.name}`}

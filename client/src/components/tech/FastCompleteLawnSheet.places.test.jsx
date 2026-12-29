@@ -5,7 +5,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { openLine, tapCard } from './productLinesTestKit';
+import { cardAmount, tapCard } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 
 vi.mock('./TechTreatmentZoneModal', () => ({
@@ -276,8 +276,8 @@ describe('a spray names no side of the lawn and no target (owner 2026-12-26)', (
   test.each([['this server', {}], ['an older server', OLDER]])('%s: one tap adds the spray, Complete waits for nothing, and the body carries gallons and no place', async (_label, extra) => {
     await open({ ...placeContext({ troubleAreas: areasBlock(extra), weedMix: MIX }), spotTargets });
     addFungicide();
-    const row = openLine('Spot Fungicide');
-    expect(within(row).queryByRole('button', { name: NO_SIDE })).toBeNull();
+    expect(cardAmount('Spot Fungicide')).toBe('5 fl oz');
+    expect(screen.queryByRole('button', { name: NO_SIDE })).toBeNull();
     expect(screen.queryByText(/Treating/)).toBeNull();
     await analyzeAndComplete();
     // 5,000 sq ft at 2 gallons per 1,000.

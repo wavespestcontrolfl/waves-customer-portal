@@ -76,16 +76,36 @@ export function sprayBothTanks() {
 }
 
 // ── the lawn sheet's product tabs (LawnProductTabs.jsx) ──
+/** The names a tab shows, in order. */
+export const productNames = () => [...document.querySelectorAll('.tech-product-card .tech-visit-product-name')].map((el) => el.textContent);
+const cardNow = (name) => [...document.querySelectorAll('.tech-product-card')].find((el) => el.querySelector('.tech-visit-product-name').textContent === fieldName(name)) || null;
 /** The card of a product in whichever tab it is in (its tab stays open), or null. */
 export function productCard(name) {
   for (const tab of within(screen.getByRole('tablist', { name: 'Products' })).getAllByRole('tab')) {
+    if (cardNow(name)) break;
     fireEvent.click(tab);
-    const card = [...document.querySelectorAll('.tech-product-card')].find((el) => el.querySelector('.tech-visit-product-name').textContent === fieldName(name));
-    if (card) return card;
   }
-  return null;
+  return cardNow(name);
 }
-export const tapCard = (name) => fireEvent.click(within(productCard(name)).getAllByRole('button')[0]);
+const cardTile = (name) => within(productCard(name)).getAllByRole('button')[0];
+export const tapCard = (name) => fireEvent.click(cardTile(name));
 export const surfactantBox = (name) => within(productCard(name)).queryByRole('checkbox');
-/** Whether the lawn visit has the product: a line under "On this visit". */
-export const onLawnVisit = (name) => !!screen.queryByRole('group', { name });
+/** Whether the lawn visit has the product: its card is picked. */
+export const onLawnVisit = (name) => !!productCard(name) && cardTile(name).getAttribute('aria-pressed') === 'true';
+/** What a picked card says went down: "6.4 fl oz", or "How much?". */
+export const cardAmount = (name) => productCard(name).querySelector('.tech-product-card-amount').textContent;
+/** The block with a product's exact amount, in its tab. A spray's opens with Other on its tank's gallons. */
+export function amountBlock(name) {
+  productCard(name);
+  const block = () => screen.queryByRole('group', { name: `Amount of ${name}` });
+  if (!block()) {
+    const tanks = screen.getAllByRole('group', { name: /^Gallons sprayed/ });
+    fireEvent.click(within(tanks.find((tank) => tank.textContent.includes(fieldName(name))) || tanks[0]).getByRole('button', { name: 'Other' }));
+  }
+  return block();
+}
+export const typeAmount = (name, value) => fireEvent.change(within(amountBlock(name)).getByLabelText('How much?'), { target: { value } });
+/** How an added product went down: its dropdown, or null when it is not asked. */
+export const howSelect = (name) => productCard(name) && screen.queryByRole('combobox', { name: `Method for ${name}` });
+/** What the sheet says of a product on the visit, under the tabs, whichever tab is open. */
+export const lawnNotes = (name) => screen.queryAllByRole('status').map((el) => el.textContent).filter((text) => text.startsWith(`${fieldName(name)}: `)).map((text) => text.slice(fieldName(name).length + 2));
