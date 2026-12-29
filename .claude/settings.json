@@ -88,6 +88,17 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-mistake-reminder.js\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

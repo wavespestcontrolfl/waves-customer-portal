@@ -44,10 +44,19 @@ Run `node scripts/doc-audit.js area`. It names this week's area and lists its do
 ## Monday: the score
 
 1. Run `node scripts/doc-audit.js score`.
-2. Count the comments of the last 7 days on issue #11888 that start with `Outdated:`.
-3. Tell Adam in at most four short sentences: both numbers with last week's, what caused any new case, and whether he needs to do anything. The target for both is zero.
+2. Count the comments of the last 7 days on issue #11888 that start with `Outdated:`, and those that start with `Mistake:`, by kind.
+3. Tell Adam in at most four short sentences: the three numbers with last week's, the most common kind of mistake, what caused any new outdated case, and whether he needs to do anything. The target for each is zero.
+4. Say that the mistakes are "at least" that many: a chat logs its own, and chats without this repository log none. Never call a lower number an improvement by itself.
 
 It changes nothing and opens no PR.
+
+## When Adam corrects an agent
+
+`scripts/agent-mistake-reminder.js` reminds the agent on each message Adam types. If he is correcting something, the agent fixes it, then adds one comment to issue #11888 with one line: `Mistake: <kind>`. The issue is public, so no quote, name, amount or link.
+
+The kinds: did not look first; did not know another chat's work; said done too early; hard to follow or asked again; misheard; other.
+
+One case gets one comment. If what the agent brought was outdated, use the `Outdated:` line below instead.
 
 ## When an agent brings something outdated
 
