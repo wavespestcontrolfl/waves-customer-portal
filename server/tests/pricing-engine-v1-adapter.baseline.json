@@ -247,18 +247,18 @@
       "tmBait": null
     },
     "oneTime": {
-      "total": 2950,
+      "total": 1845,
       "tmInstall": 0,
       "items": [],
       "specItems": [
         {
           "name": "Bed Bug Hybrid Heat + Residual Program \u2014 3 room(s)",
-          "price": 2950
+          "price": 1845
         }
       ]
     },
     "totals": {
-      "year1": 2950,
+      "year1": 1845,
       "year2": 0
     }
   },
