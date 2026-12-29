@@ -80,7 +80,6 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   const seqRef = useRef(0);
   const planned = registry.planned === true;
   useKeptPins({ name: `stationMap:${program}`, registry, edits, seqRef, setEdits, setOpen });
-
   const reset = useCallback((nextOpen) => {
     setEdits(NO_EDITS);
     setRetiring(null);

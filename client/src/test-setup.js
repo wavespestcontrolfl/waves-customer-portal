@@ -1,5 +1,5 @@
 // Vitest global setup.
-import { beforeAll } from 'vitest';
+import { afterEach, beforeAll } from 'vitest';
 
 beforeAll(async () => {
   const queue = globalThis.__WAVES_TEST_WARMUP__;
@@ -90,3 +90,9 @@ if (typeof window !== 'undefined') {
     }
   }
 }
+
+// A Complete service sheet keeps what was entered on the phone (hooks/useSheetDraft.js). Each test starts on a phone with nothing kept.
+afterEach(() => {
+  if (typeof localStorage === 'undefined') return;
+  Object.keys(localStorage).filter((key) => key.startsWith('waves_completion_draft_') && key.includes('_sheet_')).forEach((key) => localStorage.removeItem(key));
+});
