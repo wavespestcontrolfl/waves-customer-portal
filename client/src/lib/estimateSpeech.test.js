@@ -115,9 +115,9 @@ describe('the list under the box', () => {
     expect(names('')).not.toContain('Mosquito misting system');
   });
   it('finds a service by its name or by an everyday word', () => {
-    expect(names('law')).toContain('Lawn care');
+    expect(names('law')).toContain('Recurring lawn care');
     expect(names('rat')).toEqual(['Rodent bait stations', 'Rodent trapping']);
-    expect(names('ant')).toEqual(['Pest control']);
+    expect(names('ant')).toEqual(['Recurring pest control']);
     expect(names('zzz')).toEqual([]);
   });
 });

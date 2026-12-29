@@ -86,17 +86,6 @@ describe('FastCompleteLawnReserviceSheet grass & product warnings', () => {
     expect(document.body.textContent).not.toMatch(/NOT labeled/);
   });
 
-  it.each([true, false])('the summer fertilizer ban shows on its own product with product warnings %s, and the product still goes on', async (on) => {
-    const message = 'Fertilizer ban June 1 to September 30: no nitrogen or phosphorus on lawns.';
-    const context = { ...CONTEXT, nitrogenBan: { pattern: '\\bcelsius\\b', message } };
-    const request = vi.fn(async (reqPath) => (reqPath.endsWith('/lawn-reservice/fast-context') ? context : {}));
-    render(<ProductWarningsProvider value={on}><FastCompleteLawnReserviceSheet service={{ id: 'svc-lawn', customerName: 'Pat Jones', serviceType: 'Lawn Re-Service', address: '123 Main St' }} request={request} onClose={() => {}} /></ProductWarningsProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: /^Talak 7\.9%/ }));
-    expect(screen.queryByText(message, { exact: false })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^Celsius WG/ }));
-    expect(screen.getByText(`Celsius: ${message}`)).toBeTruthy();
-  });
-
   it.each([[true, 1], [false, 0]])('the weed mix says its yearly limit only while product warnings are on (%s)', async (on, times) => {
     const note = 'Celsius yearly limit reached; Celsius WG is used in its place.';
     const weedMix = { mixes: [{ items: [{ productId: 'celsius', name: 'Celsius WG', ratePer1000: 0.057, unit: 'oz', carrierGalPer1000: 2 }], note }], sprays: [] };

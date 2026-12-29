@@ -50,7 +50,6 @@ import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
-import FertilizerBanNote from './FertilizerBanNote';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
@@ -256,7 +255,7 @@ const RETRYABLE_REASONS = new Set(['catalog_unavailable', 'profile_unavailable']
 
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', rows: [], products: [], methods: [], weedMixes: [], sprays: [], lawnSqft: null, stockAdvisory: false, oneTap: false, lastVisit: null, customerRequest: null,
-  visitIdentity: null, visit: null, wrapUp: false, fastCompletePhase1: false, lastTechHandoff: null, undoSend: null, grassProductWarnings: null, nitrogenBan: null,
+  visitIdentity: null, visit: null, wrapUp: false, fastCompletePhase1: false, lastTechHandoff: null, undoSend: null, grassProductWarnings: null,
 };
 
 const grassProductWarningsOf = (data) => (data?.grassProductWarnings && Array.isArray(data.grassProductWarnings.rules) ? data.grassProductWarnings : null);
@@ -273,8 +272,6 @@ function methodContext(data) {
     stockAdvisory: data?.stockAdvisory === true,
     // GATE_ONE_TAP_REPORT: no note read for products (the server says so with `oneTap: true`).
     oneTap: data?.oneTap === true,
-    // The summer fertilizer ban on this lawn today, when there is one.
-    nitrogenBan: data?.nitrogenBan,
   };
 }
 
@@ -700,7 +697,6 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
         {ctx.weedMixes.map((mix) => <WeedMixLine key={mixKeyOf(mix.items)} mix={mix} ctx={ctx} products={products} locked={locked} warningsOf={warningsOf} />)}
         {rows.filter((row) => !isMixRow(row)).map(plainLine)}
       </ProductSlides>
-      <FertilizerBanNote ban={ctx.nitrogenBan} rows={rows.filter((row) => row.active)} />
       {!search && <OtherProductButton {...other} popover={popover} />}
     </section>
   );

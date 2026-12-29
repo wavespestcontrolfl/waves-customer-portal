@@ -5,7 +5,7 @@ import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import { WavesFace } from '../WavesIcons';
 import AskBarTools from '../admin/AskBarTools';
 import DictationButton from '../tech/DictationButton';
-import { Button, Input, SearchInput, cn } from '../ui';
+import { Button, Card, Checkbox, Input, SearchInput, Tab, TabList, Tabs, cn } from '../ui';
 import { lawnSizeText } from '../../lib/savedPropertyFacts';
 import { SERVICE_GROUPS } from '../../lib/estimateServiceCatalog';
 import { searchServices } from '../../lib/estimateSpeech';
@@ -86,29 +86,46 @@ export function NoteBox({ labelledBy, value, maxLength, title, onChange, onSay }
 
 const discountSize = (row) => (row.discount_type === 'percentage' ? `${Number(row.amount)}% off` : `$${Number(row.amount)} off`);
 
-// Every service we offer, in groups, then the discounts. What is already on the estimate is left out.
-export function ServiceList({ text, services, discounts, onService, onDiscount }) {
-  const found = searchServices(text, services);
-  const deals = searchServices(text, discounts.map((row) => ({ label: row.name, row })));
-  if (!found.length && !deals.length) return <p className="m-0 px-4 py-3 text-16 text-ink-secondary">No service with that name</p>;
-  const groups = text.trim() ? [['', found]] : SERVICE_GROUPS.map((group) => [group, found.filter((service) => service.group === group)]);
+const inOrder = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
+
+function ServiceTicks({ rows, onList, onService }) {
   return (
-    <>
-      {groups.filter(([, rows]) => rows.length).map(([group, rows]) => (
-        <section key={group} aria-label={group || 'Services'}>
-          {group && <h3 className="m-0 bg-[var(--surface-hover)] px-4 py-2 text-14 font-medium text-ink-secondary">{group}</h3>}
-          <div className={RULES}>{rows.map((service) => <PickRow key={service.key} name={service.label} onPick={() => onService(service.key)} />)}</div>
-        </section>
+    <div className={RULES}>
+      {rows.map(({ key, name }) => (
+        <label key={key} className="flex min-h-14 w-full cursor-pointer items-center gap-3 px-4 py-3 text-16 font-medium text-ink-primary hover:bg-[var(--surface-hover)]">
+          <span className="min-w-0 flex-1">{name}</span>
+          <Checkbox checked={onList.has(key)} onChange={() => onService(key)} />
+        </label>
       ))}
-      {deals.length > 0 && (
-        <section aria-label="Discounts">
-          <h3 className="m-0 bg-[var(--surface-hover)] px-4 py-2 text-14 font-medium text-ink-secondary">Discounts</h3>
-          <div className={RULES}>{deals.map(({ row }) => <PickRow key={row.discount_key} name={row.name} facts={discountSize(row)} onPick={() => onDiscount(row.discount_key)} />)}</div>
-        </section>
-      )}
-    </>
+    </div>
   );
 }
+
+// Every service we offer, A to Z inside its group; the groups are a row to swipe. Typing searches all of them, and the
+// discounts. What is on the estimate is ticked, and a tap takes it off.
+export function ServiceList({ text, services, onList, discounts, onService, onDiscount }) {
+  const [group, setGroup] = useState('Pest');
+  if (!text.trim()) {
+    const rows = inOrder(services.filter((service) => service.group === group).map((service) => ({ key: service.key, name: service.short || service.label })));
+    return (
+      <Tabs value={group} onValueChange={setGroup} variant="section">
+        <TabList scrollable aria-label="Kinds of service">{SERVICE_GROUPS.map((name) => <Tab key={name} value={name}>{name}</Tab>)}</TabList>
+        <Card className="overflow-hidden"><ServiceTicks rows={rows} onList={onList} onService={onService} /></Card>
+      </Tabs>
+    );
+  }
+  const found = searchServices(text, services);
+  const deals = searchServices(text, discounts.map((row) => ({ label: row.name, row })));
+  if (!found.length && !deals.length) return <Card><p className="m-0 px-4 py-3 text-16 text-ink-secondary">No service with that name</p></Card>;
+  return (
+    <Card className={RULES}>
+      {found.length > 0 && <ServiceTicks rows={found.map((service) => ({ key: service.key, name: service.label }))} onList={onList} onService={onService} />}
+      {deals.map(({ row }) => <DiscountPick key={row.discount_key} row={row} onDiscount={onDiscount} />)}
+    </Card>
+  );
+}
+
+export const DiscountPick = ({ row, onDiscount }) => <PickRow name={row.name} facts={discountSize(row)} onPick={() => onDiscount(row.discount_key)} />;
 
 // Swipe left to show Remove, then tap it. The swipe is only a shortcut: `children` must be a row that opens with a
 // tap or Enter (PricingRow) and holds its own Remove button, which is how a keyboard or a screen reader removes it.
