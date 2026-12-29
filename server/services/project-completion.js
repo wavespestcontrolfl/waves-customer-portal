@@ -23,6 +23,8 @@ const { INVOICE_DELIVERED_STATUSES } = require('./closeout-status');
 const { hasAuthoritativeZeroPrice } = require('./billing-lane');
 const { promoteStagedServicePhotos } = require('./service-photos');
 const { isReportHeld } = require('./project-report-hold');
+// The termiticide on a pre-treat certificate comes off with the visit's first close.
+const { movePretreatStock, alertOffice } = require('./pretreat-stock-usage');
 // GATE_STAMPED_ZERO_FREE (owner ruling 2026-09-28): read at call time through
 // billing-lane's one resolver (lazy, so no require cycle).
 const stampedZeroFreeLive = () => require('./billing-lane').stampedZeroFreeLive();
@@ -1091,10 +1093,9 @@ async function completeProjectBackedService({
       // between this commit and the post-commit hook is retried by the next
       // close of this project instead of lost (pre-push codex P1).
       if (String(scheduledService.status || '').toLowerCase() !== 'rescheduled') {
-        if (serviceRecordCols.field_flags) {
-          await trx('service_records').where({ id: serviceRecord.id }).update({ field_flags: completionSuppliesOwedMarker(trx) });
-        }
+        if (serviceRecordCols.field_flags) await trx('service_records').where({ id: serviceRecord.id }).update({ field_flags: completionSuppliesOwedMarker(trx) });
         postCommitConsumption = { scheduledService, serviceRecord, project };
+        await movePretreatStock(trx, postCommitConsumption);
       }
     } else if (completionSuppliesOwed(serviceRecord)) {
       // Re-close of a visit an earlier close completed but never settled.
@@ -1163,10 +1164,10 @@ async function completeProjectBackedService({
   // service completes through THIS path, never the normal closeout hook).
   // Same posture as the normal path: after commit, own transaction,
   // at-most-once per (product, visit), never throws (GH codex #3996 P1).
-  // The owed-marker settle/clear policy is the shared lifecycle in
-  // supplies-consumption.js — one rule for the recap route and this path.
+  // Owed-marker policy: supplies-consumption.js, one rule for the recap route and this path.
   if (postCommitConsumption) {
     const { scheduledService, serviceRecord, project } = postCommitConsumption;
+    await alertOffice(knex, postCommitConsumption);
     const serviceType = serviceRecord?.service_type || scheduledService.service_type || null;
     try {
       await settleOwedCompletionSupplies(knex, {

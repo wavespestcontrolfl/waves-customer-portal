@@ -255,36 +255,18 @@ describe('MobileAppointmentDetailSheet completion routing', () => {
   });
 });
 
-describe('MobileAppointmentDetailSheet consultation outcome', () => {
-  it('offers Consultation outcome on a Waves Assessment and opens the sheet with its saved read', async () => {
-    const fetchMock = vi.fn(async (url) => ({
-      ok: true,
-      json: async () => (String(url).includes('/consultations/')
-        ? { outcome: { outcome: 'cold', interests: [], follow_up_at: null } }
-        : {}),
-    }));
-    vi.stubGlobal('fetch', fetchMock);
-    try {
-      render(
-        <MobileAppointmentDetailSheet
-          service={{ ...baseService, serviceType: 'Waves Assessment', status: 'completed' }}
-          onClose={() => {}}
-        />,
-      );
-      fireEvent.click(screen.getByText('Consultation outcome'));
-      await waitFor(() => expect(screen.getByRole('radio', { name: 'Cold' }).getAttribute('aria-checked')).toBe('true'));
-      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/admin/consultations/55/outcome'))).toBe(true);
-    } finally {
-      vi.unstubAllGlobals();
-      cleanup();
-    }
-  });
-
-  it('does not offer it on other services', () => {
-    renderSheet('confirmed');
+// Owner 2026-12-29: how an assessment went is not asked; the estimate says whether it sold.
+it('a Waves Assessment has no Consultation outcome button and reads no outcome', () => {
+  const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    render(<MobileAppointmentDetailSheet service={{ ...baseService, serviceType: 'Waves Assessment', status: 'completed' }} onClose={() => {}} />);
     expect(screen.queryByText('Consultation outcome')).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/consultations/'))).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
     cleanup();
-  });
+  }
 });
 
 // Schedule access codes (owner ruling 2026-10-26): Access under Location.

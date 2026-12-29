@@ -7,9 +7,9 @@
  * (product, visit) and its inventory_on_hand decremented by that usage.
  *
  * Contract:
- *   - gated on GATE_AUTO_REORDER at CALL time — the lane's one kill switch,
- *     shared with the reorder sweep: unset = { skipped: 'gated' } before any
- *     read, so PR 1 ships dark end to end (GH codex r6 P1).
+ *   - always on (owner 2026-12-29: what a visit uses comes off stock). It
+ *     used to share GATE_AUTO_REORDER with the reorder sweep; the sweep
+ *     keeps that gate, so counting the kit orders nothing by itself.
  *   - idempotent on the closeout RESUME path: the partial unique index
  *     product_inventory_movements_completion_consumable_uniq (metadata.source
  *     = 'completion_consumable') makes the insert at-most-once; the stock
@@ -44,14 +44,14 @@
  *     from a line-scoped product.
  *   - a product with no inventory_on_hand is skipped (same posture as
  *     deductProductInventory: no count → nothing to deduct).
- *   - negative stock is allowed (advisory, matches the chemical policy).
+ *   - none on hand, none left in the yard: an item short of one visit's use is
+ *     skipped, never taken below zero (the sticker was set up at 0). Nobody
+ *     entered this use, unlike a chemical a technician logged.
  *   - NEVER throws — the closeout must not depend on this.
  */
 const logger = require('./logger');
-const { gateEnvValue } = require('../config/feature-gates');
 
 const SOURCE = 'completion_consumable';
-const GATE = 'GATE_AUTO_REORDER';
 // A scheduled inspection (no application) leaves no yard sign — except the
 // WDO inspection project: it posts the termite protection notice (owner
 // ruling 2026-09-06), so termite-scoped kit still consumes there. Keyed on
@@ -73,7 +73,6 @@ function noKitReason({ isInternalOnlyCompletion, serviceType, projectType }) {
 
 // Reasons to do nothing at all, in order, decided before any read.
 const SKIP_WHEN = [
-  [() => !gateEnvValue(GATE), 'gated'],
   [(a) => !a.scheduledServiceId, 'no_scheduled_service_id'],
   [(a) => a.isIncompleteVisit, 'incomplete_visit'],
   [(a) => a.visitPerformed === false, 'visit_not_performed'],
@@ -117,6 +116,8 @@ function kitProducts(db) {
     .select('id', 'name', 'per_completion_usage', 'per_completion_service_lines', 'inventory_on_hand', 'inventory_unit');
 }
 
+const noneOnHand = (product) => Number(product.inventory_on_hand) < Number(product.per_completion_usage);
+
 // Why the LOCKED row is not deductible now, or null. Eligibility is
 // re-derived from the locked row: a retire or a service-line edit between
 // the scan and the lock must not deduct (pre-push codex P1).
@@ -138,7 +139,8 @@ function lockedSkipReason(locked, serviceLine) {
 // count by hand; a retry must not deduct on top of that correction — a
 // partial delivery retries only the lost-bell product, Codex r17 P1).
 // Returns the skip reason, or null when the kit is still owed.
-async function settledReason(trx, { productId, scheduledServiceId }) {
+async function settledReason(trx, { product, scheduledServiceId }) {
+  const productId = product.id;
   const usageRows = () => trx('product_inventory_movements').where({ product_id: productId, scheduled_service_id: scheduledServiceId, movement_type: 'usage' });
   if (await usageRows().whereRaw("coalesce(metadata->>'source', '') <> ?", [SOURCE]).first('id')) return 'already_logged_by_tech';
   if (await usageRows().whereRaw("metadata->>'source' = ?", [SOURCE]).first('id')) return 'already_consumed';
@@ -147,7 +149,8 @@ async function settledReason(trx, { productId, scheduledServiceId }) {
   // deduction superseded it) was never a hand-off: it must not skip the
   // next kit product of the same visit (Codex r26 P1).
   if (await trx('notifications').whereRaw("metadata->>'dedupeKey' = ANY(?)", [keys]).whereRaw("coalesce(metadata->>'autoRetired', '') <> 'true'").first('id')) return 'handed_off';
-  return null;
+  // Last: a retry whose first try took the last one must still read as consumed, so its bell is cleared.
+  return noneOnHand(product) ? 'none_on_hand' : null;
 }
 
 // The miss is never silent: one deduped bell so the office adjusts the
@@ -168,7 +171,8 @@ async function lookupSettled(db, { scheduledServiceId, serviceLine }) {
     const products = await kitProducts(db);
     // A corrupt scope is owed too (its hand-off is a product bell the retry
     // may never have reached): fail closed, keep the visit bell.
-    const owed = products.filter((p) => parseLines(p.per_completion_service_lines) === INVALID_LINES || appliesToLine(p.per_completion_service_lines, serviceLine));
+    // An item with none on hand is never taken, so it has no movement to wait for.
+    const owed = products.filter((p) => !noneOnHand(p)).filter((p) => parseLines(p.per_completion_service_lines) === INVALID_LINES || appliesToLine(p.per_completion_service_lines, serviceLine));
     for (const p of owed) {
       if (!await db('product_inventory_movements').where({ product_id: p.id, scheduled_service_id: scheduledServiceId, movement_type: 'usage' }).first('id')) return false;
     }
@@ -263,9 +267,9 @@ async function consumeCompletionSupplies(db, {
   serviceRecordId = null,
   customerId = null,
   technicianId = null,
-  isIncompleteVisit = false,
+  isIncompleteVisit,
   visitPerformed = true,
-  isInternalOnlyCompletion = false,
+  isInternalOnlyCompletion,
   serviceLine = null,
   serviceType = null,
   // completion profile projectType for a project-backed completion; null on
@@ -306,7 +310,7 @@ async function consumeCompletionSupplies(db, {
         if (!locked) return { skipped: 'missing' };
         const ineligible = lockedSkipReason(locked, serviceLine);
         if (ineligible) return { skipped: ineligible };
-        const settled = await settledReason(trx, { productId: locked.id, scheduledServiceId });
+        const settled = await settledReason(trx, { product: locked, scheduledServiceId });
         if (settled) return { skipped: settled };
         const usage = Number(locked.per_completion_usage);
         const before = Number(locked.inventory_on_hand);

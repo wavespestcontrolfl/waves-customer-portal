@@ -56,7 +56,7 @@ const GEAR = {
   glue_boards: { name: 'Glue boards', machine: 'JT Eaton Double Jeopardy Glue Board (72-pack)' },
   rat_traps: { name: 'Victor rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
   peanut_butter: { name: 'Peanut butter', machine: 'Peanut butter' },
-  driver: { name: 'Driver, screws, washers and zip ties', machine: 'Milwaukee M18 impact driver' },
+  driver: { name: 'Driver, screws and washers', machine: 'Milwaukee M18 impact driver' },
   marker: { name: 'Marker and hatch tag', machine: 'permanent-marker' },
   // The go-to materials for sealing (owner 2026-12-28), each with its own picture. ASI's sheet keeps it off concrete, mortar and brick.
   hardware_cloth: { name: 'Wire mesh (hardware cloth), 1/4 in', machine: 'Salmut hardware cloth, 1/4 in mesh' },
