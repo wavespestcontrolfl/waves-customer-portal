@@ -1419,7 +1419,7 @@ function ReportList({ reports, query, onQuery, typesRegistry, selectedId, onSele
     return () => clearTimeout(timer);
   }, [rows]);
 
-  const shown = rows.filter(({ tokens }) => reportMatches(tokens, query));
+  const shown = rows.filter(({ report, tokens }) => reportMatches(report, tokens, query));
   const overdueCount = rows.filter(({ display }) => display.overdue).length;
   const showsOverdue = query === "overdue";
   return (

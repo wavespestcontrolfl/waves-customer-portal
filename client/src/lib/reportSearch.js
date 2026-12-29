@@ -1,5 +1,6 @@
 import { matchesAllCatalogTokens, tokenizeCatalogText } from './catalog-search';
 import { etDateString } from './timezone';
+import { readSearchRun } from '@search-period';
 
 const OVERDUE_DRAFT_MS = 24 * 60 * 60 * 1000;
 
@@ -52,7 +53,10 @@ export function reportSearchTokens(report, { typeLabel, fullTypeLabel, statusLab
   ].filter(Boolean).join(' '));
 }
 
-// Every typed word must start a word of the report, in any order.
-export function reportMatches(tokens, query) {
-  return matchesAllCatalogTokens(tokens, tokenizeCatalogText(normalizeReportDates(query)), { wordStart: true });
+// Every typed word must start a word of the report, in any order, and its day must be in the typed days ("last month").
+export function reportMatches(report, tokens, query, today = etDateString()) {
+  const { from, to, words } = readSearchRun(query, today);
+  const day = reportDay(report);
+  if ((from && day < from) || (to && (!day || day > to))) return false;
+  return matchesAllCatalogTokens(tokens, tokenizeCatalogText(normalizeReportDates(words)), { wordStart: true });
 }

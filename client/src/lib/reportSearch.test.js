@@ -8,15 +8,16 @@ const report = {
   findings: { property_address: '42 Placeholder Court, Parrish, FL 34219' },
 };
 const labels = { typeLabel: 'WDO', fullTypeLabel: 'WDO Inspection', statusLabel: 'Sent' };
-const finds = (query, over = {}, display = labels) => reportMatches(reportSearchTokens({ ...report, ...over }, display), query);
+const finds = (query, over = {}, display = labels) => reportMatches({ ...report, ...over }, reportSearchTokens({ ...report, ...over }, display), query, '2026-12-29');
 
 describe('report search', () => {
   it.each([
     'dana', 'EXAMPLE', 'smith', 'wdo', 'inspection', 'sent', 'lot 14', 'technician', 'lakewood', '100 sample', 'parrish', '34219',
     'december', 'dec 7', '12/7', '12/7/2026', '2026-12-07', 'parrish dana sent', '', '   ',
+    'this month', 'dana since dec 1', 'dec 1 to dec 15', 'in december 2026',
   ])('finds the report by "%s"', (query) => expect(finds(query)).toBe(true));
 
-  it.each(['draft', 'ample', 'jan', '2/7', 'dana draft', 'overdue'])('does not find it by "%s"', (query) => expect(finds(query)).toBe(false));
+  it.each(['draft', 'ample', 'jan', '2/7', 'dana draft', 'overdue', 'last month', 'dana yesterday', 'before dec 7', 'in december 2025'])('does not find it by "%s"', (query) => expect(finds(query)).toBe(false));
 
   it('matches the calendar day, including leading zeroes and combined searches', () => {
     expect(finds('Dec 20')).toBe(false); // the year starts with 20

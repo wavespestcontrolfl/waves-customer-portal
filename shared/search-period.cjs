@@ -150,4 +150,12 @@ function readSearchPeriod(raw, today, { ahead = false } = {}) {
   return { ...bounded(lead?.[1].toLowerCase(), first.run, second?.run.to), words };
 }
 
-module.exports = { readSearchPeriod };
+// For a list that finds "dec 19" by the date its rows show, in any year: only what that cannot find, runs of days
+// ("last month", "since dec 1") and days by name ("yesterday"). A day in numbers stays in the words.
+function readSearchRun(raw, today) {
+  const read = readSearchPeriod(raw, today);
+  const inNumbers = read.from && read.from === read.to && !/\b\w+day\b/i.test(raw);
+  return inNumbers ? { from: null, to: null, words: cleanSearchInput(raw) } : read;
+}
+
+module.exports = { readSearchPeriod, readSearchRun };

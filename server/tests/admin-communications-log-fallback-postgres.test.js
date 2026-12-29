@@ -101,7 +101,7 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
         service_contact_name text, service_contact_phone text, service_contact_email text, service_contact_role text,
         service_contact2_name text, service_contact2_phone text, service_contact2_email text, service_contact2_role text,
         service_contact3_name text, service_contact3_phone text, service_contact3_email text, service_contact3_role text,
-        address_line1 text, address_line2 text, city text, zip text);
+        address_line1 text, address_line2 text, city text, zip text, email text);
       CREATE TEMP TABLE sms_spam_senders (phone varchar(20) PRIMARY KEY);
       CREATE TEMP TABLE leads (id uuid PRIMARY KEY, customer_id uuid, phone text, first_name text, last_name text, status text, converted_at timestamptz, deleted_at timestamptz);
       CREATE TEMP TABLE conversations (id uuid PRIMARY KEY, customer_id uuid, channel text, our_endpoint_id text, contact_phone text, unknown_contact boolean DEFAULT false,
@@ -151,6 +151,20 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
     expect(await found('series')).toEqual(['Your plan moved']);
     expect(await found('outbound')).toEqual(['How did we do', 'See you at nine', 'Synthetic balance', 'Your plan moved']);
     expect(await found('Bill')).toEqual([]);
+  });
+
+  test('a search reads days, and finds a customer by email and street', async () => {
+    const customerId = randomUUID();
+    await mockPg('customers').insert({ id: customerId, first_name: 'Fixture', phone: '+19415559881', email: 'fixture@example.invalid', address_line1: '12 Sample Way' });
+    const at = (body, createdAt) => insertThread({ contactPhone: '+19415559881', body, customerId, createdAt: new Date(createdAt) });
+    // 9 PM on November 30 in Florida is already December 1 in UTC.
+    await at('late november', '2025-12-01T02:00:00Z');
+    await at('early december', '2025-12-01T15:00:00Z');
+    const found = async (search) => (await getLog(`?search=${encodeURIComponent(search)}`)).body.messages.map((row) => row.body).sort();
+    expect(await found('fixture in november 2025')).toEqual(['late november']);
+    expect(await found('12/1/2025')).toEqual(['early december']);
+    expect(await found('fixture@example.invalid')).toEqual(['early december', 'late november']);
+    expect(await found('12 sample since 12/1/2025')).toEqual(['early december']);
   });
 
   test('pending search returns the matching peer history with the unanswered row first', async () => {
