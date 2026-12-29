@@ -4,7 +4,7 @@
 // opens on "customer home - spoke with them", has no Protocol actions field
 // and no visit-level Areas treated field, and each product row offers the
 // whole pest area list. The areas sent at completion are the rows' own areas.
-// A non-pest line keeps both fields. The "Swept eaves and webs" box of
+// A non-pest line keeps Protocol actions; Areas treated is gone from every visit (owner 2026-12-29). The "Swept eaves and webs" box of
 // 2026-10-05 is gone (owner 2026-10-08: the sweep comes only from the
 // technician's talk-to-text note); a draft that already carries it still sends it.
 // Seeded default rows start on an area (owner 2026-10-05): Perimeter for an
@@ -174,19 +174,33 @@ describe.each([['desktop', 1024], ['phone', 390]])('the Complete Service form, %
     expect(JSON.stringify(onSubmit.mock.calls[0][1])).not.toContain('[Protocol]');
   });
 
-  it('keeps both fields on a line that is not a regular pest visit', async () => {
+  it('keeps protocol actions, but never Areas treated or Targets, on a line that is not a regular pest visit (owner 2026-12-29)', async () => {
     await mount(bareLine());
     expect(await screen.findByLabelText('Add protocol action')).toBeTruthy();
-    expect(areasFields()).toHaveLength(1);
+    expect(areasFields()).toHaveLength(0);
+    expect(screen.queryByPlaceholderText(/target…/)).toBeNull();
   });
 
-  it('keeps both fields on a specialty pest line (cockroach)', async () => {
+  it('keeps protocol actions, but never Areas treated, on a specialty pest line (cockroach)', async () => {
     await mount(regularPest({
       id: 'pest-trim-roach', serviceType: 'Cockroach Control',
       completionProfile: { serviceKey: 'cockroach_control', requiresProducts: true },
     }));
     expect(await screen.findByLabelText('Add protocol action')).toBeTruthy();
-    expect(areasFields()).toHaveLength(1);
+    expect(areasFields()).toHaveLength(0);
+    expect(screen.queryByPlaceholderText(/target…/)).toBeNull();
+  });
+
+  it('asks for recommendations once on trapping (owner 2026-12-29)', async () => {
+    const findingsSchema = { type: 'rodent_trapping', label: 'Rodent Trapping', fields: [{ key: 'traps_checked', label: 'Traps checked', type: 'count' }] };
+    await mount(regularPest({
+      id: 'trapping-one-box', serviceType: 'Rodent Trapping & Exclusion', findingsSchema,
+      completionProfile: { serviceKey: 'rodent_trapping_exclusion', findingsType: 'rodent_trapping' },
+    }));
+    expect(await screen.findByText('Traps checked')).toBeTruthy();
+    expect(screen.getAllByRole('textbox', { name: 'Recommendations' })).toHaveLength(1);
+    expect(screen.queryByText('Recommendations (optional)')).toBeNull();
+    expect(screen.queryByText('Trace where we sprayed')).toBeNull();
   });
 
   it('offers the whole pest list on each product row and sends the rows\' areas as the visit\'s', async () => {

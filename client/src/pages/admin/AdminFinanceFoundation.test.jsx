@@ -12,6 +12,7 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 import BankingPage from "./BankingPage";
 import TaxPage from "./TaxPage";
 const response = (data, status = 200) =>
@@ -84,6 +85,7 @@ const defaults = {
   "/api/client-errors": {},
 };
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   requests = [];
   overrides = new Map();
   localStorage.clear();

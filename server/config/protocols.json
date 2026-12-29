@@ -2515,7 +2515,7 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Rodent Trapping Setup\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each numbered trap, hang a dated hatch count tag with the number set at the attic hatch, and photograph traps in place",
+        "primary": "Rodent Trapping Setup\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nSet each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw every trap down\nOn a floor or ledge: the trap at a right angle to the wall, trigger end against it\nAsk about peanut allergies in the home before baiting\nBait each trap pea-size: rotate peanut butter, nut meat, raisin, prune; peanut allergy: Provoke Pro rat attractant (nut-free) or dried fruit\nMap each numbered trap, hang a dated hatch count tag with the number set at the attic hatch, and photograph traps in place",
         "secondary": "Outdoor activity: quote the bait-station service (its own card); no rodenticide bait on a trapping visit\nNo open snap trap outdoors\nTell the customer: nobody in the attic, no children or pets near traps; call us on a snap or a dead-rat smell",
         "lineMeta": {
           "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
@@ -2526,7 +2526,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Set each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw or zip-tie every trap": {
+          "Set each on a top plate, joist, rafter, pipe or beam with rub marks or droppings; screw every trap down": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2755,7 +2755,7 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew every trap down; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call us on a snap, a dead-rat smell, or to have the traps picked up. No return trip is booked",
         "lineMeta": {
           "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first": {
@@ -2766,7 +2766,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Screw or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
+          "Screw every trap down; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
             "scope": "interior",
             "treatmentApplied": false
           },

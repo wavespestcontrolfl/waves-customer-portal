@@ -1269,7 +1269,6 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     wrapUp: true,
     // Grass & product label warnings (owner 2026-11-28, non-blocking): resolved for this lawn's grass profile.
     ...await grassProductWarningsKey(svc, knex, visitGrassProfile),
-    nitrogenBan: require('./lawn-nitrogen-ban').nitrogenBanFor({ address: service.address, visitDate: etCalendarDayOf(svc.scheduled_date) }),
     // GATE_LAWN_REPORT_FACTS context keys (the standing chinch find, the recorded spot areas), present only while live.
     ...reportFactsContextKeys(),
     // Why the planned list is empty when it is empty because a read failed

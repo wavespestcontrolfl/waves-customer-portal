@@ -13,12 +13,13 @@
  * Deep link: ?application=<id> opens that application's detail (the bell
  * notification links here).
  */
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminSectionNav from "../../components/admin/AdminSectionNav";
 import { GmailMark, PhoneMark } from "../../components/admin/brandMarks";
-import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import { readLastList, startLastList } from "../../lib/adminReadCache";
 import { formatPhone } from "../../lib/formatPhone";
 import { formatETDate } from "../../lib/timezone";
 import OfferDialog from "../../components/admin/recruiting/OfferDialog";
@@ -1244,17 +1245,18 @@ function ApplicantRow({ app, onOpen }) {
   );
 }
 
-// A stage's first read shows the loading line. A later read of the same stage (a search, the reload after a save)
-// keeps the rows it had on screen, held, until the answer is in: the list does not jump at every typed word.
-function ApplicationListSection({ loading, listed, sameStage, tab, searching, applications, counts, loadingMore, onOpen, onLoadMore }) {
-  if (loading && !(sameStage && applications.length)) {
-    return <div className="text-14 text-zinc-500 p-8 text-center">Loading applications…</div>;
+// A stage opens on its last rows, held until the server answers. A later read of the same stage (a search, the reload
+// after a save) keeps the rows it had on screen, held too: the list does not jump at every typed word.
+function ApplicationListSection({ loading, held, listed, sameStage, tab, searching, applications, counts, loadingMore, onOpen, onLoadMore }) {
+  const nothingYet = loading && !(sameStage && applications.length);
+  if (nothingYet) {
+    return <PhoneListLoading>Loading applications…</PhoneListLoading>;
   }
   if (!loading && !listed) return null;
   // An empty stage says nothing more than its tab without a number (rule 22). A search with no matches says so.
   if (applications.length === 0) return searching ? <div className="p-10 text-center text-14 text-ink-secondary">No matches</div> : null;
   return (
-    <HoldUntilFresh held={loading}>
+    <HoldUntilFresh held={held}>
       <Card className="min-w-0 p-0">
         {applications.map((app) => (
           <ApplicantRow key={app.id} app={app} onOpen={onOpen} />
@@ -1267,6 +1269,7 @@ function ApplicationListSection({ loading, listed, sameStage, tab, searching, ap
   );
 }
 
+const ANY_WIDTH = { anyWidth: true };
 const VALID_TAB_KEYS = new Set(STATUS_TABS.map((t) => t.key));
 
 function buildCareersListParams(status, { offset = 0, q }) {
@@ -1297,21 +1300,10 @@ function StageNav({ counts, tab, onChange }) {
   );
 }
 
-export default function RecruitingPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = VALID_TAB_KEYS.has(searchParams.get("stage")) ? searchParams.get("stage") : "new";
-  const [tab, setTab] = useState(initialTab);
-  const tabRef = useRef(tab);
-  tabRef.current = tab;
-  // searchInput is what is typed; searchQuery is what the list was asked for, a pause after the last key or on Enter.
-  const [searchInput, setSearchInput] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
+// The rows of the open stage and search, with the counts of every stage.
+function useApplicationList(tab, searchQuery) {
   const queryRef = useRef("");
   queryRef.current = searchQuery;
-  useEffect(() => {
-    const timer = setTimeout(() => setSearchQuery(searchInput.trim()), 300);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
   const [applications, setApplications] = useState([]);
   const listedRef = useRef(applications);
   listedRef.current = applications;
@@ -1319,23 +1311,38 @@ export default function RecruitingPage() {
   // read for another stage or other words must not show the rows before it under
   // the error, or an empty state that no read confirmed (recruiting audit R3).
   const [loadedKey, setLoadedKey] = useState("");
+  const loadedKeyRef = useRef(loadedKey);
+  loadedKeyRef.current = loadedKey;
   const listed = loadedKey === `${tab} ${searchQuery}`;
+  // Whether the server has answered for these rows, or they are the last copy.
+  const [confirmed, setConfirmed] = useState(false);
   const [counts, setCounts] = useState({});
   const [untouchedOver3d, setUntouchedOver3d] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [detail, setDetail] = useState(null);
-  // Set when the in-place re-read of the open application after an offer change failed.
-  const [detailRefreshError, setDetailRefreshError] = useState(null);
-  const [replyMedia, setReplyMedia] = useState({});
-  // The open applicant's other records (same phone number), from the detail read.
-  const [samePhone, setSamePhone] = useState([]);
 
   // Monotonic request id: a slow response from a previously selected tab
   // must never overwrite the current tab's list (codex P2).
   const requestSeq = useRef(0);
+
+  const showCounts = useCallback((data) => {
+    setCounts(data.counts || {});
+    setUntouchedOver3d(data.untouched_over_3d);
+  }, []);
+  const show = useCallback((data, key) => {
+    setApplications(data.applications || []);
+    setLoadedKey(key);
+    showCounts(data);
+  }, [showCounts]);
+
+  // The last copy of a stage or a search that is not on screen yet, if there is one.
+  const showLast = useCallback((key) => {
+    const last = loadedKeyRef.current !== key && readLastList(`recruiting:${key}`, ANY_WIDTH);
+    if (!last) return;
+    show(last, key);
+    setConfirmed(false);
+  }, [show]);
 
   const load = useCallback(
     async (status, { offset = 0, append = false, q = queryRef.current } = {}) => {
@@ -1343,6 +1350,9 @@ export default function RecruitingPage() {
       if (append) setLoadingMore(true);
       else setLoading(true);
       setError(null);
+      const key = `${status} ${q}`;
+      if (!append) showLast(key);
+      const keep = startLastList(`recruiting:${key}`, ANY_WIDTH);
       try {
         const params = buildCareersListParams(status, { offset, q });
         const data = await adminFetch(`/admin/careers?${params.toString()}`);
@@ -1353,10 +1363,14 @@ export default function RecruitingPage() {
           load(status, { q });
           return;
         }
-        setApplications((prev) => (append ? [...prev, ...rows] : rows));
-        if (!append) setLoadedKey(`${status} ${q}`);
-        setCounts(data.counts || {});
-        setUntouchedOver3d(data.untouched_over_3d);
+        if (append) {
+          setApplications((prev) => [...prev, ...rows]);
+          showCounts(data);
+          return;
+        }
+        show(data, key);
+        setConfirmed(true);
+        keep(data);
       } catch (err) {
         if (seq === requestSeq.current) setError(err.message);
       } finally {
@@ -1366,8 +1380,45 @@ export default function RecruitingPage() {
         }
       }
     },
-    [],
+    [show, showCounts, showLast],
   );
+
+  // Before paint, so a stage opens on its last rows without an empty frame.
+  useLayoutEffect(() => {
+    load(tab, { q: searchQuery });
+  }, [tab, searchQuery, load]);
+
+  return {
+    applications, counts, untouchedOver3d, loading, loadingMore, listed, error, setError, load,
+    held: loading || !confirmed,
+    sameStage: loadedKey.startsWith(`${tab} `),
+    // A failed read is asked again only when no answer stands behind the rows.
+    unanswered: !loading && !(listed && confirmed),
+  };
+}
+
+export default function RecruitingPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = VALID_TAB_KEYS.has(searchParams.get("stage")) ? searchParams.get("stage") : "new";
+  const [tab, setTab] = useState(initialTab);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  // searchInput is what is typed; searchQuery is what the list was asked for, a pause after the last key or on Enter.
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(searchInput.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+  const list = useApplicationList(tab, searchQuery);
+  const { load, applications, counts, loading, error, setError } = list;
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detail, setDetail] = useState(null);
+  // Set when the in-place re-read of the open application after an offer change failed.
+  const [detailRefreshError, setDetailRefreshError] = useState(null);
+  const [replyMedia, setReplyMedia] = useState({});
+  // The open applicant's other records (same phone number), from the detail read.
+  const [samePhone, setSamePhone] = useState([]);
 
   const handleTabChange = useCallback(
     (nextTab) => {
@@ -1381,10 +1432,6 @@ export default function RecruitingPage() {
     },
     [setSearchParams],
   );
-
-  useEffect(() => {
-    load(tab, { q: searchQuery });
-  }, [tab, searchQuery, load]);
 
   // Same monotonic guard as the list: a slow response for applicant A must
   // not replace an already-opened applicant B (a status/note could land on
@@ -1541,18 +1588,18 @@ export default function RecruitingPage() {
         detailLoading={detailLoading}
       />
 
-      <UntouchedApplicationsBanner count={untouchedOver3d} tab={tab} hasSearch={Boolean(searchQuery)} onViewNew={() => { setSearchInput(""); setSearchQuery(""); handleTabChange("new"); }} />
+      <UntouchedApplicationsBanner count={list.untouchedOver3d} tab={tab} hasSearch={Boolean(searchQuery)} onViewNew={() => { setSearchInput(""); setSearchQuery(""); handleTabChange("new"); }} />
 
       {error && (
         <ActionFeedback
           error
           className="mb-3"
-          onRetry={!loading && !listed ? () => load(tab) : undefined}
+          onRetry={list.unanswered ? () => load(tab) : undefined}
         >
           {error}
         </ActionFeedback>
       )}
-      <ApplicationListSection loading={loading} listed={listed} sameStage={loadedKey.startsWith(`${tab} `)} tab={tab} searching={Boolean(searchQuery)} applications={applications} counts={counts} loadingMore={loadingMore} onOpen={openDetail} onLoadMore={() => load(tab, { offset: applications.length, append: true })} />
+      <ApplicationListSection loading={loading} held={list.held} listed={list.listed} sameStage={list.sameStage} tab={tab} searching={Boolean(searchQuery)} applications={applications} counts={counts} loadingMore={list.loadingMore} onOpen={openDetail} onLoadMore={() => load(tab, { offset: applications.length, append: true })} />
 
       <Dialog open={Boolean(detail)} onClose={closeDetail} size="lg">
         {detail && (

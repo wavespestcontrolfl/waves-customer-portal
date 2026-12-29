@@ -247,6 +247,10 @@
 .tech-wrapup-stepper { display: flex; align-items: center; gap: 8px; }
 .tech-wrapup-stepper-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
 .tech-wrapup-stepper-value { color: var(--tech-text); font-size: 16px; }
+/* A material's count stands between its two buttons, on one width so the rows line up. */
+.tech-material-count { width: 36px; flex: none; text-align: center; color: var(--tech-text); font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+/* The same buttons on the full form, where the admin theme sets its own padding. */
+.tech-material-lines .tech-wrapup-stepper button.tech-visit-action { width: 64px; min-width: 64px; flex: none; padding-left: 0; padding-right: 0; white-space: nowrap; }
 /* One width for every step button, so the two rows' buttons line up ("−5" is narrower than "−15"). */
 .tech-wrapup-stepper .ui-action.tech-visit-action { width: 60px; min-width: 60px; padding-left: 0; padding-right: 0; }
 /* The pay-link row's hint sits under its label, not after it on the same line. */
@@ -511,14 +515,9 @@
 .tech-report-photo { min-width: 0; border: 0.5px solid var(--tech-border); border-radius: 6px; overflow: hidden; background: var(--tech-card); }
 .tech-report-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
 .tech-report-photo-caption { display: block; padding: 4px 6px; color: var(--tech-muted); font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
-/* Send assessment on the Complete assessment sheet's saved view: the visit's photos as pick tiles. A picked tile
-   carries a ring drawn over its photo; one left out is dimmed. */
+/* The lawn assessment and the estimate on the Complete assessment sheet. */
 .tech-assess-send { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--tech-border); }
-.tech-assess-photos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
-.ui-action.tech-visit-action.tech-assess-photo { position: relative; display: block; width: 100%; height: auto; min-height: 0; aspect-ratio: 1; padding: 0; overflow: hidden; text-transform: none; letter-spacing: 0; }
-.ui-action.tech-visit-action.tech-assess-photo[aria-pressed='false'] { opacity: 0.5; }
-.tech-assess-photo[aria-pressed='true']::after { content: ''; position: absolute; inset: 0; border: 3px solid var(--tech-accent); border-radius: inherit; pointer-events: none; }
-.tech-assess-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tech-assess-estimate { margin-top: 12px; }
 .tech-visit-promise { border-top: 0.5px solid var(--tech-border); padding-top: 10px; margin-top: 4px; }
 .tech-visit-promise-text { margin: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
 .tech-report-sources { margin: 4px 0 0; padding-left: 20px; color: var(--tech-text); font-size: 14px; }

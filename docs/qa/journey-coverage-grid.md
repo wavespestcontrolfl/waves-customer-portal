@@ -38,7 +38,7 @@ Tracks every end-to-end journey run by `npm run qa:e2e` (`scripts/qa/e2e.js` + `
 
 | Blind Spot | What Is Missing | Current Partial Coverage | Priority |
 | --- | --- | --- | --- |
-| Public `/book` in-route out-of-area ZIP refusal | `server/routes/booking.js` currently relies on `GATE_BOOKING_CUSTOMERS_ONLY` and unresolvable-city `400`; explicit `isInServiceAreaBox` / ZIP check lives on `/api/property-lookup-v2` & `/inspection`, not `/book` | `server/tests/address-validation.test.js` | Low |
+| Public `/book` in-route out-of-area ZIP refusal | `server/routes/booking.js` currently relies on `GATE_BOOKING_CUSTOMERS_ONLY` and unresolvable-city `400`; explicit `isInServiceAreaBox` / ZIP check lives in `server/routes/property-lookup-v2.js` & `/inspection`, not `/book` | `server/tests/address-validation.test.js` | Low |
 | Recurring plan cancel/downgrade, WaveGuard tier change, & returning setup-fee gap | Not exercised end-to-end across UI -> DB -> Stripe/invoice in `qa:e2e` | `server/tests/waveguard-and-returning-setup-fee.property.test.js` | Medium |
 | Inbound customer SMS reply -> Admin Communications thread & closeout | Current SMS journeys cover outbound reminders, completion texts, and manual admin SMS, not inbound Twilio webhook -> unread thread -> staff reply/closeout | `server/tests/sms-inbound-consumers-postgres.test.js` | Medium |
 

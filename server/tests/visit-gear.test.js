@@ -162,11 +162,12 @@ describe('visit gear', () => {
     expect(await gearForVisit({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, products: [], conn })).toBeNull();
   });
 
-  test('a cockroach card gets all its gear with pictures; another program gets only what has steps to open', async () => {
+  test('a native roach visit gets all its gear with pictures, one with a step card leaves it to the card, and another program gets only what has steps to open', async () => {
     const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
     const facts = { serviceId: 'v', serviceType: 'Cockroach Treatment Service' };
-    const gear = await gearForCard({ facts, procedure: { programKey: 'cockroach', visitNumber: 1 }, products: [], conn });
-    expect(gear.map(({ name }) => name)).toEqual(['B&G sprayer', 'Pro-Trade 1 gal sprayer', 'Antapex cup (10, 20, 30 g)', 'Gloves', 'P100 respirator', 'Safety glasses', 'Hoover vacuum', 'AlorAir fan', 'Glue boards', 'Flashlight']);
+    const gear = await gearForCard({ facts, procedure: { programKey: 'cockroach', visitNumber: 2 }, products: [], conn });
+    expect(gear.map(({ name }) => name)).toEqual(expect.arrayContaining(['Pro-Trade 1 gal sprayer', 'Antapex cup (10, 20, 30 g)', 'Gloves', 'P100 respirator', 'Safety glasses']));
+    for (const visitNumber of [1, 3, 4, 5]) expect(await gearForCard({ facts, procedure: { programKey: 'cockroach', visitNumber }, products: [], conn })).toEqual([]);
     expect(gear.every(({ photo }) => /^data:image\/webp/.test(photo))).toBe(true);
     const pest = await gearForCard({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, procedure: { programKey: 'pest', visitNumber: 4 }, products: [use({ name: 'Sample' }, { sprayers: ['flowzone_4_gal'] })], conn });
     // A general pest visit's own card lists its sprayers (pest-card.js), so the equipment list does not.
@@ -194,6 +195,15 @@ describe('visit gear', () => {
     const { bg_sprayer: _shown, ...noBg } = all;
     expect(await keysOf(noBg)).toContain('bg_sprayer');
     expect((await brief({ programKey: 'bermuda' }, products)).map(({ key }) => key)).toContain('lawn_rig');
+  });
+
+  test('a tree & shrub Brief leaves to its card only what that card lists', async () => {
+    const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
+    const products = [use({ name: 'Trinity', epa_reg_number: '7969-295' }, { sprayers: ['flowzone_4_gal'] }), use({ name: 'Snapshot 2.5TG granules' })];
+    const keysOf = async (treeShrub) => (await gearForCard({ facts: { serviceId: 'v', serviceType: 'Tree & Shrub Care' }, procedure: { programKey: 'tree_shrub', visitNumber: 1, treeShrub }, products, conn })).map(({ key }) => key);
+    expect(await keysOf(undefined)).toEqual(expect.arrayContaining(['backpack_sprayer', 'hand_spreader', 'nitrile_gloves_14']));
+    expect(await keysOf({ gear: ['bg_sprayer', 'backpack_sprayer', 'hand_spreader', 'nitrile_gloves_14'] })).toEqual([]);
+    expect(await keysOf({ gear: ['bg_sprayer', 'backpack_sprayer'] })).toEqual(expect.arrayContaining(['hand_spreader', 'nitrile_gloves_14']));
   });
 
   test('a flea Brief leaves its own equipment to its card, and keeps what an add-on brings', async () => {

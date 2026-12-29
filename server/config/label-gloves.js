@@ -8,7 +8,6 @@
 const NITRILE_14 = [
   '100-1084', // Fusilade II
   '91234-309', // Vendra II
-  '8033-106', // TriStar 8.5 SL
   '74578-8', // Propizol
   '74578-10', '74578-12', // Tree-age G-4 and R10
   '100-1680', // Acelepryn Xtra
@@ -31,6 +30,7 @@ const OWNER_CHOSE_BLUE = [
   '53883-500', // Dithiopyr 2EW
   '10404-43', // LESCO Three-Way
   '48813-1', // TriTek and SuffOil-X
+  '8033-106', // TriStar 8.5 SL: its label does list nitrile, at 14 mil or more. Told that too, the owner took the green pair off it (2026-12-29)
 ];
 const GLOVES = new Map([...NITRILE_14.map((epa) => [epa, 'nitrile_gloves_14']), ...OWNER_CHOSE_BLUE.map((epa) => [epa, 'gloves'])]);
 

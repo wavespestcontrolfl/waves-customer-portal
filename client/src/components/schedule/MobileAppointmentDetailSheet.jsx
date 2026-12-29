@@ -46,8 +46,6 @@ import PrepaidYearBox from './PrepaidYearBox';
 import SameDayJobs from './SameDayJobs';
 import ReserviceFor from './ReserviceFor';
 import VisitAgreementBanner from './VisitAgreementBanner';
-import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
-import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
 import { cancelPermissionsFor } from './visitActions';
 import PrepaySwitchSheet from './PrepaySwitchSheet';
 import { useCanHandleBilling } from '../../hooks/useStaffRole';
@@ -379,7 +377,6 @@ export default function MobileAppointmentDetailSheet({
 }) {
   const { note, setNote, noteSavedAt, setNoteSavedAt, noteDirty: syncedNoteDirty } = useSyncedAppointmentNote(service);
   const navigate = useOptionalNavigate();
-  const [showOutcome, setShowOutcome] = useState(false);
   const [linkedJobs, setLinkedJobs] = useState(0);
   const [savingNote, setSavingNote] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
@@ -416,7 +413,7 @@ export default function MobileAppointmentDetailSheet({
   // reaches the same save-aware close path as both visible close controls.
   const serviceId = service?.id;
   const { ask, dialog, inform } = useAdminDialogs(serviceId);
-  const nestedOverlayOpen = [dialog, showCustomer, showRainOut, showOutcome, showPrepaySwitch].some(Boolean);
+  const nestedOverlayOpen = [dialog, showCustomer, showRainOut, showPrepaySwitch].some(Boolean);
   const dialogRef = useModalFocus(true, nestedOverlayOpen ? null : () => { void saveAndClose(); }, !nestedOverlayOpen);
   const density = useUiDensity();
   useLockBodyScroll(true);
@@ -467,7 +464,6 @@ export default function MobileAppointmentDetailSheet({
     setConfirmingCancel(false);
     setShowCustomer(false);
     setShowRainOut(false);
-    setShowOutcome(false);
     setActionBusy('');
     rainOutCommitted.current = false;
   }, [serviceId]);
@@ -852,16 +848,6 @@ export default function MobileAppointmentDetailSheet({
           </div>
         )}
         {isPrepaid && <PrepaidNote seriesCtx={seriesCtx} service={service} amount={prepaidAmt} />}
-        {canRecordConsultationOutcome(service) && (
-          <button
-            type="button"
-            onClick={() => setShowOutcome(true)}
-            className={buttonStyles({ density: 'comfortable', className: 'w-full mt-3' })}
-            style={{ padding: '14px 12px', fontSize: 15 }}
-          >
-            Consultation outcome
-          </button>
-        )}
         {isLawn && (
           <button
             type="button"
@@ -1232,16 +1218,6 @@ export default function MobileAppointmentDetailSheet({
       {showCustomer && service.customerId && (
         <MobileCustomerDetailSheet customerId={service.customerId} focusServiceId={service.id}
           onClose={() => setShowCustomer(false)} />
-      )}
-
-      {showOutcome && service.id && (
-        <ConsultationOutcomeSheet
-          serviceId={service.id}
-          customerName={service.customerName}
-          request={adminFetch}
-          onClose={() => setShowOutcome(false)}
-          onSaved={() => setShowOutcome(false)}
-        />
       )}
 
       <DetailRainOutOverlay

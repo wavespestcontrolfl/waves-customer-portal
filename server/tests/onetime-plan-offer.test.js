@@ -2626,9 +2626,9 @@ describe('GATE_ONETIME_PLAN_OFFER=live', () => {
         expect(pricedSummary.reasons.no_invoice).toBe(1);
         expect(pricedDeps.raiseOfficeItem).not.toHaveBeenCalled();
       }
-      // Expanded query allows inspection_only for inspections and excludes won consultation_outcomes.
+      // Expanded query allows inspection_only for inspections and excludes an assessment whose customer accepted an estimate.
       expect(onQueries[0].calls.some(([m, sql]) => m === 'joinRaw' && String(sql).includes("visitOutcome', '') = 'inspection_only'"))).toBe(true);
-      expect(onQueries[0].calls.some(([m, sql]) => m === 'whereRaw' && String(sql).includes("consultation_outcomes"))).toBe(true);
+      expect(onQueries[0].calls.some(([m, sql]) => m === 'whereRaw' && String(sql).includes("estimates.status = 'accepted'"))).toBe(true);
 
       // Expanded service with has_plan blocker is held (not sent to office).
       const blockerDeps = liveWorld({

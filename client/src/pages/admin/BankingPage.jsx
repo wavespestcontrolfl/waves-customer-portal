@@ -40,6 +40,10 @@ import {
 import ChartsTab from "../../components/dashboard/ChartsTab";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
+import { readLastList, startLastList } from "../../lib/adminReadCache";
+import KeptRoom from "../../components/KeptRoom";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import CashForecastTab, { useCashForecastAvailable } from "../../components/admin/CashForecastTab";
 import { bankingSlides } from "./banking-slides";
 import { reportError } from "../../lib/reportError";
@@ -98,6 +102,8 @@ const plainWord = (word) => {
   const text = String(word || "").replaceAll("_", " ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
+// Holds the line of a figure still being read.
+const BLANK_LINE = "\u00a0";
 const payoutCount = (n) => `${n} payout${n === 1 ? "" : "s"}`;
 // Money clawed back or a payout that never happened needs an alert badge.
 const PAYOUT_ALERTS = new Set(["failed", "canceled", "reversed"]);
@@ -174,48 +180,20 @@ const EXPORT_PRESETS = [
 // ═══════════════════════════════════════════════════════════════
 // PAYOUTS TAB: every payout, each matched to its bank deposit on its own row
 // ═══════════════════════════════════════════════════════════════
+const ANY_WIDTH = { anyWidth: true };
+const readReconciliation = () => adminFetch("/admin/banking/reconciliation").then((d) => d.payouts || []);
+const NO_PAYOUTS = [];
+// The page of payouts asked for. Until it answers, the page before it stays on screen, locked.
 function usePayoutPage(page, version) {
-  const [read, setRead] = useState({ payouts: [], pages: 1, total: 0, loading: true, error: null });
-  // reqId guard: rapid Next/Previous clicks
-  // must not let a slower OLDER request — success or failure — clobber the
-  // newer page's rows or paint its error.
-  const reqIdRef = useRef(0);
-  const load = useCallback(async () => {
-    const reqId = ++reqIdRef.current;
-    setRead((prev) => ({ ...prev, loading: true }));
-    try {
-      const d = await adminFetch(`/admin/banking/payouts?limit=20&page=${page}`);
-      if (reqId !== reqIdRef.current) return;
-      // The server counts the payouts and their pages; the paging row shows both.
-      setRead({ payouts: d.payouts || [], pages: d.pages, total: d.total, loading: false, error: null });
-    } catch (e) {
-      if (reqId !== reqIdRef.current) return;
-      // "Load failed" must never read as "no payouts".
-      setRead((prev) => ({ ...prev, payouts: [], loading: false, error: e.message || "Failed to load" }));
-    }
-  }, [page]);
-  useEffect(() => {
-    load();
-  }, [load, version]);
-  return { ...read, load };
+  const read = useKeptRead(`banking:payouts:${page}`, () => adminFetch(`/admin/banking/payouts?limit=20&page=${page}`), { ...ANY_WIDTH, again: version });
+  const before = useRef(undefined);
+  useEffect(() => { if (read.value) before.current = read.value; }, [read.value]);
+  // The paging row keeps its count when a page cannot be read, so the page before it can be opened again.
+  const paging = read.value || before.current;
+  return { ...read, shown: read.error ? read.value : paging, paging };
 }
-// Every paid payout with its match, read whole: one waiting from months ago is on no recent page.
-function useReconciliation() {
-  const [read, setRead] = useState({ items: [], loading: true, error: null });
-  const load = useCallback(async () => {
-    try {
-      const d = await adminFetch("/admin/banking/reconciliation");
-      setRead({ items: d.payouts || [], loading: false, error: null });
-    } catch (e) {
-      // A failed read must be told apart from "nothing outstanding".
-      setRead({ items: [], loading: false, error: e.message || "Failed to load" });
-    }
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
-  return { ...read, load };
-}
+// Rows that may be out of date are never acted on: money moves by them.
+const unsure = (read) => Boolean(read.error ? read.value : !read.known);
 // One match is sent at a time, whichever row is open. What is typed stays with its payout.
 function useMatching(onMatched) {
   const sendingRef = useRef(false);
@@ -488,39 +466,52 @@ function PayoutsTable({ rows, matchById, matching, expanded, onToggle }) {
     </Table>
   );
 }
+function ReadFailed({ read, children }) {
+  const [retrying, setRetrying] = useState(false);
+  if (retrying) return <ActionFeedback>Trying again…</ActionFeedback>;
+  const retry = () => { setRetrying(true); void read.reread().then(() => setRetrying(false)); };
+  return <ActionFeedback error onRetry={retry}>{children}</ActionFeedback>;
+}
 function PayoutReads({ list, matches, empty }) {
-  if (list.loading || matches.loading) {
-    return <div className="money-card-section-pad"><ActionFeedback>Loading payouts…</ActionFeedback></div>;
-  }
   if (!list.error && !matches.error && !empty) return null;
   return (
     <div className="money-card-section-pad space-y-3">
+      {/* A failed read must be told apart from "nothing outstanding" and "no payouts". */}
       {matches.error && (
-        <ActionFeedback error onRetry={matches.load}>
-          Couldn&apos;t load reconciliation ({matches.error}). Payouts still to match may be hidden.
-        </ActionFeedback>
+        <ReadFailed read={matches}>
+          Couldn&apos;t load reconciliation ({matches.error.message}). Payouts still to match may be hidden.
+        </ReadFailed>
       )}
-      {list.error && <ActionFeedback error onRetry={list.load}>Couldn&apos;t load payouts ({list.error}).</ActionFeedback>}
+      {list.error && <ReadFailed read={list}>Couldn&apos;t load payouts ({list.error.message}).</ReadFailed>}
       {empty && !list.error && (
         <ActionFeedback>No payouts yet</ActionFeedback>
       )}
     </div>
   );
 }
+function usePayoutRows(page, version) {
+  const list = usePayoutPage(page, version);
+  // Every paid payout with its match, read whole: one waiting from months ago is on no recent page.
+  const matches = useKeptRead("banking:matches", readReconciliation, ANY_WIDTH);
+  // The rows are ordered by both reads, so they are drawn when both are in.
+  const waitingForRows = !matches.answered || !(list.answered || list.shown);
+  const items = matches.value || NO_PAYOUTS;
+  const rows = waitingForRows ? NO_PAYOUTS : payoutRows(list.shown?.payouts || NO_PAYOUTS, items, page);
+  return { list, matches, items, rows, waitingForRows, held: unsure(list) || unsure(matches) };
+}
 function PayoutsTab() {
   const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState(null);
   // Each match reads the page on screen again, even if it was turned while the match was sent.
   const [version, setVersion] = useState(0);
-  const list = usePayoutPage(page, version);
-  const matches = useReconciliation();
+  const { list, matches, items, rows, waitingForRows, held } = usePayoutRows(page, version);
   const matching = useMatching(async (id) => {
-    await matches.load();
+    await matches.reread();
     setVersion((n) => n + 1);
     setExpanded((current) => (current === id ? null : current));
   });
-  const rows = matches.loading ? [] : payoutRows(list.payouts, matches.items, page);
-  const waiting = matches.items.filter((item) => !item.reconciled).length;
+  const waiting = items.filter((item) => !item.reconciled).length;
+  const total = list.paging?.total || 0;
   return (
     <MoneySectionCard
       title="Recent payouts"
@@ -536,25 +527,29 @@ function PayoutsTab() {
         </a>
       }
     >
-      {waiting > 0 && <p className="money-card-section-pad m-0 text-ink-secondary">{payoutCount(waiting)} to match to the bank</p>}
-      <PayoutReads list={list} matches={matches} empty={rows.length === 0} />
+      {waiting > 0 && !waitingForRows && <p className="money-card-section-pad m-0 text-ink-secondary">{payoutCount(waiting)} to match to the bank</p>}
+      {waitingForRows
+        ? <div className="money-card-section-pad"><PhoneListLoading>Loading payouts…</PhoneListLoading></div>
+        : <PayoutReads list={list} matches={matches} empty={rows.length === 0} />}
       {rows.length > 0 && (
-        <PayoutsTable
-          rows={rows}
-          matchById={new Map(matches.items.map((item) => [item.id, item]))}
-          matching={matching}
-          expanded={expanded}
-          onToggle={(id) => setExpanded(expanded === id ? null : id)}
-        />
+        <HoldUntilFresh held={held}>
+          <PayoutsTable
+            rows={rows}
+            matchById={new Map(items.map((item) => [item.id, item]))}
+            matching={matching}
+            expanded={expanded}
+            onToggle={(id) => setExpanded(expanded === id ? null : id)}
+          />
+        </HoldUntilFresh>
       )}
-      {(list.total > 0 || page > 1) && (
+      {(total > 0 || page > 1) && (
         <div className="money-card-section-pad">
           <TablePagination
             label="Payouts"
             itemLabel="payouts"
             page={page}
-            totalPages={list.pages}
-            total={list.total}
+            totalPages={list.paging?.pages || page}
+            total={total}
             pageSize={20}
             onPageChange={(next) => {
               setExpanded(null);
@@ -1003,12 +998,17 @@ function cashUnavailableText(u) {
 }
 
 function CashTodayCard({ balance, balanceError, refreshKey }) {
-  const [data, setData] = useState(null);
+  const [data, setData] = useState(undefined);
+  // Whether this login had the card last time: its frame then holds the room, with no old figures in it.
+  const [shownBefore] = useState(() => readLastList("banking:cash-today", ANY_WIDTH));
   useEffect(() => {
     let cancelled = false;
+    const keep = startLastList("banking:cash-today", ANY_WIDTH);
     adminFetch("/admin/banking/cash-today")
       .then((d) => {
-        if (!cancelled) setData(d);
+        if (cancelled) return;
+        keep(Boolean(d.totals));
+        setData(d);
       })
       .catch(() => {
         if (!cancelled) setData(null);
@@ -1019,8 +1019,17 @@ function CashTodayCard({ balance, balanceError, refreshKey }) {
     // refreshKey changes after a payout, so the new payout joins "on the way"
     // when the Stripe balance it left is read again.
   }, [refreshKey]);
-  if (!data || !data.totals) return null;
+  // The total adds the Stripe balance, so the card is drawn when both are in. Its room is kept until then.
+  const waiting = data === undefined || (data?.totals && !balance && !balanceError);
+  return (
+    <KeptRoom id="banking|cash-today" waiting={Boolean(waiting)}>
+      {waiting && shownBefore && <MoneySectionCard title="Cash today" />}
+      {!waiting && data?.totals && <CashToday data={data} balance={balance} balanceError={balanceError} />}
+    </KeptRoom>
+  );
+}
 
+function CashToday({ data, balance, balanceError }) {
   const { stripeOk, stripePart, transitFailed, transitTotal, total, totalLabel } =
     cashTodayFigures(data, balance, balanceError);
   const nextArrival = transitFailed ? null : data.in_transit?.payouts?.[0]?.arrival_day;
@@ -1213,7 +1222,7 @@ export default function BankingPage() {
               label: "Available",
               value: balanceUnavailable ? "—" : fmtM(available),
               // What the Instant payout button can send: on a phone its tooltip is never seen.
-              sub: !balanceError && balance && `Instant: ${fmtM(instantAvailable)}`,
+              sub: !balanceError && (balance ? `Instant: ${fmtM(instantAvailable)}` : BLANK_LINE),
             },
             {
               key: "pending",
@@ -1224,13 +1233,13 @@ export default function BankingPage() {
               key: "next",
               label: "Next payout",
               value: balanceUnavailable || !balance.next_payout ? "—" : fmtM(balance.next_payout.amount),
-              sub: !balanceError && balance && (balance.next_payout?.arrival_date ? fmtDay(balance.next_payout.arrival_date) : "No payout scheduled"),
+              sub: !balanceError && (!balance ? BLANK_LINE : balance.next_payout?.arrival_date ? fmtDay(balance.next_payout.arrival_date) : "No payout scheduled"),
             },
             {
               key: "mtd",
               label: "Deposited",
               value: !stats || statsError ? "—" : fmtM(stats?.mtd_deposited),
-              sub: !statsError && stats && `${payoutCount(stats.payout_count ?? 0)} this month`,
+              sub: !statsError && (stats ? `${payoutCount(stats.payout_count ?? 0)} this month` : BLANK_LINE),
             },
           ]}
         />

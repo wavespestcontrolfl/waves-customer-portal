@@ -313,8 +313,10 @@ HTTP mode exercises the full stack (route → engine → DB) but requires a runn
 
 ### Architecture
 
-- **v1 suite** — `pricing-engine.regression.test.js`: HTTP mode posts to `/api/admin/pricing/calculate`. LOCAL mode calls `generateEstimate()` from `server/services/pricing-engine/estimate-engine.js` directly, with the same fixtures.
+- **v1 suite** — `pricing-engine.regression.test.js`: HTTP mode posts to `/api/admin/pricing-config/estimate`. LOCAL mode calls `generateEstimate()` from `server/services/pricing-engine/estimate-engine.js` directly, with the same fixtures.
 - **v2 suite** — `pricing-engine-v2.regression.test.js`: HTTP mode posts to `/api/lookup/property/calculate-estimate-v2`. LOCAL mode calls `calculateEstimate()` from `server/services/pricing-engine-v2.js` and pipes the result through `mapV2ToLegacyShape()` from `server/services/pricing-engine/v2-legacy-mapper.js`. The mapper was extracted verbatim from `property-lookup-v2.js` during Session 6 to give both modes a shared remap surface.
+
+Removed 2026-04-18 (`96565321c`): the v2 engine, its mapper and this v2 suite. Only the v1 suite can still be run.
 
 ### v2 legacy mapper extraction — Gate 1 proof
 

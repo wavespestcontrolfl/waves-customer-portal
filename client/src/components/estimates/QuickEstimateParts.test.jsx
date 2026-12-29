@@ -43,12 +43,19 @@ describe('SwipeRow', () => {
   });
 });
 
-it('lists services and discounts, and says when nothing matches', () => {
+it('lists services A to Z in their group, finds services and discounts by name, and says when nothing matches', () => {
   const pick = { service: vi.fn(), discount: vi.fn() };
-  const list = (text) => <ServiceList text={text} services={offeredServices({}, {})} discounts={[{ discount_key: 'senior', name: 'Senior Discount', discount_type: 'percentage', amount: '5.00' }]} onService={pick.service} onDiscount={pick.discount} />;
+  const list = (text) => <ServiceList text={text} services={offeredServices({}, {})} onList={new Set(['svcFlea'])} discounts={[{ discount_key: 'senior', name: 'Senior Discount', discount_type: 'percentage', amount: '5.00' }]} onService={pick.service} onDiscount={pick.discount} />;
   const { rerender } = render(list(''));
-  fireEvent.click(screen.getByRole('button', { name: 'Pest control' }));
+  expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Lawn', 'Mosquito', 'Pest', 'Rodent', 'Termite', 'Tree and shrub']);
+  expect(screen.getAllByRole('checkbox').map((box) => box.closest('label').textContent)).toEqual(['Bed bugs', 'Bees and wasps', 'Cockroaches', 'Fleas', 'One-time pest control', 'Powderpost beetles', 'Recurring pest control']);
+  expect(screen.getByRole('checkbox', { name: 'Fleas' })).toBeChecked();
+  fireEvent.click(screen.getByRole('tab', { name: 'Rodent' }));
+  expect(screen.getByRole('checkbox', { name: 'Exclusion' })).not.toBeChecked();
+  rerender(list('pest'));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Recurring pest control' }));
   expect(pick.service).toHaveBeenCalledWith('svcPest');
+  rerender(list('senior'));
   fireEvent.click(screen.getByRole('button', { name: /Senior Discount\s*5% off/ }));
   expect(pick.discount).toHaveBeenCalledWith('senior');
   rerender(list('zzzz'));

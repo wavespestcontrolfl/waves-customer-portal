@@ -16,7 +16,7 @@ const { etCalendarDayOf } = require('../utils/datetime-et');
 const TRACKS = Object.keys(require('../config/lawn-protocol-v13.json'));
 const SPOT_WATER = 2; // gallons per 1,000 sq ft, where a line names no other
 const CELSIUS_ALONE_WATER = 1; // 2 only in the Certainty mix (owner 2026-12-28, target-rates.js)
-const PICTURES = { gun: 'LESCO lawn spray gun', blower: 'Milwaukee M18 leaf blower', sign: 'pesticide application sign 4x5 yard sign card' };
+const PICTURES = { gun: 'LESCO lawn spray gun', blower: 'Milwaukee M18 leaf blower', sign: 'Waves yard sign' };
 const GRASS = { st_augustine: /st\.? augustine/i, bermuda: /bermuda/i, zoysia: /zoysia/i };
 const ANY_GRASS = /\bon (?:bermuda|zoysia|st\.? augustine)/i;
 
