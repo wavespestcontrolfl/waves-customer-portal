@@ -29,6 +29,10 @@ const MAX_FLEX_RANGE_DAYS = 7;
 const SAME_DAY_BUFFER_MS = 60 * 60 * 1000;
 const TIME_HHMM_RE = /^(\d{2}):(\d{2})(?::\d{2})?$/;
 
+// Owner 2026-12-29: "the morning" on a day with nothing scheduled is 9 AM and
+// "the afternoon" is noon. A day that already has stops keeps the best route slot.
+const BLANK_DAY_START = Object.freeze({ morning: '09:00', afternoon: '12:00' });
+
 const TIME_OF_DAY_WINDOWS = Object.freeze({
   morning: Object.freeze({ dayStartHour: 8, dayEndHour: 12, label: 'morning' }),
   afternoon: Object.freeze({ dayStartHour: 12, dayEndHour: 17, label: 'afternoon' }),
@@ -100,6 +104,47 @@ function extractAgentTurnsText(transcription) {
   return agentLines.join(' ');
 }
 
+// The owner's own booking words: "I'll punch you in for the second", "pop you in
+// for around 5 o'clock", "put you in the calendar" (owner 2026-12-29). The same
+// verbs also send estimates and put callers in queues, so the clause must name a
+// day, a time or a visit (or the calendar) and must not hedge.
+const SPOKEN_WHEN = '(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow|weekend|morning|afternoon|noon|first|second|third|(?:\\w+-)?(?:four|fif|six|seven|eigh|nin|ten|eleven|twelf|thir|twentie|thirtie)\\w*th|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d{1,2}(?:st|nd|rd|th)?)';
+const SPOKEN_VISIT = '(?:re-?service|service|treatment|visit|appointment)';
+const SPOKEN_BOOKING_RE = new RegExp(`\\b(?:punch|put|pop)\\s+you\\s+(?:(?:in|down)\\s+(?:for|on|at)\\s+(?:[\\w']+\\s+){0,4}?(?:${SPOKEN_WHEN}|${SPOKEN_VISIT})\\b|(?:in|on)\\s+(?:the|our)\\s+calendar\\b)`, 'i');
+const SPOKEN_HEDGE_RE = /\b(?:maybe|might|could|can|would|should|able|if|unless|probably|possibly|perhaps|not|never|can't|won't|want|like|try|estimate|quote|call|queue)\b|\?/i;
+const CALLER_AGREES_RE = /\b(?:yes|yeah|yep|yup|sure|okay|ok|perfect|great|good|fine|works|absolutely|awesome|thanks|thank\s+you)\b/i;
+const BOOKING_RETRACTED_RE = /\b(?:hold\s+off|never\s*mind|not\s+(?:yet|ready|sure)|cancel|let\s+me\s+(?:think|talk|check|call|text|get\s+back)|(?:i'll|i\s+will|i'd)\s+(?:have\s+to\s+|need\s+to\s+)?(?:think|let\s+you\s+know|get\s+back|call\s+you)|(?:can't|cannot|won't|don't|not)\s+(?:be\s+able\s+to\s+)?(?:punch|put|pop|book|schedule)\b)/i;
+
+// "for four", "at 5 o'clock", "for 11 a.m.": an exact time is not a flexible
+// window, and booking it as "afternoon" would put the visit at the wrong hour.
+const CLOCK_HOUR = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d{1,2}(?::\\d{2})?)';
+const SPOKEN_CLOCK_RE = new RegExp(`\\b${CLOCK_HOUR}\\s*(?:o'?clock|[ap]\\.?m\\b)|\\b(?:for|at|around|about|by)\\s+(?:(?:a|like|around|about)\\s+)*(?:noon|${CLOCK_HOUR})\\b(?!\\s*(?:minutes?|hours?|days?|weeks?|months?|years?)\\b)`, 'i');
+
+function spokenClauses(transcription) {
+  const clauses = [];
+  String(transcription || '').split(/\r?\n/).forEach((line, turn) => {
+    const m = line.replace(/\u2019/g, "'").match(/^\s*(Agent|Caller):\s*(.+)$/i);
+    if (!m) return;
+    const agent = m[1].toLowerCase() === 'agent';
+    for (const text of m[2].match(/[^.!?;]+[.!?;]*/g) || []) clauses.push({ agent, turn, text });
+  });
+  return clauses;
+}
+
+/** Staff said they are putting the visit in, the caller answered yes, and nobody took it back afterwards. */
+function hasAgreedSpokenBooking(transcription) {
+  const clauses = spokenClauses(transcription);
+  const isBooking = (c) => c.agent && SPOKEN_BOOKING_RE.test(c.text) && !SPOKEN_HEDGE_RE.test(c.text);
+  const at = clauses.findLastIndex(isBooking);
+  if (at < 0) return false;
+  const after = clauses.slice(at + 1);
+  if (after.some((c) => BOOKING_RETRACTED_RE.test(c.text))) return false;
+  const nextCallerTurn = after.find((c) => !c.agent)?.turn;
+  const namesClock = (c) => (isBooking(c) || c.turn === clauses[at].turn || c.turn === nextCallerTurn) && SPOKEN_CLOCK_RE.test(c.text);
+  if (clauses.some(namesClock)) return false;
+  return after.some((c) => c.turn === nextCallerTurn && CALLER_AGREES_RE.test(c.text));
+}
+
 function hasAffirmativeStaffClause(text) {
   const clauses = String(text || '').split(/[.!?\n;]+/);
   return clauses.some((clause) => (
@@ -127,7 +172,7 @@ function hasAgentCommitmentToBook(extraction, transcription) {
     return false;
   }
   if (scheduling.status === 'confirmed' || scheduling.agent_committed_booking === true) return true;
-  if (hasAffirmativeAgentSpeech(transcriptText)) return true;
+  if (hasAffirmativeAgentSpeech(transcriptText) || hasAgreedSpokenBooking(transcriptText)) return true;
   return hasAffirmativeStaffClause(notesRaw) || hasAffirmativeStaffClause(summaryRaw);
 }
 
@@ -407,10 +452,21 @@ async function candidateClearOfCommitOccupancy(picked, opts) {
   return !Array.isArray(conflicts) || conflicts.length === 0;
 }
 
+/** Ranked order kept, except that a blank technician-day is tried at its default hour first. */
+function preferBlankDayDefault(candidates, windowLabel) {
+  const defaultStart = BLANK_DAY_START[windowLabel];
+  if (!defaultStart) return candidates;
+  const dayKey = (c) => `${dateOnlyString(c.date)}|${slotTechId(c)}`;
+  const defaults = new Map(candidates
+    .filter((c) => c && c.stops_that_day === 0 && normalizeHourWindowStart(c.window_start || c.start_time) === defaultStart)
+    .map((c) => [dayKey(c), c]));
+  return [...new Set(candidates.flatMap((c) => (c && c.stops_that_day === 0 && defaults.has(dayKey(c)) ? [defaults.get(dayKey(c)), c] : [c])))];
+}
+
 /**
  * Pick the highest-ranked auto-dispatch slot inside `[dateFrom, dateTo]` and `preferredTimeOfDay` bounds,
  * clamping past ranges to today ET, emitting hourly candidates, preserving full service duration ends,
- * honoring service-line/territory mapping, enforcing a 60-minute same-day ET buffer, and filtering deactivated techs.
+ * starting a blank day at 9 AM (morning) or noon (afternoon), honoring service-line/territory mapping, enforcing a 60-minute same-day ET buffer, and filtering deactivated techs.
  */
 async function selectAutoDispatchSlotForFlexCall(opts = {}) {
   const now = opts.now || new Date();
@@ -456,7 +512,7 @@ async function selectAutoDispatchSlotForFlexCall(opts = {}) {
     capabilityFn,
   };
   const lineCtx = { ...opts, lat: valid.numLat, lng: valid.numLng, duration };
-  const candidates = Array.isArray(result && result.slots) ? result.slots : [];
+  const candidates = preferBlankDayDefault(Array.isArray(result && result.slots) ? result.slots : [], valid.bounds.label);
   for (const candidate of candidates) {
     const picked = evaluateCandidateSlot(candidate, evalCtx);
     if (!picked) continue;

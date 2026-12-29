@@ -2702,7 +2702,7 @@ async function summarizeKnownCallerWithPropertyCount(customer, callContactPhone 
   } catch {
     summary.propertyCount = null;
   }
-  return summary;
+  return noteOpenEstimateOnFile(db, summary, customer);
 }
 
 function persistedKnownCallerPropertyCount(call) {
@@ -3261,7 +3261,7 @@ function dateOnlyISO(v) {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   return String(v).slice(0, 10);
 }
-const { isOpenProspectForOnFileAddressTrust } = require('./call-onfile-locality');
+const { isOpenProspectForOnFileAddressTrust, noteOpenEstimateOnFile } = require('./call-onfile-locality');
 
 function applyOnFileAddressVerdict(knownCaller, verdict, extraction = null) {
   if (!knownCaller) return knownCaller;
@@ -3358,6 +3358,7 @@ function failOpenKnownCustomer(knownCaller) {
     addressZip: knownCaller.addressZip || null,
     ...(Number.isFinite(knownCaller.propertyCount) ? { propertyCount: knownCaller.propertyCount } : {}),
     ...(knownCaller.sharedPhoneAmbiguous === true ? { sharedPhoneAmbiguous: true } : {}),
+    ...(knownCaller.openEstimateOnFile === true ? { openEstimateOnFile: true } : {}),
   };
 }
 
@@ -3456,6 +3457,7 @@ function knownCallerAuditFields(knownCaller) {
   if (knownCaller && typeof knownCaller.sharedPhoneAmbiguous === 'boolean') {
     out.known_caller_shared_phone = knownCaller.sharedPhoneAmbiguous;
   }
+  if (knownCaller?.openEstimateOnFile === true) out.known_caller_open_estimate_on_file = true;
   return out;
 }
 
@@ -3465,6 +3467,7 @@ function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict
   if (Number.isFinite(replayCount) && replayCount > 0) knownCaller.propertyCount = replayCount;
   const replaySharedPhone = sharedPhoneAmbiguous !== undefined ? Boolean(sharedPhoneAmbiguous) : persistedKnownCallerSharedPhone(call);
   if (replaySharedPhone) knownCaller.sharedPhoneAmbiguous = true;
+  if (parseJsonObjectSafe(call?.ai_validation)?.known_caller_open_estimate_on_file === true) knownCaller.openEstimateOnFile = true;
   const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
   const effectiveExtraction = extraction !== undefined ? extraction : parseJsonObjectSafe(call?.ai_extraction_enriched);
   applyOnFileAddressVerdict(knownCaller, verdict, effectiveExtraction);
