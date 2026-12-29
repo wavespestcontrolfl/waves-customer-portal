@@ -49,7 +49,7 @@ Single source of truth for what this engine prices, how, and with what constants
 |---|---|---|---|
 | Pest Control | ✅ quarterly / bimonthly / monthly | ✅ | ✅ |
 | Lawn Care | ✅ enhanced 9x / premium 12x (standard 6x is a hidden internal anchor; basic 4x retired) | ✅ per-treatment | ✅ |
-| Tree & Shrub | ✅ standard 6x and 4x `four_x`, both on a staff quote for the customer to pick; every other surface sells 6x (light retired 2026-09-24, 9x 2026-12-24) | — | ✅ |
+| Tree & Shrub | ✅ standard 6x and 4x `four_x`, both on a quote from the estimate tool for the customer to pick; every other surface sells 6x (light retired 2026-09-24, 9x 2026-12-24) | — | ✅ |
 | Palm Injection | ✅ (see the treatment table in §6; public quote is assessment-only) | — | ❌ flat credit in V1 only; $0 under `GATE_PALM_PRICING_V2` |
 | Mosquito | ✅ Seasonal/Monthly | ✅ treatable area | ✅ |
 | Termite Bait | ✅ new home quotes: the yearly plan (station setup, one yearly fee); businesses and saved quotes: quarterly monitoring billed per application (§8) | install or station setup | ✅ |
@@ -166,9 +166,9 @@ allocation and before final discounts. Database pricing config (`global_margin_t
 | Tier (sold) | Freq | Floor (monthly, pre-discount) |
 |---|---|---|
 | Standard (default) | 6x | $35 |
-| Staff quotes only (`four_x`) | 4x | $22 |
+| Beside 6x on a quote from the estimate tool (`four_x`) | 4x | $22 |
 
-A new staff quote saves both programs and the customer picks one, the way lawn offers 9 and 12 (owner 2026-12-28). 6x is picked first unless staff pick 4x. The staff tool asks with `options.treeShrubOfferFourAndSix`; without it a quote carries the one program it named, so an older quote replays as it was sold. Moves, walk-up quotes, technicians, the Intelligence Bar, the website and commercial jobs quote one program.
+A new staff quote saves both programs and the customer picks one, the way lawn offers 9 and 12 (owner 2026-12-28). 6x is picked first unless staff pick 4x. The staff tool asks with `options.treeShrubOfferFourAndSix`; without it a quote carries the one program it named, so an older quote replays as it was sold. Technician, walk-up and new-home quotes offer both too (owner 2026-12-29). The Intelligence Bar, the website and commercial jobs quote one program.
 
 Material is a bottom-up model (`TREE_SHRUB.materialModel` in `constants.js`), not a flat $/sqft rate. Light (4x, $22 floor) and Enhanced (9x, $48 floor) remain in `constants.js` only to replay saved data; neither is a sales tier.
 

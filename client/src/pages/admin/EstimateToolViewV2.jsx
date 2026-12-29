@@ -2119,13 +2119,12 @@ function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, on
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT — EstimateToolViewV2
 // ═══════════════════════════════════════════════════════════════
-// The tree & shrub programs a staff quote can price: 6x and the
-// office-only 4x (four_x, owner 2026-12-22). Anything else a reopened estimate
+// The tree & shrub programs a staff quote can price: 6x and 4x
+// (four_x, owner 2026-12-22; technicians too, 2026-12-29). Anything else a reopened estimate
 // carries (light, retired 2026-09-24; 9x, 2026-12-24) is shown as 6x in the Program picker and
 // submitted as 6x, never as a tier the builder rejects.
-export const treeShrubProgramOptions = ({ walkup }) => Object.entries(TREE_SHRUB_PROGRAM_LABELS)
-  .map(([value, label]) => ({ value, label }))
-  .filter((option) => !(walkup && option.value === "four_x"));
+export const TREE_SHRUB_PROGRAM_OPTIONS = Object.entries(TREE_SHRUB_PROGRAM_LABELS)
+  .map(([value, label]) => ({ value, label }));
 
 export function sellableTreeShrubTier(tier) {
   return tier === "four_x" ? tier : "standard";
@@ -3723,7 +3722,7 @@ function EstimateToolViewV2({
   const moveSeedPending = !!moveId && !editEstimateId && !editMode?.id && !(moveSeed.moveId === moveId && moveSeed.status === "ready");
   // Sent with calculate and create only after the move's data seeded the form.
   const moveRequestId = moveMode && moveSeed.status === "ready" ? moveId : "";
-  const bothShrubPrograms = offersBothShrubPrograms({ form, isAdminOperator, commercial: isCommercialEstimateInput(form), moves: [moveId, editMoveEstimate], editMode });
+  const bothShrubPrograms = offersBothShrubPrograms({ form, commercial: isCommercialEstimateInput(form), editMode });
   const previousAddressRef = useRef(form.address); const savedSizes = useSavedSizes({ form, setForm, saved: [editEstimateId, editMode], lookingUp: lookupStatus.type === "loading", lookup: () => doLookup() });
   useEffect(() => {
     if (previousAddressRef.current === form.address) return;
@@ -7662,11 +7661,11 @@ function EstimateToolViewV2({
                           (light, or 9x since 2026-12-24) displays 6x here
                           and the payload builder submits 6x to match. 4x
                           (four_x, owner 2026-12-22) is a full-product
-                          program, listed last and only for the office. No Program
+                          program, listed last. No Program
                           field when the customer gets both to pick from. */}
                       {!bothShrubPrograms && (
                         <Field label="Program" id="estimate-tsTier" className="mb-4">
-                          <SelectV2 k="tsTier" options={treeShrubProgramOptions({ walkup: isWalkupScope })} />
+                          <SelectV2 k="tsTier" options={TREE_SHRUB_PROGRAM_OPTIONS} />
                         </Field>
                       )}
                       <Field label="Access" id="estimate-tsAccess" className="mb-4">
