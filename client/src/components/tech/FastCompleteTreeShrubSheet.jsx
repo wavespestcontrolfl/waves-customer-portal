@@ -92,6 +92,7 @@ import SprayGallons from './SprayGallons';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
+import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 
 const NP_BLACKOUT_TEXT = 'N/P blackout warning (Jun 1–Sep 30) — recorded on visit';
 // The server's jointMosquitoAccount flag: this account also has mosquito service
@@ -395,10 +396,16 @@ function atHomeDose(row, dose) {
   return { ...row, dose, totalAmount: dose.amount, amountUnit: dose.unit, fromLast: false, homeSized: true };
 }
 
+// The row a product the tech adds starts as.
+const addedRow = (product, ctx, lastAmounts) => productRow(product, {
+  method: catalogMethod(product), last: lastAmounts[String(product.id)] || null, added: true, bedSqft: ctx.bedSqft, bedSqftEstimated: ctx.bedSqftEstimated,
+  heldReason: ctx.monthProductHolds.find((item) => item.name === product.name)?.reason || flagsOf(product).nutriRootHoldReason || '',
+});
+
 // The tech's own taps on the sheet's products. One product, one row.
 function useProductRows(ctx, form) {
-  const [rows, setRows] = useState(ctx.rows);
   const lastAmounts = useMemo(() => lastAmountsOf(ctx.lastVisit), [ctx.lastVisit]);
+  const [rows, setRows] = useDraftRows('rows', ctx.rows, { products: ctx.products, build: (product) => addedRow(product, ctx, lastAmounts) });
   const updateRow = useCallback((productId, patch) => {
     setRows((prev) => prev.map((row) => (row.productId === productId
       // An amount the tech changed is no longer last time's, nor this home's.
@@ -407,14 +414,10 @@ function useProductRows(ctx, form) {
   }, []);
   const addProduct = useCallback((product) => {
     const flags = flagsOf(product);
-    const monthHoldReason = ctx.monthProductHolds.find((item) => item.name === product.name)?.reason || '';
-    const heldReason = monthHoldReason || flags.nutriRootHoldReason || '';
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev.map((row) => (row.productId === product.id ? { ...row, active: row.active || !flags.nutriRootHoldReason } : row)) : [
       ...prev,
       {
-        ...productRow(product, {
-          method: catalogMethod(product), last: lastAmounts[String(product.id)] || null, added: true, bedSqft: ctx.bedSqft, bedSqftEstimated: ctx.bedSqftEstimated, heldReason,
-        }),
+        ...addedRow(product, ctx, lastAmounts),
         // An interval/history or N/P blackout warning is advisory for an
         // application the tech is already recording, so selecting the catalog
         // result opens its editor. NutriRoot's ordinance/evidence notice still
@@ -422,7 +425,7 @@ function useProductRows(ctx, form) {
         active: !flags.nutriRootHoldReason,
       },
     ]));
-  }, [lastAmounts, ctx.bedSqft, ctx.bedSqftEstimated, ctx.monthProductHolds]);
+  }, [lastAmounts, ctx]);
   const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
   useVisitPicks(ctx.visit?.id, 'tree_shrub', ctx.products, rows, addProduct, removeRow);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
@@ -618,7 +621,7 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   const locked = submissionHolds(submission) || wrapChecking;
 
   return (
-    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
+    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps} draft={{ service, operatorId, submission }}>
       <SheetHeader titleId={titleId} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
       <SheetBody service={service} operatorId={operatorId} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
     </FastCompleteFrame>
@@ -665,7 +668,7 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
 function TreeShrubForm({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, onWrapChecking }) {
   const base = `/admin/dispatch/${service?.id}`;
   const phase1 = ctx.fastCompletePhase1 === true;
-  const [form, setForm] = useState(() => ({
+  const [form, setForm] = useDraftState('form', () => ({
     note: '',
     tipId: '', customTip: '', blogPost: null,
     // Typed only for a palm fertilizer's dose.

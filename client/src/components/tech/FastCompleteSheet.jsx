@@ -135,6 +135,7 @@ import InspectionPdfPreviewButton from './InspectionPdfPreviewButton';
 import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import useTipBlogPairing, { useSuggestedTip } from './useTipBlogPairing';
 import VisitCapture from './VisitCapture';
+import { useDraftRef, useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 import {
   CollectPayment, CustomerTextResult, ConfirmPrompt, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, ReportCard, SentSummary, StepFooter, SweepChip,
@@ -897,6 +898,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
       onDismiss={close}
       hiddenProps={sheetOverlay ? INERT : photoManager.hiddenProps}
       {...frameProps}
+      draft={{ service, operatorId, submission }}
       overlay={(photoManager.isOpen && (
         <TechServicePhotosModal serviceId={service?.id} customerName={customerNameOf(ctx.visit, service)} defaultPhotoType={photoTypeFor(service)} onClose={photoManager.close} />
       )) || sheetOverlay}
@@ -962,14 +964,15 @@ const withPatches = (rows, patches) => rows.map((row) => (patches[row.productId]
 // first row per product); an added product's editor is open while the tech
 // sets how much and how.
 function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null, areaAddOnOwn = null } = {}) {
-  const [rows, setRows] = useState(() => hydrateProductRowsFromUndo(
+  const startRow = (product) => ({ ...productRow(product, { serviceType, added: true, lane }), ...mixFor(product, ctx) });
+  const [rows, setRows] = useDraftRows('rows', () => hydrateProductRowsFromUndo(
     [...ctx.rows, ...seedAddOnRows(areaAddOnOwn, ctx.products, (product) => productRow(product, { serviceType, lane }))],
     restoredFromUndo,
     ctx.products,
-    (product) => ({ ...productRow(product, { serviceType, added: true, lane }), ...mixFor(product, ctx) }),
-  ));
+    startRow,
+  ), { products: ctx.products, build: startRow });
   const [editingId, setEditingId] = useState(null);
-  const removedIdsRef = useRef(new Set());
+  const removedIdsRef = useDraftRef('removedRows', () => new Set());
   const commonById = useMemo(() => new Map(ctx.commonProducts.map((common) => [String(common.productId), common])), [ctx.commonProducts]);
   // `visitMethod` is the How row's pick, which a row follows until it has its own.
   // An amount set by hand is the tech's, even the same one a note had filled.
@@ -1067,7 +1070,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
   const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
-  const [form, setForm] = useState(() => ({
+  const [form, setForm] = useDraftState('form', () => ({
     pests: new Set(), otherPest: '', areas: new Set(), method: DEFAULT_METHOD, methodPicked: false, linearFt: '', activity: '', note: '',
     tipId: '', customTip: '', sweptEaves: false, byHand: {},
   }));
@@ -1955,7 +1958,7 @@ async function readOwnNote({ request, base, note, mode, offRef }) {
 }
 
 function useReportDraft({ request, base, mode = null, houseMix = false, skipAiRead = false }) {
-  const [draft, setDraft] = useState(null);
+  const [draft, setDraft] = useDraftState('report', null);
   const [writing, setWriting] = useState(false);
   const [writeError, setWriteError] = useState('');
   const sequenceRef = useRef(0);
@@ -2041,7 +2044,7 @@ function useReportDraft({ request, base, mode = null, houseMix = false, skipAiRe
 function useLaneRecord(service) {
   const lane = routedLaneOf(service);
   const preset = lane ? SERVICE_COMPLETION_PRESETS[lane] : null;
-  const [laneRecord, setLaneRecord] = useState(EMPTY_LANE_RECORD);
+  const [laneRecord, setLaneRecord] = useDraftState('lane', EMPTY_LANE_RECORD);
   const ref = useRef(laneRecord);
   ref.current = laneRecord;
   const hiddenCard = Boolean(lane && EXTERIOR_ONLY_LANES.has(lane));
@@ -2103,13 +2106,13 @@ function asInstall(record, { plan }) {
 function useTypedRecord(service, request, note = '') {
   const typed = routedTypedOf(service);
   const schema = typed && service.typedSchema?.type === typed ? service.typedSchema : null;
-  const [typedRecord, setTypedRecord] = useState(EMPTY_TYPED_RECORD);
+  const [typedRecord, setTypedRecord] = useDraftState(schema && `typed:${typed}`, EMPTY_TYPED_RECORD);
   const ref = useRef(typedRecord);
   ref.current = typedRecord;
   // A typed inspection's credit toward booked service (the office form's
   // toggle), on unless the tech turns it off; sent only where it is offered.
   const creditOffered = !!schema && service.inspectionCredit === true;
-  const [offerCredit, setOfferCredit] = useState(true);
+  const [offerCredit, setOfferCredit] = useDraftState(schema && `credit:${typed}`, true);
   // A bait station visit routed with the station map on (GATE_STATION_FAST_COMPLETE):
   // the stations load, the note names exceptions and the station counts come
   // from the stations, as the full form's map fills them. Inert otherwise.
@@ -2358,10 +2361,10 @@ function ReportFlowForm({
   const phase1 = ctx.fastCompletePhase1 === true;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState(() => initialReportFormFromUndo(service, talk.on ? '' : diagnosticInspectionUi(service).initialCustomerHome));
-  const pickCustomer = useCustomerFromNote({ enabled: talk.on, note: form.note, service, setForm });
+  const [form, setForm] = useDraftState('form', () => initialReportFormFromUndo(service, talk.on ? '' : diagnosticInspectionUi(service).initialCustomerHome));
+  const pickCustomer = useCustomerFromNote({ enabled: talk.on, note: form.note, value: form.customerHome, service, setForm });
   const noteOutcome = useDictationOutcome('visit_note', { key: service.id, text: form.note, submitted: submission.done, staged: submission.staged });
-  const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service)); const materials = useVisitMaterials({ items: ctx.materials, restored: service.restoredFromUndo });
+  const [adjustedMinutes, setAdjustedMinutes] = useDraftState('minutes', () => initialAdjustedMinutes(service)); const materials = useVisitMaterials({ items: ctx.materials, restored: service.restoredFromUndo });
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
   const tipsAvailable = !!diagUi.tips;
@@ -2397,7 +2400,7 @@ function ReportFlowForm({
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
   const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(ctx, service), request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: [noPayLinkOn(ctx, isReservice), recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, visitOutcome: recordState.visitOutcome, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
-  const [step, setStep] = useState('visit');
+  const [step, setStep] = useDraftState('step', 'visit', (kept) => (draft ? kept : 'visit'));
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
   // plain pest visit a spray's way is the note's own read; on a lane or typed
@@ -2421,7 +2424,7 @@ function ReportFlowForm({
   const perimeterFeet = perimeterFeetOf(trace.zone);
   // One-tap: the feet the tech typed where no saved trace gives them. Typed here only, never copied from an earlier trace or
   // visit (owner: no trace reuse), and not part of what the writer reads, so it stays out of the signature.
-  const [typedFeet, setTypedFeet] = useState('');
+  const [typedFeet, setTypedFeet] = useDraftState('feet', '');
   const typedFeetValue = wholeFeetOf(typedFeet);
   const traceAvailable = trace.enabled && service.traceEligible !== false;
   // The property this sheet loaded: a trace saved or removed here is refused

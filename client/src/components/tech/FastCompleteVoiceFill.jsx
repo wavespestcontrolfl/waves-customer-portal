@@ -20,6 +20,7 @@ import DictationTalkBar, { talkBarPhase } from './DictationTalkBar';
 import NoteDictationAssist, { joinNoteText } from './NoteDictationAssist';
 import { dropMoneyChange, mergeMoneyWarnings, mergeSuggestions, replaceSuggestionWord } from '../admin/SmsDictationAssist';
 import '../../styles/tech-workflow.css';
+import { useDraftRef, useDraftState } from '../../hooks/useSheetDraft';
 
 const VOICE_SHEET = 'pest_reservice';
 // The server keeps this much of an office note (complete-scheduled-service.js
@@ -31,12 +32,12 @@ export const OFFICE_NOTE_MAX_CHARS = 800;
 // pieces: { ops, ctx, products, form, setForm, chooseMethod, appendNote }.
 export function useVoiceFillSheet({ enabled, request, serviceId, sheet }) {
   const { fillFromClip, status, error, unavailable } = useVoiceFill({ request, serviceId, sheet: VOICE_SHEET });
-  const [checks, setChecks] = useState([]);
-  const [officeNote, setOfficeNote] = useState('');
-  const nextId = useRef(0);
+  const [checks, setChecks] = useDraftState('checks', []);
+  const [officeNote, setOfficeNote] = useDraftState('officeNote', '');
+  const nextId = useRef(checks.reduce((max, check) => Math.max(max, check.id), 0));
   // The visit fields a fill set, so newer words can correct them.
   const filledForm = useRef({});
-  const fromFill = useRef(new Set());
+  const fromFill = useDraftRef('fromFill', () => new Set());
   // The fill lands later than it was asked for: plan it against the sheet as
   // it is when it arrives, so a tap made meanwhile is kept.
   const latest = useRef(sheet);
@@ -242,16 +243,16 @@ export const PRODUCT_READ_FAILED = "I couldn't read the products from your note.
 // rows take the way said for each.
 // `talk` (the talk-first pest sheet, useTalkProducts.js): the words also bring the usual mix and Crosscheck's surfactant.
 export function useProductVoiceFill({ enabled, request, serviceId, products, ctx, ops, sprayFromNote = true, talk = NO_TALK }) {
-  const [checks, setChecks] = useState([]);
+  const [checks, setChecks] = useDraftState('checks', []);
   const [unavailable, setUnavailable] = useState(false);
-  const nextId = useRef(0);
+  const nextId = useRef(checks.reduce((max, check) => Math.max(max, check.id), 0));
   // A Check the tech already answered is not raised again by the next read of the
   // same note.
-  const answered = useRef(new Set());
+  const answered = useDraftRef('fillAnswered', () => new Set());
   // A product the fill added that the tech then removed or turned off stays that
   // way: the next read of the same note does not bring it back.
-  const addedByFill = useRef(new Map());
-  const declined = useRef(new Map());
+  const addedByFill = useDraftRef('fromFill', () => new Map());
+  const declined = useDraftRef('fillDeclined', () => new Map());
   const latest = useRef({ products, ctx, ops, sprayFromNote, talk });
   latest.current = { products, ctx, ops, sprayFromNote, talk };
   const rowsRef = useRef(products.rows);
@@ -347,14 +348,14 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
 // `applyVoiceFill` and `makeRow`); `ctx` its loaded context.
 export const LAWN_FILL_ERROR = "Couldn't read the products from your note. Pick them by hand.";
 export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx }) {
-  const [checks, setChecks] = useState([]);
+  const [checks, setChecks] = useDraftState('checks', []);
   const [status, setStatus] = useState({ filling: false, error: '', unavailable: false });
-  const nextId = useRef(0);
-  const answered = useRef(new Set());
+  const nextId = useRef(checks.reduce((max, check) => Math.max(max, check.id), 0));
+  const answered = useDraftRef('fillAnswered', () => new Set());
   // A product the fill turned on or added that the tech then turned off or removed
   // stays that way on the next read of the same note.
-  const setByFill = useRef(new Map());
-  const declined = useRef(new Map());
+  const setByFill = useDraftRef('fromFill', () => new Map());
+  const declined = useDraftRef('fillDeclined', () => new Map());
   const latest = useRef({ products, ctx });
   latest.current = { products, ctx };
   const mounted = useRef(true);

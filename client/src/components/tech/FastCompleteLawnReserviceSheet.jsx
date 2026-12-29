@@ -87,6 +87,7 @@ import {
 } from './FastCompleteSpeedParts';
 import { Button, ActionFeedback, Input } from '../ui';
 import '../../styles/tech-workflow.css';
+import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 
 // The completion text the full typed form posts by default for this visit
 // (SchedulePage: sendSms starts true; includePayLink is true whenever there is
@@ -344,7 +345,6 @@ function useLawnContext({ base, request, service }) {
 
 // The tech's own taps on the sheet's products. One product, one row.
 function useProductRows(ctx) {
-  const [rows, setRows] = useState(ctx.rows);
   const lastAmounts = useMemo(() => {
     const amounts = {};
     for (const p of Array.isArray(ctx.lastVisit?.products) ? ctx.lastVisit.products : []) {
@@ -352,6 +352,9 @@ function useProductRows(ctx) {
     }
     return amounts;
   }, [ctx.lastVisit]);
+  const [rows, setRows] = useDraftRows('rows', ctx.rows, {
+    products: ctx.products, build: (product) => productRow(product, { last: lastAmounts[String(product.id)] || null, added: true, ctx }),
+  });
   const updateRow = useCallback((productId, patch) => {
     setRows((prev) => prev.map((row) => {
       if (row.productId !== productId) return row;
@@ -520,7 +523,7 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
   const locked = submissionHolds(submission) || wrapChecking;
 
   return (
-    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={suspended} {...frameProps}>
+    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={suspended} {...frameProps} draft={{ service, operatorId, submission }}>
       <SheetHeader bodyContact titleId={titleId} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} />
       <SheetBody service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled === true} onWrapChecking={setWrapChecking} />
     </FastCompleteFrame>
@@ -558,7 +561,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   const { rows } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState({ note: '', customerHome: initialCustomerHomeOf(service, DEFAULT_CUSTOMER_HOME) });
+  const [form, setForm] = useDraftState('form', { note: '', customerHome: initialCustomerHomeOf(service, DEFAULT_CUSTOMER_HOME) });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
   const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), []);

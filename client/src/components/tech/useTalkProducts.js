@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sheetRowsOf } from './FastCompleteBothVisits';
 import { NO_TALK, pickedRows, sizedHouseMix, withTalkRules } from '../../lib/talk-products';
 import { isEditableOneTapUndoDraft } from './fastCompleteOneTap';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 /** The sheet's context and the talk rules: `{ ctx, talk }`, `talk` is NO_TALK on every other visit. */
 export function useTalkSheet({ ctx, service, enabled, makeRow }) {
@@ -34,10 +35,10 @@ export function useTalkSheet({ ctx, service, enabled, makeRow }) {
 }
 
 // Runs `read` once for the same words, when a dictation ends or the technician leaves the box.
-function useReadWhenSaid({ enabled, note, dictationPending, read }) {
+function useReadWhenSaid({ enabled, note, dictationPending, read, readNote }) {
   const latest = useRef(null);
   latest.current = { enabled, note, dictationPending, read };
-  const tried = useRef('');
+  const tried = useRef(readNote || ''); // a restored note was read before
   const run = useCallback(() => {
     const now = latest.current;
     const said = String(now.note || '').trim();
@@ -60,7 +61,7 @@ function useReadWhenSaid({ enabled, note, dictationPending, read }) {
  */
 export function useNoteProductRead({ talk, ctx, products, productVoice, note, writing, oneBreath, dictationPending, method, hasAmount }) {
   const [preReading, setPreReading] = useState(false);
-  const [readNote, setReadNote] = useState(null);
+  const [readNote, setReadNote] = useDraftState('readNote', null);
   // Reads now, and answers the rows as they then stand.
   const readProducts = async () => {
     setPreReading(true);
@@ -77,7 +78,7 @@ export function useNoteProductRead({ talk, ctx, products, productVoice, note, wr
     return filled;
   };
   const enabled = talk.on && !!productVoice.read && !oneBreath.enabled && !preReading && !writing;
-  const onBlur = useReadWhenSaid({ enabled, note, dictationPending, read: readProducts });
+  const onBlur = useReadWhenSaid({ enabled, note, dictationPending, read: readProducts, readNote });
   // Talk-first shows a failed read as one line, with a Retry while there is a reader to ask.
   const noteVoice = talk.on ? { ...productVoice, failedLine: true, retry: productVoice.read ? readProducts : null, retrying: preReading } : productVoice;
   return { preReading, readNote, setReadNote, readProducts, noteVoice, onNoteBlur: talk.on ? onBlur : undefined };

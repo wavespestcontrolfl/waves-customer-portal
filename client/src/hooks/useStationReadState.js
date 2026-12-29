@@ -4,8 +4,9 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { INITIAL_READ_STATE, readStatusFor, stationReadReducer } from '../lib/station-read-state';
 
-export default function useStationReadState(note) {
-  const [state, dispatch] = useReducer(stationReadReducer, INITIAL_READ_STATE);
+// `opensOn`: the state a kept draft comes back with. A read that never answered is asked again.
+export default function useStationReadState(note, opensOn) {
+  const [state, dispatch] = useReducer(stationReadReducer, opensOn ? { ...opensOn, attempt: opensOn.attempt?.status === 'reading' ? null : opensOn.attempt } : INITIAL_READ_STATE);
   const stateRef = useRef(state);
   const noteRef = useRef(note);
   noteRef.current = note;
@@ -16,6 +17,7 @@ export default function useStationReadState(note) {
   }, []);
   useEffect(() => { send({ type: 'noteChanged', note }); }, [note, send]);
   return {
+    state,
     status: readStatusFor(state, note),
     send,
     // The status of the CURRENT note right now, for calls that land after a render.
