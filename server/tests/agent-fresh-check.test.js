@@ -105,6 +105,11 @@ test('a new ruling is told once, and only when it touches the work', () => {
   expect(said).not.toContain('glue-boards');
   expect(check('tick', work, now + TICK_MS)).toEqual([]);
   expect(push().status).toBe(0);
+  note('no-red-icons', 'Changed: `a.js` keeps them.'); // a new version is a new ruling
+  expect(check('tick', work, now + 2 * TICK_MS).join()).toContain('no-red-icons');
+  commit(work, 'shared/mix-rules.cjs', 'mine');
+  note('one-tank', 'See `shared/mix-rules.cjs`.');
+  expect(push().stderr).toContain('one-tank');
 });
 
 test('a dead network is said once and lets work go on; a folder without git is quiet', () => {

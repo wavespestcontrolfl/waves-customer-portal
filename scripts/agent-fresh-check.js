@@ -59,7 +59,7 @@ function stateFile(cwd) {
   return dir && path.join(dir, 'agent-fresh-check.json');
 }
 
-const NOTHING_TOLD = { files: {}, notes: [], checkedAt: 0 };
+const NOTHING_TOLD = { files: {}, checkedAt: 0 };
 
 function readState(file) {
   try {
@@ -69,13 +69,15 @@ function readState(file) {
   }
 }
 
+const versions = (cwd, main, files) => Object.fromEntries(files.map((name) => [name, git(cwd, ['rev-parse', '--verify', '--quiet', `${main}:${name}`]) || 'deleted']));
+
 /** The version on main of each file that both main and this branch changed, when the branch does not have main's change yet. */
 function sharedFiles(cwd, main) {
   const base = git(cwd, ['merge-base', 'HEAD', main]);
   if (!base) return {};
   const mine = new Set([...names(cwd, base, 'HEAD'), ...names(cwd, 'HEAD')]);
   const both = names(cwd, base, main).filter((name) => mine.has(name) && !RULES_RX.test(name) && !SHARED_LISTS.has(name));
-  return Object.fromEntries(both.map((name) => [name, git(cwd, ['rev-parse', '--verify', '--quiet', `${main}:${name}`]) || 'deleted']));
+  return versions(cwd, main, both);
 }
 
 /** The telling words of a name: "client/src/BuyLists.jsx" gives "client" and "list". Short words say nothing. */
@@ -84,17 +86,17 @@ function wordsOf(name) {
     .map((word) => word.replace(/ies$/, 'y').replace(/s$/, '')).filter((word) => word.length > 3);
 }
 
-/** Decision notes main has and this branch does not, on the files or the subject the branch works on. */
+/** The version of each decision note main has and this branch does not, on the files or the subject the branch works on. */
 function notesOnThisWork(cwd, main) {
   const base = git(cwd, ['merge-base', 'HEAD', main]);
   const notes = base ? names(cwd, base, main).filter((name) => name.startsWith(`${NOTES}/2`)) : [];
-  if (!notes.length) return [];
-  const mine = [...names(cwd, base, 'HEAD'), ...names(cwd, 'HEAD')].filter((name) => /^(server|client|scripts)\//.test(name)).map((name) => path.basename(name));
+  if (!notes.length) return {};
+  const mine = [...names(cwd, base, 'HEAD'), ...names(cwd, 'HEAD')].filter((name) => !/^docs\/|\.md$/.test(name)).map((name) => path.basename(name));
   const branch = (git(cwd, ['branch', '--show-current']) || '').replace(/^[^/]*\//, '');
   const work = new Set([branch, ...mine].flatMap(wordsOf));
   const naming = mine.filter((name) => !name.startsWith('index.')).flatMap((name) => ['-e', name]);
   const named = new Set(naming.length ? lines(git(cwd, ['grep', '-lF', ...naming, main, '--', NOTES])).map((hit) => hit.slice(main.length + 1)) : []);
-  return notes.filter((note) => named.has(note) || new Set(wordsOf(path.basename(note, '.md')).filter((word) => work.has(word))).size > 1);
+  return versions(cwd, main, notes.filter((note) => named.has(note) || new Set(wordsOf(path.basename(note, '.md')).filter((word) => work.has(word))).size > 1));
 }
 
 function listed(found) {
@@ -149,12 +151,14 @@ function check(mode, cwd, now = Date.now()) {
   const seen = told.seen || git(cwd, ['merge-base', 'HEAD', main]) || main;
   // Files are compared by their version on main, not by when main moved: the branch may start on one later.
   const shared = sharedFiles(cwd, main);
+  const notes = notesOnThisWork(cwd, main);
+  const untold = (now) => Object.keys(now).filter((name) => now[name] !== told.files[name]);
   const found = {
     rules: names(cwd, seen, main).filter((name) => RULES_RX.test(name)),
-    files: Object.keys(shared).filter((name) => shared[name] !== told.files[name]),
-    notes: notesOnThisWork(cwd, main).filter((name) => !told.notes.includes(name)),
+    files: untold(shared),
+    notes: untold(notes),
   };
-  save({ seen: main, files: { ...told.files, ...shared }, notes: [...told.notes, ...found.notes], lost });
+  save({ seen: main, files: { ...told.files, ...shared, ...notes }, lost });
   return warn.concat(mode === 'start' ? startText(cwd, main, found) : report(found));
 }
 
