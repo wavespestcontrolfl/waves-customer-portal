@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback } from "../../../components/ui";
+import useKeptRead from "../../../hooks/useKeptRead";
+import { HoldUntilFresh } from "../../../hooks/usePhoneListReturn";
 
 // Calls `read`, and again when `key` changes or `reload` is called. Only the newest call
 // may answer, so a slow answer for an earlier choice is dropped, and a failed read reports
@@ -26,6 +28,24 @@ export function useSeoRead(read, key = "") {
     };
   }, [key, attempt]);
   return { ...state, reload };
+}
+
+// As useSeoRead, and the view opens again on its last answer (contract rule 28). `name` is the view, `key` the choice inside it.
+// Until the server answers, `known` is false: show the answer in SeoKept, which locks it.
+export function useSeoKept(name, read, key = "", enabled = true) {
+  const kept = useKeptRead(`seo:${name}|${key}`, read, { anyWidth: true, enabled });
+  return { ...kept, data: kept.value ?? null, error: kept.error?.message || "", loading: !kept.fresh && !kept.error, reload: kept.reread };
+}
+
+// The answer of a useSeoKept read, or that it is on its way or failed.
+export function SeoKept({ read, what, children }) {
+  if (read.data == null) return <SeoReadState read={read} what={what} />;
+  return (
+    <>
+      <SeoRefreshFailed read={read} what={what} />
+      <HoldUntilFresh held={!read.known}><div className="flex flex-col gap-4">{children}</div></HoldUntilFresh>
+    </>
+  );
 }
 
 // What a view shows while `read` has no answer it can use: the wait, or that the read
