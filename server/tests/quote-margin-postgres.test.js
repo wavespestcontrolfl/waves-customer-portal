@@ -115,6 +115,38 @@ postgres('the margin of a proposed price (live Postgres)', () => {
     expect(two.cost_per_visit.products).toBe(1.5);
   });
 
+  it('prices a nine-visit lawn by its round, not by the month', async () => {
+    const lawn = { serviceType: 'Lawn Care', sizes: { lawn: 5000 }, visitsPerYear: 9 };
+    const usesDimension = async (asked) => (await quote({ ...lawn, ...asked })).where_from.product_prices.some(({ product }) => /Dimension/.test(product));
+    // February 15 is round 2, which takes the April step; April 15 is round 3, which takes February's.
+    expect(await usesDimension({ months: [2] })).toBe(true);
+    expect(await usesDimension({ months: [4] })).toBe(false);
+    expect(await usesDimension({ months: [2], visitsPerYear: 12 })).toBe(false);
+    const [nine, twelve] = [await quote({ ...lawn, months: [2] }), await quote({ ...lawn, months: [2], visitsPerYear: 12 })];
+    expect(nine.notes.join(' ')).toContain('goes by rounds');
+    expect(twelve.notes.join(' ')).not.toContain('goes by rounds');
+    const commercial = await quote({ ...lawn, serviceType: 'Commercial Lawn Care', visitsPerYear: 9 });
+    expect(commercial.notes.join(' ')).not.toContain('goes by rounds');
+  });
+
+  it("takes a mosquito plan's own list by its visits a year", async () => {
+    const from = async (visitsPerYear) => (await quote({ serviceType: 'Mosquito Control Service', visitsPerYear, sizes: { lot: 10000 } })).where_from.products;
+    expect((await quote({ serviceType: 'Mosquito Control Service', visitsPerYear: 12 })).notes.join(' ')).toContain('No size was given');
+    expect(await from(12)).toContain('Monthly Plan');
+    expect(await from(9)).toContain('Seasonal Plan');
+    expect(await from(1)).toContain('Essential Barrier');
+  });
+
+  it('leaves a finished visit out of the average when a product on it has no cost', async () => {
+    const shrub = { serviceType: 'Tree & Shrub Care', visitsPerYear: 6 };
+    await visit('Tree & Shrub Care Service', { revenue: 90, products_cost: 0 });
+    expect(await quote(shrub)).toMatchObject({ margin_pct: null, cost_per_visit: { products: null } });
+    await visit('Tree & Shrub Care Service', { revenue: 90, products_cost: 7 });
+    const answer = await quote(shrub);
+    expect(answer.cost_per_visit.products).toBe(7);
+    expect(answer.notes.join(' ')).toContain('1 finished visits are left out');
+  });
+
   it('gives no margin when a cost is not known', async () => {
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: null });
     const noPrice = await quote();

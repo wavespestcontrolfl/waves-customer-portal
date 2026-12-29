@@ -14,11 +14,13 @@
  */
 const { addETDays, etDateString } = require('../utils/datetime-et');
 const pricingEngine = require('./pricing-engine');
+const { LAWN_ROUNDS_9 } = require('./lawn-rounds');
 const { averageProducts, costOf } = require('./customer-margins');
 const jobCosting = require('./job-costing');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { PLANNED_DRIVE_MINUTES, quotedProducts } = require('./planned-costs');
 const { pricedVisits, serviceKeyOf, serviceName } = require('./real-margins');
+const { lawnRoundsSeriesPattern } = require('./recurring-appointment-seeder');
 
 const FEW_VISITS = 10; // the Margins screen's own line for "too few visits"
 const SETTINGS = { global_labor_rate: 'labor rate', global_drive_time: 'drive time', global_admin_annual: 'office fee' };
@@ -42,7 +44,8 @@ async function lastYear(db, now) {
 async function productsByMonth(db, quote, year) {
   const planned = await quotedProducts(db, quote);
   if (planned) return { ...planned, from: planned.list };
-  const own = year.visits.filter((visit) => visit.key === quote.key);
+  const done = year.visits.filter((visit) => visit.key === quote.key);
+  const own = done.filter((visit) => !visit.noProducts && visit.listed.every((used) => Number(used.line) > 0 || Number(used.unit_cost) > 0)); // a product nobody costed is not free
   const average = averageProducts(own).get(quote.key) ?? null;
   return {
     months: quote.months.map((month) => ({ month, cents: average })),
@@ -50,6 +53,7 @@ async function productsByMonth(db, quote, year) {
     missing: [],
     from: own.length ? `average of ${own.length} finished ${serviceName(quote.key)} visits, ${year.from} to ${year.to}` : 'none on file',
     few: own.length < FEW_VISITS,
+    leftOut: done.length - own.length,
   };
 }
 
@@ -66,12 +70,19 @@ async function settingDates(db) {
   return Object.fromEntries(rows.map((row) => [SETTINGS[row.config_key], row.day]));
 }
 
-function minutesIn(quote, month, now) {
+/** The visits as they would be booked, on the 15th of each month. A home's nine-visit lawn plan goes by rounds, not months (lawn-rounds.js). */
+function bookedVisits({ key, serviceType, visitsPerYear, months }, now) {
+  const { pattern } = key === 'lawn' && visitsPerYear === 9 ? lawnRoundsSeriesPattern({ serviceType, pattern: 'every_6_weeks', visitsPerYear }) : {};
+  return months.map((month) => ({
+    month, service_type: serviceType, scheduled_date: `${etDateString(now).slice(0, 4)}-${String(month).padStart(2, '0')}-15`, recurring_pattern: pattern,
+  }));
+}
+
+function minutesOf(quote, visit) {
   if (quote.minutesOnJob > 0) return quote.minutesOnJob;
   const { home, ground, lawn, beds } = quote.sizes;
-  const scheduled_date = `${etDateString(now).slice(0, 4)}-${String(month).padStart(2, '0')}-15`; // a spreader month takes less time
   return jobCosting.standardLaborMinutesFor({
-    service_type: quote.serviceType, scheduled_date, property_sizing: { homeSqFt: home, groundSqFt: ground || home, turfSqFt: lawn, bedSqFt: beds },
+    ...visit, property_sizing: { homeSqFt: home, groundSqFt: ground || home, turfSqFt: lawn, bedSqFt: beds },
   });
 }
 
@@ -80,6 +91,9 @@ function notesFor(quote, { products, year, minutes }) {
     minutes.includes(null) && 'This service has no standard time. Ask again with minutes_on_job.',
     products.missing.length && `No price or amount on file for: ${products.missing.join(', ')}. The products cost is not known.`,
     !products.missing.length && products.months.some(({ cents }) => cents == null) && 'No products cost is on file for this service.',
+    quote.booked[0].recurring_pattern === LAWN_ROUNDS_9 && 'A nine-visit lawn goes by rounds. Each month here is the round its 15th falls in.',
+    products.leftOut > 0 && `${products.leftOut} finished visits are left out of the products average: a product on them has no cost, or none was logged.`,
+    products.noSize && 'No size was given for the area this service treats, so the products are the stored amount for a standard one.',
     products.few && `The products cost comes from fewer than ${FEW_VISITS} visits.`,
     quote.visitsPerYear === 1 && 'The whole yearly office fee is on this one visit.',
     `Pricing > Margins plans ${PLANNED_DRIVE_MINUTES} minutes of driving and has no office fee in a service. Do not compare its margins with this one.`,
@@ -90,11 +104,12 @@ function notesFor(quote, { products, year, minutes }) {
 
 async function readQuoteMargin(db, asked, now) {
   const quote = { ...asked, key: serviceKeyOf({ service_type: asked.serviceType, revenue: asked.price }) };
+  quote.booked = bookedVisits(quote, now);
   const { ADMIN_ANNUAL, MARGIN_FLOOR } = pricingEngine.constants.GLOBAL;
   const rate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
   const year = await lastYear(db, now);
   const products = await productsByMonth(db, quote, year);
-  const minutes = quote.months.map((month) => minutesIn(quote, month, now));
+  const minutes = quote.booked.map((visit) => minutesOf(quote, visit));
   const billed = toCents(quote.price);
   const atRate = (spent) => (spent / 60) * rate * 100;
   const drive = atRate(jobCosting.standardDriveMinutes());

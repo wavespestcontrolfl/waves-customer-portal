@@ -147,7 +147,7 @@ Use for: "what would we make at $89 a visit?", "margin on a proposed quote", "is
         service_type: { type: 'string', description: 'The service as it is booked, e.g. "Quarterly Pest Control", "Lawn Care"' },
         price_per_visit: { type: 'number', exclusiveMinimum: 0, description: 'Dollars for one visit, after discounts, before tax' },
         visits_per_year: { type: 'integer', minimum: 1, maximum: 52, description: '1 for a one-time job. Lawn plans are 6, 9 or 12' },
-        months: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 12 }, description: 'Months of the visits, 1 to 12. For a year give every visit month. Default: this month' },
+        months: { type: 'array', items: { type: 'integer', minimum: 1, maximum: 12 }, description: 'Months of the visits, 1 to 12. For a year give every visit month; for a nine-visit lawn 1, 2, 3, 5, 6, 7, 9, 10, 11, one in each round. Default: this month' },
         home_sqft: { type: 'number' },
         ground_floor_sqft: { type: 'number', description: 'Only when the home has more than one floor' },
         lawn_sqft: { type: 'number' },

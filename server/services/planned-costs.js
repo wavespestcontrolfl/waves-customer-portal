@@ -120,13 +120,14 @@ async function productsAhead(db, { lawn, listed }) {
 
 const LAWN_PLANS = [6, 9, 12]; // applications a year
 
-async function quotedLawn(db, { months, visitsPerYear, grass, sizes }) {
+async function quotedLawn(db, { booked, visitsPerYear, grass, sizes }) {
   const program = LAWN_PLANS.includes(visitsPerYear) && sizes.lawn > 0 && !isBahiaGrass(grass) ? await pricedLawnProgram(db) : null;
   if (!program) return null;
   const steps = [];
-  for (const month of months) {
-    const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], null, visitsPerYear, { trackKey: TRACK });
-    steps.push({ ...program.steps.get(stepKey(step)), month });
+  for (const { month, ...visit } of booked) {
+    const step = engine.roundRouting(visit, TRACK)?.month || month; // nine visits go by round, as in productsAhead
+    const { visit: recipe } = await engine.visitForPlan(db, program.visits[step - 1], visit, visitsPerYear, { trackKey: TRACK });
+    steps.push({ ...program.steps.get(stepKey(recipe)), month });
   }
   return {
     months: steps.map(({ month, per1000, missing }) => ({ month, cents: missing.length ? null : Math.round((per1000 * sizes.lawn) / 10) })),
@@ -136,14 +137,18 @@ async function quotedLawn(db, { months, visitsPerYear, grass, sizes }) {
   };
 }
 
-async function quotedList(db, { months, serviceType, sizes }) {
-  const visit = { service_type: serviceType, home_sqft: sizes.home, lot_sqft: sizes.lot, bed_sqft: sizes.beds };
+// The catalog keys that pick a mosquito plan's own list, by visits a year (tech-scorecard-siteone-use.js).
+const MOSQUITO_PLANS = { 9: 'mosquito_seasonal', 12: 'mosquito_monthly' };
+
+async function quotedList(db, { key, months, serviceType, visitsPerYear, sizes }) {
+  const service_key_snapshot = key === 'mosquito' ? MOSQUITO_PLANS[visitsPerYear] : null;
+  const visit = { service_type: serviceType, service_key_snapshot, home_sqft: sizes.home, lot_sqft: sizes.lot, bed_sqft: sizes.beds };
   const { rows, areaSqFt } = await usageOfVisit(visit, indexUsageRows(await readUsageRows(db)), db);
   if (!rows.length) return null;
   const priced = rows.map((row) => ({ ...row, ...costLineFromUsage(row, areaSqFt) }));
   const missing = priced.filter((row) => !row.source).map((row) => row.product_name);
   const cents = missing.length ? null : Math.round(sum(priced, (row) => row.cost) * 100);
-  return { months: months.map((month) => ({ month, cents })), ids: rows.map((row) => row.product_id), missing, list: `stored amounts for ${rows[0].service_type}` };
+  return { months: months.map((month) => ({ month, cents })), ids: rows.map((row) => row.product_id), missing, list: `stored amounts for ${rows[0].service_type}`, noSize: !(areaSqFt > 0) && rows.some((row) => Number(row.usage_per_1000sf) > 0) };
 }
 
 /** What one visit of a quote should use, in whole cents for each month asked, for a home not on file. Null when the service has no plan. */
