@@ -25,6 +25,8 @@ const MAX_TRANSCRIPT_CHARS = 1500;
 const PAST_SOURCES = Object.freeze(['voice', 'legacy_call', 'sms', 'email', 'estimate_sent', 'estimate_accepted', 'estimate_declined']);
 const PAST_ROWS = 30;
 const BILLS = 6;
+const QUOTES = 3;
+const QUOTE_DAYS = 60;
 // The part of a visit line that tells the texting agent how to answer by text.
 const TEXTING_INSTRUCTION_RE = /\s+\u2014 (?:apologize|you may say)[\s\S]*$/;
 
@@ -82,6 +84,15 @@ async function loadBills(customerId) {
     .select('invoice_number', 'created_at', 'service_date', 'status', 'line_items', 'total');
 }
 
+// Each estimate as it stands today. Estimates get extended, so an end date in an older reminder is often wrong.
+async function loadQuotes(customerId) {
+  const rows = await db('estimates').where({ customer_id: customerId }).whereNull('archived_at').whereIn('status', ['sent', 'viewed', 'expired'])
+    .where('sent_at', '>', new Date(Date.now() - QUOTE_DAYS * 86400000)).orderBy('sent_at', 'desc').limit(QUOTES);
+  const shown = await Promise.all(rows.map(async (row) => !require('../../utils/estimate-claim-sql').estimateOffCustomerSurface(row)
+    && require('../pricing-authority-gate').estimateDeliverableUnderGate(db, row)));
+  return rows.filter((_, index) => shown[index]);
+}
+
 function billLines(bills) {
   return bills.map((bill) => {
     const items = (typeof bill.line_items === 'string' ? JSON.parse(bill.line_items) : bill.line_items) || [];
@@ -105,14 +116,17 @@ async function loadTextingFacts(context) {
   const customerId = context?.customer?.id;
   if (!customerId) return '';
   const drafter = require('../sms-shadow-drafter');
-  const [returnVisits, past, bills] = await Promise.all([
+  const [returnVisits, past, bills, quotes] = await Promise.all([
     drafter.fetchReserviceFactState({ customerId }),
     require('../customer-history').listCustomerTimeline(db, customerId, { limit: String(PAST_ROWS) }, { only: PAST_SOURCES, visitsThrough: etDateString() }),
     loadBills(customerId),
+    loadQuotes(customerId),
   ].map((read) => read.catch((err) => { logger.warn(`[email-texting-facts] a read failed, its facts are left out: ${err.message}`); return null; })));
   const sections = [
     ['VISITS AND OPEN PROMISES', () => visitLines(context)],
     ['MONEY (finished sentences from the records)', () => moneyLines(context)],
+    ['ESTIMATES WE SENT, as they stand today (an end date in an older message is out of date; never offer to extend one)',
+      () => (quotes || []).map((quote) => require('./open-lead-facts').estimateLine(quote, new Date()))],
     ['RECENT BILLS, what each was for', () => billLines(bills || [])],
     ['FINISHED VISITS, newest first', () => historyLines(context)],
     ['SERVICE REPORT EMAILS', () => (drafter.reportDeliverySentences(context.reportDeliveries) || []).map((text) => `- ${text}`)],

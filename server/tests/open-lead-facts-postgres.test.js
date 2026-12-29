@@ -53,7 +53,7 @@ const email = (over = {}) => ({
     expect(text).toMatch(/includes .*Pest Control/);
     expect(text).toContain('Lawn Care');
     expect(text).toMatch(/Dec(ember)? 21/);
-    expect(text).toContain('open:');
+    expect(text).toMatch(/open until \w+, \w+ \d+.*: they can approve it/);
     expect(text).not.toMatch(/\$|99|Palm St/);
   });
 

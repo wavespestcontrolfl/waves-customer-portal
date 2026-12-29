@@ -72,7 +72,8 @@ function estimateLine(estimate, now) {
   return `- ${[
     names.length ? `includes ${names.join(', ')}` : 'services not listed here',
     `sent ${formatETDayDate(new Date(estimate.sent_at))}`,
-    expired ? 'EXPIRED: it needs a new one before they can approve it' : 'open: they can approve it from the estimate we sent',
+    expired ? 'EXPIRED: it needs a new one before they can approve it'
+      : `open${expires ? ` until ${formatETDayDate(expires)}` : ''}: they can approve it from the estimate we sent`,
   ].join(' | ')}`;
 }
 
@@ -113,4 +114,4 @@ async function withOpenLeadFacts(prompt, { email, customer, tone, leadId }) {
   return facts ? { ...prompt, system: `${prompt.system}\n${facts}` } : prompt;
 }
 
-module.exports = { loadOpenLeadFacts, withOpenLeadFacts };
+module.exports = { estimateLine, loadOpenLeadFacts, withOpenLeadFacts };
