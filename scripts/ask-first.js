@@ -31,6 +31,7 @@ const FILLER = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'ar
 const SHOWN = 8;
 const NEAR = 300; // words further apart than this are two subjects in one long paragraph
 const FILES_SHOWN = 5;
+const PRS_SHOWN = 12;
 const LINE = 320;
 
 // A git hook sets GIT_DIR, which would aim these commands at the wrong tree.
@@ -267,8 +268,9 @@ async function merges(gh, repo, words, file) {
 // ── the answer ──────────────────────────────────────────────────────────
 
 /** The file the question names, when it names one. It may be gone from main already. */
-function askedFile(tracked, query) {
-  if (/\s/.test(query) || !/\.\w+$/.test(query)) return null;
+function askedFile(root, tracked, asked) {
+  if (/\s/.test(asked) || !/\.\w+$/.test(asked)) return null;
+  const query = path.normalize(path.isAbsolute(asked) ? path.relative(root, asked) : asked);
   const matches = tracked.filter((file) => file === query || file.endsWith(`/${query}`));
   return { file: matches.length === 1 ? matches[0] : query, live: matches.length === 1, matches };
 }
@@ -318,7 +320,7 @@ function matchingFiles(tracked, words) {
 
 async function look(root, query, { gh = ghJson, repo, fetched, today }) {
   const tracked = git(root, ['ls-tree', '-r', '--name-only', MAIN]).split('\n').filter(Boolean);
-  const asked = askedFile(tracked, query);
+  const asked = askedFile(root, tracked, query);
   const words = stems(asked ? path.basename(asked.file).replace(/\.\w+$/, '') : query);
   if (!words.length) return 'Give a few words about the topic, or one file.';
   const files = asked ? asked.matches : matchingFiles(tracked, words);
@@ -338,7 +340,10 @@ async function look(root, query, { gh = ghJson, repo, fetched, today }) {
   ];
   const prLine = (pr) => `#${pr.number} ${pr.title}${pr.same.length ? ` (changes ${pr.same.slice(0, 3).join(', ')})` : ''}`;
   const github = await Promise.all([
-    fromGitHub('OPEN PRS ON THIS', async () => (await openPrs(gh, repo, asked ? [] : words, files.slice(0, FILES_SHOWN))).map(prLine)),
+    fromGitHub('OPEN PRS ON THIS', async () => {
+      const prs = await openPrs(gh, repo, asked ? [] : words, files);
+      return [...prs.slice(0, PRS_SHOWN).map(prLine), ...(prs.length > PRS_SHOWN ? [`${prs.length - PRS_SHOWN} more. Use narrower words to see them.`] : [])];
+    }),
     fromGitHub('LAST MERGES', () => merges(gh, repo, words, asked?.file)),
   ]);
   return [...out, ...github.flat()].join('\n');

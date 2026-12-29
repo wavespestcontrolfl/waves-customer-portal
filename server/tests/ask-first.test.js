@@ -19,6 +19,7 @@ const FILES = {
   'server/config/feature-gates.js': 'const a = process.env.GATE_TRENCHING_CARD;\n',
   'server/services/estimate-deposits.js': '/**\n * New deposits are permanently\n * retired (owner ruling 2026-08-10).\n */\nmodule.exports = {};\n',
   'server/routes/pay.js': "const d = require('../services/estimate-deposits');\n",
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`server/services/walnut-${'x'.repeat(n)}.js`, `module.exports = ${n};\n`])),
   'server/services/lonely-report.js': 'module.exports = 1;\n',
 };
 
@@ -43,6 +44,7 @@ async function gh([route]) {
   // Each list has a full first page of other things, and what matters on the second.
   const second = route.endsWith('&page=2');
   if (route.includes('/files')) {
+    if (route.includes('/8/')) return [{ filename: 'server/services/walnut-xxxxxx.js' }];
     if (!route.includes('/7/')) return [];
     return second ? [{ filename: 'server/services/estimate-deposits.js' }] : Array(100).fill({ filename: 'other.js' });
   }
@@ -101,6 +103,21 @@ test('a file shows the open PRs that change it, its merges and whether anything 
   expect(out).toContain('2026-08-10 Retire deposits (#5)');
   expect(await ask('lonely-report.js')).toContain('it may not be in use');
   expect(await ask('server/services/gone.js')).toContain('server/services/gone.js is not on main');
+});
+
+test('an open PR on a matching file past the five shown still counts', async () => {
+  const out = await ask('walnut');
+  expect(out).toContain('FILES (5 of 6)');
+  expect(out).toContain('#8 Trenching card (changes server/services/walnut-xxxxxx.js)');
+});
+
+test('a file may be written with ./ or its full path', async () => {
+  const file = 'server/services/estimate-deposits.js';
+  for (const asked of [`./${file}`, path.join(root, file)]) {
+    const out = await ask(asked);
+    expect(out).toContain('retired (owner ruling 2026-08-10)');
+    expect(out).toContain(`#7 Tidy payments (changes ${file})`);
+  }
 });
 
 test('a part that could not be read says so instead of reading as nothing found', async () => {
