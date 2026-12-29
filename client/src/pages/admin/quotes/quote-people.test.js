@@ -58,6 +58,16 @@ describe("who is one person", () => {
     expect(group({ leads: [lead("l1", { ...name, ...a }), lead("l2", { ...name, ...b })] })).toHaveLength(2);
   });
 
+  it("never joins two customers through a lead that has none", () => {
+    const ann = { phone: "+19415550101", first_name: "Ann", last_name: "Lee" };
+    const leads = [lead("a", { ...ann, customer_id: "c1" }), lead("none", ann), lead("b", { ...ann, customer_id: "c2" })];
+    for (const order of [leads, [...leads].reverse(), [leads[1], leads[0], leads[2]]]) {
+      const people = group({ leads: order });
+      expect(people).toHaveLength(2);
+      for (const p of people) expect(new Set(p.leads.map((l) => l.customer_id).filter(Boolean)).size).toBe(1);
+    }
+  });
+
   it("puts every estimate of a person in one row, and speaks for the one that is open", () => {
     const rows = [estimate("lost", { customerId: "c1", status: "declined", createdAt: "2026-12-24T15:00:00Z" }), estimate("open", { customerId: "c1" })];
     const [person, ...rest] = group({ found: [rows[1]], estimates: rows });

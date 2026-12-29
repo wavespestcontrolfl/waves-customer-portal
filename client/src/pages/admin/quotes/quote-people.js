@@ -27,16 +27,17 @@ export const isOutWithCustomer = (e) => Boolean(e) && !e.archivedAt && OUT.inclu
 const fullName = (lead) => [lead.first_name, lead.last_name].filter(Boolean).join(" ").trim().toLowerCase();
 const samePerson = (a, b) => a.id === b.id || Boolean((a.customer_id && a.customer_id === b.customer_id) || (fullName(a) && fullName(a) === fullName(b)));
 
-const onePerson = (a, b) => (a.customer_id && b.customer_id
-  ? a.customer_id === b.customer_id
-  : Boolean(phoneKey(a.phone)) && phoneKey(a.phone) === phoneKey(b.phone) && samePerson(a, b));
+const onePerson = (a, b) => (a.customer_id && a.customer_id === b.customer_id)
+  || (Boolean(phoneKey(a.phone)) && phoneKey(a.phone) === phoneKey(b.phone) && samePerson(a, b));
+// Two customers never share a row, whatever a lead with no customer has in common with both.
+const oneCustomer = (leads) => new Set(leads.map((lead) => lead.customer_id).filter(Boolean)).size < 2;
 
 // Someone who asked more than once is one row with all their open leads. A closed lead stays a row of its own.
 function leadGroups(leads) {
   const groups = [];
   new Map(leads.map((lead) => [lead.id, lead])).forEach((lead) => {
     const isOpen = (other) => !CLOSED_LEAD.includes(other.status);
-    const group = isOpen(lead) && groups.find(([first, ...rest]) => isOpen(first) && [first, ...rest].some((other) => onePerson(other, lead)));
+    const group = isOpen(lead) && groups.find((theirs) => isOpen(theirs[0]) && oneCustomer([...theirs, lead]) && theirs.some((other) => onePerson(other, lead)));
     if (group) group.push(lead);
     else groups.push([lead]);
   });

@@ -15,7 +15,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const { markLinkedLeadEstimateSent, markLinkedLeadEstimateViewed } = require('../services/lead-estimate-link');
-const { withLastCalled } = require('../services/estimate-call-list');
+const { leadByEstimateId, withLastCalled } = require('../services/estimate-call-list');
 
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
@@ -50,6 +50,18 @@ postgres('the lead behind a quote that went out (PostgreSQL)', () => {
     const sent = await sentQuote();
     await markLinkedLeadEstimateSent({ estimateId: sent, sendMethod: 'sms' });
     expect(await read(id)).toEqual({ status: 'estimate_sent', estimate_id: sent });
+  });
+
+  test('the quote left behind closes with that lead, and the draft sweep still sees it as untouched', async () => {
+    const old = await estimate({ status: 'send_failed', updated_at: hours(-30) });
+    const id = await lead({ estimate_id: old });
+    const sent = await sentQuote();
+    await markLinkedLeadEstimateSent({ estimateId: sent, sendMethod: 'sms' });
+    await mockTrx('leads').where({ id }).update({ status: 'lost' });
+    const lost = { leadId: id, leadStatus: 'lost' };
+    expect(Object.fromEntries(await leadByEstimateId(mockTrx, [old, sent]))).toEqual({ [old]: lost, [sent]: lost });
+    const { updated_at: touched } = await mockTrx('estimates').where({ id: old }).first('updated_at');
+    expect(touched.getTime()).toBeLessThan(hours(-29).getTime());
   });
 
   test('opening the new quote moves that lead too, when it belongs to the same customer', async () => {

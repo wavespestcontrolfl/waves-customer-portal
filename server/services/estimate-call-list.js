@@ -138,7 +138,7 @@ async function handledByEstimateId(database, estimates) {
 
 /**
  * The lead each estimate belongs to, so Quotes shows the person once (owner 2026-12-25). A lead still being worked
- * comes before a closed one, then the newest.
+ * comes before a closed one, then the newest. A quote that never went out and was replaced names its lead itself.
  *
  * @param {Function} database  knex-like handle
  * @param {string[]} ids  estimate ids
@@ -151,9 +151,14 @@ async function leadByEstimateId(database, ids) {
     .whereNull('deleted_at')
     .select('id', 'estimate_id', 'status')
     .orderBy('first_contact_at', 'desc');
+  const replaced = await database('estimates as e')
+    .join('leads as l', database.raw('l.id::text'), database.raw("e.estimate_data->>'replacedForLeadId'"))
+    .whereIn('e.id', ids)
+    .whereNull('l.deleted_at')
+    .select('l.id', 'e.id as estimate_id', 'l.status');
   const open = (row) => OPEN_LEAD_STATUSES.includes(row.status);
   const out = new Map();
-  for (const row of [...rows.filter(open), ...rows.filter((r) => !open(r))]) {
+  for (const row of [...rows.filter(open), ...rows.filter((r) => !open(r)), ...replaced]) {
     if (!out.has(row.estimate_id)) out.set(row.estimate_id, { leadId: row.id, leadStatus: row.status });
   }
   return out;

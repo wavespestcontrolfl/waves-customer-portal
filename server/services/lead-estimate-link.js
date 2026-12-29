@@ -694,6 +694,12 @@ async function linkRescuedLead(database, lead, estimate, performedBy) {
     .where(identityOf(lead))
     .update({ estimate_id: estimate.id, updated_at: new Date() });
   if (linked) {
+    // The quote it leaves behind keeps the lead's name on it, so it closes with that lead in Quotes
+    // (leadByEstimateId). updated_at stays: the draft sweep reads it as "nobody touched this".
+    if (lead.estimate_id) {
+      await database('estimates').where({ id: lead.estimate_id })
+        .update({ estimate_data: database.raw("jsonb_set(COALESCE(estimate_data, '{}'::jsonb), '{replacedForLeadId}', to_jsonb(?::text))", [lead.id]) });
+    }
     await database('lead_activities').insert({
       lead_id: lead.id,
       activity_type: 'estimate_created',
