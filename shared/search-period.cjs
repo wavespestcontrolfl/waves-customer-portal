@@ -66,6 +66,8 @@ function weekdayRun(which, name, { today, ahead }) {
 
 const DAYS_IN = { day: 1, week: 7, month: 30, year: 365 };
 
+// Only a calendar holds what is coming. Elsewhere "see you tomorrow" is what a message says.
+const COMING = /^(tomorrow|next)/i;
 const START = /^(in|since|before|after|during) /i;
 const PLAIN_MONTHS = MONTHS.filter((month) => !NAME_MONTHS.has(month)).join('|');
 
@@ -107,7 +109,8 @@ function firstRun(text, when) {
   let first = null;
   for (const [kind, pattern] of WAYS) {
     const found = pattern.exec(text);
-    const run = found && meaning(kind, found.slice(1).map((part) => part?.toLowerCase()), when);
+    if (!found || (!when.ahead && COMING.test(found[0]))) continue;
+    const run = meaning(kind, found.slice(1).map((part) => part?.toLowerCase()), when);
     if (!run) continue;
     // "in december 2025" starts at "december", as a way without the "in" does.
     const starts = found.index + (START.exec(found[0])?.[0].length || 0);

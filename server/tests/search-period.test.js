@@ -60,13 +60,13 @@ test('on a calendar a day with no year is the nearest one, and "this friday" is 
   expect(ahead('in january')).toEqual(['2027-01-01', '2027-01-31']);
   expect(ahead('this friday')).toEqual(['2027-01-01', '2027-01-01']);
   expect(ahead('2/30')).toEqual([null, null]);
-  expect(read('tomorrow')).toEqual(['2026-12-30', '2026-12-30', '']);
-  expect(read('next week')).toEqual(['2027-01-04', '2027-01-10', '']);
-  expect(read('next month')).toEqual(['2027-01-01', '2027-01-31', '']);
-  expect(read('next tuesday')).toEqual(['2027-01-05', '2027-01-05', '']);
+  expect(ahead('tomorrow')).toEqual(['2026-12-30', '2026-12-30']);
+  expect(ahead('next week')).toEqual(['2027-01-04', '2027-01-10']);
+  expect(ahead('next month')).toEqual(['2027-01-01', '2027-01-31']);
+  expect(ahead('next tuesday')).toEqual(['2027-01-05', '2027-01-05']);
 });
 
 // Names, house numbers and other numbers stay words.
-test.each(['may smith', 'jan smith', 'april', 'june allen', 'august way', '1450 main', '2/30', '13/40', '#12/19', 'bid 24/7', '941-555-0100', '555-1234', '100 days inn', 'marching', 'november@example.com', 'invoice_2026-12-01.pdf', '2026-12-01_invoice.pdf', 'invoice 2026-12-01.pdf', 'report.12/1/2026', '"last week"', ''])('%s is no date', (typed) => {
+test.each(['may smith', 'jan smith', 'april', 'june allen', 'august way', '1450 main', '2/30', '13/40', '#12/19', 'bid 24/7', '941-555-0100', '555-1234', '100 days inn', 'marching', 'november@example.com', 'see you tomorrow', 'next week', 'invoice_2026-12-01.pdf', '2026-12-01_invoice.pdf', 'invoice 2026-12-01.pdf', 'report.12/1/2026', '"last week"', ''])('%s is no date', (typed) => {
   expect(read(typed)).toEqual([null, null, typed]);
 });
