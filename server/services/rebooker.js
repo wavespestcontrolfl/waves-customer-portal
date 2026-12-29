@@ -514,6 +514,29 @@ async function rescheduleStopPin(trx, serviceId, service) {
   return null;
 }
 
+// The first visit of the technician's own route that overlaps [start, end) on `date`, for the single and the series move.
+function techRouteOverlap(trx, { date, techId, start, end, excludeIds }) {
+  return require('./visit-hold').excludeHeld(trx('scheduled_services')
+    .where('scheduled_date', date)
+    .where('technician_id', techId), 'scheduled_services')
+    .whereNotIn('id', excludeIds)
+    .whereNotIn('status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed'])
+    // Expired estimate-slot holds are dead weight until cleanup reclaims
+    // them — same active-reservation predicate slot-reservation.js uses, so
+    // a lapsed hold can't block a legitimate reschedule.
+    .where((q) => {
+      q.whereNull('reservation_expires_at')
+        .orWhereRaw('reservation_expires_at > NOW()');
+    })
+    // COALESCE the nullable window_end (same predicate as slot-reservation) —
+    // rows without an end time would otherwise never register as conflicts.
+    .whereRaw(
+      "window_start < ?::time AND COALESCE(window_end, window_start + ((COALESCE(NULLIF(estimated_duration_minutes, 0), 60)::text || ' minutes')::interval)) > ?::time",
+      [end, start],
+    )
+    .first('id');
+}
+
 // GATE_PICKER_ROUTE_OFFERS (scheduling/picker-route-offers.js): the customer pages pass `routeOffers`. The kept technician's
 // own booked stops the clock-only probes may leave out, because the whole route was just driven with the visit at its new
 // hour, under this move's locks. Every other caller, or an hour that does not prove: no ids.
@@ -2888,30 +2911,10 @@ class SmartRebooker {
         options, row: service, techId: keptTechId, date: newDateStr, windowStart: updates.window_start, windowEnd: occupancyGateEnd, excludeServiceIds: movedIds,
       });
       if (shouldRunKeptTechOverlap({ keptTechId, updates, occupancyGateEnd, useArrivalWindows, sharedHourAllowed, coVisitSameHourAllowed })) {
-        const overlap = await require('./visit-hold').excludeHeld(trx('scheduled_services')
-          .where('scheduled_date', newDateStr)
-          .where('technician_id', keptTechId), 'scheduled_services')
-          // Visit members move together (moveVisitAsUnit passes them in
-          // excludeServiceIds) — a chained sibling's OLD slot is not a
-          // conflict for the shifted primary (codex #3609 r1).
-          .whereNotIn('id', [...movedIds, ...routeProof.ids])
-          .whereNotIn('status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed'])
-          // Expired estimate-slot holds are dead weight until cleanup
-          // reclaims them — same active-reservation predicate
-          // slot-reservation.js uses, so a lapsed hold can't block a
-          // legitimate reschedule.
-          .where((q) => {
-            q.whereNull('reservation_expires_at')
-              .orWhereRaw('reservation_expires_at > NOW()');
-          })
-          // COALESCE the nullable window_end (same predicate as
-          // slot-reservation) — rows without an end time would otherwise
-          // never register as conflicts.
-          .whereRaw(
-            "window_start < ?::time AND COALESCE(window_end, window_start + ((COALESCE(NULLIF(estimated_duration_minutes, 0), 60)::text || ' minutes')::interval)) > ?::time",
-            [occupancyGateEnd, updates.window_start],
-          )
-          .first('id');
+        // Visit members move together (moveVisitAsUnit passes them in
+        // excludeServiceIds) — a chained sibling's OLD slot is not a
+        // conflict for the shifted primary (codex #3609 r1).
+        const overlap = await techRouteOverlap(trx, { date: newDateStr, techId: keptTechId, start: updates.window_start, end: occupancyGateEnd, excludeIds: [...movedIds, ...routeProof.ids] });
         if (overlap) {
           if (!overlapAdvisory) {
             throw Object.assign(new Error('That window conflicts with another job on the technician\'s route'), {
@@ -4819,23 +4822,9 @@ class SmartRebooker {
             anchorProof = await proveMovedHour(trx, {
               options, row: sib, techId: options.technicianId, date: String(date).split('T')[0], windowStart: updateData.window_start, windowEnd: anchorGateEnd, excludeServiceIds: probeExcludeIds,
             });
-            const leftOut = [sib.id, ...carry.partnerIds, ...anchorProof.ids];
-            const overlap = useArrivalWindows ? null : await require('./visit-hold').excludeHeld(trx('scheduled_services')
-              .where('scheduled_date', date)
-              .where('technician_id', options.technicianId), 'scheduled_services')
-              // Carried visit partners move with the anchor: their old slot is
-              // not a clash for it (the plain whereNot when nothing is carried).
-              [leftOut.length > 1 ? 'whereNotIn' : 'whereNot']('id', leftOut.length > 1 ? leftOut : sib.id)
-              .whereNotIn('status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed'])
-              .where((q) => {
-                q.whereNull('reservation_expires_at')
-                  .orWhereRaw('reservation_expires_at > NOW()');
-              })
-              .whereRaw(
-                "window_start < ?::time AND COALESCE(window_end, window_start + ((COALESCE(NULLIF(estimated_duration_minutes, 0), 60)::text || ' minutes')::interval)) > ?::time",
-                [anchorGateEnd, updateData.window_start],
-              )
-              .first('id');
+            // Carried visit partners move with the anchor: their old slot is
+            // not a clash for it.
+            const overlap = useArrivalWindows ? null : await techRouteOverlap(trx, { date, techId: options.technicianId, start: updateData.window_start, end: anchorGateEnd, excludeIds: [sib.id, ...carry.partnerIds, ...anchorProof.ids] });
             if (overlap) {
               if (!overlapAdvisory) {
                 throw Object.assign(new Error('That window conflicts with another job on the technician\'s route'), {

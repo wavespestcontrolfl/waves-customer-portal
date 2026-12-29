@@ -2912,9 +2912,8 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   const { routeCandidates, effectiveFunneled } = await applyRouteCheckWithFunnelFallback({ routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates, surface, noCustomerReads, confirmArgs: { lat, lng, duration, excludeServiceIds, today, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId } });
   const funnelSeedDate = resolveMakeRoomFunnelSeedDate(offerFunnel, effectiveFunneled);
   const addedHours = {
-    allowMakeRoom, makeRoomTargetStart, surface, noCustomerReads, verifiedOnly, lat, lng, duration, rangeFrom, rangeTo, excludeServiceIds,
-    offerFunnel, funnelSeedDate, zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes,
-    config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
+    allowMakeRoom, makeRoomTargetStart, surface, noCustomerReads, verifiedOnly, lat, lng, duration, rangeFrom, rangeTo, excludeServiceIds, offerFunnel, funnelSeedDate,
+    zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes, config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
   };
   const mrMap = await withDrivenHours(dedupeBestByStart(routeCandidates), routeOffers, addedHours);
   await maybeAddBookingMakeRoomSlot({ ...addedHours, candidateMap: mrMap });
@@ -3439,6 +3438,10 @@ function bookingPlacementSource(callbackVisit) {
   if (callbackVisit.isCallback !== false) return 'reservice';
   return callbackVisit.estimateGuard ? 'commercial_first_visit' : 'inspection';
 }
+
+const slotJustTaken = () => Object.assign(new Error('That time slot was just taken. Please pick another.'), {
+  statusCode: 409, isOperational: true, code: 'SLOT_TAKEN',
+});
 
 // createSelfBooking — the booking-commit operation behind POST /api/booking/confirm,
 // extracted so non-HTTP callers (e.g. the voice agent's confirm_booking tool) run the
@@ -5351,11 +5354,7 @@ async function createSelfBooking(payload = {}) {
       }
       const conflict = await conflictQuery.first('scheduled_services.id');
       if (conflict) {
-        throw Object.assign(new Error('That time slot was just taken. Please pick another.'), {
-          statusCode: 409,
-          isOperational: true,
-          code: 'SLOT_TAKEN',
-        });
+        throw slotJustTaken();
       }
 
       // commitGuard (internal caller only: services/mail/home-book.js, the new-home postcard page): the caller's own
@@ -5379,11 +5378,7 @@ async function createSelfBooking(payload = {}) {
       // stamps on its visit (`zone`, from callbackVisit.zoneAddress). Two commits that rebuilt the same new far-south
       // day before either inserted would otherwise send a second truck south (zone-day-funnel.js truckMayTakeDate).
       if (typeof callbackVisit?.slotGuard === 'function' && !(await callbackVisit.slotGuard(trx, { zone }))) {
-        throw Object.assign(new Error('That time slot was just taken. Please pick another.'), {
-          statusCode: 409,
-          isOperational: true,
-          code: 'SLOT_TAKEN',
-        });
+        throw slotJustTaken();
       }
 
       // Tech-blind occupancy backstop (ORDERING CONTRACT: every rung-1
@@ -5434,11 +5429,7 @@ async function createSelfBooking(payload = {}) {
         && bookClashesWaivable(globalClash, {
           technicianId: technician_id, grace: offerGrace, candidateStartMin: timeToMin(slot_start),
         }))) {
-        throw Object.assign(new Error('That time slot was just taken. Please pick another.'), {
-          statusCode: 409,
-          isOperational: true,
-          code: 'SLOT_TAKEN',
-        });
+        throw slotJustTaken();
       }
 
       // Verify the traffic-aware prepared proof under the existing tech-day

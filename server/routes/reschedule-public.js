@@ -1465,8 +1465,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       rangeFrom: date,
       rangeTo: date,
       config,
-      makeRoomTargetStart: startTime,
-      routeOffers: 'commit',
+      makeRoomTargetStart: startTime, routeOffers: 'commit',
     });
     const day = dayAvailability?.days?.find((d) => d.date === date);
     const slot = day?.slots?.find((s) => s.start_time === startTime);
@@ -1596,8 +1595,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
             sourceSurface: 'customer_web',
             ...holdRelease,
             disclosedFuturePlacementDays: req.body.disclosed_future_placement_days ?? null,
-            travelGap: true,
-            routeOffers: true,
+            travelGap: true, routeOffers: true,
             // Number each moved visit's day (stop numbers only; no road
             // purchase, no message). Arrival routing off: false.
             placeInRoute: bookingPlacesInRoute(),
@@ -1624,8 +1622,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
           {
             technicianId: slot.technician_id,
             seriesPolicy: 'single',
-            travelGap: true,
-            routeOffers: true,
+            travelGap: true, routeOffers: true,
             // Single-visit ONLY — see buildAvailabilityForService above.
             capacityPlacement: true,
             expect: { scheduled_date: svc.scheduled_date, window_start: svc.window_start },

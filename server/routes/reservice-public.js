@@ -623,8 +623,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       duration: catalog.durationMinutes,
       lanes: [lane],
       serviceIdentity,
-      makeRoomTargetStart: startTime,
-      routeOffers: 'commit',
+      makeRoomTargetStart: startTime, routeOffers: 'commit',
       onLocation: (location) => { rebuildLocation = location; },
     });
     const day = dayAvailability?.days?.find((d) => d.date === date);
@@ -658,8 +657,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
         serviceType: catalog.serviceType,
         durationMinutes: catalog.durationMinutes,
         expectedIdentity: serviceIdentity,
-        allowMakeRoom: slot.make_room === true,
-        routeOffers: slot.make_room !== true,
+        allowMakeRoom: slot.make_room === true, routeOffers: slot.make_room !== true,
         // The exact location the availability rebuild above resolved.
         ...(rebuildLocation ? { expectedLocation: { lat: rebuildLocation.lat, lng: rebuildLocation.lng } } : {}),
         // Clean re-service request storage (migration 20260927100000) — the
