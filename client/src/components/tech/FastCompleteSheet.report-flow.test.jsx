@@ -1190,16 +1190,16 @@ describe('complete and send', () => {
   });
 
   test('a product set to Perimeter spray by hand gets the optional trace step even when the note says spots', async () => {
-    const products = [...CATALOG, { id: 'gentrol', name: 'Gentrol IGR', category: 'Insecticide' }];
+    const products = [...CATALOG, { id: 'demand', name: 'Demand CS', category: 'Insecticide' }];
     await openSheet(makeRequest({ products }));
-    pickProduct(/^Gentrol IGR\b/);
-    const editor = screen.getByRole('group', { name: 'Gentrol IGR' });
+    pickProduct(/^Demand CS\b/);
+    const editor = screen.getByRole('group', { name: 'Demand CS' });
     fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: '1' } });
     await generate();
     expect(screen.getByRole('button', { name: 'Trace' })).toBeTruthy();
     // offered, never required (owner 2026-10-22)
-    expect(screen.queryByText('Trace where you sprayed: Gentrol IGR is a perimeter spray.')).toBeNull();
+    expect(screen.queryByText('Trace where you sprayed: Demand CS is a perimeter spray.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 
@@ -1219,23 +1219,23 @@ describe('complete and send', () => {
   });
 
   test('a way picked by hand for an added product stays when the note is read (codex r8)', async () => {
-    const products = [...CATALOG, { id: 'gentrol', name: 'Gentrol IGR', category: 'Insecticide' }];
+    const products = [...CATALOG, { id: 'demand', name: 'Demand CS', category: 'Insecticide' }];
     const request = makeRequest({
       products,
       facts: { ...FACTS, spray: 'perimeter' },
       trace: { enabled: true, treatmentZone: { linear_ft: 150, capture_mode: 'perimeter' } },
     });
     await openSheet(request);
-    pickProduct(/^Gentrol IGR\b/);
-    const editor = screen.getByRole('group', { name: 'Gentrol IGR' });
+    pickProduct(/^Demand CS\b/);
+    const editor = screen.getByRole('group', { name: 'Demand CS' });
     fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Spot treatment' }));
     fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: '1' } });
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const body = request.bodies('/complete')[0];
-    expect(body.products.find((product) => product.productId === 'gentrol')).toMatchObject({ applicationMethod: 'spot_treatment' });
-    expect(body.products.find((product) => product.productId === 'gentrol')).not.toHaveProperty('areaValue');
+    expect(body.products.find((product) => product.productId === 'demand')).toMatchObject({ applicationMethod: 'spot_treatment' });
+    expect(body.products.find((product) => product.productId === 'demand')).not.toHaveProperty('areaValue');
     expect(body.products.find((product) => product.productId === 'taurus')).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 150 });
   });
 

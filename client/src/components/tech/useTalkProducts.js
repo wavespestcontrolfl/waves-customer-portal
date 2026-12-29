@@ -16,19 +16,20 @@ export function useTalkSheet({ ctx, service, enabled, makeRow }) {
   return useMemo(() => {
     if (!on) return { ctx, talk: NO_TALK };
     const usualIds = new Set(ctx.rows.filter((row) => row.active).map((row) => String(row.productId)));
-    // The indoor spray waits on the sheet elsewhere; here it comes when it is said or picked, at its own rate.
-    const inside = ctx.rows.filter((row) => row.waiting).map((row) => ({ ...row, active: true, waiting: false }));
+    // The indoor sprays stand on the sheet off (owner 2026-12-29); one said or picked goes on at its own rate.
+    const waiting = ctx.rows.filter((row) => row.waiting);
+    const inside = waiting.map((row) => ({ ...row, active: true, waiting: false }));
     const mix = () => sizedHouseMix(ctx, makeRow);
     // On the sheet without a tap, so a corrected note can take it back off. One picked from the search is the technician's.
     const fromMix = () => mix().map((row) => ({ ...row, fromMix: true }));
     return {
-      ctx: { ...ctx, rows: fromMix().filter((row) => usualIds.has(String(row.productId))) },
+      ctx: { ...ctx, rows: [...fromMix().filter((row) => usualIds.has(String(row.productId))), ...waiting] },
       talk: {
         on: true,
         rowFor: (product) => [...fromMix(), ...inside].find((row) => String(row.productId) === String(product.id)) || null,
         pick: (product) => pickedRows([...mix(), ...inside], product),
         rules: (fill, note, rows) => withTalkRules(fill, { note, usualIds, mix: mix(), rows }),
-        planCtx: (sheetCtx) => ({ ...sheetCtx, rows: mix() }),
+        planCtx: (sheetCtx) => ({ ...sheetCtx, rows: [...mix(), ...waiting] }),
       },
     };
   }, [on, ctx, makeRow]);

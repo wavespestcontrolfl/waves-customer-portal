@@ -127,6 +127,35 @@ test('the words bring products sized for the home, with no tap to confirm each',
   expect(request.reads()).toHaveLength(1);
 });
 
+const INSIDE = [
+  { id: 'antapex', name: 'Atticus Antapex WSG', category: 'Insecticide', default_rate: '10-30', default_unit: 'g/gal', inventory_unit: 'g' },
+  { id: 'gentrol', name: 'Gentrol IGR', category: 'IGR', default_rate: '1', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz' },
+];
+const withInside = (products) => makeRequest({ products, context: { products: [...CATALOG, ...INSIDE] } });
+
+test('Antapex and Gentrol stand on the sheet off, and one said goes on at what a home usually takes (owner 2026-12-29)', async () => {
+  const box = await open(withInside([said('antapex', 'Antapex', { method: 'spot_treatment' })]));
+  for (const { name } of INSIDE) expect(line(name).textContent).toContain('Not used');
+  say(box, 'Did the usual and sprayed Antapex in the kitchen.');
+  await waitFor(() => expect(line('Atticus Antapex WSG').textContent).toContain('0.1 gal · 1 g'));
+  expect(line('Gentrol IGR').textContent).toContain('Not used');
+  expect(mixOn()).toEqual(MIX_NAMES);
+});
+
+test('an amount said for an inside spray stands', async () => {
+  const box = await open(withInside([said('antapex', '3 grams of Antapex', { amount: 3, unit: 'g', method: 'spot_treatment' })]));
+  say(box, 'Did the usual and 3 grams of Antapex inside.');
+  await waitFor(() => expect(line('Atticus Antapex WSG').textContent).toMatch(/(^|[^.\d])3 g/));
+  expect(line('Atticus Antapex WSG').textContent).not.toContain('0.1 gal');
+});
+
+test('a tap puts on Gentrol alone', async () => {
+  await open(withInside([]));
+  fireEvent.click(screen.getByRole('button', { name: 'Gentrol IGR — not used' }));
+  expect(line('Gentrol IGR').textContent).toContain('0.1 gal · 0.1 fl oz');
+  expect(line('Atticus Antapex WSG').textContent).toContain('Not used');
+});
+
 test('a one-time visit, which is not on the one-tap report, opens talk-first too', async () => {
   const visit = { ...VISIT, serviceType: 'One-Time Pest Control Service', serviceKey: 'one_time_pest_control', isRecurring: false };
   const box = await open(makeRequest({ products: SPRAYS, visit, context: { oneTap: false } }), { service: { ...SERVICE, serviceType: visit.serviceType } });

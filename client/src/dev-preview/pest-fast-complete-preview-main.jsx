@@ -45,6 +45,7 @@ const CATALOG = [
   { id: 'crosscheck', name: 'LESCO Crosscheck Plus', category: 'Insecticide', default_rate: '0.33-1', default_unit: 'fl_oz/gal', inventory_on_hand: '0.0000', inventory_unit: 'fl_oz' },
   { id: 'antapex', name: 'Atticus Antapex WSG', category: 'Insecticide', formulation: 'WSG', default_rate: '10-30', default_unit: 'g/gal', inventory_unit: 'g' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'Adjuvant', inventory_on_hand: '64.0000', inventory_unit: 'fl_oz' },
+  { id: 'gentrol', name: 'Gentrol IGR', category: 'IGR', default_rate: '1', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz' },
 ];
 const ADDRESS = { line1: '100 Sample Street', line2: null, city: 'Bradenton', state: 'FL', zip: '34205' };
 const LAWN_VISIT = {
@@ -167,7 +168,7 @@ async function request(path, options = {}) {
   const bare = path.split('?')[0];
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
   if (bare.endsWith('/lawn-fast/context')) return lawnContext();
-  if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, taurusYearly: TAURUS_YEARLY, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, ...NEST_ADDON, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
+  if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, taurusYearly: TAURUS_YEARLY, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: CATALOG, materials: [{ label: 'Glue boards', productIds: ['glueboards'], step: 1 }], contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, ...NEST_ADDON, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
   if (bare.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'light_warm_bulbs', label: 'Warm porch bulbs', copy: 'A warm 2700K bulb draws far fewer insects to the door.' }, { id: 'mulch_back', label: 'Pull mulch back', copy: 'Keep mulch a few inches off the slab.' }] }], more: [] };
   if (bare.includes('/blog-posts')) return { available: true, posts: [{ id: 'b1', title: 'Why ghost ants come inside after rain', url: 'https://www.wavespestcontrol.com/blog/ghost-ants-after-rain/' }] };

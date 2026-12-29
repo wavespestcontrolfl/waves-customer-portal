@@ -210,7 +210,7 @@ function applyAmount(plan, key, p) {
   if (hasAmount(row) && sameAmount(current, want)) return;
   if (hasAmount(row) && amountIsTechs(plan, key, row)) return;
   const said = { totalAmount: String(want.amount), amountUnit: want.unit };
-  patchRow(plan, key, { ...said, amountFilled: stampOf(said), ...(saidNumber && row.rateAutoSized && NOT_SIZED) });
+  patchRow(plan, key, { ...said, amountFilled: stampOf(said), ...(saidNumber && (row.rateAutoSized || row.plannedGallons) && NOT_SIZED) });
 }
 
 // A product's method: a spray on a row that follows the How row is a hint for

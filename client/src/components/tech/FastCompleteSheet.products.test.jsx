@@ -449,6 +449,44 @@ describe('gallons sprayed from the two pest tanks', () => {
   });
 });
 
+describe('the rest of a regular visit in the same row (owner 2026-12-29)', () => {
+  const ANTAPEX = { id: 'antapex', name: 'Atticus Antapex WSG', category: 'insecticide', default_rate: '10-30', default_unit: 'g/gal', inventory_unit: 'g' };
+  const GENTROL = { ...CATALOG.find(({ id }) => id === 'gentrol'), default_rate: '1', default_unit: 'fl_oz/gal' };
+  const products = [{ id: 'ec3', name: 'Gentrol Complete EC3', category: 'igr' }, GENTROL, ANTAPEX, ...CATALOG.filter(({ id }) => id !== 'gentrol')];
+  const visit = async (service = QUARTERLY) => {
+    const base = makeRequest({ products, service: { ...CONTEXT_SERVICE, ...service } });
+    const request = vi.fn(async (path, options) => ({ ...await base(path, options), ...(path.includes('/pest-recap/context') && { materials: [{ label: 'Glue boards', productIds: ['boards'], step: 1 }] }) }));
+    await openSheet(request, { service: { ...SERVICE, ...service, reportFlow: true } });
+  };
+  const names = () => [...document.querySelectorAll('.tech-pest-lines .tech-visit-product-name')].map((el) => el.textContent);
+
+  test('Taurus, Crosscheck, surfactant, Antapex, Gentrol, then glue boards, with nothing put on the visit untapped', async () => {
+    await visit();
+    expect(names()).toEqual(['Taurus SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant', 'Atticus Antapex WSG', 'Gentrol IGR', 'Glue boards']);
+    for (const name of ['Atticus Antapex WSG', 'Gentrol IGR', 'Glue boards']) expect(isOnVisit(name)).toBe(false);
+    expect(screen.queryByText('Materials used')).toBeNull();
+  });
+
+  test('one tap records what an average home takes, 1 g of Antapex or 0.1 fl oz of Gentrol, each on its own', async () => {
+    await visit();
+    fireEvent.click(screen.getByRole('button', { name: 'Atticus Antapex WSG — not used' }));
+    expect(screen.getByRole('button', { name: 'Atticus Antapex WSG — 0.1 gal · 1 g' })).toBeTruthy();
+    expect(isOnVisit('Gentrol IGR')).toBe(false);
+    dropProduct('Atticus Antapex WSG');
+    fireEvent.click(screen.getByRole('button', { name: 'Gentrol IGR — not used' }));
+    expect(screen.getByRole('button', { name: 'Gentrol IGR — 0.1 gal · 0.1 fl oz' })).toBeTruthy();
+    tapGallons('Gentrol IGR', '⅛');
+    expect(screen.getByRole('button', { name: 'Gentrol IGR — ⅛ gal · 0.13 fl oz' })).toBeTruthy();
+    expect(isOnVisit('Atticus Antapex WSG')).toBe(false);
+  });
+
+  test('a re-service has the glue boards in its row and no Gentrol', async () => {
+    await visit({});
+    expect(names()).not.toContain('Gentrol IGR');
+    expect(names().at(-1)).toBe('Glue boards');
+  });
+});
+
 describe('gallons sprayed on an added product', () => {
   const gallons = (editor) => within(editor).queryByRole('group', { name: 'Gallons sprayed' });
   const TAURUS_BY_THE_GALLON = { id: 'demand', name: 'Demand CS', category: 'insecticide', formulation: 'CS', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' };
