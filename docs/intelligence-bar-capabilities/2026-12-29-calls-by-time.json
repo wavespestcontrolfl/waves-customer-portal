@@ -1,0 +1,3 @@
+[
+  {"id":"d48b8758db58ec14b89b86a1","module":"calls","ui":{"file":"client/src/pages/admin/calls/VoicemailQueue.jsx","line":45,"handler":"savePromise"},"operation":{"method":"PATCH","endpoint":"/admin/call-recordings/commitments/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ml8SqXi6Q5doJJVnBVYwbDEGxdLGQE_H82JwD8qDGY8","evidence":["client/src/pages/admin/CallLogTabV2.test.jsx"],"exception":{"review":"2026-12-29 Calls by time (PR #12033): focused Vitest plus phone and desktop screenshots","reason":"Staff Done and Undo on a promised callback in the Calls list, through the same versioned PATCH the Promises tab uses (fulfill and reopen with expected_at). No customer contact. Not offered as an Intelligence Bar write."}}
+]
