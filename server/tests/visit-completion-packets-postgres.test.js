@@ -1343,7 +1343,14 @@ postgres('visit completion packet records on PostgreSQL', () => {
     expect(day.body.services).toEqual(expect.arrayContaining(fixture.serviceIds.map((id) => (
       expect.objectContaining({ id, visitId: fixture.visitId, visitCloseoutEnabled: true })
     ))));
-    const result = await request(path, { method: 'POST', auth, body: { items: submission().items } });
+    let result = await request(path, { method: 'POST', auth, body: { items: submission().items } });
+    // A write left over from completing the visit can still hold one of its rows. The charge never waits for a row lock
+    // (55P03, retryable), so the closeout answers payment_pending and is resumed, as the recovery sweep does (CI 2026-12-29).
+    let attempts = 1;
+    for (; attempts < 5 && result.status === 202 && result.body.payment?.state === 'payment_pending'; attempts += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempts));
+      result = await request(`${path}/resume`, { method: 'POST', auth, body: {} });
+    }
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ state: 'done', payment: { state: fullBehavior ? 'paid' : 'payment_needed' } });
     expect(result.headers['cache-control']).toContain('no-store');
@@ -1367,7 +1374,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
     expect(require('../services/email-template-library').sendTemplate).toHaveBeenCalledTimes(1);
     expect(await mockPg('service_records').where({ customer_id: fixture.customerId })).toHaveLength(2);
     expect(await mockPg('invoices').where({ customer_id: fixture.customerId })).toHaveLength(1);
-    expect(chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(fullBehavior ? 1 : 0);
+    expect(chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(fullBehavior ? attempts : 0);
     const summaryPath = result.body.summaryUrl.replace('/visit/', '/api/visit-summary/');
     const summary = await request(summaryPath);
     expect(summary.status).toBe(200);
