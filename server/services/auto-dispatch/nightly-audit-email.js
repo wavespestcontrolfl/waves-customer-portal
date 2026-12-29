@@ -51,6 +51,7 @@ const {
 const { summarizeJoins, formatJoinLine, splitJoinNote, buildJoinFailureIssues } = require('./same-home-audit');
 const { loadSkipReasons, formatSkipLine, logSkipReasons } = require('./skip-reasons-audit');
 const { loadStayReasons, formatStayLine, logStayReasons, runPlannerPreview, formatPlannerLine } = require('./stay-reasons-audit');
+const { loadMovePayoff, formatPayoffLine, logMovePayoff } = require('./move-payoff-audit');
 const { runPickerCheck, formatPickerLines, logPickerCheck } = require('./picker-audit');
 const {
   detectProtectedMoves,
@@ -1087,7 +1088,7 @@ function composeNightlyAuditEmail(data) {
   const highWasteLines = formatHighWasteLines(dayReplan);
   const showDayReplanSection = Boolean(dayReplanLines.length > 0 || (dayReplan && dayReplan.status !== 'off'));
   const sections = {
-    summaryLine, reasonLines: [formatSkipLine(data), formatStayLine(data)].filter(Boolean), planLines: [...formatPickerLines(data.pickerCheck, { label: customerLabel, day: fmtShortDate, time: fmtTime }), formatPlannerLine(data.planner)], dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
+    summaryLine, reasonLines: [formatSkipLine(data), formatStayLine(data)].filter(Boolean), planLines: [...formatPickerLines(data.pickerCheck, { label: customerLabel, day: fmtShortDate, time: fmtTime }), formatPlannerLine(data.planner), formatPayoffLine(data.movePayoff, { label: customerLabel, day: fmtShortDate })], dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
     unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
     showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
     morningOpsNote: data.morningOpsNote, lightDayLines: data.lightDayLines,
@@ -1240,11 +1241,13 @@ async function runAutoDispatchAuditEmail(opts = {}) {
   // The night's moves are saved by now, so the picker check and the planner look at the final schedule.
   data.pickerCheck = await runPickerCheck(conn, nowDate, opts.pickerCheck);
   data.planner = await runPlannerPreview(nowDate, { run: opts.runPlanner });
+  data.movePayoff = await loadMovePayoff(conn, nowDate, { savedMinutes: driveSavedMinutes });
   const composed = composeNightlyAuditEmail(data);
   logIssueTypes(composed, todayEt);
   logSkipReasons(data, todayEt);
   logStayReasons(data, todayEt);
   logPickerCheck(data.pickerCheck, todayEt);
+  logMovePayoff(data.movePayoff, todayEt);
 
   if (auditDisabled()) {
     logger.info(`[auto-dispatch-audit] disabled — would send "${composed.subject}"`);

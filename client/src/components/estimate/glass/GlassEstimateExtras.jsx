@@ -169,9 +169,12 @@ export function GlassReviewMarquee({ reviews }) {
  * Hidden entirely off-mobile and without glass (display:none default; the
  * media query only flips it on under html[data-glass-theme]).
  */
-export function GlassStickyBookBar({ show = false, slotMeta, onApprove, oneTime = false }) {
+// pickTimeAsked: an approve tap already sent the customer to the times. The bar
+// then names that step; "Approve my plan" again read as a button that does nothing.
+export function GlassStickyBookBar({ show = false, slotMeta, onApprove, oneTime = false, pickTimeAsked = false }) {
   if (!show) return null;
-  const fallbackLabel = oneTime ? 'Approve and schedule →' : 'Approve my plan →';
+  const approveLabel = oneTime ? 'Approve and schedule →' : 'Approve my plan →';
+  const fallbackLabel = pickTimeAsked ? 'Pick a visit time first' : approveLabel;
   return (
     <div className="gc-mbb">
       <button type="button" className="gc-mbb-btn" data-glass-pill="" style={{ flex: 1, width: '100%' }} onClick={onApprove}>

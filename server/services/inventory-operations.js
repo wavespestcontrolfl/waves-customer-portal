@@ -279,7 +279,6 @@ function adjustmentPlan(product, input, { allowConversion = true } = {}) {
   const converted = convertedQuantity(amount, enteredUnit, inventoryUnit);
   const signedDelta = input.movementType === 'damaged_lost' || input.quantity < 0 ? -converted.amount : converted.amount;
   const delta = round4(isCount ? converted.amount - stockBefore : signedDelta);
-  if (isCount && delta === 0 && product.inventory_on_hand != null) throw inventoryError('The stock count is unchanged; nothing to adjust');
   return { stockBefore, stockAfter: round4(stockBefore + delta), delta, enteredUnit, inventoryUnit,
     conversionConfidence: converted.confidence, enteredQuantity: isCount ? input.setTotal : input.quantity };
 }

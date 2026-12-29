@@ -31,6 +31,7 @@ const {
   loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive,
 } = require('./morning-ops-audit-gap-checks');
 const { checkReportStock } = require('./morning-ops-stock-check');
+const { checkShelfCount } = require('./morning-ops-shelf-count');
 const { runAlertAuditChecks } = require('./morning-ops-alert-audit');
 const { runAgentAuditChecks } = require('./morning-ops-agent-audit');
 const { checkAdFillerRunning, checkPriceMatchStores } = require('./morning-ops-agent-results');
@@ -922,6 +923,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('ai_spend_total', 'AI spend for the day', () => checkAiSpend(conn, nowDate)),
     await runCheck('spend_and_crons', 'AI spend & cron health', () => checkSpendAndCrons(conn, nowDate)),
     await runCheck('report_stock', 'Service reports & stock', () => checkReportStock(conn, nowDate)),
+    await runCheck('shelf_count', 'Weekly shelf count', () => checkShelfCount(conn, nowDate)),
     await runCheck('code_not_live', 'Finished code not live', () => checkCodeNotLive(nowDate)),
     await runCheck('unread_critical_bells', 'Unread critical bells (>3d)', () => checkUnreadCriticalBells(conn, nowDate)),
     ...await runAlertAuditChecks(conn, nowDate, runCheck),

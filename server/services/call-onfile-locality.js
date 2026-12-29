@@ -25,8 +25,19 @@ const ONFILE_BLOCKING_EXTRACTION_FLAGS = new Set([
   'multi_property_call', 'on_file_house_number_conflict',
 ]);
 
-function hasNonPrimaryPropertyEvidence(prop) {
-  if (!prop || typeof prop !== 'object') return false;
+// A second home we already quoted: the caller's only property, with their open
+// estimate(s) at that same saved address (noteOpenEstimateOnFile). "This is an
+// alternate residence" then describes the saved address, not another one (owner
+// 2026-12-29). Rentals, vacant, commercial and HOA places still hold.
+const QUOTED_HOME_OCCUPANCIES = new Set(['', 'unknown', 'owner_occupied', 'seasonal', 'vacation', 'secondary']);
+
+function isQuotedSecondHome(prop, known) {
+  return known?.openEstimateOnFile === true
+    && QUOTED_HOME_OCCUPANCIES.has(lowerTrim(prop.service_address_occupancy));
+}
+
+function hasNonPrimaryPropertyEvidence(prop, known = null) {
+  if (!prop || typeof prop !== 'object' || isQuotedSecondHome(prop, known)) return false;
   return prop.service_address_is_primary_residence === false
     || NON_PRIMARY_OCCUPANCIES.has(lowerTrim(prop.service_address_occupancy));
 }
@@ -45,9 +56,31 @@ function isOpenProspectForOnFileAddressTrust(knownCaller, extraction = null) {
     OPEN_PROSPECT_ONFILE_ALLOWED_ROLES.has(lowerTrim(ex.caller?.relationship_to_property)),
     OPEN_PROSPECT_ONFILE_ALLOWED_PROP_TYPES.has(lowerTrim(prop.property_type)),
     prop.hoa_common_area_service !== true,
-    !hasNonPrimaryPropertyEvidence(prop),
+    !hasNonPrimaryPropertyEvidence(prop, knownCaller),
   ];
   return eligible.every(Boolean);
+}
+
+/**
+ * Marks a lead whose open (sent or viewed) estimates are all for their one saved
+ * address. Unknown counts, a shared phone or a failed read leave it unmarked.
+ */
+async function noteOpenEstimateOnFile(conn, summary, customer) {
+  const eligible = LEAD_PIPELINE_STAGES.has(lowerTrim(summary?.pipelineStage))
+    && summary.sharedPhoneAmbiguous === false && summary.propertyCount === 1 && summary.addressLine1;
+  if (!eligible) return summary;
+  try {
+    const { estimateQuotesCustomerAddress } = require('./estimate-property-linkage');
+    const open = await conn('estimates').where({ customer_id: customer.id }).whereIn('status', ['sent', 'viewed'])
+      .whereNull('archived_at')
+      .where((qb) => qb.whereNull('expires_at').orWhere('expires_at', '>', new Date()))
+      .select('address');
+    summary.openEstimateOnFile = open.length > 0
+      && open.every((e) => lowerTrim(e.address) !== '' && estimateQuotesCustomerAddress(e.address, customer));
+  } catch {
+    summary.openEstimateOnFile = false;
+  }
+  return summary;
 }
 
 const OTHER_HOME_CUE_RE = /\b(?:(?:new|other|another|second|different|investment|vacation)\s+(?:house|home|place|property|condo|unit|building|address)|moved|moving|rental|renting|my\s+(?:mom|mother|dad|father|daughter|son|brother|sister|grandmother|grandfather)'?s)\b/i;
@@ -100,7 +133,7 @@ function blocksOnFileTrust(extraction, sa, knownCustomer, isMultiHouseAddress) {
     caller.caller_id_disclaimed === true,
     THIRD_PARTY_ONFILE_BLOCK_ROLES.has(role),
     extraProps.length > 0,
-    hasNonPrimaryPropertyEvidence(prop),
+    hasNonPrimaryPropertyEvidence(prop, known),
     exFlags.some((f) => ONFILE_BLOCKING_EXTRACTION_FLAGS.has(f)),
   ];
   if (hardBlocks.some(Boolean)) return true;
@@ -300,6 +333,7 @@ module.exports = {
   blocksOnFileTrust,
   rawIsSinglePropertyLandmarkLocality,
   isOpenProspectForOnFileAddressTrust,
+  noteOpenEstimateOnFile,
   buildLocalityContextFromExtraction,
   addressSnapshotRestatesOnFileLocality,
 };

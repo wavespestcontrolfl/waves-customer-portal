@@ -255,6 +255,20 @@ describe("Email workspace feedback and request ownership", () => {
     expect(JSON.parse(calls("/snooze").at(-1)[1].body)).toEqual({ until: null });
   });
 
+  it("shows a sent email nobody answered by who it went to, and dismisses it", async () => {
+    const sent = { ...a, is_archived: true, no_reply: true, to_address: "riley@example.invalid", received_at: new Date(Date.now() - 4 * 86400000).toISOString() };
+    overrides.set("/api/admin/email/inbox", () => response({ total: 2, emails: [sent, b] }));
+    overrides.set(`/api/admin/email/message/${a.id}/no-reply-done`, () => response({ dismissed: true }));
+    mount();
+    expect(await screen.findByText("Sent 4d ago. No reply yet")).toBeInTheDocument();
+    expect(screen.getByText("To: riley@example.invalid")).toBeInTheDocument();
+    await open(a);
+    expect(screen.queryByRole("button", { name: "Snooze" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("Reminder dismissed.")).toBeInTheDocument();
+    expect(screen.queryByText("To: riley@example.invalid")).not.toBeInTheDocument();
+  });
+
   it("shows the time an email came, and its first two files by name", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-29T18:10:00Z") });
     const mail = (id, received_at, attachment_names) => ({ ...a, id, subject: id, received_at, attachment_names });

@@ -28,13 +28,15 @@ const MAKES_LINK_RE = /^credential_link:(mint|issue|sign)[A-Z]/;
 // Query-builder calls the scan reports beside the real req.query keys.
 const NOT_A_FILTER_RE = /^(where\w*|orderBy\w*|select|clone|raw|trim)$/;
 // Calls the scan cannot follow, each read by hand: list checks on a constant, UTC date parts, files shipped with the
-// app, the sign-in check, the 60-second answer cache, savepoints around a read, address and price-row helpers, logging.
+// app, the sign-in check, the 60-second answer cache, savepoints around a read, address and price-row helpers, logging,
+// the text searches that turn an HTML email into text.
 const READ_BY_HAND = [
   /#[A-Z][A-Z0-9_]*\.(includes|has|find|filter|some|every|map|get|indexOf)$/, /\.getUTC(Milliseconds|Seconds)$/,
   /#fs\.(readFileSync|readdirSync|existsSync)$/, /^middleware\/admin-auth\.js#jwt\.verify$/,
   /^routes\/admin-dashboard\.js#middleware dashboardCache$/, /^utils\/savepoint-read\.js#(query|fn|transactionQueues\.delete)$/,
   /^services\/estimate-result-container\.js#hasPricedLines$/, /^services\/estimate-property-linkage\.js#(normalizeZip|stripUnitDesignators)$/,
   /^middleware\/staff-call-recording-privacy\.js#json$/, /^middleware\/technician-scope\.js#require\.(info|warn)$/,
+  /^services\/newsletter-proof\.js#(bareEnd|closeAt|marker|ends\.<dynamic>)$/,
 ];
 
 const isPlainRead = verdict => Array.isArray(verdict.signals)

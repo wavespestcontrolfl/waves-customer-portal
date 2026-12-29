@@ -83,6 +83,13 @@ function useListQuery() {
   return { search, setSearch, searchQuery, page, setPage, tab, setTab, list, showList, inboxPath: `/api/admin/email/inbox?${params}` };
 }
 
+// What takes an email off the list, and what staff read then.
+const REMOVED = {
+  archive: { done: "Email archived.", failed: "Could not archive the email. Try again." },
+  trash: { done: "Email removed from the portal inbox.", failed: "Could not move the email to trash. Try again." },
+  "no-reply-done": { done: "Reminder dismissed.", failed: "Could not dismiss the reminder. Try again." },
+};
+
 // The marks on an email: our star, Gmail's Important, and our snooze.
 function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, isSelected, closeEmail, loadEmails, loadStats }) {
   const handleStar = async (event, email) => {
@@ -415,9 +422,9 @@ export default function useEmailInbox(active, clearDraftResult) {
       setEmails((current) => current.filter((email) => email.id !== emailId));
       if (isSelected(emailId)) closeEmail(emailId);
       loadStats();
-      setActionFeedback({ message: action === "archive" ? "Email archived." : "Email removed from the portal inbox." });
+      setActionFeedback({ message: REMOVED[action].done });
     } catch {
-      setActionFeedback({ error: true, message: action === "archive" ? "Could not archive the email. Try again." : "Could not move the email to trash. Try again." });
+      setActionFeedback({ error: true, message: REMOVED[action].failed });
     } finally { finishAction(); }
   };
 
