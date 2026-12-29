@@ -128,7 +128,6 @@ function lockedSkipReason(locked, serviceLine) {
   if (!Number.isFinite(usage) || usage <= 0) return 'no_usage';
   if (locked.inventory_on_hand == null || locked.inventory_on_hand === '') return 'no_on_hand';
   if (!Number.isFinite(Number(locked.inventory_on_hand))) return 'non_numeric_on_hand';
-  if (noneOnHand(locked)) return 'none_on_hand';
   return null;
 }
 
@@ -140,7 +139,8 @@ function lockedSkipReason(locked, serviceLine) {
 // count by hand; a retry must not deduct on top of that correction — a
 // partial delivery retries only the lost-bell product, Codex r17 P1).
 // Returns the skip reason, or null when the kit is still owed.
-async function settledReason(trx, { productId, scheduledServiceId }) {
+async function settledReason(trx, { product, scheduledServiceId }) {
+  const productId = product.id;
   const usageRows = () => trx('product_inventory_movements').where({ product_id: productId, scheduled_service_id: scheduledServiceId, movement_type: 'usage' });
   if (await usageRows().whereRaw("coalesce(metadata->>'source', '') <> ?", [SOURCE]).first('id')) return 'already_logged_by_tech';
   if (await usageRows().whereRaw("metadata->>'source' = ?", [SOURCE]).first('id')) return 'already_consumed';
@@ -149,7 +149,8 @@ async function settledReason(trx, { productId, scheduledServiceId }) {
   // deduction superseded it) was never a hand-off: it must not skip the
   // next kit product of the same visit (Codex r26 P1).
   if (await trx('notifications').whereRaw("metadata->>'dedupeKey' = ANY(?)", [keys]).whereRaw("coalesce(metadata->>'autoRetired', '') <> 'true'").first('id')) return 'handed_off';
-  return null;
+  // Last: a retry whose first try took the last one must still read as consumed, so its bell is cleared.
+  return noneOnHand(product) ? 'none_on_hand' : null;
 }
 
 // The miss is never silent: one deduped bell so the office adjusts the
@@ -266,9 +267,9 @@ async function consumeCompletionSupplies(db, {
   serviceRecordId = null,
   customerId = null,
   technicianId = null,
-  isIncompleteVisit = false,
+  isIncompleteVisit,
   visitPerformed = true,
-  isInternalOnlyCompletion = false,
+  isInternalOnlyCompletion,
   serviceLine = null,
   serviceType = null,
   // completion profile projectType for a project-backed completion; null on
@@ -309,7 +310,7 @@ async function consumeCompletionSupplies(db, {
         if (!locked) return { skipped: 'missing' };
         const ineligible = lockedSkipReason(locked, serviceLine);
         if (ineligible) return { skipped: ineligible };
-        const settled = await settledReason(trx, { productId: locked.id, scheduledServiceId });
+        const settled = await settledReason(trx, { product: locked, scheduledServiceId });
         if (settled) return { skipped: settled };
         const usage = Number(locked.per_completion_usage);
         const before = Number(locked.inventory_on_hand);

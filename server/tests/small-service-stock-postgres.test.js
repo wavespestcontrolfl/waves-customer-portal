@@ -377,7 +377,7 @@ postgres('what a small service takes off stock', () => {
     for (const key of ['rodent_trapping', 'rodent_trapping_followup']) expect(await labels(key, 'rodent_trapping')).toEqual(['Screws', 'Washers']);
     expect(await labels('rodent_trapping_exclusion', 'rodent_trapping')).toEqual(expect.arrayContaining(['Steel wool pads', 'Screws']));
     expect(await labels('german_roach', 'cockroach')).toEqual(['Glue boards']);
-    for (const key of ['pest_general_quarterly', 'pest_re_service']) expect(await labels(key, null)).toEqual(['Glue boards']);
+    for (const key of ['pest_general_quarterly', 'one_time_pest_control', 'pest_re_service']) expect(await labels(key, null)).toEqual(['Glue boards']);
     expect(await labels('lawn_care_recurring', null)).toEqual([]);
     await mockPg('products_catalog').insert({ name: 'Another brand glue board', category: 'rodent_trap', active: true });
     expect(await labels('german_roach', 'cockroach')).toEqual([]);

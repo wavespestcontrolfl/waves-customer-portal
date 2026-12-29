@@ -37,7 +37,7 @@ const SEALING = [
   ...FASTENERS, // no zip ties: we do not use them (owner 2026-12-29)
 ];
 const GLUE_BOARDS = [count('Glue boards', [/glue board/i])];
-const REGULAR_PEST = ['pest_general_monthly', 'pest_general_bimonthly', 'pest_general_quarterly', 'pest_general_semiannual', 'pest_initial_cleanout', 'pest_re_service'];
+const REGULAR_PEST = ['pest_general_monthly', 'pest_general_bimonthly', 'pest_general_quarterly', 'pest_general_semiannual', 'one_time_pest_control', 'pest_initial_cleanout', 'pest_re_service'];
 // By the visit's service key, else its form (project-types.js). No glue boards on rodent work (owner 2026-12-28).
 const MATERIALS = {
   rodent_exclusion: SEALING,

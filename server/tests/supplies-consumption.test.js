@@ -27,7 +27,7 @@ jest.mock('../services/notification-service', () => ({
 const { consumeCompletionSupplies, settleOwedCompletionSupplies, completionSuppliesOwed, appliesToLine, noKitReason } = require('../services/supplies-consumption');
 const { notifyAdmin } = require('../services/notification-service');
 
-function fakeDb({ products, duplicate = false, throwOnInsert = false, techLogged = false, handedOff = false, settledAfterBell = false, openLookupBell = false }) {
+function fakeDb({ products, duplicate = false, throwOnInsert = false, techLogged = false, kitTaken = false, handedOff = false, settledAfterBell = false, openLookupBell = false }) {
   const updates = [];
   const inserts = [];
   const trx = (table) => {
@@ -42,7 +42,7 @@ function fakeDb({ products, duplicate = false, throwOnInsert = false, techLogged
     q.limit = () => q;
     q.select = async () => [];
     q.first = async () => {
-      if (table === 'product_inventory_movements') return techLogged ? { id: 'mv-tech' } : null;
+      if (table === 'product_inventory_movements') return techLogged || (kitTaken && !q._sql.includes('<>')) ? { id: 'mv-tech' } : null;
       // handedOff 'auto' = the only matching bell is one this module retired itself (metadata.autoRetired): the settled read's predicate excludes it.
       if (table === 'notifications') return handedOff === 'auto' ? (q._sql.includes('autoRetired') ? null : { id: 'bell-auto' }) : handedOff ? { id: 'bell-1' } : null;
       return products[0];
@@ -469,6 +469,14 @@ test('an already_consumed retry (the movement exists) still retires the stale fa
   const res = await consumeCompletionSupplies(db, args);
   expect(res.skipped).toEqual([{ productId: 'prod-sign', reason: 'already_consumed' }]);
   expect(updates.filter((u) => u.table === 'notifications')).toHaveLength(1);
+});
+
+test('a retry after the first try took the LAST one still retires the stale failure bell (Codex #11978 P2)', async () => {
+  const { db, updates, inserts } = fakeDb({ products: [{ ...sign, inventory_on_hand: '0.0000' }], kitTaken: true });
+  const res = await consumeCompletionSupplies(db, args);
+  expect(res.skipped).toEqual([{ productId: 'prod-sign', reason: 'already_consumed' }]);
+  expect(inserts).toEqual([]);
+  expect(updates.map((u) => u.table)).toEqual(['notifications']);
 });
 
 test('a successful deduction rings no bell', async () => {
