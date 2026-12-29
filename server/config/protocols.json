@@ -2957,7 +2957,7 @@
       "Keep 25 ft from open water and 10 ft from storm drains. No spray on open blooms, vegetables or open sunny turf.",
       "No fogger and no space spray. The Invatech mist blower does all of it.",
       "Invatech mist blower: a full tank is 3.7 gal. Mix standard per-gallon label dilution only (never concentrate stronger unless the label allows reduced water) and cap output at 1 gal per 1,000 sq ft, or 1 gal per 1,500 sq ft with Tekko Pro in the tank.",
-      "Mist blower operation: keep wind at or below 10 mph, run the liquid dial at a mid setting (never the lowest setting at full throttle), and close the liquid valve before releasing throttle. Match 2-cycle fuel mix strictly to the engine plate.",
+      "Mist blower operation: keep wind at or below 15 mph, run the liquid dial at a mid setting (never the lowest setting at full throttle), and close the liquid valve before releasing throttle. Match 2-cycle fuel mix strictly to the engine plate.",
       "Wear protective eyewear and hearing protection with the mist blower in addition to product label PPE; keep mist off water, storm drains, pool cages, open windows, and gardens.",
       "Dunks and In2Mix (labels): wear waterproof gloves, protective eyewear and an N95 or P100 mask. No mask: no dunks and no station refills.",
       "Document standing water sources that cannot be corrected.",
@@ -3038,7 +3038,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
-            "limit": "21 days between applications; no spray in wind over 10 mph",
+            "limit": "21 days between applications; no spray in wind over 15 mph",
             "epa": "101563-143"
           },
           {
@@ -3183,7 +3183,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
-            "limit": "21 days between applications; no spray in wind over 10 mph",
+            "limit": "21 days between applications; no spray in wind over 15 mph",
             "epa": "101563-143"
           },
           {
@@ -3259,7 +3259,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "Not within 28 days of a bifenthrin plan visit; 7 days between applications at this rate (10 mph max on mist blower)",
+            "limit": "Not within 28 days of a bifenthrin plan visit; 7 days between applications at this rate; no spray in wind over 15 mph",
             "epa": "10404-120"
           }
         ]
@@ -3353,7 +3353,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "28 days after any bifenthrin at the home. On lawn, 1 fl oz per 1,000 sq ft a year, all bifenthrin together; no spray in wind over 10 mph",
+            "limit": "28 days after any bifenthrin at the home. On lawn, 1 fl oz per 1,000 sq ft a year, all bifenthrin together; no spray in wind over 15 mph",
             "epa": "10404-120"
           },
           {
@@ -3426,7 +3426,7 @@
               "mist_blower_3_7_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "21 days between applications; no spray in wind over 10 mph",
+            "limit": "21 days between applications; no spray in wind over 15 mph",
             "epa": "101563-143"
           },
           {
