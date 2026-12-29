@@ -8,7 +8,8 @@ jest.mock('../services/logger', () => ({ info: (...args) => mockInfo(...args), w
 const { loadMovePayoff, formatPayoffLine, logMovePayoff } = require('../services/auto-dispatch/move-payoff-audit');
 const { driveMin } = require('../services/auto-dispatch/geo');
 
-const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
 jest.setTimeout(120000);
 
 const NOW = new Date('2026-12-16T09:40:00Z');
