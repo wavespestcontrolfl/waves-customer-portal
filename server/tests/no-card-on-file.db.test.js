@@ -1,6 +1,7 @@
 // Real migrated PostgreSQL, synthetic records, rolled back. The schedule's red card icon (owner 2026-12-29, "all
 // customers"): who has nothing saved that we can charge.
-const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
