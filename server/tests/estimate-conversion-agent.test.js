@@ -248,6 +248,42 @@ describe('estimate conversion agent shadow decisions', () => {
     expect(routed.decision.safetyFlags).toContain('needs_customer_lookup');
   });
 
+  describe('service issues outrank the estimate and scheduling lanes', () => {
+    const context = { customer: { id: 'customer-1', first_name: 'Louis' }, estimate };
+
+    test.each([
+      'Adam never confirmed he went back to home a few weeks ago to spray in the rear lanai',
+      'There are still ants all over my lanai',
+      'The webs by the front door are back already',
+      'Your tech left the lanai door open and my dog got out',
+      'Can someone call me? My dog is sick after you sprayed the shrubs',
+      'I was charged twice for the lanai treatment',
+      "I'm going to go ahead and cancel",
+      'Nobody showed up Tuesday morning',
+      'He didn\u2019t come back to do the lanai',
+    ])('%s', (body) => {
+      const routed = routeEstimateOrCustomerReply(body, context);
+      expect(routed.workflow).toBe(CUSTOMER_SMS_TRIAGE_WORKFLOW);
+      expect(routed.decision).toMatchObject({ intent: 'customer_issue_needs_review', suggestedMessage: null });
+    });
+
+    test.each([
+      ["What's included in a typical visit?", 'estimate_question'],
+      ['Do you treat ants in the back yard and lanai?', 'estimate_question'],
+      ['No problem, go ahead and start the service', 'accepted_estimate_by_text'],
+      ['Sorry I missed your call. Sign me up', 'accepted_estimate_by_text'],
+    ])('%s stays in the estimate lane', (body, intent) => {
+      expect(routeEstimateOrCustomerReply(body, context).decision.intent).toBe(intent);
+    });
+
+    test.each([
+      'No problem, late morning Tuesday works',
+      'I need to cancel Tuesday, can we do Friday instead?',
+    ])('%s stays in the scheduling lane', (body) => {
+      expect(routeEstimateOrCustomerReply(body, { customer: context.customer }).workflow).toBe('service_scheduling_sms');
+    });
+  });
+
   test('extracts short-code estimate links and normalizes phones', () => {
     expect(extractShortCode('Hello Paul! Your estimate is ready: https://portal.wavespestcontrol.com/l/ek556')).toBe('ek556');
     expect(normalizePhoneLast10('+1 (941) 555-0101')).toBe('9415550101');
