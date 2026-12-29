@@ -57,7 +57,7 @@ const KNOCKDOWN_FOLLOWUP_WINDOW_DAYS = { '10–14 days': 14, '2–3 weeks': 21 }
 // a third (Codex r3 on #3078-era rounds). Trapping programs deliberately
 // chain and are excluded.
 // vehicle_german_roach joined 2026-10-06 (owner: $199 covers two visits).
-const TWO_TREATMENT_PACKAGE_KEYS = new Set(['cockroach_control', 'bed_bug_treatment', 'flea_tick', 'vehicle_german_roach']);
+const TWO_TREATMENT_PACKAGE_KEYS = new Set(['cockroach_control', 'bed_bug_treatment', 'bed_bug_heat_treatment', 'flea_tick', 'vehicle_german_roach']);
 
 // Roach packages sold for German roaches only: the species check below does
 // not apply to them. The car job joined with the 2-treatment set.

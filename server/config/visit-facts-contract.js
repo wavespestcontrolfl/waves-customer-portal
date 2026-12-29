@@ -1345,7 +1345,7 @@ const VISIT_FACTS_CONTRACT = {
 
   one_time_pest: {
     label: 'One-time pest (basic form: one-time pest, fire ant, tick, bee/wasp, mud dauber, cleanout, bed bug)',
-    catalogKeys: ['one_time_pest_control', 'fire_ant', 'tick_control', 'bee_wasp_removal', 'mud_dauber_removal', 'pest_initial_cleanout', 'bed_bug_treatment'],
+    catalogKeys: ['one_time_pest_control', 'fire_ant', 'tick_control', 'bee_wasp_removal', 'mud_dauber_removal', 'pest_initial_cleanout', 'bed_bug_treatment', 'bed_bug_heat_treatment'],
     voiceFill: true,
     facts: [
       // The lane visits' findings also come from the tech's Fast Complete

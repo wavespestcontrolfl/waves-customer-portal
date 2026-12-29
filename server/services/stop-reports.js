@@ -34,7 +34,7 @@ const SHARED = [
   /^rodent_(bait(?!_setup)|monitoring$)/,
   /^(rodent_trap|trap_only_retainer)/,
   /^rodent_(sanitation|exclusion|wire_mesh|bird_box)/,
-  /^(bed_bug_treatment|bee_wasp_removal|flea_tick|tick_control|fire_ant|mud_dauber_removal)$/,
+  /^(bed_bug_treatment|bed_bug_heat_treatment|bee_wasp_removal|flea_tick|tick_control|fire_ant|mud_dauber_removal)$/,
 ];
 const sharesText = (visit) => visit?.is_callback !== true && SHARED.some((keys) => keys.test(visit?.service_key || ''));
 // 'deferred': the text waits for the morning on the scheduled rail, which then owns it.

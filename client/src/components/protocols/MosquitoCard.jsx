@@ -45,7 +45,7 @@ function Bring({ gear, kind, layer }) {
 
 const Weather = ({ plan }) => <RowCard title="No spray today">
   <OpenRow name="Raining, or rain coming" value="Within 4 hours" />
-  <OpenRow name="Wind" value="Over 10 mph" />
+  <OpenRow name="Wind" value="Over 15 mph" />
   {plan && <OpenRow name="Monthly plan, December to February" value="No adults seen" />}
 </RowCard>;
 

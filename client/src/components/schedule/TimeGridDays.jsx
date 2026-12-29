@@ -246,7 +246,7 @@ function VisitNameRow({ service, onViewCustomer, owesCompletion, showPrepaid = t
         {service.customerName || 'Unassigned'}
       </button>
       <VisitDetailsButton service={service} />
-      <NoCardMark show={service.noCardOnFile} size={18} onFill />
+      <NoCardMark service={service} size={18} onFill />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {showPrepaid && service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && (
         <span

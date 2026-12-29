@@ -8570,26 +8570,6 @@
       }
     },
     {
-      "id": "326dcb2795a421fdc4df65b7",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/InPersonCardSheet.jsx",
-        "line": 183,
-        "handler": "SheetBody"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/schedule/:param/card-request/in-person",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "czOWkUWeNaH3UcDgN3EWIA2G6hi0xy8Tacw1W0f6vKM",
-      "exception": {
-        "review": "GATE_IN_PERSON_CARD (dark, admin only, owner 2026-11-02): after a booking saved with \"Customer saves it here, now\", the Booked sheet posts once to ask for the secure card page for the booked visit. Covered by InPersonCardSheet.test.jsx and CreateAppointmentModal.in-person-card.test.jsx.",
-        "reason": "A new authenticated admin POST behind a dark gate. It creates a pending card-capture link for the visit and hands the URL back; it texts nobody, charges nothing and spends nothing. It runs the same card-request funnel as the text route with only the first-time-customers-only ask rule lifted. Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
-    {
       "id": "329525399c8acfb0bbb91df7",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -14018,26 +13998,6 @@
       "exception": {
         "review": "PR #4469 round3, 2026-09-12; address-notice ranking tests and synthetic warning checks",
         "reason": "Existing read-only estimate address-warning GET adds the server-side address_confirmation filter so unrelated triage volume cannot push relevant cards past the response limit. The request sends the address typed on the estimate and shows the server's address_notice (services/address-ask-notice.js, 2026-12-24); it has no write or side effect. No Intelligence Bar parity is claimed."
-      }
-    },
-    {
-      "id": "54902ba95a184efabe29610b",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/InPersonCardSheet.jsx",
-        "line": 139,
-        "handler": "textTheLink"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/schedule/:param/card-request",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "XubOnP92FyWrQFpxcablOOBUUc4qScWTD90izR2TyB0",
-      "exception": {
-        "review": "GATE_IN_PERSON_CARD (dark, admin only, owner 2026-11-02): the Booked sheet \"Text the link\" button posts the existing office card-request text route, the same action as the Cards on file panel. Covered by InPersonCardSheet.test.jsx.",
-        "reason": "The existing authenticated admin POST that sends the one secure card link text when staff tap the button, under the same funnel rules (one text ever, payer exemption, saved-card auto-secure). No new text path, no charge. Intelligence Bar parity remains unsupported and unverified."
       }
     },
     {
@@ -30802,26 +30762,6 @@
       "status": "unmapped"
     },
     {
-      "id": "b92e6f2f2ad0bda77e560348",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/InPersonCardSheet.jsx",
-        "line": 185,
-        "handler": "start"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/schedule/:param/card-request",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "-2ZrCcqmrF9wTPiW-yi-XdJUl6lyf5xUwp7K0EsIXG4",
-      "exception": {
-        "review": "GATE_IN_PERSON_CARD (dark, admin only, owner 2026-11-02): when the app's customer hand-off ends, the Booked sheet reads the visit card state once to say whether the card was saved. Covered by InPersonCardSheet.test.jsx.",
-        "reason": "A read of an existing admin GET route already recorded as unsupported for the Cards on file panel. It changes nothing. Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
-    {
       "id": "b93fab838fecd9eeaa1bef04",
       "module": "AutonomousContentReviewPage.jsx",
       "ui": {
@@ -32854,26 +32794,6 @@
       "permission": "requires_action_review",
       "approval": "requires_action_review",
       "inputsAndEffects": "requires_action_review"
-    },
-    {
-      "id": "c4537245515f546b7d7f4cec",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/InPersonCardSheet.jsx",
-        "line": 103,
-        "handler": "tick"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/schedule/:param/card-request",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "-2ZrCcqmrF9wTPiW-yi-XdJUl6lyf5xUwp7K0EsIXG4",
-      "exception": {
-        "review": "GATE_IN_PERSON_CARD (dark, admin only, owner 2026-11-02): while the QR code is on screen, the Booked sheet reads the visit card state every 4 seconds to show \"Saved. Auto Pay is on.\" Covered by InPersonCardSheet.test.jsx.",
-        "reason": "A read of an existing admin GET route already recorded as unsupported for the Cards on file panel. It changes nothing. Intelligence Bar parity remains unsupported and unverified."
-      }
     },
     {
       "id": "c4c52db7de2afc1d50c26692",

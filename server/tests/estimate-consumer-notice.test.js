@@ -49,6 +49,15 @@ const estimate = (recurring = [], oneTime = [], extra = {}) => ({
 });
 const PEST = { service: 'pest_control', name: 'Pest Control' };
 
+// A beetle quote as the estimator really prices and saves it.
+const beetleEstimate = (options) => {
+  const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
+  const { generateEstimate } = require('../services/pricing-engine');
+  const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+  const input = translateV2CallToV1Input({ homeSqFt: 1400, lotSqFt: 7500, stories: 1 }, ['POWDERPOST_BEETLE'], options);
+  return { estimate_data: { result: mapV1ToLegacyShape(generateEstimate(input)) } };
+};
+
 describe('estimateNeedsConsumerNotice', () => {
   test.each([
     ['a recurring termite bait line', estimate([{ service: 'termite_bait', name: 'Termite Bait Stations' }])],
@@ -60,6 +69,9 @@ describe('estimateNeedsConsumerNotice', () => {
     ['a pre-slab line', estimate([], [{ service: 'pre_slab_termiticide', name: 'Pre-Slab Termiticide', price: 900 }])],
     ['a one-time foam line', estimate([], [{ service: 'termite_foam', name: 'Termite Foam Treatment', price: 300 }])],
     ['a Bora-Care add-on on a pest plan', estimate([PEST], [{ service: 'bora_care', name: 'Bora-Care Attic Treatment', price: 900 }])],
+    ['a beetle heat line', beetleEstimate({ beetleItem: 'finished_trim', beetleAreaSqFt: 180, beetlePriceReviewed: true })],
+    ['a beetle furniture line', beetleEstimate({ beetleItem: 'furniture', beetleSubcontractCost: 400 })],
+    ['bare wood beetle work', beetleEstimate({ beetleItem: 'bare_floor', beetleAreaSqFt: 100 })],
     // engineInputs-only estimates: the engine replay is the only place their one-time lines exist (the page shows them).
     ['an inputs-only pest plan with one-time trenching', { estimate_data: { engineInputs: { homeSqFt: 2000, lotSqFt: 8000, services: { pest: { frequency: 'quarterly' }, trenching: { perimeterLF: 240 } } } } }],
     ['an inputs-only trenching quote with no recurring line', { estimate_data: { engineInputs: { homeSqFt: 2000, lotSqFt: 8000, services: { trenching: { perimeterLF: 240 } } } } }],

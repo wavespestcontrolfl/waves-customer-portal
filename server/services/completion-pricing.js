@@ -84,7 +84,7 @@ function jobCadenceIsLineCadence(cadence, line) {
 
 // "Rodent Exclusion & Trapping" was one service until 2026-12-28; a quote's lines now book as the two it was split into. A visit
 // still booked as it matches either, as it did.
-const SPLIT_INTO = { rodent_exclusion: ['rodent_exclusion_only', 'rodent_trapping'] };
+const SPLIT_INTO = { rodent_exclusion: ['rodent_exclusion_only', 'rodent_trapping'], bed_bug_treatment: ['bed_bug_heat_treatment'] };
 
 function matchServiceLine(job, lines) {
   const matches = lines.filter((line) => {

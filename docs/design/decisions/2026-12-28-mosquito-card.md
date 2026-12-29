@@ -7,7 +7,7 @@ The owner saw the drawing, was asked about masks and the dump-and-drain note, an
 - The dump-and-drain note never existed, so the step is now "Tell the customer which containers held water".
 - Bromeliads have their own part: flush the cups with a hose, then a quarter dunk in the water that stays (the smallest amount in the label's table).
 - From the owner's outside resource: downspout extensions, photos of water problems, ponds next door, no-see-ums, and no respray only because it rained. Its product list and its customer promises were not taken.
-- The wind limit is 10 mph everywhere on the card and the mix, as the mist blower does all of the spraying.
+- The wind limit is 10 mph everywhere on the card and the mix, as the mist blower does all of the spraying. (Now [15 mph](2026-12-29-mosquito-wind-15-mph.md).)
 - The card lists all of its equipment, so the Brief's Equipment row leaves those pieces out.
 - The SOP of a monthly or seasonal visit now follows the spray rotation, as the stop does. Before, it always showed the first visit's mix.
 - A finished visit keeps the words saved that day. The PDF keeps the full written steps.

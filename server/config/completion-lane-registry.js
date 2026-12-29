@@ -167,6 +167,7 @@ const ONE_TIME_GENERIC_BY_DESIGN = [
   // profile keeps one_time billing AND followup_policy 'alert' (the 14-day
   // follow-up now derives from the profile on untyped completions).
   'bed_bug_treatment',
+  'bed_bug_heat_treatment',
   // Estimate-gap batch (owner-directed 2026-08-08, migration
   // 20260808080000), all generic for the same truthfulness rule (the
   // report auto-sends, so the form must be able to record what actually

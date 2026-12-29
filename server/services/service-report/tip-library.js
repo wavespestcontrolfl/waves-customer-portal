@@ -85,6 +85,7 @@
  */
 
 const { etParts, etDateString } = require('../../utils/datetime-et');
+const { isBedBugServiceKey } = require('../../utils/bed-bug-heat-service');
 const { customerCopyViolations } = require('./technician-report-copy');
 const { detectServiceLine } = require('./service-line-configs');
 const { FACTS: REGISTER_FACTS } = require('../email-division/fact-register-data');
@@ -1959,7 +1960,7 @@ function tipsForVisit({ serviceLine, serviceKey = null, serviceKeys = [], date =
     .filter((group) => group.tips.length > 0);
   // Every service on the visit (the primary and its add-on lines) leads with
   // its own tips (Codex #5582).
-  const keys = new Set([serviceKey, ...serviceKeys].filter(Boolean));
+  const keys = new Set([serviceKey, ...serviceKeys].filter(Boolean).map((key) => (isBedBugServiceKey(key) ? 'bed_bug_treatment' : key)));
   const forService = keys.size ? TIPS_HERE.filter((tip) => tip.services?.some((key) => keys.has(key))).sort(bySeason) : [];
   const listed = new Set([...forService, ...groups.flatMap((group) => group.tips)]);
   // The picker shows what the completion will freeze (a sourced tip's

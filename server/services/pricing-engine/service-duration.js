@@ -494,6 +494,7 @@ const SERVICE_DURATION_HANDLERS = Object.freeze({
   rodent_exclusion: (line, ctx) => rodentExclusionOnSiteMinutes(line, ctx),
   exclusion: (line, ctx) => rodentExclusionOnSiteMinutes(line, ctx),
   rodent_sanitation: (line) => sanitationOnSiteMinutes(line),
+  bed_bug_heat_treatment: (line) => bedBugOnSiteMinutes({ ...line, method: line.method || 'HEAT' }),
   bed_bug: (line) => bedBugOnSiteMinutes(line),
   bed_bug_treatment: (line) => bedBugOnSiteMinutes(line),
   // The booking copy of a line drops its minutes, so the library row it names says which job it is.

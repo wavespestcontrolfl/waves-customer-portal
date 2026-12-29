@@ -114,8 +114,9 @@ router.get('/:token', async (req, res) => {
   const consentTextVersion = attestedConsentVersion(req, res, req.query?.consentTextVersion);
   if (!consentTextVersion) return undefined;
   try {
-    const data = await loadSecureCardPageData(token, { consentTextVersion });
+    const data = await loadSecureCardPageData(token, { consentTextVersion, saveOnlyConsentTextVersion: req.query?.saveOnlyConsentTextVersion });
     if (!data) return res.status(404).json({ error: 'Not found' });
+    if (data.state === 'consent_version_stale') return res.status(409).json(require('../services/payment-method-consent-text').consentVersionStaleResponse());
     void recordSecureCardView(req, token);
     if (data.state === 'ready' || data.state === 'prepay_selected') {
       // The public page has no other authenticated key source — same

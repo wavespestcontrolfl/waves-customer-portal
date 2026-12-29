@@ -8,4 +8,6 @@
 
 **Supersedes** the "no service, price or booking option" line of [2026-12-28-specialty-pests-in-sops.md](2026-12-28-specialty-pests-in-sops.md) for powderpost beetles only. The rest stands: the job needs the termite license category and a signed contract before any work or payment, so the service row carries the termite category.
 
+A beetle quote also asks for the signed Florida consumer notice (FDACS-13692) before the customer can accept, as every termite quote does (owner 2026-10-25). The state's form names powder post beetles.
+
 **Revisit if:** the owner buys a different heater, or first jobs show other costs.

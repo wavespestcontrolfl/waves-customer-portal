@@ -34,7 +34,7 @@ const RESCHEDULE_RULES = {
     'lawn_granular': { weather_sensitive: false, needs_rain_free: false, wind_sensitive: false, can_do_in_rain: true },
     'pest_exterior': { weather_sensitive: true, needs_rain_free: true, rain_free_hours: 2, wind_sensitive: true, max_wind_mph: 15, can_split: true },
     'pest_interior': { weather_sensitive: false, needs_rain_free: false, wind_sensitive: false },
-    'mosquito': { weather_sensitive: true, needs_rain_free: true, rain_free_hours: 2, wind_sensitive: true, max_wind_mph: 12 },
+    'mosquito': { weather_sensitive: true, needs_rain_free: true, rain_free_hours: 2, wind_sensitive: true, max_wind_mph: 15 },
     'termite_bait': { weather_sensitive: false, needs_rain_free: false },
     'rodent': { weather_sensitive: false, needs_rain_free: false },
     'tree_shrub_spray': { weather_sensitive: true, needs_rain_free: true, rain_free_hours: 3, wind_sensitive: true, max_wind_mph: 12 },
