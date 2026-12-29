@@ -19,6 +19,7 @@ const ANSWERS = {
   '/analytics/overview': { totals: { sessions: 4321 } },
   '/backlink-agent/queue': { items: [{ id: 'q1', url: 'https://synthetic.example', domain: NAME, status: 'pending' }] },
 };
+let noReport; // the advisor has none yet
 let failing; // a path that fails
 let waiting; // reads held back, or null to answer at once
 const answerAll = () => act(async () => { const held = waiting; waiting = null; held.forEach((go) => go()); });
@@ -27,12 +28,13 @@ beforeEach(() => {
   _resetAdminReadCacheForTests();
   waiting = null;
   failing = '';
+  noReport = false;
   localStorage.setItem('waves_admin_token', 'synthetic-test');
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'seo-test', role: 'admin' }));
   vi.stubGlobal('fetch', vi.fn((input) => {
     const url = new URL(String(input), 'http://localhost');
     const path = url.pathname.replace('/api/admin', '');
-    const body = url.searchParams.get('days') === '7' ? { totals: { calls: 77 } } : ANSWERS[path] || {};
+    const body = noReport && path === '/seo/advisor' ? { report: null } : url.searchParams.get('days') === '7' ? { totals: { calls: 77 } } : ANSWERS[path] || {};
     const answer = path === failing
       ? { ok: false, status: 503, statusText: 'Outage', clone() { return this; }, json: async () => ({}) }
       : { ok: true, status: 200, json: async () => body };
@@ -100,4 +102,19 @@ it('waits for the saved report before new advice can be asked for', async () => 
   expect(await screen.findByRole('button', { name: 'Get advice' })).toBeDisabled();
   await answerAll();
   await waitFor(() => expect(screen.getByRole('button', { name: 'Get advice' })).toBeEnabled());
+});
+
+it('says the advisor read failed when the last answer was that there is no report', async () => {
+  noReport = true;
+  mount('?view=advisor');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Get advice' })).toBeEnabled());
+  cleanup();
+  failing = '/seo/advisor';
+  mount('?view=advisor');
+  expect(await screen.findByText(/^SEO advisor not refreshed/)).toBeInTheDocument();
+
+  failing = '';
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Get advice' })).toBeEnabled());
+  expect(screen.queryByText(/not refreshed/)).not.toBeInTheDocument();
 });

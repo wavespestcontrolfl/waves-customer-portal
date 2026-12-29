@@ -214,7 +214,7 @@ function AdvisorTab() {
         {" "}
         {generateFeedback}
         {runBar}
-        {read.loading && <SeoReadState read={read} what="SEO advisor" />}
+        <SeoKept read={read} what="SEO advisor" />
       </div>
     );
   const data = report.report_data || {};
