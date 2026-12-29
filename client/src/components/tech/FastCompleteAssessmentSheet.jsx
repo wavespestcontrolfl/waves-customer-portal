@@ -7,43 +7,26 @@
 // rating. So the sheet asks for what the tech has to say and nothing else:
 //
 //   - a talk note, with the mic (the shared VisitNote and its dictation);
-//   - photos, staged on the visit by the photo manager the pest sheet opens and
-//     promoted into the record by the server at completion (no body field);
-//   - how it went (warm, cold or lost, and why when lost) and what is
-//     recommended (the interest chips): the consultation outcome of
-//     ConsultationOutcomeSheet.jsx, whose options and payload builder are
-//     imported from there, never copied;
-//   - an optional "Call back on" date, the office sheet's own follow-up rule
-//     (followUpApplies, followUpPayload, its blank-date default);
-//   - the customer's estimate, READ-ONLY: whether one exists and whether it
-//     went out, and a link that opens it for staff, or "No estimate yet" and a
-//     link to start one (owner 2026-10-09: the estimate sets the price). The
+//   - photos, shown once, in the note's box (TechNoteBoxPhotos, as on the pest
+//     sheet), staged on the visit and promoted into the record by the server at
+//     completion (no body field);
+//   - the customer's estimate, READ-ONLY: its status and a link that opens it, or
+//     a link that starts one (owner 2026-10-09: the estimate sets the price). The
 //     sheet prints NO amount: the stored totals are annualized accounting
 //     figures, not the price a per-application or one-time-option estimate
-//     states, and no one function states that price to a person. There is no
-//     price field and nothing of the estimate is written into the outcome row;
-//     the quote fields the row already holds ride through untouched;
+//     states, and no one function states that price to a person;
 //   - the $75 inspection credit toggle, only where the full form shows it.
 //
-// Required before Complete: a note and an outcome pick. Nothing else blocks. A visit
-// marked Incomplete (owner 2026-12-23) needs the note alone and records no outcome.
+// Required before Complete: a note. Nothing else blocks. How it went, what was
+// recommended, a call-back date and Completed / Incomplete are not asked (owner
+// 2026-12-29): the estimate says what was recommended and whether it sold, and a
+// visit that did not happen is closed from Details (No-show, Cancel, No
+// treatment needed).
 //
-// An admin login also gets a photo assessment (GATE_ASSESSMENT_ESTIMATE_PAGE):
-// a lawn or pest one built from this visit's own photos, before Complete while
-// the visit is on site or once it is saved, with a link to its review in
-// Assessments, where it is checked, edited and sent. See VisitAssessment below.
-//
-// ONE write. The read of the visit rides the /complete body as
-// `consultationOutcome` (the payload ConsultationOutcomeSheet's own
-// buildOutcomePayload builds), and the server records it through recordOutcome
-// inside the completion's transaction, under the visit lock it already holds
-// (services/completion-consultation-outcome.js). So the read commits with the
-// completion and rolls back with it: a visit rescheduled or retyped by someone
-// else mid-completion leaves no outcome row behind, and every refusal (a changed
-// visit, a dead status, a reassigned visit) arrives as the completion's own
-// failure. The completion retries under one idempotency key, resending the SAME
-// body, which records the same read again. The only separate request is the
-// read of the recorded outcome that seeds the form.
+// An admin login also gets a lawn photo assessment (GATE_ASSESSMENT_ESTIMATE_PAGE)
+// built from this visit's own photos, before Complete while the visit is on site
+// or once it is saved, with a link to its review in Assessments, where it is
+// checked, edited and sent. See VisitAssessment below.
 //
 // Nothing about the visit is read live: the pest, lawn and tree & shrub sheets
 // open their visit through a context route, and none of them takes an
@@ -179,8 +162,8 @@ function EstimateLine({ summary, service }) {
     </a>
   );
   return (
-    <section className="tech-visit-choice-section" aria-label="Estimate">
-      {(line.kind === 'found' || !link) && <p className="tech-visit-muted" role="status">{line.text}</p>}
+    <section className="tech-visit-choice-section tech-assess-estimate" aria-label="Estimate">
+      {(summary.state !== 'none' || !link) && <p className="tech-visit-muted" role="status">{line.text}</p>}
       {link}
     </section>
   );
@@ -245,11 +228,10 @@ function buildFailureText(err) {
   return 'Could not confirm the build. The assessment may still have been built: check Assessments before building again.';
 }
 
-// Building runs the paid photo analysis, so nothing starts before the button:
-// lawn or pest must be picked, and the button holds while a run is out. The
-// photos are this visit's, the first five picked to begin with (the most one
-// assessment reads); past that, the rest wait until one is dropped. `version`
-// moves when the visit's photos change, and the list is read again.
+// Building runs the paid photo analysis, so nothing starts before the button, and
+// the button holds while a run is out. It reads this visit's photos, the first
+// ones when there are more than one assessment takes. `version` moves when the
+// visit's photos change, and the list is read again.
 function VisitAssessment({ title, assessment, version, beforeComplete = false }) {
   const { offer, load } = assessment;
   useEffect(() => { load(); }, [load, version]);
@@ -336,8 +318,7 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
   const performClose = useCallback(() => {
     // The completion response rides along: admin Dispatch reads it for its bookkeeping.
     if (done) onCompleted?.(done.response || null);
-    // A refused or unknown completion, or a recorded read that could not be loaded
-    // (the visit may have been reassigned or changed), leaves the schedule row stale.
+    // A refused or unknown completion leaves the schedule row stale.
     else onClose?.(submission.failure ? { refresh: true } : undefined);
   }, [done, submission.failure, onClose, onCompleted]);
   const { requestClose: close, frameProps } = useFastCompleteCloseGuard({
@@ -421,7 +402,8 @@ function SheetBody({ service, request, submission, locked, photos, dictationPend
 }
 
 function AssessmentForm({ service, request, submission, locked, photos, assessment, dictationPending, onDictationPending }) {
-  const estimate = useAssessmentEstimate(service?.id, request);
+  const serviceId = service?.id;
+  const estimate = useAssessmentEstimate(serviceId, request);
   const [note, setNote] = useState('');
   // The credit toggle: shown exactly where the full form shows it (an
   // inspection profile, the credit lane live, the profile read answered).
@@ -431,7 +413,7 @@ function AssessmentForm({ service, request, submission, locked, photos, assessme
   const [photoReloads, setPhotoReloads] = useState(0);
   const [photoHold, setPhotoHold] = useState('');
   const version = photos.version + photoReloads;
-  const visitPhotos = useVisitPhotos({ serviceId: service?.id, request, version, keepOnFailure: true });
+  const visitPhotos = useVisitPhotos({ serviceId: serviceId, request, version, keepOnFailure: true });
   const reloadPhotos = useCallback(() => setPhotoReloads((count) => count + 1), []);
   const appendNote = useCallback((text) => {
     setNote((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text));
@@ -462,13 +444,13 @@ function AssessmentForm({ service, request, submission, locked, photos, assessme
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={NO_CONTEXT} contact={<CustomerContact service={service} request={request} />}>
         <fieldset className="tech-visit-form" disabled={locked}>
-          <VisitCustomerMessages serviceId={service?.id} request={request} />
+          <VisitCustomerMessages serviceId={serviceId} request={request} />
           <VisitNote
-            note={note} onChange={setNote} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={service?.id}
+            note={note} onChange={setNote} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={serviceId}
             locked={locked || !!photoHold} micInside addPhoto={{ onAdd: photos.open, disabled: formLocked }} placeholder="What did you find?"
           >
             <TechNoteBoxPhotos
-              serviceId={service?.id} request={request} photos={visitPhotos.photos} disabled={formLocked} readFailed={visitPhotos.failed}
+              serviceId={serviceId} request={request} photos={visitPhotos.photos} disabled={formLocked} readFailed={visitPhotos.failed}
               onUpdate={visitPhotos.update} onChanged={reloadPhotos} onRetry={reloadPhotos} onHold={setPhotoHold}
             />
           </VisitNote>
