@@ -88,7 +88,8 @@ it("asks for a size an added service needs, and only then", async () => {
   expect(await screen.findByText("$120.00", {}, { timeout: 10000 })).toBeVisible();
   expect(screen.queryByText("How many sq ft is the lawn?")).toBeNull();
   fireEvent.focus(screen.getByLabelText("Search services"));
-  fireEvent.click(screen.getByRole("button", { name: "Lawn care" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Lawn" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Recurring lawn care" }));
   expect(await screen.findByText("How many sq ft is the lawn?")).toBeVisible();
   expect(called("/property-lookup")).toBe(false);
 });
