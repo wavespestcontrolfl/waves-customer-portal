@@ -71,10 +71,16 @@ const movedAgain = (move) => toDateStr(move.new_scheduled_date) !== toDateStr(mo
   || String(move.new_technician_id || '') !== String(move.technician_id || '')
   || Boolean(move.new_window_start && hourOf(move.new_window_start) !== hourOf(move.window_start));
 
+// Another truck can stop on the same street. A trip saved with no technician is the visit's when it is from that
+// technician's truck.
+const byTechnician = (move, imei) => (trip) => (trip.technician_id
+  ? String(trip.technician_id) === String(move.technician_id || '')
+  : Boolean(imei) && String(trip.vehicle_id) === imei);
+
 // A trip that ended at the visit's own address. The mileage log tags a trip by the customer's main home, so for another
 // property its tag can be wrong or missing: the address decides, and a trip tagged as somebody else's visit is not ours.
-function endsHere(trip, { day, ids, pin }) {
-  if (toDateStr(trip.trip_date) !== day || (trip.job_id && !ids.includes(String(trip.job_id)))) return false;
+function endsHere(trip, { day, ids, pin, isOurs }) {
+  if (toDateStr(trip.trip_date) !== day || !isOurs(trip) || (trip.job_id && !ids.includes(String(trip.job_id)))) return false;
   const end = point(trip.end_lat, trip.end_lng);
   return Boolean(end) && distanceMeters(pin.lat, pin.lng, end.lat, end.lng) <= MATCH_RADIUS_METERS;
 }
@@ -85,11 +91,11 @@ function measure(move, { savedMinutes, tripsByDay, homes, pins }) {
   const estimate = estimateOf(move, savedMinutes);
   if (!estimate) return { skip: 'no_estimate' };
   const planned = estimate.before - estimate.after;
-  const pin = pins.get(id);
+  const { pin, imei } = pins.get(id) || {};
   if (!pin) return { skip: 'no_address' };
   const shared = homes.shared.get(id);
   const ids = [...(homes.group.get(id) || [id]), ...(shared || [])];
-  const isHere = (trip) => endsHere(trip, { day: toDateStr(move.scheduled_date), ids, pin });
+  const isHere = (trip) => endsHere(trip, { day: toDateStr(move.scheduled_date), ids, pin, isOurs: byTechnician(move, imei) });
   const arrivals = tripsByDay.flat().filter(isHere).length;
   if (shared) return sharedStop({ planned, estimate, arrivals });
   // Left and came back: the drives in between are not all on record as this visit's.
@@ -131,12 +137,12 @@ async function loadSameHome(conn, ids) {
 }
 
 const loadPins = async (conn, ids) => new Map((await visitsWithPins(conn).whereIn('ss.id', ids))
-  .map((visit) => [String(visit.id), resolveVisitPin(visit)]));
+  .map((visit) => [String(visit.id), { pin: resolveVisitPin(visit), imei: String(visit.bouncie_imei || '').trim() }]));
 
 async function loadTripsByDay(conn, from, to) {
   const trips = await conn('mileage_log').whereBetween('trip_date', [from, to])
     .orderBy(['vehicle_id', 'trip_date', 'trip_sequence', 'created_at', 'id'])
-    .select('vehicle_id', 'trip_date', 'job_id', 'duration_minutes', 'start_lat', 'start_lng', 'end_lat', 'end_lng');
+    .select('vehicle_id', 'technician_id', 'trip_date', 'job_id', 'duration_minutes', 'start_lat', 'start_lng', 'end_lat', 'end_lng');
   const byDay = new Map();
   for (const trip of trips) {
     const key = `${trip.vehicle_id}|${toDateStr(trip.trip_date)}`;

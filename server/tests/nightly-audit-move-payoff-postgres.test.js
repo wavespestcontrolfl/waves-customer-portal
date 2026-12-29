@@ -57,6 +57,7 @@ postgres('did past moves pay off', () => {
     route_metrics_snapshot: { current_detour_minutes: 40, candidate_detour_minutes: after, drive_saving_minutes: 40 - after, ...metrics },
     constraints_checked: constraints, ...extra });
   const trip = (from, to, minutes, sequence, jobId = null) => trx('mileage_log').insert({ vehicle_id: 'fixture-truck', trip_date: DONE_DAY,
+    technician_id: technicianId,
     distance_miles: 5, duration_minutes: minutes, trip_sequence: sequence, job_id: jobId,
     start_lat: from.lat, start_lng: from.lng, end_lat: to.lat, end_lng: to.lng });
   // In, then out, so that the visit really adds `added` minutes.
@@ -118,6 +119,29 @@ postgres('did past moves pay off', () => {
     expect((await run()).measured).toHaveLength(1);
     await trx('scheduled_services').where({ id }).update({ lat: null, lng: null });
     expect(await skips()).toEqual({ no_address: 1 });
+  });
+
+  test('another truck that stops here is not this visit\'s drive', async () => {
+    const id = await visit();
+    await move(id);
+    await drive(id, 10);
+    const [{ id: otherTech }] = await trx('technicians').insert({ name: 'Fixture Other' }).returning('id');
+    await trip(B, HOME, 10, 3);
+    await trx('mileage_log').where({ trip_sequence: 3, vehicle_id: 'fixture-truck' }).update({ vehicle_id: 'fixture-other', technician_id: otherTech });
+    expect((await run()).measured).toHaveLength(1);
+    await trx('mileage_log').where({ vehicle_id: 'fixture-truck' }).del();
+    await trx('mileage_log').where({ vehicle_id: 'fixture-other' }).update({ technician_id: null });
+    expect(await skips()).toEqual({ no_trip: 1 });
+  });
+
+  test('a trip saved with no technician counts when it is from the technician\'s truck', async () => {
+    const id = await visit();
+    await move(id);
+    await drive(id, 10);
+    await trx('mileage_log').where({ vehicle_id: 'fixture-truck' }).update({ technician_id: null });
+    expect(await skips()).toEqual({ no_trip: 1 });
+    await trx('technicians').where({ id: technicianId }).update({ bouncie_imei: 'fixture-truck' });
+    expect((await run()).measured).toHaveLength(1);
   });
 
   test('missing trips are never guessed', async () => {
