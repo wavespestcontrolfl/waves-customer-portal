@@ -433,6 +433,12 @@ describe('termite annual renewal charge', () => {
       expect(_private.chargeFailedNoticeMustRetry({ sent: true, deliveryOutcome: 'accepted' })).toBe(false);
     });
 
+    test('a text cut off mid-send may have gone out: settled, never sent again', () => {
+      mockCommon();
+      const { _private } = require('../services/termite-annual-renewal-charge');
+      expect(_private.chargeFailedNoticeMustRetry({ sent: false, blocked: true, deliveryOutcome: 'uncertain', code: 'BILLING_TEXT_LEG_CLAIM_STALE' })).toBe(false);
+    });
+
     test('a quiet-hours defer (sendCustomerMessage\'s own { deferred: true }) must retry', () => {
       mockCommon();
       const { _private } = require('../services/termite-annual-renewal-charge');
@@ -1822,7 +1828,8 @@ describe('termite annual renewal charge', () => {
       // Genuine decline -> the customer SMS actually fires, handed off under
       // the renewal invoice's own Bill-To send claim (Codex #4971 r5 P1).
       await Promise.resolve();
-      expect(sendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'payment_failure', body: 'rendered body' }));
+      expect(sendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'payment_failure', body: 'rendered body',
+        metadata: expect.objectContaining({ notificationEventKey: 'termite_annual_renewal_charge_failed:succ-term-1' }) }));
       expect(withPayLinkSendClaim).toHaveBeenCalledWith('succ-invoice-1', expect.any(Function));
 
       // A later call against the SAME successor, once already attempted,
