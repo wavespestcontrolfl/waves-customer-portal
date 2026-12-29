@@ -144,7 +144,6 @@ import { useLawnOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import { HeldLines, SodBanner } from './LawnSodParts';
 import { newSodOf, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../../lib/lawn-sod-sheet';
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
-import FertilizerBanNote from './FertilizerBanNote';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { MAX_GALLONS, convertAmount, gallonsDose, gallonsOf, isGallonSpot, withLawnGallons } from '../../lib/lawn-weed-gallons';
 import { inSharedWater, keepTankGallons, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
@@ -274,7 +273,7 @@ const RETRYABLE_REASONS = new Set(['profile_unavailable']);
 const EMPTY_CONTEXT = {
   loading: true, loadError: '', blockedReason: '', handoff: false, visit: null, raw: null,
   visitType: null, turfHeightCapture: false, planned: [], addOns: [], addOnsMonth: null, plannedUnavailable: null, assessment: null, methods: [],
-  findingsType: null, stockAdvisory: undefined, wrapUp: false, fastCompletePhase1: false, oneBreathCloseout: false, grassProductWarnings: null, nitrogenBan: null, spotRules: false, weedMix: null, treatmentGuide: false, recPrepare: false, lawnReportTies: false, lawnReportFacts: false, chinch: null, tetrinoScout: null, guidedProductIds: [], takeAllProductIds: [], group11HeldProductIds: [], troubleAreas: null, newSod: null,
+  findingsType: null, stockAdvisory: undefined, wrapUp: false, fastCompletePhase1: false, oneBreathCloseout: false, grassProductWarnings: null, spotRules: false, weedMix: null, treatmentGuide: false, recPrepare: false, lawnReportTies: false, lawnReportFacts: false, chinch: null, tetrinoScout: null, guidedProductIds: [], takeAllProductIds: [], group11HeldProductIds: [], troubleAreas: null, newSod: null,
 };
 
 // Why the live context can't be completed here, or '' when it can.
@@ -364,7 +363,6 @@ const optionalContextFields = (raw) => {
     stockAdvisory: typeof data.stockAdvisory === 'boolean' ? data.stockAdvisory : undefined,
     wrapUp: data.wrapUp === true,
     grassProductWarnings: grassProductWarningsOf(data),
-    nitrogenBan: data?.nitrogenBan || null,
     spotRules: data.spotRules === true,
     weedMix: weedMixOf(data),
     treatmentGuide: guideOn,
@@ -2229,7 +2227,6 @@ function ProductsSection({ ctx, request, newSod = null, weedMix, gov, rows, prod
       <LawnSizeField {...lawnSize} locked={locked} />
       {propertyAreasSlot}
       <LawnProductTabs request={request} catalog={listed} monthIds={monthIds} entries={entries} surfactant={surfactant} locked={locked} onToggle={taps.toggle} onSurfactant={taps.toggleSurfactant} onGallons={onGallons} onAmount={({ row, shown: usage }, patch) => onAmount(row, usage, patch)} />
-      <FertilizerBanNote ban={ctx.nitrogenBan} rows={entries.map((entry) => entry.row)} />
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <VisitProducts entries={entries} locked={locked} notesOf={notesOf} onRemove={(row) => taps.remove(row.productId)} details={(row) => <ProductDetails entry={entries.find((entry) => entry.row === row)} methods={ctx.methods} lawnSqft={lawnSqft} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} onAmount={onAmount} />} />

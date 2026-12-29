@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { openLine, tapCard } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
-import { ProductWarningsProvider } from '../ProductWarnings';
 
 vi.mock('./TechTreatmentZoneModal', () => ({
   default: ({ onClose, onSaved, lawnMode, serviceId, openVisitOnly }) => (
@@ -188,10 +187,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openSheet({ request = makeRequest(), props = {}, warnings = true } = {}) {
+async function openSheet({ request = makeRequest(), props = {} } = {}) {
   const onFullForm = props.onFullForm || vi.fn();
   const onCompleted = props.onCompleted || vi.fn();
-  render(<ProductWarningsProvider value={warnings}><FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} onCompleted={onCompleted} onFullForm={onFullForm} {...props} /></ProductWarningsProvider>);
+  render(<FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} onCompleted={onCompleted} onFullForm={onFullForm} {...props} />);
   await screen.findByRole('heading', { name: 'Lawn photos' });
   return { request, onFullForm, onCompleted };
 }
@@ -264,7 +263,7 @@ const placeContext = ({ troubleAreas = areasBlock(), weedMix = null, planned = [
   ...(treatmentGuide ? { treatmentGuide: true } : {}),
   plannedProducts: { source: 'plan', items: planned, addOns, month: 10, ...(weedMix ? { weedMix } : {}), ...(chinch ? { chinch } : {}) },
 });
-const open = (ctx, more) => openSheet({ request: makeRequest({ ctx }), props: { catalog: CAT }, ...more });
+const open = (ctx) => openSheet({ request: makeRequest({ ctx }), props: { catalog: CAT } });
 const sent = (id) => completeCalls()[0].body.products.find((p) => p.productId === id);
 const addFungicide = () => tapCard('Spot Fungicide');
 const NO_SIDE = /^(All|Front|Back|Left|Right|Left side|Right side)$/;
@@ -314,17 +313,5 @@ describe('a yearly limit warns for the whole lawn (never blocks)', () => {
     expect(screen.getAllByText('Spot Fungicide: 2/2 applications this year — LIMIT REACHED. You can still complete. The office gets an alert.', { exact: false })).toHaveLength(1);
     await analyzeAndComplete();
     expect(sent(P_FUNG)).toMatchObject({ sprayedGallons: 10 });
-  });
-});
-
-describe('the summer fertilizer ban warns and never blocks (owner 2026-12-29)', () => {
-  test('it shows once its product is on, with product warnings off, and the visit completes', async () => {
-    const message = 'Fertilizer ban June 1 to September 30: no nitrogen or phosphorus on lawns.';
-    await open({ ...placeContext(), nitrogenBan: { pattern: '\\bspot fungicide\\b', message } }, { warnings: false });
-    expect(screen.queryByText(message, { exact: false })).toBeNull();
-    addFungicide();
-    expect(screen.getAllByText(`Spot Fungicide: ${message}`)).toHaveLength(1);
-    await analyzeAndComplete();
-    expect(sent(P_FUNG)).toBeTruthy();
   });
 });

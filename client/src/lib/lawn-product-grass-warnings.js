@@ -35,6 +35,3 @@ export function grassWarningsForProduct(grassProductWarnings, productName, { ski
   }
   return messages;
 }
-
-/** Whether the summer fertilizer ban (server/services/lawn-nitrogen-ban.js) covers a product. */
-export const nitrogenBanCovers = (ban, productName) => matchesRule(ban, String(productName || ''));
