@@ -154,11 +154,13 @@ describe('what a doc job may change', () => {
       expect(branch(page(edit(CITED))).rulings).not.toEqual([]);
     });
 
-    test('may be corrected in a link, read from the folder of its doc', () => {
+    test.each([
+      ['../server/wages/tip-shares.js', true], ['../../server/wages/tip-shares.js', false],
+      ['../tip-shares.js', false], ['tip-shares.js', false], ['server/wages/tip-shares.js', false],
+    ])('in a link must be the exact path from the folder of its doc: %s', (link, allowed) => {
       const cited = '- Tips are split by [the code](../server/pay/tips-split.js) (owner 2026-10-12).';
       merge('Link', page(cited), 1);
-      expect(branch(page(cited.replace('pay/tips-split.js', 'wages/tip-shares.js'))).rulings).toEqual([]);
-      expect(branch(page(cited.replace('../server/pay/tips-split.js', '../../server/wages/tip-shares.js'))).rulings).not.toEqual([]);
+      expect(branch(page(cited.replace('../server/pay/tips-split.js', link))).rulings.length === 0).toBe(allowed);
     });
 
     test('stays when the moved file was deleted and its name went to another file', () => {

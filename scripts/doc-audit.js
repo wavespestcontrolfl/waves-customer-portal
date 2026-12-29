@@ -190,17 +190,17 @@ function leftFiles(root) {
   return last;
 }
 
-/** Is one passage the other with nothing changed but names of moved files (owner 2026-12-28)? A link is read from its doc's folder. */
+/** Is one passage the other with nothing changed but names of moved files (owner 2026-12-28)? A link names one exact path, read from its doc's folder. */
 function onlyMovedNames(before, after, { doc, left, live }) {
-  const full = (name) => (/^\.\.?\//.test(name) ? path.posix.join(path.posix.dirname(doc), name) : name);
-  const swapped = (from, to) => {
-    const were = [...left].filter(([was]) => endsAs(was, full(from)));
-    return were.length > 0 && were.every(([, is]) => is && live.has(is) && endsAs(is, full(to)))
-      && ![...live].some((file) => endsAs(file, full(from)));
+  const names = (file, name, link) => (link || /^\.\.?\//.test(name) ? file === path.posix.join(path.posix.dirname(doc), name) : endsAs(file, name));
+  const swapped = (from, to, link) => {
+    const were = [...left].filter(([was]) => names(was, from, link));
+    return were.length > 0 && were.every(([, is]) => is && live.has(is) && names(is, to, link))
+      && ![...live].some((file) => names(file, from, link));
   };
   const old = before.split(FILE_NAME);
   const now = after.split(FILE_NAME);
-  return old.length === now.length && old.every((part, at) => part === now[at] || (at % 2 === 1 && swapped(part, now[at])));
+  return old.length === now.length && old.every((part, at) => part === now[at] || (at % 2 === 1 && swapped(part, now[at], old[at - 1].endsWith(']('))));
 }
 
 /**
