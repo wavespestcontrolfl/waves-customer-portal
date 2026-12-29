@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
-import { useState, useEffect, useRef, useCallback, Suspense } from "react";
+import { useState, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Megaphone } from "lucide-react";
@@ -15,15 +15,20 @@ import { adReturnHeadline, finishedJobsHeadline } from "../../lib/adsHeadlines";
 import { ActionFeedback, Button, Card as UiCard, UiSurface } from "../../components/ui";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import KeptRows from "../../components/admin/KeptRows";
 
 const PPCDashboardPage = lazyPanel(() => import("./PPCDashboardPage"));
+// Each view opens on its last answer, locked until the server answers (contract rule 28).
+const ANY_WIDTH = { anyWidth: true };
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 // A 4xx/5xx body is JSON too ({error}). Without the r.ok check a failed read
 // rendered as empty data, and a refused bridge run as "0 updates applied".
 async function readJson(r) {
   const body = await r.json().catch(() => null);
-  if (!r.ok) throw new Error(body?.error || `HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { status: r.status });
   return body;
 }
 function adminFetch(path) {
@@ -295,30 +300,12 @@ function CallBridgeBody({ data, st, onRetry }) {
 }
 
 function CallBridgeTab({ onBack }) {
-  const [data, setData] = useState(null);
   const [period, setPeriod] = useState("30d");
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
   const [applying, setApplying] = useState(false);
   const [message, setMessage] = useState(null);
   // Read synchronously, so a second tap that lands before the re-render starts nothing.
   const applyingRef = useRef(false);
-  const requestRef = useRef(0);
-  const load = ({ keepMessage = false } = {}) => {
-    const id = ++requestRef.current;
-    setLoading(true);
-    setLoadError(null);
-    if (!keepMessage) setMessage(null);
-    return adminFetch(`/admin/ads/call-bridge?period=${period}`)
-      .then((d) => { if (requestRef.current === id) setData(d); })
-      .catch((e) => {
-        if (requestRef.current !== id) return;
-        setData(null);
-        setLoadError(`Bridge preview did not load: ${e.message}`);
-      })
-      .then(() => { if (requestRef.current === id) setLoading(false); });
-  };
-  useEffect(() => { load(); }, [period]);
+  const read = useKeptRead(`ads:bridge:${period}`, () => adminFetch(`/admin/ads/call-bridge?period=${period}`), ANY_WIDTH);
   const applyBridge = async () => {
     if (applyingRef.current) return;
     applyingRef.current = true;
@@ -331,7 +318,7 @@ function CallBridgeTab({ onBack }) {
       });
       setMessage(bridgeApplyMessage(result));
       // The answer carries the preview taken before the writes: read the queue again.
-      await load({ keepMessage: true });
+      await read.reread();
     } catch (e) {
       setMessage({ toneClass: "text-alert-fg", text: `Bridge apply did not run: ${e.message}` });
     } finally {
@@ -339,25 +326,21 @@ function CallBridgeTab({ onBack }) {
       setApplying(false);
     }
   };
-  // First read (or a retry with nothing on screen): nothing to act on yet.
-  if (loading && !data && !message) return <div className="text-ink-secondary py-10 text-center text-ui-body">Loading call bridge...</div>;
-  const busy = applying ? "applying" : loading ? "loading" : null;
+  // Nothing to act on until the server has answered, or after a failed read.
+  const data = read.error ? null : read.value;
+  const busy = applying ? "applying" : !read.fresh && !read.error ? "loading" : null;
   const st = deriveBridgeState(data, busy);
 
   return (
     <div className="flex flex-col gap-5 pb-8">
       <CallBridgeControls
-        targetNumber={st.targetNumber} period={period} setPeriod={setPeriod} busy={Boolean(busy)}
-        onLoad={() => load()} onApply={applyBridge} canApply={st.canApply} applyLabel={st.applyLabel} onBack={onBack}
+        targetNumber={st.targetNumber} period={period} setPeriod={(next) => { setMessage(null); setPeriod(next); }} busy={Boolean(busy)}
+        onLoad={() => { setMessage(null); read.reread(); }} onApply={applyBridge} canApply={st.canApply} applyLabel={st.applyLabel} onBack={onBack}
       />
       {message && <UiCard className="p-4"><div role="status" className={`text-ui-body font-medium ${message.toneClass}`}>{message.text}</div></UiCard>}
-      {loading ? (
-        <div className="text-ink-secondary py-10 text-center text-ui-body">Loading call bridge...</div>
-      ) : loadError ? (
-        <LoadError message={loadError} onRetry={() => load()} />
-      ) : (
-        <CallBridgeBody data={data} st={st} onRetry={() => load()} />
-      )}
+      <KeptRows read={read} what="call bridge" failed={(why, retry) => <LoadError message={`Bridge preview did not load: ${why}`} onRetry={retry} />}>
+        <div className="flex flex-col gap-5"><CallBridgeBody data={data} st={st} onRetry={read.reread} /></div>
+      </KeptRows>
     </div>
   );
 }
@@ -444,54 +427,26 @@ function SpecificServiceListCard({ services }) {
   );
 }
 
+function ServiceLines({ data }) {
+  if (!data?.totalLeads) return <UiCard className="p-8 text-center text-ui-body text-ink-secondary">No leads in this period.</UiCard>;
+  return (
+    <div className="flex flex-col gap-5">
+      {(data.byBucket || []).map((b) => <ServiceBucketCard key={b.bucket} bucket={b} />)}
+      <SpecificServiceListCard services={data.bySpecificService || []} />
+    </div>
+  );
+}
+
 function ServiceLinesTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
   const [period, setPeriod] = useState("30d");
-  const [reloadKey, setReloadKey] = useState(0);
-  useEffect(() => {
-    // The period buttons stay clickable during a load, so a slower answer for
-    // an older period must not land under the newer period's button.
-    let current = true;
-    setLoading(true);
-    setError(null);
-    adminFetch(`/admin/ads/service-lines?period=${period}`)
-      .then((d) => {
-        if (!current) return;
-        setData(d);
-        setLoading(false);
-      })
-      .catch((e) => {
-        if (!current) return;
-        setData(null);
-        setError(`Service-line data did not load: ${e.message}`);
-        setLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [period, reloadKey]);
+  const read = useKeptRead(`ads:services:${period}`, () => adminFetch(`/admin/ads/service-lines?period=${period}`), ANY_WIDTH);
 
   return (
     <div className="flex flex-col gap-5 pb-8">
       <PeriodToggle value={period} onChange={setPeriod} options={SERVICE_PERIODS} />
-      {loading ? (
-        <div className="text-ink-secondary py-10 text-center text-ui-body">Loading service-line data...</div>
-      ) : error ? (
-        <LoadError message={error} onRetry={() => setReloadKey((k) => k + 1)} />
-      ) : !data || data.totalLeads === 0 ? (
-        <UiCard className="text-center p-8">
-          <div className="text-ink-secondary text-ui-body">
-            No leads in this period.
-          </div>
-        </UiCard>
-      ) : (
-        <>
-          {(data.byBucket || []).map((b) => <ServiceBucketCard key={b.bucket} bucket={b} />)}
-          <SpecificServiceListCard services={data.bySpecificService || []} />
-        </>
-      )}
+      <KeptRows read={read} what="service-line data" failed={(why, retry) => <LoadError message={`Service-line data did not load: ${why}`} onRetry={retry} />}>
+        <ServiceLines data={read.value} />
+      </KeptRows>
       <AdsFunnelAttributionCard />
     </div>
   );
@@ -515,47 +470,40 @@ function advisorGradeBoxClass(g) {
   return "waves-tint-alert border-2 border-alert-fg text-alert-fg";
 }
 
-function loadAdvisorReport(setReport, setLoadError) {
-  return adminFetch("/admin/ads/advisor")
-    .then((r) => {
-      if (!r || r.error || !("report" in r)) {
-        throw new Error(r?.error || "unexpected response");
-      }
-      setReport(r.report);
-    })
-    .catch(() => {
-      setLoadError("The advisor report did not load.");
-    });
+async function readAdvisorReport() {
+  const r = await adminFetch("/admin/ads/advisor");
+  if (!r || r.error || !("report" in r)) throw new Error(r?.error || "unexpected response");
+  return { report: r.report };
 }
-function loadAdvisorHistory(setHistory, setHistoryError) {
-  return adminFetch("/admin/ads/advisor/history")
-    .then((h) => {
-      if (!h || h.error || !Array.isArray(h.reports)) {
-        throw new Error(h?.error || "unexpected response");
-      }
-      setHistory(h.reports);
-    })
-    .catch(() => {
-      setHistoryError("Previous reports did not load.");
-    });
+async function readAdvisorHistory() {
+  const h = await adminFetch("/admin/ads/advisor/history");
+  if (!h || h.error || !Array.isArray(h.reports)) throw new Error(h?.error || "unexpected response");
+  return h.reports;
 }
 function useAdvisorLoad() {
-  const [report, setReport] = useState(null);
-  const [history, setHistory] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [historyError, setHistoryError] = useState(null);
-  const reloadHistory = useCallback(() => {
-    setHistoryError(null);
-    return loadAdvisorHistory(setHistory, setHistoryError);
-  }, []);
-  const reload = useCallback(() => {
-    setLoading(true);
-    setLoadError(null);
-    return Promise.all([loadAdvisorReport(setReport, setLoadError), reloadHistory()]).then(() => setLoading(false));
-  }, [reloadHistory]);
-  useEffect(() => { reload(); }, [reload]);
-  return { report, setReport, history, loading, loadError, setLoadError, historyError, reload, reloadHistory };
+  const saved = useKeptRead("ads:advisor", readAdvisorReport, ANY_WIDTH);
+  const history = useKeptRead("ads:advisor-history", readAdvisorHistory, ANY_WIDTH);
+  // A report made here wins over a read of the saved one that was already on its way.
+  const [made, setMade] = useState(null);
+  const setReport = (report) => {
+    setMade(report);
+    saved.change(() => ({ report }));
+  };
+  const [retrying, setRetrying] = useState(false);
+  const readError = retrying ? "" : [
+    saved.error && !made && "The advisor report did not load.",
+    history.error && "Previous reports did not load.",
+  ].filter(Boolean).join(" ");
+  return {
+    report: made || saved.value?.report,
+    waiting: !made && !saved.value && (retrying || !saved.answered),
+    held: !made && !saved.known,
+    history: history.value || [],
+    readError,
+    setReport,
+    reload: () => { setRetrying(true); void Promise.all([saved.reread(), history.reread()]).then(() => setRetrying(false)); },
+    reloadHistory: history.reread,
+  };
 }
 
 function applySummary(rec) {
@@ -588,7 +536,7 @@ async function requestAdvisorApply(rec) {
     return { status: "error", message: "Network error. Not applied." };
   }
 }
-function useAdvisorActions({ setReport, setLoadError, reloadHistory }, ask) {
+function useAdvisorActions({ setReport, reloadHistory }, ask) {
   const [generating, setGenerating] = useState(false);
   const [applied, setApplied] = useState({});
   const [generateError, setGenerateError] = useState(null);
@@ -607,7 +555,6 @@ function useAdvisorActions({ setReport, setLoadError, reloadHistory }, ask) {
       const r = await adminPost("/admin/ads/advisor/generate", {});
       if (!r || !r.report) throw new Error(r?.error || "The advisor returned no report.");
       setReport({ report_data: r.report, date: etDateString(), grade: r.report?.grade });
-      setLoadError(null);
       // The list loaded before this run starts with the report it replaced.
       reloadHistory();
     } catch (err) {
@@ -926,18 +873,17 @@ function AdvisorHistory({ history }) {
 export function AdvisorTab() {
   const { ask, dialog } = useAdminDialogs();
   const advisor = useAdvisorLoad();
-  const { report, history, loading, loadError, historyError } = advisor;
+  const { report, history, waiting, held, readError } = advisor;
   const { generating, generateError, applied, handleGenerate, handleApply } = useAdvisorActions(advisor, ask);
-  if (loading) return <div className="text-ink-secondary py-10 text-center text-ui-body">Loading advisor report...</div>;
   const data = report?.report_data || {};
-  const readError = [loadError, historyError].filter(Boolean).join(" ");
   return (
     <div className="flex flex-col gap-5 pb-8">
       {dialog}
       <AdvisorHeader report={report} generating={generating} onGenerate={handleGenerate} />
       <AdvisorNotices generating={generating} generateError={generateError} readError={readError} onRetry={advisor.reload} />
+      {waiting && <PhoneListLoading>Loading advisor report…</PhoneListLoading>}
       {report && (
-        <>
+        <HoldUntilFresh held={held}><div className="flex flex-col gap-5">
           <AdvisorGradeCard data={data} />
           <RecommendationList
             recommendations={data.recommendations || []}
@@ -949,7 +895,7 @@ export function AdvisorTab() {
           />
           <AdvisorSecondaryLists data={data} />
           <AdvisorHistory history={history} />
-        </>
+        </div></HoldUntilFresh>
       )}
       <AdsNegativeKeywordsCard />
     </div>
