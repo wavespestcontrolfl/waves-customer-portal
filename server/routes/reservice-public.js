@@ -260,7 +260,7 @@ async function loadLaneCatalog(database = db) {
 // the stored pin, else a staff-verified pin or the canonical geocode) — an
 // offer made anywhere else would be for a location the commit never uses
 // (Codex #4992 P1). Nothing resolvable, no offers.
-async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, config, duration, timeOfDay, lanes, serviceIdentity = null, offer = false, onLocation = null, makeRoomTargetStart }) {
+async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, config, duration, timeOfDay, lanes, serviceIdentity = null, offer = false, onLocation = null, makeRoomTargetStart, routeOffers }) {
   const booking = require('./booking');
   const { customerBookingLocation, buildBookingAvailability, bookInsertionOffersLive, funnelServiceLines } = booking._internals;
 
@@ -309,6 +309,9 @@ async function buildAvailabilityForCustomer(customer, { rangeFrom, rangeTo, conf
     // same gate and grace value.
     bookArrivalGrace: true,
     allowMakeRoom: true,
+    // GATE_PICKER_ROUTE_OFFERS (scheduling/picker-route-offers.js): this page's lists ('list') and its check of the picked
+    // hour ('commit'); createSelfBooking proves the hour again.
+    ...(routeOffers ? { routeOffers: { mode: routeOffers, visit: require('../services/scheduling/picker-route-offers').visitFacts({ service_type: serviceIdentity?.serviceType, is_callback: true }) } } : {}),
     ...(makeRoomTargetStart ? { makeRoomTargetStart } : {}),
     ...(timeOfDay ? { timeOfDay } : {}),
     mintSignedOffers: false,
@@ -427,7 +430,7 @@ router.get('/:token', async (req, res, next) => {
 
     let availability = null;
     try {
-      availability = await buildAvailabilityForCustomer(customer, { ...range, config, duration: browseDuration, lanes: browseLanes, serviceIdentity, offer: true });
+      availability = await buildAvailabilityForCustomer(customer, { ...range, config, duration: browseDuration, lanes: browseLanes, serviceIdentity, offer: true, routeOffers: 'list' });
     } catch (err) {
       logger.error(`[reservice-public] availability failed for customer ${customer.id}: ${err.message}`);
     }
@@ -492,6 +495,7 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res, next) => {
       lanes: browseLanes,
       serviceIdentity,
       offer: true,
+      routeOffers: 'list',
       timeOfDay: when.timeOfDay,
     }).catch((err) => {
       logger.error(`[reservice-public] find-slots availability failed for customer ${customer.id}: ${err.message}`);
@@ -604,7 +608,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     const freshTimes = async (who) => {
       try {
         const fresh = await buildAvailabilityForCustomer(who, {
-          ...range, config, duration: catalog.durationMinutes, lanes: [lane], serviceIdentity,
+          ...range, config, duration: catalog.durationMinutes, lanes: [lane], serviceIdentity, routeOffers: 'list',
         });
         return fresh ? reserviceAvailabilityPayload(fresh, range) : null;
       } catch (err) {
@@ -620,6 +624,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       lanes: [lane],
       serviceIdentity,
       makeRoomTargetStart: startTime,
+      routeOffers: 'commit',
       onLocation: (location) => { rebuildLocation = location; },
     });
     const day = dayAvailability?.days?.find((d) => d.date === date);
@@ -654,6 +659,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
         durationMinutes: catalog.durationMinutes,
         expectedIdentity: serviceIdentity,
         allowMakeRoom: slot.make_room === true,
+        routeOffers: slot.make_room !== true,
         // The exact location the availability rebuild above resolved.
         ...(rebuildLocation ? { expectedLocation: { lat: rebuildLocation.lat, lng: rebuildLocation.lng } } : {}),
         // Clean re-service request storage (migration 20260927100000) — the
@@ -813,7 +819,7 @@ async function tryLinkFold({ fold, customer, lane, date, startTime, config, deta
   const svc = await reschedule.loadById(target.id);
   const elig = svc ? await reschedule.pageEligibility(svc) : null;
   if (!elig?.ok) return {};
-  const availability = await reschedule.buildAvailabilityForService(svc, { rangeFrom: date, rangeTo: date, config, singleMove: true, allowMakeRoom: false });
+  const availability = await reschedule.buildAvailabilityForService(svc, { rangeFrom: date, rangeTo: date, config, singleMove: true, allowMakeRoom: false, routeOffers: 'commit' });
   const slot = availability?.days?.find((d) => d.date === date)?.slots?.find((s) => s.start_time === startTime);
   if (!slot) return {};
   const moved = await fold.moveFoldTargetForCustomer({

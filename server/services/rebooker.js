@@ -105,6 +105,7 @@ async function acquireMoveOccupancyLocks(trx, options, originalDate, newDateStr,
   if (srcDate !== newDateStr) return acquireOccupancyLock(trx, newDateStr);
 }
 const { resolveStopCoords } = require('./scheduling/travel-gap');
+const pickerRoute = require('./scheduling/picker-route-offers');
 const { arrivalWindowRoutingEnabled, prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, placeMovedVisit } = require('./scheduling/arrival-route');
 const { clearLoneSourceDayRouteOrder } = require('./scheduling/lone-route-order');
 const { recordAutoRescheduleEscalation } = require('./scheduling/reschedule-escalation');
@@ -511,6 +512,16 @@ async function rescheduleStopPin(trx, serviceId, service) {
     }
   }
   return null;
+}
+
+// GATE_PICKER_ROUTE_OFFERS (scheduling/picker-route-offers.js): the customer pages pass `routeOffers`. The kept technician's
+// own booked stops the clock-only probes may leave out, because the whole route was just driven with the visit at its new
+// hour, under this move's locks. Every other caller, or an hour that does not prove: no ids.
+function proveMovedHour(trx, { options, row, techId, date, windowStart, windowEnd, excludeServiceIds }) {
+  return pickerRoute.provePickerHour(trx, {
+    asked: options.routeOffers === true && options.allowMakeRoom !== true && !row.visit_id,
+    visit: row, date, windowStart, windowEnd, techId, excludeServiceIds, pin: () => rescheduleStopPin(trx, row.id, row),
+  });
 }
 
 async function maybeApplyRescheduleMakeRoom(trx, {
@@ -2872,6 +2883,10 @@ class SmartRebooker {
         options, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, useArrivalWindows, sharedHourAllowed,
       });
       let sharedRouteOrder = null;
+      const movedIds = [...new Set([serviceId, ...(options.excludeServiceIds || [])].map(String))];
+      const routeProof = await proveMovedHour(trx, {
+        options, row: service, techId: keptTechId, date: newDateStr, windowStart: updates.window_start, windowEnd: occupancyGateEnd, excludeServiceIds: movedIds,
+      });
       if (shouldRunKeptTechOverlap({ keptTechId, updates, occupancyGateEnd, useArrivalWindows, sharedHourAllowed, coVisitSameHourAllowed })) {
         const overlap = await require('./visit-hold').excludeHeld(trx('scheduled_services')
           .where('scheduled_date', newDateStr)
@@ -2879,7 +2894,7 @@ class SmartRebooker {
           // Visit members move together (moveVisitAsUnit passes them in
           // excludeServiceIds) — a chained sibling's OLD slot is not a
           // conflict for the shifted primary (codex #3609 r1).
-          .whereNotIn('id', [...new Set([serviceId, ...(options.excludeServiceIds || [])].map(String))])
+          .whereNotIn('id', [...movedIds, ...routeProof.ids])
           .whereNotIn('status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed'])
           // Expired estimate-slot holds are dead weight until cleanup
           // reclaims them — same active-reservation predicate
@@ -2923,7 +2938,7 @@ class SmartRebooker {
         // The shared probe owns customer travel and admin arrival/capacity,
         // keeping Preview and Apply on one policy.
         const travel = options.travelGap === true ? await resolveStopCoords(trx, serviceId) : undefined;
-        const probeExcludeIds = [...new Set([serviceId, ...(options.excludeServiceIds || [])].map(String))];
+        const probeExcludeIds = [...movedIds, ...routeProof.ids];
         const { rows: occupancyClash, snapshot } = await probeMoveConflicts({
           conn: trx,
           target: {
@@ -3184,6 +3199,7 @@ class SmartRebooker {
       await persistRescheduleRouteOrder(trx, {
         capacityCommitFit, sharedRouteOrder, newDateStr, serviceId, placementWindowChanged, useArrivalWindows, options, overlapAdvisory,
       });
+      await pickerRoute.keepProvenOrder(trx, routeProof, serviceId);
       if (routeOrderInvalidated && service.technician_id) await clearLoneSourceDayRouteOrder(trx, { date: originalDate, technicianId: service.technician_id });
       await require('./scheduling/same-hour-tie-order').reconcileSameHourTiesAfterReschedule(trx, { routeOrderInvalidated, placementWindowChanged, originalDate, originalTechId: service.technician_id, newDateStr, committedTechId });
 
@@ -4787,6 +4803,7 @@ class SmartRebooker {
           const sibKeptTechId = sib.technician_id || null;
           await assertAssignableSlotTechnician(sibKeptTechId, trx, String(date).split('T')[0], { initiatedBy, warnings: offDayWarnings, landed: { ...sib, ...updateData } });
         }
+        let anchorProof = pickerRoute.NOT_PROVEN;
         if (anchorTechChanges) {
           updateData.technician_id = options.technicianId || null;
           // Tech change also invalidates the sequence (same rule as the
@@ -4799,12 +4816,16 @@ class SmartRebooker {
               'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
               ['slot-reserve', `${options.technicianId}:${String(date).split('T')[0]}`],
             );
+            anchorProof = await proveMovedHour(trx, {
+              options, row: sib, techId: options.technicianId, date: String(date).split('T')[0], windowStart: updateData.window_start, windowEnd: anchorGateEnd, excludeServiceIds: probeExcludeIds,
+            });
+            const leftOut = [sib.id, ...carry.partnerIds, ...anchorProof.ids];
             const overlap = useArrivalWindows ? null : await require('./visit-hold').excludeHeld(trx('scheduled_services')
               .where('scheduled_date', date)
               .where('technician_id', options.technicianId), 'scheduled_services')
               // Carried visit partners move with the anchor: their old slot is
               // not a clash for it (the plain whereNot when nothing is carried).
-              [carry.partnerIds.length ? 'whereNotIn' : 'whereNot']('id', carry.partnerIds.length ? [sib.id, ...carry.partnerIds] : sib.id)
+              [leftOut.length > 1 ? 'whereNotIn' : 'whereNot']('id', leftOut.length > 1 ? leftOut : sib.id)
               .whereNotIn('status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed'])
               .where((q) => {
                 q.whereNull('reservation_expires_at')
@@ -4851,7 +4872,7 @@ class SmartRebooker {
               allowArrivalGrace: seriesWindowChanged(sib, updateData, sibDateChanges, anchorTechChanges),
               changes: updateData,
             },
-            excludeServiceIds: probeExcludeIds,
+            excludeServiceIds: [...probeExcludeIds, ...anchorProof.ids],
             arrivalExcludeServiceIds: arrivalExcludeFor(sib),
             options,
             travel: seriesTravel,
@@ -5095,6 +5116,7 @@ class SmartRebooker {
             || String(updateData.window_start).slice(0, 5) !== String(sib.window_start || '').slice(0, 5))) {
           await placeMovedVisit(trx, { serviceId: sib.id, staffSave: overlapAdvisory, ...(overlapAdvisory === true ? { lateDays: true } : {}) });
         }
+        await pickerRoute.keepProvenOrder(trx, anchorProof, sib.id);
         if (awaitingPlacement || sibClashBeyondHorizon || (anchorCleared && sib.window_start)) {
           // The row just went timed → windowless: pre-close its reminder in
           // THIS trx (windows_preclosed marker), or the sync trigger's
