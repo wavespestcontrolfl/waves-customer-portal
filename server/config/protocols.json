@@ -3497,7 +3497,7 @@
     "safety_rules": [
       "Long sleeves, long pants, shoes and socks, chemical-resistant gloves and eyewear for every injection (IMA-jet label).",
       "Never inject a palm whose fruit or nuts anyone eats, sells or gives away: Arbor-OTC is for non-food palms, IMA-jet and TREE-äge bar food use, and PHOSPHO-jet is our own rule.",
-      "Disinfect the bit and the needle between palms; flame the bit between palms when taking test samples.",
+      "Wipe the bit and the needle with rubbing alcohol between palms; flame the bit between palms when taking test samples. Keep the alcohol away from the torch.",
       "Stay with the palm while it takes up the dose; keep people back from the palm only while you inject."
     ],
     "visits": [
@@ -3557,7 +3557,7 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Palm Injection Application\nBefore drilling: confirm the tag, the test or diagnosis, and the screen-out list\nDrill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; disinfect the bit and needle before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
+        "primary": "Palm Injection Application\nBefore drilling: confirm the tag, the test or diagnosis, and the screen-out list\nDrill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
         "secondary": "Lethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nInsects after a diagnosis (royal palm bug, whitefly, mealybug, soft scale): IMA-jet 10, undiluted. Dose from the label's table for that pest, its pressure (light or severe) and the trunk width. Not in flower; no palm that will bear food within 365 days; no repeat inside a year\nPalmetto weevil or leaf skeletonizer on a valuable palm, before crown damage: TREE-äge G4. Dose from the LOW column of the label's table for the trunk width; may be diluted 1 to 9 with water. Carry the Florida 2(ee) bulletin. No food palms\nCoconut bud rot, lab-confirmed Phytophthora only: PHOSPHO-jet, 2 tsp to 1 fl oz diluted to 1 to 2 fl oz. No other palm and never for Fusarium wilt\nNutrients, last resort after soil fertilizer fails: PALM-jet Mg. Dose from the label's table for the palm's size. Alone, max 3 a year, not within 2 weeks of any other injection, not above 90°F\nDiagnosed manganese or iron pattern: Mn-Jet Fe. Dose from the label's palm table by canopy width; one hole; late summer or fall",
         "lineMeta": {
           "Palm Injection Application": {
@@ -3572,7 +3572,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Stay with the palm; log uptake time; disinfect the bit and needle before the next palm": {
+          "Stay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm": {
             "scope": "plant",
             "treatmentApplied": false
           },
@@ -3580,7 +3580,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Drill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector": {
+          "Drill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector": {
             "scope": "plant",
             "treatmentApplied": false
           },
@@ -3740,7 +3740,7 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Lethal Bronzing Prevention\nConfirm a negative test (first visit) or the 3-month plan\nScreen out: symptoms, dead spear leaf, fruit or nuts anyone eats, sells or gives away\nLethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nDrill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; disinfect the bit and needle before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
+        "primary": "Lethal Bronzing Prevention\nConfirm a negative test (first visit) or the 3-month plan\nScreen out: symptoms, dead spear leaf, fruit or nuts anyone eats, sells or gives away\nLethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nDrill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
         "secondary": "Palm with symptoms: no dose; test it alone; recommend removal only on its own positive result\nTell the customer: keep the palm base clear; plugs stay; we return every 3 months. Keep people and pets off a leak until cleaned up",
         "lineMeta": {
           "Lethal Bronzing Prevention": {
@@ -3755,7 +3755,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Stay with the palm; log uptake time; disinfect the bit and needle before the next palm": {
+          "Stay with the palm; log uptake time; wipe the bit and needle with rubbing alcohol before the next palm": {
             "scope": "plant",
             "treatmentApplied": false
           },
@@ -3763,7 +3763,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Drill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector": {
+          "Drill one hole 2 to 3 ft up, 4 in deep or a third of the trunk, whichever is less: 3/8 in bit and #4 plug, or 9/32 in bit and #3 plug on a thin palm; inject with the air injector": {
             "scope": "plant",
             "treatmentApplied": false
           },
