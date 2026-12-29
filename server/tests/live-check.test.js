@@ -49,9 +49,29 @@ test('a switch that could not be read is "not known", never off or on', async ()
   expect(said).toMatch(/SAY: I could not see whether it is on/);
 });
 
-test('a later revert is shown even though the code reached production', async () => {
+test('a switch set to a mode is never called off or on', async () => {
+  const said = (await check(['GATE_NEW_THING'], { root, ask: portal(null) })).join('\n');
+  expect(said).toMatch(/SAY: the switch is not plainly on or off/);
+  const files = [{ filename: 'server/a.js', patch: '+GATE_NEW_THING' }];
+  expect(await ask(github({ files, inside: ['running'] }), portal(null))).toMatch(/SAY: the code is live; not known if fully on: GATE_NEW_THING/);
+});
+
+test('a switch that turns something off says what on means', async () => {
+  const inverted = async (name, { about }) => ({ switches: [{ switch: about, is_on: true, caution: 'on means the thing is off.' }] });
+  expect((await check(['GATE_NEW_THING'], { root, ask: inverted })).join('\n')).toMatch(/SAY: .*On means the thing is off/);
+});
+
+test('a change that a later one may have undone is not called live', async () => {
   const reverts = [{ number: 9, title: 'Revert "A change"' }];
-  expect(await ask(github({ inside: ['running'], reverts }))).toMatch(/CHECK FIRST.*#9/);
+  const said = (await ask(github({ inside: ['running'], reverts }))).split('SAY: ')[1];
+  expect(said).toMatch(/^merged, but a later change may have undone it \(#9\)/);
+  expect(said).not.toContain('the code is live');
+});
+
+test('when reverts cannot be searched, the words say so', async () => {
+  const gh = github({ inside: ['running'] });
+  const blind = (route) => (route.startsWith('search/') ? Promise.reject(new Error('403')) : gh(route));
+  expect(await ask(blind)).toMatch(/SAY: the code is live.*could not check whether a later change undid it/);
 });
 
 test('an open pull request and a docs-only one are never called live', async () => {

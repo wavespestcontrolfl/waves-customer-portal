@@ -72,11 +72,16 @@ function switchesIn(files) {
   return [...new Set(added.join('\n').match(SWITCH) || [])];
 }
 
+/** The portal answers true, false, or null for a switch set to a mode, a date or a list. */
+const STATES = new Map([[true, ['on', 'ON in production']], [false, ['off', 'OFF in production']]]);
+const PARTLY = ['partly', 'NOT PLAINLY ON OR OFF in production: it is set to a mode, a date or a list, so it may run in part'];
+
 async function switchState(ask, name) {
   try {
     const found = (await ask('explain_switch', { about: name })).switches.find((entry) => entry.switch === name);
     if (!found) return { name, state: 'gone', text: `${name}: the running portal has no such switch` };
-    return { name, state: found.is_on ? 'on' : 'off', what: found.what_it_does, text: `${name}: ${found.is_on ? 'ON' : 'OFF'} in production. ${found.what_it_does || ''}`.trim() };
+    const [state, words] = STATES.get(found.is_on) || PARTLY;
+    return { name, state, caution: found.caution, text: [`${name}: ${words}.`, found.what_it_does, found.caution].filter(Boolean).join(' ') };
   } catch (error) {
     return { name, state: 'unknown', text: `${name}: NOT KNOWN, the portal could not be read (${error.message.split('\n')[0]}). Do not guess from the code` };
   }
@@ -99,18 +104,25 @@ async function whereIsIt(gh, sha) {
 function sayLive(switches) {
   const off = switches.filter((entry) => entry.state === 'off').map((entry) => entry.name);
   const unknown = switches.filter((entry) => !['on', 'off'].includes(entry.state)).map((entry) => entry.name);
+  const inverted = switches.filter((entry) => entry.caution).map((entry) => entry.name);
   const parts = ['the code is live'];
   if (off.length) parts.push(`it names a switch that is off (${off.join(', ')}), so say which part is not working yet`);
-  if (unknown.length) parts.push(`not known if on: ${unknown.join(', ')}`);
+  if (unknown.length) parts.push(`not known if fully on: ${unknown.join(', ')}`);
+  if (inverted.length) parts.push(`on means the thing is off for ${inverted.join(', ')}`);
   return `${parts.join('; ')}. Name what you tried on it, or say you have not tried it`;
 }
 
+/** What a later revert does to the answer: a line to show, and the words that replace or follow the others. */
 async function undone(gh, number) {
   const query = encodeURIComponent(`repo:${REPO} is:pr is:merged revert ${number} in:title,body`);
   const found = await gh(`search/issues?q=${query}&per_page=5`).catch(() => null);
-  if (!found) return ['COULD NOT CHECK whether a later pull request undid it'];
-  const later = found.items.filter((item) => item.number !== number && /\brevert/i.test(item.title)).map((item) => `#${item.number} ${item.title}`);
-  return later.length ? [`CHECK FIRST, a later pull request may have undone it: ${later.join('; ')}`] : [];
+  if (!found) return { lines: ['COULD NOT CHECK whether a later pull request undid it.'], say: (words) => `${words}. I could not check whether a later change undid it` };
+  const later = found.items.filter((item) => item.number !== number && /\brevert/i.test(item.title));
+  if (!later.length) return { lines: [], say: (words) => words };
+  return {
+    lines: [`CHECK FIRST, a later pull request may have undone it: ${later.map((item) => `#${item.number} ${item.title}`).join('; ')}`],
+    say: () => `merged, but a later change may have undone it (${later.map((item) => `#${item.number}`).join(', ')}). Read that before you say it is live`,
+  };
 }
 
 async function pullRequest(number, { gh, ask }) {
@@ -118,27 +130,29 @@ async function pullRequest(number, { gh, ask }) {
   const lines = [`#${pr.number} ${pr.title}`];
   if (!pr.merged) return [...lines, `${pr.state === 'open' ? 'Open' : 'Closed'}, not merged.`, `SAY: ${pr.state === 'open' ? 'not merged yet' : 'closed without merging'}`];
   lines.push(`Merged ${pr.merged_at}.`);
+  const later = await undone(gh, pr.number);
+  lines.push(...later.lines);
   const files = await changedFiles(gh, number);
   if (!files.some((file) => DEPLOYED_FILE.test(file.filename))) {
-    return [...lines, 'It changes no file the portal runs, so there is nothing to release.', 'SAY: merged, and in use by new sessions that read main'];
+    return [...lines, 'It changes no file the portal runs, so there is nothing to release.', `SAY: ${later.say('merged, and in use by new sessions that read main')}`];
   }
   const place = await whereIsIt(gh, pr.merge_commit_sha);
   lines.push(place.found);
-  lines.push(...await undone(gh, pr.number));
   const names = switchesIn(files);
   const switches = await Promise.all(names.slice(0, SWITCHES_SHOWN).map((name) => switchState(ask, name)));
   lines.push(...switches.map((entry) => entry.text));
   if (names.length > SWITCHES_SHOWN) lines.push(`${names.length - SWITCHES_SHOWN} more switches not looked up: ${names.slice(SWITCHES_SHOWN).join(', ')}`);
-  return [...lines, `SAY: ${place.live ? sayLive(switches) : place.say}`];
+  return [...lines, `SAY: ${later.say(place.live ? sayLive(switches) : place.say)}`];
 }
 
 async function oneSwitch(name, { ask }) {
   const found = await switchState(ask, name);
   const say = {
+    partly: 'the switch is not plainly on or off, so it may run in part',
     on: 'the switch is on. That does not prove the feature works',
     off: 'the switch is off', gone: 'the running portal has no switch by that name', unknown: 'I could not see whether it is on',
   }[found.state];
-  return [found.text, `SAY: ${say}`];
+  return [found.text, `SAY: ${say}${found.caution ? '. On means the thing is off' : ''}`];
 }
 
 /** Scripts and preview pages that already render this screen from the code in this checkout. */
