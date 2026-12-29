@@ -848,12 +848,12 @@
   "check": "Shake a branch",
   "sign": "Tiny white bugs fly up",
   "where": "On the soil along the hedge.",
-  "never": "Never spray what you just drenched.",
+  "never": "Never treat a plant in bloom. Never spray what you just drenched.",
   "use": {
    "products": [
     "Safari 20 SG"
    ],
-   "amount": "0.25 oz (7 g) per foot of hedge height for every 100 ft of hedge",
+   "amount": "0.5 oz (14 g) per foot of hedge height for every 100 ft of hedge",
    "label": {
     "low": 0.25,
     "high": 1,
@@ -875,12 +875,12 @@
   "check": "Look under the leaf",
   "sign": "White wax in circles",
   "where": "On the soil at the trunk.",
-  "never": "Never spray bifenthrin on the leaves.",
+  "never": "Never treat a plant in bloom. Never spray bifenthrin on the leaves.",
   "use": {
    "products": [
     "Safari 20 SG"
    ],
-   "amount": "0.21 oz (5.9 g) per inch of trunk width at chest height",
+   "amount": "6 g per inch of trunk width at chest height",
    "label": {
     "low": 3,
     "high": 12,
