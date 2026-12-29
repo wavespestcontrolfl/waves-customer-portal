@@ -51,6 +51,7 @@ describe('CollapsibleWrapUp', () => {
   const makeWrapUp = (overrides = {}) => ({
     enabled: true,
     isAdmin: false,
+    backdate: { offered: false, on: false },
     view: {
       choice: { sendSms: true, includePayLink: true, requestReview: true, reviewTiming: 'auto', reviewCustomAt: '', adjusted: '', nextVisitNote: '' },
       set: () => () => {},

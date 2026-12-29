@@ -108,7 +108,7 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import CloseoutExtras from './CloseoutExtras';
-import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import { BackdatedCloseout, WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import { fastCompleteServiceLineFor, isBoraCareSheetService, normalizeBoraCareRows, useBoraCareSheetState } from './BoraCareFastCompleteSection';
 import {
   ClockHeader, DrivewayProgressStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody, VisitContextStrips,
@@ -524,7 +524,7 @@ function useShortFormWrapUp({ ctx, service, submission, request, rows, form, onC
   });
   const customerText = () => {
     const today = recapEnabled ? CUSTOMER_RECAP_FLAGS : NO_CUSTOMER_RECAP_FLAGS;
-    return wrapUp.enabled ? { ...wrapUp.fields(today), customerRecapMode: today.customerRecapMode } : today;
+    return wrapUp.enabled ? { ...wrapUp.fields(today), customerRecapMode: today.customerRecapMode } : { ...today, ...wrapUp.backdate.field() };
   };
   const passesCheck = async () => !wrapUp.needsCheck() || wrapUp.check();
   return { wrapUp, customerText, passesCheck };
@@ -1229,6 +1229,8 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
               />
             )}
           </CloseoutExtras>
+          {/* The section has the box itself; without it (no fixed customer text) the box stands alone. */}
+          {!wrapUp.enabled && <BackdatedCloseout backdate={wrapUp.backdate} />}
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}

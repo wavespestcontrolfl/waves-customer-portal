@@ -286,13 +286,13 @@ describe('late close ask (GATE_REVIEW_LATE_CLOSE_ASK)', () => {
 
 describe('backdate checkbox hint (GATE_REVIEW_LATE_CLOSE_ASK)', () => {
   test('checked and no ask: today\'s words', () => {
-    expect(backfillCheckboxHint({ backfillCloseout: true })).toBe('Records to the visit day, sends no customer messages, and skips auto-charge.');
+    expect(backfillCheckboxHint({ backfillCloseout: true })).toBe('Saved to the visit day. No messages, no charge.');
   });
   test('checked and the review ask goes: keeps the review request without promising delivery', () => {
-    expect(backfillCheckboxHint({ backfillCloseout: true, reviewAskGoes: true })).toBe('Records to the visit day. Skips the completion text, report email and auto-charge; a separate review request may still go.');
+    expect(backfillCheckboxHint({ backfillCloseout: true, reviewAskGoes: true })).toBe('Saved to the visit day. No charge. Only a review request may go.');
   });
   test('unchecked: the normal-messages line either way', () => {
-    expect(backfillCheckboxHint({ backfillCloseout: false, reviewAskGoes: true })).toBe('Unchecked: completes as today with the normal customer messages.');
+    expect(backfillCheckboxHint({ backfillCloseout: false, reviewAskGoes: true })).toBe('Saved as today. Usual messages and charge.');
   });
 });
 

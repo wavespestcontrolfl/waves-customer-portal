@@ -111,10 +111,11 @@ export const REVIEW_TIME_MISSING_MESSAGE = 'Choose a review request time.';
 // Will the completion invoice, and who pays: the schedule row's own facts. A confirmed third-party
 // payer gets the banner and no pay-link row.
 // `notBilled`: a bait station inspection only, for which the server mints no invoice and charges no card.
-export function wrapUpBilling(service, notBilled, visitOutcome = 'completed') {
+// `backdated`: a backdated closeout charges no card, so there is no card choice to make.
+export function wrapUpBilling(service, notBilled, visitOutcome = 'completed', backdated = false) {
   if (notBilled) return { willInvoice: false, reviewAwaitsPayment: false, payerBanner: null };
   const visit = service || {};
-  const lane = visit.billingLane || {};
+  const lane = (!backdated && visit.billingLane) || {};
   const { willInvoice, reviewAwaitsPayment } = completionInvoicePrediction({ service: visit, visitPrice: visit.estimatedPrice, visitOutcome });
   const payer = visit.billedToPayer;
   const payerBanner = payer
@@ -206,11 +207,13 @@ export function spotFlagFields(spotFlag) {
 // The body fragment. Untouched it is the four customer-text flags the sheets always posted; every
 // other key appears only when the tech changed it (the next-visit note: lib/completion-next-visit-note.js). `adjusted` is the admin's typed minutes ('' for
 // anyone else): blank sends nothing (the server measures check-in to Complete), a number overrides.
-export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit, spotFlag, composerMeta, reviewCustomNote, reviewDelayDays, reviewFollowupCount, followups, canSkipCardCharge = false, skipCardCharge = null, isAdmin = false }) {
+// `backdated` (hooks/useBackdate.js): the caller has the text off already; a blank time is then unknown, and no follow-up text rides.
+export function wrapUpFields({ backdated, sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit, spotFlag, composerMeta, reviewCustomNote, reviewDelayDays, reviewFollowupCount, followups, canSkipCardCharge = false, skipCardCharge = null, isAdmin = false }) {
   const timing = { willReview, reviewTiming, reviewCustomAt };
   const skipFields = skipCardChargeFields({ canSkipCardCharge, skipCardCharge, isAdmin });
   const skipCardChargeReason = skipFields.skipCardCharge || null;
   return {
+    ...(backdated ? { backfill: true } : {}),
     sendCompletionSms: sendSms,
     includePayLink: payLinkPosted({ noPayLink, willInvoice, sendSms, includePayLink, skipCardChargeReason }),
     requestReview: willReview,
@@ -218,11 +221,11 @@ export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview,
     ...reviewOptOutFields({ firstAsk, willReview, reviewOptOutReason }),
     ...reviewMarkerFields({ reviewMarker, willReview }),
     ...timingFields(timing, omitAutoTiming),
-    ...completionTimeOnSiteBody({ backfill: false, adjustedMinutes: adjusted, elapsed: '', preparing: true }),
+    ...completionTimeOnSiteBody({ backfill: backdated === true, typedMinutes: adjusted, adjustedMinutes: adjusted, elapsed: '', preparing: true }),
     ...reentryFields({ ext, int, seeds }),
     ...nextVisitNoteFields({ nextVisitNote, nextVisit }),
     ...spotFlagFields(spotFlag),
-    ...visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly: false, reviewCustomNote, reviewDelayDays, reviewFollowupCount, followups }),
+    ...visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly: false, allowFollowups: !backdated, reviewCustomNote, reviewDelayDays, reviewFollowupCount, followups }),
   };
 }
 
@@ -249,8 +252,10 @@ export function wrapUpEarlyProblem(state) {
 // "Automatic" is a server decision bucketed by time of day, so it is read again at submit. Every
 // other timing is read again only while the scheduler's state is unknown, so a submit never
 // silently accepts an ask that may never send.
-export const previewRecheckWanted = ({ willReview, reviewTiming, schedulerStateKnown, composerMeta, reviewDelayDays }) => (
-  willReview && !composerHasCustomReviewDays(composerMeta, reviewDelayDays) && (reviewTiming === REVIEW_TIMING_DEFAULT || !schedulerStateKnown)
+// A backdated closeout reads it again whenever the server said it can keep a review ask (`lateCloseShown` is a boolean).
+export const previewRecheckWanted = ({ lateCloseShown = null, willReview, reviewTiming, schedulerStateKnown, composerMeta, reviewDelayDays }) => (
+  lateCloseShown !== null
+  || (willReview && !composerHasCustomReviewDays(composerMeta, reviewDelayDays) && (reviewTiming === REVIEW_TIMING_DEFAULT || !schedulerStateKnown))
 );
 
 const visitTrappingLabel = (s) => [

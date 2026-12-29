@@ -291,11 +291,23 @@ export function reviewBoxLabel({ reviewSuppressionReason, oneTimeRecapOnly, firs
 // The line under the "Backdated closeout" checkbox. Checked, it promises no customer messages, except the review ask
 // when the closeout keeps it (GATE_REVIEW_LATE_CLOSE_ASK) and the review box is on.
 export function backfillCheckboxHint({ backfillCloseout = false, reviewAskGoes = false } = {}) {
-  if (!backfillCloseout) return "Unchecked: completes as today with the normal customer messages.";
+  if (!backfillCloseout) return "Saved as today. Usual messages and charge.";
   return reviewAskGoes === true
-    ? "Records to the visit day. Skips the completion text, report email and auto-charge; a separate review request may still go."
-    : "Records to the visit day, sends no customer messages, and skips auto-charge.";
+    ? "Saved to the visit day. No charge. Only a review request may go."
+    : "Saved to the visit day. No messages, no charge.";
 }
+
+// The box starts checked from this many days late: an old visit must not text the customer as if it were done today.
+export const BACKFILL_DEFAULT_DAYS = 7;
+
+// How many ET days ago the visit's day was: 0 for today, a later day or no readable date.
+export function visitDaysPast(scheduledDate, today = etDateString()) {
+  const day = String(scheduledDate || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return 0;
+  return Math.max(0, Math.round((Date.parse(today) - Date.parse(day)) / 86400000));
+}
+
+export const backfillCheckboxLabel = (daysPast) => `Backdated closeout – ${daysPast} ${daysPast === 1 ? "day" : "days"} late`;
 
 // Runs `start(signal)` and gives its answer, or null when it fails or `timeoutMs` passes first (the request is aborted): a stalled
 // submit-time preview read then takes the unavailable path instead of leaving the closeout unsaved. No timeout = no signal.
