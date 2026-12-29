@@ -378,3 +378,12 @@ it('has no Price section when the server sends no price and nothing is owed', as
   await act(async () => {});
   expect(screen.queryByRole('region', { name: 'Price' })).toBeNull();
 });
+
+it('says when someone else pays and the office has no invoice email for them yet', async () => {
+  adminFetch.mockResolvedValue(brief({ text: 'x' }));
+  const { rerender } = render(show({ ...VISIT, payerUnconfirmed: true }));
+  expect(screen.getByText('Payer not confirmed')).toBeVisible();
+  rerender(show({ ...VISIT, payerUnconfirmed: false }));
+  expect(screen.queryByText('Payer not confirmed')).toBeNull();
+  await act(async () => {});
+});

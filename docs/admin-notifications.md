@@ -534,6 +534,7 @@ customer's message by this rule.
 | `card-expiring:` | an Auto Pay card expires within 7 days | the card is updated or no longer charged |
 | `customer-duplicate:` | two customers look like one person (the Duplicates page's own lists) | they are merged, or marked as not a duplicate |
 | `neighborhood-duplicate:` | two neighborhoods look like one place | they are merged, or marked as different places |
+| `payer-unconfirmed:` | an upcoming visit bills to a payer with no invoice email; one per payer | the email is added, or no booked visit bills to them |
 | `visit-billed-twice:` | one visit has two live bills | one bill is left |
 | `visit-booked-twice:` | one service is booked twice in one day, more than 7 days out (the 5:30 AM email has the nearer ones) | one visit is left, or the day enters the email's 7 days |
 | `home-saved-twice:` | one customer has the same address on two properties | one property is left |

@@ -41,6 +41,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { useIsTechnicianLogin } from '../../hooks/useStaffCallAccess';
 import NoteBox, { useNotePhotos } from './NoteBox';
+import BookingPayer, { useBookingPayer } from './BookingPayer';
 import SlotConflictNotice from './SlotConflictNotice';
 import CallBookingConflictNotice from './CallBookingConflictNotice';
 import CancelCallNotice from './CancelCallNotice';
@@ -2807,14 +2808,14 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const cardCustomerId = selectedCustomer?.id;
   const cardAnswered = cardAnswer.customerId === cardCustomerId;
   const cardRequired = cardAnswer.required;
-  const [cardLinkAvailable, setCardLinkAvailable] = useState(false);
+  const bookingPayer = useBookingPayer(cardCustomerId, cardAnswer); const [cardLinkLive, setCardLinkAvailable] = useState(false); const cardLinkAvailable = bookingPayer.asks(cardLinkLive);
   // Book at the Table (GATE_IN_PERSON_CARD, owner 2026-11-02): the availability
   // read also says `inPerson` while that gate is on. Then the checkbox below
   // becomes a three-way "Card for Auto Pay" choice; `cardHere` is the
   // "Show the code" pick. "Text the link" is exactly
   // sendCardLink, so firstGroupSendFlags is untouched. Off or a failed
   // read keeps today's checkbox.
-  const [inPersonAvailable, setInPersonAvailable] = useState(false); const [onsiteAutoTextsEnabled, setOnsiteAutoTextsEnabled] = useState(false);
+  const [inPersonLive, setInPersonAvailable] = useState(false); const inPersonAvailable = bookingPayer.asks(inPersonLive); const [onsiteAutoTextsEnabled, setOnsiteAutoTextsEnabled] = useState(false);
   const [cardHere, setCardHere] = useState(false);
   const cardByText = !cardHere && (cardRequired || sendCardLink);
   // The services this form books as appointments of their own (GATE_BOOK_EACH_SERVICE, GATE_FINISH_PEST_AND_TERMITE / _BAIT).
@@ -2826,7 +2827,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     adminFetch(`/admin/schedule/card-request-availability?customerId=${encodeURIComponent(cardCustomerId || '')}`)
       .then(r => {
         if (cancelled) return;
-        setCardLinkAvailable(!!r?.enabled); setCardAnswer({ customerId: cardCustomerId, required: r?.cardRequired === true });
+        setCardLinkAvailable(!!r?.enabled); setCardAnswer({ customerId: cardCustomerId, required: r?.cardRequired === true, payer: r?.payer });
         setInPersonAvailable(!!r?.enabled && r?.inPerson === true); setOnsiteAutoTextsEnabled(r?.onsiteContactAutoTextsEnabled === true);
         setOwnVisits(ownVisitKinds(r));
       })
@@ -4876,7 +4877,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     services, selectedPropertyId, wdoQuoteKey, linkedEstimate, apptDate, windowStart, techMode, techId, customerAskedTime,
     customerNotes, internalNotes, onSiteContact, customerWords, usedSuggestion, separateProgramReason, recurringCount, skipWeekends, weekendShift,
     appointmentDiscount, collectPrepay, billAsAnnualPrepay, billAsManualPrepay, prepayMethod, prepayNote, manualPrepay,
-    sendCardLink, cardHere, sendSms,
+    sendCardLink, cardHere, sendSms, payer: bookingPayer.savedAs,
   };
   const submitAppointments = async (separateProgram) => {
     // Consumed once, atomically, at the top of this submit — never read
@@ -5084,7 +5085,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               wdoExpectedPrice: wdoExpectedPriceFor(group.lines),
             }),
             // The office ticked "Customer asked for this time" (a set time). Absent unless true.
-            ...askedTimeCreateFields(customerAskedTime),
+            ...askedTimeCreateFields(customerAskedTime), ...bookingPayer.bodyFields,
             // Staff-saved "Customer's words": rides only the first group whose
             // primary line is a pest/lawn re-service (the server stamps the
             // primary row and decides the source itself).
@@ -5846,7 +5847,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // primary before the operator was shown the choice.
   const canSubmit = [
     canSubmitAppointments({ ...bookingFields, alreadySubmitting: saving }),
-    !discountSaveBlockedReason, !previewConfirming, !previewGroupError, !tierCatalogBlocksSave, cardAnswered,
+    !discountSaveBlockedReason, !previewConfirming, !previewGroupError, !tierCatalogBlocksSave, cardAnswered, !bookingPayer.unfinished,
   ].every(Boolean);
   // One Save books a new caller. With no customer
   // selected and the New customer block open, Save first adds the customer
@@ -7558,7 +7559,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               <input type="checkbox" checked={sendSms} onChange={e => setSendSms(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
               <span style={{ fontSize: 14, color: D.text }}>Text confirmation</span>
             </label>
-            {cardLinkAvailable && (inPersonAvailable ? (
+            <BookingPayer value={bookingPayer} disabled={saving} /> {cardLinkAvailable && (inPersonAvailable ? (
               <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <legend style={{ ...labelStyle, fontSize: 14, padding: 0, marginBottom: 2 }}>Card for Auto Pay</legend>
                 {[

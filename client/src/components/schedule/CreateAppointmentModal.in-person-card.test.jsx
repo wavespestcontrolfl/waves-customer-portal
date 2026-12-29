@@ -16,6 +16,7 @@ vi.mock("../../hooks/useDiscountStacking", () => ({
   ensureStackingFresh: vi.fn(async () => ({ enabled: true, known: true })),
 }));
 vi.mock("qrcode", () => ({ default: { toDataURL: vi.fn(async () => "data:image/png;base64,QR") } }));
+vi.mock("../../lib/adminAuth", async (original) => ({ ...(await original()), isAdminLogin: () => true }));
 import CreateAppointmentModal from "./CreateAppointmentModal.jsx";
 
 afterEach(() => {
@@ -61,6 +62,7 @@ function installFetch({ availability, inPersonResult, catalog = null, postReplie
       const groups = JSON.parse(options.body || "{}").groups || [];
       return Promise.resolve(json({ regime: true, results: groups.map((g) => ({ key: g.key })) }));
     }
+    if (url.endsWith("/admin/payers")) return Promise.resolve(json({ payers: [{ id: 7, display_name: "Oak Management", ap_email: "ap@oak.example" }] }));
     throw new Error(`Unhandled fetch in test: ${url}`);
   });
   vi.stubGlobal("fetch", fetcher);
@@ -127,6 +129,22 @@ describe("card choice in the booking window", () => {
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     expect(JSON.parse(schedulePosts(fetcher)[0][1].body).sendCardOnFileLink).toBe(true);
+  });
+
+  it("someone else pays: no card ask even for a new customer, and the booking carries the payer", async () => {
+    const fetcher = installFetch({ availability: { enabled: true, inPerson: true, cardRequired: true } });
+    await mountWithService(handlers());
+    expect(await screen.findByText("Card for Auto Pay")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Someone else" }));
+    expect(screen.queryByText("Card for Auto Pay")).toBeNull();
+    expect(screen.getByRole("button", { name: "Schedule appointment" })).toBeDisabled();
+    await screen.findByRole("option", { name: "Oak Management" });
+    fireEvent.change(screen.getByLabelText("Payer"), { target: { value: "7" } });
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
+    expect(body).toMatchObject({ payerId: 7, sendConfirmationSms: true });
+    expect(body).not.toHaveProperty("sendCardOnFileLink");
   });
 
   it("Save waits for the answer about this customer, then the booking carries the link", async () => {

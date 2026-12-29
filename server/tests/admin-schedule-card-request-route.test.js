@@ -52,6 +52,8 @@ jest.mock('../services/autopay-eligibility', () => ({
 }));
 
 const mockAskRequired = jest.fn(async () => false);
+const mockAccountPayer = jest.fn(async () => ({}));
+jest.mock('../services/booking-payer', () => ({ ...jest.requireActual('../services/booking-payer'), accountPayer: (...args) => mockAccountPayer(...args) }));
 jest.mock('../services/new-customer-card-ask', () => ({ newCustomerCardAskRequired: (...args) => mockAskRequired(...args) }));
 
 const fs = require('fs');
@@ -250,7 +252,8 @@ describe('GET /admin/schedule/card-request-availability: the locked card ask', (
     await withServer(async (baseUrl) => {
       const read = async (query) => (await fetch(`${baseUrl}/admin/schedule/card-request-availability${query}`)).json();
       expect(await read('?customerId=new-customer')).toEqual({ enabled: true, cardRequired: true });
-      expect(await read('?customerId=old-customer')).toEqual({ enabled: true });
+      mockAccountPayer.mockResolvedValueOnce({ payer: { id: 7 } });
+      expect(await read('?customerId=old-customer')).toEqual({ enabled: true, payer: { id: 7 } });
       mockLaneReady.mockResolvedValue(false);
       expect(await read('?customerId=new-customer')).toEqual({ enabled: false });
     });
