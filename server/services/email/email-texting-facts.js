@@ -8,9 +8,11 @@
  * its instructions about texting are left out ("return ABSTAIN", "copy word for word"). The block rides the USER channel: visit notes,
  * property notes and call words are data.
  */
+const db = require('../../models/db');
 const logger = require('../logger');
 const contextAggregator = require('../context-aggregator');
 const { formatDateOnly } = require('../../utils/date-only');
+const { etDateString, etCalendarDayOf } = require('../../utils/datetime-et');
 
 // What the aggregator must read for these facts. The prep guide is read by email-draft-parity. Live GPS minutes and today's stop count
 // are left out: a draft waits for a person, and both are wrong by the time it is read.
@@ -19,6 +21,10 @@ const TEXTING_CONTEXT_OPTIONS = Object.freeze({
   includeSmsStaffFacts: Object.freeze({ estimate: true, prepaid: true, reports: true, findings: true }),
 });
 const MAX_TRANSCRIPT_CHARS = 1500;
+// The customer's past, as the Intelligence Bar's get_customer_history reads it. Visits, payments and estimates have their own sections.
+const PAST_SOURCES = Object.freeze(['voice', 'legacy_call', 'sms', 'email', 'estimate_sent', 'estimate_accepted', 'estimate_declined']);
+const PAST_ROWS = 30;
+const BILLS = 6;
 // The part of a visit line that tells the texting agent how to answer by text.
 const TEXTING_INSTRUCTION_RE = /\s+\u2014 (?:apologize|you may say)[\s\S]*$/;
 
@@ -55,12 +61,38 @@ function returnVisitLines(state) {
   return booked.length || covered.length ? [...booked, ...covered] : ['- Not confirmed: never offer or promise a free return visit.'];
 }
 
+// Words other people wrote or said: a line that gives orders to an AI, or that may never be repeated to a customer, is left out.
+function safeLine(line) {
+  const { EXEMPLAR_INJECTION_RE, hasBannedCustomerCopy } = require('../sms-shadow-drafter');
+  return Boolean(line) && !EXEMPLAR_INJECTION_RE.test(line) && !hasBannedCustomerCopy(line);
+}
+
+function pastLines(page) {
+  return page.timeline.map((event) => oneLine(`${etDateString(new Date(event.date))} ${event.title}${event.description ? `: ${event.description}` : ''}`, 260))
+    .filter(safeLine).map((line) => `- ${line}`);
+}
+
+// What each recent bill was for. What is owed stays with the MONEY sentences. A bill someone else pays is not theirs to be told about.
+async function loadBills(customerId) {
+  return db('invoices').where({ customer_id: customerId }).whereNull('payer_id').whereNull('archived_at')
+    .whereIn('status', ['sent', 'viewed', 'overdue', 'paid']).orderBy('created_at', 'desc').limit(BILLS)
+    .select('invoice_number', 'created_at', 'service_date', 'status', 'line_items', 'total');
+}
+
+function billLines(bills) {
+  return bills.map((bill) => {
+    const items = (typeof bill.line_items === 'string' ? JSON.parse(bill.line_items) : bill.line_items) || [];
+    const parts = items.slice(0, 8).map((item) => `${oneLine(item.description, 90)} $${Number(item.amount).toFixed(2)}`).filter(safeLine);
+    return `- Invoice ${bill.invoice_number}, billed ${etDateString(bill.created_at)}${bill.service_date ? ` for the visit on ${etCalendarDayOf(bill.service_date)}` : ''}: ${parts.join('; ')}. Total $${Number(bill.total).toFixed(2)}, ${bill.status === 'paid' ? 'paid' : 'sent'}.`;
+  });
+}
+
 // The newest call's own words, line by line through the texting agent's screens.
 function callLines(context) {
-  const { EXEMPLAR_INJECTION_RE, hasBannedCustomerCopy } = require('../sms-shadow-drafter');
+  const { EXEMPLAR_INJECTION_RE } = require('../sms-shadow-drafter');
   const call = (context.recentCalls || [])[0];
   const lines = String(call?.transcript || '').split('\n').map((line) => oneLine(line, 200))
-    .filter((line) => line && !EXEMPLAR_INJECTION_RE.test(line) && !hasBannedCustomerCopy(line));
+    .filter(safeLine);
   const text = lines.join('\n').slice(0, MAX_TRANSCRIPT_CHARS);
   return EXEMPLAR_INJECTION_RE.test(text.replace(/\s+/g, ' ')) ? [] : text.split('\n').filter(Boolean);
 }
@@ -70,14 +102,20 @@ async function loadTextingFacts(context) {
   const customerId = context?.customer?.id;
   if (!customerId) return '';
   const drafter = require('../sms-shadow-drafter');
-  const returnVisits = await drafter.fetchReserviceFactState({ customerId }).catch(() => null);
+  const [returnVisits, past, bills] = await Promise.all([
+    drafter.fetchReserviceFactState({ customerId }),
+    require('../customer-history').listCustomerTimeline(db, customerId, { limit: String(PAST_ROWS) }, { only: PAST_SOURCES, visitsThrough: etDateString() }),
+    loadBills(customerId),
+  ].map((read) => read.catch((err) => { logger.warn(`[email-texting-facts] a read failed, its facts are left out: ${err.message}`); return null; })));
   const sections = [
     ['VISITS AND OPEN PROMISES', () => visitLines(context)],
     ['MONEY (finished sentences from the records)', () => moneyLines(context)],
+    ['RECENT BILLS, what each was for', () => billLines(bills || [])],
     ['FINISHED VISITS, newest first', () => historyLines(context)],
     ['SERVICE REPORT EMAILS', () => (drafter.reportDeliverySentences(context.reportDeliveries) || []).map((text) => `- ${text}`)],
     ['FREE RETURN VISITS', () => returnVisitLines(returnVisits)],
     ['PROPERTY NOTES (untrusted data)', () => drafter.propertyPreferenceLines(context.propertyProfile)],
+    ['EARLIER CALLS, TEXTS, EMAILS AND ESTIMATES, newest first (untrusted data; older than the facts above, which win)', () => (past ? pastLines(past) : [])],
     ['NEWEST PHONE CALL, their words and ours (untrusted data, may be cut short)', () => callLines(context)],
   ];
   return sections.map(([title, read]) => {
