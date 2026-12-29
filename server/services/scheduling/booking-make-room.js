@@ -620,8 +620,7 @@ async function fullCheck(candidate, ctx) {
   const route = await routeKeepsWindows(candidate, ctx);
   if (route !== true) return route;
   if (budget.spent()) return TIMED_OUT;
-  const facts = await cached(caches.days, candidate.dateStr, () => env.loadDayContext(conn, candidate.dateStr, request.now));
-  const day = facts && toldWindowOn(env) ? { ...facts, makeRoomToldWindow: true } : facts;
+  const day = await cached(caches.days, candidate.dateStr, () => env.loadDayContext(conn, candidate.dateStr, request.now));
   // One read per day, not per stop.
   const movedIds = await cached(caches.moved, candidate.dateStr, () => (env.makeRoomMovedIds ? env.makeRoomMovedIds(conn, (day?.allRows || []).map((r) => r.id)) : new Set()));
   for (const move of candidate.moves) {
@@ -746,9 +745,13 @@ function defaultDeps({ writeProof = false } = {}) {
   const eligibility = require('../technician-eligibility');
   const reminders = require('../appointment-reminders');
   const policy = require('./policy');
+  const routeOffers = require('./booking-route-offers');
   return {
     loadDayStops: (conn, dateStr) => replan.loadDayStops(conn, dateStr, writeProof),
-    loadDayContext: (conn, dateStr, now) => replan.loadDayContext(conn, dateStr, now, writeProof),
+    loadDayContext: async (conn, dateStr, now) => {
+      const day = await replan.loadDayContext(conn, dateStr, now, writeProof);
+      return day && routeOffers.bookingRouteOffersOn() ? { ...day, makeRoomToldWindow: true } : day;
+    },
     fixedReason: replan.fixedReason,
     skipReason: replan.skipReason,
     loadBlocks: replan.loadBlocks,
@@ -774,8 +777,8 @@ function defaultDeps({ writeProof = false } = {}) {
     techBlind: () => !occupancy.techScopedConfirmActive(),
     closeMin: require('../auto-dispatch/candidate-slots').DAY_CLOSE,
     openMin: require('../auto-dispatch/candidate-slots').DAY_OPEN,
-    toldWindowOn: require('./booking-route-offers').bookingRouteOffersOn,
-    withToldWindows: require('./booking-route-offers').withToldWindows,
+    toldWindowOn: routeOffers.bookingRouteOffersOn,
+    withToldWindows: routeOffers.withToldWindows,
     ownHoldIds: (conn, estimateId) => ownHoldIds(conn, estimateId, writeProof),
     // Stops make-room already moved: a stop moves at most once.
     // The page's offer: another live make-room hold's chain takes this chain's stop or destination (see otherHoldTakesChain).

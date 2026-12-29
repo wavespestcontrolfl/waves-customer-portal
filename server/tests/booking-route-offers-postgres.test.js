@@ -50,7 +50,7 @@ const at = (dLat, dLng) => ({ lat: HQ.lat + dLat, lng: HQ.lng + dLng });
 const PIN = at(-0.33, -0.005);
 const ON = {
   GATE_ADMIN_ARRIVAL_WINDOWS: 'true', GATE_SHARED_ARRIVAL_WINDOWS: 'true', GATE_SLOT_TRAVEL_GAP: 'true',
-  GATE_SCHEDULING_CAPACITY: 'plan', GATE_BOOKING_MAKE_ROOM: 'true', GATE_BOOKING_ROUTE_OFFERS: 'true',
+  GATE_SCHEDULING_CAPACITY: 'plan', GATE_BOOKING_MAKE_ROOM: 'off', GATE_BOOKING_ROUTE_OFFERS: 'true',
 };
 const OFF = ['GATE_MULTI_TECH_CONFIRM', 'GATE_TECH_START_POINTS', 'GATE_REMINDER_72H_EMAIL_FIRST', 'GATE_MAKE_ROOM_EMPTY_HOUR', 'GATE_MAKE_ROOM_LATER_DAYS', 'GATE_TECH_SHIFT_HOURS', 'GATE_SERVICE_LINE_MAP'];
 
@@ -158,19 +158,16 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
   test('gate off: the hour is not offered, and a hold on it is refused', async () => {
     const slot = (await list()).get('12:00');
     delete process.env.GATE_BOOKING_ROUTE_OFFERS;
-    process.env.GATE_BOOKING_MAKE_ROOM = 'off';
     expect([...(await list()).keys()]).not.toContain('12:00');
     await expect(reserve(slot)).rejects.toMatchObject({ code: 'SLOT_UNAVAILABLE' });
   });
 
   test('the night tools must know the pair: without GATE_SHARED_ARRIVAL_WINDOWS no hour is shared', async () => {
-    process.env.GATE_BOOKING_MAKE_ROOM = 'off';
     process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'shadow';
     expect([...(await list()).keys()]).not.toContain('12:00');
   });
 
   test('an hour with a hold of another customer, or with two stops, is never shared', async () => {
-    process.env.GATE_BOOKING_MAKE_ROOM = 'off';
     const slot = (await list()).get('12:00');
     await mockConn('scheduled_services').insert({
       customer_id: null, technician_id: techId, scheduled_date: DAY, service_type: 'Pest Control', status: 'pending', window_start: '12:00', window_end: '13:00',
@@ -217,7 +214,10 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
       });
       return id;
     }
-    beforeEach(() => mockConn('scheduled_services').where({ id: ids.one }).update({ window_start: '15:00', window_end: '16:00' }));
+    beforeEach(async () => {
+      process.env.GATE_BOOKING_MAKE_ROOM = 'true';
+      await mockConn('scheduled_services').where({ id: ids.one }).update({ window_start: '15:00', window_end: '16:00' });
+    });
 
     test('it slides one hour later inside its told window, and its text stays sent, so no second text goes out', async () => {
       const sentAt = await told('noon', 12);

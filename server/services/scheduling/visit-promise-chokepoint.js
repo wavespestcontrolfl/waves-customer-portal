@@ -182,9 +182,10 @@ async function assertNoProofreaderHold(trx, entries) {
   }
 }
 
-// `toldWindow` (booking make-room with GATE_BOOKING_ROUTE_OFFERS on): a stop whose 24-hour text went out may move when the
-// told hour is known, inside the same +2h window as every told stop. Unset: a sent text fixes the stop.
-async function assertSameDayToldShiftAllowed(trx, entries, now, toldWindow = false) {
+// Booking make-room with GATE_BOOKING_ROUTE_OFFERS on (`toldWindow`): a stop whose 24-hour text went out may move when the
+// told hour is known, inside the same +2h window as every told stop. Otherwise a sent text fixes the stop.
+async function assertSameDayToldShiftAllowed(trx, entries, now, initiatedBy) {
+  const toldWindow = initiatedBy === 'booking_make_room' && require('./booking-route-offers').bookingRouteOffersOn();
   const ids = entries.map((e) => e.row.id);
   let sentIds;
   let facts;
@@ -280,7 +281,7 @@ async function assertAutomatedVisitMovesAllowed(trx, requests, { initiatedBy, no
 
   const allSameDay = nonPlacement.every((c) => c.kind === 'same_day_shift');
   if (initiatorClass === 'same_day_tolerant' && allSameDay) {
-    await assertSameDayToldShiftAllowed(trx, nonPlacement, now, String(initiatedBy).trim() === 'booking_make_room' && require('./booking-route-offers').bookingRouteOffersOn());
+    await assertSameDayToldShiftAllowed(trx, nonPlacement, now, initiatedBy);
   } else {
     await assertStrictNotTold(trx, nonPlacement.map((c) => c.row.id), now);
   }

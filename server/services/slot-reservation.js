@@ -2681,7 +2681,8 @@ async function commitReservation({
       const conflict = await require('./visit-hold').excludeHeld(client('scheduled_services')
         .where({ scheduled_date: scheduledDate })
         .modify((q) => { if (row.technician_id) q.where('technician_id', row.technician_id); })
-        .whereNotIn('id', [scheduledServiceId, ...routeProof.ids])
+        .whereNot('id', scheduledServiceId)
+        .modify((q) => { if (routeProof.ids.length) q.whereNotIn('id', routeProof.ids); })
         .whereNotIn('status', NOT_A_ROUTE_STOP_STATUSES), 'scheduled_services')
         .andWhere((q) => {
           q.whereNull('reservation_expires_at')
@@ -2737,7 +2738,7 @@ async function commitReservation({
         date: scheduledDate,
         windowStart,
         windowEnd: probeWindowEnd,
-        excludeServiceIds: [scheduledServiceId, ...routeProof.ids],
+        excludeServiceIds: [scheduledServiceId].concat(routeProof.ids),
         includeHolds: !!row._lapsed,
         technicianId: hourProbeTechnicianId(row.technician_id),
         // Travel gap: the pin reserveSlot stamped on the hold row, plus the
@@ -2831,10 +2832,8 @@ async function commitReservation({
     // Route check on saves: a hold nothing numbered gets its stop
     // number in this same save (the dispatcher's placement, inside `client`,
     // a transaction here). Arrival-window routing off: touches nothing. Never throws.
-    else {
-      await require('./scheduling/staff-save-route-check').placeAcceptedVisit(client, { serviceId: scheduledServiceId });
-      await keepProvenOrder(client, routeProof, scheduledServiceId);
-    }
+    else await require('./scheduling/staff-save-route-check').placeAcceptedVisit(client, { serviceId: scheduledServiceId });
+    await keepProvenOrder(client, routeProof, scheduledServiceId);
     // Two-treatment package (cockroach / flea): graduating the hold IS the
     // booking, so visit 2 books here for both estimate-accept branches and
     // one-tap — gate-dark, savepoint-isolated, no-op for every other

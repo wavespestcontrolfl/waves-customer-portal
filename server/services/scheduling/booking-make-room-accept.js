@@ -68,7 +68,7 @@ async function writeMakeRoomMoves(trx, { dateStr, techId, payload, deps = null, 
     ? await apply._internals.preloadRecheckSets(trx, writerDeps, { moveIds: moves.map((m) => m.id), dateStr })
     : {};
   const makeRoomToldWindow = require('./booking-route-offers').bookingRouteOffersOn();
-  for (const move of moves) await apply._internals.recheckVisit(trx, writerDeps, { id: move.id, dateStr, toStart: move.toStart, makeRoomToldWindow, ...preloaded });
+  for (const move of moves) await apply._internals.recheckVisit(trx, writerDeps, { id: move.id, dateStr, toStart: move.toStart, ...(makeRoomToldWindow ? { makeRoomToldWindow } : {}), ...preloaded });
   const sent = makeRoomToldWindow
     ? await trx('appointment_reminders').whereIn('scheduled_service_id', moves.map((m) => m.id)).where({ reminder_24h_sent: true }).select('id', 'reminder_24h_sent_at')
     : [];
