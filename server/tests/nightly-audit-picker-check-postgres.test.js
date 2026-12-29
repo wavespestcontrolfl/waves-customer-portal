@@ -1,0 +1,124 @@
+const SKIP = !process.env.DATABASE_URL;
+const maybeDescribe = SKIP ? describe.skip : describe;
+/**
+ * The nightly picker check on real PostgreSQL with its real collaborators: its own reads, the route-aware finder and the
+ * multi-day planner's snapshot (which visits may move, and when). Synthetic customers on far-future days. The whole test
+ * runs inside one transaction that always rolls back, and it refuses any database but a private QA one or CI's.
+ */
+let mockConn;
+jest.mock('../models/db', () => new Proxy(function db() {}, {
+  apply: (_t, _this, args) => mockConn(...args),
+  get: (_t, prop) => {
+    const value = mockConn[prop];
+    return typeof value === 'function' ? value.bind(mockConn) : value;
+  },
+}));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const { randomUUID } = require('node:crypto');
+const logger = require('../services/logger');
+const { runPickerCheck, formatPickerLines } = require('../services/auto-dispatch/picker-audit');
+
+jest.setTimeout(120000);
+
+const NOW = new Date('2097-06-05T09:41:00Z'); // 5:41 AM ET on Wednesday
+const PICKED_DAY = '2097-06-10'; // Monday
+const NEAR_DAY = '2097-06-12';
+const HQ = { lat: 27.4330885, lng: -82.4056801 };
+const EAST = { lat: HQ.lat, lng: HQ.lng + 0.16 };
+const NORTH = { lat: HQ.lat + 0.12, lng: HQ.lng };
+const GATES = { GATE_AUTO_DISPATCH_FLEX_TIER: 'true', GATE_ADMIN_ARRIVAL_WINDOWS: 'true', GATE_SCHEDULING_CAPACITY: undefined, GATE_TECH_SHIFT_HOURS: undefined, GATE_TECH_START_POINTS: undefined };
+const words = { label: (r) => `${r.first_name} (${r.city})`, day: (d) => d, time: (t) => String(t).slice(0, 5) };
+
+maybeDescribe('nightly picker check on real PostgreSQL', () => {
+  let database;
+  let techId;
+  let n = 0;
+  const saved = {};
+
+  beforeAll(() => {
+    const target = new URL(process.env.DATABASE_URL);
+    const privateQa = /^\/waves_qa_[a-f0-9]{32}$/.test(target.pathname);
+    const ci = process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(target.hostname) && target.pathname === '/waves_test';
+    if (!privateQa && !ci) throw new Error('Use a private QA or isolated CI database');
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 1 } });
+    for (const [key, value] of Object.entries(GATES)) {
+      saved[key] = process.env[key];
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  afterAll(async () => {
+    if (database) await database.destroy();
+    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  });
+  beforeEach(async () => {
+    mockConn = await database.transaction();
+    techId = randomUUID();
+    await mockConn('technicians').insert({ id: techId, name: 'Synthetic picker tech', employment_status: 'active', field_dispatchable: true });
+  });
+  afterEach(async () => { await mockConn.rollback(); });
+
+  async function visit(name, date, hour, at, extra = {}) {
+    n += 1;
+    const customerId = randomUUID();
+    const id = randomUUID();
+    const pad = (v) => String(v).padStart(2, '0');
+    await mockConn('customers').insert({
+      id: customerId, first_name: name, last_name: 'Fixturezq', email: `${customerId}@example.invalid`, phone: `+1941555${String(3000 + n)}`,
+      address_line1: `${300 + n} Picker Test Lane`, city: 'Test City', zip: '00000', active: true, pipeline_stage: 'active_customer',
+    });
+    await mockConn('scheduled_services').insert({
+      id, customer_id: customerId, technician_id: techId, scheduled_date: date, service_type: 'Quarterly Pest Control Service', status: 'pending',
+      window_start: `${pad(hour)}:00`, window_end: `${pad(hour + 1)}:00`, estimated_duration_minutes: 60, lat: at.lat, lng: at.lng, ...extra,
+    });
+    return { id, customerId };
+  }
+  async function estimatePick(name, date, hour, at, acceptedAt) {
+    const [estimate] = await mockConn('estimates').insert({ status: 'accepted', accepted_at: acceptedAt }).returning('id');
+    return visit(name, date, hour, at, { source_estimate_id: estimate.id, is_recurring: true });
+  }
+  const hoursAgo = (h) => new Date(NOW.getTime() - h * 3600 * 1000);
+
+  test('a pick far from its day is compared with the near day, and only online picks of the last day count', async () => {
+    for (const hour of [8, 11]) await visit(`North${hour}`, PICKED_DAY, hour, NORTH);
+    await visit('East', NEAR_DAY, 9, EAST);
+    await estimatePick('Pat', PICKED_DAY, 9, EAST, hoursAgo(5));
+    await estimatePick('Older', PICKED_DAY, 13, NORTH, hoursAgo(30));
+    const moved = await visit('Remy', NEAR_DAY, 11, EAST);
+    const byOffice = await visit('Office', NEAR_DAY, 13, EAST);
+    const log = (v, by) => ({
+      scheduled_service_id: v.id, customer_id: v.customerId, original_date: PICKED_DAY, new_date: NEAR_DAY, reason_code: 'customer_request',
+      initiated_by: by, original_window: '10:00-11:00', new_window: v === moved ? '11:00-12:00' : '13:00-14:00', created_at: hoursAgo(3),
+    });
+    await mockConn('reschedule_log').insert([log(moved, 'customer_self_serve'), log(byOffice, 'admin')]);
+    await mockConn('booking_make_room_checks').insert({ mode: 'on', surface: 'estimate', fired: false, report: JSON.stringify({ timedOut: true }), created_at: hoursAgo(2) });
+
+    const check = await runPickerCheck(mockConn, NOW);
+    expect(logger.warn.mock.calls.map((c) => c[0]).filter((m) => m.includes('picker-audit'))).toEqual([]);
+    expect(check.picks.map((r) => [r.pick.first_name, r.pick.from]).sort()).toEqual([['Pat', 'estimate'], ['Remy', 'reschedule']]);
+    const pat = check.picks.find((r) => r.pick.first_name === 'Pat');
+    expect(pat.best.date).toBe(NEAR_DAY);
+    expect(pat.picked.detour_minutes - pat.best.detour_minutes).toBeGreaterThanOrEqual(10);
+    expect(check.picks.find((r) => r.pick.first_name === 'Remy').best).toBeNull();
+    expect(check.makeRoom).toEqual({ checked: 1, found: 0, timedOut: 1, moved: 0 });
+    expect(formatPickerLines(check, words)[0]).toBe('Online date picks (last 24 hours): 2. 1 took a time within 10 min of the best one open; 1 could have saved 10 min or more at another open time.');
+  });
+
+  test('a full near day: moving its one far visit to the far day opens the spot, and no visit changes', async () => {
+    for (const hour of [8, 11]) await visit(`North${hour}`, PICKED_DAY, hour, NORTH);
+    await estimatePick('Pat', PICKED_DAY, 9, EAST, hoursAgo(5));
+    // Every other hour of the near day holds an east stop that must stay (a first visit); Mo lives north and may move.
+    for (const hour of [8, 9, 10, 11, 12, 14, 15, 16, 17]) await visit(`East${hour}`, NEAR_DAY, hour, EAST);
+    const mo = await visit('Mo', NEAR_DAY, 13, NORTH, { is_recurring: true, recurring_parent_id: randomUUID(), recurring_pattern: 'quarterly' });
+    const rows = () => mockConn('scheduled_services').where({ technician_id: techId }).orderBy('id').select('id', 'scheduled_date', 'window_start', 'route_order', 'updated_at');
+    const before = await rows();
+    const check = await runPickerCheck(mockConn, NOW);
+    const [{ move, picked }] = check.picks;
+    expect(move.other.id).toBe(mo.id);
+    expect(move.spot.date).toBe(NEAR_DAY);
+    expect(move.next.date).toBe(PICKED_DAY);
+    expect(move.savingMin).toBeGreaterThan(picked.detour_minutes);
+    expect(formatPickerLines(check, words).join('\n')).toMatch(/Moving Mo \(Test City\) from 2097-06-12 to 2097-06-10 \d\d:00 would open 2097-06-12 \d\d:00 for Pat \(Test City\) and save \d+ min in total\. Nothing was moved\./);
+    expect(await rows()).toEqual(before);
+  });
+});

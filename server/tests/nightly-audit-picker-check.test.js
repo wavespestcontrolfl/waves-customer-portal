@@ -1,0 +1,114 @@
+'use strict';
+
+/** The nightly audit checks the online date pickers: what each pick costs in driving, and what would have been better (owner 2026-12-29). */
+const logger = require('../services/logger');
+const { _private, runAutoDispatchAuditEmail } = require('../services/auto-dispatch/nightly-audit-email');
+const { runPickerCheck } = require('../services/auto-dispatch/picker-audit');
+
+const TODAY = '2026-12-29';
+const NOW = new Date('2026-12-29T09:41:00Z');
+const data = (over = {}) => ({
+  todayEt: TODAY, run: { id: 'r1', status: 'completed', total_evaluated: 0, total_skipped: 0, total_failed: 0 }, skipReasons: [], stayReasons: [],
+  moves: [], repackMoves: [], failures: [], proofreaderHolds: [], unexpectedSms: [], overlaps: [], splitVisits: [], ...over,
+});
+const compose = (pickerCheck) => _private.composeNightlyAuditEmail(data({ pickerCheck }));
+const slot = (date, start_time, detour_minutes) => ({ date, start_time, detour_minutes });
+const pickOf = (over = {}) => ({
+  id: 'v1', customer_id: 'c1', technician_id: 't1', scheduled_date: '2027-01-04', window_start: '10:00:00', first_name: 'Pat', last_name: 'Zq', city: 'Parrish',
+  lat: 27.5, lng: -82.4, from: 'estimate', ...over,
+});
+const result = (over = {}) => ({ pick: pickOf(), picked: slot('2027-01-04', '10:00', 24), best: null, move: null, tried: 0, cut: false, ...over });
+const ROOM = { checked: 15, found: 1, timedOut: 3, moved: 2 };
+const MOVE = { other: pickOf({ first_name: 'Sam', city: 'Palmetto', scheduled_date: '2027-01-06' }), spot: slot('2027-01-06', '09:00', 4), next: slot('2027-01-07', '13:00', 2), savingMin: 31 };
+
+// A database whose reads answer by table; `scheduled_services as s` answers the booked read, then the moved read.
+const connFor = ({ booked = [], moved = [] }) => {
+  let visitReads = 0;
+  const conn = (table) => {
+    const rows = table === 'scheduled_services as s' ? [booked, moved][visitReads++] : [];
+    const q = { select: async () => rows, first: async () => (table === 'reschedule_log' ? { n: '2' } : { checked: 15, found: 1, timed_out: 3 }) };
+    for (const m of ['join', 'leftJoin', 'whereNull', 'whereNotNull', 'whereIn', 'where', 'countDistinct']) q[m] = () => q;
+    return q;
+  };
+  conn.raw = (sql) => sql;
+  return conn;
+};
+const deps = (slots) => ({ find: jest.fn(async () => ({ slots })), loadClosed: async () => new Set(['2027-01-05']), loadSnapshot: async () => ({ degraded: false, stops: [], days: [], rawRows: [] }) });
+
+describe('nightly picker check', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test('the email says what each pick costs, the better time, the move worth making and what make-room did', () => {
+    const email = compose({ picks: [result({ best: slot('2027-01-05', '13:00', 6), move: MOVE, tried: 8 }), result({ tried: 2 }), result({ picked: null })], makeRoom: ROOM, movesChecked: true });
+    for (const line of [
+      'Online date picks (last 24 hours): 3. 1 took a time within 10 min of the best one open; 1 could have saved 10 min or more at another open time; 1 could not be measured.',
+      'Pat Zq (Parrish), estimate: picked Mon Jan 4 10 AM, which adds 24 min of driving. Best time still open: Tue Jan 5 1 PM, adds 6 min.',
+      'Moving Sam Zq (Palmetto) from Wed Jan 6 to Thu Jan 7 1 PM would open Wed Jan 6 9 AM for Pat Zq (Parrish) and save 31 min in total. Nothing was moved.',
+      'Tried moving another visit 10 times; it would have opened a better spot for 1 of the picks.',
+      'Making room for online bookings: 15 estimate lists checked, a spot found on 1, out of time on 3; 2 visits moved later the same day.',
+    ]) {
+      expect(email.text.split('\n')).toContain(line);
+      expect(email.html).toContain(`<p>${line}</p>`);
+    }
+    expect(email.issues).toEqual([]);
+  });
+
+  test('no picks, a failed check and an unfinished check each say so', () => {
+    expect(compose({ picks: [], makeRoom: ROOM, movesChecked: true }).text).toContain('Online date picks (last 24 hours): none.');
+    expect(compose({ failed: true }).text).toContain('Online date picks (last 24 hours): the check did not finish tonight.');
+    expect(compose({ picks: [result()], makeRoom: null, movesChecked: false }).text).toContain('The check for other visits worth moving did not finish tonight.');
+    expect(compose({ picks: [result()], makeRoom: null, movesChecked: true }).text).toContain('the record could not be read');
+    expect(compose(undefined).text).not.toContain('Online date picks');
+  });
+
+  test('each picker is named, services booked together are one pick, and a move the visit has since left is not one', async () => {
+    const booked = [
+      pickOf({ id: 'e1' }), pickOf({ id: 'e2' }),
+      pickOf({ id: 'b1', customer_id: 'c2', self_booking_id: 's1', booked_source: 'direct' }),
+      pickOf({ id: 'b2', customer_id: 'c3', self_booking_id: 's2', booked_source: 'reservice_link' }),
+    ];
+    const moved = [
+      pickOf({ id: 'm1', customer_id: 'c4', new_date: '2027-01-04', new_window: '10:00:00-11:00:00' }),
+      pickOf({ id: 'm2', customer_id: 'c5', new_date: '2027-01-08', new_window: '10:00:00-11:00:00' }),
+    ];
+    const check = await runPickerCheck(connFor({ booked, moved }), NOW, deps([]));
+    expect(check.picks.map((r) => [r.pick.id, r.pick.from])).toEqual([['m1', 'reschedule'], ['e1', 'estimate'], ['b1', 'booking page'], ['b2', 're-service']]);
+    expect(check.makeRoom).toEqual({ checked: 15, found: 1, timedOut: 3, moved: 2 });
+  });
+
+  test('a closed day is never the better time, and a difference under 10 minutes is not reported', async () => {
+    const closed = await runPickerCheck(connFor({ booked: [pickOf()] }), NOW, deps([slot('2027-01-04', '10:00', 24), slot('2027-01-05', '13:00', 0), slot('2027-01-06', '09:00', 15)]));
+    expect(closed.picks[0]).toMatchObject({ picked: { detour_minutes: 24 }, best: null });
+    const better = await runPickerCheck(connFor({ booked: [pickOf()] }), NOW, deps([slot('2027-01-04', '10:00', 24), slot('2027-01-06', '09:00', 14)]));
+    expect(better.picks[0].best).toMatchObject({ date: '2027-01-06' });
+  });
+
+  test('a time limit or one failed route never costs the other picks or the email', async () => {
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    const conn = () => connFor({ booked: [pickOf(), pickOf({ id: 'v2', customer_id: 'c2' })] });
+    const late = await runPickerCheck(conn(), NOW, { ...deps([]), budgetMs: 0 });
+    expect(late.picks.map((r) => [r.picked, r.cut])).toEqual([[null, true], [null, true]]);
+    expect(warn).not.toHaveBeenCalled();
+    const one = deps([slot('2027-01-04', '10:00', 3)]);
+    one.find.mockRejectedValueOnce(new Error('Pat Zq route failed'));
+    const check = await runPickerCheck(conn(), NOW, one);
+    expect(check.picks.map((r) => Boolean(r.picked))).toEqual([false, true]);
+    expect(await runPickerCheck(() => { throw new Error('down'); }, NOW)).toEqual({ failed: true });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('Pat');
+  });
+
+  test('the check runs only when the email is written, and logs counts without a name', async () => {
+    const info = jest.spyOn(logger, 'info').mockImplementation(() => {});
+    const pickerCheck = deps([slot('2027-01-04', '10:00', 24), slot('2027-01-06', '09:00', 6)]);
+    const opts = {
+      force: true, nowDate: NOW, db: connFor({ booked: [pickOf()] }), runPlanner: async () => ({ status: 'off' }), pickerCheck,
+      supersedePriorAlerts: async () => 0, stampSentToday: async () => {}, to: 'audit@example.invalid', sendgrid: { sendOne: jest.fn(async () => ({})) },
+    };
+    await runAutoDispatchAuditEmail({ ...opts, loadData: async () => data({ run: { status: 'running' } }) });
+    expect(pickerCheck.find).not.toHaveBeenCalled();
+    await runAutoDispatchAuditEmail({ ...opts, loadData: async () => data() });
+    expect(pickerCheck.find).toHaveBeenCalledTimes(1);
+    const line = info.mock.calls.map((c) => c[0]).find((m) => m.includes(' picks '));
+    expect(line).toBe(`[auto-dispatch-audit] picks ${TODAY}: {"failed":false,"picks":1,"measured":1,"better_open":1,"better_with_move":0,"moves_tried":0,"cut":0,"moves_checked":true,"make_room":{"checked":15,"found":1,"timedOut":3,"moved":2}}`);
+  });
+});
