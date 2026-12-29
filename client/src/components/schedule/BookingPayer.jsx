@@ -1,8 +1,8 @@
 // admin-ui-standard: v1
-// "Who pays?" on New Appointment (owner 2026-12-29). Someone else: their name is enough to book; without an invoice email
+// "Who pays?" on New Appointment (owner 2026-12-29). A new payer: their name is enough to book; without an invoice email
 // they are "not confirmed", and the office is asked for it.
 import { useEffect, useState } from 'react';
-import { Badge, Button, Input, Radio, SearchInput, Select, UiSurface } from '../ui';
+import { Badge, Button, Field, Input, SearchInput, Select, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { isAdminLogin } from '../../lib/adminAuth';
 
@@ -54,11 +54,11 @@ function NewPayer({ onSaved }) {
   };
   return (
     <div className="grid gap-2">
-      <Input aria-label="Payer name" placeholder="Name" value={draft.displayName} onChange={set('displayName')} />
-      <Input aria-label="Payer invoice email" type="email" placeholder="Invoice email" value={draft.apEmail} onChange={set('apEmail')} />
-      <Input aria-label="Payer phone" type="tel" placeholder="Phone" value={draft.apPhone} onChange={set('apPhone')} />
+      <Field label="Name"><Input value={draft.displayName} onChange={set('displayName')} /></Field>
+      <Field label="Invoice email"><Input type="email" value={draft.apEmail} onChange={set('apEmail')} /></Field>
+      <Field label="Phone"><Input type="tel" value={draft.apPhone} onChange={set('apPhone')} /></Field>
       {state.error && <p role="alert" className="text-14 text-alert-fg">{state.error}</p>}
-      <Button type="button" disabled={state.saving || !draft.displayName.trim()} onClick={add}>Add</Button>
+      <Button type="button" disabled={state.saving || !draft.displayName.trim()} onClick={add}>+ Payer</Button>
     </div>
   );
 }
@@ -66,52 +66,57 @@ function NewPayer({ onSaved }) {
 // The server lists 100 at a time. Only a longer list needs the search box.
 const PAGE = 100;
 function usePayers() {
-  const [state, setState] = useState({ payers: [], long: false });
+  const [state, setState] = useState({ payers: [], long: false, failed: false });
   const [search, setSearch] = useState('');
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     const read = () => adminFetch(`/admin/payers${search ? `?search=${encodeURIComponent(search)}` : ''}`)
-      .then((r) => { const payers = r?.payers || []; if (live) setState((s) => ({ payers, long: s.long || payers.length >= PAGE })); })
-      .catch(() => { if (live) setState((s) => ({ ...s, payers: [] })); });
+      .then((r) => { const payers = r?.payers || []; if (live) setState((s) => ({ payers, long: s.long || payers.length >= PAGE, failed: false })); })
+      .catch(() => { if (live) setState((s) => ({ ...s, payers: [], failed: true })); });
     const timer = setTimeout(read, search ? 250 : 0);
     return () => { live = false; clearTimeout(timer); };
-  }, [search]);
-  return { ...state, search, setSearch };
+  }, [search, attempt]);
+  return { ...state, search, setSearch, retry: () => setAttempt((n) => n + 1) };
 }
 
-function OtherPayer({ value }) {
-  const { payers, long, search, setSearch } = usePayers();
-  const [adding, setAdding] = useState(false);
+// What the dropdown shows: the payer, "New payer" while one is being added, nobody when the account could not be read.
+const shownAs = ({ other, payer }) => {
+  if (payer) return String(payer.id);
+  if (other === null) return '';
+  return other ? 'new' : 'customer';
+};
+
+function PayerPicker({ value, disabled }) {
+  const { payers, long, failed, search, setSearch, retry } = usePayers();
   const list = value.payer && !payers.some((p) => p.id === value.payer.id) ? [value.payer, ...payers] : payers;
-  const pick = (id) => {
-    setAdding(id === 'new');
-    value.choose({ other: true, payer: list.find((p) => String(p.id) === id) || null });
-  };
-  return (
-    <>
-      {long && <SearchInput aria-label="Search payers" value={search} onChange={(e) => setSearch(e.target.value)} />}
-      <Select aria-label="Payer" value={adding ? 'new' : String(value.payerId ?? '')} onChange={(e) => pick(e.target.value)}>
-        <option value="">Choose</option>
-        <option value="new">New payer</option>
-        {list.map((p) => <option key={p.id} value={String(p.id)}>{nameOf(p)}</option>)}
-      </Select>
-      {adding && <NewPayer onSaved={(payer) => { setAdding(false); value.choose({ other: true, payer }); }} />}
-      {value.payer && !value.payer.ap_email && <Badge tone="alert" className="justify-self-start">Payer not confirmed</Badge>}
-    </>
-  );
-}
-
-export default function BookingPayer({ value, disabled }) {
-  if (!isAdminLogin()) return null; // who is billed is the office's to set
+  const pick = (id) => value.choose({ other: id !== 'customer', payer: list.find((p) => String(p.id) === id) || null });
+  const shown = shownAs(value);
   return (
     <UiSurface>
       <fieldset disabled={disabled} className="m-0 mb-3 grid gap-2 border-0 p-0">
-        <legend className="mb-1 p-0 text-14 font-medium text-ink-secondary">Who pays?</legend>
-        {[[false, 'Customer'], [true, 'Someone else']].map(([other, label]) => (
-          <Radio key={label} id={`booking-payer-${other}`} name="booking-payer" label={label} checked={value.other === other} onChange={() => value.choose({ other, payer: null })} />
-        ))}
-        {value.other && <OtherPayer value={value} />}
+        {long && <SearchInput aria-label="Search payers" value={search} onChange={(e) => setSearch(e.target.value)} />}
+        <Field label="Who pays?">
+          <Select value={shown} onChange={(e) => pick(e.target.value)}>
+            {shown === '' && <option value="" disabled>Choose</option>}
+            <option value="customer">Customer</option>
+            {list.map((p) => <option key={p.id} value={String(p.id)}>{nameOf(p)}</option>)}
+            <option value="new">New payer</option>
+          </Select>
+        </Field>
+        {failed && (
+          <div role="alert" className="flex items-center gap-2 text-14 text-alert-fg">
+            Payers did not load.
+            <Button type="button" variant="ghost" onClick={retry}>Retry</Button>
+          </div>
+        )}
+        {shown === 'new' && <NewPayer onSaved={(payer) => value.choose({ other: true, payer })} />}
+        {value.payer && !value.payer.ap_email && <Badge tone="alert" className="justify-self-start">Payer not confirmed</Badge>}
       </fieldset>
     </UiSurface>
   );
+}
+
+export default function BookingPayer(props) {
+  return isAdminLogin() ? <PayerPicker {...props} /> : null; // who is billed is the office's to set
 }

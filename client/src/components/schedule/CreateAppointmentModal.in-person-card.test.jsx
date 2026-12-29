@@ -100,7 +100,7 @@ describe("card choice in the booking window", () => {
     await mountWithService(handlers());
     expect(await screen.findByLabelText("Text card link")).toBeInTheDocument();
     expect(screen.queryByText("Card for Auto Pay")).toBeNull();
-    expect(screen.queryAllByRole("radio").filter((r) => r.name === "new-appt-card-choice")).toHaveLength(0);
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
   });
 
   it("lane dark: no card control at all", async () => {
@@ -108,7 +108,7 @@ describe("card choice in the booking window", () => {
     await mountWithService(handlers());
     await waitFor(() => expect(fetcher.mock.calls.some(([u]) => String(u).includes("/card-request-availability"))).toBe(true));
     expect(screen.queryByText("Text card link")).toBeNull();
-    expect(screen.queryAllByRole("radio").filter((r) => r.name === "new-appt-card-choice")).toHaveLength(0);
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
   });
 
   it("inPerson true: radio group, default Don't ask, three labelled choices", async () => {
@@ -135,11 +135,11 @@ describe("card choice in the booking window", () => {
     const fetcher = installFetch({ availability: { enabled: true, inPerson: true, cardRequired: true } });
     await mountWithService(handlers());
     expect(await screen.findByText("Card for Auto Pay")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: "Someone else" }));
+    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "new" } });
     expect(screen.queryByText("Card for Auto Pay")).toBeNull();
     expect(screen.getByRole("button", { name: "Schedule appointment" })).toBeDisabled();
     await screen.findByRole("option", { name: "Oak Management" });
-    fireEvent.change(screen.getByLabelText("Payer"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "7" } });
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
@@ -164,7 +164,8 @@ describe("card choice in the booking window", () => {
   it("a read that fails locks no card ask, and the booking goes once the office says who pays", async () => {
     const fetcher = installFetch({ availability: () => Promise.reject(new Error("down")) });
     await mountWithService(handlers());
-    fireEvent.click(await screen.findByRole("radio", { name: "Customer" }));
+    await waitFor(() => expect(screen.getByLabelText("Who pays?")).toHaveValue(""));
+    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "customer" } });
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
