@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { PRODUCT_TABS, inSharedWater, keepTankGallons, needsSurfactant, productSections, productsForTab, stockState, surfactantOf, tabOf } from './lawn-product-tabs';
+import { PRODUCT_TABS, inSharedWater, keepTankGallons, productSections, productsForTab, stockState, surfactantBoxNote, surfactantOf, tabOf, takesSurfactant } from './lawn-product-tabs';
 
 const product = (id, category, extra = {}) => ({ id, name: id, category, service_lines: ['lawn'], ...extra });
 const stocked = (id, category, onHand, extra = {}) => product(id, category, { inventory_on_hand: onHand, ...extra });
@@ -45,9 +45,10 @@ test('a tab\'s headings: the month\'s own whatever is left of it, in stock with 
 });
 
 describe('the surfactant box', () => {
-  test('is on the products whose label says to add one, not on one that only allows it', () => {
-    const boxed = ['Celsius WG', 'Certainty Turf Herbicide', 'Sedgehammer Halosulfuron-methyl 75%', 'SedgeHammer+', 'Recognition Post Emergent Herbicide', 'Blindside Herbicide', 'Dismiss NXT', 'Artavia 2 SC (Azoxy)'].filter((name) => needsSurfactant({ name }));
-    expect(boxed).toEqual(['Certainty Turf Herbicide', 'Sedgehammer Halosulfuron-methyl 75%', 'Recognition Post Emergent Herbicide']);
+  test('is on the products whose label says to add one, and Celsius says when', () => {
+    const boxed = ['Celsius WG', 'Certainty Turf Herbicide', 'Sedgehammer Halosulfuron-methyl 75%', 'SedgeHammer+', 'Recognition Post Emergent Herbicide', 'Blindside Herbicide', 'Dismiss NXT', 'Artavia 2 SC (Azoxy)'].filter((name) => takesSurfactant({ name }));
+    expect(boxed).toEqual(['Celsius WG', 'Certainty Turf Herbicide', 'Sedgehammer Halosulfuron-methyl 75%', 'Recognition Post Emergent Herbicide']);
+    expect(boxed.filter((name) => surfactantBoxNote({ name }))).toEqual(['Celsius WG']);
   });
 
   test('adds the month\'s own surfactant, else the one with the most in stock, never a dye or a soil wetting agent', () => {

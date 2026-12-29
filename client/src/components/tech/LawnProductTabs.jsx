@@ -12,7 +12,7 @@ import GallonsPicker from './GallonsPicker';
 import { QuickOrderButton, QuickOrderNotice, useQuickOrders } from './QuickOrder';
 import { fieldName } from '../../lib/field-names';
 import { hasAmount } from '../../lib/fast-complete-products';
-import { PRODUCT_TABS, isByHand, isExact, needsSurfactant, productSections, productsForTab, stockState, tabOf, tankKeyOf } from '../../lib/lawn-product-tabs';
+import { PRODUCT_TABS, isByHand, isExact, productSections, productsForTab, stockState, surfactantBoxNote, tabOf, takesSurfactant, tankKeyOf } from '../../lib/lawn-product-tabs';
 
 const STOCK = { low: 'Low stock', out: 'Out of stock' };
 const sameId = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
@@ -31,10 +31,10 @@ function ProductRow({ product, entry, underOut = false, surfactant, locked, quic
         detail={<>{on && <span className="tech-product-row-amount">{entry.detail}</span>} {said && <span className="tech-product-row-stock">{said}</span>}</>}
       />
       <QuickOrderButton productId={product.id} name={name} quick={quick} />
-      {on && surfactant.id && needsSurfactant(product) && (
+      {on && surfactant.id && takesSurfactant(product) && (
         <label className="tech-product-row-box">
           <Checkbox checked={surfactant.on} disabled={locked} onChange={onSurfactant} aria-label={`Surfactant with ${name}`} />
-          <span>Surfactant</span>
+          <span>Surfactant{surfactantBoxNote(product) && <small>{surfactantBoxNote(product)}</small>}</span>
         </label>
       )}
     </div>
@@ -121,7 +121,7 @@ function TabAsks({ entries, boxed, locked, onGallons, onAmount, onChange }) {
 export default function LawnProductTabs({ request, catalog, monthIds, entries, surfactant, notesOf, locked, onToggle, onSurfactant, onGallons, onAmount, onChange }) {
   const [tab, setTab] = useState(PRODUCT_TABS[0]);
   // The boxes' surfactant, while a product on the visit has its box. One that no box shows has a row, to take it off by.
-  const boxed = entries.some(({ row }) => needsSurfactant(row)) && entries.find(({ row }) => sameId(row.productId, surfactant?.id));
+  const boxed = entries.some(({ row }) => takesSurfactant(row)) && entries.find(({ row }) => sameId(row.productId, surfactant?.id));
   const own = entries.filter((entry) => entry !== boxed);
   const inTab = (list, name) => list.filter(({ row }) => tabOf(row.product || row) === name);
   const products = productsForTab(tab, { catalog, monthIds, onIds: own.map(({ row }) => row.productId) });

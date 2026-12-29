@@ -2480,9 +2480,10 @@ describe('weed spots and the spot area', () => {
     await openSheet({ request: makeRequest({ ctx }), props: { catalog: WEED_CATALOG.map((item) => rename(item, item.id)) } });
     // One line under the gallons, never a card of its own, and its tab counts the weed killers only.
     const surfactant = () => !!document.querySelector('.tech-tank-surfactant');
-    // Celsius only allows one, so it has no box, picked or not.
+    // Celsius takes one on heavy weeds: its box starts off, with when to use it beside it.
     tapCard('Celsius WG');
-    expect(surfactantBox('Celsius WG')).toBeNull();
+    expect(surfactantBox('Celsius WG').checked).toBe(false);
+    expect(productCard('Celsius WG').textContent).toContain('For heavy weeds. Not above 90°F or on a stressed lawn.');
     tapCard('Celsius WG');
     expect(surfactantBox('Recognition Post Emergent Herbicide')).toBeNull();
     tapCard('Recognition Post Emergent Herbicide');
@@ -2496,13 +2497,14 @@ describe('weed spots and the spot area', () => {
     expect(surfactant()).toBe(true);
     tapCard('Certainty Turf Herbicide');
     expect(surfactant()).toBe(false);
-    // With Celsius still on, which may take it, the surfactant stays, now on a row of its own to take it off by.
+    // With Celsius still on, the surfactant stays, and its box takes it off.
     tapCard('Celsius WG');
     tapCard('Certainty Turf Herbicide');
     fireEvent.click(surfactantBox('Certainty Turf Herbicide'));
     tapCard('Certainty Turf Herbicide');
-    expect(onLawnVisit('LESCO 90/10 Nonionic Surfactant')).toBe(true);
-    tapCard('LESCO 90/10 Nonionic Surfactant');
+    expect(surfactant()).toBe(true);
+    fireEvent.click(surfactantBox('Celsius WG'));
+    expect(surfactant()).toBe(false);
     tapCard('Celsius WG');
     // The box off again leaves the product on.
     tapCard('Recognition Post Emergent Herbicide');

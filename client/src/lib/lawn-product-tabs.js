@@ -60,11 +60,11 @@ export function productSections(products, monthIds) {
   return { month: under('month'), inStock: under('in'), uncounted: under('uncounted'), out: under('out') };
 }
 
-/** A product whose label says to add a surfactant (owner 2026-12-29): its row has the box. Celsius only allows one, so it has none. */
-export const needsSurfactant = (product) => surfactantRule(product?.name)?.use === 'needs';
-
-/** A product whose label takes a surfactant that is not already in it. */
+/** A product whose label says to add a surfactant, always or on heavy weeds (Celsius). Its row has the box. */
 export const takesSurfactant = (product) => ['needs', 'heat'].includes(surfactantRule(product?.name)?.use);
+
+/** When the label wants it, beside the box. Celsius (EPA 432-1507): "where weed pressure is high", never above 90°F, and it can hurt a stressed lawn. */
+export const surfactantBoxNote = (product) => (surfactantRule(product?.name)?.use === 'heat' ? 'For heavy weeds. Not above 90°F or on a stressed lawn.' : '');
 
 /** The surfactant the boxes add: the month's own, else the one with the most in stock. */
 export function surfactantOf(catalog, monthIds) {
