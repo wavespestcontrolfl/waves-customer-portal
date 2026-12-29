@@ -12,6 +12,9 @@ import EmailPage from "./EmailPage";
 import { clearEmailDrafts } from "../../lib/emailDrafts";
 import { schedulePresets } from "./email/scheduleSend";
 import { LIST_RETRY_MS } from "./email/useScheduledEmails";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
 const mail = { id: "mail-a", gmail_thread_id: "thread-a", from_address: "a@example.invalid", subject: "Fixture", body_text: "Body", is_read: true, received_at: new Date().toISOString() };

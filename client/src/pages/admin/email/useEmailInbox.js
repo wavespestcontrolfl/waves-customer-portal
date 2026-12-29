@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { savePdfBlob as downloadBlob } from "../../../lib/savePdfBlob";
+import { readLastList, startLastList } from "../../../lib/adminReadCache";
 import { adminFetch } from "./emailApi";
 import useEmailResource from "./useEmailResource";
 
 const EMPTY_INBOX = { emails: [], total: 0 };
 const EMPTY_BLOCKED = { blocked: [] };
+const KEEP = { keep: true }; // the last answer shows when Email opens again
+const lastThreadKey = (email) => `email:thread:${email.gmail_thread_id}`;
 const SEARCH_DEBOUNCE_MS = 300;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DOMAIN_RE = /^(?!-)(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}$/i;
@@ -135,22 +138,11 @@ export default function useEmailInbox(active, clearDraftResult) {
   });
   if (filter !== "all") params.set("category", filter);
   if (searchQuery) params.set("search", searchQuery);
-  const [status, loadStatus, setStatus, statusState] = useEmailResource(
-    "/api/admin/email/oauth/status",
-    null,
-  );
-  const [stats, loadStats, , statsState] = useEmailResource("/api/admin/email/stats");
-  const [digest, loadDigest, , digestState] = useEmailResource(
-    "/api/admin/email/daily-digest",
-  );
-  const [inbox, loadEmails, setInbox, inboxState] = useEmailResource(
-    `/api/admin/email/inbox?${params}`,
-    EMPTY_INBOX,
-  );
-  const [blockedData, loadBlocked, setBlockedData, blockedState] = useEmailResource(
-    "/api/admin/email/blocked",
-    EMPTY_BLOCKED,
-  );
+  const [status, loadStatus, setStatus, statusState] = useEmailResource("/api/admin/email/oauth/status", null, KEEP);
+  const [stats, loadStats, , statsState] = useEmailResource("/api/admin/email/stats", null, KEEP);
+  const [digest, loadDigest, , digestState] = useEmailResource("/api/admin/email/daily-digest", null, KEEP);
+  const [inbox, loadEmails, setInbox, inboxState] = useEmailResource(`/api/admin/email/inbox?${params}`, EMPTY_INBOX, KEEP);
+  const [blockedData, loadBlocked, setBlockedData, blockedState] = useEmailResource("/api/admin/email/blocked", EMPTY_BLOCKED, KEEP);
   const emails = inbox.emails || [];
   const total = inbox.total || 0;
   const blocked = blockedData.blocked || [];
@@ -265,12 +257,14 @@ export default function useEmailInbox(active, clearDraftResult) {
     if (!isSelected(email.id)) return;
     const request = ++threadSequenceRef.current;
     setThreadState({ loading: true, error: false });
+    const keepThread = startLastList(lastThreadKey(email), { anyWidth: true });
     try {
       const response = await adminFetch(
         `/api/admin/email/thread/${email.gmail_thread_id}`,
       );
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
+      keepThread(data.thread || []);
       if (isSelected(email.id) && request === threadSequenceRef.current) {
         setThread(data.thread || []);
         setThreadState({ loading: false, error: false });
@@ -287,7 +281,7 @@ export default function useEmailInbox(active, clearDraftResult) {
     clearFeedback("read");
     selectedIdRef.current = email.id;
     setSelectedEmail(email);
-    setThread([]);
+    setThread(readLastList(lastThreadKey(email), { anyWidth: true }) || []);
     setThreadState({ loading: true, error: false });
     clearDraftResult();
     if (searchParams.get("id") !== email.id) selectMessageId(email.id);

@@ -4,6 +4,7 @@ import { useOutletContext } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { swipeHold } from "../../components/admin/PageSwipe";
 import { UiSurface } from "../../components/ui/UiSurface";
+import { PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../components/ui/cn";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
@@ -119,7 +120,7 @@ export default function EmailPage({ navigation, active }) {
     <EmailWarnings editor={editor} connected={connected} pane={pane} mailbox={mailbox} />
     {statusState.error ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6">
       <ActionFeedback error onRetry={mailbox.retryStatus}>Email connection status is unavailable.</ActionFeedback>
-    </div> : !status ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6" role="status">Loading email…</div>
+    </div> : !status ? <PhoneListLoading>Loading email…</PhoneListLoading>
       : !connected ? <div className="mx-auto my-10 max-w-lg rounded-md border-hairline border-zinc-200 bg-white p-6 text-center">
         <h2 className="mb-2 text-18 leading-[1.35] font-medium">Connect Gmail</h2>
         <p className="mb-5 text-ink-secondary">Use the contact@wavespestcontrol.com Google account.</p>

@@ -10,6 +10,9 @@ const saveBlobNative = vi.fn(async () => false);
 vi.mock("../../../native/nativeFile", () => ({ saveBlobNative: (...args) => saveBlobNative(...args) }));
 
 import useEmailInbox from "./useEmailInbox";
+import { _resetAdminReadCacheForTests } from "../../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
 

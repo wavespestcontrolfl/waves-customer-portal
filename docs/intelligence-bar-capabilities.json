@@ -17202,7 +17202,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 59,
+        "line": 142,
         "handler": "useEmailInbox"
       },
       "operation": {
@@ -17210,9 +17210,17 @@
         "endpoint": "/admin/email/stats",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "gGPcbyisusj8zZXJJTY6KsYo2NBubsULlpM4VsW9oMg",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "CTp40QGesPgMzoQKtUOvJGkN6gcJ_frZ1zoSC-Lr77o",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one email inbox view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "679040279c1d78614b9872fc",
@@ -19188,7 +19196,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 67,
+        "line": 145,
         "handler": "useEmailInbox"
       },
       "operation": {
@@ -19196,9 +19204,17 @@
         "endpoint": "/admin/email/blocked",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "ZWLiGUUc00jBWTYrVWuGTseLtLviE54lXjkw-g9vnZg",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "AzffJ1bxZomprGFvu0csrnmjtE61LyK89iAM1mYVyL0",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one email inbox view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "740d87efc063f6cf04f07c65",
@@ -27904,7 +27920,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 60,
+        "line": 143,
         "handler": "useEmailInbox"
       },
       "operation": {
@@ -27912,9 +27928,17 @@
         "endpoint": "/admin/email/daily-digest",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "_1hw18yqaG0n6OorPCAbaPlu_Nw6sfLbnHiwtxYj7g8",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "A0juvVbW_uvvj2rfuDsUFnfhEN0QtAdqUCIqQyLgE2Q",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one email inbox view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "a8d0feea16310f7cf07a6691",
@@ -36460,7 +36484,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 85,
+        "line": 141,
         "handler": "useEmailInbox"
       },
       "operation": {
@@ -36471,7 +36495,7 @@
       "baselineFingerprint": "3Tai01ZYi7fgbsuUV9i5H2PL2TdoxUNYdAeRG5Ec0oY",
       "status": "reviewed_exception",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
-      "reviewedFingerprint": "ixnfn9eVSPrxte1md-iG2vU7g6ZA672iq-JqGx2GKpY",
+      "reviewedFingerprint": "k5AUaQD3JX734-Nf68pVqfKsR9DwoGWciOjHiXWNBUo",
       "exception": {
         "review": "Communications Email workspace source contract review, 2026-09-09; compared with 0ed377f9c and server/routes/admin-email.js; recovery regressions in client/src/pages/admin/EmailPage.workspace.test.jsx",
         "reason": "The same authenticated GET /admin/email/oauth/status removes the local disconnected-on-error fallback from useEmailResource. An unavailable check now exposes a retryable error instead of claiming Gmail is disconnected. Endpoint, bearer authentication, admin-only access and server effects are unchanged. This exception covers local recovery state only; Intelligence Bar parity remains unverified."
@@ -37886,7 +37910,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 63,
+        "line": 144,
         "handler": "useEmailInbox"
       },
       "operation": {
@@ -37894,9 +37918,17 @@
         "endpoint": "/admin/email/inbox",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "B1X0K4eSmceVfw9wdgMOvrPG1qxbpWswjBBqFFbvvv0",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "EnUDUnSgLu6W8XcLTkJprb4sAwU6CwuurS9Qp8_jQWY",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one email inbox view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "e43bcf838bef8e22ecd37e8c",

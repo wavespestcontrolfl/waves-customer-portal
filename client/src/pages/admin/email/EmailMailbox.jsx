@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { PayeeName } from "../../../components/admin/BrandLogo";
+import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Paperclip, Star } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
@@ -74,16 +75,16 @@ export function BlockedSenders({ mailbox }) {
       <Button onClick={handleBlock} loading={pendingAction === "block"} disabled={Boolean(pendingAction) || !blockInput.trim()}>Block</Button>
     </div>
     <div className="overflow-hidden rounded-md border-hairline border-zinc-200 bg-white">
-      {blockedState.loading ? <p className="m-0 min-h-40 p-6 text-ink-secondary" role="status">Loading blocked senders…</p>
-        : blockedState.error ? <ActionFeedback error onRetry={loadBlocked} className="min-h-40 p-6">Blocked senders are unavailable.</ActionFeedback>
-        : blocked.length === 0 ? <p className="m-0 p-8 text-center text-ink-secondary">No blocked senders</p>
+      {blockedState.error ? <ActionFeedback error onRetry={loadBlocked} className="min-h-40 p-6">Blocked senders are unavailable.</ActionFeedback>
+        : blockedState.empty ? <PhoneListLoading>Loading blocked senders…</PhoneListLoading>
+        : <HoldUntilFresh held={blockedState.held}>{blocked.length === 0 ? <p className="m-0 p-8 text-center text-ink-secondary">No blocked senders</p>
         : <ul className="m-0 list-none p-0">{blocked.map((entry) => <li key={entry.id} className="flex items-start justify-between gap-3 border-b-hairline border-zinc-200 p-4 last:border-b-0">
           <div className="min-w-0 break-words">
             <p className="m-0 font-medium">{entry.domain || entry.email_address}</p>
             <p className="m-0 mt-1 text-ui-caption text-ink-secondary">{entry.reason}{entry.blocked_count > 0 && ` · ${entry.blocked_count} emails caught`} <span className="u-nums">{timeAgo(entry.created_at)}</span></p>
           </div>
           <Button onClick={() => handleUnblock(entry.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `unblock:${entry.id}`} className="shrink-0">Unblock</Button>
-        </li>)}</ul>}
+        </li>)}</ul>}</HoldUntilFresh>}
     </div>
   </section>;
 }
@@ -293,9 +294,8 @@ function LinkedEmailError({ mailbox, onBack }) {
 
 function EmailConversationPane({ active, mailbox, editor, selected, onBack }) {
   if (mailbox.messageState.error) return <LinkedEmailError mailbox={mailbox} onBack={onBack} />;
-  if (mailbox.messageState.loading && !selected) return <div role="status" className="min-h-48 rounded-md border-hairline border-zinc-200 bg-white p-6">Loading linked email…</div>;
   if (selected) return <EmailConversation active={active} mailbox={mailbox} editor={editor} onBack={onBack} />;
-  return <div className="hidden min-h-80 flex-col items-center justify-center rounded-md border-hairline border-zinc-200 bg-white p-8 text-center xl:flex">
+  return mailbox.messageState.loading ? <PhoneListLoading>Loading linked email…</PhoneListLoading> : <div className="hidden min-h-80 flex-col items-center justify-center rounded-md border-hairline border-zinc-200 bg-white p-8 text-center xl:flex">
     <h2 className="m-0 mb-2 text-18 font-medium leading-[1.35]">Choose an email</h2>
   </div>;
 }
@@ -362,7 +362,7 @@ export function EmailInbox({ active, mailbox, editor }) {
         <div className="space-y-3 border-b-hairline border-zinc-200 p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="m-0 text-18 font-medium leading-[1.35]">Inbox</h2>
-            <span className="u-nums text-ui-caption text-ink-secondary">{mailbox.inboxState.error || mailbox.inboxState.loading ? "—" : total} matching messages</span>
+            <span className="u-nums text-ui-caption text-ink-secondary">{mailbox.inboxState.error || mailbox.inboxState.held ? "—" : total} matching messages</span>
           </div>
           {!mobile && <div ref={searchRef}><SearchInput aria-label="Search emails" value={search} onChange={(event) => setSearch(event.target.value)} /></div>}
         </div>
@@ -377,15 +377,17 @@ function EmailInboxResults({ mailbox, editor, onOpen, conversationOpen }) {
   const { visibleEmails, total, page, setPage } = mailbox;
   return <>
     <div className="xl:max-h-[680px] xl:overflow-y-auto xl:overscroll-contain">
-      {mailbox.inboxState.loading ? <p className="m-0 min-h-48 p-6 text-ink-secondary" role="status">Loading inbox…</p>
-        : mailbox.inboxState.error ? <ActionFeedback error onRetry={mailbox.loadEmails} className="min-h-48 p-6">The email inbox is unavailable.</ActionFeedback>
-        : visibleEmails.length === 0 ? <p className="m-0 p-8 text-center text-ink-secondary">No emails found</p>
-        : visibleEmails.map((email) => <EmailMessageRow key={email.id} email={email} mailbox={mailbox} editor={editor} onOpen={onOpen} conversationOpen={conversationOpen} />)}
+      {mailbox.inboxState.error ? <ActionFeedback error onRetry={mailbox.loadEmails} className="min-h-48 p-6">The email inbox is unavailable.</ActionFeedback>
+        : mailbox.inboxState.empty ? <PhoneListLoading>Loading inbox…</PhoneListLoading>
+        : <HoldUntilFresh held={mailbox.inboxState.held}>
+          {visibleEmails.length === 0 && <p className="m-0 p-8 text-center text-ink-secondary">No emails found</p>}
+          {visibleEmails.map((email) => <EmailMessageRow key={email.id} email={email} mailbox={mailbox} editor={editor} onOpen={onOpen} conversationOpen={conversationOpen} />)}
+        </HoldUntilFresh>}
     </div>
     {total > 50 && <div className="grid grid-cols-2 gap-2 border-t-hairline border-zinc-200 p-3">
       <span className="u-nums col-span-2 text-center text-ui-caption text-ink-secondary">Page {page} of {Math.ceil(total / 50)}</span>
-      <Button variant="ghost" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page === 1 || mailbox.inboxState.loading || mailbox.inboxState.error}>Previous</Button>
-      <Button variant="ghost" onClick={() => setPage((current) => current + 1)} disabled={page >= Math.ceil(total / 50) || mailbox.inboxState.loading || mailbox.inboxState.error}>Next</Button>
+      <Button variant="ghost" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page === 1 || mailbox.inboxState.held || mailbox.inboxState.error}>Previous</Button>
+      <Button variant="ghost" onClick={() => setPage((current) => current + 1)} disabled={page >= Math.ceil(total / 50) || mailbox.inboxState.held || mailbox.inboxState.error}>Next</Button>
     </div>}
   </>;
 }
