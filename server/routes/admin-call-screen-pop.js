@@ -47,7 +47,9 @@ router.get('/:callId', async (req, res, next) => {
     }
     const callRow = await onScreenCalls(db)
       .where({ id: callId })
-      .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at', 'updated_at');
+      .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at', 'updated_at', 'google_ads_call_resource_name',
+        // Google's own confirmations, as the Calls list reads them (a card can be opened long after the call).
+        db.raw('EXISTS (SELECT 1 FROM lsa_leads WHERE lsa_leads.call_log_id = call_log.id) AS _lsa_matched'));
     if (!callRow) return res.status(404).json({ error: 'Call not found' });
     const detail = await buildScreenPopForCall(callRow, { propertyId });
     return res.json({ ok: true, enabled: true, call: detail });

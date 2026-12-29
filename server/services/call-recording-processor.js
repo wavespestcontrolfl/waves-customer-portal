@@ -11885,8 +11885,7 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
       }
     }
     // One bad-call reason per call (call_log.invalid_reason), read from the signals above. Fail soft.
-    const invalidReason = await stampInvalidReason(db, call.id, { legacy: extracted, v2: v2ForDisposition, spamVerdict: spamVerdictResult, disposition: decidedDisposition });
-    await require('./call-screen-pop').clearLabeledCall({ callId: call.id, invalidReason });
+    await stampInvalidReason(db, call.id, { legacy: extracted, v2: v2ForDisposition, spamVerdict: spamVerdictResult, disposition: decidedDisposition });
     if (customerId) {
       await enrichFromCall({ customerId: verifiedCustomerIdForCall(call, customerId, pendingCrmAddressLink), extraction: v2ForDisposition, legacy: extracted, callCreatedAt: call.created_at, callerPhone: clarifyAskTargetPhone(call) });
     }

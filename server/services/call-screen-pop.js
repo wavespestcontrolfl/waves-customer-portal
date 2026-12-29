@@ -495,7 +495,7 @@ async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {
   for (let offset = 0; offset < 200 && calls.length < 3; offset += 25) {
     const batch = await onScreenCalls(db).where('created_at', '>=', since)
       .orderBy('created_at', 'desc').limit(25).offset(offset)
-      .select('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at');
+      .select('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at', 'google_ads_call_resource_name');
     for (const row of batch) {
       const item = await toActiveScreenPopItem(row, now.getTime(), db);
       if (item) calls.push(item);

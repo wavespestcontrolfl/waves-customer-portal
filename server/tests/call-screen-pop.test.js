@@ -29,6 +29,7 @@ jest.mock('../utils/known-caller-phone', () => ({
 }));
 
 const router = require('../routes/admin-call-screen-pop');
+const { stampInvalidReason } = require('../services/call-invalid-reason');
 const { chemicalAddonHoldStamp } = require('../services/invoice-helpers');
 const {
   ADMIN_ROOM,
@@ -257,12 +258,15 @@ describe('a call labeled spam or a wrong number', () => {
     expect(await cleared(reason)).toEqual([]);
   });
 
-  // A full processRecording() run cannot be mocked end to end (see call-complaint-alert.test.js).
-  test('call processing hands over the label as soon as it is saved', () => {
-    const lines = require('node:fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8').split('\n').map((line) => line.trim());
-    const stamp = lines.findIndex((line) => line.startsWith('const invalidReason = await stampInvalidReason('));
-    expect(stamp).toBeGreaterThan(0);
-    expect(lines[stamp + 1]).toBe("await require('./call-screen-pop').clearLabeledCall({ callId: call.id, invalidReason });");
+  test('saving the label clears the card, and a label that was not saved does not', async () => {
+    const emit = jest.fn();
+    const sockets = jest.spyOn(require('../sockets'), 'getIo').mockReturnValue({ to: () => ({ emit }) });
+    const dbSaving = (update) => jest.fn(() => ({ where: () => ({ update }) }));
+    await stampInvalidReason(dbSaving(async () => { throw new Error('connection reset'); }), CALL_ID, { legacy: { is_spam: true } });
+    expect(emit).not.toHaveBeenCalled();
+    await stampInvalidReason(dbSaving(async () => 1), CALL_ID, { legacy: { is_spam: true } });
+    expect(emit.mock.calls).toEqual([[SCREEN_POP_CLEAR_EVENT, { call_id: CALL_ID }]]);
+    sockets.mockRestore();
   });
 
   test('sends nothing while the gate is off', async () => {
@@ -272,8 +276,8 @@ describe('a call labeled spam or a wrong number', () => {
 });
 
 describe('where a call came from', () => {
-  const sourceOf = async (to_phone, metadata = {}, customer = null) => {
-    const row = { id: CALL_ID, customer_id: customer?.id || null, from_phone: '+19415550101', to_phone, status: 'completed', created_at: '2035-01-02T15:00:00Z', metadata };
+  const sourceOf = async (to_phone, metadata = {}, customer = null, over = {}) => {
+    const row = { id: CALL_ID, customer_id: customer?.id || null, from_phone: '+19415550101', to_phone, status: 'completed', created_at: '2035-01-02T15:00:00Z', metadata, ...over };
     const db = jest.fn((table) => makeChain(customer && table === 'customers' ? customer : []));
     return (await buildScreenPopForCall(row, { now: new Date('2035-01-02T15:01:00Z'), db, findSlotsFn: async () => ({ slots: [] }) })).source;
   };
@@ -290,6 +294,13 @@ describe('where a call came from', () => {
     ['+19415550000', {}, null],
   ])('%s %j', async (to, metadata, expected) => {
     expect(await sourceOf(to, metadata)).toEqual(expected);
+  });
+
+  test.each([
+    [{ google_ads_call_resource_name: 'customers/1/callViews/2' }, 'Google Ads'],
+    [{ _lsa_matched: true }, 'Google LSA'],
+  ])('a call Google confirmed on a shared line names Google: %j', async (confirmed, label) => {
+    expect(await sourceOf('+19413187612', { numberType: 'location' }, null, confirmed)).toEqual({ kind: 'google_ads', label });
   });
 
   test('is left off for a customer', async () => {
