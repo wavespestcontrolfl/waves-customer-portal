@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -15,6 +16,7 @@ const promoter = (n) => ({
 let failing;
 let promoterCalls;
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   failing = new Set();
   promoterCalls = [];
   localStorage.setItem("waves_admin_token", "fixture-token");

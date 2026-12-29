@@ -1,0 +1,74 @@
+[
+  {
+    "id": "49d50c0a3e847ea02f6c872f",
+    "module": "BankingPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/BankingPage.jsx",
+      "line": 184,
+      "handler": "readReconciliation"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/banking/reconciliation",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "SMv7C46T_PlVw-9gqbAQMbSsIPMsAOlFbXzJTiIY7tU",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SmallPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook into a function of its own so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the payouts to match, the builder list or the applicant list. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "04a7264bdf9414005d0a71bf",
+    "module": "BuilderProspectsPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/BuilderProspectsPage.jsx",
+      "line": 22,
+      "handler": "readBuilders"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "H17nWz7DoBrSMr9Qq3OAKcYOVgBSeJL_yO0LiBfDt30",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SmallPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook into a function of its own so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the payouts to match, the builder list or the applicant list. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "85596cd917563a90ac8054e4",
+    "module": "RecruitingPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/RecruitingPage.jsx",
+      "line": 1358,
+      "handler": "useApplicationList"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/careers",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "hk8nxRvABOW3sd8mw5MJ2ITej2z0e8Dxdi_6W25rBJ4",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SmallPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook into a function of its own so the page can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of the payouts to match, the builder list or the applicant list. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 import ReferralsPageV2 from './ReferralsPageV2';
 
 vi.mock('../../components/admin/AdminCommandHeader', () => ({
@@ -40,6 +41,7 @@ function installFetch() {
 }
 
 beforeEach(() => {
+  _resetAdminReadCacheForTests();
   routes = {
     'GET /admin/referrals/stats': () => json(200, { activePromoters: 1, totalReferrals: 1, convertedReferrals: 0, pendingReferrals: 1 }),
     'GET /admin/referrals/promoters': () => json(200, { promoters: [] }),

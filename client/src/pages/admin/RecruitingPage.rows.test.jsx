@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import RecruitingPage from './RecruitingPage';
 
@@ -38,6 +39,7 @@ const names = (group) => [...group.querySelectorAll('a, button')].map((control) 
 
 describe('Recruiting applicant dialog rows', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.setItem('waves_admin_token', 'synthetic-token');
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       if (url.includes('/admin/careers?status=')) {
