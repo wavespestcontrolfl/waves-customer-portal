@@ -16,6 +16,6 @@
 - The leaf blower is with the spreader, on visits that spread granules.
 - The yard sign's picture is the Waves sign, here, on the lawn card and in Equipment.
 - The Treat list and each find's page show the Pest ID library's pictures of the problem. Borers and beds that need feeding have none, so they keep the product's.
-- TriStar's 14 mil gloves are still listed. Its label requires them, and the owner has been asked about that.
+- TriStar no longer lists the 14 mil gloves, here, in Equipment, on the Truck screen or in an SOP. The owner was told that its label requires nitrile of at least 14 mil, that the blue ones are 4.5 mil and that using them would break the label, and said "Remove the green gloves." As with the [laminate products](2026-12-28-blue-gloves-replace-laminate.md), the blue ones show with no product under them and no screen says they meet the label. The label still opens from the find's page.
 
 **Revisit if:** the owner wants the safety rules on the step they belong to, as on the other cards.

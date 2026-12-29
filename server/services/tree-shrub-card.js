@@ -8,7 +8,6 @@ const { productThumb } = require('./product-thumbs');
 const { documentLink } = require('./protocol-product-documents');
 const { dosePlanForCard, BED_CUPS } = require('./tree-shrub-dose-plan');
 const { dueKeyFor } = require('./tree-shrub-fast-context');
-const { labelGloves } = require('../config/label-gloves');
 const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const reference = require('../config/tree-shrub-field-guide.json');
@@ -70,9 +69,8 @@ const HOW = {
 const SPREAD = { snapshot: 'Weed barrier', f8012: 'Palm food', f0016: 'Palm food, no nitrogen' };
 const PICTURES = {
   handSpreader: 'LESCO 5 lb handheld spreader', bg: 'B&G 1 gal sprayer N124-S', flowzone: 'FlowZone Typhoon 3.0', gloves: 'Vulcan blue nitrile gloves',
-  chemicalGloves: 'flocked nitrile gloves', glasses: 'safety goggles', blower: 'Milwaukee M18 leaf blower', sign: 'Waves yard sign',
+  glasses: 'safety goggles', blower: 'Milwaukee M18 leaf blower', sign: 'Waves yard sign',
 };
-const GLOVES = { nitrile_gloves_14: 'nitrile14' };
 // The one product here whose label asks for eyewear (owner 2026-12-29: no goggles for TriStar, whose label has none). Read from each EPA label.
 const EYEWEAR = new Set(['reliant']);
 const PLAN = { bimonthly: 6, quarterly: 4 };
@@ -95,7 +93,7 @@ function findsOf(keys, labels) {
     const rates = row ? mixRates.filter(({ where }) => row.test(where)) : mixRates;
     const { epa } = mixRates[0];
     return [{ see, key, name: name + tag, picture: pictureOf(key), labelUrl: labels.get(epa) || null, labelName: swapped ? `${brand} label` : 'Label', // the link is the brand's
-       gloves: GLOVES[labelGloves({ epa_reg_number: epa })] || 'nitrile', eyewear: EYEWEAR.has(key), photos: photosOf(looks), stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
+       eyewear: EYEWEAR.has(key), photos: photosOf(looks), stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
       rates: (rates.length ? rates : mixRates).map(({ where, dose, perGallon, smallSprayer }) => ({ where, dose, perGallon, smallSprayer })) }];
   });
 }
@@ -149,7 +147,7 @@ async function treeShrubCard(conn, step, visitId) {
     finds,
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
     // What this card answers for, by its key in visit-gear.js: the Brief's equipment leaves it out.
-    gear: ['bg_sprayer', 'backpack_sprayer', 'gloves', 'safety_glasses', finds.some(({ gloves }) => gloves === 'nitrile14') && 'nitrile_gloves_14',
+    gear: ['bg_sprayer', 'backpack_sprayer', 'gloves', 'safety_glasses',
       spread.some(({ kind, skip }) => kind === 'beds' && !skip) && 'hand_spreader'].filter(Boolean),
     // How to run its sprayers and hand spreader, by the picture's key.
     steps: { bg: EQUIPMENT_STEPS.bg_sprayer, flowzone: EQUIPMENT_STEPS.backpack_sprayer, handSpreader: EQUIPMENT_STEPS.hand_spreader },

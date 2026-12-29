@@ -19,10 +19,6 @@ import SheetRows, { OpenRow, RowCard } from "./SheetRows";
 
 const STEPS = ["Bring", "Check", "Spread", "Treat", "Finish"];
 const SPRAYERS = [["B&G, 1 gal", 1], ["FlowZone, 4 gal", 4]];
-const GLOVES = {
-  nitrile: { picture: "gloves", name: "Nitrile gloves" },
-  nitrile14: { picture: "chemicalGloves", name: "Chemical gloves", note: "Nitrile, 14 mil or thicker" },
-};
 
 const Picture = ({ url, name }) => (url ? <ProductPhoto url={url} size={56} enlarge={name} />
   : <span className="flex h-14 w-14 shrink-0 items-center justify-center text-ink-secondary"><Package size={28} aria-hidden /></span>);
@@ -39,9 +35,7 @@ function Bring({ card, layer }) {
   const { pictures, finds, home, steps } = card;
   const [opens, page] = useEquipmentSteps(steps, layer);
   const spread = due(card);
-  const special = [...new Set(finds.map((find) => find.gloves))].filter((key) => key !== "nitrile");
   const eyewear = finds.filter((find) => find.eyewear);
-  const usedFor = (key) => `For ${[...new Set(finds.filter((find) => find.gloves === key).map((find) => find.name))].join(", ")}`;
   return <>
     {spread.length > 0 && <RowCard title={home ? "Spread" : "Spread, if due"}>
       {spread.map((product) => <Item key={product.key} url={product.picture} name={product.name} value={pounds(product)} />)}
@@ -55,7 +49,6 @@ function Bring({ card, layer }) {
     </RowCard>
     <RowCard title="Safety">
       <Item url={pictures.gloves} name="Nitrile gloves" />
-      {special.map((key) => <Item key={key} url={pictures[GLOVES[key].picture]} name={GLOVES[key].name} note={usedFor(key)} />)}
       {eyewear.length > 0 && <Item url={pictures.glasses} name="Safety glasses" note={`Only for ${eyewear.map((find) => find.name).join(", ")}`} />}
     </RowCard>
     <RowCard title="Site">
@@ -147,12 +140,11 @@ function Find({ find, pictures, guide, products, onBack }) {
   const spray = find.rates.find((rate) => rate.perGallon);
   // Two rates are two kinds of plant: each amount then says which it is for.
   const forPlants = find.rates.length > 1;
-  const gloves = GLOVES[find.gloves];
   return <>
     <PestPhotoStrip photos={find.photos} name={find.see} />
     <RowCard title={find.see}>
       <Item url={find.picture} name={find.name} value={pounds(find)} />
-      <Item url={pictures[gloves.picture]} name={gloves.name} note={gloves.note} />
+      <Item url={pictures.gloves} name="Nitrile gloves" />
       {find.eyewear && <Item url={pictures.glasses} name="Safety glasses" />}
       {find.labelUrl && <OpenRow name={find.labelName} href={find.labelUrl} />}
     </RowCard>

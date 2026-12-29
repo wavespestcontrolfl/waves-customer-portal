@@ -10,12 +10,12 @@ afterEach(cleanup);
 const palmSizes = [{ key: "small", label: "Small", hint: "8 to 10 ft wide", lb: 0.5 }, { key: "medium", label: "Medium", hint: "11 to 15 ft wide", lb: 1 }, { key: "large", label: "Large", hint: "16 ft or wider", lb: 2 }];
 const snapshot = { key: "snapshot", kind: "beds", name: "Snapshot 2.5TG", use: "Weed barrier", cups: "1 cup per 100 sq ft", lb: 6.8, scoops: 6.5, skip: null };
 const palm = { key: "f8012", kind: "palms", name: "LESCO 8-0-12", use: "Palm food", lb: 5, scoops: 5, skip: null };
-const find = (see, fields) => ({ see, key: see, name: "TriStar 8.5 SL", gloves: "nitrile14", stop: ["Bees on the plant"], most: [["Mix per 1,000 sq ft", "3.5 gal"]], how: [], rates: [{ perGallon: { amount: 0.085, amountMax: 0.165, unit: "fl oz" } }], ...fields });
+const find = (see, fields) => ({ see, key: see, name: "TriStar 8.5 SL", stop: ["Bees on the plant"], most: [["Mix per 1,000 sq ft", "3.5 gal"]], how: [], rates: [{ perGallon: { amount: 0.085, amountMax: 0.165, unit: "fl oz" } }], ...fields });
 const CARD = {
   month: "Jan", perYear: 6, nextDay: "2027-03-04", palmSizes, pictures: {},
   home: { beds: { sqft: 2000, confirmed: true }, palms: { small: 2, medium: 0, large: 2 }, palmsOnFile: null },
   spread: [snapshot, palm],
-  finds: [find("Whitefly"), find("Borers", { name: "LESCO Bandit 2F (or Merit 2F)", labelUrl: "/labels/merit.pdf", labelName: "Merit 2F label", gloves: "nitrile", rates: [{ dose: "0.2 fl oz per inch of trunk. Trunks 15 in or larger: 0.4 fl oz." }], stop: ["Plants in bloom"], most: [["A year", "0.59 fl oz", "Lawn imidacloprid counts"]], how: ["Never a tank"] })],
+  finds: [find("Whitefly"), find("Borers", { name: "LESCO Bandit 2F (or Merit 2F)", labelUrl: "/labels/merit.pdf", labelName: "Merit 2F label", rates: [{ dose: "0.2 fl oz per inch of trunk. Trunks 15 in or larger: 0.4 fl oz." }], stop: ["Plants in bloom"], most: [["A year", "0.59 fl oz", "Lawn imidacloprid counts"]], how: ["Never a tank"] })],
 };
 const show = (fields) => render(<TreeShrubCard card={{ ...CARD, ...fields }} />);
 const step = (name) => fireEvent.click(screen.getByRole("tab", { name }));
@@ -24,7 +24,7 @@ const part = (name) => within(screen.getByRole("region", { name }));
 it("walks the home's own amounts from Bring to the next visit", () => {
   show();
   expect(part("Spread").getByText("6.8 lb")).toBeInTheDocument();
-  expect(part("Safety").getByText("For TriStar 8.5 SL")).toBeInTheDocument();
+  expect(part("Safety").getByText("Nitrile gloves")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Check" }));
   expect(part("This home").getByText("2,000 sq ft")).toBeInTheDocument();
   expect(part("This home").getByText("2 small, 2 large")).toBeInTheDocument();
