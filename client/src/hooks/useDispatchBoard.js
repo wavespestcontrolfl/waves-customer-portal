@@ -560,21 +560,18 @@ export function useDispatchBoard() {
     };
   }, [refreshTechs, applyTechStatus, applyJobUpdate, requestResync, markMaybeStale, socketAuthEpoch]);
 
+  // Jobs lookup by ID, for a tech's current_job_id → address.
+  const jobsById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
+
   // Derived: stable array snapshot for consumers. Sorted by name to
   // match the API endpoint's ORDER BY so the roster doesn't reshuffle
   // when a single tech updates.
-  const techs = useMemo(() => {
-    return Array.from(techsMap.values()).sort((a, b) =>
-      (a.name || '').localeCompare(b.name || '')
-    );
-  }, [techsMap]);
-
-  // Jobs lookup by ID, for a tech's current_job_id → address.
-  const jobsById = useMemo(() => {
-    const m = new Map();
-    for (const j of jobs) m.set(j.id, j);
-    return m;
-  }, [jobs]);
+  // A visit left open on an earlier day keeps its technician "on site" in
+  // tech_status, and every GPS ping sends that again. The board holds only
+  // today's visits, so a status about any other visit is not said here.
+  const techs = useMemo(() => Array.from(techsMap.values(), (tech) => (
+    !tech.current_job_id || jobsById.has(tech.current_job_id) ? tech : { ...tech, status: 'idle', current_job_id: null, eta_minutes: null }
+  )).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [techsMap, jobsById]);
 
   return {
     techs,
