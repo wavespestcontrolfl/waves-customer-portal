@@ -17,6 +17,7 @@ const USED_DAYS = 28;
 const GAP_DAYS = 7;
 // A count this close to the stock number is a good count: a jug read by eye is not exact.
 const GAP_SHARE = 0.1;
+const RECOUNT_MS = 60 * 60 * 1000;
 const COUNT_LINK = '/admin/inventory?tab=products';
 
 function weekStart(nowDate) {
@@ -37,7 +38,9 @@ async function mostUsed(conn, monday) {
 
 async function countsSince(conn, since) {
   const { rows } = await conn.raw(`
-    SELECT m.id, m.product_id, m.movement_type, m.metadata, m.created_at, m.unit, m.stock_before, m.stock_after, p.name
+    SELECT m.id, m.product_id, m.movement_type, m.metadata, m.created_at, m.unit, m.stock_before, m.stock_after, p.name,
+      m.stock_before = 0 AND NOT EXISTS (SELECT 1 FROM product_inventory_movements e
+        WHERE e.product_id = m.product_id AND e.stock_after IS NOT NULL AND (e.created_at, e.id) < (m.created_at, m.id)) AS opening
     FROM product_inventory_movements m JOIN products_catalog p ON p.id = m.product_id
     WHERE m.movement_type = 'correction' AND m.created_at >= ? ORDER BY m.created_at, m.id`, [since]);
   return rows.filter((row) => isCountCorrection(row) && countTime(row) >= since);
@@ -45,40 +48,47 @@ async function countsSince(conn, since) {
 
 const amount = (value) => String(Number(value.toFixed(2)));
 
-// A count typed wrong and typed again is one count: the changes add up to how far off the stock number was.
+// A count typed wrong and typed again within the hour, with no use or delivery between, is one count. Any other count is
+// judged on its own stock number. The first number a product ever got had no stock number to be off from.
 function gapsOf(counts) {
-  const byProduct = new Map();
+  const gaps = [];
+  const latest = new Map();
   for (const row of counts) {
-    if (row.stock_before == null || row.stock_after == null) continue;
-    const entry = byProduct.get(row.product_id) || { ids: [], name: row.name, off: 0 };
-    entry.ids.push(row.id);
-    entry.off += Number(row.stock_after) - Number(row.stock_before);
-    entry.shelf = Number(row.stock_after);
-    entry.unit = row.unit;
-    byProduct.set(row.product_id, entry);
+    if (row.opening || row.stock_before == null || row.stock_after == null) continue;
+    const [stock, shelf, at] = [Number(row.stock_before), Number(row.stock_after), row.created_at.getTime()];
+    const last = latest.get(row.product_id);
+    if (last && last.shelf === stock && at - last.at <= RECOUNT_MS) {
+      last.ids.push(row.id);
+      Object.assign(last, { shelf, at });
+    } else {
+      const gap = { ids: [row.id], name: row.name, unit: row.unit, stock, shelf, at };
+      latest.set(row.product_id, gap);
+      gaps.push(gap);
+    }
   }
-  return [...byProduct.values()].map((entry) => ({ ...entry, stock: entry.shelf - entry.off }));
+  return gaps;
 }
-const isFarOff = ({ off, shelf, stock }) => Math.abs(off) > GAP_SHARE * Math.max(Math.abs(shelf), Math.abs(stock));
+const isFarOff = ({ shelf, stock }) => Math.abs(shelf - stock) > GAP_SHARE * Math.max(Math.abs(shelf), Math.abs(stock));
 
 const itemOf = (name, ids, title, detail) => ({
   ...groupOf(name, ids), bucket: 'adam', title, detail, dollarImpact: 0, urgent48h: false, link: COUNT_LINK,
 });
 
+// Always open: it is asked for every morning until it is counted, not only the first time.
 function countItem(products, monday) {
   const week = etDateString(monday);
-  return itemOf('shelf-count', products.map((product) => `${week}-${product.id}`),
+  return { alwaysOpen: true, ...itemOf('shelf-count', products.map((product) => `${week}-${product.id}`),
     `Weekly shelf count: ${plural(products.length, 'product')} to count`,
     `${products.map((product) => `${product.name} (${plural(product.visits, 'visit')})`).join(', ')}. `
-      + `The most used in the ${USED_DAYS} days before Monday. Tell Ask Waves what is on the shelf ("Talak, 2 jugs. Merit, 40 ounces"), even when the number is already right`);
+      + `The most used in the ${USED_DAYS} days before Monday. Tell Ask Waves what is on the shelf ("Talak, 2 jugs. Merit, 40 ounces"), even when the number is already right`) };
 }
 
-function gapItem(gaps, countedProducts) {
-  const close = countedProducts - gaps.length;
+function gapItem(gaps, counted) {
+  const close = counted - gaps.length;
   return itemOf('shelf-count-gap', gaps.flatMap((gap) => gap.ids),
-    `The shelf did not match stock for ${plural(gaps.length, 'counted product')}`,
+    `The shelf did not match stock for ${plural(gaps.length, 'shelf count')}`,
     `${gaps.map((gap) => `${gap.name}: stock said ${amount(gap.stock)} ${gap.unit}, the shelf had ${amount(gap.shelf)}`).join('. ')}. `
-      + `${close ? `${plural(close, 'other counted product')} matched within ${GAP_SHARE * 100}%. ` : ''}The count already corrected the number`);
+      + `${close ? `${plural(close, 'other count')} matched within ${GAP_SHARE * 100}%. ` : ''}The count already corrected the number`);
 }
 
 async function checkShelfCount(conn, nowDate) {

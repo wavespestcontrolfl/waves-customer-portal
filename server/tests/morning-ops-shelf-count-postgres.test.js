@@ -50,7 +50,7 @@ postgres('weekly shelf count', () => {
     for (let n = 1; n <= 11; n += 1) await use(await product(`Fixture ${String(n).padStart(2, '0')}`), n);
     const [item, ...rest] = await run();
     expect(rest).toEqual([]);
-    expect(item).toMatchObject({ bucket: 'adam', title: 'Weekly shelf count: 10 products to count', link: '/admin/inventory?tab=products' });
+    expect(item).toMatchObject({ alwaysOpen: true, bucket: 'adam', title: 'Weekly shelf count: 10 products to count', link: '/admin/inventory?tab=products' });
     expect(item.detail).toMatch(/^Fixture 11 \(11 visits\), Fixture 10 \(10 visits\)/);
     expect(item.detail).not.toContain('Fixture 01');
   });
@@ -84,8 +84,8 @@ postgres('weekly shelf count', () => {
     await count(await product('Fixture Short'), 40, 30);
     await count(await product('Fixture Close'), 40, 38);
     const [item] = await run();
-    expect(item.title).toBe('The shelf did not match stock for 1 counted product');
-    expect(item.detail).toBe('Fixture Short: stock said 40 oz, the shelf had 30. 1 other counted product matched within 10%. The count already corrected the number');
+    expect(item.title).toBe('The shelf did not match stock for 1 shelf count');
+    expect(item.detail).toBe('Fixture Short: stock said 40 oz, the shelf had 30. 1 other count matched within 10%. The count already corrected the number');
     expect(mockInfo).toHaveBeenCalledWith('[shelf-count] {"to_count":0,"counted":2,"far_off":1}');
   });
 
@@ -94,6 +94,23 @@ postgres('weekly shelf count', () => {
     await count(id, 40, 4);
     await count(id, 4, 40, new Date('2026-12-15T15:05:00Z'));
     expect(await run()).toEqual([]);
+  });
+
+  test('two counts with use between them are each judged on their own stock number', async () => {
+    const id = await product('Fixture Twice');
+    await count(id, 100, 80);
+    await count(id, 60, 80, new Date('2026-12-16T09:00:00Z'));
+    const [item] = await run();
+    expect(item.title).toBe('The shelf did not match stock for 2 shelf counts');
+    expect(item.detail).toContain('stock said 100 oz, the shelf had 80. Fixture Twice: stock said 60 oz, the shelf had 80');
+  });
+
+  test('the first number a product ever got is a count, and never a gap', async () => {
+    const id = await product('Fixture First');
+    await count(id, 0, 40);
+    expect(await run()).toEqual([]);
+    await count(id, 0, 30, new Date('2026-12-16T09:00:00Z'));
+    expect((await run())[0].detail).toContain('stock said 0 oz, the shelf had 30');
   });
 
   test('saving a count that matches the stock number is accepted and clears the product', async () => {

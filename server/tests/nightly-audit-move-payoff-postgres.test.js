@@ -128,11 +128,19 @@ postgres('did past moves pay off', () => {
 
   test('a visit bunched onto another at the same home added no driving; one that only shares the stop is not split', async () => {
     const bunched = await visit();
-    await visit();
+    const other = await visit();
     await move(bunched, { after: 0 });
+    // No drive to the home on record: nothing is claimed.
+    expect(await skips()).toEqual({ no_trip: 1 });
+    await trip(A, HOME, 10, 1, other);
     expect((await run()).measured[0]).toMatchObject({ planned: 40, actual: 40 });
     await trx('auto_dispatch_audit_logs').del();
     await move(bunched);
+    expect(await skips()).toEqual({ shared_stop: 1 });
+    // Two drives to the home: they were not one stop.
+    await trx('auto_dispatch_audit_logs').del();
+    await move(bunched, { after: 0 });
+    await trip(B, HOME, 10, 3, bunched);
     expect(await skips()).toEqual({ shared_stop: 1 });
   });
 

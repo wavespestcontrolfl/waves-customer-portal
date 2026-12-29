@@ -55,6 +55,13 @@ function drivenDetour(trips, isHere) {
   return minutes[0] + minutes[1] - driveMin(from, to);
 }
 
+// Bunched onto another visit at the same home: one drive there for both means that this one added nothing. Two drives, or a
+// move that was not made for that, cannot be split between the visits.
+function sharedStop({ planned, estimate, arrivals }) {
+  if (!arrivals) return { skip: 'no_trip' };
+  return arrivals === 1 && estimate.after === 0 ? { planned, actual: estimate.before } : { skip: 'shared_stop' };
+}
+
 function measure(move, { savedMinutes, tripsByDay, homes }) {
   const id = String(move.scheduled_service_id);
   if (toDateStr(move.new_scheduled_date) !== toDateStr(move.scheduled_date)
@@ -62,10 +69,11 @@ function measure(move, { savedMinutes, tripsByDay, homes }) {
   const estimate = estimateOf(move, savedMinutes);
   if (!estimate) return { skip: 'no_estimate' };
   const planned = estimate.before - estimate.after;
-  // Bunched onto another visit at the same home: the truck was there already, so it added nothing.
-  if (homes.shared.has(id)) return estimate.after === 0 ? { planned, actual: estimate.before } : { skip: 'shared_stop' };
   const day = toDateStr(move.scheduled_date);
-  const isHere = (trip) => toDateStr(trip.trip_date) === day && (homes.group.get(id) || [id]).includes(String(trip.job_id || ''));
+  const shared = homes.shared.get(id);
+  const ids = [...(homes.group.get(id) || [id]), ...(shared || [])];
+  const isHere = (trip) => toDateStr(trip.trip_date) === day && ids.includes(String(trip.job_id || ''));
+  if (shared) return sharedStop({ planned, estimate, arrivals: tripsByDay.flat().filter(isHere).length });
   const trips = tripsByDay.find((list) => list.some(isHere));
   const added = trips ? drivenDetour(trips, isHere) : null;
   return added == null ? { skip: 'no_trip' } : { planned, actual: estimate.before - added };
@@ -92,11 +100,11 @@ async function loadSameHome(conn, ids) {
       AND b.technician_id = a.technician_id AND b.status = 'completed'
       AND (b.visit_id = a.visit_id OR b.property_id IS NOT DISTINCT FROM a.property_id)
     WHERE a.id = ANY(?::uuid[])`, [ids]);
-  const homes = { group: new Map(), shared: new Set() };
+  const homes = { group: new Map(), shared: new Map() };
   for (const row of rows) {
     const id = String(row.id);
     if (row.same_visit) homes.group.set(id, [...(homes.group.get(id) || [id]), String(row.other_id)]);
-    else homes.shared.add(id);
+    else homes.shared.set(id, [...(homes.shared.get(id) || []), String(row.other_id)]);
   }
   return homes;
 }
