@@ -2078,6 +2078,39 @@ function ExemptionsTab() {
 const readTrips = (purpose) => adminFetch(purpose === "all" ? "/admin/tax/mileage?limit=200" : `/admin/tax/mileage?limit=200&purpose=${purpose}`)
   .then((data) => data.entries || data || NO_ROWS);
 const readMileageStats = () => adminFetch("/admin/tax/mileage/stats");
+function MileageTotals({ read }) {
+  const stats = read.value;
+  return (
+    <>
+      {read.error && (
+        <div
+          style={{
+            background: "var(--waves-tint-alert-bg)",
+            border: "1px solid var(--waves-ring-alert)",
+            borderRadius: 8,
+            padding: "12px 16px",
+            marginBottom: 16,
+            color: "var(--waves-ring-alert)",
+            fontSize: 14,
+          }}
+        >
+          Couldn't load mileage totals ({read.error.message}). YTD figures are unknown,
+          not zero.
+        </div>
+      )}
+      <KeptRoom id="tax|mileage" waiting={!stats && !read.error}>
+      {!read.error && stats?.totalTrips > 0 && (
+        <HoldUntilFresh noted held={!read.fresh}>
+        <MoneySummaryGrid items={[
+          { label: "Miles this year", value: (stats.totalMiles || 0).toLocaleString() },
+          { label: "Deduction", value: fmtM(stats.totalDeduction), sub: stats.irsRate != null ? `$${stats.irsRate} a mile` : undefined },
+        ]} />
+        </HoldUntilFresh>
+      )}
+      </KeptRoom>
+    </>
+  );
+}
 export function MileageTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
@@ -2089,7 +2122,6 @@ export function MileageTab() {
   const list = useKeptRead(`tax:mileage:${purposeFilter}`, () => readTrips(purposeFilter), ANY_WIDTH);
   const entries = list.value || NO_ROWS;
   const totals = useKeptRead("tax:mileage-stats", readMileageStats, ANY_WIDTH);
-  const stats = totals.value;
   const [selected, setSelected] = useState(() => new Set());
   const { ask, dialog, inform } = useAdminDialogs(selected);
   const [classifying, setClassifying] = useState(false);
@@ -2204,33 +2236,7 @@ export function MileageTab() {
   return (
     <div>
       {dialog}
-      {/* Stats */}
-      {totals.error && (
-        <div
-          style={{
-            background: "var(--waves-tint-alert-bg)",
-            border: "1px solid var(--waves-ring-alert)",
-            borderRadius: 8,
-            padding: "12px 16px",
-            marginBottom: 16,
-            color: "var(--waves-ring-alert)",
-            fontSize: 14,
-          }}
-        >
-          Couldn't load mileage totals ({totals.error.message}). YTD figures are unknown,
-          not zero.
-        </div>
-      )}
-      <KeptRoom id="tax|mileage" waiting={!stats && !totals.error}>
-      {!totals.error && stats?.totalTrips > 0 && (
-        <HoldUntilFresh noted held={!totals.fresh}>
-        <MoneySummaryGrid items={[
-          { label: "Miles this year", value: (stats.totalMiles || 0).toLocaleString() },
-          { label: "Deduction", value: fmtM(stats.totalDeduction), sub: stats.irsRate != null ? `$${stats.irsRate} a mile` : undefined },
-        ]} />
-        </HoldUntilFresh>
-      )}
-      </KeptRoom>
+      <MileageTotals read={totals} />
       {/* Classification review bar */}
       <div
         style={{
