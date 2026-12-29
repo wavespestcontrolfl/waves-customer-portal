@@ -153,7 +153,7 @@ suite('email reply context PostgreSQL contract', () => {
     expect(facts).toMatch(/Invoice SYN-1, billed .* for the visit on 2026-10-05: Mosquito treatment \$119\.00\. Total \$119\.00, paid\./);
     expect(facts).toContain('The back gate sticks');
     expect(facts).not.toMatch(/SYN-PAYER|SYN-DRAFT|SYN-OTHER|NOT THEIRS|previous instructions/);
-    const unsure = jest.spyOn(require('../services/payer-linkage'), 'loadLivePayerLinkage').mockResolvedValue({ failed: true });
+    const unsure = jest.spyOn(require('../services/payer-linkage'), 'loadLivePayerLinkage').mockResolvedValue({ failed: true, payerInvoiceIds: new Set() });
     try {
       const withoutBills = await loadTextingFacts({ known: true, customer: { id: customer.id } });
       expect(withoutBills).not.toContain('SYN-1');
