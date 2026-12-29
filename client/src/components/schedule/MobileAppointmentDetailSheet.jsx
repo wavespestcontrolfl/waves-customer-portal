@@ -787,7 +787,7 @@ export default function MobileAppointmentDetailSheet({
 
       <div className="px-4 pt-4 mx-auto max-w-[560px] pb-[calc(140px+env(safe-area-inset-bottom,0px))]">
         <ArrivalAlertHeader arrivalAlert={arrivalAlert} wrapAction={withSavedNote} savingNote={savingNote} canMoveHere={canRainOut} onMoveHere={() => setShowRainOut(true)} />
-        <div className={canCompleteService ? 'grid grid-cols-2 gap-2' : ''}>
+        {!arrivalAlert?.beforeLeaving && <div className={canCompleteService ? 'grid grid-cols-2 gap-2' : ''}>
         {canCompleteService && (
           <button
             type="button"
@@ -810,7 +810,7 @@ export default function MobileAppointmentDetailSheet({
         >
           {hasCheckoutAmount ? 'Review & checkout' : canCompleteService ? (projectBackedCompletion ? (linkedProject?.id ? 'Open project details' : 'Review project details') : 'Review visit details') : 'Visit complete'}
         </button>
-        </div>
+        </div>}
         {coveredByMembership && !isPrepaid && (
           <div className="text-ink-secondary text-center mt-2" style={{ fontSize: 14 }}>
             Covered by WaveGuard {tierLabel(tier)} — no charge needed
@@ -892,7 +892,7 @@ export default function MobileAppointmentDetailSheet({
             <EmailBouncedNote bounced={service.emailBounced} office={adminActions} className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }} />
             <CustomerMessageAction
               service={service}
-              onMessage={onMessage}
+              onMessage={arrivalAlert?.onMessage ? null : onMessage}
               adminActions={adminActions}
               savingNote={savingNote}
               onTrigger={() => withSavedNote(() => {
