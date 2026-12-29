@@ -72,10 +72,27 @@ it.each(VIEWS)('%s shows the logo of the saved card, on that customer only', asy
 
 it.each([
   ['mastercard', 'Mastercard on file'], ['amex', 'Amex on file'], ['discover', 'Discover on file'],
-  ['jcb', 'JCB on file'], ['card', 'Card on file'], ['bank', 'Bank account on file'],
+  ['jcb', 'JCB on file'], ['card', 'Card on file'],
 ])('a saved %s is named', (savedMethod, name) => {
   render(<NoCardMark service={{ id: 'a', noCardOnFile: false, savedMethod }} />);
   expect(screen.getByRole('img', { name })).toBeInTheDocument();
+});
+
+const bank = (savedBank, props) => render(<NoCardMark service={{ id: 'a', noCardOnFile: false, savedMethod: 'bank', savedBank }} {...props} />);
+
+it('a bank we know shows its logo', () => {
+  const { container } = bank('JPMORGAN CHASE BANK, NA');
+  expect(screen.getByRole('img', { name: /bank account on file \(ACH\)/ })).toBeInTheDocument();
+  expect(container.querySelector('img')).toHaveAttribute('src', '/brands/chase.svg');
+});
+
+it.each([['SUNCOAST CREDIT UNION', 'Suncoast Credit Union'], [null, 'ACH']])('a bank with no logo (%s) is written out, except where there is no room', (name, words) => {
+  bank(name);
+  expect(screen.getByText(words)).toBeInTheDocument();
+  cleanup();
+  bank(name, { size: 18, onFill: true });
+  expect(screen.queryByText(words)).toBeNull();
+  expect(screen.getByRole('img', { name: /bank account on file \(ACH\)/i })).toBeInTheDocument();
 });
 
 it('shows nothing when the answer is not known', () => {

@@ -68,8 +68,8 @@ postgres('no card on file, against migrated PostgreSQL', () => {
   });
 
   test('a saved bank account is a bank, and a card with no brand is a card', async () => {
-    await save({ method_type: 'us_bank_account' });
-    expect(await logo()).toBe('bank');
+    await save({ method_type: 'us_bank_account', bank_name: 'SUNCOAST CREDIT UNION' });
+    expect(await mark()).toEqual({ noCardOnFile: false, savedMethod: 'bank', savedBank: 'SUNCOAST CREDIT UNION' });
     expect(await logo({ ach_status: 'suspended' })).toBeNull();
     await trx('payment_methods').where({ customer_id: customerId }).update({ method_type: 'card', exp_month: '12', exp_year: '2099' });
     expect(await logo()).toBe('card');

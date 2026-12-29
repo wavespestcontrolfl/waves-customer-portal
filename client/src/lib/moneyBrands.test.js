@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { payeeLogo } from "./moneyBrands";
+import { bankLabel, bankLogo, payeeLogo } from "./moneyBrands";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -46,4 +46,17 @@ describe("payeeLogo", () => {
       expect(existsSync(resolve(here, "../../public", kind === "b" ? "brands" : "integrations", file)), file).toBe(true);
     }
   });
+});
+
+describe("a customer's bank", () => {
+  it.each([
+    ["JPMORGAN CHASE BANK, NA", "/brands/chase.svg"], ["BANK OF AMERICA, N.A.", "/brands/bank-of-america.svg"],
+    ["WELLS FARGO BANK, N.A.", "/brands/wells-fargo.svg"], ["CAPITAL ONE, N.A.", "/brands/capital-one.png"],
+    ["ALLY BANK", "/brands/ally.png"], ["HELENA COMMUNITY CREDIT UNION", null], ["", null], [null, null],
+  ])("%s has the logo %s", (name, logo) => expect(bankLogo(name)).toBe(logo));
+
+  it.each([
+    ["SUNCOAST CREDIT UNION", "Suncoast Credit Union"], ["PNC BANK, N.A.", "PNC Bank"], ["BANK OF AMERICA, N.A.", "Bank of America"],
+    ["USAA FEDERAL SAVINGS BANK", "USAA Federal Savings Bank"], ["Truist Bank", "Truist Bank"], ["CHINA BANK", "China Bank"], [null, ""],
+  ])("%s is written %s", (name, label) => expect(bankLabel(name)).toBe(label));
 });
