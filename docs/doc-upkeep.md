@@ -56,7 +56,7 @@ It changes nothing and opens no PR.
 
 The kinds: did not look first; did not know another chat's work; said done too early; hard to follow or asked again; misheard; other.
 
-One case gets one comment. If what the agent brought was outdated, use the `Outdated:` line below instead.
+One case gets one comment, even when Adam corrects the same mistake twice. Comments made by the Monday run do not count. If what the agent brought was outdated, use the `Outdated:` line below instead.
 
 ## When an agent brings something outdated
 
