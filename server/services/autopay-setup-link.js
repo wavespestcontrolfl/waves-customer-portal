@@ -97,7 +97,7 @@ function consentMethodTypeFor(stripeType) {
 // only after COMMIT (visit-lane pattern). Returns enrollConsentedMethod's
 // result, or { enrolled:false, reason } with one of customer_deleted /
 // lane_changed / autopay_paused.
-async function enrollUnderCustomerLock({ customerId, paymentMethodId, details, authorizedAt = null }) {
+async function enrollUnderCustomerLock({ customerId, paymentMethodId, details, authorizedAt = null, visitId = null }) {
   const { enrollConsentedMethod } = require('./autopay-enrollment');
   let deferredEnrollmentEmail = null;
   const enrollment = await db.transaction(async (trx) => {
@@ -128,6 +128,7 @@ async function enrollUnderCustomerLock({ customerId, paymentMethodId, details, a
       paymentMethodId,
       source: 'save_card_consent',
       details,
+      scheduledServiceId: visitId,
       ...(authorizedAt instanceof Date && !Number.isNaN(authorizedAt.getTime()) ? { authorizedAt } : {}),
       dbh: trx,
     });
@@ -170,17 +171,24 @@ async function resolveTender(customerId, { throwOnError = false, database = db }
   }
 }
 
+// Someone else pays: the reason, or null. An unreadable payer throws.
+async function payerReason(customerId, { database = db, visitId = null } = {}) {
+  const resolved = visitId
+    ? await require('./appointment-card-request').resolveVisitPayerOrHold({ database, customerId, scheduledServiceId: visitId })
+    : await require('./payer').resolveForInvoice({ database, customerId: String(customerId), throwOnError: true });
+  return resolved?.payerId ? 'payer_billed' : resolved?.billingHold || null;
+}
+
 // Payer-billed accounts never set up homeowner Auto Pay (the invoices go
 // to the payer's AP inbox). Fail toward EXEMPT on a lookup error — same
 // direction as the visit lane's resolveExemption.
 // `database`: the caller's transaction handle when this runs under a row
 // lock — a read through the global pool from inside a held transaction is
 // a second connection per request (GH Codex #4163 r3 P1).
-async function payerExemption(customerId, { database = db } = {}) {
+// `visitId`: the visit a card-screen link was opened from, asked about instead of the account.
+async function payerExemption(customerId, { database = db, visitId = null } = {}) {
   try {
-    const resolved = await require('./payer').resolveForInvoice({ database, customerId: String(customerId), throwOnError: true });
-    if (resolved?.payerId) return 'payer_billed';
-    return null;
+    return await payerReason(customerId, { database, visitId });
   } catch (err) {
     logger.warn(`[autopay-setup-link] payer check failed — exempting: ${err.message}`);
     return 'payer_check_uncertain';
@@ -195,7 +203,7 @@ async function payerExemption(customerId, { database = db } = {}) {
  * the card screen (visit-card-link.js), which has its own gate. Resolves
  * { reason: null, customer } when a link may go out, else { reason }.
  */
-async function setupLinkIneligibility(customerId, { inPerson = false } = {}) {
+async function setupLinkIneligibility(customerId, { inPerson = false, visitId = null } = {}) {
   if (!inPerson && !isAutopaySetupLinkEnabled()) return { reason: 'gate_off' };
   if (!customerId) return { reason: 'no_customer' };
   const customer = await db('customers').where({ id: customerId }).first();
@@ -203,7 +211,7 @@ async function setupLinkIneligibility(customerId, { inPerson = false } = {}) {
   // link (GH Codex P0).
   if (!customer || customer.deleted_at) return { reason: 'customer_not_found' };
 
-  const exempt = await payerExemption(customerId);
+  const exempt = await payerExemption(customerId, { visitId });
   if (exempt) return { reason: exempt };
 
   const { customerOnAutopay, isPaused } = require('./autopay-eligibility');
@@ -692,7 +700,7 @@ function enrollmentResult(enrollment) {
 // account (a billing change) — a caller that must never make it gets a skip, before
 // anything is enrolled, minted or sent. Returns a final result, or null (no card, or
 // carry on to a link).
-async function savedCardStep({ customerId, trigger, allowAutoSecure }) {
+async function savedCardStep({ customerId, trigger, allowAutoSecure, visitId }) {
   const saved = await findSavedMethodForAutoSecure(customerId);
   if (!saved) return null;
   if (allowAutoSecure === false) return skip('saved_method_available');
@@ -701,7 +709,7 @@ async function savedCardStep({ customerId, trigger, allowAutoSecure }) {
   // move / pause that commits after the unlocked checks is judged under the
   // customer lock before anything enrolls.
   const enrollment = authorizedAt
-    ? await enrollUnderCustomerLock({ customerId, paymentMethodId: saved.id, details: { via: PURPOSE, trigger }, authorizedAt })
+    ? await enrollUnderCustomerLock({ customerId, paymentMethodId: saved.id, details: { via: PURPOSE, trigger }, authorizedAt, visitId })
     : { enrolled: false, reason: 'no_consent_moment' };
   return enrollmentResult(enrollment);
 }
@@ -746,7 +754,7 @@ async function insertSetupRequest(customerId, trigger, saveOnly) {
 // A live link of the other kind (`save_only`, save-only-card-link.js) is retired like an expired one: the customer's
 // billing moved, and that page would say the wrong thing.
 // Returns { request, existing } or { final } (a skip to return).
-async function mintOrReuseRequest({ customerId, trigger, saveOnly = false }) {
+async function mintOrReuseRequest({ customerId, trigger, saveOnly = false, visitId = null }) {
   const existing = await findLiveSetupRequest(customerId);
   let request = existing && !isExpired(existing) && Boolean(existing.save_only) === saveOnly ? existing : null;
   if (existing && !request) {
@@ -754,6 +762,13 @@ async function mintOrReuseRequest({ customerId, trigger, saveOnly = false }) {
     if (held) return { final: held };
   }
   if (!request) request = await insertSetupRequest(customerId, trigger, saveOnly);
+  // The link asks who pays for the visit it was last opened from, or for the account when it was opened from none. One
+  // that holds for a visit's estimate terms keeps that visit.
+  if ((request.opened_visit_id || null) !== visitId) {
+    await db('appointment_card_requests')
+      .where({ id: request.id, status: 'pending', in_person_terms_required: false })
+      .update({ opened_visit_id: visitId });
+  }
   return { request, existing };
 }
 
@@ -809,21 +824,21 @@ async function deliverSms({ customer, customerId, request, secureUrl, trigger, e
 
 const DELIVER = { inline: deliverInline, email: deliverEmail, sms: deliverSms };
 
-async function requestAutopaySetupLink({ customerId, delivery = 'inline', trigger = 'admin', requireDeliverable, allowAutoSecure = true, expectedRecipient = null, inPerson = false }) {
+async function requestAutopaySetupLink({ customerId, delivery = 'inline', trigger = 'admin', requireDeliverable, allowAutoSecure = true, expectedRecipient = null, inPerson = false, visitId = null }) {
   try {
     if (!Object.hasOwn(DELIVER, delivery)) delivery = 'inline';
     // 1. Eligibility.
-    const eligibility = await setupLinkIneligibility(customerId, { inPerson });
+    const eligibility = await setupLinkIneligibility(customerId, { inPerson, visitId });
     if (eligibility.reason) return skip(eligibility.reason);
     const { customer } = eligibility;
     // 2. The saved card (auto-secure, or the allowAutoSecure:false skip).
-    const savedCard = await savedCardStep({ customerId, trigger, allowAutoSecure });
+    const savedCard = await savedCardStep({ customerId, trigger, allowAutoSecure, visitId });
     if (savedCard) return savedCard;
     // 3. Deliverability gate (requireDeliverable, and expectedRecipient before the mint).
     const undeliverable = await undeliverableSkip({ requireDeliverable, expectedRecipient, customerId, customer, delivery, trigger });
     if (undeliverable) return undeliverable;
     // 4. Mint or reuse the row.
-    const minted = await mintOrReuseRequest({ customerId, trigger });
+    const minted = await mintOrReuseRequest({ customerId, trigger, visitId });
     if (minted.final) return minted.final;
     const { request, existing } = minted;
     // The bearer link goes out UNSHORTENED (same ruling as the visit lane:
@@ -1019,7 +1034,7 @@ async function standaloneLinkStillOpen(request, { database = db } = {}) {
   if (isExpired(request)) return { ok: false, code: 'request_closed' };
   const customer = await database('customers').where({ id: request.customer_id }).first();
   if (!customer || customer.deleted_at) return { ok: false, code: 'not_found' };
-  if (await payerExemption(request.customer_id, { database })) return { ok: false, code: 'no_longer_needed' };
+  if (await payerExemption(request.customer_id, { database, visitId: request.opened_visit_id })) return { ok: false, code: 'no_longer_needed' };
   if (!billingLaneSupported(customer)) return { ok: false, code: 'no_longer_needed' };
   const { customerOnAutopay, isPaused } = require('./autopay-eligibility');
   // A PAUSED enrollment is still configured — customerOnAutopay says false,
@@ -1150,7 +1165,7 @@ async function loadAutopaySetupPageData(request, { reloaded = false, consentText
   // Payer-billed accounts close too — before terminal success (GH Codex P0):
   // a customer moved to third-party billing after completing must not keep
   // seeing "Auto Pay is set up" for invoices that now route to the payer.
-  if (await payerExemption(request.customer_id)) return { state: 'closed', ...base };
+  if (await payerExemption(request.customer_id, { visitId: request.opened_visit_id })) return { state: 'closed', ...base };
   // Only a capture COMPLETED through this link earns the secured copy — and
   // only while the enrollment is still LIVE and chargeable (GH Codex P1: a
   // customer who later disabled/paused Auto Pay or removed the method must
@@ -1293,8 +1308,7 @@ async function finishVerifiedCapture({ request, stripePaymentMethod, setupIntent
   // → the webhook retries) — the request-time helper's fail-toward-exempt
   // would otherwise consume the only durable retry (pre-push Codex P1).
   try {
-    const resolved = await require('./payer').resolveForInvoice({ customerId: String(request.customer_id), throwOnError: true });
-    if (resolved?.payerId) return { ok: false, code: 'no_longer_needed' };
+    if (await payerReason(request.customer_id, { visitId: request.opened_visit_id })) return { ok: false, code: 'no_longer_needed' };
   } catch (err) {
     logger.warn(`[autopay-setup-link] payer re-check failed at completion for request ${request.id}: ${err.message}`);
     return { ok: false, code: 'verification_failed' };
@@ -1499,6 +1513,7 @@ async function finishVerifiedCapture({ request, stripePaymentMethod, setupIntent
       customerId: request.customer_id,
       paymentMethodId: saved?.id,
       details: { via: PURPOSE, setup_intent_id: setupIntentId },
+      visitId: request.opened_visit_id,
       // The authorization moment (GH Codex #3726 r3 P1): a retry (stale
       // lease / webhook) after the customer turned Auto Pay OFF must not
       // re-enable it — enrollConsentedMethod refuses

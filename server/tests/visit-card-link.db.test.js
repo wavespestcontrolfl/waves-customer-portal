@@ -191,20 +191,32 @@ postgres('the card screen, against migrated PostgreSQL', () => {
     }
   });
 
-  test('an account someone else pays, on a visit the customer pays: the code opens a page that saves the card', async () => {
+  test.each([
+    ['one-time', 'one_time', true],
+    ['pays per visit', 'per_application', false],
+  ])('%s, an account someone else pays, on a visit the customer pays, on site: the code opens a page that saves the card', async (_name, billingMode, saveOnly) => {
     const [payer] = await db('payers').insert({ display_name: `Synthetic Payer ${randomUUID()}`, active: true }).returning('id');
-    const visit = await visitFor({ billing_mode: 'one_time', payer_id: payer.id }, { self_pay_override: true });
+    const visit = await visitFor({ billing_mode: billingMode, payer_id: payer.id }, { self_pay_override: true, status: 'on_site', scheduled_date: TODAY });
     try {
       const link = await screen.cardLinkForVisit(visit);
-      expect(link).toMatchObject({ action: 'link_created', saveOnly: true });
+      expect(link).toMatchObject({ action: 'link_created', page: 'customer', saveOnly });
       const data = await open(link);
       expect(data.state).toBe('ready');
       const intent = enterCard(data);
-      expect(await page.completeSecureCardCapture({ token: tokenOf(link), setupIntentId: intent.id })).toEqual({ ok: true });
+      expect(await page.completeSecureCardCapture({ token: tokenOf(link), setupIntentId: intent.id })).toMatchObject({ ok: true });
+      expect((await db('customers').where({ id: visit.customer_id }).first()).autopay_enabled === true).toBe(!saveOnly);
     } finally {
       await db('customers').where({ id: visit.customer_id }).update({ payer_id: null });
       await db('payers').where({ id: payer.id }).del();
     }
+  });
+
+  test('the link follows the visit it was last opened from, and asks about the account when the office sends it', async () => {
+    const visit = await visitFor({ billing_mode: 'per_application' }, { status: 'on_site', scheduled_date: TODAY });
+    const link = await screen.cardLinkForVisit(visit);
+    expect((await rowOf(link)).opened_visit_id).toBe(visit.id);
+    await require('../services/autopay-setup-link').mintOrReuseRequest({ customerId: visit.customer_id, trigger: 'admin' });
+    expect((await rowOf(link)).opened_visit_id).toBeNull();
   });
 
   test('the text goes to the visit customer with the link on the screen, one a minute', async () => {
