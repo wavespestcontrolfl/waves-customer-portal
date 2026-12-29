@@ -14,10 +14,10 @@ const campaign = (over) => ({
   ...over,
 });
 
-function mount(campaigns) {
+function mount(campaigns, charts = null) {
   vi.stubGlobal("fetch", vi.fn(async (url) => ({
     ok: true, status: 200,
-    json: async () => (url === "/api/admin/ads/campaigns" ? { campaigns } : null),
+    json: async () => (url === "/api/admin/ads/campaigns" ? { campaigns } : url.startsWith("/api/admin/ads/charts") ? charts : null),
   })));
   return render(<MemoryRouter><PPCDashboardPage /></MemoryRouter>);
 }
@@ -39,9 +39,17 @@ it("says Active on a running campaign, and keeps an Inactive one behind Show ina
   expect(screen.getByText("Inactive").querySelector(".ui-tag-dot--active")).toBeNull();
 });
 
-it("shows no cost per action for Local Services when Performance Max ran beside it", async () => {
-  mount([campaign({ platform: "google_lsa", campaign_type: "google_lsa", performanceMaxPresent: true, last7d: { spend: 100, conversionValue: 0, conversions: 5, clicks: 0, impressions: 0 } })]);
-  expect((await screen.findByText("CPA")).parentElement).toHaveTextContent("CPA--");
+it("puts a campaign's charts on its row, and leaves the row and its buttons when they cannot be read", async () => {
+  const own = { buckets: [{ start: "2026-12-12", end: "2026-12-18", spend: 20, budget: 35 }], spend: 20, collected: 0, shown: 40, clicks: 8, leads: 1, booked: 0, sold: [], missed: null, searches: [] };
+  const charts = { unit: "week", unfinished: false, buckets: own.buckets, campaigns: [], steps: { leads: 0, booked: 0, paid: 0 }, services: [], each: { 1: own } };
+  const view = mount([campaign({ daily_budget_current: 5 })], charts);
+  expect(await screen.findByRole("tablist", { name: "Waves Pest Control - GBP Search charts" })).toBeInTheDocument();
+  expect(screen.getByText("Nothing collected yet from $20 in ads")).toBeInTheDocument();
+  expect(screen.getByText("$5 a day")).toBeInTheDocument();
+  view.unmount();
+  mount([campaign({ id: 9 })]);
+  expect(await screen.findByRole("button", { name: /^Budget for/ })).toBeInTheDocument();
+  expect(screen.queryByRole("tablist", { name: /GBP Search charts/ })).not.toBeInTheDocument();
 });
 
 it("shows a badge only for the Spent and Stop budget modes, and the channel in plain words, on Dashboard campaign rows", async () => {
@@ -54,6 +62,6 @@ it("shows a badge only for the Spent and Stop budget modes, and the channel in p
   expect(screen.getByText("Spent")).toBeInTheDocument();
   expect(screen.queryByText("Base")).not.toBeInTheDocument();
   expect(screen.queryByText("Search")).not.toBeInTheDocument();
-  expect(screen.getByText("Venice · Leads")).toBeInTheDocument();
-  expect(screen.getByText("Bradenton · Local Services")).toBeInTheDocument();
+  expect(screen.getByText("Venice · Leads · $0.05 a day")).toBeInTheDocument();
+  expect(screen.getByText("Bradenton · Local Services · $0.05 a day")).toBeInTheDocument();
 });

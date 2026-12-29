@@ -236,6 +236,33 @@ ON CONFLICT (campaign_id, date) DO UPDATE SET
   metadata = (COALESCE(ad_performance_daily.metadata, '{}'::jsonb) - 'invalid_clicks' - 'invalid_click_rate') || EXCLUDED.metadata,
   updated_at = EXCLUDED.updated_at`;
 
+// How often each Search campaign's ad showed when it could have, and what kept it from showing. Its own query, over 90 days:
+// Google revises these for days, and a failure here must not cost the night its spend and clicks.
+async function syncMissedSearches(customer) {
+  try {
+    const { since, until } = gaqlDateRange(90);
+    const rows = await customer.query(`
+      SELECT campaign.id, segments.date, metrics.search_impression_share,
+        metrics.search_budget_lost_impression_share, metrics.search_rank_lost_impression_share
+      FROM campaign
+      WHERE segments.date BETWEEN '${since}' AND '${until}'
+        AND campaign.advertising_channel_type = 'SEARCH' AND campaign.status != 'REMOVED'
+    `);
+    for (const { campaign, segments, metrics: m } of rows) {
+      if (!metricNum(m.search_impression_share)) continue;
+      await db('ad_performance_daily')
+        .where({ date: segments.date })
+        .whereIn('campaign_id', db('ad_campaigns').where({ platform: 'google_ads', platform_campaign_id: String(campaign.id) }).select('id'))
+        .update({
+          impression_share: metricNum(m.search_impression_share), lost_is_budget: metricNum(m.search_budget_lost_impression_share),
+          lost_is_rank: metricNum(m.search_rank_lost_impression_share),
+        });
+    }
+  } catch (err) {
+    logger.warn(`[google-ads] missed searches not synced: ${err.message}`);
+  }
+}
+
 async function syncDailyPerformance(days = 7, { throwOnError = false } = {}) {
   const customer = getCustomer();
   if (!customer) return [];
@@ -291,6 +318,7 @@ async function syncDailyPerformance(days = 7, { throwOnError = false } = {}) {
       results.push(data);
     }
 
+    await syncMissedSearches(customer);
     logger.info(`[google-ads] Synced ${results.length} daily performance rows`);
     return results;
   } catch (err) {

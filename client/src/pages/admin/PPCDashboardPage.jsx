@@ -6,7 +6,10 @@ import AdsCampaignControls from "../../components/admin/AdsCampaignControls";
 import AdsHealthCard from "../../components/admin/AdsHealthCard";
 import { SourceLabel } from "../../components/admin/brandMarks";
 import ChartsTab from "../../components/dashboard/ChartsTab";
+import SliderCard from "../../components/dashboard/SliderCard";
+import KeptRoom from "../../components/KeptRoom";
 import { ppcSlides } from "./ppc-slides";
+import { campaignSlides } from "./ppc-campaign-slides";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path) {
@@ -21,20 +24,7 @@ function adminFetch(path) {
   });
 }
 
-const isCpaUnavailable = (c) => Boolean(
-  c?.cpaUnavailable || c?.performanceMaxPresent || c?.metadata?.performance_max_present === true,
-);
-
-const fmt = (n, d = 0) => (n == null ? "--" : Number(n).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
-const fmtMoney = (n) => (n == null ? "--" : `$${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-const fmtPct = (n) => (n == null ? "--" : `${Number(n).toFixed(1)}%`);
-
-function roasToneClass(roas) {
-  if (!Number.isFinite(roas)) return "text-ink-primary";
-  if (roas >= 2) return "text-ink-primary";
-  if (roas >= 1) return "text-amber-700";
-  return "text-alert-fg";
-}
+const fmtMoney = (n) => `$${Number(n).toLocaleString(undefined, { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
 
 const GOOGLE_CHANNEL_TYPES = {
   2: "Search", 3: "Display", 4: "Shopping", 6: "Video", 8: "Local",
@@ -55,7 +45,8 @@ function campaignType(stored) {
 // The Google Ads mark already says Search. Any other type, such as Performance Max, has the same mark and keeps its word.
 function campaignSubtitle(c) {
   const type = campaignType(c.campaign_type);
-  return [c.target_area, type === "Search" ? "" : type].filter(Boolean).join(" · ");
+  const budget = c.daily_budget_current == null ? "" : `${fmtMoney(c.daily_budget_current)} a day`;
+  return [c.target_area, type === "Search" ? "" : type, budget].filter(Boolean).join(" · ");
 }
 
 function budgetModeBadge(mode) {
@@ -71,22 +62,10 @@ function CampaignStatus({ status }) {
   return <Badge style={{ backgroundColor: "var(--waves-ring-alert)", color: "inherit" }}>Inactive</Badge>;
 }
 
-function CampaignRow({ campaign, onChanged }) {
-  const p = campaign.last7d || {};
-  const roas = p.spend > 0 ? p.conversionValue / p.spend : NaN;
-  const cpa = isCpaUnavailable(campaign) ? null : p.conversions > 0 ? p.spend / p.conversions : null;
-  const ctr = p.impressions > 0 ? (p.clicks / p.impressions) * 100 : null;
+function CampaignRow({ campaign, onChanged, feed, reading }) {
   const modeBadge = budgetModeBadge(campaign.budget_mode);
   const subtitle = campaignSubtitle(campaign);
-  const stats = [
-    ["Budget/day", fmtMoney(campaign.daily_budget_current)],
-    ["7d spend", fmtMoney(p.spend)],
-    ["7d value", fmtMoney(p.conversionValue), "revenue"],
-    ["7d ROAS", Number.isFinite(roas) && roas > 0 ? `${roas.toFixed(1)}x` : "--", "roas", roasToneClass(roas)],
-    ["CPA", cpa != null ? fmtMoney(cpa) : "--"],
-    ["Conv / Clicks", `${p.conversions || 0} / ${p.clicks != null ? fmt(p.clicks) : "--"}`],
-    ["CTR", ctr != null ? fmtPct(ctr) : "--"],
-  ];
+  const slides = campaignSlides(feed, campaign);
   return (
     <div className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -99,20 +78,15 @@ function CampaignRow({ campaign, onChanged }) {
           <CampaignStatus status={campaign.status} />
         </div>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-ui-body u-nums">
-        {stats.map(([label, value, metric, tone]) => (
-          <div key={label} className="min-w-0">
-            <div className="text-ink-secondary">{label}</div>
-            <div data-metric={metric} className={`font-medium ${tone || "text-ink-primary"}`}>{value}</div>
-          </div>
-        ))}
-      </div>
+      <KeptRoom id={`ppc|${campaign.id}`} waiting={reading.waiting}>
+        {slides && <div aria-busy={reading.old} className={`-mx-4 min-w-0 ${reading.old ? "opacity-60" : ""}`}><SliderCard flat label={campaign.campaign_name} slides={slides} /></div>}
+      </KeptRoom>
       <AdsCampaignControls campaign={campaign} onChanged={onChanged} />
     </div>
   );
 }
 
-function CampaignsCard({ campaigns, onChanged }) {
+function CampaignsCard({ campaigns, onChanged, feed, reading }) {
   const [showPaused, setShowPaused] = useState(false);
   const active = campaigns.filter((c) => c.status === "active");
   const paused = campaigns.filter((c) => c.status !== "active");
@@ -131,7 +105,7 @@ function CampaignsCard({ campaigns, onChanged }) {
         </span>
       </div>
       <div className="flex flex-col">
-        {visible.map((c) => <CampaignRow key={c.id} campaign={c} onChanged={changed} />)}
+        {visible.map((c) => <CampaignRow key={c.id} campaign={c} onChanged={changed} feed={feed} reading={reading} />)}
       </div>
       {active.length > 0 && paused.length > 0 && (
         <div>
@@ -195,9 +169,17 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
   // stay on screen when the campaigns read fails or returns nothing.
   return (
     <UiSurface className="flex flex-col gap-5 pb-8">
-      <ChartsTab path="/admin/ads/charts" usual="90d" slides={ppcSlides} />
-      <CampaignsLoadState phase={phase} onRetry={load} />
-      {campaigns.length > 0 && <CampaignsCard campaigns={campaigns} onChanged={changeCampaign} />}
+      <ChartsTab
+        path="/admin/ads/charts"
+        usual="90d"
+        slides={ppcSlides}
+        below={(feed, reading) => (
+          <>
+            <CampaignsLoadState phase={phase} onRetry={load} />
+            {campaigns.length > 0 && <CampaignsCard campaigns={campaigns} onChanged={changeCampaign} feed={feed} reading={reading} />}
+          </>
+        )}
+      />
       <AdsHealthCard />
       <CallMatchingRow onOpenCallBridge={onOpenCallBridge} />
     </UiSurface>

@@ -764,8 +764,10 @@ Analyze paid ad performance only. Recommend only what is real, number-backed, an
     const conv = rows.reduce((s, r) => s + parseFloat(r.conversions || 0), 0);
     const clicks = rows.reduce((s, r) => s + (parseInt(r.clicks) || 0), 0);
     const imps = rows.reduce((s, r) => s + (parseInt(r.impressions) || 0), 0);
-    const avgIS = rows.length > 0 ? rows.reduce((s, r) => s + (parseFloat(r.impression_share) || 0), 0) / rows.length : 0;
-    const avgLostBudget = rows.length > 0 ? rows.reduce((s, r) => s + (parseFloat(r.lost_is_budget) || 0), 0) / rows.length : 0;
+    // Only the days Google gave a share for: any other day is not a zero.
+    const shared = rows.filter((r) => r.impression_share != null);
+    const avgOf = (of) => (shared.length > 0 ? shared.reduce((s, r) => s + (parseFloat(r[of]) || 0), 0) / shared.length : 0);
+    const [avgIS, avgLostBudget] = [avgOf('impression_share'), avgOf('lost_is_budget')];
 
     return {
       spend: Math.round(spend * 100) / 100,

@@ -75,7 +75,7 @@ it("turns a weekly amount into the daily one Google takes, and shows the month b
   fireEvent.click(save);
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(posts).toEqual([["/api/admin/ads/campaigns/c-1/budget", { budget: 10 }]]);
-  expect(screen.getByText("Budget/day").parentElement).toHaveTextContent("$10.00");
+  expect(screen.getByText("$10 a day")).toBeInTheDocument();
 });
 
 it.each(["", "0", "-5", "5x", "1.234"])("does not save %j as a budget", async (typed) => {
@@ -92,7 +92,7 @@ it("keeps the typed budget and shows the reason when Google refuses it", async (
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Google Ads refused the budget update.")).toBeInTheDocument();
   expect(screen.getByLabelText("Dollars a day")).toHaveValue("8");
-  expect(screen.getByText("Budget/day").parentElement).toHaveTextContent("$5.00");
+  expect(screen.getByText("$5 a day")).toBeInTheDocument();
 });
 
 it("says what Google still runs when the campaign is held down", async () => {

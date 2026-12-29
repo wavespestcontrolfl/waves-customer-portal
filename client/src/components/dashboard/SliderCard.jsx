@@ -104,7 +104,8 @@ function Slide({ slide, active }) {
   );
 }
 
-export default function SliderCard({ title, slides }) {
+/** `flat` is for charts already inside a card: no second box. `label` names the tabs of a card with no title. */
+export default function SliderCard({ title, label = title, flat, slides }) {
   const [name, setName] = useState(slides[0].name);
   const track = useRef(null);
   const aim = useRef(null); // the slide a tab is moving to; the slides passed on the way are not picked
@@ -134,11 +135,11 @@ export default function SliderCard({ title, slides }) {
   };
   const release = () => { aim.current = null; };
   return (
-    <UiSurface as={Card} density="comfortable" className="min-w-0 overflow-hidden">
+    <UiSurface as={flat ? "div" : Card} density="comfortable" className="min-w-0 overflow-hidden">
       {title && <CardTitle className="px-4 pt-4 !text-16">{title}</CardTitle>}
       {slides.length > 1 && (
         <Tabs value={slides[at].name} onValueChange={pick} className="px-4">
-          <TabList scrollable={slides.length > 4} aria-label={`${title} charts`}>{slides.map((slide) => <Tab key={slide.name} value={slide.name}>{slide.name}</Tab>)}</TabList>
+          <TabList scrollable={slides.length > 4} aria-label={`${label} charts`}>{slides.map((slide) => <Tab key={slide.name} value={slide.name}>{slide.name}</Tab>)}</TabList>
         </Tabs>
       )}
       <div ref={track} className="waves-slides" onScroll={follow} onPointerDown={release} onWheel={release}>

@@ -92,6 +92,30 @@ postgres('PPC charts against migrated PostgreSQL', () => {
     expect([await known('90d'), await known('6m')]).toEqual([true, false]);
   });
 
+  test('gives each campaign its own charts: spend, searches, missed, what sold and what was collected', async () => {
+    const [plan, bond] = [randomUUID(), randomUUID()];
+    await trx('customers').insert([
+      { id: plan, first_name: 'Synthetic', last_name: 'Plan', phone: '+15550000001', waveguard_tier: 'Gold' }, { id: bond, first_name: 'Synthetic', last_name: 'Bond', phone: '+15550000002' },
+    ]);
+    await trx('ad_service_attribution').insert([plan, bond].map((customer_id) => ({ lead_date: '2031-07-16', lead_source: 'google_ads', campaign_id: SEARCH, customer_id, funnel_stage: 'completed', service_line: 'pest' })));
+    const invoice = (customer_id, service_type) => ({ id: randomUUID(), customer_id, service_type, title: service_type, status: 'paid', total: 100, paid_at: '2031-07-17T15:00:00Z', invoice_number: randomUUID().slice(0, 12), token: randomUUID() });
+    await trx('invoices').insert([invoice(plan, 'Quarterly Pest Control Service'), invoice(bond, 'Termite Bond (Quarterly, 5-Year Term)')]);
+    const term = (search_term, cost, clicks) => ({ campaign_id: SEARCH, search_term, cost, clicks });
+    await trx('ad_search_terms').insert([term('waves pest control', 6, 3), term('Waves pest venice', 2, 1), term('pest control near me', 4, 1), term('free ants', 0, 2)]);
+    await trx('ad_performance_daily').where({ campaign_id: SEARCH, date: '2031-07-15' }).update({ impressions: 5, impression_share: 0.5, lost_is_budget: 0.1, lost_is_rank: 0.4 });
+    await trx('lsa_leads').insert([[true, null], [true, 'CREDITED'], [false, null]].map(([charged, credit_state], i) => ({ google_lead_id: `s${i}`, account_id: 'a', lead_type: 'calls', charged, credit_state, lead_created_at: '2031-07-20T03:59:00Z' })));
+    const { each } = await ppcCharts('month', NOW);
+    expect(each[SEARCH]).toMatchObject({
+      spend: 43, shown: 10, clicks: 0, leads: 4, missed: { shown: 0.5, budget: 0.1, rank: 0.4 },
+      searches: [{ term: 'Your own name', spend: 8, clicks: 4, own: true }, { term: 'pest control near me', spend: 4, clicks: 1 }],
+      buckets: [{ spend: 18, budget: 20 }, { spend: 0, budget: 0 }, { spend: 25, budget: 30 }],
+    });
+    expect(each[SEARCH].sold).toHaveLength(2);
+    expect(each[SEARCH].sold).toEqual(expect.arrayContaining([{ name: 'Pest plan', recurring: true, customers: 1 }, { name: 'Termite bond', recurring: true, customers: 1 }]));
+    expect(each[LOCAL]).toMatchObject({ spend: 8, leads: 2, google: { total: 3, charged: 1, calls: 3, messages: 0, bookings: 0 } });
+    expect(each[LOCAL]).not.toHaveProperty('searches');
+  });
+
   test('is empty on the first day of a month, before any whole day', async () => {
     expect(await ppcCharts('month', new Date('2031-08-01T15:00:00Z'))).toMatchObject({ buckets: [], campaigns: [], services: [] });
   });

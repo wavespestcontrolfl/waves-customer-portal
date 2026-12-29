@@ -11,6 +11,7 @@ const { chartWindow } = require('../chart-window');
 const { SERVICE_LINE_LABELS } = require('../estimate-service-lines');
 const { adResults } = require('./ad-results');
 const { rebuildWindow } = require('./google-lsa');
+const { campaignCharts } = require('./ppc-campaign-charts');
 
 const cents = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const add = (rows, of) => rows.reduce((all, row) => all + (Number(row[of]) || 0), 0);
@@ -75,7 +76,7 @@ async function budgetDays(campaigns, start, end) {
     db('ad_budget_log').orderBy('created_at').orderBy('id').select('campaign_id', 'previous_mode', 'new_mode', 'previous_budget', 'new_budget', 'google_ads_updated', 'created_at'),
   ]);
   const budgets = new Map(campaigns.map((c) => [c.id, budgetOn(log.filter((l) => l.campaign_id === c.id), c.daily_budget_current)]));
-  return shown.map((row) => ({ day: dateOnlyString(row.date), budget: budgets.get(row.campaign_id)(dateOnlyString(row.date)) }));
+  return shown.map((row) => ({ campaign: row.campaign_id, day: dateOnlyString(row.date), budget: budgets.get(row.campaign_id)(dateOnlyString(row.date)) }));
 }
 
 function spendByBucket(buckets, rows, budgets) {
@@ -91,9 +92,7 @@ function spendByBucket(buckets, rows, budgets) {
 
 // Spend and leads by campaign. Local Services is one campaign, so all of its leads are that campaign's. Any other lead
 // with no campaign keeps its own line: the lead is real, but which campaign paid for it is not known.
-// Google mixes Performance Max calls into the Local Services leads, so their cost per lead cannot be told apart. The
-// sync marks that for the days it reads again each night only: `localKnown` is whether the period is inside them.
-function byCampaign(rows, campaigns, localKnown) {
+function groupRows(rows, campaigns) {
   const local = campaigns.filter((c) => c.platform === 'google_lsa');
   const keyOf = ({ campaign_id: id, platform }) => id || (platform === 'google_lsa' && local.length === 1 ? local[0].id : platform);
   const groups = new Map();
@@ -102,6 +101,12 @@ function byCampaign(rows, campaigns, localKnown) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
+  return groups;
+}
+
+// Google mixes Performance Max calls into the Local Services leads, so their cost per lead cannot be told apart. The
+// sync marks that for the days it reads again each night only: `localKnown` is whether the period is inside them.
+function byCampaign(groups, campaigns, localKnown) {
   return [...groups].map(([key, list]) => {
     const campaign = campaigns.find((c) => c.id === key);
     return {
@@ -116,14 +121,18 @@ const serviceName = (line) => SERVICE_LINE_LABELS[line] || (line ? line.charAt(0
 async function ppcCharts(period, now = new Date()) {
   const { unit, unfinished, buckets } = wholeDays(period, now);
   const feed = { period, unit, unfinished };
-  if (!buckets.length) return { ...feed, buckets, campaigns: [], steps: { leads: 0, booked: 0, paid: 0 }, services: [] };
+  if (!buckets.length) return { ...feed, buckets, campaigns: [], steps: { leads: 0, booked: 0, paid: 0 }, services: [], each: {} };
   const [since, until] = [buckets[0].start, buckets.at(-1).end];
   const [{ rows, totals, services, leads_booked: booked }, campaigns] = await Promise.all([
     adResults({ since, until }), db('ad_campaigns').select('id', 'campaign_name', 'platform', 'daily_budget_current', 'metadata'),
   ]);
+  const budgets = await budgetDays(campaigns, since, until);
+  const groups = groupRows(rows, campaigns);
+  const rowsOf = (id) => groups.get(id) || [];
+  const bucketsOf = (id) => spendByBucket(buckets, rowsOf(id), budgets.filter(({ campaign }) => campaign === id));
   return {
-    ...feed, buckets: spendByBucket(buckets, rows, await budgetDays(campaigns, since, until)),
-    campaigns: byCampaign(rows, campaigns, since >= rebuildWindow(now).since),
+    ...feed, buckets: spendByBucket(buckets, rows, budgets), each: await campaignCharts({ campaigns, since, until, rowsOf, bucketsOf }),
+    campaigns: byCampaign(groups, campaigns, since >= rebuildWindow(now).since),
     steps: { leads: totals.leads, booked, paid: totals.paid_customers },
     services: services.map(({ line, leads }) => ({ name: serviceName(line), leads })).sort((a, b) => b.leads - a.leads),
   };
