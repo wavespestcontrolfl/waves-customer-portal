@@ -149,17 +149,16 @@ async function pageDays(ctx, pick, { dateFrom, dateTo, without = [] }) {
   return days;
 }
 
-// The last date a moved visit could still go to (customer-move-limits.js), or null. As on the page, the limit is dropped when
-// fewer than three times are open inside it.
-async function lastMoveDate(ctx, pick, without) {
-  if (pick.from !== 'reschedule' || !moveLimits.moveLimitsEnabled()) return null;
-  const { loadById, bookingRange } = require('../../routes/reschedule-public')._internals;
-  const limit = await moveLimits.loadMoveLimit(await loadById(pick.id, ctx.conn), { database: ctx.conn, now: ctx.nowDate });
-  if (!limit?.lastDate) return null;
-  const { rangeFrom, rangeTo } = bookingRange(ctx.config, ctx.nowDate);
-  if (limit.lastDate < rangeFrom || limit.lastDate >= rangeTo) return null;
-  const days = await pageDays(ctx, pick, { dateFrom: rangeFrom, dateTo: rangeTo, without });
-  return moveLimits.lateLimitApplies(limit, { days }, rangeTo) ? limit.lastDate : null;
+// The same days as the reschedule page lists them: its whole range, then its late-move limit and its drive limit.
+async function reschedulePageDays(ctx, pick, inPlan, without) {
+  const { loadById, bookingRange, applyMoveLimit, applyDriveLimit } = require('../../routes/reschedule-public')._internals;
+  const range = bookingRange(ctx.config, ctx.nowDate);
+  const days = (await pageDays(ctx, pick, { dateFrom: range.rangeFrom, dateTo: range.rangeTo, without })).filter((day) => inPlan(day.date));
+  const visit = await loadById(pick.id, ctx.conn);
+  const limit = await moveLimits.loadMoveLimit(visit, { database: ctx.conn, now: ctx.nowDate });
+  const list = { days, slots: [] };
+  // A pick is a visit still to come, so never one the page treats as missed.
+  return applyDriveLimit(visit, { missed: false }, applyMoveLimit(limit, list, list, range)).availability.days;
 }
 
 // The times a customer could still take that add no more than `most` minutes: from tomorrow, on dates their page and their
@@ -168,9 +167,9 @@ async function offered(ctx, times, pick, range, most) {
   const inPlan = planTakes(pick);
   const taken = times.filter((slot) => slot.date > ctx.today && slot.detour_minutes <= most && ctx.takes(pick.from)(slot.date) && inPlan(slot.date));
   if (!taken.length) return taken;
-  const listed = new Set((await pageDays(ctx, pick, range)).flatMap((day) => day.slots.map((slot) => `${day.date}|${startOf(slot.start_time)}`)));
-  const last = await lastMoveDate(ctx, pick, range.without);
-  return taken.filter((slot) => listed.has(`${slot.date}|${startOf(slot.start_time)}`) && (!last || slot.date <= last));
+  const days = pick.from === 'reschedule' ? await reschedulePageDays(ctx, pick, inPlan, range.without) : await pageDays(ctx, pick, range);
+  const listed = new Set(days.flatMap((day) => day.slots.map((slot) => `${day.date}|${startOf(slot.start_time)}`)));
+  return taken.filter((slot) => listed.has(`${slot.date}|${startOf(slot.start_time)}`));
 }
 
 function allowedDay(stop, day) {

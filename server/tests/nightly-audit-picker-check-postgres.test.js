@@ -220,4 +220,20 @@ maybeDescribe('nightly picker check on real PostgreSQL', () => {
       delete process.env.GATE_RESCHEDULE_MOVE_LIMITS;
     }
   });
+
+  test('a moved plan visit is not compared with a day its page hides as too far', async () => {
+    const moved = await visit('Remy', PICKED_DAY, 13, EAST, { is_recurring: true, recurring_pattern: 'quarterly' });
+    await mockConn('reschedule_log').insert({
+      scheduled_service_id: moved.id, customer_id: moved.customerId, original_date: PICKED_DAY, new_date: PICKED_DAY, reason_code: 'customer_request',
+      initiated_by: 'customer_self_serve', original_window: '10:00-11:00', new_window: '13:00-14:00', created_at: hoursAgo(3),
+    });
+    const { ROUTE_FACTS } = require('../services/scheduling/customer-drive-limit');
+    const listed = (date, start_time, detour_minutes) => ({ date, slots: [{ start_time, detour_minutes, [ROUTE_FACTS]: { measured: true, wet: false } }] });
+    const find = async () => ({ slots: [{ date: PICKED_DAY, start_time: '13:00', detour_minutes: 60 }, { date: NEAR_DAY, start_time: '10:00', detour_minutes: 35 }] });
+    // The closer days are outside the week the audit compares, inside the page's range.
+    const closer = ['2097-06-18', '2097-06-19', '2097-06-20'].map((date) => listed(date, '10:00', 5));
+    const run = async (days) => (await runPickerCheck(mockConn, NOW, { find, build: async () => ({ days: [listed(NEAR_DAY, '10:00', 35), ...days] }) })).picks[0];
+    expect((await run(closer.slice(1))).best).toMatchObject({ date: NEAR_DAY });
+    expect(await run(closer)).toMatchObject({ compared: true, best: null });
+  });
 });
