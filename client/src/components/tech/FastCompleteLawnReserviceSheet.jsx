@@ -273,6 +273,8 @@ function methodContext(data) {
     stockAdvisory: data?.stockAdvisory === true,
     // GATE_ONE_TAP_REPORT: no note read for products (the server says so with `oneTap: true`).
     oneTap: data?.oneTap === true,
+    // The summer fertilizer ban on this lawn today, when there is one.
+    nitrogenBan: data?.nitrogenBan,
   };
 }
 
@@ -303,7 +305,6 @@ function contextFrom(data, service) {
     lastVisit,
     customerRequest: data?.customerRequest && typeof data.customerRequest === 'object' ? data.customerRequest : null,
     grassProductWarnings: grassProductWarningsOf(data),
-    nitrogenBan: data?.nitrogenBan || null,
     visitIdentity: recapVisitIdentity(data?.service),
     // The Wrap-up section is on when the server says so.
     wrapUp: data?.wrapUp === true,
