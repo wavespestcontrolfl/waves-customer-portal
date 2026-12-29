@@ -88,8 +88,7 @@ async function loadBills(customerId) {
 async function loadQuotes(customerId) {
   const rows = await db('estimates').where({ customer_id: customerId }).whereNull('archived_at').whereIn('status', ['sent', 'viewed', 'expired'])
     .where('sent_at', '>', new Date(Date.now() - QUOTE_DAYS * 86400000)).orderBy('sent_at', 'desc').limit(QUOTES);
-  const shown = await Promise.all(rows.map(async (row) => !require('../../utils/estimate-claim-sql').estimateOffCustomerSurface(row)
-    && require('../pricing-authority-gate').estimateDeliverableUnderGate(db, row)));
+  const shown = await Promise.all(rows.map((row) => require('./open-lead-facts').estimateMayBeNamed(db, row)));
   return rows.filter((_, index) => shown[index]);
 }
 

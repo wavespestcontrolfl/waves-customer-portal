@@ -395,4 +395,6 @@ async function loadReportDeliveryFacts(customerId, records, { db } = {}) {
   }
 }
 
-module.exports = { loadEstimateFacts, loadPrepaidPlanFacts, loadPrepGuideFacts, loadReportDeliveryFacts, REPORT_DELIVERY_VISITS };
+module.exports = {
+  estimateOnCustomerSurface, loadEstimateFacts, loadPrepaidPlanFacts, loadPrepGuideFacts, loadReportDeliveryFacts, REPORT_DELIVERY_VISITS,
+};
