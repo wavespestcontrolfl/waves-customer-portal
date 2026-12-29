@@ -55,7 +55,7 @@ jest.setTimeout(30000);
       t.timestamp('received_at', { useTz: true }).defaultTo(database.fn.now());
       t.timestamp('draft_claimed_at', { useTz: true }).defaultTo(database.fn.now());
     });
-    await database.schema.createTable('email_attachments', (t) => { t.uuid('email_id'); });
+    await database.schema.createTable('email_attachments', (t) => { t.uuid('email_id'); t.text('filename'); t.timestamp('created_at', { useTz: true }).defaultTo(database.fn.now()); });
     await database.schema.createTable('scheduled_emails', (t) => { t.uuid('reply_email_id'); t.string('status'); });
     mockConn = database;
     const mail = (gmailId, over = {}) => ({ gmail_id: gmailId, from_name: 'Pat Sample', from_address: 'pat@example.invalid', subject: 'Hello', snippet: 'Short', ...over });
@@ -157,5 +157,20 @@ jest.setTimeout(30000);
 
   test('Spam Hold lists mail whose hold did not finish', async () => {
     expect(await list({ category: 'quarantine' })).toEqual(['hold', 'hold-unfinished']);
+  });
+
+  test('each row names its files, and only its own', async () => {
+    const [mail, other] = await database('emails').insert([
+      { gmail_id: 'files-two', subject: 'zebrafiles', has_attachments: true },
+      { gmail_id: 'files-none', subject: 'zebrafiles', has_attachments: false },
+    ]).returning('id');
+    await database('email_attachments').insert([
+      { email_id: mail.id, filename: 'b.pdf', created_at: '2026-01-01T00:00:00Z' },
+      { email_id: mail.id, filename: 'a.pdf', created_at: '2026-01-02T00:00:00Z' },
+      { email_id: mail.id, filename: null },
+    ]);
+    const { emails } = await read({ search: 'zebrafiles' });
+    const names = Object.fromEntries(emails.map((email) => [email.id, email.attachment_names]));
+    expect(names).toEqual({ [mail.id]: ['b.pdf', 'a.pdf'], [other.id]: [] });
   });
 });

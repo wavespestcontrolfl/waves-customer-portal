@@ -76,7 +76,21 @@ async function readListPage(query, { offset, limit }) {
     const [{ count }] = await query.count('* as count');
     return { emails: [], total: parseInt(count) };
   }
-  return { emails: rows.map(({ total, ...email }) => email), total: rows[0]?.total || 0 };
+  const files = await attachmentNames(rows);
+  return {
+    emails: rows.map(({ total, ...email }) => ({ ...email, attachment_names: files.get(email.id) || [] })),
+    total: rows[0]?.total || 0,
+  };
+}
+// The file names each row of the list shows, read once for the whole page.
+async function attachmentNames(rows) {
+  const ids = rows.filter((row) => row.has_attachments).map((row) => row.id);
+  const names = new Map();
+  if (!ids.length) return names;
+  const files = await db('email_attachments').whereIn('email_id', ids).whereNotNull('filename')
+    .orderBy(['created_at', 'filename']).select('email_id', 'filename');
+  for (const { email_id: id, filename } of files) names.set(id, [...(names.get(id) || []), filename]);
+  return names;
 }
 // "Today" is the Eastern day: the server runs in UTC, where local midnight
 // is 8 PM (EDT) or 7 PM (EST) the evening before.

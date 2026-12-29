@@ -13,6 +13,7 @@ import { Input } from "../../../components/ui/Input";
 import { Sheet, SheetBody, SheetHeader } from "../../../components/ui/Sheet";
 import { cn } from "../../../components/ui/cn";
 import { decodeHtmlEntities } from "../../../lib/decodeHtmlEntities";
+import { formatETListTime } from "../../../lib/timezone";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
 import EmailLike from "./EmailLike";
 import MessageBody from "./MessageBody";
@@ -100,9 +101,15 @@ function scalarText(value) {
   return "";
 }
 
-function initials(sender) {
-  const words = String(sender || "").replace(/@.*/, "").match(/[\p{L}\p{N}]+/gu) || ["?"];
-  return `${words[0][0]}${words.length > 1 ? words[words.length - 1][0] : ""}`.toUpperCase();
+// The files on an email, by name: the first two, then how many more. Opening the email opens them.
+function FileChips({ names }) {
+  if (!names?.length) return null;
+  return <span className="mt-2 flex min-w-0 items-center gap-2 text-ui-caption text-ink-secondary">
+    {names.slice(0, 2).map((name, index) => <span key={`${index}-${name}`} className="flex min-w-0 max-w-[45%] items-center gap-1 rounded-full border-hairline border-zinc-300 bg-white px-3 py-1">
+      <Paperclip size={14} className="shrink-0" aria-hidden /><span className="sr-only">Attachment: </span><span className="truncate">{name}</span>
+    </span>)}
+    {names.length > 2 && <span className="shrink-0">+{names.length - 2}</span>}
+  </span>;
 }
 
 function StarButton({ email, mailbox, className }) {
@@ -122,22 +129,19 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
   const categoryLabel = CATEGORY_LABELS[email.classification], autoAction = autoActionNote(email);
   const sender = email.from_name || email.from_address, waiting = draftNote(email, editor.drafts.replies);
   return (
-    <div className={cn("flex border-b-hairline border-zinc-200 last:border-b-0", isSelected ? "bg-zinc-100" : "bg-white hover:bg-zinc-50")}>
+    <div className={cn("relative flex border-b-hairline border-zinc-200 last:border-b-0", isSelected ? "bg-zinc-100" : "bg-white hover:bg-zinc-50")}>
       <button type="button" onClick={(event) => onOpen(event, email)} aria-expanded={expanded} aria-controls={expanded ? `email-conversation-${email.id}` : undefined}
-        className="u-focus-ring flex min-w-0 flex-1 appearance-none items-start gap-3 border-0 bg-transparent py-3 pl-4 pr-1 text-left text-ui-body">
+        className="u-focus-ring flex min-w-0 flex-1 appearance-none items-start border-0 bg-transparent px-4 py-3 text-left text-ui-body">
         <span className="sr-only">Open email:</span>
-        <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 font-medium text-ink-secondary">{initials(sender)}</span>
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
-            <span className={cn("min-w-0 flex-1 truncate", !email.is_read && "font-bold")}>
-              {!email.is_read && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-zinc-900" aria-label="Unread" />}{sender}
-            </span>
-            <span className="u-nums shrink-0 text-ui-caption text-ink-secondary">{timeAgo(email.received_at)}</span>
+            <span className={cn("min-w-0 flex-1 truncate text-16", !email.is_read && "font-bold")}>{sender}</span>
+            <span className={cn("u-nums shrink-0 text-ui-caption", email.is_read ? "text-ink-secondary" : "font-bold text-ink-primary")}>{formatETListTime(email.received_at)}</span>
+            {!email.is_read && <span className="h-2 w-2 shrink-0 self-center rounded-full bg-[var(--waves-ocean)]" aria-label="Unread" />}
           </span>
-          <span className={cn("flex items-center gap-2", !email.is_read && "font-medium")}>
-            <span className="truncate">{email.subject || "(no subject)"}</span>{email.has_attachments && <Paperclip size={16} className="shrink-0" aria-label="Has attachments" />}
-          </span>
-          <span className="block truncate text-ink-secondary">{waiting && <span className="mr-2 font-medium text-ink-primary">{waiting}</span>}{decodeHtmlEntities(email.snippet)}</span>
+          <span className={cn("block truncate pr-8", !email.is_read && "font-bold")}>{email.subject || "(no subject)"}</span>
+          <span className="block truncate pr-8 text-ink-secondary">{waiting && <span className="mr-2 font-medium text-ink-primary">{waiting}</span>}{decodeHtmlEntities(email.snippet)}</span>
+          <FileChips names={email.attachment_names} />
           {(categoryLabel || extractedData?.vendor_name) && <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
             {categoryLabel && <span className="rounded-sm border-hairline border-zinc-300 px-2">{categoryLabel}</span>}
             {extractedData?.vendor_name && <span><PayeeName of={extractedData.vendor_name} /></span>}
@@ -145,7 +149,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           {autoAction && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary">{autoAction.needsReview ? <AlertTriangle size={14} aria-hidden /> : <Check size={14} aria-hidden />}{autoAction.text}</span>}
         </span>
       </button>
-      <StarButton email={email} mailbox={mailbox} className="mr-1 mt-1 self-start" />
+      <StarButton email={email} mailbox={mailbox} className="absolute right-1 top-10" />
     </div>
   );
 }

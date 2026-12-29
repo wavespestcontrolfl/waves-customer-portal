@@ -141,6 +141,24 @@ describe("Email workspace feedback and request ownership", () => {
     expect(calls("/thread/thread-a")).toHaveLength(2);
   });
 
+  it("shows the time an email came, and its first two files by name", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-29T18:10:00Z") });
+    const mail = (id, received_at, attachment_names) => ({ ...a, id, subject: id, received_at, attachment_names });
+    overrides.set("/api/admin/email/inbox", () => response({ total: 3, emails: [
+      { ...mail("today", "2026-12-29T18:10:00Z", ["one.pdf", "two.pdf", "three.pdf"]), is_read: false },
+      mail("late yesterday", "2026-12-29T04:30:00Z", []),
+      mail("last year", "2025-12-03T17:00:00Z"),
+    ] }));
+    try {
+      mount();
+      const row = (subject) => screen.findByRole("button", { name: (name) => name.startsWith("Open email:") && name.includes(subject) });
+      expect(await row("today")).toHaveTextContent(/1:10 PM.*one\.pdf.*two\.pdf\+1$/);
+      expect(within(await row("today")).getByLabelText("Unread")).toBeInTheDocument();
+      expect(await row("late yesterday")).toHaveTextContent("Dec 28");
+      expect(await row("last year")).toHaveTextContent("12/3/25");
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each(["waits", "fails"])("locks a reopened conversation while its new read %s", async (outcome) => {
     overrides.set("/api/admin/email/thread/thread-a", () => response({ thread: [{ ...a, likeable: true }] }));
     mount(); await open();
