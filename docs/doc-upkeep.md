@@ -52,7 +52,7 @@ It changes nothing and opens no PR.
 
 ## When Adam corrects an agent
 
-`scripts/agent-mistake-reminder.js` reminds the agent on each message Adam types. If he is correcting something, the agent fixes it, then adds one comment to issue #11888 with one line: `Mistake: <kind>`. The issue is public, so no quote, name, amount or link.
+`scripts/agent-mistake-reminder.js` reminds the agent on each message Adam types. If he is correcting something, the agent fixes it, then adds one comment to issue #11888 with one line: `Mistake: <kind>`. The issue is public, so no quote, name, amount or link. The same reminder names the checks to make before a problem goes to Adam ([the rule](sweep-notes.md#findings-expire-after-14-days)).
 
 The kinds: did not look first; did not know another chat's work; said done too early; hard to follow or asked again; misheard; other.
 

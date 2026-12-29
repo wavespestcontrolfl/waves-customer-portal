@@ -68,7 +68,7 @@ const {
 const {
   loadWalletMethodsForGap,
   walletCanBeCharged,
-  noCardOnFile,
+  cardMark,
   startDayViewBatches,
   resolveBatchStopAutopay,
   resolveBatchStopOpenInvoices,
@@ -7885,7 +7885,7 @@ router.get('/', async (req, res, next) => {
         billingLane,
         payerId: s.payer_id || null, poNumber: s.po_number || null,
         selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
-        noCardOnFile: await noCardOnFile(db, s, paymentMethodsBatchPromise),
+        ...(await cardMark(db, s, paymentMethodsBatchPromise)),
         // Resolved ACTIVE Bill-To (or null = self-pay) — see the join above.
         billedToPayer: s.billed_to_payer_id
           ? {
@@ -8531,7 +8531,7 @@ router.get('/week', async (req, res, next) => {
           billingLane,
         payerId: s.payer_id || null, poNumber: s.po_number || null,
         selfPayOverride: s.self_pay_override === true, payerUnconfirmed: s.payer_unconfirmed,
-          noCardOnFile: await noCardOnFile(db, s, paymentMethodsLoaderForGap),
+          ...(await cardMark(db, s, paymentMethodsLoaderForGap)),
           // Resolved ACTIVE Bill-To (or null = self-pay) — same shape as the
           // day payload so the sheets' payer guards work from either view.
           billedToPayer: s.billed_to_payer_id

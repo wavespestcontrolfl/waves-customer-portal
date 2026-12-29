@@ -212,7 +212,7 @@ async function loadBatchStripePaymentMethods(knex, customerIds) {
     .orderBy([{ column: 'updated_at', order: 'desc' }, { column: 'id', order: 'asc' }])
     .select(
       'id', 'customer_id', 'processor', 'method_type', 'stripe_payment_method_id',
-      'is_default', 'autopay_enabled', 'exp_month', 'exp_year', 'ach_status',
+      'is_default', 'autopay_enabled', 'exp_month', 'exp_year', 'ach_status', 'card_brand',
     );
   for (const row of rows || []) {
     const key = String(row.customer_id);
