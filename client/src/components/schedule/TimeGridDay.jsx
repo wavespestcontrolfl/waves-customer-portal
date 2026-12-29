@@ -704,8 +704,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
       >
         {service.customerName || 'Unassigned'}
       </button>
-      <VisitDetailsButton service={service} />
-      <NoCardMark show={service.noCardOnFile} size={18} onFill />
+      <VisitDetailsButton service={service} /> <NoCardMark show={service.noCardOnFile} size={18} onFill />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && effectiveHeight >= SLOT_HEIGHT * 2 && (
         <span
@@ -1355,8 +1354,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
       >
         {service.customerName || 'Unassigned'}
       </button>
-      <NoCardMark show={service.noCardOnFile} size={18} onFill />
-      {owesCompletion?.(service) && <div className="mt-0.5"><CloseoutOwedChip /></div>}
+      <NoCardMark show={service.noCardOnFile} size={18} onFill /> {owesCompletion?.(service) && <div className="mt-0.5"><CloseoutOwedChip /></div>}
       <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} compact className="my-1" />
       {serviceDisplayName(service) && (
         <div className="truncate">{serviceDisplayName(service)}</div>

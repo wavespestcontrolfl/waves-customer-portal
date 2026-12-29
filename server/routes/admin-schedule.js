@@ -7884,8 +7884,7 @@ router.get('/', async (req, res, next) => {
         // mirrors the server's completion billing on this flag.
         followupIncluded: s.followup_included === true,
         billingLane,
-        payerId: s.payer_id || null,
-        poNumber: s.po_number || null,
+        payerId: s.payer_id || null, poNumber: s.po_number || null,
         selfPayOverride: s.self_pay_override === true,
         noCardOnFile: await noCardOnFile(db, s, paymentMethodsBatchPromise),
         // Resolved ACTIVE Bill-To (or null = self-pay) — see the join above.
@@ -8531,8 +8530,7 @@ router.get('/week', async (req, res, next) => {
           createInvoiceOnComplete: !!s.create_invoice_on_complete,
           followupIncluded: s.followup_included === true,
           billingLane,
-        payerId: s.payer_id || null,
-        poNumber: s.po_number || null,
+        payerId: s.payer_id || null, poNumber: s.po_number || null,
         selfPayOverride: s.self_pay_override === true,
           noCardOnFile: await noCardOnFile(db, s, paymentMethodsLoaderForGap),
           // Resolved ACTIVE Bill-To (or null = self-pay) — same shape as the

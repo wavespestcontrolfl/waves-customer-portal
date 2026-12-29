@@ -895,8 +895,7 @@ export default function MobileAppointmentDetailSheet({
             >
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 text-zinc-900 font-bold" style={{ fontSize: 16 }}>
-                  <span className="truncate">{service.customerName || 'Unknown'}</span>
-                  <NoCardMark show={service.noCardOnFile} />
+                  <span className="truncate">{service.customerName || 'Unknown'}</span> <NoCardMark show={service.noCardOnFile} />
                 </div>
                 <div className="text-ink-secondary truncate" style={{ fontSize: 14, marginTop: 2 }}>
                   {service.customerPhone || ''}
