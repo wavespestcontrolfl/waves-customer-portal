@@ -12,7 +12,9 @@ vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
 const reply = (data) => ({ ok: true, json: async () => data });
 const APPROVAL = {
   id: 'a1', product_name: 'Synthetic product', vendor_name: 'Synthetic Vendor', category: 'test',
-  old_price: '8.00', new_price: '10.00', new_quantity: '2.5 gal', savedPrice: 8, savedPack: '2.5 gal', unitChange: { percent: 25, unit: 'gallon' }, source_url: 'https://vendor.example/item',
+  old_price: '8.00', new_price: '10.00', new_quantity: '2.5 gal', savedPrice: 8, savedPack: '2.5 gal',
+  unitPrices: [{ unit: 'fl-oz', pricePerUnit: 0.03125 }, { unit: 'gal', pricePerUnit: 4 }], savedUnitPrices: [{ unit: 'fl-oz', pricePerUnit: 0.025 }, { unit: 'gal', pricePerUnit: 3.2 }],
+  unitChange: { percent: 25, unit: 'gallon' }, source_url: 'https://vendor.example/item',
 };
 let posts;
 let finishDecision;
@@ -37,19 +39,20 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-test('an approval shows the pack the price is for and the page it came from', async () => {
-  expect(await screen.findByText('$10.00 · 2.5 gal')).toBeInTheDocument();
-  expect(screen.getByText('$8.00 · 2.5 gal')).toBeInTheDocument();
+test('an approval leads with cost per unit, then the pack the price is for and the page it came from', async () => {
+  expect(await screen.findByText('$0.03/fl oz · $4.00/gal')).toBeInTheDocument();
+  expect(screen.getByText('$10.00 for 2.5 gal')).toBeInTheDocument();
+  expect(screen.getByText(/· \$8\.00 for 2\.5 gal$/)).toHaveTextContent('/fl oz · $3.20/gal · $8.00 for 2.5 gal');
   expect(screen.getByText('25% more per gallon than the saved price')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Price page/ })).toHaveAttribute('href', 'https://vendor.example/item');
 });
 
 test('packs that cannot be compared show both prices and no percent', async () => {
   cleanup();
-  readList = async () => reply({ approvals: [{ ...APPROVAL, savedPack: '12 count', unitChange: null }], total: 1 });
+  readList = async () => reply({ approvals: [{ ...APPROVAL, savedPack: '12 count', unitChange: null, unitPrices: null, savedUnitPrices: [{ unit: 'each', pricePerUnit: 0.666667 }] }], total: 1 });
   show();
-  expect(await screen.findByText('$10.00 · 2.5 gal')).toBeInTheDocument();
-  expect(screen.getByText('$8.00 · 12 count')).toBeInTheDocument();
+  expect(await screen.findByText('$10.00 for 2.5 gal')).toBeInTheDocument();
+  expect(screen.getByText('$0.67/each · $8.00 for 12 count')).toBeInTheDocument();
   expect(screen.queryByText(/%/)).not.toBeInTheDocument();
 });
 

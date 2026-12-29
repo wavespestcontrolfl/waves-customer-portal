@@ -63,12 +63,12 @@
   .inv-compact .inv-stock-qty { font-size: 16px; font-weight: 700; }
   .inv-compact .inv-row-chevron { color: var(--text-tertiary); flex-shrink: 0; transition: transform 120ms ease; }
   .inv-compact [data-expanded="true"] .inv-row-chevron { transform: rotate(90deg); }
-  .inv-compact .inv-product-row:not([data-expanded="true"]) > :is(.inv-cell-category, .inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-actions) { display: none; }
+  .inv-compact .inv-product-row:not([data-expanded="true"]) > :is(.inv-cell-category, .inv-cell-ingredient, .inv-cell-moa, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-actions) { display: none; }
   .inv-compact .inv-product-row[data-expanded="true"] { align-items: start; }
   .inv-compact .inv-products-table .inv-product-row[data-expanded="true"] > .inv-cell-stock { align-self: center; }
   .inv-compact .inv-product-row[data-expanded="true"] > .inv-cell-category { display: none; }
-  .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor) { grid-column: 1 / -1; display: grid; grid-template-columns: 118px minmax(0, 1fr); column-gap: 10px; padding-top: 6px; margin-top: 4px; border-top: 1px solid var(--border-subtle); text-align: left; justify-self: stretch; }
-  .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor)::before { content: attr(data-label); color: var(--text-secondary); font-weight: 500; }
+  .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-ingredient, .inv-cell-moa, .inv-cell-unit-cost, .inv-cell-vendor) { grid-column: 1 / -1; display: grid; grid-template-columns: 118px minmax(0, 1fr); column-gap: 10px; padding-top: 6px; margin-top: 4px; border-top: 1px solid var(--border-subtle); text-align: left; justify-self: stretch; }
+  .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-ingredient, .inv-cell-moa, .inv-cell-unit-cost, .inv-cell-vendor)::before { content: attr(data-label); color: var(--text-secondary); font-weight: 500; }
   .inv-compact .inv-products-table .inv-product-row > .ui-table-cell:empty { display: none; }
   .inv-compact .inv-product-row[data-expanded="true"] > .inv-cell-actions { grid-column: 1 / -1; padding-top: 8px; margin-top: 4px; border-top: 1px solid var(--border-subtle); }
   .inv-compact .inv-expanded-row { display: block; width: 100%; border-bottom: 1px solid var(--border-default); background: var(--surface-primary); }

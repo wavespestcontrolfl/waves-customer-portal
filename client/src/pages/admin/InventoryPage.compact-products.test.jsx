@@ -149,7 +149,7 @@ describe('Inventory compact layout and products controls', () => {
   });
 
   it.each([
-    ['admin', ['Product', 'Active Ingredient', 'MOA', 'Stock', 'Price', 'Unit Cost', 'Vendor', '']],
+    ['admin', ['Product', 'Active Ingredient', 'MOA', 'Stock', 'Unit Cost', 'Vendor', '']],
     ['technician', ['Product', 'Active Ingredient', 'MOA', 'Stock']],
   ])('names a row by its product alone, and opens it across every column with its category and size (%s)', async (role, heads) => {
     mount('tab=products', role);
@@ -170,17 +170,36 @@ describe('Inventory compact layout and products controls', () => {
     PRODUCTS.push(
       { ...own, id: 'p-none', name: 'No price', bestPrice: null, costPerUnit: null, costUnit: null },
       { ...own, id: 'p-list', name: 'Priced list', unitPrices: [{ unit: 'fl-oz', pricePerUnit: 6.44 }, { unit: 'ml', pricePerUnit: 0.0042 }] },
+      { ...own, id: 'p-pack', name: 'Pack only', bestPrice: 18, costPerUnit: null, costUnit: null },
       { ...own, id: 'p-cost', name: 'Priced cost', costPerUnit: 1.03, costUnit: 'fl_oz' },
     );
     try {
       mount('tab=products', 'admin');
       await screen.findByText('No price');
       const cells = (name) => [...screen.getByRole('button', { name }).closest('tr').cells].slice(1, -1).map((cell) => cell.textContent);
-      expect(cells('No price')).toEqual(['', '', '0 lbLow stock', 'Needs price', '', '']);
-      expect(cells('Priced list')).toEqual(['', '', '0 lbLow stock', '$18.00', '$6.44/fl oz · $0.0042/ml', '']);
-      expect(cells('Priced cost')[4]).toBe('$1.03/fl oz');
+      expect(cells('No price')).toEqual(['', '', '0 lbLow stock', 'Needs price', '']);
+      expect(cells('Priced list')).toEqual(['', '', '0 lbLow stock', '$6.44/fl oz · $0.0042/ml', '']);
+      expect(cells('Priced cost')[3]).toBe('$1.03/fl oz');
+      expect(cells('Pack only')[3]).toBe('$18.00');
     } finally {
-      PRODUCTS.splice(-3);
+      PRODUCTS.splice(-4);
+    }
+  });
+
+  it('leads each vendor price with its cost per unit, cheapest per unit first, and keeps the pack price beside it', async () => {
+    const at = (vendorName, price, quantity, perOz) => ({ vendorName, price, quantity, unitPrices: perOz && [{ unit: 'fl-oz', pricePerUnit: perOz }] });
+    PRODUCTS.push({ ...PRODUCTS[1], id: 'p-vendors', name: 'Three vendors', vendorPricing: [at('No size', 5, null, null), at('Small pack', 90, '16 fl oz', 5.625), at('Big pack', 507.96, '1 gal', 3.968438)] });
+    try {
+      mount('tab=products', 'admin');
+      fireEvent.click(await screen.findByRole('button', { name: 'Three vendors' }));
+      const rows = [...screen.getByText('Vendor prices').parentElement.querySelectorAll('.inv-line')].map((row) => row.textContent);
+      expect(rows).toEqual([
+        expect.stringMatching(/Big pack.*\$3\.97\/fl oz.*\$507\.96 for 1 gal/),
+        expect.stringMatching(/Small pack.*\$5\.63\/fl oz.*\$90\.00 for 16 fl oz/),
+        expect.stringMatching(/No size.*\$5\.00/),
+      ]);
+    } finally {
+      PRODUCTS.splice(-1);
     }
   });
 

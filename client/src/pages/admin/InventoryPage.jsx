@@ -50,6 +50,8 @@ import {
   formatStockText,
   UnitSelect,
   adminFetch,
+  unitCostText,
+  packText,
   safeExternalHref,
   unitText,
 } from "./inventoryCompactHelpers";
@@ -89,26 +91,6 @@ import useKeptRead from "../../hooks/useKeptRead";
 import useLastCopy from "../../hooks/useLastCopy";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
 import { moaText } from "../../lib/moa-text";
-function formatMoney(value, decimals = 2) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "—";
-  return `$${numeric.toFixed(decimals)}`;
-}
-// "$6.44/fl oz"; only a price under a cent gets more decimals. Null when there is no price or unit.
-function formatUnitCost(value, unit) {
-  if (value == null || !unit || !Number.isFinite(Number(value))) return null;
-  const abs = Math.abs(Number(value));
-  let decimals = 2;
-  if (abs > 0 && abs < 0.01) decimals = abs < 0.001 ? 6 : 4;
-  return `${formatMoney(value, decimals)}/${unitText(unit)}`;
-}
-
-// Render a server-provided unitPrices array as "$/g · $/oz · $/lb".
-function formatUnitPriceList(unitPrices) {
-  if (!Array.isArray(unitPrices) || unitPrices.length === 0) return null;
-  const parts = unitPrices.map((u) => formatUnitCost(u?.pricePerUnit, u?.unit)).filter(Boolean);
-  return parts.length ? parts.join(" · ") : null;
-}
 
 // The flat 13-tab bar is organized into parent groups, each revealing its leaf
 // tabs in a sub-row. `tab` state still holds the LEAF key, so every
@@ -1738,7 +1720,7 @@ export function ProductsTab({
                 // Prices and the vendor are the owner's: the
                 // server sends a technician none of them (owner 2026-10-03,
                 // audit A17 / C27), so the columns go too.
-                ...(canAuthor ? ["Price", "Unit Cost", "Vendor", ""] : []),
+                ...(canAuthor ? ["Unit Cost", "Vendor", ""] : []),
               ].map((h) => (
                 <TH key={h}>{h}</TH>
               ))}
@@ -1748,7 +1730,7 @@ export function ProductsTab({
             {products.map((p) => {
               if (editing === p.id) return (
                 <TR key={p.id} className="inv-expanded-row">
-                  <TD colSpan={8}>
+                  <TD colSpan={7}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
                       onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
                   </TD>
@@ -1776,13 +1758,11 @@ export function ProductsTab({
                   </TD>
                   {canAuthor && (
                     <>
-                      <TD nums className="inv-cell-price" data-label="Price">
-                        {p.bestPrice != null && <div>{formatMoney(p.bestPrice)}</div>}
-                        {(p.needsPricing || p.bestPrice == null) && <div className="font-medium text-warn-fg">Needs price</div>}
-                      </TD>
                       <TD nums className="inv-cell-unit-cost" data-label="Unit Cost">
-                        {formatUnitPriceList(p.unitPrices) ||
-                          formatUnitCost(p.costPerUnit, p.costUnit)}
+                        <div>
+                          {p.bestPrice != null && <div>{unitCostText({ ...p, price: p.bestPrice })}</div>}
+                          {(p.needsPricing || p.bestPrice == null) && <div className="font-medium text-warn-fg">Needs price</div>}
+                        </div>
                       </TD>
                       <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor && <BrandName name={p.bestVendor} />}</TD>
                     </>
@@ -1795,7 +1775,7 @@ export function ProductsTab({
                 </TR>,
                 isExpanded && (
                   <TR key={`${p.id}-exp`} className="inv-expanded-row">
-                    <TD colSpan={canAuthor ? 8 : 4}>
+                    <TD colSpan={canAuthor ? 7 : 4}>
                       {" "}
                       <ExpandedProduct
                         product={p}
@@ -2544,19 +2524,23 @@ function AddPriceForm({ vendors, onSave }) {
     </div>
   );
 }
+// Cheapest per ounce first; a pack whose size cannot be read goes last.
+const perOunce = (vp) => vp.unitPrices?.find(({ unit }) => unit === "oz" || unit === "fl-oz")?.pricePerUnit ?? Infinity;
+function byUnitCost(a, b) {
+  const [left, right] = [perOunce(a), perOunce(b)];
+  return left === right ? 0 : left - right;
+}
+
 function VendorPriceRow({ vp }) {
-  const unitCost =
-    formatUnitPriceList(vp.unitPrices) ||
-    formatUnitCost(vp.normalizedUnitPrice, vp.normalizedUnit);
+  const cost = unitCostText({ unitPrices: vp.unitPrices, costPerUnit: vp.normalizedUnitPrice, costUnit: vp.normalizedUnit, price: vp.price });
   const href = safeExternalHref(vp.url);
   return (
     <li className="inv-line">
-      <span className="font-medium"><BrandName name={vp.vendorName} />{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
-      <span className="u-nums font-medium">{formatMoney(vp.price)}</span>
+      <span className="col-span-full font-medium"><BrandName name={vp.vendorName} />{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
+      <span className="col-span-full u-nums font-medium">{cost}</span>
       <span className="inv-line-meta u-nums">
         {[
-          vp.quantity,
-          unitCost,
+          packText(vp.price, vp.quantity),
           vp.sourceType && String(vp.sourceType).replace(/_/g, " "),
           vp.availability,
           vp.branchLocation,
@@ -2629,7 +2613,7 @@ function ExpandedProduct({
           <DetailSection title="Vendor prices">
             {product.vendorPricing.length > 0 && (
               <ul className="m-0 list-none p-0">
-                {product.vendorPricing.map((vp, i) => <VendorPriceRow key={i} vp={vp} />)}
+                {[...product.vendorPricing].sort(byUnitCost).map((vp, i) => <VendorPriceRow key={i} vp={vp} />)}
               </ul>
             )}
             <AddPriceForm vendors={vendors} onSave={(...values) => onSave(product.id, ...values)} />
@@ -3090,6 +3074,7 @@ function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
                 change={{
                   productId: a.product_id, productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
                   newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,
+                  unitPrices: a.unitPrices, savedUnitPrices: a.savedUnitPrices,
                 }} />
             );
           })}

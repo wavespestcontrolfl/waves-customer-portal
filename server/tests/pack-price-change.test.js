@@ -1,6 +1,6 @@
 // Inventory > Approvals compares a new price with the saved one per unit, so a bigger pack at a better
 // price is not shown as a price rise.
-const { packPriceChange } = require('../services/product-costing');
+const { packPriceChange, packUnitPrices } = require('../services/product-costing');
 
 const at = (price, quantity, more) => ({ price, quantity, ...more });
 
@@ -30,4 +30,15 @@ test.each([
 
 test('a liquid product reads plain ounces as fluid ounces', () => {
   expect(packPriceChange(at(32, '32 oz'), at(64, '1 gal'), { isLiquid: true })).toEqual({ percent: -50, unit: 'gallon' });
+});
+
+// Screens lead with cost per unit, not the pack price (owner 2026-12-29).
+test.each([
+  ['a jug', 507.96, '1 gal', { isLiquid: true }, [{ unit: 'fl-oz', pricePerUnit: 3.968438 }, { unit: 'qt', pricePerUnit: 126.99 }, { unit: 'gal', pricePerUnit: 507.96 }]],
+  ['a counted pack', 31.25, '12 count', {}, [{ unit: 'each', pricePerUnit: 2.604167 }]],
+  ['no size on file', 20, null, {}, null],
+  ['no price', null, '12 count', {}, null],
+  ['a size that no longer matches its own unit price', 40, '1 gal', { referencePerOz: 5 }, null],
+])('cost per unit of %s', (_, price, quantity, opts, expected) => {
+  expect(packUnitPrices(price, quantity, opts)).toEqual(expected);
 });

@@ -36,6 +36,7 @@ const {
   packPriceChange,
   parsePackCount,
   parsePackSize,
+  packUnitPrices,
   unitPriceBreakdown,
 } = require('../services/product-costing');
 const { shippingFor } = require('../services/price-scan/shipping-rules');
@@ -2323,15 +2324,16 @@ const SAVED_PRICE_COLUMNS = {
 };
 function comparedWithSaved(row, offered, product) {
   const price = numberOrNull(row.saved_price);
-  if (!(price > 0)) return { savedPrice: null, savedPack: null, unitChange: null };
+  const isLiquid = looksLiquidProduct(product);
+  const unitPrices = packUnitPrices(offered.price, offered.quantity, { isLiquid });
+  if (!(price > 0)) return { savedPrice: null, savedPack: null, savedUnitPrices: null, unitPrices, unitChange: null };
+  const saved = { price, quantity: row.saved_quantity, referencePerOz: storedUnitCostPerOz(row.saved_unit_price, row.saved_unit) };
   return {
     savedPrice: price,
     savedPack: row.saved_quantity,
-    unitChange: packPriceChange(
-      { price, quantity: row.saved_quantity, referencePerOz: storedUnitCostPerOz(row.saved_unit_price, row.saved_unit) },
-      offered,
-      { isLiquid: looksLiquidProduct(product) },
-    ),
+    savedUnitPrices: packUnitPrices(price, saved.quantity, { isLiquid, referencePerOz: saved.referencePerOz }),
+    unitPrices,
+    unitChange: packPriceChange(saved, offered, { isLiquid }),
   };
 }
 
@@ -2709,7 +2711,8 @@ router.get('/service-usage', async (req, res, next) => {
       .select('service_product_usage.*', 'products_catalog.name as product_name',
         'products_catalog.best_price', 'products_catalog.best_vendor',
         'products_catalog.container_size', 'products_catalog.cost_per_unit',
-        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.unit_weight_oz', 'products_catalog.inventory_unit')
+        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.unit_weight_oz', 'products_catalog.inventory_unit',
+        'products_catalog.category', 'products_catalog.subcategory', 'products_catalog.formulation')
       .orderBy('service_type');
 
     // Group by service type
@@ -2726,6 +2729,11 @@ router.get('/service-usage', async (req, res, next) => {
         // and the [usage:...] costing tags in them (product-costing.js).
         notes: u.notes || null,
         bestPrice: u.best_price, bestVendor: u.best_vendor,
+        unitPrices: packUnitPrices(u.best_price, u.container_size, {
+          isLiquid: looksLiquidProduct({ ...u, name: u.product_name }),
+          referencePerOz: Number(u.unit_size_oz) > 0 ? Number(u.best_price) / Number(u.unit_size_oz) : undefined,
+        }),
+        costPerUnit: numberOrNull(u.cost_per_unit), costUnit: u.cost_unit || null,
         costSource: costLine.source || 'missing',
         costWarning: costLine.warning || null,
         costPerApp: cost > 0 ? Math.round(cost * 100) / 100 : null,

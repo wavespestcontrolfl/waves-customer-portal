@@ -244,6 +244,14 @@ function unitPriceBreakdown(price, quantity, opts = {}) {
   return units ? { family, units } : null;
 }
 
+// What one gram, fluid ounce, pound or item costs in this pack: [{ unit, pricePerUnit }], or null when the size cannot be read.
+function packUnitPrices(price, quantity, opts = {}) {
+  const measured = unitPriceBreakdown(price, quantity, opts);
+  if (measured) return measured.units;
+  const pack = parsePackSize(quantity) ? null : parsePackCount(quantity);
+  return pack && Number(price) > 0 ? [{ unit: pack.unit, pricePerUnit: round6(Number(price) / pack.count) }] : null;
+}
+
 const UNIT_WORD = { gal: 'gallon', gallon: 'gallon', qt: 'quart', quart: 'quart', lb: 'pound', lbs: 'pound', g: 'gram', ml: 'milliliter' };
 
 // How a new price compares with the saved one per gallon, pound, ounce or item, so a bigger pack is not read as a price
@@ -474,6 +482,7 @@ module.exports = {
   normalizeUnit,
   numberOrNull,
   packPriceChange,
+  packUnitPrices,
   packageMeasure,
   packageMeasureClash,
   parseMultipackItemCount,
