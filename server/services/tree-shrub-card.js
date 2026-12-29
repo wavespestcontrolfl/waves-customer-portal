@@ -9,7 +9,7 @@ const { documentLink } = require('./protocol-product-documents');
 const { dosePlanForCard, BED_CUPS } = require('./tree-shrub-dose-plan');
 const { dueKeyFor } = require('./tree-shrub-fast-context');
 const { labelGloves } = require('../config/label-gloves');
-const { photosForSpecies } = require('./species-library-photos');
+const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const reference = require('../config/tree-shrub-field-guide.json');
 const palmSizes = require('../../shared/palm-feed-sizes.json');
@@ -82,6 +82,8 @@ const named = (key) => reference.products[key];
 // Pictures go by the catalog's names, where the guide's are shorter.
 const PHOTO_NAMES = { f8012: 'LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer', f0016: 'LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer 510513',
   f13013: 'LESCO 13-0-13 60% PolyPlus Landscape', mnsulfate: 'Southern Ag Manganese Sulfate', tritek: 'TriTek' };
+// Only the pictures: the rest of the entry stays on the Pest ID list.
+const photosOf = (looks) => looks.map(approvedStaffEntry).filter(Boolean).flatMap((entry) => staffEntry(entry).libraryPhotos);
 const pictureOf = (key) => productThumb(PHOTO_NAMES[key] || named(key).name);
 
 function findsOf(keys, labels) {
@@ -93,7 +95,7 @@ function findsOf(keys, labels) {
     const rates = row ? mixRates.filter(({ where }) => row.test(where)) : mixRates;
     const { epa } = mixRates[0];
     return [{ see, key, name: name + tag, picture: pictureOf(key), labelUrl: labels.get(epa) || null, labelName: swapped ? `${brand} label` : 'Label', // the link is the brand's
-       gloves: GLOVES[labelGloves({ epa_reg_number: epa })] || 'nitrile', eyewear: EYEWEAR.has(key), photos: looks.flatMap(photosForSpecies), stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
+       gloves: GLOVES[labelGloves({ epa_reg_number: epa })] || 'nitrile', eyewear: EYEWEAR.has(key), photos: photosOf(looks), stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
       rates: (rates.length ? rates : mixRates).map(({ where, dose, perGallon, smallSprayer }) => ({ where, dose, perGallon, smallSprayer })) }];
   });
 }
