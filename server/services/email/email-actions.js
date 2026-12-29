@@ -2085,6 +2085,7 @@ async function loadMatchedEmailParity(email, assembled, customer) {
       customer: matchedCustomer,
       threadMessages: assembled.untrusted?.emailThread?.messages || [],
       visitLoops: assembled.context?.visitLoops,
+      severalHomes: assembled.severalHomes,
     });
     if (senderOwnsCustomerFacts(email, matchedCustomer)) {
       const diagLines = await require('./email-draft-facts').failedPaymentDiagnosisLines(db, matchedCustomer, {

@@ -12,7 +12,9 @@ describe('which emails get our open times', () => {
     expect(SCHEDULE_INTENT_RE.test(text)).toBe(false);
   });
 
-  test('a visit we missed is rebooked for its own service, whatever the email says', async () => {
+  test('a visit we missed gives times for its own service, unless the email names another one', async () => {
+    expect(await resolveOpenTimesServiceKey('c1', 'Can we schedule a termite inspection?', null, 'Lawn Care')).toBe('termite');
+    expect(await resolveOpenTimesServiceKey('c1', 'Can you treat for fleas?', null, 'Lawn Care')).toBe('');
     expect(await resolveOpenTimesServiceKey('c1', 'Nobody showed up', null, 'Lawn Care')).toBe('lawn_care');
     expect(await resolveOpenTimesServiceKey('c1', 'Nobody showed up', null)).toBe('');
   });

@@ -85,14 +85,15 @@ async function resolveIdentity(email, suppliedCustomer, database) {
   };
 }
 
-const homeLabel = (row, line) => boundedText([line, row?.city].filter(Boolean).join(', '), 120).text || null;
+// Street, unit and city: two units at one street address are two homes.
+const homeLabel = (...parts) => boundedText(parts.filter(Boolean).join(', '), 160).text || null;
 
 // The account's own homes. With two or more, each coming visit names its home, so one home's visit is never told as the other's.
 async function loadHomes(customerId, database) {
   try {
     const rows = await savepointRead(database, (connection) => connection('customer_properties')
       .where({ customer_id: customerId, active: true })
-      .select('id', 'address_line1', 'city')
+      .select('id', 'address_line1', 'address_line2', 'city')
       .limit(LIMITS.homes));
     return { ok: true, homes: rows.length > 1 ? rows : [] };
   } catch {
@@ -105,16 +106,16 @@ async function visitsWithHomes(upcoming = [], homes, database) {
   if (!homes.length || !upcoming.length) return upcoming;
   const ids = upcoming.map((visit) => visit.scheduledServiceId || visit.id).filter(Boolean);
   const rows = await savepointRead(database, (connection) => connection('scheduled_services')
-    .whereIn('id', ids).select('id', 'property_id', 'service_address_line1')).catch(() => []);
-  const homeById = new Map(homes.map((home) => [String(home.id), homeLabel(home, home.address_line1)]));
-  const homeOf = new Map(rows.map((row) => [String(row.id), homeById.get(String(row.property_id)) || homeLabel(null, row.service_address_line1)]));
+    .whereIn('id', ids).select('id', 'property_id', 'service_address_line1', 'service_address_line2')).catch(() => []);
+  const homeById = new Map(homes.map((home) => [String(home.id), homeLabel(home.address_line1, home.address_line2, home.city)]));
+  const homeOf = new Map(rows.map((row) => [String(row.id), homeById.get(String(row.property_id)) || homeLabel(row.service_address_line1, row.service_address_line2)]));
   return upcoming.map((visit) => ({ ...visit, home: homeOf.get(String(visit.scheduledServiceId || visit.id)) || 'home not recorded: ask which one before naming it' }));
 }
 
 function homesFacts(homes, assembledAt) {
   if (!homes.length) return [];
   return [fact('homes_on_account', 'present', {
-    homes: homes.map((home) => homeLabel(home, home.address_line1)),
+    homes: homes.map((home) => homeLabel(home.address_line1, home.address_line2, home.city)),
     note: 'Finished visits, billing and estimates cover every home. When the answer depends on the home and their email does not say which, ask which one.',
   }, 'customer_properties', assembledAt)];
 }
@@ -517,6 +518,7 @@ async function assembleEmailReplyContext(email, options = {}) {
     facts,
     factsBlock: prompt.block,
     context,
+    severalHomes: account.homes.length > 0,
     untrusted,
     timeline,
     limits: limitMetadata(prompt, untrusted),

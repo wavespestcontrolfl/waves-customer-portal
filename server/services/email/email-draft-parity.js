@@ -41,7 +41,7 @@ const SCHEDULE_INTENT_RE = /\b(?:reschedul\w*|schedul\w*|open\s+times?|availab\w
 const EXISTING_VISIT_RESCHEDULE_RE = /\b(?:reschedul\w*|move\s+(?:my|the|our)\s+(?:visit|appointment|service|tech)|change\s+(?:my|the|our)\s+(?:day|time|date|appointment|visit)|push\s+(?:my|the|our)\s+(?:visit|appointment)|bump\s+(?:my|the|our)\s+(?:visit|appointment)|different\s+(?:day|time)\s+for\s+(?:my|the|our)\s+(?:visit|appointment))\b/i;
 
 // Non-funnel or specialty work that /book never self-schedules: withhold open times.
-const NON_FUNNEL_SERVICE_RE = /\b(?:flea|bed\s*bugs?|heat\s+treatment|(?:cock)?roach(?:es)?|wdo|wood\s+destroying|termite\s+(?:treatment|bait|liquid|trench|drill|bond|warranty|renewal)|rodent\s+(?:trapping|exclusion|sanitation|bait)|dead\s+(?:rodent|animal)|fungicide|aeration|dethatch\w*|plugging|top\s*dress\w*|palm\s+injection|misting\s+system|event\s+spray|fogging|wildlife)\b/i;
+const NON_FUNNEL_SERVICE_RE = /\b(?:fleas?|bed\s*bugs?|heat\s+treatment|(?:cock)?roach(?:es)?|wdo|wood\s+destroying|termite\s+(?:treatment|bait|liquid|trench|drill|bond|warranty|renewal)|rodent\s+(?:trapping|exclusion|sanitation|bait)|dead\s+(?:rodent|animal)|fungicide|aeration|dethatch\w*|plugging|top\s*dress\w*|palm\s+injection|misting\s+system|event\s+spray|fogging|wildlife)\b/i;
 
 const EXPLICIT_FUNNEL_PATTERNS = [
   { key: 'pest_control', re: /\b(?:general\s+pest|(?<!\blawn\s)(?<!\brodent\s)pest\s+(?:control|service|treatment|visit|appointment)|perimeter\s+(?:pest|spray|treatment)|bug\s+spray)\b/i },
@@ -158,12 +158,12 @@ async function resolveCachedCustomerPin(customerId, dbConn) {
 }
 
 async function resolveOpenTimesServiceKey(customerId, inboundText, dbConn, missedVisitType) {
-  // A visit we missed is rebooked for its own service, whatever words the email uses.
-  if (missedVisitType) return require('../sms-book-funnel-map').funnelKeyForServiceName(missedVisitType) || '';
   if (NON_FUNNEL_SERVICE_RE.test(inboundText)) return '';
   const explicit = EXPLICIT_FUNNEL_PATTERNS.filter(({ re }) => re.test(inboundText)).map(({ key }) => key);
   if (explicit.length > 1) return '';
   if (explicit.length === 1) return explicit[0];
+  // An email that names no service, from someone whose visit we missed, is offered times for that visit's own service.
+  if (missedVisitType) return require('../sms-book-funnel-map').funnelKeyForServiceName(missedVisitType) || '';
   // Only fall back to the customer's existing upcoming appointment when the
   // email clearly refers to moving/rescheduling an existing visit.
   if (!EXISTING_VISIT_RESCHEDULE_RE.test(inboundText) || !dbConn || !customerId) return '';
@@ -281,8 +281,9 @@ async function loadPrepGuideBlock(customerId, inboundText, dbConn) {
   }
 }
 
-async function loadOpenTimesBlock(customer, inboundText, dbConn, missedVisitType) {
-  if (!customer?.id || !(missedVisitType || SCHEDULE_INTENT_RE.test(inboundText))) return '';
+// Route times are worked out from the account's one map pin, so an account with several homes gets none.
+async function loadOpenTimesBlock(customer, inboundText, dbConn, missedVisitType, severalHomes) {
+  if (severalHomes || !customer?.id || !(missedVisitType || SCHEDULE_INTENT_RE.test(inboundText))) return '';
   try {
     const { isEnabled } = require('../../config/feature-gates');
     if (!isEnabled('selfBooking')) return '';
@@ -301,7 +302,7 @@ async function loadOpenTimesBlock(customer, inboundText, dbConn, missedVisitType
     const formatted = formatAvailableArrivalWindows(availability);
     if (!formatted.length) return '';
     return [
-      'OPEN APPOINTMENT TIMES (read-only live availability — nothing is booked or held; offer 2-3 of these exact 2-hour arrival windows if the customer asked to book or reschedule, or to rebook a MISSED VISIT; never invent times):',
+      `OPEN APPOINTMENT TIMES for ${serviceKey.replaceAll('_', ' ')} only (read-only live availability — nothing is booked or held; offer 2-3 of these exact 2-hour arrival windows if the customer asked to book or reschedule, or to rebook a MISSED VISIT; never invent times):`,
       ...formatted.map((line) => `- ${line}`),
     ].join('\n');
   } catch (err) {
@@ -314,7 +315,7 @@ async function loadOpenTimesBlock(customer, inboundText, dbConn, missedVisitType
  * Load all SMS-parity & local knowledge blocks for an authenticated matched email draft.
  * @returns {Promise<{ block: string, labelFactsSection: string }>}
  */
-async function loadEmailDraftParity({ email, customer, threadMessages = [], visitLoops, db: dbOverride } = {}) {
+async function loadEmailDraftParity({ email, customer, threadMessages = [], visitLoops, severalHomes, db: dbOverride } = {}) {
   const empty = { block: '', labelFactsSection: '', inboundText: '' };
   if (!email || !customer?.id) return empty;
   const inboundText = extractCurrentInboundText(email, threadMessages);
@@ -326,7 +327,7 @@ async function loadEmailDraftParity({ email, customer, threadMessages = [], visi
     const [labelFactsSection, prepGuideBlock, openTimesBlock, knowledge] = await Promise.all([
       loadLabelFactsBlock(customer.id, email, inboundText, threadMessages, dbConn),
       loadPrepGuideBlock(customer.id, inboundText, dbConn),
-      loadOpenTimesBlock(customer, inboundText, dbConn, visitLoops?.missedVisit?.type),
+      loadOpenTimesBlock(customer, inboundText, dbConn, visitLoops?.missedVisit?.type, severalHomes),
       searchCustomerSafeKnowledge({ query: inboundText, locationHint, db: dbConn }).catch(() => ({ items: [], block: '' })),
     ]);
     const sections = [

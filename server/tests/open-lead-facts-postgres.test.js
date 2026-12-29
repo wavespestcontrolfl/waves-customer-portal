@@ -81,6 +81,17 @@ const email = (over = {}) => ({
     expect(read).toHaveBeenCalledTimes(second ? 0 : 1);
   });
 
+  test('an older open estimate behind three newer ones still stops the price', async () => {
+    const read = jest.spyOn(staffFacts, 'loadEstimateFacts').mockResolvedValue(PRICE);
+    await sent();
+    for (const day of [18, 19]) await sent({ status: 'expired', sent_at: `2026-12-${day}T17:00:00Z` });
+    await sent({ sent_at: '2026-12-10T17:00:00Z' });
+    const text = await facts();
+    expect(text).not.toContain('$');
+    expect(text.match(/^- /gm)).toHaveLength(3);
+    expect(read).not.toHaveBeenCalled();
+  });
+
   test('an estimate past its date is marked expired', async () => {
     await sent({ expires_at: '2026-12-24T17:00:00Z' });
     expect(await facts()).toContain('EXPIRED');

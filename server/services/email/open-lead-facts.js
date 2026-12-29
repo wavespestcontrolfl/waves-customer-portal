@@ -56,7 +56,6 @@ async function findSentEstimates(conn, lead, sender) {
       if (lead.estimate_id) this.orWhere('id', lead.estimate_id);
     })
     .orderBy('sent_at', 'desc')
-    .limit(MAX_ESTIMATES)
     .select('*');
   const { estimateDeliverableUnderGate } = require('../pricing-authority-gate');
   const theirs = [];
@@ -78,6 +77,7 @@ function estimateLine(estimate, now) {
 }
 
 // The price of the one estimate they can still approve. With two open, a price could be the wrong estimate's, so neither is given.
+// `estimates` is every one they were sent, not only the newest few that are listed.
 async function priceLines(conn, estimates, now) {
   const open = estimates.filter((estimate) => estimate.status !== 'expired' && !(estimate.expires_at && new Date(estimate.expires_at) < now));
   const facts = open.length === 1 ? await require('../sms-staff-facts').loadEstimateFacts(open[0], { db: conn, soleOpen: true }) : null;
@@ -96,7 +96,7 @@ async function loadOpenLeadFacts(email, { leadId = null, db: conn = defaultDb, n
     if (!estimates.length) return '';
     return [
       'ESTIMATE WE ALREADY SENT THIS PERSON (Waves records):',
-      ...estimates.map((estimate) => estimateLine(estimate, now)),
+      ...estimates.slice(0, MAX_ESTIMATES).map((estimate) => estimateLine(estimate, now)),
       'Refer to it as "the estimate we sent".',
       ...await priceLines(conn, estimates, now),
     ].join('\n');
