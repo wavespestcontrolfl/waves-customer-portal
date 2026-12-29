@@ -34,17 +34,24 @@ const noTextSince = (query, sender, mark) => query.whereNotExists(function accep
     .whereRaw('a.customer_id = c.id').whereRaw('a.created_at >= ??', [mark]);
 });
 
+// An email the provider took: `match` ties the row to the record. With a mark, only one sent since then counts.
+const noEmail = (query, match, mark) => query.whereNotExists(function emailed() {
+  this.select(1).from('email_messages as m').whereRaw(match).whereIn('m.status', EMAILED);
+  if (mark) this.whereRaw('COALESCE(m.sent_at, m.created_at) >= ??', [mark]);
+});
+
 const withCustomer = (query, owner) => query.join('customers as c', 'c.id', owner).whereNull('c.deleted_at')
   .select('c.id as customer_id', 'c.first_name', 'c.last_name');
 
 /*
  * One entry per sender. `mark` is when the message was taken; `rows(conn)` are the records whose message was taken and
- * never finished, for work that still matters.
+ * never finished, for work that still matters; `needed(conn, row)` is the part of that another module decides.
  */
 const SENDERS = [
   {
     prefix: 'stuck-invoice-reminder:', category: 'billing', area: 'Billing', what: 'bill reminder', id: 's.id', mark: 's.touch_claimed_at',
-    rows: (conn) => withCustomer(conn('invoice_followup_sequences as s').join('invoices as i', 'i.id', 's.invoice_id'), 's.customer_id')
+    rows: (conn) => noEmail(withCustomer(conn('invoice_followup_sequences as s').join('invoices as i', 'i.id', 's.invoice_id'), 's.customer_id'),
+      "starts_with(m.idempotency_key, 'invoice_followup_email:' || i.id::text || ':')", 's.touch_claimed_at')
       .whereNotIn('i.status', CLOSED_INVOICES).whereNull('i.archived_at').where('s.status', '<>', 'stopped')
       .whereNotExists(function accepted() {
         this.select(1).from('messaging_audit_log as a').where('a.entry_point', 'invoice_followup_sequence').whereNotNull('a.sent_at')
@@ -61,24 +68,24 @@ const SENDERS = [
         this.select(1).from('appointment_card_requests as r').whereRaw('r.scheduled_service_id = v.id')
           .where((q) => q.whereNotNull('r.sent_at').orWhere('r.status', '<>', 'pending'));
       }),
+    needed: async (conn, row) => !(await require('./payment-method-consents').findConsentedChargeableCard(row.customer_id, { dbh: conn })),
   },
   {
     prefix: 'stuck-balance-reminder:', category: 'billing', area: 'Billing', what: 'balance reminder', id: 'v.id', mark: 'v.balance_reminder_sent_at',
-    rows: (conn) => noTextSince(withCustomer(conn('scheduled_services as v'), 'v.customer_id'), 'previsit_balance_reminder', 'v.balance_reminder_sent_at')
+    rows: (conn) => noEmail(noTextSince(withCustomer(conn('scheduled_services as v'), 'v.customer_id'), 'previsit_balance_reminder', 'v.balance_reminder_sent_at'),
+      "m.idempotency_key = 'billing.previsit_balance:' || v.id::text")
       .whereIn('v.status', LIVE_VISITS).where('v.scheduled_date', '>=', etDateString())
-      .whereNotExists(function emailed() {
-        this.select(1).from('email_messages as e').whereRaw("e.idempotency_key = 'billing.previsit_balance:' || v.id::text").whereIn('e.status', EMAILED);
-      })
       // An earlier try can have delivered it: the ledger keeps that on its own row.
       .whereNotExists(function delivered() {
         this.select(1).from('collections_contact_ledger as l').whereRaw('l.customer_id = v.customer_id').where('l.source', 'previsit_balance_reminder')
           .whereRaw("l.metadata->>'scheduled_service_id' = v.id::text").whereRaw("l.metadata->>'delivered' = 'true'");
       }),
+    needed: (conn, row) => require('./previsit-balance-reminder').previsitBalanceOwed(row.customer_id, conn),
   },
   {
     prefix: 'stuck-review-reminder:', category: 'customer', area: 'Customers', what: 'review reminder', id: 'r.id', mark: 'r.followup_reserved_at',
     rows: (conn) => noTextSince(withCustomer(conn('review_requests as r'), 'r.customer_id'), 'review_request_followup', 'r.followup_reserved_at')
-      .whereNull('r.followup_delivered_at'),
+      .whereNull('r.followup_delivered_at').whereNull('r.rated_at').whereRaw('c.has_left_google_review IS NOT TRUE'),
   },
   {
     prefix: 'stuck-moving-text:', category: 'customer', area: 'Customers', what: 'moving text', id: 'm.id', mark: 'm.pause_reminder_at',
@@ -87,27 +94,33 @@ const SENDERS = [
   },
   {
     prefix: 'stuck-estimate-email:', category: 'estimate', area: 'Estimates', what: 'follow-up email', id: 'k.id', mark: 'k.updated_at',
-    rows: (conn) => conn('estimate_second_look_sends as k').join('estimates as e', 'e.id', 'k.estimate_id').where('k.status', 'claimed')
+    rows: (conn) => noEmail(conn('estimate_second_look_sends as k').join('estimates as e', 'e.id', 'k.estimate_id').where('k.status', 'claimed'),
+      "m.idempotency_key = 'estimate_second_look:' || k.batch_key || ':' || e.id::text")
       .whereNull('e.accepted_at').whereNull('e.archived_at').whereNotIn('e.status', ['accepted', 'declined'])
       .select('e.id as estimate_id', 'e.customer_name as first_name'),
     link: (row) => `/admin/estimates?estimateId=${row.estimate_id}`, subject: (row) => ({ type: 'estimate', id: String(row.estimate_id) }),
   },
   {
     prefix: 'stuck-lead-email:', category: 'lead', area: 'Leads', what: 'follow-up email', id: 'k.id', mark: 'k.updated_at',
-    rows: (conn) => conn('lead_followup_winback_sends as k').join('leads as l', 'l.id', 'k.lead_id').where('k.status', 'claimed')
+    rows: (conn) => noEmail(conn('lead_followup_winback_sends as k').join('leads as l', 'l.id', 'k.lead_id').where('k.status', 'claimed'),
+      "m.idempotency_key = 'lead_followup_winback:' || k.batch_key || ':' || l.id::text")
       .whereNull('l.deleted_at').whereNull('l.converted_at').select('l.id as lead_id', 'l.first_name', 'l.last_name'),
     link: (row) => `/admin/leads?lead=${row.lead_id}`, subject: (row) => ({ type: 'lead', id: String(row.lead_id) }),
   },
   {
     prefix: 'stuck-payment-call:', category: 'billing', area: 'Billing', what: 'late payment call', id: 'k.id', mark: 'k.updated_at',
-    rows: (conn) => withCustomer(conn('collection_cases as k'), 'k.customer_id').where('k.current_state', 'dialing'),
+    rows: (conn) => withCustomer(conn('collection_cases as k'), 'k.customer_id').where('k.current_state', 'dialing')
+      // Every bill the call was about is settled: nobody has to be called again.
+      .whereRaw(`(k.eligible_invoice_ids IS NULL OR EXISTS (SELECT 1 FROM invoices i WHERE k.eligible_invoice_ids @> to_jsonb(i.id::text)
+        AND i.customer_id = k.customer_id AND NOT (i.status = ANY(?::text[]))))`, [CLOSED_INVOICES]),
     action: (who) => `${possessive(who)} late payment call did not finish`,
     why: 'It was cut off, so check if they were reached before anyone calls again.',
   },
   {
     // The link is made right before the send, so a claim with a link and no "sent" event is the one never taken again.
     prefix: 'stuck-document-reminder:', category: 'customer', area: 'Customers', what: 'document reminder', id: 'k.id', mark: 'k.created_at',
-    rows: (conn) => withCustomer(conn('customer_contract_events as k').join('customer_contracts as d', 'd.id', 'k.contract_id'), 'd.customer_id')
+    rows: (conn) => noEmail(noTextSince(withCustomer(conn('customer_contract_events as k').join('customer_contracts as d', 'd.id', 'k.contract_id'), 'd.customer_id'),
+      'document_request_manual_reminder', 'k.created_at'), "m.trigger_event_id = 'customer_contract:' || d.id::text", 'k.created_at')
       .where('k.event_type', 'reminder_claimed').whereIn('d.status', ['sent', 'viewed'])
       .whereRaw('(d.share_token_expires_at IS NULL OR d.share_token_expires_at > now())')
       .whereExists(function linked() {
@@ -116,7 +129,7 @@ const SENDERS = [
       })
       .whereNotExists(function finished() {
         this.select(1).from('customer_contract_events as x').whereRaw('x.contract_id = k.contract_id').whereRaw('x.created_at >= k.created_at')
-          .where('x.event_type', 'reminder_sent');
+          .whereIn('x.event_type', ['reminder_sent', 'email_sent', 'sms_sent']);
       }),
   },
   {
@@ -132,6 +145,15 @@ const SENDERS = [
 const stuck = (sender, conn) => sender.rows(conn).select(`${sender.id} as id`)
   .where(sender.mark, '<', new Date(Date.now() - IN_PROGRESS_MS));
 
+// The rows of a query that still need a person.
+async function stillNeeded(sender, conn, query) {
+  const rows = await query;
+  if (!sender.needed) return rows;
+  const kept = [];
+  for (const row of rows) if (await sender.needed(conn, row)) kept.push(row);
+  return kept;
+}
+
 function itemFor(sender, row) {
   const templates = [sender.action || ((who) => `${possessive(who)} ${sender.what} may not have sent`), (who) => `check ${possessive(who)} ${sender.what}`];
   const spec = {
@@ -145,11 +167,12 @@ const kindOf = (sender) => ({
   prefix: sender.prefix,
   category: sender.category,
   load: async () => {
-    const rows = await stuck(sender, db).where(sender.mark, '>=', new Date(Date.now() - LOOKBACK_DAYS * DAY_MS));
+    const rows = await stillNeeded(sender, db, stuck(sender, db).where(sender.mark, '>=', new Date(Date.now() - LOOKBACK_DAYS * DAY_MS)));
     return rows.filter((row) => !isTest(fullName(row) || '')).map((row) => itemFor(sender, row));
   },
   settled: async (conn, ids) => {
-    const waiting = new Set((await stuck(sender, conn).whereRaw('??::text = ANY(?::text[])', [sender.id, ids])).map((row) => String(row.id)));
+    const rows = await stillNeeded(sender, conn, stuck(sender, conn).whereRaw('??::text = ANY(?::text[])', [sender.id, ids]));
+    const waiting = new Set(rows.map((row) => String(row.id)));
     return new Map(ids.filter((id) => !waiting.has(id)).map((id) => [id, 'The message was sent, or is no longer needed']));
   },
 });

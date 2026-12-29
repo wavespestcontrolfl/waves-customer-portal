@@ -9,6 +9,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMe
 
 const { randomUUID } = require('crypto');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { CONSENT_VERSION } = require('../services/payment-method-consent-text');
 
 const ago = (minutes) => new Date(Date.now() - minutes * 60 * 1000);
 const HOURS_AGO = 3 * 60;
@@ -42,12 +43,18 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
     entry_point: entryPoint, body_hash: 'x', sent_at: new Date(), ...patch,
   });
 
+  const emailWentOut = (patch) => insert('email_messages', { provider: 'sendgrid', template_key: 'test', recipient_type: 'customer', recipient_email_snapshot: 'pat@example.com', status: 'delivered', sent_at: new Date(), ...patch });
+  const overdueRecurringBill = async () => {
+    const past = await visit({ scheduled_date: etDateString(addETDays(new Date(), -30)), status: 'completed', is_recurring: true });
+    return insert('invoices', { token: randomUUID(), invoice_number: `T-${randomUUID().slice(0, 8)}`, customer_id: customer.id, scheduled_service_id: past.id, total: 80, status: 'sent', due_date: etDateString(addETDays(new Date(), -20)) });
+  };
+
   // Each sender: a record marked at `at`, what settles it, and (for the ones that text) proof the text did go out.
   const SENDERS = [
     ['stuck-invoice-reminder:', "Pat Fixture's bill reminder may not have sent", async (at) => {
       const invoice = await insert('invoices', { token: randomUUID(), invoice_number: `T-${randomUUID().slice(0, 8)}`, customer_id: customer.id, total: 80, status: 'sent' });
       const row = await insert('invoice_followup_sequences', { invoice_id: invoice.id, customer_id: customer.id, status: 'active', step_index: 1, touch_claimed_at: at });
-      return { row, settle: () => db('invoices').where({ id: invoice.id }).update({ status: 'paid' }), wentOut: () => textWentOut('invoice_followup_sequence', { invoice_id: invoice.id }) };
+      return { row, settle: () => db('invoices').where({ id: invoice.id }).update({ status: 'paid' }), wentOut: () => textWentOut('invoice_followup_sequence', { invoice_id: invoice.id }), emailed: () => emailWentOut({ idempotency_key: `invoice_followup_email:${invoice.id}:day_7` }) };
     }],
     ['stuck-card-request:', "Pat Fixture's card request may not have sent", async (at) => {
       const row = await visit({ card_link_sent_at: at });
@@ -56,8 +63,11 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
       return { row, settle: () => db('scheduled_services').where({ id: row.id }).update({ status: 'cancelled' }), wentOut };
     }],
     ['stuck-balance-reminder:', "Pat Fixture's balance reminder may not have sent", async (at) => {
-      const row = await visit({ balance_reminder_sent_at: at });
-      return { row, settle: () => db('scheduled_services').where({ id: row.id }).update({ balance_reminder_sent_at: null }), wentOut: () => textWentOut('previsit_balance_reminder') };
+      const bill = await overdueRecurringBill();
+      const row = await visit({ balance_reminder_sent_at: at, is_recurring: true });
+      // Paying clears it: the visit keeps its mark.
+      const settle = () => db('invoices').where({ id: bill.id }).update({ status: 'paid' });
+      return { row, settle, wentOut: () => textWentOut('previsit_balance_reminder'), emailed: () => emailWentOut({ idempotency_key: `billing.previsit_balance:${row.id}` }) };
     }],
     ['stuck-review-reminder:', "Pat Fixture's review reminder may not have sent", async (at) => {
       const row = await insert('review_requests', { token: randomUUID(), customer_id: customer.id, followup_sent: true, followup_reserved_at: at });
@@ -70,23 +80,24 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
     ['stuck-estimate-email:', "Pat Fixture's follow-up email may not have sent", async (at) => {
       const estimate = await insert('estimates', { customer_id: customer.id, customer_name: 'Pat Fixture', address: '1 Test Way', status: 'sent' });
       const row = await insert('estimate_second_look_sends', { estimate_id: estimate.id, customer_email: 'pat@example.com', batch_key: randomUUID(), status: 'claimed', updated_at: at });
-      return { row, settle: () => db('estimates').where({ id: estimate.id }).update({ status: 'declined' }) };
+      return { row, emailed: () => emailWentOut({ idempotency_key: `estimate_second_look:${row.batch_key}:${estimate.id}` }), settle: () => db('estimates').where({ id: estimate.id }).update({ status: 'declined' }) };
     }],
     ['stuck-lead-email:', "Pat Fixture's follow-up email may not have sent", async (at) => {
       const lead = await insert('leads', { first_name: 'Pat', last_name: 'Fixture', status: 'new' });
       const row = await insert('lead_followup_winback_sends', { lead_id: lead.id, recipient_email: `${randomUUID()}@example.com`, batch_key: randomUUID(), status: 'claimed', updated_at: at });
-      return { row, settle: () => db('leads').where({ id: lead.id }).update({ converted_at: new Date() }) };
+      return { row, emailed: () => emailWentOut({ idempotency_key: `lead_followup_winback:${row.batch_key}:${lead.id}` }), settle: () => db('leads').where({ id: lead.id }).update({ converted_at: new Date() }) };
     }],
     ['stuck-payment-call:', "Pat Fixture's late payment call did not finish", async (at) => {
-      const row = await insert('collection_cases', { customer_id: customer.id, idempotency_key: randomUUID(), current_state: 'dialing', updated_at: at });
-      return { row, settle: () => db('collection_cases').where({ id: row.id }).update({ current_state: 'proposed' }) };
+      const bill = await overdueRecurringBill();
+      const row = await insert('collection_cases', { customer_id: customer.id, idempotency_key: randomUUID(), current_state: 'dialing', updated_at: at, eligible_invoice_ids: JSON.stringify([bill.id]) });
+      return { row, settle: () => db('invoices').where({ id: bill.id }).update({ status: 'paid' }) };
     }],
     ['stuck-document-reminder:', "check Pat Fixture's document reminder", async (at) => {
       const contract = await insert('customer_contracts', { customer_id: customer.id, contract_type: 'document_template', title: 'Sample', status: 'sent' });
       const event = (type, metadata, when) => insert('customer_contract_events', { contract_id: contract.id, customer_id: customer.id, event_type: type, metadata: JSON.stringify(metadata), created_at: when });
       const row = await event('reminder_claimed', { reminderOffsetDays: 3 }, at);
       await event('share_link_created', { action: 'reminder' }, new Date(at.getTime() + 1000));
-      return { row, settle: () => db('customer_contracts').where({ id: contract.id }).update({ status: 'signed' }), wentOut: () => event('reminder_sent', { reminderOffsetDays: 3 }, new Date()) };
+      return { row, settle: () => db('customer_contracts').where({ id: contract.id }).update({ status: 'signed' }), wentOut: () => event('reminder_sent', { reminderOffsetDays: 3 }, new Date()), emailed: () => emailWentOut({ trigger_event_id: `customer_contract:${contract.id}` }) };
     }],
     ['stuck-renewal-text:', "Pat Fixture's renewal card text may not have sent", async (at) => {
       const row = await insert('sms_log', {
@@ -139,6 +150,37 @@ maybeDescribe('bells for messages that were cut off (live Postgres)', () => {
   test.each(SENDERS.filter(([prefix]) => !/estimate-email|lead-email|payment-call|renewal-text/.test(prefix)))('%s stays quiet when the message did go out', async (prefix, _words, make) => {
     const { row, wentOut } = await make(ago(HOURS_AGO));
     await wentOut();
+    await run(prefix);
+    expect(await bell(`${prefix}${row.id}`)).toBeUndefined();
+  });
+
+  const BY_EMAIL = /invoice-reminder|balance-reminder|estimate-email|lead-email|document-reminder/;
+  test.each(SENDERS.filter(([prefix]) => BY_EMAIL.test(prefix)))('%s stays quiet when it did go out by email', async (prefix, _words, make) => {
+    const { row, emailed } = await make(ago(HOURS_AGO));
+    await emailed();
+    await run(prefix);
+    expect(await bell(`${prefix}${row.id}`)).toBeUndefined();
+  });
+
+  test('a card request stays quiet, and its bell clears, once the customer has a card saved', async () => {
+    const [prefix, , make] = SENDERS.find(([key]) => key === 'stuck-card-request:');
+    const { row } = await make(ago(HOURS_AGO));
+    await run(prefix);
+    expect((await bell(`${prefix}${row.id}`)).done_at).toBeNull();
+    const pm = `pm_${randomUUID()}`;
+    await insert('payment_methods', { customer_id: customer.id, processor: 'stripe', method_type: 'card', stripe_payment_method_id: pm, card_brand: 'visa', last_four: '4242', exp_month: '12', exp_year: '2099' });
+    await insert('payment_method_consents', { customer_id: customer.id, stripe_payment_method_id: pm, source: 'portal_add_card', consent_text_version: CONSENT_VERSION, consent_text_snapshot: 'test' });
+    await run(prefix);
+    expect((await bell(`${prefix}${row.id}`)).done_at).not.toBeNull();
+  });
+
+  test.each([
+    ['rated the visit', (row) => db('review_requests').where({ id: row.id }).update({ rated_at: new Date() })],
+    ['already left a review', () => db('customers').where({ id: customer.id }).update({ has_left_google_review: true })],
+  ])('a review reminder stays quiet when the customer %s', async (_what, change) => {
+    const [prefix, , make] = SENDERS.find(([key]) => key === 'stuck-review-reminder:');
+    const { row } = await make(ago(HOURS_AGO));
+    await change(row);
     await run(prefix);
     expect(await bell(`${prefix}${row.id}`)).toBeUndefined();
   });

@@ -473,6 +473,16 @@ function currentDuesCents(customer, database, now) {
       ? Math.round((Number(customer.monthly_rate) || 0) * 100) : 0));
 }
 
+// Whether the customer still owes what a pre-visit reminder is about: late dues or a past-due recurring bill. Used for a
+// reminder that was cut off (stuck-message-bell-kinds.js), so how recently they were contacted does not matter.
+async function previsitBalanceOwed(customerId, database = db, now = new Date()) {
+  const customer = await database('customers').where({ id: customerId }).first();
+  if (!customer) return false;
+  if (await currentDuesCents(customer, database, now) > 0) return true;
+  return (await overdueRecurringInvoices(customerId, now, database)).some((invoice) => isInvoiceCollectibleStatus(invoice.status)
+    && !invoiceWithdrawnFromCustomer(invoice) && !invoiceHeldForChemicalReview(invoice) && invoiceAmountDue(invoice) > 0);
+}
+
 function visitMatchesPrevisitQuote(current, quoted, requireClaim) {
   return !!current && String(current.customer_id) === String(quoted.customer_id)
     && ['pending', 'confirmed'].includes(current.status) && current.is_recurring === true
@@ -820,6 +830,7 @@ module.exports = {
   duesObligation,
   friendlyVisitDate,
   overdueRecurringInvoices,
+  previsitBalanceOwed,
   TEMPLATE_KEY,
   EMAIL_TEMPLATE_KEY,
   leadDays,
