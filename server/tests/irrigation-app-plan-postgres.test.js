@@ -140,14 +140,16 @@ const SKIP = !process.env.DATABASE_URL;
   test('a completed lawn visit\'s texted steps are read with the customer, and only for this home', async () => {
     const by = new Date(Date.now() + 2 * 86400000).toISOString();
     const completed = new Date(Date.now() - 86400000);
+    let recordId;
     const addVisit = async (address) => {
       const [{ id }] = await mockTransaction('scheduled_services').insert({ customer_id: customerId, scheduled_date: '2026-09-05',
         service_type: 'Lawn Care Program', status: 'completed', completed_at: completed, ...address }).returning('id');
-      await mockTransaction('service_records').insert({ customer_id: customerId, scheduled_service_id: id, service_date: '2026-09-05', service_type: 'Lawn Care Program',
-        structured_notes: JSON.stringify({ lawnWateringSmsStatus: 'sent', lawnWateringFreeze: { wateringInstruction: { state: 'water_in', waterInInches: 0.25, waterInBy: by, completedAt: completed.toISOString() } } }) });
+      [{ id: recordId }] = await mockTransaction('service_records').insert({ customer_id: customerId, scheduled_service_id: id, service_date: '2026-09-05', service_type: 'Lawn Care Program',
+        structured_notes: JSON.stringify({ lawnWateringSmsStatus: 'sent', lawnWateringFreeze: { wateringInstruction: { state: 'water_in', waterInInches: 0.25, waterInBy: by, completedAt: completed.toISOString() } } }) }).returning('id');
     };
     const inputs = async () => {
       const [customer] = await findEligibleCustomers({ now, customerId });
+      expect(customer.lawn_watering_visits.map((v) => v.notes.recordId)).toContain(recordId);
       return weeklyInputsForCustomer(customer, { weekEnding: '2026-09-06', weekWeather: { rainInches: 0.6, et0Inches: 1.6 }, weekPlanEnabled: true, planWeekEnd: '2026-09-13', now: new Date() });
     };
     process.env.GATE_LAWN_WATERING_IN_EMAILS = 'true';

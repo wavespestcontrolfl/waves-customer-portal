@@ -16,7 +16,9 @@
  * A step that says "rain and regular watering count" is never added on top of them: only what they left short counts.
  * A one-off run stands in for one of the plan's runs, as the lawn report already says (renderWeekPlanAfterTreatment).
  *
- * Pure apart from the gate read in treatmentInputs. The result is frozen in decisionInputs.treatmentWatering, so a replay
+ * Rain that already watered the treatment in ends its water steps, by the report's own reading (lawnWaterInRainStamp).
+ *
+ * Pure apart from the gate reads and the two async rain reads. The result is frozen in decisionInputs.treatmentWatering, so a replay
  * of a published plan never re-reads the visits.
  */
 
@@ -25,6 +27,7 @@ const { formatInches, _private: { formatWhen } } = require('./service-report/law
 const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { stampedDivergesSql } = require('./stamped-address');
+const db = require('../models/db');
 const { lawnWateringInEmailsLive } = require('../config/feature-gates');
 
 const DAY_MS = 86400000;
@@ -45,6 +48,7 @@ const LAWN_WATERING_VISITS_SQL = `(
     SELECT ss.completed_at,
            (NOT ${stampedDivergesSql('ss', 'c')}) AS same_home,
            (SELECT jsonb_build_object(
+                     'recordId', sr.id,
                      'lawnWateringSmsStatus', sr.structured_notes::jsonb -> 'lawnWateringSmsStatus',
                      'lawnWateringFreeze', sr.structured_notes::jsonb -> 'lawnWateringFreeze',
                      'reportRelevance', sr.structured_notes::jsonb -> 'reportRelevance')
@@ -129,10 +133,21 @@ function openSteps(instruction, now) {
   };
 }
 
+// Whether measured rain has watered this visit's treatment in, as its report and PDF say it (false when that gate is off
+// or the rain cannot be read).
+async function rainWateredIn(recordId) {
+  const { lawnWaterInRainStamp } = require('./service-report/report-data');
+  return (await lawnWaterInRainStamp({ id: recordId }, db)) === ':wir=c';
+}
+
+// Rain does not end a hold on the sprinklers, only the water step.
+const withoutWaterStep = (instruction) => ({ ...instruction, state: HOLD_STATES.includes(instruction.state) ? 'hold' : 'none' });
+
 // The service report email's callout; '' (no box) when the gate is off or no step is left.
-function reportEmailWatering(instruction, now = new Date()) {
+async function reportEmailWatering(recordId, instruction, now = new Date()) {
   if (!lawnWateringInEmailsLive() || !instruction) return '';
-  const open = openSteps(instruction, now);
+  const rained = WATER_STATES.includes(instruction.state) && await rainWateredIn(recordId);
+  const open = openSteps(rained ? withoutWaterStep(instruction) : instruction, now);
   return open ? `Watering: ${open.steps}` : '';
 }
 
@@ -148,10 +163,22 @@ function toldInstruction(visit, movedAt) {
   if (movedAt && time(visit.completed_at) < new Date(movedAt).getTime()) return null;
   const { frozenVisitInstruction } = require('./service-report/lawn-watering-sms');
   const instruction = frozenVisitInstruction(notes);
-  return KNOWN_STATES.includes(instruction?.state) ? instruction : null;
+  if (!KNOWN_STATES.includes(instruction?.state)) return null;
+  return visit.rain_watered_in ? withoutWaterStep(instruction) : instruction;
 }
 
-function pastWater(told, { weekStartMs, weekEndMs }) {
+// The customer with each visit's rain answer, for a new weekly decision. A published one (`frozen`) replays its own block.
+async function withRainAnswers(customer, frozen) {
+  const visits = customer.lawn_watering_visits;
+  if (frozen || !lawnWateringInEmailsLive() || !Array.isArray(visits)) return customer;
+  const answered = await Promise.all(visits.map(async (visit) => {
+    const asksForWater = WATER_STATES.includes(toldInstruction(visit, customer.irrigation_home_changed_at)?.state);
+    return asksForWater ? { ...visit, rain_watered_in: await rainWateredIn(visit.notes.recordId) } : visit;
+  }));
+  return { ...customer, lawn_watering_visits: answered };
+}
+
+function pastWater(told, { weekStartMs, weekEndMs, priorWeek }) {
   const due = told.flatMap(({ instruction, at }) => waterParts(instruction).map((part) => ({ ...part, at })))
     .filter((part) => part.by >= weekStartMs && part.by < weekEndMs);
   if (!due.length) return null;
@@ -159,8 +186,8 @@ function pastWater(told, { weekStartMs, weekEndMs }) {
   return {
     runInches: round2(runs.reduce((sum, part) => sum + part.inches, 0)),
     soakInches: Math.max(0, ...due.filter((part) => part.soak).map((part) => part.inches)),
-    // A run asked for during last week's plan stood in for one of its runs; one asked for before it was already taken out.
-    replacesRun: runs.some((part) => part.at >= weekStartMs),
+    // A run asked for during last week's plan stood in for one of its runs, unless that plan had already taken it out.
+    replacesRun: runs.some((part) => part.at >= weekStartMs && etDateString(new Date(part.at)) !== priorWeek?.countedVisitDate),
     visitLabel: dayLabel(due[0].at),
   };
 }
@@ -175,7 +202,7 @@ const UNKNOWN = Object.freeze({ recentWaterInVisit: true });
  * published plan's own block (null = decided without one).
  * `recentWaterInVisit: false` lifts the "follow your visit's note" guard: the steps are known.
  */
-function treatmentInputs(customer, { weekEnding, now, frozen }) {
+function treatmentInputs(customer, { weekEnding, now, frozen, priorWeek }) {
   const visits = Array.isArray(customer?.lawn_watering_visits) ? customer.lawn_watering_visits : [];
   if (frozen !== undefined) {
     if (!frozen) return {};
@@ -201,7 +228,7 @@ function treatmentInputs(customer, { weekEnding, now, frozen }) {
     recentWaterInVisit: false,
     treatmentWatering: {
       visitsThrough: new Date(Math.max(...told.map((visit) => visit.at))).toISOString(),
-      past: pastWater(told, { weekStartMs, weekEndMs }),
+      past: pastWater(told, { weekStartMs, weekEndMs, priorWeek }),
       open: open[0] || null,
     },
   };
@@ -333,8 +360,12 @@ function unscheduledTreatment(treatment, { rain, target, wet, restriction, hasNe
 // A push must not repeat a step whose time has passed.
 const treatmentStillDue = (plan, now) => !plan?.treatment || time(plan.treatment.until) > now.getTime();
 
-// This visit's one-off run is already out of the plan's runs, so the report must not take out another for it.
-const planCountsVisit = (plan, serviceDate) => Boolean(plan?.treatment?.inches) && !plan.treatment.soak && plan.treatment.visitDate === dateOnlyString(serviceDate);
+// The visit whose one-off run is already out of this plan's runs, so nothing may take out another for it.
+const countedVisit = (plan) => (plan?.treatment?.inches && !plan.treatment.soak ? { countedVisitDate: plan.treatment.visitDate } : {});
+function planCountsVisit(plan, serviceDate) {
+  const { countedVisitDate } = countedVisit(plan);
+  return Boolean(countedVisitDate) && countedVisitDate === dateOnlyString(serviceDate);
+}
 
 module.exports = {
   LAWN_WATERING_VISITS_SQL,
@@ -351,4 +382,6 @@ module.exports = {
   unscheduledTreatment,
   treatmentStillDue,
   planCountsVisit,
+  countedVisit,
+  withRainAnswers,
 };

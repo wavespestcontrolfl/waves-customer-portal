@@ -780,7 +780,7 @@ async function sendServiceReportV1Email(recordId, {
 
   // Optional education is evaluated after the delivery decision and before
   // the expensive PDF render. History errors/timeouts return false.
-  const firstReport = await isFirstServiceVisit(service.customer_id, service.service_date);
+  const [firstReport, wateringSteps] = await Promise.all([isFirstServiceVisit(service.customer_id, service.service_date), reportEmailWatering(recordId, frozenVisitInstruction(service.structured_notes))]);
 
   let pdf = null;
   let renderedLawnHistoryIdentity;
@@ -962,7 +962,7 @@ async function sendServiceReportV1Email(recordId, {
           serviceLabel,
           pdf,
           inspectionCreditNote,
-          firstReport, petProfile: recipientPetProfile(recipient, petProfile), wateringSteps: reportEmailWatering(frozenVisitInstruction(service.structured_notes)),
+          firstReport, petProfile: recipientPetProfile(recipient, petProfile), wateringSteps,
         }),
         bodyAppend: reportRecipientBodyAppend(recipient, { pendingAgreementAppend, offerLine }),
         recipientType: 'customer',

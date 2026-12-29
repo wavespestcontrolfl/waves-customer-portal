@@ -1,8 +1,9 @@
 'use strict';
 
 const { buildWeeklyEmailDecision, weeklyInputsForCustomer, replayWeekPlanForCustomer } = require('../services/irrigation-weekly-email');
+const reportData = require('../services/service-report/report-data');
 const { renderWeekPlanReport } = require('../services/irrigation-week-plan');
-const { reportEmailWatering, treatmentStillDue } = require('../services/irrigation-treatment-watering');
+const { reportEmailWatering, treatmentStillDue, withRainAnswers } = require('../services/irrigation-treatment-watering');
 
 const GATE = 'GATE_LAWN_WATERING_IN_EMAILS';
 const JUNE = { now: new Date('2026-06-15T11:00:00Z'), weekEnding: '2026-06-14', planWeekEnd: '2026-06-21' };
@@ -115,12 +116,11 @@ describe('Monday plan: steps still due', () => {
   });
 
   test('the same visit\'s report does not take a second run out of the plan', () => {
-    const { buildReportWeekPlan } = require('../services/service-report/report-data');
     const { weekPlan, decisionInputs, restriction } = decide([visit('2026-06-15T10:00:00Z', water(0.25, '2026-06-16T10:00:00Z'))], { recent: true });
     const snapshot = { plan: weekPlan, decisionInputs, restriction, weekEnding: JUNE.weekEnding };
     expect(weekPlan.events).toBe(1);
-    expect(buildReportWeekPlan(snapshot, '2026-06-15').afterTreatment).toMatchObject({ title: 'This week: 30 minutes per turf zone', detail: expect.stringContaining('That is on top of the treatment watering.') });
-    expect(buildReportWeekPlan(snapshot, '2026-06-17').afterTreatment.detail).toContain('No further turf runs this week.');
+    expect(reportData.buildReportWeekPlan(snapshot, '2026-06-15').afterTreatment).toMatchObject({ title: 'This week: 30 minutes per turf zone', detail: expect.stringContaining('That is on top of the treatment watering.') });
+    expect(reportData.buildReportWeekPlan(snapshot, '2026-06-17').afterTreatment.detail).toContain('No further turf runs this week.');
   });
 
   test('a zero-day watering ban shows the steps on the rain report, with no line against them', () => {
@@ -148,6 +148,13 @@ describe('Monday plan: steps due last week', () => {
     expect(decisionInputs.treatmentCreditInches).toBe(0);
     expect(decisionInputs.appliedInches).toBeCloseTo(0.6, 2);
     expect(payload.summary_line).toContain('stood in for one of last week\'s runs');
+  });
+
+  test('a run last week\'s plan had already taken out is counted beside that plan\'s runs', () => {
+    const monday = visit('2026-06-08T10:00:00Z', water(0.25, '2026-06-09T10:00:00Z'));
+    const prior = { events: 1, prescribedInches: 0.75 };
+    expect(decide([monday], { priorWeek: prior }).decisionInputs.appliedInches).toBeCloseTo(0.85, 2);
+    expect(decide([monday], { priorWeek: { ...prior, countedVisitDate: '2026-06-08' } }).decisionInputs.appliedInches).toBeCloseTo(1.1, 2);
   });
 
   test('a soak adds only what rain and regular watering left short', () => {
@@ -193,6 +200,37 @@ describe('Monday email: when the visit cannot be used', () => {
     const { templateKey, payload } = decide([visit('2026-06-13T18:00:00Z', { state: 'none' })], { recent: true });
     expect(templateKey).toBe('irrigation.weekly_plan');
     expect(payload.week_plan).toMatch(/^This week: run/);
+  });
+});
+
+describe('Monday email: rain since the visit', () => {
+  const read = async (visits, stamp) => {
+    const spy = jest.spyOn(reportData, 'lawnWaterInRainStamp').mockResolvedValue(stamp);
+    const { lawn_watering_visits: answered } = await withRainAnswers({ lawn_watering_visits: visits });
+    const calls = spy.mock.calls.length;
+    spy.mockRestore();
+    return { answered, calls };
+  };
+  const due = visit('2026-06-13T18:00:00Z', water(0.25, '2026-06-16T20:00:00Z'));
+  const done = visit('2026-06-08T18:00:00Z', water(0.25, '2026-06-09T18:00:00Z'));
+
+  test('rain that watered it in leaves no step to do and no water to add', async () => {
+    const { answered } = await read([due, done], ':wir=c');
+    const { weekPlan, decisionInputs } = decide(answered, { recent: true });
+    expect(weekPlan.treatment).toBeUndefined();
+    expect(weekPlan.events).toBe(2);
+    expect(decisionInputs.treatmentCreditInches).toBe(0);
+  });
+
+  test('not enough rain, or none read, keeps the steps', async () => {
+    const { answered } = await read([due], ':wir=err1234');
+    expect(decide(answered, { recent: true }).weekPlan.treatment.inches).toBe(0.25);
+  });
+
+  test('asks only about a texted visit that wants water, and never with the gate off', async () => {
+    expect((await read([visit('2026-06-13T18:00:00Z', { state: 'none' }), { ...due, same_home: false }], '')).calls).toBe(0);
+    delete process.env[GATE];
+    expect((await read([due], ':wir=c')).calls).toBe(0);
   });
 });
 
@@ -256,20 +294,29 @@ describe('service report email', () => {
   };
   const now = new Date('2026-12-26T21:10:00Z');
 
-  test('the approved wording', () => {
-    expect(reportEmailWatering(instruction, now)).toBe('Watering: hold off until Sun, Dec 27 at 5 PM. Then get about ½ inch of water by Sat, Jan 2 at 4 PM. Rain and regular watering count.');
+  test('the approved wording', async () => {
+    expect(await reportEmailWatering('r1', instruction, now)).toBe('Watering: hold off until Sun, Dec 27 at 5 PM. Then get about ½ inch of water by Sat, Jan 2 at 4 PM. Rain and regular watering count.');
   });
 
-  test('blank (no box) with the gate off, no instruction, no change needed, or every step past', () => {
-    expect(reportEmailWatering(null, now)).toBe('');
-    expect(reportEmailWatering({ state: 'none' }, now)).toBe('');
-    expect(reportEmailWatering(instruction, new Date('2027-01-05T12:00:00Z'))).toBe('');
+  test('blank (no box) with the gate off, no instruction, no change needed, or every step past', async () => {
+    expect(await reportEmailWatering('r1', null, now)).toBe('');
+    expect(await reportEmailWatering('r1', { state: 'none' }, now)).toBe('');
+    expect(await reportEmailWatering('r1', instruction, new Date('2027-01-05T12:00:00Z'))).toBe('');
     delete process.env[GATE];
-    expect(reportEmailWatering(instruction, now)).toBe('');
+    expect(await reportEmailWatering('r1', instruction, now)).toBe('');
   });
 
-  test('a run carries the minutes of the text', () => {
+  test('a run carries the minutes of the text', async () => {
     const run = { ...water(0.25, '2026-12-27T21:00:00Z'), amountOnly: false, minutes: { ...NO_MINUTES, spray: 15 } };
-    expect(reportEmailWatering(run, now)).toBe('Watering: put down about ¼ inch of water by Sun, Dec 27 at 4 PM (about 15 min per zone), even on an off day.');
+    expect(await reportEmailWatering('r1', run, now)).toBe('Watering: put down about ¼ inch of water by Sun, Dec 27 at 4 PM (about 15 min per zone), even on an off day.');
+  });
+
+  test('rain that watered it in ends the water step, never the hold', async () => {
+    const stamp = jest.spyOn(reportData, 'lawnWaterInRainStamp').mockResolvedValue(':wir=c');
+    expect(await reportEmailWatering('r1', instruction, now)).toBe('Watering: hold off until Sun, Dec 27 at 5 PM.');
+    expect(await reportEmailWatering('r1', { ...instruction, state: 'water_in' }, now)).toBe('');
+    stamp.mockResolvedValue(':wir=a');
+    expect(await reportEmailWatering('r1', instruction, now)).toContain('about ½ inch');
+    stamp.mockRestore();
   });
 });

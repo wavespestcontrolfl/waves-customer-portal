@@ -27,7 +27,7 @@ const WATERING_COPY = require('../../shared/watering-copy.json');
 const { defaultEventMinutes, HEAD_LABELS, normalizeRuntimeInputs, WEEK_PLAN_CONSTANTS } = require('@waves/irrigation-runtime');
 const { resolveRateTable, ratesForTable, rateTableInputs } = require('./irrigation-rates');
 const { waterSavedForDecision, waterSavedSentence } = require('./irrigation-water-saved');
-const { countTreatment, priorEventsWithTreatment, buildPlanWithTreatment, treatmentKeys, treatmentCard } = require('./irrigation-treatment-watering');
+const { countTreatment, priorEventsWithTreatment, buildPlanWithTreatment, treatmentKeys, treatmentCard, countedVisit } = require('./irrigation-treatment-watering');
 const { queuedRowInFlight, QUEUED_IN_FLIGHT_MS, ABORTED_BEFORE_DISPATCH } = require('./email-template-library');
 const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const { wateringTimeLine } = require('./lawn-watering-time-line');
@@ -747,6 +747,7 @@ async function loadPriorWeekPlan({ customerId, weekEnding, home = null } = {}) {
     return {
       events: Number.isFinite(events) ? events : null,
       prescribedInches: ran && Number.isFinite(depth) ? Math.round(events * depth * 100) / 100 : 0,
+      ...countedVisit(plan),
     };
   } catch (err) {
     logger.warn(`[irrigation-week-plan] prior-week lookup failed for ${customerId}/${weekEnding}: ${err.message}`);

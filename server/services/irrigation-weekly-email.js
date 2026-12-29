@@ -35,7 +35,7 @@ const EmailTemplateLibrary = require('./email-template-library');
 const { contactEmailDeclines } = require('./contact-notification-prefs');
 const { optedInIrrigationContactRecipients, reconcileMissingContactCopies } = require('./irrigation-email-contacts');
 const { RECENT_WATER_IN_VISIT_SQL, verdictGuardKeys, withOrderDayFallback, applyWeeklyVerdictEnhancements } = require('./irrigation-weekly-verdict');
-const { LAWN_WATERING_VISITS_SQL, treatmentInputs, publishedTreatment } = require('./irrigation-treatment-watering');
+const { LAWN_WATERING_VISITS_SQL, treatmentInputs, publishedTreatment, withRainAnswers } = require('./irrigation-treatment-watering');
 const { buildIrrigationAdvice } = require('./service-report/irrigation-advice');
 const { decideWeekPlan, renderWeekPlanEmail, persistWeekPlan, markWeekPlanSent, hasSentWeekPlan, discardUnsentWeekPlan, weekPlanDeliveryState, planCategory, renewWeekPlanClaimWithRetry, loadPriorWeekPlan, loadCurrentWeekPlan, planBindsToService, samePolicy } = require('./irrigation-week-plan');
 
@@ -1468,7 +1468,7 @@ function weeklyInputsForCustomer(customer, { weekEnding, weekWeather, priorWeek 
     ...mowingAskKey(mowingAsk),
     ...verdictGuardKeys(customer, now),
     // A visit whose steps are known lifts that guard and is counted instead.
-    ...treatmentInputs(customer, { weekEnding, now, frozen: treatment }),
+    ...treatmentInputs(customer, { weekEnding, now, frozen: treatment, priorWeek }),
     now,
   };
 }
@@ -1717,7 +1717,7 @@ async function runWeeklyIrrigationEmailSweep({ now = null, clock = null, maxSend
         const currentDecision = snapshotArgs
           ? replayWeekPlanForCustomer(snapshotArgs, current)
           : buildWeeklyEmailDecision({
-            ...weeklyInputsForCustomer(current, { weekEnding, weekWeather, priorWeek, weekPlanEnabled: false, planWeekEnd, now: decisionInputs.now, rateTable: decisionInputs.rateTable, setupAskQuiet: decisionInputs.setupAskQuiet === true, mowingAsk: decisionInputs.mowingAsk === true }),
+            ...weeklyInputsForCustomer(current, { weekEnding, weekWeather, priorWeek, weekPlanEnabled: false, planWeekEnd, now: decisionInputs.now, rateTable: decisionInputs.rateTable, setupAskQuiet: decisionInputs.setupAskQuiet === true, mowingAsk: decisionInputs.mowingAsk === true, treatment: decisionInputs.treatmentWatering }),
             forecastRainInches, forecastEt0Inches,
           });
         if (!currentDecision || !isDeepStrictEqual(currentDecision.payload, decision.payload)) {
@@ -2013,7 +2013,7 @@ async function runWeeklyIrrigationEmailSweep({ now = null, clock = null, maxSend
         : await fetchServiceWeekWeather({ latitude: customer.latitude, longitude: customer.longitude, serviceDate: weekEnding, openMeteoRetry });
       const priorWeek = frozen ? { events: frozen.priorWeekEvents, prescribedInches: frozen.priorWeekPrescribedInches }
         : weekPlanEnabled ? await loadPriorWeekPlan({ customerId: customer.id, weekEnding, home: { addressLine1: customer.address_line1, addressLine2: customer.address_line2, city: customer.city, zip: customer.zip } }) : null;
-      const decisionInputs = weeklyInputsForCustomer(customer, {
+      const decisionInputs = weeklyInputsForCustomer(await withRainAnswers(customer, frozen), {
         weekEnding, weekWeather, priorWeek, weekPlanEnabled, planWeekEnd, now: saved ? new Date(saved.planAsOf) : planAsOf,
         // A published row keeps the table it was decided on; a new decision pins today's gate once for every pass below.
         rateTable: frozen ? storedRateTable(frozen) : resolveRateTable(),

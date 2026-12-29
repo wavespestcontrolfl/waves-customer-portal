@@ -7394,6 +7394,7 @@ module.exports = {
   loadServicePremise,
   reportScheduleUnconfirmed,
   buildReportWeekPlan,
+  lawnWaterInRainStamp,
   freezeLawnWeekWeather,
   frozenWeekMatches,
   storedWeekFor,
