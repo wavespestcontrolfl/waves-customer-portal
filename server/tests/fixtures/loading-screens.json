@@ -55,7 +55,6 @@
   "client/src/pages/admin/TaxPage.jsx": 7,
   "client/src/pages/admin/accounting/ChartOfAccountsTab.jsx": 1,
   "client/src/pages/admin/blog/PostList.jsx": 1,
-  "client/src/pages/admin/dashboard/KpiTile.jsx": 1,
   "client/src/pages/admin/email/EmailMailbox.jsx": 1,
   "client/src/pages/admin/knowledge-base/company-facts/CompanyFactsTab.jsx": 1,
   "client/src/pages/admin/knowledge/KnowledgeReader.jsx": 1,

@@ -106,9 +106,7 @@ function DashboardPageV2({ isMobile, mobileTab }) {
   }, []);
   const periodQS = period === "custom" && customRange
     ? `period=custom&from=${customRange.from}` : `period=${period}`;
-  const { values, errors, pending, refreshing, refresh, old } = useDashboardData(
-    isMobile ? mobileTab : "all", periodQS,
-  );
+  const { values, errors, pending, refreshing, refresh, old } = useDashboardData(isMobile ? mobileTab : "all", periodQS);
   const {
     data, kpis, compare, mrrTrend, cohort, capAlloc,
     callsBySource, leadsBySource, channelMix, leadFunnel, serviceLines,
