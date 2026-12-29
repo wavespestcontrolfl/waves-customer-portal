@@ -48,8 +48,9 @@ async function loadStayReasons(conn, run) {
       .whereNot({ action: 'skipped' })
       .orderBy([{ column: 'created_at' }, { column: 'id' }])
       .select('id', 'scheduled_service_id', 'action', 'reason_code');
+    // A grouped visit's siblings move with it and get no 'changed' row; the move stamps every row it moved (apply.js stampMovedRow).
+    const moved = new Set((await conn('scheduled_services').where({ last_auto_dispatch_run_id: run.id }).select('id')).map((r) => String(r.id)));
     const last = new Map();
-    const moved = new Set();
     for (const row of rows) {
       const visit = String(row.scheduled_service_id || row.id);
       if (row.action === 'changed') moved.add(visit);
@@ -104,11 +105,12 @@ const PLANNER_HEAD = 'Multi-day planner (test only, nothing moved)';
 
 function formatPlannerLine(planner) {
   if (!planner || planner.status === 'off') return '';
-  if (planner.status !== 'shadow') return `${PLANNER_HEAD}: did not finish tonight.`;
+  // No baseline (savedDriveMin null): the planner ran out of time before it had looked at the schedule.
+  if (planner.status !== 'shadow' || (!planner.degraded && planner.savedDriveMin == null)) return `${PLANNER_HEAD}: did not finish tonight.`;
   if (planner.degraded) return `${PLANNER_HEAD}: no estimate tonight, because a safety check could not be read.`;
   const moves = planner.moves.length;
   if (!moves) return `${PLANNER_HEAD}: found no move worth making in the next 30 days.`;
-  return `${PLANNER_HEAD}: moving ${moves} visit${moves === 1 ? '' : 's'} to other days would save about ${Math.round(Number(planner.savedDriveMin) || 0)} min of driving in total over the next 30 days.`;
+  return `${PLANNER_HEAD}: moving ${moves} visit${moves === 1 ? '' : 's'} to other days would save about ${Math.round(planner.savedDriveMin)} min of driving in total over the next 30 days.`;
 }
 
 module.exports = { STAY_TEXT, loadStayReasons, formatStayLine, logStayReasons, runPlannerPreview, formatPlannerLine };

@@ -13,8 +13,8 @@ const data = (over = {}) => ({
 const compose = (over) => _private.composeNightlyAuditEmail(data(over));
 const REASONS = [{ code: 'NO_DRIVE_SAVING', count: 50 }, { code: 'NO_VALID_SLOT', count: 20 }, { code: 'SAME_TECH_CO_VISIT_KEPT', count: 10 }, { code: 'WITHIN_73H', count: 1 }];
 const PLAN = { status: 'shadow', degraded: false, moves: [{}, {}], savedDriveMin: 216.4 };
-const connFor = (rows) => () => {
-  const q = { select: async () => { if (rows instanceof Error) throw rows; return rows; } };
+const connFor = (rows, stamped = []) => (table) => {
+  const q = { select: async () => { if (rows instanceof Error) throw rows; return table === 'scheduled_services' ? stamped.map((id) => ({ id })) : rows; } };
   for (const m of ['where', 'whereNot', 'orderBy']) q[m] = () => q;
   return q;
 };
@@ -43,6 +43,11 @@ describe('why checked visits stayed, and the planner estimate', () => {
     ]);
   });
 
+  test('a sibling that moved with its group is not counted as staying', async () => {
+    const rows = [row(1, 'changed', 'CHANGE_APPLIED', 'head'), row(2, 'no_change', 'SUPERSEDED_DURING_RUN', 'sibling'), row(3, 'no_change', 'NO_VALID_SLOT', 'other')];
+    expect(await loadStayReasons(connFor(rows, ['head', 'sibling']), { id: 'r1' })).toEqual([{ code: 'NO_VALID_SLOT', count: 1 }]);
+  });
+
   test('a failed read says so; nothing checked adds no line', async () => {
     jest.spyOn(logger, 'warn').mockImplementation(() => {});
     expect(await loadStayReasons(connFor(new Error('down')), { id: 'r1' })).toBeNull();
@@ -55,6 +60,7 @@ describe('why checked visits stayed, and the planner estimate', () => {
     expect(formatPlannerLine(undefined)).toBe('');
     expect(formatPlannerLine({ ...PLAN, degraded: true })).toMatch(/no estimate tonight/);
     expect(formatPlannerLine({ ...PLAN, moves: [] })).toMatch(/found no move worth making/);
+    expect(formatPlannerLine({ ...PLAN, moves: [], savedDriveMin: null, timedOut: true })).toMatch(/did not finish tonight/);
     expect(formatPlannerLine({ status: 'failed' })).toMatch(/did not finish tonight/);
   });
 
