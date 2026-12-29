@@ -2357,6 +2357,31 @@ describe('the plan\'s opt-in products', () => {
     expect(within(editorFor('Green Granules')).getByText('Granular product: apply on a spreader visit, not from the hose pass.')).toBeTruthy();
   });
 
+  // Owner 2026-12-29: "the month's products or protocols should be for recurring lawn care services".
+  describe('the order of a tab', () => {
+    const counted = (id, name) => ({ id, name, category: 'fertilizer', formulation: 'granular', service_lines: ['lawn'], inventory_on_hand: 9 });
+    const catalog = [counted('bbbbbbbb-0000-4000-8000-0000000000b1', 'Ace Feed'), counted('bbbbbbbb-0000-4000-8000-0000000000b2', 'Mid Feed'), counted('bbbbbbbb-0000-4000-8000-0000000000b3', 'Zed Feed')];
+    const cards = async (plannedProducts, extra = {}) => {
+      await openSheet({ request: makeRequest({ ctx: context({ ...extra, plannedProducts }) }), props: { catalog } });
+      productCard('Ace Feed');
+      return [...document.querySelectorAll('.tech-product-card .tech-visit-product-name')].map((el) => el.textContent);
+    };
+
+    test('a recurring lawn with no program has the month\'s products first, and nothing is picked for it', async () => {
+      expect(await cards({ source: 'plan', items: [], addOns: [], month: 10, monthProductIds: [catalog[2].id, catalog[1].id] })).toEqual(['Zed Feed', 'Mid Feed', 'Ace Feed']);
+      for (const { name } of catalog) expect(onLawnVisit(name)).toBe(false);
+    });
+
+    test('one of them held for this lawn is not put first', async () => {
+      const held = { source: 'plan', items: [], addOns: [], month: 10, monthProductIds: [catalog[2].id, catalog[1].id], group11HeldProductIds: [catalog[2].id] };
+      expect(await cards(held)).toEqual(['Mid Feed', 'Ace Feed', 'Zed Feed']);
+    });
+
+    test('a one-time lawn goes by stock and name', async () => {
+      expect(await cards({ source: null, items: [], addOns: [] })).toEqual(['Ace Feed', 'Mid Feed', 'Zed Feed']);
+    });
+  });
+
   test('a tapped add-on opens with the plan\'s amount and method, marked from the protocol, sends the plan rate, and is never a skipped plan product', async () => {
     await openSheet({ request: makeRequest({ ctx: withAddOns() }) });
     tapCard('Green Granules');

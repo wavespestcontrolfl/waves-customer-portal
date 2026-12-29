@@ -482,6 +482,17 @@ describe('buildLawnFastContext', () => {
       expect(buildPlanForService).toHaveBeenCalledTimes(1);
       expect(ctx.plannedProducts).toEqual({ source: 'plan', items: [], addOns: [], month: 10 });
     });
+
+    // Owner 2026-12-29: every recurring lawn has the month's products first, and nothing is picked for it.
+    test('a recurring lawn with no program names the month\'s products for the order of its tabs, less a take-all fungicide', async () => {
+      const line = (id, raw) => ({ product: { id, name: raw }, raw });
+      buildPlanForService.mockResolvedValue({ completionDefaults: { eligible: false, items: [], addOns: [], monthLines: [line(P_GRAN, 'Feed'), line(P_HERB, 'Weed spray'), line(P_UN, 'Fungicide, mapped take-all areas')] } });
+      v13ProtocolRows.mockReturnValue(new Map([[P_UN, { productId: P_UN, role: 'fungicide_spot', gates: {} }]]));
+      const ctx = await ctxFor(PROFILE(), null);
+      v13ProtocolRows.mockReturnValue(new Map());
+      expect(ctx.plannedProducts).toMatchObject({ source: 'plan', items: [], addOns: [], monthProductIds: [P_GRAN, P_HERB] });
+      expect((await ctxFor(PROFILE({ billingType: 'one_time', serviceKey: 'lawn_care_one_time' }), null)).plannedProducts).toEqual({ source: null, items: [], addOns: [] });
+    });
   });
 
   describe('Wrap-up', () => {

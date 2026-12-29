@@ -19,9 +19,9 @@
 //     (`methods`), the lawn re-service sheet's own control read as a dropdown
 //     (owner 2026-10-05); a planned row starts on the protocol's own application
 //     mode, an added one on its category's default.
-//     The products stand in four tabs (LawnProductTabs.jsx, owner 2026-12-28): Herbicide, Fungicide, Insecticide, Fertilizer, the
-//     month's own first (the plan's rows and the context's `plannedProducts.addOns`), then what is in stock, low, out. A tap saves
-//     one; the plan's are on already. Every card has Order (QuickOrder.jsx), and the surfactant is a box on the products that take it.
+//     The products stand in four tabs (LawnProductTabs.jsx, owner 2026-12-28): Herbicide, Fungicide, Insecticide, Fertilizer. On a
+//     recurring lawn the month's own are first (the plan's rows and the context's `plannedProducts.addOns`, or its `monthProductIds`
+//     where no program is assigned), then what is in stock, low, out. A tap saves one; the plan's are on already. Every card has Order (QuickOrder.jsx), and the surfactant is a box on the products that take it.
 //     An add-on is seeded from its plan item and is never recorded as a skipped plan product.
 //     Nobody types an amount on a fast complete (owner 2026-10-05): a row with no
 //     plan quantity is figured from the catalog's rate per 1,000 sq ft times
@@ -320,7 +320,7 @@ const SOD_RECORD_STALE_CODES = ['sod_record_changed', 'sod_not_this_home'];
 const SOD_UNSURE_MESSAGE = 'The sheet could not confirm the save. Tap the box again.';
 const SOD_REOPEN_MESSAGE = 'Saved. The sheet could not reload the holds. Close this visit and open it again.';
 // The parts of the context that come from the visit's plan: the re-read after the rooted tick replaces them together.
-const PLAN_CONTEXT_FIELDS = ['planned', 'addOns', 'addOnsMonth', 'plannedUnavailable', 'weedMix', 'chinch', 'tetrinoScout', 'guidedProductIds', 'takeAllProductIds', 'group11HeldProductIds', 'troubleAreas'];
+const PLAN_CONTEXT_FIELDS = ['planned', 'addOns', 'addOnsMonth', 'monthProductIds', 'plannedUnavailable', 'weedMix', 'chinch', 'tetrinoScout', 'guidedProductIds', 'takeAllProductIds', 'group11HeldProductIds', 'troubleAreas'];
 // A context re-read the sheet can rebuild from: the visit still takes this sheet, the plan was read, the sod record was checked.
 const sodRereadUsable = (next) => !!next && !next.loadError && !next.handoff && !next.blockedReason && !next.plannedUnavailable && !next.newSod?.unavailable;
 const SOD_REREAD_MESSAGE = 'Saved. The sheet could not reload the holds. Tap the box again.';
@@ -375,6 +375,8 @@ const optionalContextFields = (raw) => {
     troubleAreas: troubleAreasOf(data),
     takeAllProductIds: guideOn && Array.isArray(planned.takeAllProductIds) ? planned.takeAllProductIds : [],
     group11HeldProductIds: Array.isArray(planned.group11HeldProductIds) ? planned.group11HeldProductIds : [],
+    // A recurring lawn with no program to start from: the month's products to put first in the tabs.
+    monthProductIds: Array.isArray(planned.monthProductIds) ? planned.monthProductIds : [],
     newSod: newSodOf(data),
     fastCompletePhase1: fastCompletePhase1FromContext(data),
     oneBreathCloseout: data.oneBreathCloseout === true,
@@ -2191,7 +2193,8 @@ function useProductTaps({ ctx, catalog, products, surfactant }) {
 // The month's own products, in the program's order. One that is held, or for mapped take-all areas only, is never put first.
 const monthIdsOf = (ctx, gov) => [
   ...uniquePlanned(ctx.planned).map((item) => item.productId),
-  ...[...(ctx.addOns || []), ctx.chinch?.item].filter(Boolean).map((item) => item.productId).filter((id) => ![gov.held, gov.takeAll].some((set) => set.has(id.toLowerCase()))),
+  ...[...[...(ctx.addOns || []), ctx.chinch?.item].filter(Boolean).map((item) => item.productId), ...(ctx.monthProductIds || [])]
+    .filter((id) => ![gov.held, gov.takeAll].some((set) => set.has(id.toLowerCase()))),
 ];
 
 function ProductsSection({ ctx, request, newSod = null, weedMix, gov, rows, products, catalog, lawnSqft, lawnSize, guide = null, guideChecks = {}, onGuideCheck, locked, other, popover, inlineSearch, propertyAreasSlot }) {

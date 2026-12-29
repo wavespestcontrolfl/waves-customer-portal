@@ -898,12 +898,14 @@ async function loadPlan(svc, knex, tetrinoScout) {
   // Only May's row waits for the scouting record (tetrinoDecision); the backup row of another month has no scouting block.
   const tetrinoLine = [...withProduct(plan?.mixCalculator?.items), ...withProduct(plan?.mixCalculator?.conditionalOptions)]
     .find((item) => item.product?.name === TETRINO_NAME && item.tetrinoDecision);
+  const defaults = plan?.completionDefaults || {};
   return {
     plan,
     // The plan's own eligibility for this visit: the rule behind the items and the add-ons.
-    eligible: plan?.completionDefaults?.eligible === true,
-    items: withProduct(plan?.completionDefaults?.items),
-    addOns: withProduct(plan?.completionDefaults?.addOns),
+    eligible: defaults.eligible === true,
+    items: withProduct(defaults.items),
+    addOns: withProduct(defaults.addOns),
+    monthLines: withProduct(defaults.monthLines),
     tetrinoScout: tetrinoLine ? {
       offered: true,
       decision,
@@ -984,6 +986,15 @@ async function sheetPlanned({ plan, items, addOns }, knex) {
   };
 }
 
+// A recurring lawn with no WaveGuard tier has no program for its sheet to start with, and its month's own products still come first in the
+// tabs (owner 2026-12-29), less a take-all fungicide, which is for mapped areas only. `{ monthProductIds }`, or `{}`.
+function monthOrderOf({ plan, monthLines }) {
+  if (!monthLines.length) return {};
+  const candidates = monthLines.map((raw) => ({ raw, item: { line: raw.raw } }));
+  const takeAll = require('./lawn-treatment-guide').takeAllAddOns(candidates, require('./waveguard-plan-engine').v13ProtocolRows(plan?.protocol?.structured));
+  return { monthProductIds: candidates.filter((candidate) => !takeAll.includes(candidate)).map(({ raw }) => raw.product.id) };
+}
+
 /**
  * The visit's planned products with each one's watering rule: `{ source, items,
  * unavailable }`. Only a recurring program appointment has a plan: with the
@@ -1025,6 +1036,7 @@ async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoSc
       // substitute, the plan's mix and method), offered as one-tap add-ons, with
       // the protocol's own words for when they go down and the plan's gate notes.
       addOns: sheet.addOns,
+      ...monthOrderOf(loaded),
       ...(loaded.tetrinoScout ? { tetrinoScout: loaded.tetrinoScout } : {}),
       ...weed,
       ...chinch,
