@@ -19,8 +19,8 @@ const isOpen = (request) => !request.expires_at || new Date(request.expires_at) 
 const usable = (intent) => Boolean(intent) && REPLAYABLE.includes(intent.status) && !isRetiredSetupIntent(intent) && saveOnlyStampIsCurrent(intent);
 
 // 'open' | 'gone' (no such customer) | 'payer' (someone else pays the bill). An unreadable payer throws.
-async function accountState(customerId) {
-  const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'first_name');
+async function accountState(customerId, { database = db } = {}) {
+  const customer = await database('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'first_name');
   if (!customer) return { state: 'gone' };
   const payer = await require('./payer').resolveForInvoice({ customerId: String(customerId), throwOnError: true });
   return { state: payer?.payerId ? 'payer' : 'open', firstName: customer.first_name || null };
@@ -108,10 +108,10 @@ async function saveUnderClaim({ request, stripePaymentMethodId, setupIntentId, i
   return method ? { method } : { code: 'method_removed', retire: true };
 }
 
-async function refusalBefore(request) {
+async function refusalBefore(request, { database = db } = {}) {
   if (!isOpen(request)) return 'no_longer_needed';
   try {
-    const { state } = await accountState(request.customer_id);
+    const { state } = await accountState(request.customer_id, { database });
     if (state === 'gone') return 'not_found';
     return state === 'payer' ? 'no_longer_needed' : null;
   } catch (err) {
@@ -145,4 +145,4 @@ async function finishSaveOnlyCapture({ request, stripePaymentMethod, setupIntent
   }
 }
 
-module.exports = { VIA, loadPageData, finishSaveOnlyCapture };
+module.exports = { VIA, refusalBefore, loadPageData, finishSaveOnlyCapture };

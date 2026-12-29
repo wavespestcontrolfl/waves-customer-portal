@@ -1243,6 +1243,7 @@ async function alertNeedsReview({ customerId, requestId, reason }) {
 // Take the row for one completion. { final } = someone else has it or it is done: return that. Otherwise { claimStamp,
 // release(fields) }: release writes only while this worker still holds the row and answers how many rows it wrote.
 async function claimCompletion(request, setupIntentId) {
+  // The claim carries the terms hold: staff marking the link after this request was read lose no terms, the claim does.
   // The claim stamp is this worker's LEASE TOKEN (pre-push Codex P1): every
   // later write by this worker (revert, completed) is guarded on
   // updated_at = claimStamp, so a stale-lease adopter (which stamps its own
@@ -1250,7 +1251,7 @@ async function claimCompletion(request, setupIntentId) {
   // loser's writes affect 0 rows and report completion_in_progress.
   const claimStamp = new Date();
   let claimed = await db('appointment_card_requests')
-    .where({ id: request.id, status: 'pending' })
+    .where({ id: request.id, status: 'pending', in_person_terms_required: !!request.in_person_terms_required })
     .update({ status: 'completing', updated_at: claimStamp });
   if (claimed !== 1) {
     const fresh = await db('appointment_card_requests').where({ id: request.id }).first('id', 'status', 'updated_at', 'stripe_setup_intent_id');
@@ -1586,10 +1587,21 @@ function terminalOutcome(request, setupIntentId) {
   return null;
 }
 
-// A save-only link saves the card and stops.
-const finishCapture = (args) => (args.request.save_only
-  ? require('./save-only-card-link').finishSaveOnlyCapture(args)
-  : finishVerifiedCapture(args));
+// A link that holds for estimate terms saves nothing until they are recorded. A save-only link saves the card and stops.
+async function finishCapture(args) {
+  const held = await require('./in-person-handoff').assertTermsRecorded(args.request);
+  if (held) return { ok: false, code: held.code };
+  return args.request.save_only
+    ? require('./save-only-card-link').finishSaveOnlyCapture(args)
+    : finishVerifiedCapture(args);
+}
+
+// Can the customer still use this link? { ok } or { ok: false, code }.
+async function customerLinkStillOpen(request, options) {
+  if (!request.save_only) return standaloneLinkStillOpen(request, options);
+  const code = await require('./save-only-card-link').refusalBefore(request, options);
+  return { ok: !code, code };
+}
 
 async function completeAutopaySetupCapture({ request, setupIntentId, ip = null, userAgent = null }) {
   const terminal = terminalOutcome(request, setupIntentId);
@@ -1660,6 +1672,7 @@ module.exports = {
   setupLinkReuse,
   mintOrReuseRequest,
   claimCompletion,
+  customerLinkStillOpen,
   loadAutopaySetupPageData: (request, options = {}) => (request.save_only
     ? require('./save-only-card-link').loadPageData(request, options)
     : loadAutopaySetupPageData(request, options)),

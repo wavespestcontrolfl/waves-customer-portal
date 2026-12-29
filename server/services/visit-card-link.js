@@ -7,6 +7,8 @@
  *   annual prepay, monthly, one-time    the save-only page (save-only-card-link.js). The visit's page still comes first
  *                                       while the estimate booked with it needs its terms.
  *
+ * A customer's page shown for a visit whose estimate still needs its terms carries them (in-person-handoff.js).
+ *
  * Nobody is asked when someone else pays the bill. Technicians use it for visits of their own (the route checks), text
  * only when GATE_TECH_QUICK_LINK_TEXTS is on, and never turn on Auto Pay from a card saved earlier.
  */
@@ -18,6 +20,7 @@ const { stripSmsUrlScheme } = require('./messaging/sms-link-policy');
 const TEMPLATE_KEY = 'save_card_link';
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const RESEND_AFTER_MS = 60 * 1000;
+const tokenOf = (secureUrl) => secureUrl.split('/').pop();
 const skip = (reason) => ({ action: 'skipped', reason });
 
 // The visit's own page can no longer be used, so the customer's page takes over.
@@ -66,17 +69,22 @@ async function pageForVisit(visit, options) {
   const paid = await someoneElsePays(visit);
   if (paid) return skip(paid);
   const autopay = require('./autopay-setup-link').billingLaneSupported(customer);
-  if (autopay || await require('./in-person-handoff').visitNeedsTerms(visit.id)) {
+  const { visitNeedsTerms, markCustomerLinkTerms } = require('./in-person-handoff');
+  const terms = await visitNeedsTerms(visit.id);
+  if (autopay || terms) {
     const own = await visitPage(visit, options);
     // The customer is saving a card on it right now: never a second page.
     if (own.status === 'completing') return skip('completion_in_progress');
     if (own.action === 'link_created' || !VISIT_PAGE_IS_OVER.test(String(own.reason || ''))) return own;
   }
-  return autopay ? autopayPage(customer.id, options) : saveOnlyPage(customer.id);
+  const link = await (autopay ? autopayPage(customer.id, options) : saveOnlyPage(customer.id));
+  // The customer's page takes over the terms with it: it shows them and holds the card save until they are accepted.
+  if (terms && link.action === 'link_created' && !await markCustomerLinkTerms(tokenOf(link.secureUrl), visit.id)) return skip('completion_in_progress');
+  return link;
 }
 
 const requestFor = (secureUrl) => db('appointment_card_requests')
-  .where({ token: secureUrl.split('/').pop() }).first('id', 'customer_id', 'sent_at');
+  .where({ token: tokenOf(secureUrl) }).first('id', 'customer_id', 'sent_at');
 
 const mayText = (technician) => !technician || require('../config/feature-gates').techQuickLinkTextsLive();
 

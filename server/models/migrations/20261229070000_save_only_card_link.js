@@ -3,7 +3,8 @@
 /**
  * Card screen (owner 2026-12-29, "Okay, go ahead and build this"): a customer on annual prepay, monthly dues or a
  * one-time job saves a card from the same /secure link, and nothing turns Auto Pay on. `save_only` marks that kind of
- * customer link. The text is the one the card screen sends for a link that belongs to no visit; its words hold for the
+ * customer link. `terms_visit_id` is the visit whose estimate terms a customer link holds for
+ * (in_person_terms_required), once the visit's own card page is over. The text is the one the card screen sends for a link that belongs to no visit; its words hold for the
  * Auto Pay page and the save-only page alike. Nothing reads either until GATE_IN_PERSON_CARD is on.
  */
 const TABLE = 'appointment_card_requests';
@@ -16,7 +17,10 @@ const TEMPLATE = {
 
 exports.up = async function up(knex) {
   if (await knex.schema.hasTable(TABLE) && !(await knex.schema.hasColumn(TABLE, COLUMN))) {
-    await knex.schema.alterTable(TABLE, (t) => { t.boolean(COLUMN).notNullable().defaultTo(false); });
+    await knex.schema.alterTable(TABLE, (t) => {
+      t.boolean(COLUMN).notNullable().defaultTo(false);
+      t.uuid('terms_visit_id').references('id').inTable('scheduled_services').onDelete('SET NULL');
+    });
   }
   if (!(await knex.schema.hasTable('sms_templates'))) return;
   await knex('sms_templates')
@@ -25,9 +29,9 @@ exports.up = async function up(knex) {
 };
 
 // The text stays: the row may hold an office edit by then, and nothing reads it without the sender. Open save-only
-// links go first: without the column they would read as Auto Pay links.
+// links and links that hold for terms go first: without the columns they would read as plain Auto Pay links.
 exports.down = async function down(knex) {
   if (!(await knex.schema.hasTable(TABLE)) || !(await knex.schema.hasColumn(TABLE, COLUMN))) return;
-  await knex(TABLE).where({ [COLUMN]: true }).whereIn('status', ['pending', 'completing']).update({ status: 'expired' });
-  await knex.schema.alterTable(TABLE, (t) => { t.dropColumn(COLUMN); });
+  await knex(TABLE).where((q) => q.where({ [COLUMN]: true }).orWhereNotNull('terms_visit_id')).whereIn('status', ['pending', 'completing']).update({ status: 'expired' });
+  await knex.schema.alterTable(TABLE, (t) => { t.dropColumn(COLUMN); t.dropColumn('terms_visit_id'); });
 };

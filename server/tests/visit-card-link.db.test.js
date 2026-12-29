@@ -49,6 +49,7 @@ postgres('the card screen, against migrated PostgreSQL', () => {
     const { gates } = require('../config/feature-gates');
     gates.completionAutopayCharge = true;
     gates.acceptAchCapture = false;
+    gates.estimateAcceptanceTerms = true;
   });
   beforeEach(() => { mockSend.mockClear(); mockStripe.savePaymentMethod.mockClear(); delete process.env.GATE_TECH_QUICK_LINK_TEXTS; });
   afterEach(async () => {
@@ -58,6 +59,9 @@ postgres('the card screen, against migrated PostgreSQL', () => {
     await db('appointment_card_requests').whereIn('customer_id', ids).del();
     await db('payment_methods').whereIn('customer_id', ids).del();
     await db('scheduled_services').whereIn('id', visits.splice(0)).del();
+    await db('estimate_acceptances').whereIn('customer_id', ids).del();
+    await db('audit_log').where({ action: 'estimate.acceptance_terms.card_page' }).whereIn('actor_id', ids).del();
+    await db('estimates').whereIn('customer_id', ids).del();
     await db('customers').whereIn('id', ids).del();
   });
   afterAll(() => db.destroy());
@@ -220,6 +224,48 @@ postgres('the card screen, against migrated PostgreSQL', () => {
     await require('../services/payment-method-consents').recordConsent({ customerId: visit.customer_id, paymentMethodId: method.id, stripePaymentMethodId: pm, source: 'portal_add_card', methodType: 'card' });
     expect(await screen.cardLinkForVisit(visit, technician)).toEqual({ action: 'skipped', reason: 'saved_card_on_file' });
     expect((await db('customers').where({ id: visit.customer_id }).first()).autopay_enabled).not.toBe(true);
+  });
+
+  test.each([
+    ['pays per visit', { billing_mode: 'per_application' }, false],
+    ['one-time', { billing_mode: 'one_time' }, true],
+  ])('%s, on site with the estimate terms still open: the page shows them and saves no card until they are accepted', async (_name, fields, saveOnly) => {
+    const visit = await visitFor(fields, { status: 'on_site', scheduled_date: TODAY });
+    const [estimate] = await db('estimates').insert({
+      customer_id: visit.customer_id, status: 'accepted', token: randomUUID(), customer_name: 'Synthetic Cardless',
+      estimate_data: JSON.stringify({ result: { recurring: { services: [{ name: 'Pest Control', service: 'pest_control', mo: 40 }] } } }),
+    }).returning('*');
+    await db('scheduled_services').where({ id: visit.id }).update({ source_estimate_id: estimate.id });
+    const link = await screen.cardLinkForVisit(visit);
+    expect(link).toMatchObject({ action: 'link_created', page: 'customer', saveOnly });
+
+    const { buildTermsPayload, recordCardPageTerms } = require('../services/in-person-handoff');
+    const data = await open(link);
+    const { terms, consumerNotice } = await buildTermsPayload({ token: tokenOf(link), data });
+    expect(terms.lines.length).toBeGreaterThan(0);
+    const intent = enterCard(data);
+    const complete = () => page.completeSecureCardCapture({ token: tokenOf(link), setupIntentId: intent.id });
+    expect(await complete()).toEqual({ ok: false, code: 'terms_required' });
+    expect(await require('../services/autopay-setup-link').completeAutopaySetupCaptureFromWebhook(intent)).toEqual({ ok: false, code: 'terms_required' });
+    expect(mockStripe.savePaymentMethod).not.toHaveBeenCalled();
+
+    expect(await recordCardPageTerms({
+      request: await rowOf(link), termsVersion: terms.version, termsScope: terms.scope, consumerNoticeShown: Boolean(consumerNotice),
+    })).toEqual({ ok: true, recorded: true });
+    expect(await buildTermsPayload({ token: tokenOf(link), data })).toBeNull();
+    expect((await db('estimates').where({ id: estimate.id }).first()).terms_version).toBe(terms.version);
+    expect(await complete()).toMatchObject({ ok: true });
+    expect(mockStripe.savePaymentMethod).toHaveBeenCalledTimes(1);
+  });
+
+  test('staff marking the terms while a card save is starting: the save does not go through', async () => {
+    const visit = await visitFor({ billing_mode: 'one_time' });
+    const link = await screen.cardLinkForVisit(visit);
+    const before = await rowOf(link);
+    expect(await require('../services/in-person-handoff').markCustomerLinkTerms(tokenOf(link), visit.id)).toBe(true);
+    const claim = await require('../services/autopay-setup-link').claimCompletion(before, 'seti_x');
+    expect(claim.final).toEqual({ ok: false, code: 'completion_in_progress' });
+    expect((await rowOf(link)).status).toBe('pending');
   });
 
   test("one customer's screen never reads another customer's link", async () => {

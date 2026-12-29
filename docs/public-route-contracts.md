@@ -10580,7 +10580,11 @@ save-only text it renders); for these rows only, another version or none gets th
 records what the customer saw in the audit log and writes no payment-method consent;
 `/replace-intent` is refused with `request_closed`. `secured` renders while the saved
 method still exists. A row closes when the customer is archived or someone else becomes
-the payer. Rows without the flag are byte-identical to before.
+the payer. **Terms on a customer's link (same gate):** when staff open the card screen for
+a visit whose own card page is over (on site, past or unpriced) and whose estimate still
+needs its terms, the customer's link (save-only or Auto Pay) is marked
+`in_person_terms_required` with `terms_visit_id`, and `terms`, `consumerNotice`,
+`/accept-terms` and the `/complete` refusal below apply to it for that visit. Rows without the flag are byte-identical to before.
 **Estimate terms at the table (Book at the Table, `GATE_IN_PERSON_CARD`, owner
 2026-11-02):** when staff open the in-person card step for a visit whose estimate
 they accepted but that records no acceptance terms, the visit's pending request is
