@@ -99,8 +99,8 @@ export function usePhoneListPosition(outlet, tab, place, ready, options) {
 }
 
 // Remembers a list that came from the server, for the next time its tab opens.
-export function useKeepLastList(key, list, fresh) {
-  useEffect(() => { if (fresh) keepLastList(key, list); }, [key, list, fresh]);
+export function useKeepLastList(key, list, fresh, { anyWidth = false } = {}) {
+  useEffect(() => { if (fresh) keepLastList(key, list, { anyWidth }); }, [key, list, fresh, anyWidth]);
 }
 
 const stopTap = (event) => { event.preventDefault(); event.stopPropagation(); };

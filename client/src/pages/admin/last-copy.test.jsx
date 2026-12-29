@@ -5,12 +5,13 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import CustomersPageV2 from './CustomersPageV2';
 import AdminInvoicesPage from './AdminInvoicesPage';
 import InventoryPage from './InventoryPage';
 import AgentControlCenterTab from './agents/AgentControlCenterTab';
 import { makeData } from './agents/modelDraft.fixture';
 import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
-import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
+import { _resetAdminReadCacheForTests, readLastList } from '../../lib/adminReadCache';
 
 vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
 
@@ -80,6 +81,48 @@ describe('Invoices', () => {
     await letGo(LIST, json({ error: 'down' }, 500));
     expect(await screen.findByText('Could not load invoices')).toBeInTheDocument();
     expect(screen.queryByText(/Sample Client/)).toBeNull();
+  });
+});
+
+describe('Customers', () => {
+  const LIST = '/api/admin/customers';
+  const customers = (firstName) => ({ customers: [{ id: 'customer-1', firstName, lastName: 'Client', address: '10 Palm Ave, Naples FL 34102' }], total: 1, totalPages: 1 });
+  const openCustomers = () => open('/admin/customers', <CustomersPageV2 />);
+
+  it('keeps the search field while the first list loads', async () => {
+    wait(LIST);
+    openCustomers();
+    expect(screen.getByRole('searchbox')).toBeEnabled();
+    expect(screen.getByText('Loading customers…')).toBeInTheDocument();
+    expect(screen.queryByText('No customers found')).toBeNull();
+    await waitFor(() => expect(waiting[LIST]).toHaveLength(1));
+    await letGo(LIST, json(customers('Avery')));
+    expect(await screen.findByText(/Avery Client/)).toBeInTheDocument();
+  });
+
+  it('shows the last rows at once, locked, then the new ones', async () => {
+    answers[LIST] = customers('Avery');
+    openCustomers();
+    await screen.findByText(/Avery Client/);
+    cleanup();
+    wait(LIST);
+    openCustomers();
+    expect(screen.getByText(/Avery Client/).closest('fieldset')).toBeDisabled();
+    await waitFor(() => expect(waiting[LIST]).toHaveLength(1));
+    await letGo(LIST, json(customers('Blair')));
+    expect((await screen.findByText(/Blair Client/)).closest('fieldset')).toBeEnabled();
+    expect(screen.queryByText(/Avery Client/)).toBeNull();
+  });
+
+  it('never keeps the rows on screen as the answer to a new search', async () => {
+    answers[LIST] = customers('Avery');
+    openCustomers();
+    await screen.findByText(/Avery Client/);
+    wait(LIST);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'blair' } });
+    expect(readLastList('customers:' + JSON.stringify(['blair', 'all', 'lastName', 'asc', 100, 1, 'directory']), { anyWidth: true })).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+    expect(screen.getByText(/Avery Client/)).toBeInTheDocument();
   });
 });
 

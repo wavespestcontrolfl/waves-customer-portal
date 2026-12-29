@@ -351,6 +351,7 @@ function customerListPath({ search, section, sortBy, sortDir, page, pageSize }, 
   return `/admin/customers?${params.toString()}`;
 }
 
+const ANY_WIDTH = { anyWidth: true };
 const lastListKey = (query) => `customers:${query}`;
 const customerQueryOf = ({ search, section, sortBy, sortDir, pageSize, page }, view) =>
   JSON.stringify([search, section, sortBy, sortDir, pageSize, page, view]);
@@ -536,19 +537,20 @@ function useDirectoryState(options, {
     };
   }, [query]);
 
-  const pending = isMobile && options.active && settledQuery !== query;
+  const unanswered = settledQuery !== query;
+  const pending = isMobile && options.active && unanswered;
   const ready = !pending && options.ready;
   useTabReady("customers", options.active, ready);
-  useAdminTableScroll({ ...options, ready });
   const place = savedList?.options.query === query ? savedList : null;
-  useKeepLastList(lastListKey(query), list, options.active && ready);
-  const last = pending ? readLastList(lastListKey(query)) : null;
+  // Until the server answers, the rows on screen belong to the query before: never keep them as this one's.
+  useKeepLastList(lastListKey(query), list, options.active && ready && !unanswered, ANY_WIDTH);
+  const last = options.active && unanswered ? readLastList(lastListKey(query), ANY_WIDTH) : null;
+  useAdminTableScroll({ ...options, ready: ready || Boolean(last) });
   usePhoneListPosition(outlet, "customers", place, options.active && (ready || Boolean(last)), { query, tableState });
   return {
-    initialLoad: !pending && loading,
     held: Boolean(last),
     list: last || list,
-    preview: pending && !last && <DirectoryPreview onOpen={onOpen}
+    preview: (pending || loading) && !last && <DirectoryPreview onOpen={onOpen}
       customers={sameDirectory(settledQuery, query) ? list.customers : []} search={tableState.search} />,
   };
 }
@@ -840,14 +842,6 @@ export default function CustomersPageV2() {
         return 0;
       });
   const sorted = [...sortedExact, ...approximateCustomers];
-
-  if (directory.initialLoad) {
-    return (
-      <div className="p-16 text-center text-ui-body text-ink-secondary">
-        Loading customers…
-      </div>
-    );
-  }
 
   const directoryOptions = {
     sortDir,
