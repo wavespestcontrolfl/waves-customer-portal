@@ -599,9 +599,10 @@ function AppointmentPageInner({ token }) {
           <span style={{ flex: 1, fontSize: 16, fontWeight: 600, color: S.text, lineHeight: 1.3 }}>
             {formatDateLabel(appt.date)}
             {appt.arrivalWindow ? (
-              <small style={{ display: 'block', fontSize: 14, fontWeight: 500, color: S.body }}>
-                2-hour arrival window · {appt.arrivalWindow}
-              </small>
+              <>
+                <span style={{ display: 'block' }}>{appt.arrivalWindow}</span>
+                <small style={{ display: 'block', fontSize: 14, fontWeight: 500, color: S.body }}>2-hour arrival window</small>
+              </>
             ) : null}
             {/* GATE_DAY_ONLY_PROMISE: the customer was told only the day, so the server sends no hour. */}
             {!appt.arrivalWindow && appt.day_only ? (
