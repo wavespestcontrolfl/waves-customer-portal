@@ -46,7 +46,7 @@ jest.mock('../utils/datetime-et', () => ({
 
 const CallAttribution = require('../services/ads/call-attribution');
 const { resolveCampaignId } = CallAttribution._private;
-const { inferServiceLine, inferSpecificService, inferServiceBucket } = require('../utils/service-line-infer');
+const { inferServiceLine, inferSpecificService, inferServiceBucket, reportedService } = require('../utils/service-line-infer');
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -75,6 +75,24 @@ describe('shared service-line inference (utils/service-line-infer)', () => {
     expect(inferServiceLine('Lawn Pest Control')).toBe('lawn');
     expect(inferSpecificService('Lawn Pest Control')).toBe('lawn_pest_control');
     expect(inferServiceBucket('Lawn Pest Control')).toBe('one_time_entry');
+  });
+
+  test('termite bonds, lawn care and rodents are not quarterly pest, and stay in the recurring bucket', () => {
+    const asked = ['Termite Bond (Quarterly, 5-Year Term)', 'Termite Inspection', 'Lawn Care Service', 'Rodent Control', 'Quarterly Pest Control Service'];
+    expect(asked.map(inferSpecificService)).toEqual(['termite_bond', 'termite_other', 'lawn_program', 'rodent_control', 'quarterly_pest']);
+    expect(asked.map(inferServiceBucket)).toEqual(Array(5).fill('recurring'));
+    expect(inferSpecificService('Termite Trenching')).toBe('termite_trenching');
+  });
+
+  test('an old row stored as quarterly pest is reported as what its lead asked for', () => {
+    const old = (service_line) => ({ service_line, specific_service: 'quarterly_pest', service_bucket: 'recurring' });
+    const services = [[old('termite'), 'Termite Bond'], [old('termite'), undefined], [old('pest'), ''], [old('pest'), undefined], [old('pest'), 'Bed Bug Treatment']]
+      .map(([row, asked]) => reportedService(row, asked));
+    expect(services).toEqual([
+      { service: 'termite_bond', bucket: 'recurring' }, { service: 'termite_other', bucket: 'recurring' }, { service: 'unknown', bucket: 'unknown' },
+      { service: 'quarterly_pest', bucket: 'recurring' }, { service: 'bed_bug', bucket: 'high_ticket_specialty' },
+    ]);
+    expect(reportedService({ service_line: 'lawn', specific_service: 'lawn_program', service_bucket: 'recurring' }, '')).toEqual({ service: 'lawn_program', bucket: 'recurring' });
   });
 
   test('mosquito misting system is a distinct high-ticket lead identity, not the recurring barrier program (catalog 20260924000020)', () => {

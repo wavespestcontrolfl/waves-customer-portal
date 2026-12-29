@@ -354,6 +354,7 @@ const BUCKET_LABELS = {
   one_time_entry: "One-time entry",
   high_ticket_specialty: "High-ticket specialty",
   lawn_seasonal: "Lawn seasonal",
+  unknown: "No service named",
 };
 
 function ServiceBucketCard({ bucket }) {

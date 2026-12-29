@@ -9,6 +9,8 @@ const { sendCharts } = require('../services/chart-window');
 const { rankCapitalAllocation } = require('../services/capital-allocation');
 const { INTERNAL_TEST_CUSTOMERS } = require('../services/internal-test-customers');
 const { whereAdLead } = require('../services/ads/ad-results');
+const { reportedService } = require('../utils/service-line-infer');
+const { primaryServiceInterest } = require('../utils/lead-service-interest');
 
 // Lazy-load heavy Google Ads modules (~87MB) — only loaded on first request
 let _BudgetManager, _CampaignAdvisor, _googleAds;
@@ -950,7 +952,7 @@ router.post('/call-bridge/apply', requireAdmin, async (req, res, next) => {
 // search, a friend or the website cost no ad money and say nothing about what the ads bring in.
 const paidLeadsSince = (since) => db('ad_service_attribution as asa').where('asa.lead_date', '>=', since)
   .modify(whereAdLead).modify(applyAttributionExclusions, LSA_SUMMARY_EXCLUDE)
-  .orderBy('asa.lead_date', 'desc').select('asa.*');
+  .orderBy('asa.lead_date', 'desc').select('asa.*', 'l.service_interest as asked_for');
 
 // What to make of a kind of job. A kind without the number it is judged by gets no words.
 const BUCKET_VERDICTS = {
@@ -981,8 +983,7 @@ router.get('/service-lines', async (req, res, next) => {
     const byService = {};
 
     for (const a of attributions) {
-      const bucket = a.service_bucket || 'unknown';
-      const svc = a.specific_service || a.service_line || 'unknown';
+      const { service: svc, bucket } = reportedService(a, a.lead_id ? primaryServiceInterest(a.asked_for) : undefined);
 
       // Bucket aggregation
       if (!buckets[bucket]) {

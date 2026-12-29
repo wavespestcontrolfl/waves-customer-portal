@@ -142,6 +142,16 @@ describe('GET /service-lines report window', () => {
   });
 });
 
+test('GET /service-lines gives termite bonds and leads that named no service their own lines', async () => {
+  const lead = (more) => ({ lead_date: etDateString(new Date()), lead_id: 'l', funnel_stage: 'lead', service_line: 'pest', specific_service: 'quarterly_pest', service_bucket: 'recurring', ...more });
+  mockTables.ad_service_attribution = [
+    lead({ service_line: 'termite', asked_for: 'Termite Bond' }), lead({ asked_for: null }), lead({ asked_for: 'Quarterly Pest Control Service + Lawn Care Service' }),
+  ];
+  const { body } = await get('/service-lines?period=7d');
+  expect(body.bySpecificService.map((s) => s.service).sort()).toEqual(['Quarterly Pest', 'Termite Bond', 'Unknown']);
+  expect(body.byBucket.map((b) => [b.bucket, b.leads]).sort()).toEqual([['recurring', 2], ['unknown', 1]]);
+});
+
 describe('Google Ads date ranges use ET dates', () => {
   test('gaqlDateRange at 9 PM ET ends on the ET date, not the UTC one', () => {
     // 2026-10-30T01:00Z = Oct 29, 9:00 PM EDT.
