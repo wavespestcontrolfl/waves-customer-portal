@@ -26,7 +26,7 @@ const COUNTY_URL = 'https://purchasingbids.charlottecountyfl.gov/ContractsCatalo
 const USER_AGENT = 'WavesBidDesk/1.0';
 const REQUEST_TIMEOUT_MS = 15 * 1000;
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
-// The group key every Charlotte County Purchasing template bid carries (detector.js groupKeys: agency, then title).
+// The group key every Charlotte County Purchasing template bid carries (detector.js charlotteKeys: agency, then bid number).
 const COUNTY_KEY_PREFIX = 'charlotte county purchasing division|';
 const CANDIDATE_LIMIT = 200;
 const FILE_NO = /^\d{2}-\d{3,4}$/;

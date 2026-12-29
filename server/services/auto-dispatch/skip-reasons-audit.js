@@ -49,6 +49,13 @@ const REASON_TEXT = {
 };
 const reasonText = (code) => REASON_TEXT[code] || String(code).toLowerCase().replace(/_/g, ' ');
 
+/** "20 first visit of a plan; 3 staff locked it", most first; codes with the same wording count together. */
+function countList(reasons, textOf) {
+  const counts = new Map();
+  for (const { code, count } of reasons) counts.set(textOf(code), (counts.get(textOf(code)) || 0) + count);
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([text, n]) => `${n} ${text}`).join('; ');
+}
+
 /** The run's skips as [{ code, count }], most first; [] without a run, null when the read failed (never fails the audit). */
 async function loadSkipReasons(conn, run) {
   if (!run) return [];
@@ -78,11 +85,9 @@ function formatSkipLine({ run, skipReasons }) {
   if (!skipped) return '';
   const head = `Why skipped (${skipped} of ${visits} visits)`;
   if (!skipReasons) return `${head}: the reasons could not be read.`;
-  const counts = new Map();
-  for (const { code, count } of skipReasons) counts.set(reasonText(code), (counts.get(reasonText(code)) || 0) + count);
   const missing = skipped - skipReasons.reduce((sum, r) => sum + r.count, 0);
-  if (missing > 0) counts.set('no reason recorded', (counts.get('no reason recorded') || 0) + missing);
-  return `${head}: ${[...counts].sort((a, b) => b[1] - a[1]).map(([text, n]) => `${n} ${text}`).join('; ')}.`;
+  const all = missing > 0 ? [...skipReasons, { code: 'NO_REASON_RECORDED', count: missing }] : skipReasons;
+  return `${head}: ${countList(all, reasonText)}.`;
 }
 
 /** One log line with the count per reason code, so the reasons can be read from the logs. */
@@ -93,4 +98,4 @@ function logSkipReasons({ run, skipReasons }, todayEt) {
   logger.info(`[auto-dispatch-audit] skips ${todayEt}: ${skipped} of ${visits} ${JSON.stringify(byCode)}`);
 }
 
-module.exports = { REASON_TEXT, loadSkipReasons, formatSkipLine, logSkipReasons };
+module.exports = { REASON_TEXT, reasonText, countList, loadSkipReasons, formatSkipLine, logSkipReasons };

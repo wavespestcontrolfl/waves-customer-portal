@@ -7,6 +7,7 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const DISMISSED_KEY = 'waves_call_screen_pop_dismissed';
 const SCREEN_POP_EVENT = 'dispatch:call_screen_pop';
 const SCREEN_POP_END_EVENT = 'dispatch:call_screen_pop_ended';
+const SCREEN_POP_CLEAR_EVENT = 'dispatch:call_screen_pop_cleared';
 const CLOSE_AFTER_HANGUP_MS = 15 * 60 * 1000; // the server's POST_HANGUP_GRACE_MS
 
 export function socketOrigin() {
@@ -88,7 +89,7 @@ function isOlderNews(call, shownId, shown) {
   return shown?.state !== 'ended' || Date.parse(call.started_at) <= Date.parse(shown.started_at);
 }
 
-function useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onConnect }) {
+function useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onCallCleared, onConnect }) {
   useEffect(() => {
     if (!enabled) return undefined;
     const token = getAdminAuthToken();
@@ -96,7 +97,7 @@ function useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onConnect }) 
     const origin = socketOrigin();
     const opts = { auth: { token }, transports: ['websocket', 'polling'], reconnection: true };
     const socket = origin ? io(origin, opts) : io(opts);
-    const handlers = { [SCREEN_POP_EVENT]: onCallPop, [SCREEN_POP_END_EVENT]: onCallEnd, connect: onConnect };
+    const handlers = { [SCREEN_POP_EVENT]: onCallPop, [SCREEN_POP_END_EVENT]: onCallEnd, [SCREEN_POP_CLEAR_EVENT]: onCallCleared, connect: onConnect };
     Object.entries(handlers).forEach(([event, handler]) => socket.on(event, handler));
     const unbind = bindStaffSocketTokenExpiry(socket);
     return () => {
@@ -104,7 +105,7 @@ function useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onConnect }) 
       unbind();
       socket.disconnect();
     };
-  }, [enabled, authEpoch, onCallPop, onCallEnd, onConnect]);
+  }, [enabled, authEpoch, onCallPop, onCallEnd, onCallCleared, onConnect]);
 }
 
 export default function useCallScreenPop(enabled) {
@@ -154,11 +155,11 @@ export default function useCallScreenPop(enabled) {
       const c = json.call;
       propertyIdRef.current = c.selected_property_id;
       setDetail(c);
-      show({ ...shownRef.current, call_id: c.call_id, state: c.state, started_at: c.started_at, ended_at: c.ended_at, caller_name: c.caller_name, caller_type: c.caller_type, office_line: c.office_line });
+      show({ ...shownRef.current, call_id: c.call_id, state: c.state, started_at: c.started_at, ended_at: c.ended_at, caller_name: c.caller_name, caller_type: c.caller_type, source: c.source, office_line: c.office_line });
     } catch { /* non-fatal */ } finally { if (seq === detailSeqRef.current) setLoadingDetail(false); }
   }, [show]);
 
-  const hydrateActive = useCallback(() => {
+  const hydrateActive = useCallback(({ openLive = true } = {}) => {
     if (!enabled) return;
     activeAbortRef.current?.abort();
     const controller = new AbortController();
@@ -173,7 +174,7 @@ export default function useCallScreenPop(enabled) {
       if (!next || isOlderNews(next, shownId, calls.find((c) => c.call_id === shownId) || shownRef.current)) { void loadDetail(shownId, propertyIdRef.current); return; }
       show(next);
       if (shownId === next.call_id) return;
-      if (next.state !== 'ended') setOpen(true);
+      if (openLive && next.state !== 'ended') setOpen(true);
       void loadDetail(next.call_id);
     }).catch(() => {});
   }, [enabled, loadDetail, show, withHangup]);
@@ -221,8 +222,6 @@ export default function useCallScreenPop(enabled) {
     if (shownRef.current) show(shownRef.current, { keepLoading: true });
   }, [show, withHangup]);
 
-  useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onConnect: hydrateActive });
-
   const elapsedSec = useElapsedSec(activeCall);
 
   const dismiss = useCallback(() => {
@@ -232,16 +231,18 @@ export default function useCallScreenPop(enabled) {
     activeAbortRef.current?.abort();
     if (shownRef.current) { dismissedRef.current.add(shownRef.current.call_id); saveDismissed(dismissedRef.current); }
     show(null); setLoadingDetail(false); setOpen(false);
-  }, [show]);
+    hydrateActive({ openLive: false }); // a call this one was hiding comes back, on the bar only
+  }, [hydrateActive, show]);
   const expire = useCallback((callId) => {
     if (shownRef.current?.call_id !== callId) return;
     // A tapped banner's call is still loading: only the old card goes.
-    if (activeCallIdRef.current !== callId) { show(null, { keepLoading: true }); return; }
-    // Closing stops any reconnect read still out, so ask again: it may hold a newer call.
-    dismiss();
-    hydrateActive();
-  }, [dismiss, hydrateActive, show]);
+    if (activeCallIdRef.current !== callId) show(null, { keepLoading: true }); else dismiss();
+  }, [dismiss, show]);
   useCloseAfterHangup(activeCall, openedFromLinkRef, expire);
+
+  // Labeled spam or a wrong number: it goes now, and the call it was hiding comes back.
+  const onCallCleared = useCallback(({ call_id: id }) => { dismissedRef.current.add(id); expire(id); }, [expire]);
+  useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onCallCleared, onConnect: hydrateActive });
 
   const selectProperty = useCallback((propertyId) => loadDetail(activeCall?.call_id, propertyId), [activeCall?.call_id, loadDetail]);
 

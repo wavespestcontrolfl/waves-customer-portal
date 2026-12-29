@@ -30,8 +30,10 @@ const {
 const {
   loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive,
 } = require('./morning-ops-audit-gap-checks');
+const { checkReportStock } = require('./morning-ops-stock-check');
 const { runAlertAuditChecks } = require('./morning-ops-alert-audit');
 const { runAgentAuditChecks } = require('./morning-ops-agent-audit');
+const { checkAdFillerRunning, checkPriceMatchStores } = require('./morning-ops-agent-results');
 const { runNumberChecks } = require('./number-checks');
 const { loadLsaSimulationLines } = require('./ads/lsa-simulation');
 
@@ -912,11 +914,14 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     }),
     await runCheck('agreed_not_booked', 'Agreed visits not booked', () => checkAgreedNotBooked(conn, nowDate)),
     await runCheck('ads_and_leads', 'Ad Filler & lead silence', () => checkAdsAndLeads(conn, nowDate)),
+    await runCheck('ad_filler_running', 'Ad Filler campaigns paused in Google', () => checkAdFillerRunning(conn)),
+    await runCheck('price_match_stores', 'Price Match stores with no price', () => checkPriceMatchStores(conn, nowDate)),
     await runCheck('paid_lead_waits', 'Paid ad leads waiting for a call back', () => checkPaidLeadWaits(conn, nowDate)),
     await runCheck('review_waits', 'Google reviews with no reply', () => checkReviewWaits(conn, nowDate)),
     await runCheck('review_reply_wording', 'Automatic Google reply wording', () => checkReviewReplyWording(conn, nowDate)),
     await runCheck('ai_spend_total', 'AI spend for the day', () => checkAiSpend(conn, nowDate)),
     await runCheck('spend_and_crons', 'AI spend & cron health', () => checkSpendAndCrons(conn, nowDate)),
+    await runCheck('report_stock', 'Service reports & stock', () => checkReportStock(conn, nowDate)),
     await runCheck('code_not_live', 'Finished code not live', () => checkCodeNotLive(nowDate)),
     await runCheck('unread_critical_bells', 'Unread critical bells (>3d)', () => checkUnreadCriticalBells(conn, nowDate)),
     ...await runAlertAuditChecks(conn, nowDate, runCheck),

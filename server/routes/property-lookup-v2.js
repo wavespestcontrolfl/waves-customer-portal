@@ -6485,22 +6485,16 @@ async function stampCustomerServices(v1Input, options, lead) {
   return evidence;
 }
 
-// The technician walk-up wrapper refuses the office-only 4x shrub program before it calls the handler below; this
-// refuses it for a technician who posts here directly. Free termite station setup is an admin's choice too.
+// Free termite station setup is an admin's choice: refused for a technician who posts here directly.
 const { postedOperatorTermiteTerms, stampQuarterlyPestAtHome } = require('../services/pricing-engine/termite-operator-terms');
-function refuseOfficeOnlyProgramForTechnician(req, res, next) {
+function refuseTermiteTermsForTechnician(req, res, next) {
   if (req.techRole !== 'admin' && req.body?.operatorTermiteTerms) {
     return res.status(403).json({ error: 'Only an admin can waive the termite station setup.' });
   }
-  try {
-    if (req.techRole !== 'admin') require('../services/pricing-engine/operator-price-adjustments').assertNoOfficeOnlyProgram(req.body);
-    return next();
-  } catch (err) {
-    return res.status(err.status || 403).json({ error: err.message, code: err.code });
-  }
+  return next();
 }
 
-router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (req, res) => {
+router.post('/calculate-estimate', refuseTermiteTermsForTechnician, async (req, res) => {
   try {
     const { profile, selectedServices, options, lead, operatorSetupFeeWaiver, operatorFirstVisitDiscount } = req.body;
     if (!profile) return res.status(400).json({ error: 'Profile required' });

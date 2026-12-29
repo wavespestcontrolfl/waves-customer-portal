@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback } from "react";
 import AdminLink from "../../components/admin/AdminLink";
 import { ActionFeedback, Badge, Button, buttonStyles, Card as UiCard, UiSurface } from "../../components/ui";
+import AdsCampaignControls from "../../components/admin/AdsCampaignControls";
 import AdsHealthCard from "../../components/admin/AdsHealthCard";
 import { SourceLabel } from "../../components/admin/brandMarks";
 import ChartsTab from "../../components/dashboard/ChartsTab";
@@ -68,7 +69,7 @@ function statusBadgeMeta(status) {
   return { label: status || "Unknown", tone: "neutral" };
 }
 
-function CampaignRow({ campaign }) {
+function CampaignRow({ campaign, onChanged }) {
   const p = campaign.last7d || {};
   const roas = p.spend > 0 ? p.conversionValue / p.spend : NaN;
   const cpa = isCpaUnavailable(campaign) ? null : p.conversions > 0 ? p.spend / p.conversions : null;
@@ -105,14 +106,20 @@ function CampaignRow({ campaign }) {
           </div>
         ))}
       </div>
+      <AdsCampaignControls campaign={campaign} onChanged={onChanged} />
     </div>
   );
 }
 
-function CampaignsCard({ campaigns }) {
+function CampaignsCard({ campaigns, onChanged }) {
   const [showPaused, setShowPaused] = useState(false);
   const active = campaigns.filter((c) => c.status === "active");
   const paused = campaigns.filter((c) => c.status !== "active");
+  // A campaign just paused stays in view, with Start in reach.
+  const changed = (id, patch) => {
+    if (patch.status === "paused") setShowPaused(true);
+    onChanged(id, patch);
+  };
   const visible = active.length === 0 || showPaused ? [...active, ...paused] : active;
   return (
     <UiCard className="p-4 flex flex-col gap-3">
@@ -123,7 +130,7 @@ function CampaignsCard({ campaigns }) {
         </span>
       </div>
       <div className="flex flex-col">
-        {visible.map((c) => <CampaignRow key={c.id} campaign={c} />)}
+        {visible.map((c) => <CampaignRow key={c.id} campaign={c} onChanged={changed} />)}
       </div>
       {active.length > 0 && paused.length > 0 && (
         <div>
@@ -181,6 +188,7 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
       });
   }, []);
   useEffect(() => { load(); }, [load]);
+  const changeCampaign = (id, patch) => setCampaigns((list) => list.map((c) => (c.id === id ? { ...c, ...patch } : c)));
 
   // The charts, Ad health and Call matching each have their own read, so they
   // stay on screen when the campaigns read fails or returns nothing.
@@ -188,7 +196,7 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
     <UiSurface className="flex flex-col gap-5 pb-8">
       <ChartsTab path="/admin/ads/charts" usual="90d" slides={ppcSlides} />
       <CampaignsLoadState phase={phase} onRetry={load} />
-      {campaigns.length > 0 && <CampaignsCard campaigns={campaigns} />}
+      {campaigns.length > 0 && <CampaignsCard campaigns={campaigns} onChanged={changeCampaign} />}
       <AdsHealthCard />
       <CallMatchingRow onOpenCallBridge={onOpenCallBridge} />
     </UiSurface>

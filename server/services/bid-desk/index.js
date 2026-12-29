@@ -100,7 +100,7 @@ const ADDS_TO_EXISTING = new Set(['addendum', 'reminder']);
 // advertisement number, which never names new work, so a repeat joins the bid even after a decision and rings
 // nothing there (attachPatch: closed).
 const REPEAT_JOINS_DECIDED = new Set(['mfmp']);
-// Templates whose due date is a day with no hour (see autoConfirmsDate and patchInput).
+// Templates whose date is never confirmed by itself (see autoConfirmsDate).
 const DAY_ONLY_TEMPLATES = new Set(['mfmp']);
 const MFMP_SENDER_DOMAIN = 'dms.myflorida.com';
 
@@ -129,10 +129,10 @@ async function mfmpRepeatBid(trx, groupKey) {
   return hit ? trx('bid_opportunities').where({ id: hit.id }).first() : null;
 }
 
-// What a later email tells attachPatch. MFMP's Close Date names a day, not an hour: a repeat for the same Eastern day
-// is not a new date (an operator may have confirmed the agency's 2:00 PM), so it carries no date at all.
+// What a later email tells attachPatch. A date that names a day and no hour (MFMP, BuildingConnected) is not a new date
+// when the bid is already due that Eastern day (an operator may have confirmed 2:00 PM), so it carries no date at all.
 function patchInput(existing, parsed) {
-  if (!DAY_ONLY_TEMPLATES.has(parsed.template) || !parsed.due_at || !existing.due_at) return parsed;
+  if (!parsed.due_day_only || !existing.due_at) return parsed;
   if (etDateString(new Date(existing.due_at)) !== etDateString(new Date(parsed.due_at))) return parsed;
   return { ...parsed, due_at: null, due_source_line: null };
 }

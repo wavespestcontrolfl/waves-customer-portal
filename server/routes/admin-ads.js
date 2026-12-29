@@ -373,8 +373,10 @@ router.post('/campaigns/:id/budget', requireAdmin, async (req, res, next) => {
     // setBudget now performs the mode-aware Google push itself (editing the base
     // while a campaign is throttled must not blast the raw new base live), so the
     // route no longer pushes separately with the raw value.
-    const result = await getBudgetManager().setBudget(req.params.id, budget, req.body.reason || 'manual');
-    res.json(result);
+    // requireLivePush: Google takes it or nothing is saved, as with pause and enable below.
+    const result = await applyLive(() => getBudgetManager().setBudget(req.params.id, budget, req.body.reason || 'manual', { requireLivePush: true }), res);
+    if (result === APPLY_FAILED) return undefined;
+    return res.json(result);
   } catch (err) { next(err); }
 });
 

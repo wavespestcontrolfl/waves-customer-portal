@@ -210,13 +210,7 @@ describe('who is not offered the choice', () => {
     expect(engine.lineItems.some((line) => line.offerFourAndSix)).toBe(false);
   });
 
-  test('a technician, when it prices and when it saves, and the Intelligence Bar', () => {
-    const { assertNoOperatorPriceAdjustments: check } = require('../services/pricing-engine/operator-price-adjustments');
-    for (const payload of [
-      { options: BOTH },
-      { estimateData: { engineRequest: { options: BOTH } } },
-      { estimateData: { engineInputs: { services: { treeShrub: { offerFourAndSix: true } } } } },
-    ]) expect(() => check(payload)).toThrow(expect.objectContaining({ code: 'TECH_OFFICE_ONLY_PROGRAM', statusCode: 403 }));
+  test('the Intelligence Bar', () => {
     const { validateAgentEngineInput } = require('../services/intelligence-bar/estimate-tools')._private;
     expect(validateAgentEngineInput({ homeSqFt: 2000, services: { treeShrub: { offerFourAndSix: true } } })).toMatch(/Leave it out/);
     expect(validateAgentEngineInput({ homeSqFt: 2000, services: { treeShrub: {} } })).toBeNull();

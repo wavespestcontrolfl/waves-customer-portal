@@ -476,6 +476,17 @@ it.each([
   expect(await screen.findByText("Marked Plaza")).toBeInTheDocument();
 });
 
+it("quotes the line a due date was read from only while the date needs a check", async () => {
+  for (const [over, shown] of [[{}, true], [{ due_confirmed: true }, false], [{ due_confirmed: true, needs_date_confirmation: true }, true]]) {
+    const row = bid(over);
+    route({ "GET /admin/bid-desk/": () => reply({ bids: [row] }), "GET /admin/bid-desk/b1": () => reply({ bid: row, emails: [] }) });
+    renderPage("/?bid=b1");
+    await screen.findByText("Due:");
+    expect(screen.queryAllByText("Read from the email:")).toHaveLength(shown ? 1 : 0);
+    cleanup();
+  }
+});
+
 it("a SAM.gov bid shows its source, solicitation and notice link, and no email list", async () => {
   const samBid = bid({
     id: "s1", source: "sam_gov", project_title: "Pest Control Services, Sample Cemetery", gc_or_agency: "Sample Agency",

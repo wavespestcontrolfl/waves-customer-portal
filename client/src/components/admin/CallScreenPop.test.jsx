@@ -198,13 +198,13 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     expect(screen.getByText('Loading caller context...')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
 
-    // Dismissing while call-2 fetch is still in flight prevents late response from resurrecting call-2
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' }));
-    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+    // Dismissing while call-2 fetch is still in flight brings back the live call it was hiding, never call-2
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' })); });
+    expect(screen.getByTestId('call-screen-pop-bar')).toHaveTextContent('Tom Miller');
     await act(async () => {
       resolveSecond({ ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, call_id: 'call-2', caller_name: 'Jane Caller' } }) });
     });
-    expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
+    expect(screen.getByTestId('call-screen-pop-bar')).toHaveTextContent('Tom Miller');
   });
 
   it('prevents stale /active snapshot from overwriting a newer call and resyncs /active on socket reconnect', async () => {
@@ -341,6 +341,35 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
   });
 
+  it('shows a new caller\'s source on the bar and in the caller screen, and does not count the first call script as a question', async () => {
+    const detail = {
+      ...EXISTING_DETAIL, caller_type: 'new', caller_name: '+19415550101', customer: null, properties: [], open_visits: [], best_slots: [], previous_context: {},
+      source: { kind: 'google_business', label: 'Google Business, Parrish' },
+      open_questions: [{ kind: 'checklist', label: 'First call checklist', text: 'Ask for name.' }],
+    };
+    global.fetch = vi.fn(async (url) => ({ ok: true, json: async () => (url.endsWith('/active')
+      ? { ok: true, enabled: true, calls: [{ call_id: detail.call_id, state: 'live', started_at: detail.started_at, caller_name: detail.caller_name, caller_type: 'new', source: detail.source }] }
+      : { ok: true, enabled: true, call: detail }) }));
+    renderPop();
+    expect(await screen.findByText('First call checklist')).toBeInTheDocument();
+    const facts = [...screen.getByTestId('call-screen-pop-facts').querySelectorAll('.schedule-status-item')];
+    expect(facts.slice(1).map((el) => el.textContent)).toEqual(['+19415550101', 'Google Business, Parrish']);
+    expect(facts[1].querySelector('img')).toHaveAttribute('src', expect.stringContaining('google-business-profile'));
+    expect(within(screen.getByTestId('call-screen-pop-drawer')).getByText('Google Business, Parrish')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['notes on a lead', [{ kind: 'lead_note', label: 'Lead inquiry', text: 'Ants' }, { kind: 'lead_scope', label: 'Service interest', text: 'Pest' }]],
+    ['no open items', []],
+  ])('shows no question count for %s', async (_name, open_questions) => {
+    global.fetch = vi.fn(async (url) => ({ ok: true, json: async () => (url.endsWith('/active')
+      ? { ok: true, enabled: true, calls: [{ call_id: EXISTING_DETAIL.call_id, state: 'live', started_at: EXISTING_DETAIL.started_at, caller_name: 'Tom Miller' }] }
+      : { ok: true, enabled: true, call: { ...EXISTING_DETAIL, open_questions } }) }));
+    renderPop();
+    expect(await screen.findByText('1 visit')).toBeInTheDocument();
+    expect(screen.queryByText(/question/)).toBeNull();
+  });
+
   describe('when the call ends', () => {
     const MIN = 60 * 1000;
     const T0 = Date.parse('2035-01-02T15:00:00Z');
@@ -379,6 +408,45 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       await pass(MIN + 10 * 1000);
       expect(bar()).toBeNull();
       await signal();
+      expect(bar()).toBeNull();
+    });
+
+    const spamOverRealCaller = async (realOver = {}) => {
+      const real = payload({ caller_name: 'Real Caller', state: 'ended', ended_at: iso(T0 + MIN), ...realOver });
+      const spam = payload({ call_id: 'call-spam', caller_name: 'Spam Caller', state: 'ended', started_at: iso(T0 + 2 * MIN), ended_at: iso(T0 + 3 * MIN) });
+      server.detail = { [CALL]: real, 'call-spam': spam };
+      renderPop();
+      await signal(real);
+      server.detail['call-spam'] = { ...spam, state: 'live', ended_at: null };
+      await signal(server.detail['call-spam']);
+      await hangUp('call-spam', T0 + 3 * MIN);
+      server.detail['call-spam'] = spam;
+      expect(bar()).toHaveTextContent('Spam Caller');
+      server.active = [spam, real];
+    };
+    const clear = (callId) => act(async () => { socketHandlers['dispatch:call_screen_pop_cleared']({ call_id: callId }); });
+
+    it('closing a call shows the one it was hiding, on the bar only', async () => {
+      await spamOverRealCaller({ state: 'live', ended_at: null });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' })); });
+      expect(bar()).toHaveTextContent('Real Caller');
+      expect(screen.queryByTestId('call-screen-pop-drawer')).toBeNull();
+    });
+
+    it('a call labeled spam goes at once and the real caller comes back for the rest of their 15 minutes', async () => {
+      await spamOverRealCaller();
+      server.active = [server.detail[CALL]]; // the server stops listing it
+      await clear('call-spam');
+      expect(bar()).toHaveTextContent('Real Caller');
+      await pass(17 * MIN);
+      expect(bar()).toBeNull();
+    });
+
+    it('a label on a hidden call leaves the call on screen alone and keeps the hidden one away', async () => {
+      await spamOverRealCaller();
+      await clear(CALL);
+      expect(bar()).toHaveTextContent('Spam Caller');
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' })); });
       expect(bar()).toBeNull();
     });
 

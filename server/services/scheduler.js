@@ -899,16 +899,6 @@ async function triggerNightlyAuditEmail(isCatchUpTick) {
   }
 }
 
-async function runMultidayShadowSafely() {
-  try {
-    if (require('../config/feature-gates').autoDispatchMultidaySolverMode() !== 'off') {
-      await require('./auto-dispatch/multiday-shadow-runner').runMultidayShadowIfEnabled({ now: new Date() });
-    }
-  } catch (shadowErr) {
-    logger.warn(`[multiday-solver] shadow run failed (non-blocking): ${shadowErr.message}`);
-  }
-}
-
 const AUDIT_CATCH_UP_MINUTE = 5 * 60 + 15;
 const REPLAN_RETRY_LAST_MINUTE = 6 * 60 + 45;
 function etMinuteOfDay(now = new Date()) {
@@ -926,7 +916,6 @@ async function runDayReplanNightlyWithAudit(runReplan, resume = false) {
   // Call-time read so a Railway var flip takes effect on the next tick.
   if (require('../config/feature-gates').dayReplanMode() === 'off') {
     await triggerNightlyAuditEmail(false);
-    void runMultidayShadowSafely();
     return;
   }
   logger.info('Running: Day re-plan');
@@ -947,7 +936,6 @@ async function runDayReplanNightlyWithAudit(runReplan, resume = false) {
     } catch (emailErr) {
       logger.error(`[auto-dispatch-audit] cron failed: ${emailErr.message}`);
     }
-    void runMultidayShadowSafely();
   }
   if (replanErr) throw replanErr;
 }

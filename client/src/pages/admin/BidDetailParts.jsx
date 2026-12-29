@@ -16,11 +16,11 @@ function isSamLink(value) {
     return false;
   }
 }
-// Where the due date was read, the solicitation number, and (a SAM.gov bid) the link to its notice.
+// Where the due date was read (only while the date needs a check), the solicitation number, and (a SAM.gov bid) the link to its notice.
 function SourceLines({ bid }) {
   return (
     <>
-      {bid.due_source_line && <div><span className="text-ink-secondary">{bid.source === "sam_gov" ? "Read from SAM.gov: " : "Read from the email: "}</span>“{bid.due_source_line}”</div>}
+      {bid.due_source_line && (!bid.due_confirmed || bid.needs_date_confirmation) && <div><span className="text-ink-secondary">{bid.source === "sam_gov" ? "Read from SAM.gov: " : "Read from the email: "}</span>“{bid.due_source_line}”</div>}
       {bid.solicitation_number && <div><span className="text-ink-secondary">Solicitation: </span>{bid.solicitation_number}</div>}
       {isSamLink(bid.external_url) && (
         <div><a className="text-[var(--waves-ocean)] underline" href={bid.external_url} target="_blank" rel="noopener noreferrer">Open the notice on SAM.gov</a></div>

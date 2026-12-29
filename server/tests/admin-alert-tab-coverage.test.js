@@ -27,7 +27,7 @@ const ACCEPTED_PAGE_TABS = {
   customers: new Set(['directory', 'map', 'intelligence', 'comms', 'billing']),
   dispatch: new Set(['scoreboard', 'board', 'schedule', 'protocols', 'gate-codes']),
   equipment: new Set(['assets', 'maintenance', 'analytics', 'tank-mixes', 'job-costs', 'calibrations', 'equipment', 'fleet', 'vehicles', 'mileage']),
-  inventory: new Set(['products', 'mapping', 'approvals', 'vendors', 'forecast', 'limits', 'unit-review', 'restock', 'price-match', 'registry', 'lawnFacts', 'lawnContent', 'protocols']),
+  inventory: new Set(['products', 'mapping', 'approvals', 'vendors', 'forecast', 'missed-stock', 'limits', 'unit-review', 'restock', 'price-match', 'registry', 'lawnFacts', 'lawnContent', 'protocols']),
   knowledge: new Set(['articles', 'company-facts', 'health']),
   'lawn-assessments': new Set(['funnel', 'field']),
   newsletter: new Set(['dashboard', 'history', 'subscribers', 'events', 'automations']),
