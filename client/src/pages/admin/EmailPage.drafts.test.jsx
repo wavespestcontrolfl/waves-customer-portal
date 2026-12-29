@@ -640,7 +640,7 @@ describe("Email draft and navigation preservation", () => {
     draftResponse = async () => response({ reply_draft: "We still need to confirm the refund.", office_note: "refund date" });
     try {
       mount(); const reply = await open(a);
-      expect(screen.getByText(/^Draft ready/)).toHaveTextContent("Not answered: refund date");
+      expect(screen.getByText(/^Draft ready\. Tap/)).toHaveTextContent("Not answered: refund date");
       tapBox();
       fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
       await waitFor(() => expect(reply).toHaveValue("We still need to confirm the refund."));
