@@ -75,7 +75,7 @@ function namesInDocs(root, docs) {
   return names;
 }
 
-/** Newest removal of each file main no longer has: path -> "date commit". */
+/** Newest removal of each file main no longer has: path -> "date commit", in git's order, newest first. */
 function removals(root) {
   const removed = new Map();
   const log = git(root, 'log', '--first-parent', '-m', '--diff-filter=D', '--no-renames', '--name-only', '--format=%x01%cs %h', MAIN);
@@ -89,14 +89,16 @@ function removals(root) {
 /** The misses, newest removal first. A doc that names one file by a short and a full path gets one line. */
 function datedMisses(misses, removed) {
   const lines = new Map();
+  const gone = [...removed.keys()];
   for (const miss of misses) {
     const [doc, name] = miss.split(' :: ');
-    const file = [...removed.keys()].find((known) => known === name || known.endsWith(`/${name}`));
-    const line = { when: removed.get(file) || '', text: file ? `${miss} (removed ${removed.get(file)})` : miss };
+    const at = gone.findIndex((known) => known === name || known.endsWith(`/${name}`));
+    const file = gone[at];
+    const line = { order: file ? at : gone.length, text: file ? `${miss} (removed ${removed.get(file)})` : miss };
     const key = `${doc} :: ${file || name}`;
     if (!lines.has(key)) lines.set(key, line);
   }
-  return [...lines.values()].sort((a, b) => b.when.localeCompare(a.when)).map((line) => line.text);
+  return [...lines.values()].sort((a, b) => a.order - b.order).map((line) => line.text);
 }
 
 /** Names the window's merges took out of the code while a doc still uses them. */

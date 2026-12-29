@@ -71,15 +71,16 @@ test('the score compares today with a week ago and leaves no extra worktree', ()
 });
 
 test('gone files are listed newest removal first, once for each doc, with the date and the commit', () => {
-  merge('Add', { 'server/old/first.js': '', 'server/old/second.js': '', 'docs/old.md': 'Uses `server/old/first.js`, `first.js` and `server/old/second.js`.' }, 72);
-  fs.rmSync(path.join(root, 'server/old/first.js'));
-  merge('Remove the first', {}, 48);
-  fs.rmSync(path.join(root, 'server/old/second.js'));
-  merge('Remove the second', {}, 2);
+  // Five on one day: were commits of a day sorted by their hash, this order would come out by luck only.
+  const names = ['one', 'two', 'three', 'four', 'five'];
+  const file = (name) => `server/old/${name}.js`;
+  merge('Add', { ...Object.fromEntries(names.map((name) => [file(name), ''])), 'docs/old.md': `Uses \`one.js\` and ${names.map((name) => `\`${file(name)}\``).join(', ')}.` }, 72);
+  names.forEach((name, minutes) => {
+    fs.rmSync(path.join(root, file(name)));
+    merge(`Remove ${name}`, {}, 2 - minutes / 60);
+  });
   const listed = daily(root, 1).missing.filter((line) => line.startsWith('docs/old.md'));
-  expect(listed).toHaveLength(2);
-  expect(listed[0]).toMatch(/second\.js \(removed \d{4}-\d{2}-\d{2} [0-9a-f]+\)$/);
-  expect(listed[1]).toMatch(/first\.js \(removed /);
+  expect(listed.map((line) => line.match(/(\w+)\.js \(removed \d{4}-\d{2}-\d{2} [0-9a-f]+\)$/)[1])).toEqual([...names].reverse());
 });
 
 test('the areas come round once each, and a week keeps its area', () => {
