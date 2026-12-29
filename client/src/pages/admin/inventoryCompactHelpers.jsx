@@ -3,7 +3,7 @@ import { blockText, blocksPerStockUnit, shownStock } from "../../lib/bait-blocks
 import ProductPhoto from "../../components/ProductPhoto";
 import { stockInOunces } from "../../lib/dry-ounces";
 import { useLayoutEffect, useRef, useState } from "react";
-import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import KeptRowsBase from "../../components/admin/KeptRows";
 import { ChevronRight, Package, Plus, X } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { swipeHold } from "../../components/admin/PageSwipe";
@@ -54,14 +54,10 @@ export function LoadRetry({ what, error, onRetry }) {
   );
 }
 
-// The rows of a useKeptRead: its last copy at once, locked while a read is under way (`held`), in the place they will keep.
-export function KeptRows({ read, what, held = !read.fresh, children }) {
-  const [retrying, setRetrying] = useState(false);
-  const retry = () => { setRetrying(true); void read.reread().then(() => setRetrying(false)); };
-  if (read.error && !retrying) return <LoadRetry what={what} error={read.error.message} onRetry={retry} />;
-  if (read.value === undefined || retrying) return <PhoneListLoading>Loading {what}…</PhoneListLoading>;
-  return <HoldUntilFresh held={held}>{children}</HoldUntilFresh>;
-}
+// The rows of a useKeptRead on an Inventory tab.
+export const KeptRows = (props) => (
+  <KeptRowsBase {...props} failed={(error, retry) => <LoadRetry what={props.what} error={error} onRetry={retry} />} />
+);
 
 // Every unit the server can count in (server/services/inventory-units.js), one spelling each. A product
 // saved with another spelling keeps it as a choice, so opening a form never changes it.

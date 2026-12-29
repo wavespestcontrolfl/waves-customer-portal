@@ -1,0 +1,146 @@
+[
+  {
+    "id": "00361e5b8fdccd9578ab08ad",
+    "module": "TaxPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/TaxPage.jsx",
+      "line": 895,
+      "handler": "readExpenses"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/tax/expenses",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "RVXWEiTsNbJTN1bgbql8Lf866UsgRpLL8iqz1x7Nl9E",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "2b4f40f12d0fcec2cc657371",
+    "module": "TaxPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/TaxPage.jsx",
+      "line": 88,
+      "handler": "useTaxRows"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "1xxoJH3vCuR9TWEy58mH24yU4bUaEcuW7_jTU9I-P58",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "7146d78801298bdc974b1c09",
+    "module": "TaxPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/TaxPage.jsx",
+      "line": 896,
+      "handler": "readExpenses"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/tax/expense-categories",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "UU1wbuIXseNIYNV4G_LA-N94KNACXg_-wHfEkIcty8k",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "aecbf89cb12855005ff57f1b",
+    "module": "TaxPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/TaxPage.jsx",
+      "line": 2538,
+      "handler": "QuarterlyEstimate"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "1xxoJH3vCuR9TWEy58mH24yU4bUaEcuW7_jTU9I-P58",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "c2d81e06a5ecbc72869ff785",
+    "module": "TaxPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/TaxPage.jsx",
+      "line": 2078,
+      "handler": "readTrips"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "f7eQ2BxnJpNM5SeslI8rDNGBeL5RxdufUTOeielwKzI",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "ccc457dd83527892610dbd9c",
+    "module": "TaxPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/TaxPage.jsx",
+      "line": 2080,
+      "handler": "readMileageStats"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/tax/mileage/stats",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "UUNbPQU2TAvMkhNZ47t3CiDmcC_PEpg0s-PjIJJUcsk",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/TaxPage.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its tab into a function of its own so the tab can keep its last rows. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]
