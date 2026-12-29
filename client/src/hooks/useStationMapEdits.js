@@ -56,7 +56,9 @@ const editCount = (edits) => edits.added.length + Object.keys(edits.moves).lengt
 const keptEdits = (edits, roster) => (editCount(edits) ? { roster, edits: { ...edits, added: edits.added.map(({ picture: _picture, ...pin }) => pin) } } : undefined);
 
 // Pins not saved yet come back with the sheet's draft, once the stations have loaded and are still the ones they were placed on.
-function useKeptPins({ name, registry, edits, seqRef, setEdits, setOpen }) {
+// Answers the counter new pins take their keys from.
+function useKeptPins({ name, registry, edits, setEdits, setOpen }) {
+  const seqRef = useRef(0);
   const roster = registry.stations.map((station) => station.id).join();
   const kept = useDraftSaved(name);
   const [waiting, setWaiting] = useState(Boolean(kept));
@@ -67,8 +69,9 @@ function useKeptPins({ name, registry, edits, seqRef, setEdits, setOpen }) {
     seqRef.current = Math.max(0, ...kept.edits.added.map((pin) => Number(pin.key.slice('new-'.length)))); // past every kept pin's key
     setEdits(kept.edits);
     setOpen(true);
-  }, [waiting, registry.state, roster, kept, seqRef, setEdits, setOpen]);
+  }, [waiting, registry.state, roster, kept, setEdits, setOpen]);
   useDraftPart(name, waiting ? kept : keptEdits(edits, roster));
+  return seqRef;
 }
 
 export default function useStationMapEdits({ serviceId, request, program, registry, onRosterChanged, onMoved }) {
@@ -77,9 +80,8 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   const [retiring, setRetiring] = useState(null); // the station waiting on "Retire station 4?"
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const seqRef = useRef(0);
   const planned = registry.planned === true;
-  useKeptPins({ name: `stationMap:${program}`, registry, edits, seqRef, setEdits, setOpen });
+  const seqRef = useKeptPins({ name: `stationMap:${program}`, registry, edits, setEdits, setOpen });
   const reset = useCallback((nextOpen) => {
     setEdits(NO_EDITS);
     setRetiring(null);

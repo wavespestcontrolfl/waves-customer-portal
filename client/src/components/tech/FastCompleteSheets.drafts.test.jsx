@@ -18,6 +18,10 @@ vi.mock('../../pages/admin/SchedulePage', () => ({
 }));
 
 import { amountIn, openLine, pickProduct, productLine, tapGallons, tapProduct } from './productLinesTestKit';
+import { keepExtrasOpen } from './openExtrasInTests';
+import { useReentrySteppers } from '../../hooks/useWrapUpReads';
+import { reentrySeedsFrom } from '../../lib/fast-complete-wrap-up';
+import { FastCompleteFrame } from './FastCompleteParts';
 import FastCompleteAssessmentSheet from './FastCompleteAssessmentSheet';
 import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
 import FastCompleteMosquitoSheet from './FastCompleteMosquitoSheet';
@@ -28,6 +32,7 @@ import FastCompleteTermiteTreatmentSheet from './FastCompleteTermiteTreatmentShe
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 
 vi.setConfig({ testTimeout: 30000 });
+keepExtrasOpen();
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 
@@ -121,7 +126,7 @@ test('assessment: the note comes back, and completing the visit clears it', asyn
   expect(request.sent('/complete')[0].technicianNotes).toBe('Ants along the back door and lanai.');
 });
 
-test('mosquito: the gallons, an added product and the Wrap-up come back and are what is sent', async () => {
+test('mosquito: the yard, amounts and a product turned off come back and are what is sent', async () => {
   const request = requestFor(MOSQUITO);
   const { unmount } = await open(FastCompleteMosquitoSheet, request);
   type('Square feet to spray', '5000');
@@ -134,6 +139,41 @@ test('mosquito: the gallons, an added product and the Wrap-up come back and are 
   expect(document.querySelector('.tech-visit-form-area').textContent.replace('Draft restored', '')).toBe(before.replace(/Draft saved on this device|Draft restored/, ''));
   await complete();
   expect(request.sent('/complete')[0].products.map((row) => row.productId)).toEqual(['poly']);
+});
+
+test('the Wrap-up: a re-entry time set by hand comes back, and one the app worked out is worked out again', async () => {
+  let seeds = { exteriorMinutes: 30, interiorMinutes: 60 };
+  const request = vi.fn(async () => seeds);
+  const requestRef = { current: request };
+  let steppers;
+  function Steppers() {
+    steppers = useReentrySteppers({ enabled: true, serviceId: 'svc-1', base: '/admin/dispatch/svc-1', requestRef, applicationsRecorded: true });
+    return <button type="button" onClick={() => steppers.stepExt(5)}>later</button>;
+  }
+  const show = () => render(<FastCompleteFrame draft={{ service: SERVICE, operatorId: 'tech-1' }} onDismiss={vi.fn()}><Steppers /></FastCompleteFrame>);
+  const { unmount } = show();
+  await waitFor(() => expect(steppers.ext).toBe(reentrySeedsFrom(seeds).exteriorMinutes));
+  tap('later');
+  const byHand = steppers.ext;
+  expect(byHand).not.toBe(reentrySeedsFrom(seeds).exteriorMinutes);
+  unmount();
+  seeds = { exteriorMinutes: 45, interiorMinutes: 90 };
+  show();
+  await waitFor(() => expect(steppers.int).toBe(reentrySeedsFrom(seeds).interiorMinutes));
+  expect(steppers.ext).toBe(byHand);
+});
+
+test('the Wrap-up: a review request turned off stays off', async () => {
+  const request = requestFor(MOSQUITO);
+  const { unmount } = await open(FastCompleteMosquitoSheet, request);
+  const ask = () => screen.findByRole('checkbox', { name: 'Send review request' });
+  expect((await ask()).checked).toBe(true);
+  fireEvent.click(await ask());
+  unmount();
+  await open(FastCompleteMosquitoSheet, request);
+  expect((await ask()).checked).toBe(false);
+  await complete();
+  expect(request.sent('/complete')[0].requestReview).toBe(false);
 });
 
 test('termite treatment: the feet, strength and products come back', async () => {
