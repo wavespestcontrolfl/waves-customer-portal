@@ -355,6 +355,7 @@ describe('Control Tower Business & Billing email filter', () => {
         },
         whereRaw(sql) {
           rawClauses.push(sql);
+          if (!sql.includes('github')) return chain([...preds]);
           return chain([
             ...preds,
             (r) => !/@github\.com([>\s]|$)/i.test(String(r.from_address || '')),
@@ -366,7 +367,7 @@ describe('Control Tower Business & Billing email filter', () => {
         count() {
           return Promise.resolve([{ count: String(filterRows().length) }]);
         },
-        orderBy() { return q; },
+        orderByRaw() { return q; },
         offset() { return q; },
         limit() { return q; },
         // The inbox list asks for its columns and the whole count on each row.

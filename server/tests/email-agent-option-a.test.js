@@ -43,7 +43,7 @@ const { executeAutoAction } = require('../services/email/email-actions');
 
 const CHAIN_METHODS = [
   'where', 'orWhere', 'whereRaw', 'orWhereRaw', 'whereNot', 'whereNotIn',
-  'whereIn', 'whereNull', 'whereNotNull', 'orderBy', 'limit', 'offset',
+  'whereIn', 'whereNull', 'whereNotNull', 'orderBy', 'orderByRaw', 'limit', 'offset',
   'select', 'count', 'whereILike', 'orWhereILike',
 ];
 
