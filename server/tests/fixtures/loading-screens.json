@@ -1,9 +1,6 @@
 {
   "client/src/components/admin/AdminBellPanel.jsx": 1,
-  "client/src/components/admin/CollectionHoldNotice.jsx": 1,
-  "client/src/components/admin/Customer360OutlinesSection.jsx": 1,
   "client/src/components/admin/Customer360ProfileV2.jsx": 2,
-  "client/src/components/admin/CustomerDocumentsSection.jsx": 1,
   "client/src/components/admin/CustomerRequestsPanel.jsx": 1,
   "client/src/components/admin/GlobalCommandPalette.jsx": 1,
   "client/src/components/admin/MistingLayoutDesigner.jsx": 1,
