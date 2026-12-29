@@ -613,12 +613,12 @@ function mapProduct(product, vendorPricing = []) {
       referencePerOz: vp.normalizedUnitPrice,
     }),
   }));
-  const bestRow = enrichedPricing.find((vp) => vp.isBest) || enrichedPricing[0] || null;
+  const bestRow = enrichedPricing.find((vp) => vp.isBest) || enrichedPricing[0] || {};
   // Fall back to the catalog pack size only under the same authoritative-price
   // guard, so a rejected (stale-quantity) best row isn't re-derived unguarded.
   // A counted product has none here: its saved cost each (costPerUnit) is the figure job costs use.
-  const measure = { isLiquid, referencePerOz: bestRow?.normalizedUnitPrice };
-  const unitPrices = unitPriceBreakdown(bestRow?.price, bestRow?.quantity, measure)?.units
+  const measure = { isLiquid, referencePerOz: bestRow.normalizedUnitPrice };
+  const unitPrices = unitPriceBreakdown(bestRow.price, bestRow.quantity, measure)?.units
     || unitPriceBreakdown(product.best_price, product.container_size, measure)?.units
     || null;
   return {
