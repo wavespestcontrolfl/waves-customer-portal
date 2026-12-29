@@ -191,6 +191,22 @@ postgres('the card screen, against migrated PostgreSQL', () => {
     }
   });
 
+  test('an account someone else pays, on a visit the customer pays: the code opens a page that saves the card', async () => {
+    const [payer] = await db('payers').insert({ display_name: `Synthetic Payer ${randomUUID()}`, active: true }).returning('id');
+    const visit = await visitFor({ billing_mode: 'one_time', payer_id: payer.id }, { self_pay_override: true });
+    try {
+      const link = await screen.cardLinkForVisit(visit);
+      expect(link).toMatchObject({ action: 'link_created', saveOnly: true });
+      const data = await open(link);
+      expect(data.state).toBe('ready');
+      const intent = enterCard(data);
+      expect(await page.completeSecureCardCapture({ token: tokenOf(link), setupIntentId: intent.id })).toEqual({ ok: true });
+    } finally {
+      await db('customers').where({ id: visit.customer_id }).update({ payer_id: null });
+      await db('payers').where({ id: payer.id }).del();
+    }
+  });
+
   test('the text goes to the visit customer with the link on the screen, one a minute', async () => {
     const visit = await visitFor({ billing_mode: 'annual_prepay' }, { status: 'on_site', scheduled_date: TODAY });
     const link = await screen.cardLinkForVisit(visit);

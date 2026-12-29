@@ -18,12 +18,14 @@ const REPLAYABLE = ['requires_payment_method', 'requires_confirmation', 'require
 const isOpen = (request) => !request.expires_at || new Date(request.expires_at) > new Date();
 const usable = (intent) => Boolean(intent) && REPLAYABLE.includes(intent.status) && !isRetiredSetupIntent(intent) && saveOnlyStampIsCurrent(intent);
 
-// 'open' | 'gone' (no such customer) | 'payer' (someone else pays the bill). An unreadable payer throws.
-async function accountState(customerId, { database = db } = {}) {
-  const customer = await database('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'first_name');
-  if (!customer) return { state: 'gone' };
-  const payer = await require('./payer').resolveForInvoice({ customerId: String(customerId), throwOnError: true });
-  return { state: payer?.payerId ? 'payer' : 'open', firstName: customer.first_name || null };
+// 'open' | 'gone' (no such customer or visit) | 'payer' (someone else pays for the visit the link was opened from: a
+// booking the customer pays on an account someone else pays stays open). An unreadable payer throws.
+async function accountState(request, { database = db } = {}) {
+  const customer = await database('customers').where({ id: request.customer_id }).whereNull('deleted_at').first('id', 'first_name');
+  if (!customer || !request.opened_visit_id) return { state: 'gone' };
+  const { payerId, billingHold } = await require('./appointment-card-request')
+    .resolveVisitPayerOrHold({ database, customerId: request.customer_id, scheduledServiceId: request.opened_visit_id });
+  return { state: payerId || billingHold ? 'payer' : 'open', firstName: customer.first_name || null };
 }
 
 // One SetupIntent per link: the row's own while it can still be used, else the next one for this row. The key is the
@@ -65,7 +67,7 @@ async function loadPageData(request, { saveOnlyConsentTextVersion = null } = {})
   const base = { kind: request.kind, saveOnly: true };
   let account;
   try {
-    account = await accountState(request.customer_id);
+    account = await accountState(request);
   } catch (err) {
     logger.warn(`[save-only-card] payer check failed for request ${request.id}: ${err.message}`);
     return { ...base, state: 'unavailable' };
@@ -111,7 +113,7 @@ async function saveUnderClaim({ request, stripePaymentMethodId, setupIntentId, i
 async function refusalBefore(request, { database = db } = {}) {
   if (!isOpen(request)) return 'no_longer_needed';
   try {
-    const { state } = await accountState(request.customer_id, { database });
+    const { state } = await accountState(request, { database });
     if (state === 'gone') return 'not_found';
     return state === 'payer' ? 'no_longer_needed' : null;
   } catch (err) {

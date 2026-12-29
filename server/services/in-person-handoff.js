@@ -111,7 +111,7 @@ async function visitNeedsTerms(visitId) {
 // The visit whose estimate terms a request holds for: its own, or on a customer's link the one staff opened it from.
 // `stillOpen` is the check its card save runs before it saves.
 const termsHoldOf = (request) => (request.kind === 'customer'
-  ? { visitId: request.terms_visit_id, stillOpen: require('./autopay-setup-link').customerLinkStillOpen }
+  ? { visitId: request.opened_visit_id, stillOpen: require('./autopay-setup-link').customerLinkStillOpen }
   : { visitId: request.scheduled_service_id, stillOpen: require('./appointment-card-request').secureVisitStillNeedsCard });
 
 // The same hold on a customer's link (the card screen, once the visit's own page is over). Answers whether it holds:
@@ -119,7 +119,7 @@ const termsHoldOf = (request) => (request.kind === 'customer'
 async function markCustomerLinkTerms(token, visitId) {
   const updated = await db('appointment_card_requests')
     .where({ token, kind: 'customer', status: 'pending' })
-    .update({ in_person_terms_required: true, terms_visit_id: visitId, updated_at: new Date() });
+    .update({ in_person_terms_required: true, opened_visit_id: visitId, updated_at: new Date() });
   return updated === 1;
 }
 
@@ -152,7 +152,7 @@ const TERMS_PAGE_STATES = new Set(['ready', 'prepay_selected']);
 // its pay link (`payUrl: null`) while the terms are outstanding.
 async function buildTermsPayload({ token, data }) {
   if (!data || !TERMS_PAGE_STATES.has(data.state) || !featureGates.inPersonCardLive()) return null;
-  const request = await db('appointment_card_requests').where({ token }).first('kind', 'scheduled_service_id', 'terms_visit_id', 'in_person_terms_required');
+  const request = await db('appointment_card_requests').where({ token }).first('kind', 'scheduled_service_id', 'opened_visit_id', 'in_person_terms_required');
   if (!request?.in_person_terms_required || !termsHoldOf(request).visitId) return null;
   const { estimate } = await linkedEstimateFor(termsHoldOf(request).visitId);
   const context = await termsContextFor(estimate);

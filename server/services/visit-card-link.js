@@ -56,9 +56,11 @@ async function autopayPage(customerId, { technician }) {
   return { action: 'link_created', reason: result.reason, secureUrl: result.secureUrl, page: 'customer', saveOnly: false };
 }
 
-async function saveOnlyPage(customerId) {
-  const minted = await require('./autopay-setup-link').mintOrReuseRequest({ customerId, trigger: 'admin', saveOnly: true });
+async function saveOnlyPage(visit) {
+  const minted = await require('./autopay-setup-link').mintOrReuseRequest({ customerId: visit.customer_id, trigger: 'admin', saveOnly: true });
   if (minted.final) return minted.final;
+  // The page asks who pays for this visit. A link that holds for another visit's terms keeps that visit.
+  await db('appointment_card_requests').where({ id: minted.request.id, status: 'pending', in_person_terms_required: false }).update({ opened_visit_id: visit.id });
   if (minted.request.status === 'completing') return skip('completion_in_progress');
   return { action: 'link_created', reason: 'created', secureUrl: portalUrl(`/secure/${minted.request.token}`), page: 'customer', saveOnly: true };
 }
@@ -77,7 +79,7 @@ async function pageForVisit(visit, options) {
     if (own.status === 'completing') return skip('completion_in_progress');
     if (own.action === 'link_created' || !VISIT_PAGE_IS_OVER.test(String(own.reason || ''))) return own;
   }
-  const link = await (autopay ? autopayPage(customer.id, options) : saveOnlyPage(customer.id));
+  const link = await (autopay ? autopayPage(customer.id, options) : saveOnlyPage(visit));
   // The customer's page takes over the terms with it: it shows them and holds the card save until they are accepted.
   if (terms && link.action === 'link_created' && !await markCustomerLinkTerms(tokenOf(link.secureUrl), visit.id)) return skip('completion_in_progress');
   return link;
