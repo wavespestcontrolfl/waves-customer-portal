@@ -8,7 +8,8 @@ jest.mock('../services/logger', () => ({ info: (...args) => mockInfo(...args), w
 const { checkReportStock } = require('../services/morning-ops-stock-check');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
-const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
 jest.setTimeout(120000);
 
 postgres('service reports against stock', () => {
