@@ -7,14 +7,14 @@ it('uses planned minutes, then the window, then 30', () => {
   expect(effectiveDuration({})).toBe(30);
 });
 
-it('adds up a range without inventing prices for unpriced visits', () => {
+it('adds up a range without skipped visits or invented prices', () => {
   expect(rangeTotals({ startDate: '2026-09-07', dayCount: 7, services: [
     { status: 'completed', estimatedDuration: 60, estimatedPrice: 100 },
     { status: 'skipped', estimatedDuration: 30, estimatedPrice: 50 },
     { status: 'confirmed', estimatedDuration: 45 },
   ] })).toMatchObject({
-    startDate: '2026-09-07', dayCount: 7, totalCount: 3, completedCount: 1, remainingCount: 1,
-    revenue: 150, totalMin: 135,
+    startDate: '2026-09-07', dayCount: 7, totalCount: 2, completedCount: 1, remainingCount: 1,
+    revenue: 100, totalMin: 105,
   });
 });
 
