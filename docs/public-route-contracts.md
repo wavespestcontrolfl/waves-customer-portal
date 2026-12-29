@@ -2468,6 +2468,15 @@ shape, `slotId` format, signature policy (`MAKE_ROOM_OFFER_POLICY`) and the
 client. `/reserve`, `/extend` and the accept do not read the day rule: their
 proof, locks, writes and refusals are the same, so turning the gate off never
 strands a hold. No text, email or call goes out.
+**Reschedule and re-service pages, route-proven hours
+(`GATE_PICKER_ROUTE_OFFERS=true`, owner 2026-12-29; ships dark: off leaves every
+route byte-identical; needs `GATE_BOOKING_ROUTE_OFFERS=true`).** The lists of
+`GET /api/public/reschedule/:token`, `GET /api/public/reservice/:token`, their
+`/find-slots` and their 409 refreshes follow the estimate picker's rules in the
+next paragraph. `POST /:token` on both accepts an hour the page would list, and
+also one hidden only for its drive; the save drives the route again under its
+locks and answers the ordinary 409 `SLOT_TAKEN` when the hour no longer proves.
+Payload shape is unchanged and nothing about the other stop reaches the client.
 **Estimate picker, route-proven hours (`GATE_BOOKING_ROUTE_OFFERS=true`, owner
 2026-12-28 "Yes"; ships dark: off leaves every route byte-identical; hour mode
 only).** `GET /api/public/estimates/:token/available-slots` and `/find-slots`

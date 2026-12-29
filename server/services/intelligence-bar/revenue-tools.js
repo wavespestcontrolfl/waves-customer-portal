@@ -11,7 +11,7 @@ const db = require('../../models/db');
 const { LIFETIME_REVENUE_SQL } = require('../customer-lifetime-revenue');
 const { computeMrrBreakdown } = require('../mrr-breakdown');
 const logger = require('../logger');
-const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, parseETDateTime, addETDays } = require('../../utils/datetime-et');
+const { etDateString, parseETDateTime, addETDays } = require('../../utils/datetime-et');
 
 // Canonical classifier — shared with admin-revenue.js and the dashboard's
 // margin-by-line card (services/service-line.js). This module's old local
@@ -25,27 +25,9 @@ const { whereNotInternalTestCustomer } = require('../internal-test-customers');
 const { executeDashboardTool } = require('./dashboard-tools');
 const { comparedDays } = require('./compared-days');
 const { dateOnlyString } = require('../../utils/date-only');
+const { PERIODS, periodDates, unknownPeriod } = require('./report-periods');
 
-function getPeriodDates(period) {
-  const now = new Date();
-  const today = etDateString(now);
-  switch (period) {
-    case 'month': return { start: etMonthStart(now), end: today, label: 'This Month' };
-    case 'last_month': return { start: etMonthStart(now, -1), end: etMonthEnd(now, -1), label: 'Last Month' };
-    case 'quarter': return { start: etQuarterStart(now), end: today, label: 'This Quarter' };
-    case 'ytd': return { start: etYearStart(now), end: today, label: 'YTD' };
-    default:
-      if (period && period.match(/^\d{4}-\d{2}$/)) {
-        const [y, m] = period.split('-').map(Number);
-        const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-        const start = `${y}-${String(m).padStart(2, '0')}-01`;
-        const end = `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
-        const label = parseETDateTime(`${y}-${String(m).padStart(2, '0')}-15T12:00`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'America/New_York' });
-        return { start, end, label };
-      }
-      return { start: etMonthStart(now), end: today, label: 'This Month' };
-  }
-}
+const PERIOD_INPUT = { type: 'string', description: `${PERIODS}. This month when left out.` };
 
 const REVENUE_TOOLS = [
   {
@@ -55,7 +37,7 @@ Use for: "how's revenue this month?", "what's our gross margin?", "revenue per m
     input_schema: {
       type: 'object',
       properties: {
-        period: { type: 'string', description: 'month, last_month, quarter, ytd, or YYYY-MM for a specific month' },
+        period: PERIOD_INPUT,
       },
     },
   },
@@ -66,7 +48,7 @@ Use for: "which service line is most profitable?", "compare pest control vs lawn
     input_schema: {
       type: 'object',
       properties: {
-        period: { type: 'string' },
+        period: PERIOD_INPUT,
       },
     },
   },
@@ -77,7 +59,7 @@ Use for: "what's our ad ROAS?", "which marketing channel has the best ROI?", "ho
     input_schema: {
       type: 'object',
       properties: {
-        period: { type: 'string' },
+        period: PERIOD_INPUT,
       },
     },
   },
@@ -88,7 +70,7 @@ Use for: "who's the most efficient tech?", "compare two techs' revenue", "tech R
     input_schema: {
       type: 'object',
       properties: {
-        period: { type: 'string' },
+        period: PERIOD_INPUT,
         tech_name: { type: 'string', description: 'Optional: filter to one tech' },
       },
     },
@@ -100,8 +82,8 @@ Use for: "compare March vs April revenue", "how does Q1 compare to Q2?", "this m
     input_schema: {
       type: 'object',
       properties: {
-        period_a: { type: 'string', description: 'First period (month, last_month, quarter, ytd, or YYYY-MM)' },
-        period_b: { type: 'string', description: 'Second period' },
+        period_a: { type: 'string', description: `First period: ${PERIODS}` },
+        period_b: { type: 'string', description: 'Second period, written the same way' },
       },
       required: ['period_a', 'period_b'],
     },
@@ -113,7 +95,7 @@ Use for: "who are our top 10 customers by revenue?", "highest value customers th
     input_schema: {
       type: 'object',
       properties: {
-        period: { type: 'string' },
+        period: PERIOD_INPUT,
         limit: { type: 'number', description: 'How many to return (default 10)' },
       },
     },
@@ -124,11 +106,14 @@ Use for: "who are our top 10 customers by revenue?", "highest value customers th
 // ─── EXECUTION ──────────────────────────────────────────────────
 
 async function executeRevenueTool(toolName, input) {
+  const asked = toolName === 'compare_revenue_periods' ? [input.period_a, input.period_b] : [input.period ?? 'month'];
+  const unknown = asked.findIndex((period) => !periodDates(period));
+  if (unknown !== -1) return { error: unknownPeriod(asked[unknown]) };
   try {
     switch (toolName) {
-      case 'get_revenue_overview': return await getRevenueOverview(input.period);
-      case 'get_service_line_pnl': return await getServiceLinePnl(input.period);
-      case 'get_ad_attribution': return await getAdAttribution(input.period);
+      case 'get_revenue_overview': return await getRevenueOverview(input.period ?? undefined);
+      case 'get_service_line_pnl': return await getServiceLinePnl(input.period ?? undefined);
+      case 'get_ad_attribution': return await getAdAttribution(input.period ?? undefined);
       case 'get_tech_revenue_performance': return await getTechRevenuePerformance(input);
       case 'compare_revenue_periods': return await compareRevenuePeriods(input.period_a, input.period_b);
       case 'get_top_revenue_customers': return await getTopRevenueCustomers(input);
@@ -171,7 +156,7 @@ function computeTopline(services) {
 
 
 async function getRevenueOverview(period = 'month') {
-  const p = getPeriodDates(period);
+  const p = periodDates(period);
   const services = await fetchServiceRecords(p.start, p.end);
   const topline = computeTopline(services);
 
@@ -205,7 +190,7 @@ async function getRevenueOverview(period = 'month') {
 
 
 async function getServiceLinePnl(period = 'month') {
-  const p = getPeriodDates(period);
+  const p = periodDates(period);
   const services = await fetchServiceRecords(p.start, p.end);
 
   const byLine = {};
@@ -237,7 +222,7 @@ async function getServiceLinePnl(period = 'month') {
 
 
 async function getAdAttribution(period = 'month') {
-  const p = getPeriodDates(period);
+  const p = periodDates(period);
   const [{ rows, totals }, won] = await Promise.all([
     adResults({ since: p.start, until: p.end }),
     executeDashboardTool('get_customer_acquisition', { date_from: p.start, date_to: p.end }),
@@ -271,8 +256,8 @@ async function getAdAttribution(period = 'month') {
 
 
 async function getTechRevenuePerformance(input) {
-  const { period = 'month', tech_name } = input;
-  const p = getPeriodDates(period);
+  const { period, tech_name } = input;
+  const p = periodDates(period ?? 'month');
   const services = await fetchServiceRecords(p.start, p.end);
 
   const byTech = {};
@@ -303,8 +288,8 @@ async function getTechRevenuePerformance(input) {
 
 
 async function compareRevenuePeriods(periodA, periodB) {
-  const a = getPeriodDates(periodA);
-  const b = getPeriodDates(periodB);
+  const a = periodDates(periodA);
+  const b = periodDates(periodB);
   const [daysA, daysB] = comparedDays({ from: a.start, to: a.end }, { from: b.start, to: b.end }, etDateString());
 
   const [servicesA, servicesB] = await Promise.all([
@@ -332,9 +317,9 @@ async function compareRevenuePeriods(periodA, periodB) {
 
 
 async function getTopRevenueCustomers(input) {
-  const { period = 'month', limit: rawLimit } = input;
+  const { period, limit: rawLimit } = input;
   const lim = Math.min(rawLimit || 10, 50);
-  const p = getPeriodDates(period);
+  const p = periodDates(period ?? 'month');
 
   const rows = await db('service_records')
     .whereBetween('service_date', [p.start, p.end])

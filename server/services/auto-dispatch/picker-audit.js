@@ -17,6 +17,7 @@ const { driveMin, resolveGeo } = require('./geo');
 const { CUSTOMER_DAY_END_HOUR } = require('../scheduling/customer-windows');
 const { capacityEnabled } = require('../scheduling/policy');
 const moveLimits = require('../scheduling/customer-move-limits');
+const { visitFacts } = require('../scheduling/picker-route-offers');
 
 const DAY_MS = 24 * 3600 * 1000;
 const LOOK_DAYS = 7;
@@ -156,6 +157,8 @@ async function pageDays(ctx, pick, { dateTo, without = [] }) {
     ...(more ? {} : { serviceKey: booking.normalizeBookingServiceKey(service.service_type), serviceIdentity: { catalogServiceKey: service.service_key_snapshot || null, serviceType: service.service_type || null } }),
     surface: SURFACES[pick.from], expandOpenDays: true, selfServeNotice: true, capacityPlacement: booking.bookInsertionOffersLive(),
     paidLookups: false, allowMakeRoom: false, mintSignedOffers: false,
+    // The re-service page's route test (GATE_PICKER_ROUTE_OFFERS), as that page asks for it.
+    ...(pick.from === 're-service' ? { routeOffers: { mode: 'list', visit: visitFacts({ service_type: service.service_type, is_callback: true }) } } : {}),
   });
   return days;
 }
@@ -170,7 +173,7 @@ async function reschedulePageDays(ctx, pick, without = []) {
   const visit = { ...await page.loadById(pick.id, ctx.conn), latitude: geo.lat, longitude: geo.lng, estimated_duration_minutes: minutesOf(pick) };
   const limit = await moveLimits.loadMoveLimit(visit, { database: ctx.conn, now: ctx.nowDate });
   const list = await (ctx.build || page.buildAvailabilityForService)(visit, {
-    ...range, config: ctx.config, offer: !limit?.lastDate, allowMakeRoom: false, review: { today: ctx.nowDate, excludeServiceIds: [...idsOf(pick), ...without], paidLookups: false },
+    ...range, config: ctx.config, offer: !limit?.lastDate, allowMakeRoom: false, routeOffers: 'list', review: { today: ctx.nowDate, excludeServiceIds: [...idsOf(pick), ...without], paidLookups: false },
   });
   // A pick is a visit still to come, so never one the page treats as missed.
   return page.applyDriveLimit(visit, { missed: false }, page.applyMoveLimit(limit, list, list, range)).availability.days;

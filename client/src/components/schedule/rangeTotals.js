@@ -21,7 +21,9 @@ export const plannedMinutes = (svc) => (typeof svc.estimatedDuration === 'number
 // Totals for a loaded range of days. startDate and dayCount let the page
 // reject totals that belong to a range it has already left.
 // A visit without a price adds 0: a placeholder would inflate the revenue.
-export function rangeTotals({ startDate, dayCount, services, minutesOf = effectiveDuration }) {
+// A skipped visit is not work for the day, so no total counts it (owner 2026-12-29).
+export function rangeTotals({ startDate, dayCount, services: loaded, minutesOf = effectiveDuration }) {
+  const services = loaded.filter((s) => s.status !== 'skipped');
   const totalCount = services.length;
   const completedCount = services.filter((s) => s.status === 'completed').length;
   return {
@@ -29,7 +31,7 @@ export function rangeTotals({ startDate, dayCount, services, minutesOf = effecti
     dayCount,
     totalCount,
     completedCount,
-    // A skipped or no-show visit is neither done nor left, as on the phone.
+    // A no-show visit is neither done nor left, as on the phone.
     remainingCount: services.filter((s) => !NOT_OCCUPYING.has(s.status)).length,
     revenue: services.reduce((sum, s) => sum + (typeof s.estimatedPrice === 'number' ? s.estimatedPrice : 0), 0),
     totalMin: services.reduce((sum, s) => sum + minutesOf(s), 0),

@@ -293,14 +293,14 @@ function VisitSummary({ service, compact, tags }) {
   );
 }
 
-function VisitHeading({ service, displayName, done, compact, children }) {
+function VisitHeading({ service, displayName, quiet, done, compact, children }) {
   const time = compact && <span className="phone-visit-time u-nums">{formatWindow(service)}</span>;
   const progress = time && visitProgressTag(service, done);
   return (
     <>
       {progress && <span className="flex items-center gap-2">{progress}{time}</span>}
       <span className="flex items-baseline gap-2 flex-wrap">
-        <span className={'phone-visit-name font-bold text-16 ' + (done ? 'text-ink-tertiary' : 'text-zinc-900')}>
+        <span className={'phone-visit-name font-bold text-16 ' + (quiet ? 'text-ink-tertiary' : 'text-zinc-900')}>
           {displayName}
         </span>
         {!progress && time}
@@ -448,6 +448,7 @@ function VisitFactTags({ service, done, owesCompletion }) {
   const hasPrepaid = prepaidVal != null && Number(prepaidVal) > 0;
   return (
     <>
+      {service.status === 'skipped' && <Badge tone="neutral">Skipped</Badge>}
       <TierMark tier={service.tier} />
       <NoCardMark service={service} />
       {service.linkedJobs && <Badge tone="accent">Linked</Badge>}
@@ -521,12 +522,14 @@ function AppointmentRow(props) {
   const { service, dayCard, owesCompletion, onOpenStopMenu } = props;
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
-  const needsAttention =
-    service.status === 'skipped' || !service.technicianId || customerMissing;
+  const skipped = service.status === 'skipped';
+  const done = service.status === 'completed';
+  const quiet = done || skipped;
+  const needsAttention = !skipped && (!service.technicianId || customerMissing);
 
   const accent = needsAttention
     ? 'var(--waves-ring-alert)'
-    : service.status === 'completed'
+    : quiet
     ? 'var(--text-tertiary)'
     : serviceColor(service.serviceType).bg;
 
@@ -535,7 +538,6 @@ function AppointmentRow(props) {
   // 2026-10-05, idea 6): grey name and a "Done" tag. Badges and buttons
   // (Closeout owed, Audit) keep full strength, and a visit that still owes
   // its closeout stays unfolded.
-  const done = service.status === 'completed';
   const folds = done && !owesCompletion?.(service);
   // Long-press opens the stop menu like More (owner 2026-12-03); a 10 px move, a scroll or a cancelled pointer drops it.
   const longPress = useRef({ timer: null, x: 0, y: 0, triggered: false, onScroll: null });
@@ -593,7 +595,7 @@ function AppointmentRow(props) {
           <StopBody
             {...props} press={press} padding={dayCard ? '10px' : '12px 14px'}
             heading={(
-              <VisitHeading service={service} displayName={displayName} done={done} compact={dayCard}>
+              <VisitHeading service={service} displayName={displayName} quiet={quiet} done={done} compact={dayCard}>
                 {badges}
               </VisitHeading>
             )}
@@ -602,6 +604,28 @@ function AppointmentRow(props) {
         )}
       </div>
     </div>
+  );
+}
+
+// The day's skipped visits, folded to one line under the last stop (owner
+// 2026-12-29): off the route, but still there when the customer calls.
+function SkippedVisits({ visits, ...props }) {
+  const [open, setOpen] = useState(false);
+  if (!visits.length) return null;
+  return (
+    <>
+      <div className={'bg-white border-b border-hairline border-zinc-200' + (props.dayCard ? ' phone-day-stop' : '')}>
+        <button
+          type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+          className="flex items-center w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring"
+          style={{ minHeight: 48, padding: '6px 14px' }}
+        >
+          <span className="u-nums font-medium text-ink-secondary" style={{ fontSize: 14 }}>{visits.length} skipped</span>
+          <ChevronDown size={18} aria-hidden className="ml-auto shrink-0 text-ink-secondary" style={open ? { transform: 'rotate(180deg)' } : undefined} />
+        </button>
+      </div>
+      {open && visits.map((service) => <AppointmentRow key={service.id} {...props} service={service} />)}
+    </>
   );
 }
 
@@ -706,7 +730,7 @@ function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, remi
 function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, onEdit, onReschedule, onBlockTime, onEnRoute, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
   // One person's day lists their stops and the unassigned ones; an open hour is still judged against every visit.
   const shown = useMemo(() => (services || []).filter((s) => !onlyTechId || onPersonsDay(s, onlyTechId)), [services, onlyTechId]);
-  const sorted = useMemo(() => sortByWindow(shown), [shown]);
+  const [sorted, skipped] = useMemo(() => [false, true].map((skip) => sortByWindow(shown.filter((s) => (s.status === 'skipped') === skip))), [shown]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
   // out there is no open hour to offer.
@@ -753,8 +777,8 @@ function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPla
     ? (freeTechs.get(hour) || []).map((id) => working.find((t) => t.id === id)).filter(Boolean)
     : null);
   const driveLabel = useMemo(() => dayDriveLabel(shown, displayReminders, onlyTechId ? null : dayDriveMinutes), [shown, displayReminders, onlyTechId, dayDriveMinutes]);
-  // The desktop summary bar's split (completed / still to run); a cancelled,
-  // skipped or no-show visit is neither.
+  // The desktop summary bar's split (completed / still to run); a cancelled
+  // or no-show visit is neither.
   const doneCount = sorted.filter((s) => s.status === 'completed').length;
   const leftCount = sorted.filter((s) => !NOT_OCCUPYING.has(s.status)).length;
   const visitsById = useMemo(() => new Map((services || []).map((s) => [s.id, s])), [services]);
@@ -789,6 +813,9 @@ function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPla
           />
         ))
       )}
+      <SkippedVisits
+        visits={skipped} dayCard={compactDay} onEdit={onEdit} onProtocol={onProtocol} onViewAudit={onViewAudit} onMessage={onMessage}
+        owesCompletion={owesCompletion} technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh} />
     </section>
   );
 }

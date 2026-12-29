@@ -143,7 +143,7 @@ describe('every call site of a page builder is classified (offer lists opt in, c
 
   test('the move-limit full-range build and the voice recheck omit it', () => {
     const resched = read('../routes/reschedule-public.js');
-    expect(resched).toContain('full = await buildAvailabilityForService(svc, { ...range, config });');
+    expect(resched).toContain("full = await buildAvailabilityForService(svc, { ...range, config, routeOffers: 'list' });");
     expect(read('../services/voice-agent/relay-booking.js')).not.toContain("surface: 'voice'");
     expect(read('../services/voice-agent/relay-tools.js').match(/surface: 'voice'/g)).toHaveLength(2);
   });
