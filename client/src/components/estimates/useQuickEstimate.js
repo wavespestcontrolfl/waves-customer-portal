@@ -37,9 +37,17 @@ function firstQuestion(tool, services, fresh, answered) {
   return sizeQuestion(tool, services);
 }
 
+// A saved estimate keeps the sizes it was saved with. It looks the property up only at a new address, or when a service
+// is added and it has no size at all.
+function useSizesOnFile(tool, fresh) {
+  const [openedAt] = useState(() => (tool.editMode ? tool.form.address : null));
+  const sized = hasHomeSize(tool.form) || Number(tool.form.lotSqFt) > 0;
+  return openedAt !== null && openedAt === tool.form.address && (sized || !fresh.size);
+}
+
 // Look up the property once somebody picked a service: the lookup costs money, so opening the screen does not start one.
-function usePropertyLookup(tool, services) {
-  const wanted = services.length > 0 && !tool.busy && Boolean(tool.form.address?.trim()) && !tool.hasProfile && tool.lookupStatus.type === '';
+function usePropertyLookup(tool, services, onFile) {
+  const wanted = !onFile && services.length > 0 && !tool.busy && Boolean(tool.form.address?.trim()) && !tool.hasProfile && tool.lookupStatus.type === '';
   const lookup = useRef(tool.lookup);
   lookup.current = tool.lookup;
   useEffect(() => { if (wanted) void lookup.current(); }, [wanted, tool.form.address]);
@@ -178,11 +186,12 @@ export default function useQuickEstimate(tool) {
     return read;
   };
 
-  usePropertyLookup(tool, services);
+  const onFile = useSizesOnFile(tool, edits.fresh);
+  usePropertyLookup(tool, services, onFile);
   const question = firstQuestion(tool, services, edits.fresh, edits.answered);
   const held = Boolean(question || issues.length || tool.scopeOpen || foreignDiscount);
   const looking = tool.lookupStatus.type === 'loading';
-  const settled = tool.hasProfile || tool.lookupStatus.type === 'ok' || tool.lookupStatus.type === 'err' || !tool.form.address?.trim();
+  const settled = onFile || tool.hasProfile || tool.lookupStatus.type === 'ok' || tool.lookupStatus.type === 'err' || !tool.form.address?.trim();
   const price = useAutoPrice(tool, services.length > 0 && !held && settled);
   const finish = useFinish(tool);
 

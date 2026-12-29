@@ -2644,6 +2644,9 @@ export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, walk
   );
 }
 
+// A link to one section of the full form, as on the draft preview page.
+const FORM_SECTION_HASH = /^#estimate-(customer|services|pricing|review)$/;
+
 function EstimateToolViewV2({
   initialLeadId = "",
   initialCustomerId = "",
@@ -2662,7 +2665,7 @@ function EstimateToolViewV2({
   // What "Next estimate", "Add another property" or an offline note starts this quote with (NO_SEED).
   seed,
   walkupScope,
-  // Start on the quick view (EstimateViews). An estimate the office reopens, a move and a grouped property start on the full form.
+  // Start on the quick view (EstimateViews). A move, a grouped property and a link to one section of the form start on the full form.
   sayIt,
   onDraftSaved,
   onBack,
@@ -3382,7 +3385,7 @@ function EstimateToolViewV2({
   // Keyed by estimate id so it never applies to another estimate on screen.
   const [moveEstimate, setMoveEstimate] = useState(null);
   useEffect(() => {
-    if (!editMode || !/^#estimate-(customer|services|pricing|review)$/.test(window.location.hash)) return;
+    if (!editMode || !FORM_SECTION_HASH.test(window.location.hash)) return;
     requestAnimationFrame(() => document.querySelector(window.location.hash)?.scrollIntoView({ block: "start" }));
   }, [editMode?.id]);
   const [saveError, setSaveError] = useState("");
@@ -6547,9 +6550,9 @@ function EstimateToolViewV2({
     <FormCtx.Provider value={formCtx}>
       <UiSurface density="comfortable" className="estimate-builder">
       {dialog}
-      <EstimateViews sayIt={sayIt} startOnDetails={moveId || seed.groupAnchorId || (editEstimateId && !walkupScope)} restoredAt={restoredAt}
+      <EstimateViews sayIt={sayIt} startOnDetails={moveId || seed.groupAnchorId || (editEstimateId && FORM_SECTION_HASH.test(window.location.hash))} opensSaved={Boolean(editEstimateId)} restoredAt={restoredAt}
         onDiscardDraft={() => startNew("Discard this restored quote draft?")} onBack={async () => { if (!dirty || await confirmLeave()) onBack?.(); }}
-        builder={{ form, set, toggle, ask, estimate, editMode, dirty, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, isWalkup: isWalkupScope, quoteRequired: presentQuoteRequired,
+        builder={{ form, set, toggle, ask, estimate, editMode, addressUnverified, dirty, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, isWalkup: isWalkupScope, quoteRequired: presentQuoteRequired,
           generate: doGenerate, save: () => doSave(), send: reviewAndSend, openProposalBuilder, lookup: doLookup, busy: generateBusy, loadError: editLoadError, retryLoad: () => setEditLoadAttempt((n) => n + 1),
           profile: enrichedProfile, lawnSqFt: effectiveTurfSqFt, lawnSource: lawnSizeSource(form), commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, flags: { misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
           who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus, canChange: canUnlink && !moveMode, canPickLead: canChangeLeadLink, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink } }}>
