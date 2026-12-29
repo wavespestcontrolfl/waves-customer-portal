@@ -38,6 +38,10 @@ const STEP_CARDS = {
     attach: ({ procedures, visitId, conn }) => require('./bed-bug-card').attachBedBugCards(procedures, visitId, conn),
     withCard: (sop, conn, visitId) => require('./bed-bug-card').withBedBugCard(sop, conn, visitId),
   },
+  roachCard: {
+    attach: ({ procedures, visitId, conn }) => require('./roach-card').attachRoachCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./roach-card').withRoachCard(sop, conn, visitId),
+  },
   palm: {
     attach: ({ procedures, conn }) => require('./palm-injection-card').attachPalmCards(procedures, conn),
     withCard: (sop, conn) => require('./palm-injection-card').withPalmCard(sop, conn),
