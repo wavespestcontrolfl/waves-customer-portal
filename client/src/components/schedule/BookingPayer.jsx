@@ -33,9 +33,16 @@ export function useBookingPayer(customerId, answer) {
   return {
     other: now.other, payer: now.payer, payerId: now.payer?.id ?? null, unfinished: now.other !== false && !now.payer, bodyFields,
     savedAs: JSON.stringify(bodyFields), // the same words while the choice stands: Save compares them
+    refusesPrepay: Boolean(bodyFields.payerId), // the server refuses prepay with a chosen payer
     choose: (next) => setPicked({ customerId, chosen: true, ...next }),
     asks: (cardAsk) => cardAsk && now.other === false, // nobody asks the customer for a card when someone else pays
   };
+}
+
+// Every way to prepay goes off while a chosen payer is billed, so no booking is refused with half of it saved.
+export function usePrepayOff({ refusesPrepay }, chosen, setters) {
+  const off = refusesPrepay && chosen.some(Boolean);
+  useEffect(() => { if (off) setters.forEach((set) => set(false)); }, [off, setters]);
 }
 
 const nameOf = (payer) => [payer.display_name, payer.company_name].filter((name, i, all) => name && all.indexOf(name) === i).join(' · ');

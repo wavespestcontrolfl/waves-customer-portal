@@ -249,6 +249,31 @@ describe("card choice in the booking window", () => {
     expect(h.onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("picking a payer turns prepayment off and holds it off, so no booking is refused half saved", async () => {
+    const catalog = [{ id: "svc-q", service_key: "pest_control_quarterly", name: "Quarterly Pest Control Service", billing_type: "recurring", frequency: "quarterly", base_price: 100, default_duration_minutes: 45, category: "pest" }];
+    const fetcher = installFetch({ availability: { enabled: true }, catalog });
+    render(
+      <MemoryRouter>
+        <CreateAppointmentModal defaultCustomer={CUSTOMER} defaultDate={futureDate()} defaultWindowStart="09:00" {...handlers()} />
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByLabelText("Search services"), { target: { value: "Quarterly" } });
+    fireEvent.click(await screen.findByRole("button", { name: /Quarterly Pest Control Service/ }));
+    fireEvent.change(await screen.findByPlaceholderText("Ongoing"), { target: { value: "2" } });
+    const prepay = () => screen.getByRole("checkbox", { name: /Collect prepayment/ });
+    fireEvent.click(prepay());
+    expect(prepay()).toBeChecked();
+    await screen.findByRole("option", { name: "Oak Management" });
+    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "7" } });
+    expect(prepay()).not.toBeChecked();
+    expect(prepay()).toBeDisabled();
+    await submit();
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
+    expect(body.payerId).toBe(7);
+    expect(body).not.toHaveProperty("prepaid");
+  });
+
   it("partial save then retry: the sheet keeps the FIRST group's appointment id and lines", async () => {
     const catalog = [
       { id: "svc-q", service_key: "pest_control_quarterly", name: "Quarterly Pest Control Service", billing_type: "recurring", frequency: "quarterly", base_price: 100, default_duration_minutes: 30 },

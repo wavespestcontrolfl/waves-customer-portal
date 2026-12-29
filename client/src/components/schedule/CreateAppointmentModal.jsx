@@ -41,7 +41,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { useIsTechnicianLogin } from '../../hooks/useStaffCallAccess';
 import NoteBox, { useNotePhotos } from './NoteBox';
-import BookingPayer, { useBookingPayer } from './BookingPayer';
+import BookingPayer, { useBookingPayer, usePrepayOff } from './BookingPayer';
 import SlotConflictNotice from './SlotConflictNotice';
 import CallBookingConflictNotice from './CallBookingConflictNotice';
 import CancelCallNotice from './CancelCallNotice';
@@ -2808,7 +2808,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const cardCustomerId = selectedCustomer?.id;
   const cardAnswered = cardAnswer.customerId === cardCustomerId;
   const cardRequired = cardAnswer.required;
-  const bookingPayer = useBookingPayer(cardCustomerId, cardAnswer); const [cardLinkLive, setCardLinkAvailable] = useState(false); const cardLinkAvailable = bookingPayer.asks(cardLinkLive);
+  const bookingPayer = useBookingPayer(cardCustomerId, cardAnswer); usePrepayOff(bookingPayer, [collectPrepay, billAsAnnualPrepay, billAsManualPrepay], [setCollectPrepay, setBillAsAnnualPrepay, setBillAsManualPrepay]); const [cardLinkLive, setCardLinkAvailable] = useState(false); const cardLinkAvailable = bookingPayer.asks(cardLinkLive);
   // Book at the Table (GATE_IN_PERSON_CARD, owner 2026-11-02): the availability
   // read also says `inPerson` while that gate is on. Then the checkbox below
   // becomes a three-way "Card for Auto Pay" choice; `cardHere` is the
@@ -6766,7 +6766,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                               </button>
                               <button
                                 type="button"
-                                disabled={!!prepayBlockReason}
+                                disabled={[prepayBlockReason, bookingPayer.refusesPrepay].some(Boolean)}
                                 onClick={() => { setBillAsAnnualPrepay(true); setCollectPrepay(false); }}
                                 style={{
                                   ...segStyle(billAsAnnualPrepay && !prepayBlockReason),
@@ -7397,7 +7397,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 </button>
                 <button
                   type="button"
-                  disabled={!armable}
+                  disabled={[!armable, bookingPayer.refusesPrepay].some(Boolean)}
                   onClick={() => {
                     // Turning prepay ON turns OFF the in-person collection
                     // toggle: one records cash already taken, the other
@@ -7463,7 +7463,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           return (
             <div style={{ ...sectionStyle, background: collectPrepay ? 'var(--waves-tint-success-bg)' : undefined, border: collectPrepay ? '1px solid var(--waves-tint-success-border)' : undefined, borderRadius: 8, padding: collectPrepay ? 14 : undefined }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <input type="checkbox" checked={collectPrepay} disabled={partialCommitLocked} onChange={(e) => { setCollectPrepay(e.target.checked); if (e.target.checked) { setBillAsAnnualPrepay(false); setBillAsManualPrepay(false); } }} />
+                <input type="checkbox" checked={collectPrepay} disabled={[partialCommitLocked, bookingPayer.refusesPrepay].some(Boolean)} onChange={(e) => { setCollectPrepay(e.target.checked); if (e.target.checked) { setBillAsAnnualPrepay(false); setBillAsManualPrepay(false); } }} />
                 <span style={{ fontSize: 14, fontWeight: 500, color: D.text }}>Collect prepayment{billAsAnnualPrepay ? ' in person (turns off the annual-prepay invoice)' : ''}</span>
               </label>
               {collectPrepay && (
