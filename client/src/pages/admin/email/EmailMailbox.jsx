@@ -128,6 +128,14 @@ function SnoozeNote({ email }) {
     {isSnoozed(email) ? `Snoozed until ${formatSendAt(email.snoozed_until)}` : "Back from snooze"}</span>;
 }
 
+// A sent email in the inbox: nobody has answered it.
+function NoReplyNote({ email }) {
+  return email.no_reply && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary"><Clock size={14} aria-hidden />Sent {timeAgo(email.received_at)}. No reply yet</span>;
+}
+
+// Who the row is about: the sender, or who we wrote to when it waits for their answer.
+const rowName = (email) => (email.no_reply ? `To: ${email.to_address}` : email.from_name || email.from_address);
+
 function StarButton({ email, mailbox, className }) {
   const { handleStar, pendingAction } = mailbox;
   return <Button variant="ghost" onClick={(event) => handleStar(event, email)} disabled={Boolean(pendingAction)} loading={pendingAction === `star:${email.id}`} aria-label={`${email.is_starred ? "Unstar" : "Star"} ${email.subject || "email"}`} aria-pressed={Boolean(email.is_starred)} className={cn("min-w-11 shrink-0 px-2", className)}>
@@ -143,7 +151,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
   const expanded = isSelected && conversationOpen;
   const extractedData = emailDetails(email);
   const categoryLabel = CATEGORY_LABELS[email.classification], autoAction = autoActionNote(email);
-  const sender = email.from_name || email.from_address, waiting = draftNote(email, editor.drafts.replies);
+  const sender = rowName(email), waiting = draftNote(email, editor.drafts.replies);
   return (
     <div className={cn("relative flex border-b-hairline border-zinc-200 last:border-b-0", isSelected ? "bg-zinc-100" : "bg-white hover:bg-zinc-50")}>
       <button type="button" onClick={(event) => onOpen(event, email)} aria-expanded={expanded} aria-controls={expanded ? `email-conversation-${email.id}` : undefined}
@@ -158,6 +166,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           <span className={cn("block truncate pr-8", !email.is_read && "font-bold")}>{email.subject || "(no subject)"}</span>
           <span className="block truncate pr-8 text-ink-secondary">{waiting && <span className="mr-2 font-medium text-ink-primary">{waiting}</span>}{decodeHtmlEntities(email.snippet)}</span>
           <SnoozeNote email={email} />
+          <NoReplyNote email={email} />
           <FileChips names={email.attachment_names} />
           {(categoryLabel || extractedData?.vendor_name) && <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
             {categoryLabel && <span className="rounded-sm border-hairline border-zinc-300 px-2">{categoryLabel}</span>}
@@ -241,6 +250,7 @@ function EmailActions({ active, email, mailbox }) {
   const [labelsFor, setLabelsFor] = useState(null);
   return <div className="u-scroll-strip -m-1 flex items-center gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
     {!email.is_archived && <Button onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`}>Archive</Button>}
+    {email.no_reply && <Button onClick={() => removeEmail(email.id, "no-reply-done")} disabled={Boolean(pendingAction)} loading={pendingAction === `no-reply-done:${email.id}`}>Dismiss</Button>}
     <SnoozeButton active={active} email={email} mailbox={mailbox} />
     <Button aria-pressed={isImportant(email)} onClick={() => handleImportant(email, !isImportant(email))} disabled={Boolean(pendingAction)} loading={pendingAction === `important:${email.id}`}>Important</Button>
     {active && <AskFirstEmailActions key={email.id} email={email} mailbox={mailbox} />}

@@ -15,6 +15,7 @@ const { receiveFile, storeFile, chosenFiles } = require('../services/email/email
 const { applyListSearch } = require('../services/list-search-sql');
 const { emailSearchWords } = require('../services/email/email-search-words');
 const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
+const { unansweredIds, WAIT_DAYS } = require('../services/email/no-reply');
 const { DRAFT_READY_SQL, readyDraft } = require('../services/email/agent-drafts');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
@@ -56,8 +57,9 @@ function applyView(query, { category, is_read: isRead }) {
   return query;
 }
 // A snoozed email is out of the inbox until its time, then on top of it. No job runs: the list reads the time.
+// Archived mail in it is sent mail with no answer: it stands where its wait ended.
 const SNOOZED_SQL = 'COALESCE(emails.snoozed_until > now(), false)';
-const INBOX_ORDER_SQL = `${SNOOZED_SQL}, GREATEST(emails.received_at, emails.snoozed_until) DESC`;
+const INBOX_ORDER_SQL = `${SNOOZED_SQL}, GREATEST(emails.received_at, emails.snoozed_until, CASE WHEN emails.is_archived THEN emails.received_at + interval '${WAIT_DAYS} days' END) DESC`;
 function snoozeView({ inInbox, search, snoozed }) {
   // What waits, the next to come back first.
   if (snoozed) return { where: SNOOZED_SQL, order: 'emails.snoozed_until, emails.received_at DESC' };
@@ -97,7 +99,7 @@ const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from
   'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
   'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids', 'draft_office_note', 'snoozed_until'];
 // One read gives the page and the count: a search reads every message, so it must not run twice.
-async function readListPage(query, { offset, limit, order = 'emails.received_at DESC' }) {
+async function readListPage(query, { offset, limit, order, waiting }) {
   const rows = await query.clone()
     .orderByRaw(order)
     .offset(offset)
@@ -110,7 +112,7 @@ async function readListPage(query, { offset, limit, order = 'emails.received_at 
   }
   const files = await attachmentNames(rows);
   return {
-    emails: rows.map(({ total, ...email }) => ({ ...email, attachment_names: files.get(email.id) || [] })),
+    emails: rows.map(({ total, ...email }) => ({ ...email, attachment_names: files.get(email.id) || [], ...(waiting.includes(email.id) && { no_reply: true }) })),
     total: rows[0]?.total || 0,
   };
 }
@@ -259,9 +261,12 @@ router.get('/inbox', async (req, res) => {
     const offset = (parsedPage - 1) * parsedLimit;
 
     const held = category === 'quarantine';
+    // The plain inbox also holds sent mail nobody has answered.
+    const plain = ![category, is_read, is_archived, req.query.search].some(Boolean);
+    const waiting = plain ? await unansweredIds(db) : [];
     let query = held
       ? db('emails').whereIn('auto_action', SPAM_HOLD_ACTIONS)
-      : db('emails').where('is_archived', inArchive);
+      : db('emails').where((mail) => mail.where('is_archived', inArchive).orWhereIn('emails.id', waiting));
     query = query.whereRaw(NOT_A_DRAFT_SQL);
     if (!held && inArchive && !search) query = query.whereRaw(PUT_AWAY_SQL);
 
@@ -276,7 +281,7 @@ router.get('/inbox', async (req, res) => {
       });
     }
 
-    const { emails, total } = await readListPage(query, { offset, limit: parsedLimit, order: snooze.order });
+    const { emails, total } = await readListPage(query, { offset, limit: parsedLimit, order: snooze.order, waiting });
 
     res.json({ emails, total, page: parsedPage, limit: parsedLimit });
   } catch (err) {
@@ -494,6 +499,18 @@ router.post('/message/:id/snooze', async (req, res) => {
   } catch (err) {
     logger.error(`[email] Snooze failed (${err.code || 'error'})`);
     res.status(500).json({ error: 'The email could not be snoozed.' });
+  }
+});
+
+// POST /message/:id/no-reply-done — staff put away "No reply yet" on a sent email.
+router.post('/message/:id/no-reply-done', async (req, res) => {
+  try {
+    const changed = await db('emails').where('id', req.params.id).update({ no_reply_dismissed_at: db.fn.now() });
+    if (!changed) return res.status(404).json({ error: 'Not found' });
+    res.json({ dismissed: true });
+  } catch (err) {
+    logger.error(`[email] No-reply dismiss failed (${err.code || 'error'})`);
+    res.status(500).json({ error: 'The reminder could not be dismissed.' });
   }
 });
 
