@@ -843,3 +843,24 @@ describe('Customer row navigation', () => {
     expect(sheet.getAttribute('data-focus-service-id')).toBe('55');
   });
 });
+
+describe('finishing a visit under a "Leave now" alert', () => {
+  const finishing = () => ['Complete service', 'Review & checkout'].filter((name) => screen.queryByRole('button', { name }));
+  const show = (arrivalAlert) => render(
+    <MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed', estimatedPrice: 117 }} arrivalAlert={arrivalAlert} onClose={() => {}} onCompleteService={() => {}} onReviewCheckout={() => {}} />,
+  );
+  const alert = { title: 'Leave now', when: 'Arrive by 2:00 PM', onDismissAlert: () => {} };
+  afterEach(cleanup);
+
+  it('waits before leaving, and is back once the alert is dismissed', () => {
+    const { rerender } = show({ ...alert, beforeLeaving: true });
+    expect(finishing()).toEqual([]);
+    rerender(<MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed', estimatedPrice: 117 }} onClose={() => {}} onCompleteService={() => {}} onReviewCheckout={() => {}} />);
+    expect(finishing()).toEqual(['Complete service', 'Review & checkout']);
+  });
+
+  it('stays under an alert whose window has passed', () => {
+    show({ ...alert, title: 'Arrival window passed', beforeLeaving: false });
+    expect(finishing()).toEqual(['Complete service', 'Review & checkout']);
+  });
+});
