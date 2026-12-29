@@ -5,6 +5,8 @@ import { ActionFeedback, Badge, Button, Checkbox, Field, Input, SearchInput, Sel
 import { adminFetch } from "../../lib/adminFetch";
 import { buildKitIndex, pillForLine } from "./bidChecklistKit";
 import { etDatetimeLocalValue } from "../../lib/timezone";
+import usePagedSearch from "../../hooks/usePagedSearch";
+import MoreMatches from "../../components/admin/MoreMatches";
 
 // Bid Desk checklist panel. It records what the operator knows about a bid: the solicitation type, the
 // questions and site-visit dates, the estimate and proposal, the documents that came by email, a checklist and the
@@ -174,30 +176,16 @@ function Details({ bid, busy, save, onDirtyChange }) {
   );
 }
 
+const findEstimates = async (words, page, { limit }) => {
+  const res = await adminFetch(`/admin/bid-desk/estimates?q=${encodeURIComponent(words)}&limit=${limit}&page=${page}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const { estimates, total } = await res.json();
+  return { rows: estimates, total };
+};
+
 function EstimateLink({ bid, estimate, busy, save }) {
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState(null);
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState("");
-  const searchSeqRef = useRef(0);
-  const search = async () => {
-    const seq = ++searchSeqRef.current;
-    setSearching(true);
-    setError("");
-    try {
-      const res = await adminFetch(`/admin/bid-desk/estimates?q=${encodeURIComponent(query.trim())}`);
-      const body = await res.json().catch(() => ({}));
-      if (seq !== searchSeqRef.current) return;
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      setFound(body.estimates || []);
-    } catch (err) {
-      if (seq !== searchSeqRef.current) return;
-      setFound(null);
-      setError(`Search failed: ${err.message}`);
-    } finally {
-      if (seq === searchSeqRef.current) setSearching(false);
-    }
-  };
+  const found = usePagedSearch({ search: query, ask: findEstimates, off: Boolean(bid.estimate_id && estimate) });
   if (bid.estimate_id && estimate) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-ui-body">
@@ -216,20 +204,23 @@ function EstimateLink({ bid, estimate, busy, save }) {
             <SearchInput aria-label="Estimate number or customer" value={query} onChange={(event) => setQuery(event.target.value)} />
           </Field>
         </div>
-        <Button disabled={busy || searching || query.trim().length < 2} onClick={search}>Search</Button>
         <Link className="pb-1 text-ui-body text-[var(--waves-ocean)] underline" to="/admin/pipeline?tab=new">Create commercial proposal</Link>
       </div>
-      {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {found && found.length === 0 && <div className="text-ui-body text-ink-secondary">No estimate matches.</div>}
-      {found && found.length > 0 && (
-        <ul className="grid gap-1">
-          {found.map((row) => (
-            <li key={row.id} className="flex flex-wrap items-center gap-2 text-ui-body">
-              <span>{[row.slug, row.name].filter(Boolean).join(" · ") || row.id}</span>
-              <Button size="sm" disabled={busy} onClick={() => save({ estimateId: row.id }, "Estimate linked")}>Link</Button>
-            </li>
-          ))}
-        </ul>
+      {found.loading && <ActionFeedback>Searching…</ActionFeedback>}
+      {found.failed && <ActionFeedback error onRetry={found.retry}>Search failed.</ActionFeedback>}
+      {found.status === "done" && found.results.length === 0 && <div className="text-ui-body text-ink-secondary">No estimate matches.</div>}
+      {found.results.length > 0 && (
+        <div className="max-h-72 overflow-y-auto rounded-md border-hairline border-zinc-200">
+          <ul className="m-0 list-none divide-y divide-zinc-200 p-0">
+            {found.results.map((row) => (
+              <li key={row.id} className="flex min-h-11 items-center justify-between gap-2 px-3 py-1 text-ui-body">
+                <span className="min-w-0 truncate">{[row.slug, row.name].filter(Boolean).join(" · ") || row.id}</span>
+                <Button size="sm" className="shrink-0" disabled={busy} onClick={() => save({ estimateId: row.id }, "Estimate linked")}>Link</Button>
+              </li>
+            ))}
+          </ul>
+          <MoreMatches {...found.paging} />
+        </div>
       )}
     </div>
   );

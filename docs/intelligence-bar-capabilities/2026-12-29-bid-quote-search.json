@@ -1,0 +1,3 @@
+[
+  {"id":"64fb9c734ff55323ede1eb65","module":"BidChecklistPanel.jsx","ui":{"file":"client/src/pages/admin/BidChecklistPanel.jsx","line":180,"handler":"findEstimates"},"operation":{"method":"GET","endpoint":"/admin/bid-desk/estimates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"7isF8h0t7FROIuGnggSN1BuZ--6yoDQymstC0pi835E","exception":{"review":"client/src/pages/admin/BidDeskPage.checklist.test.jsx; server/tests/bid-checklist.db.test.js; docs/design/decisions/2026-12-29-linking-a-quote-to-a-bid-shows-every-match.md","reason":"Read-only staff search, now with a page number so Load reaches every match. No Intelligence Bar capability is claimed for it."}}
+]
