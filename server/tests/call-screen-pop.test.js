@@ -34,10 +34,12 @@ const {
   ADMIN_ROOM,
   SCREEN_POP_EVENT,
   SCREEN_POP_END_EVENT,
+  SCREEN_POP_CLEAR_EVENT,
   buildScreenPopForCall,
   listActiveScreenPopCalls,
   notifyInboundCallScreenPop,
   notifyInboundCallEnded,
+  clearLabeledCall,
   _test: { deriveUnansweredTexts, pickFiveBestSlots },
 } = require('../services/call-screen-pop');
 
@@ -189,7 +191,8 @@ describe('call end signal', () => {
     expect(io.to).toHaveBeenCalledWith(ADMIN_ROOM);
     expect(SCREEN_POP_END_EVENT).not.toBe(SCREEN_POP_EVENT);
     expect(emit.mock.calls).toEqual([[SCREEN_POP_END_EVENT, { call_id: CALL_ID, ended_at: '2035-01-02T15:04:00.000Z' }]]);
-    expect(chain.where).toHaveBeenCalledWith({ twilio_call_sid: 'CA-END', direction: 'inbound' });
+    expect(chain.where).toHaveBeenCalledWith({ twilio_call_sid: 'CA-END' });
+    expect(chain.where).toHaveBeenCalledWith({ direction: 'inbound' });
     expect(chain.whereRaw).toHaveBeenCalledWith(expect.stringMatching(/^NOT /));
   });
 
@@ -230,6 +233,67 @@ describe('call end signal', () => {
     const row = { id: CALL_ID, customer_id: null, from_phone: '+19415550101', status: 'no-answer', created_at: '2035-01-02T15:00:00Z', metadata: {} };
     const now = new Date('2035-01-02T15:01:00Z');
     expect(await buildScreenPopForCall(row, { now, db: jest.fn(() => makeChain([])) })).toMatchObject({ state: 'ended', ended_at: null });
+  });
+});
+
+describe('a call labeled spam or a wrong number', () => {
+  const savedGate = process.env.GATE_CALL_SCREEN_POP;
+  beforeEach(() => { process.env.GATE_CALL_SCREEN_POP = 'true'; });
+  afterAll(() => {
+    if (savedGate === undefined) delete process.env.GATE_CALL_SCREEN_POP;
+    else process.env.GATE_CALL_SCREEN_POP = savedGate;
+  });
+  const cleared = async (invalidReason) => {
+    const emit = jest.fn();
+    await clearLabeledCall({ callId: CALL_ID, invalidReason, io: { to: jest.fn(() => ({ emit })) } });
+    return emit.mock.calls;
+  };
+
+  test.each(['spam', 'solicitor', 'wrong_number'])('%s clears the card', async (reason) => {
+    expect(await cleared(reason)).toEqual([[SCREEN_POP_CLEAR_EVENT, { call_id: CALL_ID }]]);
+  });
+
+  test.each([null, 'out_of_area', 'service_not_offered', 'silent'])('%s leaves the card up', async (reason) => {
+    expect(await cleared(reason)).toEqual([]);
+  });
+
+  // A full processRecording() run cannot be mocked end to end (see call-complaint-alert.test.js).
+  test('call processing hands over the label as soon as it is saved', () => {
+    const lines = require('node:fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8').split('\n').map((line) => line.trim());
+    const stamp = lines.findIndex((line) => line.startsWith('const invalidReason = await stampInvalidReason('));
+    expect(stamp).toBeGreaterThan(0);
+    expect(lines[stamp + 1]).toBe("await require('./call-screen-pop').clearLabeledCall({ callId: call.id, invalidReason });");
+  });
+
+  test('sends nothing while the gate is off', async () => {
+    delete process.env.GATE_CALL_SCREEN_POP;
+    expect(await cleared('spam')).toEqual([]);
+  });
+});
+
+describe('where a call came from', () => {
+  const sourceOf = async (to_phone, metadata = {}, customer = null) => {
+    const row = { id: CALL_ID, customer_id: customer?.id || null, from_phone: '+19415550101', to_phone, status: 'completed', created_at: '2035-01-02T15:00:00Z', metadata };
+    const db = jest.fn((table) => makeChain(customer && table === 'customers' ? customer : []));
+    return (await buildScreenPopForCall(row, { now: new Date('2035-01-02T15:01:00Z'), db, findSlotsFn: async () => ({ slots: [] }) })).source;
+  };
+
+  test.each([
+    ['+19413840224', { numberType: 'gbp_tracking', location: 'GBP — Parrish' }, { kind: 'google_business', label: 'Google Business, Parrish' }],
+    ['+19412691697', { numberType: 'google_ads' }, { kind: 'google_ads', label: 'Google Ads' }],
+    ['+19418775491', { numberType: 'facebook' }, { kind: 'meta_ads', label: 'Meta Ads' }],
+    ['+19412135203', { numberType: 'domain_tracking' }, { kind: 'website', label: 'Website, Palmetto' }],
+    ['+19412542617', { numberType: 'domain_tracking' }, { kind: 'website', label: 'Website' }],
+    // Shared lines: the website, Local Services and some Google Ads calls all ring these, so no source is claimed.
+    ['+19413187612', { numberType: 'location' }, { kind: 'unknown', label: 'Bradenton line' }],
+    ['+19412975749', { numberType: 'domain_tracking' }, { kind: 'unknown', label: 'Waves Main Line' }],
+    ['+19415550000', {}, null],
+  ])('%s %j', async (to, metadata, expected) => {
+    expect(await sourceOf(to, metadata)).toEqual(expected);
+  });
+
+  test('is left off for a customer', async () => {
+    expect(await sourceOf('+19413840224', { numberType: 'gbp_tracking' }, { id: 'cust-1', first_name: 'Tom', last_name: 'Miller' })).toBeNull();
   });
 });
 

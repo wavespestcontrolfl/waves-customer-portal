@@ -1,6 +1,6 @@
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { attributionForSourceType } = require('../services/ads/call-attribution');
-const { _private: { sourceEvidence } } = require('../services/call-log-analytics');
+const { sourceEvidence } = require('../services/call-log-analytics');
 const migration = require('../models/migrations/20261123170000_google_lsa_line_source');
 const retire = require('../models/migrations/20261124000000_google_lsa_line_retire');
 

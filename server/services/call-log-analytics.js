@@ -583,6 +583,7 @@ module.exports = {
   applyCallListOrder,
   decorateCalls,
   loadCurrentMonth,
+  sourceEvidence,
   sourceSelectColumns,
   _private: {
     CALLER_KEY_SQL,
@@ -593,7 +594,6 @@ module.exports = {
     leadMatchesOwner,
     relatedLeadId,
     shapeCurrentMonthRows,
-    sourceEvidence,
     sourceRegistryQuery,
     sourceSortExpression,
     stripPrivateSourceColumns,

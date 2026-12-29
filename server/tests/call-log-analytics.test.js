@@ -1,5 +1,6 @@
 const {
   decorateCalls,
+  sourceEvidence,
   _private: {
     callableCallerKey,
     currentETMonthWindow,
@@ -8,7 +9,6 @@ const {
     leadMatchesOwner,
     relatedLeadId,
     shapeCurrentMonthRows,
-    sourceEvidence,
   },
 } = require('../services/call-log-analytics');
 

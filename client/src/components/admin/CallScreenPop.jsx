@@ -4,12 +4,14 @@ import { confirmLeaveIfGuarded } from '../../lib/navigation-guard';
 import { useTechNavigationLock } from '../tech/TechNavigationLock';
 import { CalendarCheck, HelpCircle, MapPin, Phone, User, X } from 'lucide-react';
 import { Button, Card, cn } from '../ui';
-import { MapsMark } from './brandMarks';
+import { MapsMark, sourceMark } from './brandMarks';
 import { StatusItem, StatusTicker } from '../schedule/ScheduleStatusTicker';
 import './callScreenPop.css';
 
 // A known customer is the normal case, so only the other callers are named.
 const CALLER_LABELS = { lead: 'Open lead', new: 'New caller' };
+// The rest of open_questions is a script for a new caller and notes on a lead: nobody is waiting on an answer.
+const WAITING_KINDS = new Set(['unanswered_text', 'open_commitment']);
 const VISIT_STATUS_LABELS = { en_route: 'En route', on_site: 'On site' };
 
 const formatElapsed = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
@@ -50,10 +52,13 @@ function buildMoveUrl(visit) {
 
 const countLabel = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-function callBarItems({ callerName, address, visitCount, questionCount }, status) {
+const sourceIcon = (source) => sourceMark(source) || Phone;
+
+function callBarItems({ callerName, source, address, visitCount, questionCount }, status) {
   return [
     { id: 'status', label: status },
-    { id: 'name', Icon: User, label: callerName },
+    { id: 'name', Icon: source ? sourceIcon(source) : User, label: callerName },
+    source && { id: 'source', label: source.label },
     address && { id: 'address', Icon: MapPin, label: address },
     visitCount > 0 && { id: 'visits', Icon: CalendarCheck, label: countLabel(visitCount, 'visit') },
     questionCount > 0 && { id: 'questions', Icon: HelpCircle, label: countLabel(questionCount, 'question') },
@@ -202,7 +207,8 @@ function CallActions({ detail, onNavigate }) {
   );
 }
 
-function CallHead({ activeCall, elapsedSec, callerName, callerType, address, homePeople, onClose }) {
+function CallHead({ activeCall, elapsedSec, callerName, callerType, source, address, homePeople, onClose }) {
+  const SourceIcon = source && sourceIcon(source);
   return (
     <>
       <div className="call-head__status">
@@ -212,6 +218,7 @@ function CallHead({ activeCall, elapsedSec, callerName, callerType, address, hom
         <Button density="comfortable" variant="ghost" aria-label="Minimize call screen-pop" onClick={onClose} className="call-x"><X size={20} aria-hidden="true" /></Button>
       </div>
       <h2 className="ui-record-title">{callerName}</h2>
+      {source && <div className="call-head__address"><SourceIcon size={18} aria-hidden /><span>{source.label}</span></div>}
       {address && <div className="call-head__address"><MapsMark size={18} /><span>{address}</span></div>}
       <div className="call-head__people">{homePeople.map((p) => (
         <div key={`${p.name}-${p.role}`} data-testid="screen-pop-home-person">{p.is_home ? `${p.role}: ${p.name}` : `${p.role} at the home of ${p.name}`}</div>
@@ -235,7 +242,7 @@ function ScreenPopDrawer({ isMobile, activeCall, elapsedSec, detail, loadingDeta
   return (
     <aside role="dialog" aria-label="Inbound call screen-pop" data-testid="call-screen-pop-drawer" data-phone={isMobile || undefined} className="call-drawer">
       <div className="call-head">
-        <CallHead activeCall={activeCall} elapsedSec={elapsedSec} callerName={view.callerName} callerType={view.callerType} address={view.address} homePeople={detail?.home_people || []} onClose={onClose} />
+        <CallHead activeCall={activeCall} elapsedSec={elapsedSec} callerName={view.callerName} callerType={view.callerType} source={view.source} address={view.address} homePeople={detail?.home_people || []} onClose={onClose} />
         <CallActions detail={detail} onNavigate={onNavigate} />
       </div>
       <PropertySwitcher properties={detail?.properties || []} selectedId={detail?.selected_property_id} onSelect={onSelectProperty} />
@@ -250,9 +257,10 @@ function deriveCallView(activeCall, detail) {
   return {
     callerName: detail?.caller_name || activeCall.caller_name || 'Incoming Caller',
     callerType: detail?.caller_type || activeCall.caller_type || 'new',
+    source: detail ? detail.source : activeCall.source,
     address: detail?.customer?.address || detail?.lead?.address || activeCall.address || null,
     visitCount: detail?.open_visits?.length || 0,
-    questionCount: detail?.open_questions?.length || 0,
+    questionCount: (detail?.open_questions || []).filter((q) => WAITING_KINDS.has(q.kind)).length,
   };
 }
 
