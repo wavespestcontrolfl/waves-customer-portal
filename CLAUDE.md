@@ -78,6 +78,7 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
   - Say in one line what you need, why, and what it will make better. Ask for everything the job needs together, and only what it needs.
   - Keep working on the rest while you wait. If he says no, do not ask again for that job; say what you could not check.
   - Asking is your job; granting is his. Never go around a block, take a key in chat, or widen access without his yes.
+- **Look at the shared list first.** Before you ask Adam something or start a job, check [the list of questions and work](docs/questions-for-adam.md). Ask each question once. Record his answer only in his own words, with the message it came from.
 - **Always Adam's decision, even partway through a job:**
   - money or anything paid; prices and bills
   - staff pay, hiring and new duties
