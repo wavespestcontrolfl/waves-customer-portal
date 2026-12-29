@@ -2,7 +2,7 @@
 // "Who pays?" on New Appointment (owner 2026-12-29). Someone else: their name is enough to book; without an invoice email
 // they are "not confirmed", and the office is asked for it.
 import { useEffect, useState } from 'react';
-import { Badge, Button, Input, Select, UiSurface } from '../ui';
+import { Badge, Button, Input, Radio, SearchInput, Select, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { isAdminLogin } from '../../lib/adminAuth';
 
@@ -58,7 +58,7 @@ function NewPayer({ onSaved }) {
       <Input aria-label="Payer invoice email" type="email" placeholder="Invoice email" value={draft.apEmail} onChange={set('apEmail')} />
       <Input aria-label="Payer phone" type="tel" placeholder="Phone" value={draft.apPhone} onChange={set('apPhone')} />
       {state.error && <p role="alert" className="text-14 text-alert-fg">{state.error}</p>}
-      <Button type="button" variant="secondary" disabled={state.saving || !draft.displayName.trim()} onClick={add}>Add</Button>
+      <Button type="button" disabled={state.saving || !draft.displayName.trim()} onClick={add}>Add</Button>
     </div>
   );
 }
@@ -89,7 +89,7 @@ function OtherPayer({ value }) {
   };
   return (
     <>
-      {long && <Input aria-label="Search payers" type="search" placeholder="Search payers" value={search} onChange={(e) => setSearch(e.target.value)} />}
+      {long && <SearchInput aria-label="Search payers" value={search} onChange={(e) => setSearch(e.target.value)} />}
       <Select aria-label="Payer" value={adding ? 'new' : String(value.payerId ?? '')} onChange={(e) => pick(e.target.value)}>
         <option value="">Choose</option>
         <option value="new">New payer</option>
@@ -107,11 +107,9 @@ export default function BookingPayer({ value, disabled }) {
     <UiSurface>
       <fieldset disabled={disabled} className="m-0 mb-3 grid gap-2 border-0 p-0">
         <legend className="mb-1 p-0 text-14 font-medium text-ink-secondary">Who pays?</legend>
-        <div className="grid grid-cols-2 gap-2">
-          {[[false, 'Customer'], [true, 'Someone else']].map(([other, label]) => (
-            <Button key={label} type="button" variant={value.other === other ? 'primary' : 'secondary'} aria-pressed={value.other === other} onClick={() => value.choose({ other, payer: null })}>{label}</Button>
-          ))}
-        </div>
+        {[[false, 'Customer'], [true, 'Someone else']].map(([other, label]) => (
+          <Radio key={label} id={`booking-payer-${other}`} name="booking-payer" label={label} checked={value.other === other} onChange={() => value.choose({ other, payer: null })} />
+        ))}
         {value.other && <OtherPayer value={value} />}
       </fieldset>
     </UiSurface>

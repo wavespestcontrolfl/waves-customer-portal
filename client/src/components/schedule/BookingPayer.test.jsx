@@ -17,7 +17,7 @@ function Form({ customerId, answer }) {
   return <BookingPayer value={payer} />;
 }
 const settle = (ms) => act(() => new Promise((done) => { setTimeout(done, ms); }));
-const someoneElse = async () => { fireEvent.click(screen.getByRole('button', { name: 'Someone else' })); await settle(20); };
+const someoneElse = async () => { fireEvent.click(screen.getByRole('radio', { name: 'Someone else' })); await settle(20); };
 const pick = (value) => fireEvent.change(screen.getByLabelText('Payer'), { target: { value } });
 
 beforeEach(() => { isAdminLogin.mockReturnValue(true); adminFetch.mockResolvedValue({ payers: [OAK] }); });
@@ -74,7 +74,7 @@ it("starts on the account's own payer; choosing Customer bills the customer for 
   await act(async () => {});
   expect(payer).toMatchObject({ unfinished: false, bodyFields: { payerId: 7 } });
   expect(payer.asks(true)).toBe(false);
-  fireEvent.click(screen.getByRole('button', { name: 'Customer' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Customer' }));
   expect(payer.bodyFields).toEqual({ selfPayOverride: true });
   expect(payer.asks(true)).toBe(true);
   rerender(<Form customerId="b" answer={{ customerId: 'a', payer: OAK }} />);
@@ -85,8 +85,8 @@ it("an account that could not be read has nobody picked and waits; Customer then
   render(<Form customerId="a" answer={{ customerId: 'a', unread: true }} />);
   expect(payer.unfinished).toBe(true);
   expect(payer.asks(true)).toBe(false);
-  expect(screen.getByRole('button', { name: 'Customer' })).toHaveAttribute('aria-pressed', 'false');
-  fireEvent.click(screen.getByRole('button', { name: 'Customer' }));
+  expect(screen.getByRole('radio', { name: 'Customer' })).not.toBeChecked();
+  fireEvent.click(screen.getByRole('radio', { name: 'Customer' }));
   expect(payer).toMatchObject({ unfinished: false, bodyFields: { selfPayOverride: true } });
 });
 
