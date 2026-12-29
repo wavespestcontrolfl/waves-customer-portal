@@ -390,7 +390,7 @@ function ComposerCards({ meta, state, showReviewCard, allowFollowups, reviewHint
       {showReviewCard && (
         <ReviewComposerSlot compactReview={compactReview} meta={meta} state={state} reviewHint={reviewHint} disabled={disabled} request={request} />
       )}
-      {allowFollowups && <FollowUpVisitCard meta={meta} followUpVisit={followUpVisit} disabled={disabled} />}
+      <FollowUpVisitCard meta={meta} followUpVisit={followUpVisit} disabled={disabled} />
       {allowFollowups && <FollowUpSectionCard meta={meta} state={state} visit={followUpVisit.visit} disabled={disabled} />}
     </div>
   );

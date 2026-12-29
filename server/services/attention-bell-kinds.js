@@ -22,6 +22,7 @@ const { callButtons } = require('./alert-call-button');
 const { CHECK_KINDS } = require('./attention-bell-checks');
 const { DISPATCH_ALERT_KINDS } = require('./dispatch-alert-bell-kinds');
 const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
+const { STUCK_MESSAGE_KINDS } = require('./stuck-message-bell-kinds');
 const { FAILING_CODE_KIND } = require('./gate-code-results');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { quoteCustomerLeftSql } = require('./customer-stages');
@@ -352,6 +353,7 @@ const KINDS = [
   FAILING_CODE_KIND,
   ...DISPATCH_ALERT_KINDS,
   ...DUPLICATE_KINDS,
+  ...STUCK_MESSAGE_KINDS,
   ...CHECK_KINDS,
 ];
 

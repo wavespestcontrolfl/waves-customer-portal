@@ -6,7 +6,7 @@ Three scheduled jobs keep the .md files matching the code. A script finds what t
 
 1. Work in a fresh worktree of `origin/main`. Follow `CLAUDE.md`, `AGENTS.md` and the `waves-ship` skill.
 2. **Facts may be corrected**: a moved file, a retired feature, a changed route, a wrong number that the code settles.
-3. **Adam's rules, rulings and decisions may not be changed, softened or dropped.** Moving one keeps its words and its date. When a ruling and the code disagree, change neither: list it for Adam in the PR. If what a ruling describes is gone, leave its text and add a separate paragraph after it with the date and the merge, nothing more.
+3. **Adam's rules, rulings and decisions may not be changed, softened or dropped.** Moving one keeps its words and its date. When a ruling and the code disagree, change neither. First look for a later ruling or a policy doc that settles it (the merge that changed the code often cites one); list it for Adam in the PR only when none does. If what a ruling describes is gone, leave its text and add a separate paragraph after it that starts `Retired <date>` and names the merge, nothing more. The check reads that as settled.
 4. Prove each correction from live code: open the file, and name `file:line` or the merge in the PR. If you cannot prove it, leave the text alone and list it as not settled.
 5. A gate's real state is only in production. Write what the code does, never "on" or "off" from a doc.
 6. Change docs only (`.md` files and `scripts/doc-references-baseline.json`). No code, prices, customer messages, live records, gates or Railway changes. No secrets or customer details.
@@ -20,7 +20,7 @@ Three scheduled jobs keep the .md files matching the code. A script finds what t
 
 Run `node scripts/doc-audit.js daily` (add the hours, such as `daily 50`, when a day was missed). It prints three lists:
 
-1. **Something named is gone.** Correct each line, or say there that it is retired. Take the newest ones first, up to 15 a day.
+1. **Something named is gone.** Correct each line, or say there that it is retired. The newest removals come first; take up to 15 a day.
 2. **Names these merges removed.** Correct all of them.
 3. **Merges that may have changed a rule.** Read the titles. Open only a merge that retires, replaces or changes how something works, and check the docs listed after it. Skip plain repairs.
 
@@ -33,7 +33,7 @@ Work alone, without helper agents. The PR body lists each correction with its pr
 
 ## Weekly: one area, every claim
 
-Run `node scripts/doc-audit.js area`. It names this week's area and lists its docs. The calendar picks the area, and all ten come round in ten weeks.
+Run `node scripts/doc-audit.js area`. It names this week's area and lists its docs. The calendar picks the area, and all eleven come round in eleven weeks.
 
 - Read those docs and check each claim about how the system works against live code.
 - In `docs/gates-and-env.md` and `docs/public-route-contracts.md`, search for this area's words. Do not read them whole.

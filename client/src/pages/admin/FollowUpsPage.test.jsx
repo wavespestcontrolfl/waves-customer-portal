@@ -215,7 +215,7 @@ describe('Follow-ups', () => {
     fireEvent.click(await screen.findByRole('link', { name: /^Sam Sample/ }));
     expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-22&appointment=v1');
     fireEvent.click(screen.getByRole('link', { name: 'Close Sam Sample' }));
-    expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-22&completeService=v1');
+    expect(screen.getByTestId('where').textContent).toBe('/admin/dispatch?tab=schedule&date=2026-12-22&completeService=v1&completeSheet=1');
   });
 
   it('puts a closeout this phone could not send first, once, with Open and no Missed', async () => {
@@ -361,8 +361,8 @@ describe('Follow-ups', () => {
         'No FlagQuarterly Pest ControlDec 21, Tech OneClose',
       ]);
       expect(linkTo('Close Kim Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', completeService: 'v-b', completeSheet: '1' }]);
-      // A day that is over keeps the full form, the only one with the quiet late closeout.
-      expect(linkTo('Close Sam Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-22', completeService: 'v-a' }]);
+      // A day that is over opens the same sheet, which has the backdated closeout.
+      expect(linkTo('Close Sam Sample')).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-22', completeService: 'v-a', completeSheet: '1' }]);
       expect(linkTo(/^Kim Sample/)).toEqual(['/admin/dispatch', { tab: 'schedule', date: '2026-12-25', appointment: 'v-b' }]);
     });
 
