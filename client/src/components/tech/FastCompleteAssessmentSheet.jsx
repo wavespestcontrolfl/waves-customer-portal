@@ -63,6 +63,7 @@ import { isPathAdminOnly } from '../../config/adminNavigation';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
+import useBackdate from '../../hooks/useBackdate';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
@@ -74,6 +75,7 @@ import {
 import { adminEstimateHref, customerEstimateHref } from '../admin/StickyActionBar';
 import { estimateLineOf } from '../../lib/assessment-fast-complete';
 import { offersInspectionCredit } from '../../lib/pest-fast-complete';
+import { BackdatedCloseout } from './FastCompleteWrapUp';
 import VisitCapture from './VisitCapture';
 import { InspectionCreditToggle, PhotoStripSection, useVisitPhotos } from './FastCompleteReport';
 import {
@@ -105,9 +107,10 @@ export function assessmentVisitIdentity(service) {
 // sent at all (the server's default-on applies, as for a hidden toggle on the
 // full form), so a value the tech never saw is never sent.
 // `incomplete`: the assessment did not happen, so there is no read and no credit to send.
-export function assessmentCompletionBody({ note, offerCredit, expectedVisit, consultationOutcome, incomplete = false }) {
+export function assessmentCompletionBody({ note, offerCredit, expectedVisit, consultationOutcome, incomplete = false, backdated = false }) {
   return {
     visitOutcome: incomplete ? 'incomplete' : 'completed',
+    ...(backdated ? { backfill: true } : {}),
     ...(expectedVisit && Object.keys(expectedVisit).length ? { expectedVisit } : {}),
     // Null for a consultation that already converted (won): its read stays.
     ...(consultationOutcome ? { consultationOutcome } : {}),
@@ -548,6 +551,7 @@ function AssessmentForm({ service, request, row, submission, locked, photos, ass
   const creditShown = offersInspectionCredit(service) && service?.completionProfileLookupFailed !== true;
   const creditSent = creditShown && !incomplete;
   const [offerCredit, setOfferCredit] = useState(true);
+  const backdate = useBackdate(service);
   const visitPhotos = useVisitPhotos({ serviceId: service?.id, request, version: photos.version });
 
   // A won consultation (the sale closed first) keeps its read: the sheet shows
@@ -572,6 +576,7 @@ function AssessmentForm({ service, request, row, submission, locked, photos, ass
       () => assessmentCompletionBody({
         note,
         incomplete,
+        backdated: backdate.on,
         offerCredit: creditSent ? offerCredit : null,
         expectedVisit: assessmentVisitIdentity(service),
         consultationOutcome: incomplete || locksOutcome ? null : buildOutcomePayload(outcomeForm, { followUpTouched, loadedRow: row }),
@@ -612,6 +617,7 @@ function AssessmentForm({ service, request, row, submission, locked, photos, ass
           <VisitAssessment title="Photo assessment" assessment={assessment} version={photos.version} beforeComplete />
           <EstimateLine summary={estimate} service={service} />
           {creditSent && <InspectionCreditToggle checked={offerCredit} locked={locked} onChange={setOfferCredit} />}
+          <BackdatedCloseout backdate={backdate} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </VisitBody>

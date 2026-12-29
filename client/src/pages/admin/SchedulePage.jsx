@@ -158,7 +158,10 @@ import {
   withAbortTimeout,
   claimPreviewRecheck,
   LATE_CLOSE_NOW_KEPT_MESSAGE,
+  BACKFILL_DEFAULT_DAYS,
   backfillCheckboxHint,
+  backfillCheckboxLabel,
+  visitDaysPast,
   customReviewTimeProblem,
   firstAskReasonsFrom,
   firstReviewAskFrom,
@@ -12191,14 +12194,9 @@ export function CompletionPanel({
   const backfillScheduledDate = String(
     service.scheduledDate || service.scheduled_date || service.date || "",
   ).split("T")[0];
-  const backfillDaysPast = /^\d{4}-\d{2}-\d{2}$/.test(backfillScheduledDate)
-    ? Math.round(
-        (Date.parse(etDateString()) - Date.parse(backfillScheduledDate)) /
-          86400000,
-      )
-    : 0;
+  const backfillDaysPast = visitDaysPast(backfillScheduledDate);
   const backfillEligible = panelIsAdmin && backfillDaysPast >= 1;
-  const backfillCloseoutDefault = panelIsAdmin && backfillDaysPast >= 7;
+  const backfillCloseoutDefault = panelIsAdmin && backfillDaysPast >= BACKFILL_DEFAULT_DAYS;
   const [backfillCloseout, setBackfillCloseout] = useState(
     backfillCloseoutDefault,
   );
@@ -21188,8 +21186,7 @@ export function CompletionPanel({
                     }}
                   />{" "}
                   <span style={{ fontFamily: font, fontSize: 15, color: M.ink }}>
-                    Backdated closeout — {backfillDaysPast} day
-                    {backfillDaysPast === 1 ? "" : "s"} past its date
+                    {backfillCheckboxLabel(backfillDaysPast)}
                     <span
                       style={{
                         display: "block",
@@ -23484,8 +23481,7 @@ export function CompletionPanel({
                 style={{ marginTop: 2 }}
               />{" "}
               <span>
-                Backdated closeout — {backfillDaysPast} day
-                {backfillDaysPast === 1 ? "" : "s"} past its date
+                {backfillCheckboxLabel(backfillDaysPast)}
                 <span
                   style={{
                     display: "block",

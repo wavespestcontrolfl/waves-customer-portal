@@ -164,6 +164,30 @@ describe('wrapUp key in the context', () => {
   });
 });
 
+describe('the backdated closeout', () => {
+  const LATE = { ...SERVICE, routedScheduledDate: VISIT.scheduledDate };
+  const backdatedBox = () => screen.queryByRole('checkbox', { name: /^Backdated closeout/ });
+
+  test.each([[true], [false]])('fixed text on: %s. One box, and the body is the quiet one', async (recapEnabled) => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
+    const request = makeRequest();
+    await openSheet(request, { ...LATE, recapEnabled });
+    await waitFor(() => expect(backdatedBox()?.checked).toBe(true));
+    expect(Boolean(wrapUpHeading())).toBe(recapEnabled);
+    tapRequired();
+    expect(await complete(request)).toMatchObject({ backfill: true, sendCompletionSms: false, requestReview: false });
+  });
+
+  test('a technician gets no box and no flag', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-2', role: 'technician' }));
+    const request = makeRequest();
+    await openSheet(request, { ...LATE, recapEnabled: false });
+    expect(backdatedBox()).toBeNull();
+    tapRequired();
+    expect(await complete(request)).not.toHaveProperty('backfill');
+  });
+});
+
 describe('while the review send time is being re-checked', () => {
   const previewReads = (request) => request.reads(/send-time-preview/).length;
 
