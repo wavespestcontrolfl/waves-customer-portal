@@ -1,5 +1,7 @@
 # Inactive unit relationship candidates
 
+**Removed 2026-11-29 (#8915).** The module and its test are gone. This page is a record only; its commands no longer run.
+
 `recognizeEmailReplyUnitRelations(text = '')` extends the existing amount
 relationship recognizer. It calls that recognizer once, forwards failures
 unchanged, and always keeps `disposition: 'needs_review'` on success. No

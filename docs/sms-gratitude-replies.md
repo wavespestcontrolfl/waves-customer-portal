@@ -6,8 +6,11 @@ A future launch is a separate operation.
 
 The new `gratitude_reply` intent recognizes short, standalone thanks, including
 known spelling variants. The agent drafts using the existing context and verifier.
-The sender independently requires a recent service report, receipt, completed-service
-message, or the specific bank-payment acknowledgement template. Open questions,
+The sender independently requires a recent message that closed something: a service
+report, a receipt, a completed-service message, the bank-payment acknowledgement, an
+automatic appointment, reminder, on-the-way, arrived, estimate or review text, or a
+hand-typed staff text that made no promise and asked no question or payment
+(`server/services/sms-gratitude.js`). Open questions,
 operational requests, complaints, promised follow-ups, media, incomplete context,
 ambiguous customer identity, and subsequent messages cause it to abstain.
 
@@ -34,7 +37,7 @@ comes from the current matched account, never from text signed by a staff member
   after its own contact, line and template lookups. A message
   arriving after that final observation cannot cancel an already-starting send.
 - It does not park or resolve operational suggestions/tasks. Open service
-  requests, call/SMS commitments, triage, operator inbox items and review
+  requests, call, text and email commitments, triage, operator inbox items and review
   decisions block it.
 - Existing provider suppression, opt-out, idempotency and profile pinning remain
   in force. Gratitude has its own synthetic qualification exam, described below;
@@ -115,7 +118,9 @@ configure only `gratitude_reply` using the existing intent-mode control after it
 qualifies. Passing an exam does not change its mode, gate or activation cutoff.
 The existing shadow-drafting and cron gates must also be enabled for candidates
 to be created and evaluated; the general SMS auto-send gate can remain off.
-The prompt is `house_voice_v11`; evidence for older prompt versions is stale.
+The exam pins the prompt version the drafter reports (`currentPromptVersion()` in
+`server/services/sms-shadow-drafter.js`): `house_voice_v11`, or a v12 version while
+`GATE_SMS_REAL_ANSWERS` is on. Evidence for any other version is stale.
 Before activation, decide whether a card the `quiet_aged` sweep dismissed should
 still hold the courtesy reply. Today it does not: open promises, service
 requests, inbox items and still-open cards hold it.

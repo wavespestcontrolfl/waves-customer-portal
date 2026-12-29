@@ -4,6 +4,16 @@ Scope only. Revised September 12, 2026 against `origin/main` at
 `d246ac13ab`; the September 9 production snapshot below is historical and
 was not re-queried. This PR changes no runtime code, prompts, gates, or data.
 
+**Built since:** the shared context shipped 2026-11-27 (#8741) as
+`server/services/email/email-reply-context.js`, behind
+`GATE_EMAIL_UNIFIED_REPLY_CONTEXT` (the name `GATE_EMAIL_REPLY_CONTEXT` below was
+never used). It feeds the automatic Gmail draft only, with a 120-word budget. The
+AI Draft button and `draft_email_reply` keep their own prompt; since #8847
+(2026-11-28) they read shared facts through `draftFactsFor` in
+`server/services/intelligence-bar/email-tools.js`. A first reply to a new
+lead's email can now send itself, behind `GATE_LEAD_EMAIL_INQUIRY_AUTO_REPLY`. The rest of
+this page is the September plan, kept as a record.
+
 The implementation slices and rollout criteria below are proposals. Start
 with the shared context contract; live activation and trigger expansion are
 separate decisions after the evidence is available.

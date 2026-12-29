@@ -37,12 +37,14 @@ actually need.
 | --- | --- |
 | `recipient_optin_request` | The CTIA opt-in copy itself. Note it is the one template that does not use the standard sentence — it reads "Reply YES to confirm, STOP to opt out, HELP for help." A search for the literal `Reply STOP to opt out` will not find it. |
 | `missed_call`, `lead_auto_reply_biz`, `voicemail_quote_link`, `booking_abandonment_recovery`, `lead_consultation_link` | Lead first contact — not a customer yet. |
+| `job_offer_sent`, `job_offer_reminder` | Seeded with the line (2026-11-19 and 2026-11-21), though the applicant is known by then. |
 | `job_application_received`, `job_application_received_es` | First text to an applicant's phone — a stranger, same as a lead's first touch. `job_interview_invite` and `job_interview_confirmation` are transactional to a known applicant already mid-process and go without the line. |
-| `estimate_sent`, `estimate_extended`, `quote_wizard_booking_invite` | Estimate delivery / program entry; the recipient is often still a prospect. |
+| `estimate_sent`, `estimate_updated`, `estimate_sent_yard_finding`, `estimate_sent_yard_finding_photo`, `estimate_extended`, `quote_wizard_booking_invite` | Estimate delivery / program entry; the recipient is often still a prospect. |
 | `assessment_report_link` | A photo assessment report sent by a staff tap (`GATE_ASSESSMENT_ESTIMATE_PAGE`); the recipient is often a prospect from the lawn or pest photo funnel. |
 | `referral_invite` | A stranger the referrer named. |
 | `referral_nudge` | A $25-off pitch — marketing content. |
 | Hardcoded lawn-program-overview body in `server/routes/admin-service-outlines.js` | Sent against an estimate; audience can be `lead`. |
+| Hardcoded bodies in `server/services/`: `walkup-link-text.js`, `cold-text-auto-reply.js`, `mail/home-text-to-book.js`, `voicemail-lead-sms.js`, `new-lead-phone-sms-drip.js`, `lead-response-tools.js`, `lead-call-reply-ring.js`, `call-visit-recipient.js` | First texts to a person who is not a customer yet, or whom a caller named. |
 
 One code path already applies the rule conditionally and is correct as
 written: `server/services/document-contract-delivery.js` prints the line only
@@ -91,7 +93,10 @@ the line.
 
 Seed it without the line unless one of the two tests above says otherwise.
 `server/tests/stop-line-off-remaining-transactional-migration.test.js` pins
-both keep-lists; if a new template belongs on one, add it there too.
+both keep-lists as they stood at that sweep. The template editor refuses to drop the
+line from `lead_consultation_link` and `assessment_report_link` only
+(`REQUIRED_STOP_LINE_KEYS` in `server/routes/admin-sms-templates.js`); add a new
+lead first-contact key there.
 
 ## Writing a sweep migration
 
