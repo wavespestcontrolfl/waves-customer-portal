@@ -6,9 +6,11 @@
  *   tick   while working: fetch at most every 20 minutes, speak only when a change matters
  *   push   before `git push`: stop the push once when a change matters and the agent was not told yet
  *
- * A change matters when main changed a rule file, or a file this branch also changes and does not have yet.
+ * A change matters when main changed a rule file, or a file this branch also changes and does not have yet, or got a decision note
+ * on this branch's work. Up to 100 notes land in a day, so a note counts only when it names a file the branch changes, or its title
+ * shares two words with the branch name and those files.
  * Each change is told once per worktree, so the push goes through the second time.
- * It never fails a session: with no network, no git or any error it says nothing and exits 0.
+ * It never fails a session. When main cannot be reached it says so once, because the rules here may then be old.
  *
  * Codex and people run it by hand before a push: `node scripts/agent-fresh-check.js push`
  */
@@ -21,6 +23,8 @@ const MAIN = 'refs/remotes/origin/main';
 const TICK_MS = 20 * 60 * 1000;
 const FETCH_MS = 5000;
 const SHOWN = 12;
+const NOTES = 'docs/design/decisions';
+const UNREACHED = 'Main could not be reached, so the rules and rulings here may be old. Say so before you rely on them.';
 const RULES_RX = /^(CLAUDE\.md|AGENTS\.md|docs\/(whats-true-now|merge-lock|sweep-notes)\.md|\.claude\/(skills|commands)\/.+)$/;
 // Long lists nearly every PR adds a line to. Git joins those edits by itself, so they are no reason to stop.
 const SHARED_LISTS = new Set([
@@ -55,11 +59,13 @@ function stateFile(cwd) {
   return dir && path.join(dir, 'agent-fresh-check.json');
 }
 
+const NOTHING_TOLD = { files: {}, notes: [], checkedAt: 0 };
+
 function readState(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return { ...NOTHING_TOLD, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
   } catch {
-    return {};
+    return NOTHING_TOLD;
   }
 }
 
@@ -72,15 +78,35 @@ function sharedFiles(cwd, main) {
   return Object.fromEntries(both.map((name) => [name, git(cwd, ['rev-parse', '--verify', '--quiet', `${main}:${name}`]) || 'deleted']));
 }
 
+/** The telling words of a name: "client/src/BuyLists.jsx" gives "client" and "list". Short words say nothing. */
+function wordsOf(name) {
+  return name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/)
+    .map((word) => word.replace(/ies$/, 'y').replace(/s$/, '')).filter((word) => word.length > 3);
+}
+
+/** Decision notes main has and this branch does not, on the files or the subject the branch works on. */
+function notesOnThisWork(cwd, main) {
+  const base = git(cwd, ['merge-base', 'HEAD', main]);
+  const notes = base ? names(cwd, base, main).filter((name) => name.startsWith(`${NOTES}/2`)) : [];
+  if (!notes.length) return [];
+  const mine = [...names(cwd, base, 'HEAD'), ...names(cwd, 'HEAD')].filter((name) => /^(server|client|scripts)\//.test(name)).map((name) => path.basename(name));
+  const branch = (git(cwd, ['branch', '--show-current']) || '').replace(/^[^/]*\//, '');
+  const work = new Set([branch, ...mine].flatMap(wordsOf));
+  const naming = mine.filter((name) => !name.startsWith('index.')).flatMap((name) => ['-e', name]);
+  const named = new Set(naming.length ? lines(git(cwd, ['grep', '-lF', ...naming, main, '--', NOTES])).map((hit) => hit.slice(main.length + 1)) : []);
+  return notes.filter((note) => named.has(note) || new Set(wordsOf(path.basename(note, '.md')).filter((word) => work.has(word))).size > 1);
+}
+
 function listed(found) {
   const more = found.length > SHOWN ? ` and ${found.length - SHOWN} more` : '';
   return found.slice(0, SHOWN).join(', ') + more;
 }
 
-function report({ rules, files }) {
+function report({ rules, files, notes }) {
   const out = [];
   if (rules.length) out.push(`Rules changed on main. Read them again: ${listed(rules)}`);
   if (files.length) out.push(`Main also changed files this branch changes: ${listed(files)}`);
+  if (notes.length) out.push(`New rulings on main that touch this work. Read them: ${listed(notes)}`);
   if (out.length) out.push('See what changed: git diff HEAD...origin/main -- <file>');
   return out;
 }
@@ -107,23 +133,29 @@ function check(mode, cwd, now = Date.now()) {
   const file = stateFile(cwd);
   if (!file) return [];
   const state = readState(file);
-  if (mode === 'tick' && now - (state.checkedAt || 0) < TICK_MS) return [];
+  if (mode === 'tick' && now - state.checkedAt < TICK_MS) return [];
   const save = (next) => fs.writeFileSync(file, JSON.stringify({ ...next, checkedAt: now }));
   save(state); // first, so two tools ending together do not both fetch
-  fetchMain(cwd);
-  const main = git(cwd, ['rev-parse', '--verify', '--quiet', MAIN]);
-  if (!main) return [];
   // A new session has read this checkout's rules, so it starts from where the checkout left main.
-  const told = mode === 'start' ? {} : state;
+  const told = mode === 'start' ? NOTHING_TOLD : state;
+  // Said once, until main is reached again. A push goes on: with no network it fails by itself.
+  const lost = !fetchMain(cwd) && mode !== 'push';
+  const warn = lost && !told.lost ? [UNREACHED] : [];
+  const main = git(cwd, ['rev-parse', '--verify', '--quiet', MAIN]);
+  if (!main) {
+    save({ ...state, lost });
+    return warn;
+  }
   const seen = told.seen || git(cwd, ['merge-base', 'HEAD', main]) || main;
   // Files are compared by their version on main, not by when main moved: the branch may start on one later.
   const shared = sharedFiles(cwd, main);
   const found = {
     rules: names(cwd, seen, main).filter((name) => RULES_RX.test(name)),
-    files: Object.keys(shared).filter((name) => shared[name] !== told.files?.[name]),
+    files: Object.keys(shared).filter((name) => shared[name] !== told.files[name]),
+    notes: notesOnThisWork(cwd, main).filter((name) => !told.notes.includes(name)),
   };
-  save({ seen: main, files: { ...told.files, ...shared } });
-  return mode === 'start' ? startText(cwd, main, found) : report(found);
+  save({ seen: main, files: { ...told.files, ...shared }, notes: [...told.notes, ...found.notes], lost });
+  return warn.concat(mode === 'start' ? startText(cwd, main, found) : report(found));
 }
 
 function hookInput() {
