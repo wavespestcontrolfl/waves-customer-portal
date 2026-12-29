@@ -9,8 +9,8 @@ const PHRASES = [
   ['completed', word('completed|finished')],
   ['past', word('past|previous')],
 ];
-// On a calendar "friday" is the coming one.
-const BARE_WEEKDAY = /(?<!\b(?:last|this|next) )\b((?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+// On a calendar "friday" is the coming one. In quotes it is only text.
+const BARE_WEEKDAY = /(?<!\b(?:last|this|next) )\b((?:mon|tues|wednes|thurs|fri|satur|sun)day)\b(?=[^"]*(?:"[^"]*"[^"]*)*$)/i;
 // Before the first visit on file.
 const EVER = '2000-01-01';
 

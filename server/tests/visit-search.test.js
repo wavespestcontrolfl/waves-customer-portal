@@ -11,6 +11,7 @@ test.each([
   ['smith past visits last year', 'smith', undefined, '2025-01-01', '2025-12-31', false, true],
   ['smith jan 5', 'smith', undefined, '2027-01-05', '2027-01-05', false, false],
   ['tomorrow', '', undefined, '2026-12-30', '2026-12-30', false, false],
+  ['"friday" smith', 'smith friday', undefined, TODAY, null, true, false],
   ['smith friday', 'smith', undefined, '2027-01-01', '2027-01-01', false, false],
   ['last friday', '', undefined, '2026-12-25', '2026-12-25', false, true],
   ['smith until friday', 'smith', undefined, TODAY, '2027-01-01', false, false],
