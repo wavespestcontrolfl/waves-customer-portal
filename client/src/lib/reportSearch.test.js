@@ -14,7 +14,7 @@ describe('report search', () => {
   it.each([
     'dana', 'EXAMPLE', 'smith', 'wdo', 'inspection', 'sent', 'lot 14', 'technician', 'lakewood', '100 sample', 'parrish', '34219',
     'december', 'dec 7', '12/7', '12/7/2026', '2026-12-07', 'parrish dana sent', '', '   ',
-    'this month', 'dana since dec 1', 'dec 1 to dec 15', 'in december 2026',
+    'this month', 'dana since dec 1', 'dec 1 to dec 15', '"dana" this month', 'in december 2026',
   ])('finds the report by "%s"', (query) => expect(finds(query)).toBe(true));
 
   it.each(['draft', 'ample', 'jan', '2/7', 'dana draft', 'overdue', 'last month', 'dana yesterday', 'before dec 7', 'in december 2025'])('does not find it by "%s"', (query) => expect(finds(query)).toBe(false));

@@ -155,7 +155,8 @@ function readSearchPeriod(raw, today, { ahead = false } = {}) {
 function readSearchRun(raw, today) {
   const read = readSearchPeriod(raw, today);
   const inNumbers = read.from && read.from === read.to && !/\b\w+day\b/i.test(raw);
-  return inNumbers ? { from: null, to: null, words: cleanSearchInput(raw) } : read;
+  const { from, to, words } = inNumbers ? { from: null, to: null, words: cleanSearchInput(raw) } : read;
+  return { from, to, words: words.replace(/"/g, '') };
 }
 
 module.exports = { readSearchPeriod, readSearchRun };
