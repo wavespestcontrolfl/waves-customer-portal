@@ -257,4 +257,44 @@ describeDb('May Tetrino chinch rate through PostgreSQL', () => {
       expect(rateOf(await planned([{ type: 'chinch' }], [['2027-01-05', null], ['2027-02-16', 0.2]]))).toBe(0.367);
     });
   });
+
+  // Migration 20261229040000 (owner 2026-12-29): Tetrino is a FlowZone spot product, the chinch bug backup after Arena in any month.
+  describe('the staged rows since Arena, then Tetrino', () => {
+    const { TETRINO_BACKUP_TRIGGER, TETRINO_MAY_TRIGGER } = require('../config/lawn-v13-chinch-rate');
+    const spot = (trigger) => ({ role: 'insecticide_spot', application_mode: 'spot', default_in_plan: false, gates: JSON.stringify({ trigger, minDistanceFromWaterFt: 25, applyAlone: true, flowZone: '#2 or #3' }) });
+    let july;
+    beforeAll(async () => {
+      const may = await knex('lawn_protocol_products').where({ product_name: TET }).first('*');
+      const { lawn_protocol_id: protocolId } = await knex('lawn_protocol_windows').where({ id: may.lawn_protocol_window_id }).first('lawn_protocol_id');
+      await knex('lawn_protocol_products').where({ id: may.id }).update(spot(TETRINO_MAY_TRIGGER));
+      [july] = await knex('lawn_protocol_windows').insert({ lawn_protocol_id: protocolId, month: 7, window_key: 'jul_v13_inspect_spot', title: 'July', visit_type: 'inspect' }).returning('*');
+      await knex('lawn_protocol_products').insert({ lawn_protocol_window_id: july.id, product_id: tetId, product_name: TET, rate_per_1000: 0.367, rate_unit: 'fl oz', carrier_gal_per_1000: 2, ...spot(TETRINO_BACKUP_TRIGGER) });
+    });
+
+    test('May waits for the scouting record, then offers a spot with no amount: 0.367, or 0.735 at high pressure on a mapped lawn', async () => {
+      const visit = await mayVisit([{ type: 'chinch' }]);
+      const before = await buildPlanForService(visit.id, { db: knex, includeCompletionDefaults: true });
+      expect(tetOf(before.mixCalculator.conditionalOptions)).toMatchObject({ fieldHold: 'tetrino_scout_evidence_required' });
+      expect(tetOf(before.completionDefaults.addOns)).toBeUndefined();
+      for (const [pressure, rate] of [['ordinary', 0.367], ['high', 0.735]]) {
+        const result = await plan(visit, { tetrinoPressure: pressure });
+        const offered = tetOf(result.completionDefaults.addOns);
+        expect(offered).toMatchObject({ applicationMethod: 'spot_treatment', mix: { amount: null }, spot: { ratePer1000: rate, carrierGalPer1000: 2 } });
+        expect(offered.gateNotes.map(({ key }) => key)).toEqual(expect.arrayContaining(['flowZone', 'applyAlone', 'minDistanceFromWaterFt']));
+        expect(offered.gateNotes.some(({ key }) => key === 'chinchTetrinoRate')).toBe(rate === 0.735);
+        expect(tetOf(result.completionDefaults.items)).toBeUndefined();
+        expect(result.propertyGate.blocks.filter(({ code }) => code === 'lawn_v13_apply_alone')).toEqual([]);
+      }
+    });
+
+    test('July offers it like any spot product: no scouting record to fill in, never raised', async () => {
+      const visit = await mayVisit([{ type: 'chinch' }]);
+      await knex('scheduled_services').where({ id: visit.id }).update({ scheduled_date: '2027-07-12' });
+      const result = await buildPlanForService(visit.id, { db: knex, includeCompletionDefaults: true });
+      const offered = tetOf(result.completionDefaults.addOns);
+      expect(offered).toMatchObject({ applicationMethod: 'spot_treatment', spot: { ratePer1000: 0.367, carrierGalPer1000: 2 } });
+      expect(offered).not.toHaveProperty('tetrinoDecision');
+      expect(offered).not.toHaveProperty('fieldHold');
+    });
+  });
 });

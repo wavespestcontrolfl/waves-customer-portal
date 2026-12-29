@@ -48,14 +48,14 @@ const LABEL_RATE_STEPS = {
 // What the technician is told in place of the program's long line (owner 2026-12-26: "too much information").
 const STEP_WORDS = {
   'Tetrino Insecticide': {
-    reason: 'Chinch bugs in sunny turf',
+    reason: 'Chinch bugs, the backup after Arena',
     conditions: [
       'Count the bugs first, at the edge of the damaged patch', 'Low for a few new bugs, medium for a confirmed problem, high for heavy bugs with damage',
-      'Also for grubs, at egg hatch', 'By itself in the tank', 'Stay 25 ft from water', 'Keep it off anything in bloom', 'Wait 4 weeks before spraying it again, 6 weeks for grubs',
+      'Also for grubs, at egg hatch', 'By itself in FlowZone #2 or #3', 'Stay 25 ft from water', 'Keep it off anything in bloom', 'Wait 4 weeks before spraying it again, 6 weeks for grubs',
     ],
   },
   'Arena 50 WDG': {
-    reason: 'Chinch bugs outside the sunny turf',
+    reason: 'Chinch bugs, used first',
     conditions: [
       'Count the bugs first, at the edge of the damaged patch', 'Spray it into the thatch and keep the tank stirring', 'Recheck at 5 and 12 days', 'Once a year on each lawn',
       'Water it in through the thatch',
@@ -105,7 +105,7 @@ function programUse(name) {
 const CUP_MARKS = [{ label: 'Low', rate: 10 }, { label: 'Medium', rate: 20 }, { label: 'High', rate: 30 }];
 const target = (site, siteLabel, low, high = low) => ({ site, siteLabel, serviceLines: ['pest'], basis: 'per_gallon', unit: 'g', rateMin: low, defaultRate: low, rateMax: high,
   ...(high > low && { steps: CUP_MARKS.filter(({ rate }) => rate >= low && rate <= high) }) });
-// Dylox 6.2 G (EPA 432-1308), pounds per 1,000 sq ft (owner 2026-12-26). The visit's program keeps it to grubs, mole crickets and chinch bugs.
+// Dylox 6.2 G (EPA 432-1308), pounds per 1,000 sq ft (owner 2026-12-26). The visit's program keeps it to grubs and mole crickets.
 const onLawn = (site, siteLabel, low, high = low) => ({ site, siteLabel, serviceLines: ['lawn'], basis: 'per_1000', unit: 'lb', rateMin: low, defaultRate: (low + high) / 2, rateMax: high,
   ...(high > low && { steps: between(low, high).map(({ label, ratePer1000 }) => ({ label, rate: ratePer1000 })) }) });
 // Recognition, weighed in grams, in 2 gal per 1,000 sq ft: 0.03 to 0.045 oz, and the high rate only for the label's Group B weeds.
@@ -131,7 +131,7 @@ const TARGET_USES = {
     abamectin('mites', 'Mites', 4), abamectin('leafminers', 'Leafminers', 8), abamectin('sucking', 'Aphids, thrips, whiteflies', 8),
   ],
   'Dylox 6.2 G Granular Insecticide': [
-    onLawn('chinch_bugs', 'Chinch bugs', 3), onLawn('grubs', 'White grubs', 3), onLawn('mole_crickets', 'Mole crickets', 3), onLawn('billbugs', 'Billbug larvae', 3),
+    onLawn('grubs', 'White grubs', 3), onLawn('mole_crickets', 'Mole crickets', 3), onLawn('billbugs', 'Billbug larvae', 3),
     onLawn('webworms', 'Sod webworms', 2, 3), onLawn('armyworms', 'Armyworms', 2, 3), onLawn('cutworms', 'Cutworms', 2, 3),
   ],
   'Atticus Antapex WSG': [

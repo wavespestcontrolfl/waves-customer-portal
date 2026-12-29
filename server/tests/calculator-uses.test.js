@@ -22,10 +22,11 @@ test('Antapex goes by target: ants, fleas and bed bugs are locked, roaches have 
   expect(Object.fromEntries(Object.keys(uses).map((site) => [site, marks(site)]))).toEqual({ ants: 10, carpenter_ants: [10, 20], roaches: [10, 20, 30], fleas: 10, spiders: 30, wasps: 30, bed_bugs: 20 });
 });
 
-test('Dylox is locked at 3 lb for grubs and chinch bugs, on dial 14; 2.5 lb has no dial number', () => {
+test('Dylox is locked at 3 lb for grubs, on dial 14, and is not for chinch bugs (owner 2026-12-29); 2.5 lb has no dial number', () => {
   const { spreaderSetting } = require('../services/spreader-settings');
   const uses = Object.fromEntries(calculatorUses('Dylox 6.2 G Granular Insecticide', []).map((one) => [one.site, one]));
-  for (const site of ['chinch_bugs', 'grubs', 'mole_crickets', 'billbugs']) expect(uses[site]).toMatchObject({ defaultRate: 3, rateMin: 3, rateMax: 3, unit: 'lb' });
+  expect(uses.chinch_bugs).toBeUndefined();
+  for (const site of ['grubs', 'mole_crickets', 'billbugs']) expect(uses[site]).toMatchObject({ defaultRate: 3, rateMin: 3, rateMax: 3, unit: 'lb' });
   expect(uses.grubs.steps).toBeUndefined();
   expect(rates([uses.armyworms])).toEqual([2, 2.5, 3]);
   const dial = (lbPer1000) => spreaderSetting({ names: ['Dylox 6.2 G Granular Insecticide'], lbPer1000 }).setting;
