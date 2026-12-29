@@ -201,6 +201,17 @@ describe("Email workspace feedback and request ownership", () => {
     expect(await screen.findByText("Could not snooze the email. Try again.")).toBeInTheDocument();
   });
 
+  it("brings a snoozed email back to an inbox left open", async () => {
+    let back = false;
+    overrides.set("/api/admin/email/stats", () => response({ unread: 0, total: 2, snooze_back_in_ms: back ? null : 20 }));
+    overrides.set("/api/admin/email/inbox", () => response(back ? { total: 2, emails: [{ ...a, snoozed_until: "2020-01-06T13:00:00.000Z" }, b] } : { total: 1, emails: [b] }));
+    mount();
+    await screen.findByText(b.subject);
+    expect(screen.queryByText("Back from snooze")).not.toBeInTheDocument();
+    back = true;
+    expect(await screen.findByText("Back from snooze", {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
   it("says when a snoozed email comes back, and that one is back", async () => {
     overrides.set("/api/admin/email/inbox", () => response({ total: 2, emails: [{ ...a, snoozed_until: "2099-01-05T13:00:00.000Z" }, { ...b, snoozed_until: "2020-01-06T13:00:00.000Z" }] }));
     overrides.set(`/api/admin/email/message/${a.id}/snooze`, () => response({ snoozed_until: null }));

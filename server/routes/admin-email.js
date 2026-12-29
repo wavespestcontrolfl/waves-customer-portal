@@ -801,7 +801,12 @@ router.get('/stats', async (req, res) => {
     const [todayCount] = await db('emails').where('received_at', '>=', etMidnight()).count('* as count');
     const [quarantined] = await db('emails').whereIn('auto_action', SPAM_HOLD_ACTIONS).count('* as count');
 
+    // How long until the next snoozed email is back, by the database's clock: an open page reloads its list then.
+    const [nextBack] = await db('emails').where({ is_archived: false }).whereRaw(SNOOZED_SQL)
+      .select(db.raw('(EXTRACT(EPOCH FROM min(emails.snoozed_until) - now()) * 1000)::float8 AS ms'));
+
     res.json({
+      snooze_back_in_ms: nextBack?.ms ?? null,
       unread: parseInt(unread.count),
       total: parseInt(total.count),
       vendor: parseInt(vendor.count),

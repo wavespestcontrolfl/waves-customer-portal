@@ -131,6 +131,17 @@ function emailMarks({ beginAction, finishAction, setActionFeedback, patchEmail, 
   return { handleStar, handleImportant, handleSnooze };
 }
 
+// An inbox left open gets a snoozed email back at its time. The new counts name the next one.
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
+function useSnoozeReturn(active, stats, loadEmails, loadStats) {
+  useEffect(() => {
+    const wait = stats?.snooze_back_in_ms;
+    if (!active || typeof wait !== "number") return undefined;
+    const timer = setTimeout(() => { loadEmails(); loadStats(); }, Math.min(Math.max(wait, 0) + 1000, LONGEST_TIMER_MS));
+    return () => clearTimeout(timer);
+  }, [active, stats, loadEmails, loadStats]);
+}
+
 export default function useEmailInbox(active, clearDraftResult) {
   const { search, setSearch, searchQuery, page, setPage, tab, setTab, list, showList, inboxPath } = useListQuery();
   const [blockInput, setBlockInput] = useState("");
@@ -201,6 +212,7 @@ export default function useEmailInbox(active, clearDraftResult) {
   const [stats, loadStats, , statsState] = useEmailResource("/api/admin/email/stats", null, KEEP);
   const [digest, loadDigest, , digestState] = useEmailResource("/api/admin/email/daily-digest", null, KEEP);
   const [inbox, loadEmails, setInbox, inboxState] = useEmailResource(inboxPath, EMPTY_INBOX, KEEP);
+  useSnoozeReturn(active, stats, loadEmails, loadStats);
   const [blockedData, loadBlocked, setBlockedData, blockedState] = useEmailResource("/api/admin/email/blocked", EMPTY_BLOCKED, KEEP);
   const emails = inbox.emails || [];
   const total = inbox.total || 0;
