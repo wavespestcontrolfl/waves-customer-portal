@@ -120,8 +120,8 @@ describe('who a miss belongs to', () => {
     expect(git('worktree', 'list').trim().split('\n')).toHaveLength(1);
   });
 
-  test('without a main to compare with, every miss fails', () => {
+  test('a checkout without main reports the misses and blames nobody', () => {
     git('update-ref', '-d', 'refs/remotes/origin/main');
-    expect(judge()).toEqual({ own: [CLASH], onMain: [] });
+    expect(judge()).toEqual({ own: [], onMain: [CLASH] });
   });
 });

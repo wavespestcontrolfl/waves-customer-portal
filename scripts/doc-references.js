@@ -248,11 +248,12 @@ function missingAt(root, commit) {
   }
 }
 
-function missingOnMain(root) {
+/** Where this change left main, or null in a checkout without main's history (the CI client build has one). */
+function baseOnMain(root = ROOT) {
   try {
-    return missingAt(root, git(root, 'merge-base', 'origin/main', 'HEAD').trim());
+    return execFileSync('git', ['merge-base', 'origin/main', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
-    return []; // no main to compare with: every miss counts as this change's own
+    return null;
   }
 }
 
@@ -265,8 +266,10 @@ function missingOnMain(root) {
 function judgeMisses({ root = ROOT, env = process.env, baseline = loadBaseline() } = {}) {
   const fresh = newMisses(missingReferences(root), baseline);
   if (!fresh.length) return { own: [], onMain: [] };
-  if (env.GITHUB_REF === 'refs/heads/main') return { own: [], onMain: fresh };
-  const before = new Set(missingOnMain(root));
+  // Without main, nobody can tell whose miss it is. The CI gates job has the full history and judges every PR.
+  const base = env.GITHUB_REF === 'refs/heads/main' ? null : baseOnMain(root);
+  if (!base) return { own: [], onMain: fresh };
+  const before = new Set(missingAt(root, base));
   return { own: fresh.filter((entry) => !before.has(entry)), onMain: fresh.filter((entry) => before.has(entry)) };
 }
 
@@ -278,7 +281,7 @@ function trimBaseline(missing) {
   return before.length - references.length;
 }
 
-module.exports = { currentDocs, saysGone, missingReferences, missingInDoc, liveNames, repoFiles, loadBaseline, newMisses, missingAt, judgeMisses };
+module.exports = { baseOnMain, currentDocs, saysGone, missingReferences, missingInDoc, liveNames, repoFiles, loadBaseline, newMisses, missingAt, judgeMisses };
 
 if (require.main === module) {
   const missing = missingReferences();

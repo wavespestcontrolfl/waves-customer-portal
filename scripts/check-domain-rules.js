@@ -943,6 +943,10 @@ function checkDeadBellCatalog(baseline) {
 // owner's word.
 function checkDocJobBranch(env = process.env) {
   if (!/^docs\/upkeep-/.test(env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || '')) return 0;
+  if (!require('./doc-references').baseOnMain(ROOT)) {
+    console.warn('[doc-job] no main here to compare with; the CI gates job checks this branch.');
+    return 0;
+  }
   const { notDocs, rulings } = require('./doc-audit').checkBranch(ROOT);
   for (const entry of notDocs) console.error(`[doc-job] not a doc: ${entry}`);
   for (const entry of rulings) console.error(`[doc-job] a passage that cites a ruling changed: ${entry}`);
@@ -952,7 +956,7 @@ function checkDocJobBranch(env = process.env) {
 function checkDocReferences(onRailway) {
   if (onRailway) return 0; // the build has no git checkout to list files from, and stale prose must not stop a deploy
   const { own, onMain } = require('./doc-references').judgeMisses();
-  for (const entry of onMain) console.warn(`doc-references: already on main, not blocking: ${entry}`);
+  for (const entry of onMain) console.warn(`doc-references: on main already, or no main here to compare with; not blocking: ${entry}`);
   if (!own.length) return 0;
   console.error('Docs name something that is not in the code  [doc-references]');
   for (const entry of own) console.error(`    ${entry}`);
