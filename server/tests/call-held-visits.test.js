@@ -59,6 +59,9 @@ describe('who the caller said will pay (owner 2026-12-29)', () => {
     expect(payerOf({ secondary_contacts: [{ ...manager, is_billing_party: false }] })).toBeNull();
     expect(payerOf({ secondary_contacts: [manager, { ...manager, first_name: 'Casey', email: null, phone_e164: null }] })).toBeNull();
     expect(payerOf({ secondary_contacts: [{ ...manager, first_name: 'Pat', last_name: 'Sample' }] })).toBeNull(); // the caller
+    const onFile = { first_name: 'Morgan', last_name: 'Homes', phone: '(941) 555-0188', email: null };
+    const [row] = run([call({ customer_id: 'cust-1', ai_extraction_enriched: extraction({ secondary_contacts: [manager] }) })], [], [], { customersOnFile: new Map([['cust-1', onFile]]) });
+    expect(row.payer).toBeNull(); // somebody else called for the customer on file
   });
 });
 

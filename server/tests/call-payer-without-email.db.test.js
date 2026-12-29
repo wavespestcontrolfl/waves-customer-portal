@@ -29,6 +29,11 @@ postgres('a payer named on a call without an email', () => {
     expect(await saved()).toHaveLength(1);
   });
 
+  test('one person heard twice is saved under the fuller name', async () => {
+    await link([{ ...MANAGER, last_name: null }, MANAGER]);
+    expect(await saved()).toMatchObject([{ display_name: 'Qzmanager Homes' }]);
+  });
+
   test('finds a payer already on file however its phone was typed', async () => {
     const [onFile] = await db('payers').insert({ display_name: 'qzmanager homes', ap_phone: '(941) 555-0188', ap_email: 'ap@example.invalid' }).returning('*');
     expect(await link([MANAGER])).toBe(onFile.id);
@@ -38,6 +43,7 @@ postgres('a payer named on a call without an email', () => {
     ['only a name', [{ ...MANAGER, phone: null }]],
     ['two different people', [MANAGER, { ...MANAGER, first_name: 'Qzother', phone: '+19415550177' }]],
     ['two people on one phone', [MANAGER, { ...MANAGER, first_name: 'Qzother' }]],
+    ['a first name that fits two people', [{ ...MANAGER, last_name: null }, MANAGER, { ...MANAGER, last_name: 'Smith' }]],
     ['two people, one unnamed', [MANAGER, { is_billing_party: true, phone: '+19415550177' }]],
     ['the caller', [{ ...MANAGER, phone: '+19415550123' }]],
     ['the caller by name', [{ ...MANAGER, first_name: 'Synthetic', last_name: 'Tenant' }]],

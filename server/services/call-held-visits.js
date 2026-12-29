@@ -321,13 +321,13 @@ const categoryName = (category) => require('../utils/lead-service-interest').v2P
   || require('../utils/extraction-compat').mapServiceCategoryToLegacy(category);
 
 // The third party the caller said will pay, for Book to fill in under Who pays (owner 2026-12-29). Staff check it.
-function namedPayer(extraction) {
+function namedPayer(extraction, customer) {
   const { first_name: firstName, last_name: lastName, email, phone_e164: phone } = extraction.caller || {};
-  return require('./call-billing-payer-guard').soleBillingParty({ v2Extraction: extraction, caller: { firstName, lastName, phone, emails: [email] } });
+  return require('./call-billing-payer-guard').soleBillingParty({ customer, v2Extraction: extraction, caller: { firstName, lastName, phone, emails: [email] } });
 }
 
 // The display row for one held candidate.
-function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }, { customerNames, customerPins, bookedRows }) {
+function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }, { customerNames, customerPins, customersOnFile, bookedRows }) {
   const svc = extraction.property?.service_address || {};
   const request = extraction.service_request || {};
   const sched = extraction.scheduling || {};
@@ -352,7 +352,7 @@ function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }
     // The part of the day the caller asked for, when there is no agreed time.
     daypart: DAYPARTS.has(sched.preferred_time_of_day) ? sched.preferred_time_of_day : null,
     notes: orNull(notes),
-    payer: namedPayer(extraction),
+    payer: namedPayer(extraction, customersOnFile.get(call.customer_id)),
     // GATE_CALL_PREPAY_CHOICE: the plan the caller chose on the call ('annual_prepay' | 'per_application'). Absent with the gate off.
     ...billingChoiceField(extraction),
     // A day-only move: the old day and the visit that would move (display and link only).
@@ -376,16 +376,16 @@ function byTimeThenCall(a, b) {
 // triage_items ({ id, call_log_id, reason_code, status, resolution_source,
 // resolution_rule, created_at }). `namesakes` is
 // the watchdog's call id -> Set(customer id) map; `customerNames` maps a
-// customer id to "First Last".
+// customer id to "First Last"; `customersOnFile` to its row (name, phone, email).
 function computeHeldVisits(calls, bookedRows, triageRows, {
-  dateET, namesakes = new Map(), customerNames = new Map(), customerPins = new Map(), quotedCallIds = new Set(), promisedCallIds = new Set(), overdueDates = [], now = new Date(),
+  dateET, namesakes = new Map(), customerNames = new Map(), customerPins = new Map(), customersOnFile = new Map(), quotedCallIds = new Set(), promisedCallIds = new Set(), overdueDates = [], now = new Date(),
 } = {}) {
   return heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates })
     .filter(({ call }) => !call.held_visit_dismissed_at && !call.customer_left_at)
     .filter(({ call }) => !quotedCallIds.has(call.id))
     .filter((candidate) => !clearedByBooking(candidate, bookedRows, { now, namesakes }))
     .filter(({ call }) => !officeClosedCall(triageRows.filter((r) => r.call_log_id === call.id)))
-    .map((candidate) => heldRow(candidate, { customerNames, customerPins, bookedRows }))
+    .map((candidate) => heldRow(candidate, { customerNames, customerPins, customersOnFile, bookedRows }))
     .sort(byTimeThenCall);
 }
 
@@ -516,16 +516,17 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
     );
   const triageRows = await db('triage_items').whereIn('call_log_id', callIds).select('id', 'call_log_id', 'reason_code', 'status', 'resolution_source', 'resolution_rule', 'created_at');
   const linkedIds = [...new Set(candidates.map((c) => c.call.customer_id).filter(Boolean))];
-  const people = linkedIds.length ? await db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name', 'latitude', 'longitude') : [];
+  const people = linkedIds.length ? await db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name', 'phone', 'email', 'latitude', 'longitude') : [];
   const customerNames = new Map(people
     .map((p) => [p.id, [p.first_name, p.last_name].map((v) => String(v || '').trim()).filter(Boolean).join(' ')])
     .filter(([, name]) => name));
+  const customersOnFile = new Map(people.map((p) => [p.id, p]));
   const customerPins = new Map(people
     .filter((p) => p.latitude && p.longitude)
     .map((p) => [p.id, { lat: Number(p.latitude), lng: Number(p.longitude) }]));
 
   const quotedCallIds = await callsWithAQuote(candidates, now);
-  const rows = computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, customerPins, quotedCallIds, promisedCallIds, overdueDates, now });
+  const rows = computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, customerPins, customersOnFile, quotedCallIds, promisedCallIds, overdueDates, now });
   // What the caller did since the call: a cancel, a text, a call or an email (owner 2026-12-28).
   const callById = new Map(calls.map((call) => [call.id, call]));
   const sinceCall = await require('./call-contact-since').contactSince(db, rows.map((row) => callById.get(row.call_log_id)));

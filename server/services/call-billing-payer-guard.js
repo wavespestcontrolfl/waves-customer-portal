@@ -126,13 +126,14 @@ function findDistinctUnresolvedBillingParty(opts) {
 // two different people were, or when the party is the caller or the customer on file. Never a guess.
 function soleBillingParty({ customer, caller, ...input }) {
   const parties = collectBillingCandidates(input).filter(hasIdentitySignal);
-  const [named] = parties.filter(formatPartyName);
-  if (!named) return null;
-  const samePerson = parties.every((p) => p === named || samePersonName(p.first_name, p.last_name, named.first_name, named.last_name));
+  if (!parties.length) return null;
+  // Every one is named and agrees with every other: "Morgan" fits both Morgan Jones and Morgan Smith.
+  const samePerson = parties.every((p) => parties.every((q) => samePersonName(p.first_name, p.last_name, q.first_name, q.last_name)));
   const phones = [...new Set(parties.map((p) => phoneKey10(p.phone)).filter(Boolean))];
   const emails = [...new Set(parties.map((p) => normEmail(p.email)).filter(Boolean))];
   if (!samePerson || phones.length > 1 || emails.length > 1) return null;
-  const party = { ...named, phone: phones[0] || null, email: emails[0] || null };
+  const fullest = parties.find((p) => p.first_name && p.last_name) || parties[0];
+  const party = { ...fullest, phone: phones[0] || null, email: emails[0] || null };
   if (matchesIdentity(party, buildIdentity(customer)) || !isDistinctFromCaller(party, caller) || emailSet(null, caller.emails).has(party.email)) return null;
   return { name: formatPartyName(party), email: party.email, phone: party.phone };
 }
