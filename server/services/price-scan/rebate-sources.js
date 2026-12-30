@@ -1,8 +1,9 @@
 /**
- * Keeps the Rebates list (rebates.js) current, once a week with the Monday deals digest, for $0:
+ * Keeps the Rebates list (rebates.js) current, once a week with the Monday deals digest. Free, but for the fourth:
  *   1. each program's own page, once a month: a dated window that fits the one we expect replaces it;
  *   2. SiteOne's own list of programs (siteone-programs-check.js stores it once a month);
- *   3. the last week of mail from SiteOne, the makers and PCT, whose ads carry the makers' rebates.
+ *   3. the last week of mail from SiteOne, the makers and PCT, whose ads carry the makers' rebates;
+ *   4. a web search a month for each brand (rebate-search.js), for programs we do not know yet.
  * A page that cannot be read keeps its old dates and the screen names it. Then one bell when a program is new under
  * "Do now". Nothing is joined, claimed or sent.
  */
@@ -15,6 +16,7 @@ const { nameAnd } = require('./quote-alert');
 const { etDateString, etWeekStart, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 const { dateOnlyString, addDateOnlyDays, addMonthsSameDay, diffDateOnlyDays } = require('../../utils/date-only');
 const { PROGRAMS, loadRebates, windowOn } = require('./rebates');
+const { searchForRebates } = require('./rebate-search');
 
 const PAGE_TIMEOUT_MS = 15000;
 const PAGE_CHARS = 2000000;
@@ -185,7 +187,7 @@ async function refreshRebates({ conn = dbModule, now = new Date(), fetchImpl = f
   const at = { conn, now, today: etDateString(now), fetchImpl };
   const result = { week: etWeekStart(now) };
   const errors = [];
-  for (const [name, run] of [['pages', checkPages], ['siteOne', readSiteOne], ['mail', readMail], ['due', tellDueNow]]) {
+  for (const [name, run] of [['pages', checkPages], ['siteOne', readSiteOne], ['mail', readMail], ['search', searchForRebates], ['due', tellDueNow]]) {
     try {
       result[name] = await run(at);
     } catch (err) {

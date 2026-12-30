@@ -23,16 +23,18 @@ function windowOn({ opensOn, closesOn, expected, confirmed, yearly }, today) {
   return window;
 }
 
-/** Which part of the list a program belongs to today. */
-function groupOf({ status, tooBig, step, opensOn, closesOn, owed }, today) {
+/** Which part of the list a program belongs to today. Only one that is ours to use asks for something now: it covers what we carry, is a store's, or has a step to take. */
+function groupOf({ status, tooBig, step, opensOn, closesOn, owed, products, store }, today) {
+  // A program with no date has null here, and null is neither before nor after a day.
+  const ours = step || store || products.length;
+  const within = (date, days) => ours && date <= addDateOnlyDays(today, days);
   if (owed) return 'owed';
   if (status === 'skipped') return 'skipped';
-  if (closesOn && closesOn < today) return 'over';
+  if (closesOn < today) return 'over';
   if (tooBig) return 'big';
-  const open = !opensOn || opensOn <= today;
-  if (!open) return opensOn <= addDateOnlyDays(today, OPENS_DAYS) && status !== 'joined' ? 'now' : 'later';
+  if (opensOn > today) return status !== 'joined' && within(opensOn, OPENS_DAYS) ? 'now' : 'later';
   if (status === 'joined') return 'joined';
-  return step || (closesOn && closesOn <= addDateOnlyDays(today, DUE_DAYS)) ? 'now' : 'open';
+  return step || within(closesOn, DUE_DAYS) ? 'now' : 'open';
 }
 
 /** Our products a program covers, as the catalog has them: the shortest name that holds the program's words. Others are left out. */
