@@ -280,7 +280,7 @@ async function resolveStoredTouch(db, lead) {
   const texted = lead.lead_type === 'inbound_sms';
   return channel && {
     channel,
-    detail: (texted && source.name) || null,
+    detail: texted ? source.name : null,
     utmCampaign: null,
     utmTerm: null,
     isPaid: !!channel.isPaid && (texted || PAID_CLICK_ID_COLUMNS.some((col) => !!lead[col])),
