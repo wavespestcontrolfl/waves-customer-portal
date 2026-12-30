@@ -2966,7 +2966,7 @@ function initScheduledJobs() {
       await runExclusive('siteone-deals-digest', async () => {
         const { runSiteOneDealsDigest } = require('./procurement/siteone-deals-digest');
         const result = await runSiteOneDealsDigest({ aiEndDates: true });
-        logger.info(`[siteone-deals] cron run: ${JSON.stringify(result)}`);
+        logger.info(`[siteone-deals] cron run: ${JSON.stringify({ ...result, rebates: await require('./price-scan/rebate-sources').refreshRebates() })}`); // the Rebates list, $0
       });
     } catch (err) {
       logger.error(`Weekly SiteOne deals digest failed: ${err.message}`);
@@ -2985,7 +2985,7 @@ function initScheduledJobs() {
       logger.warn('[siteone-deals] catch-up: this week\'s digest has not finished, running it now');
       await runExclusive('siteone-deals-digest', async () => {
         const result = await digest.runSiteOneDealsCatchUp();
-        logger.info(`[siteone-deals] catch-up run: ${JSON.stringify(result)}`);
+        logger.info(`[siteone-deals] catch-up run: ${JSON.stringify({ ...result, rebates: await require('./price-scan/rebate-sources').refreshRebates() })}`);
       });
     } catch (err) {
       logger.error(`Weekly SiteOne deals digest catch-up failed: ${err.message}`);

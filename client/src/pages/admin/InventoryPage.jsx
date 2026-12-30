@@ -97,7 +97,7 @@ import { moaText } from "../../lib/moa-text";
 // tabs in a sub-row. `tab` state still holds the LEAF key, so every
 // {tab === "..."} render block below is unchanged.
 // Vendors is one section with these screens under it.
-const VENDOR_TABS = ["vendors", "approvals", "mapping", "price-match"];
+const VENDOR_TABS = ["vendors", "approvals", "mapping", "price-match", "rebates"];
 const TAB_GROUPS = [
   {
     key: "products",
@@ -149,6 +149,10 @@ const LEAF_META = {
   },
   "price-match": {
     label: "Price match",
+    Icon: Store,
+  },
+  rebates: {
+    label: "Rebates",
     Icon: Store,
   },
   forecast: {
@@ -206,6 +210,7 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   "vendors",
   // Emails to the SiteOne rep (admin-price-match.js is requireAdmin).
   "price-match",
+  "rebates",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -246,6 +251,7 @@ function inventoryBookmarkGroup(tab) {
 }
 
 const PriceMatchPage = lazyPanel(() => import("./PriceMatchPage"));
+const RebatesPage = lazyPanel(() => import("./RebatesPage"));
 
 // Sections that take only the toast and the header-count refresh.
 const PLAIN_TABS = {
@@ -255,6 +261,7 @@ const PLAIN_TABS = {
   registry: RegistryTab,
   vendors: VendorsTab,
   "price-match": PriceMatchPage,
+  rebates: RebatesPage,
   approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
   "missed-stock": MissedStockTab,

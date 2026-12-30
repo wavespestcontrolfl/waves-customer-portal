@@ -54,6 +54,9 @@ function AskMark({ ask: { offerId, ...ask }, list }) {
   );
 }
 
+// What it comes to once a rebate we joined is paid. The price above it stays the one that is compared.
+const AfterRebate = ({ offer: { rebate, delivered } }) => rebate && <Quiet>{money(delivered - rebate.off)} after rebate</Quiet>;
+
 function Offer({ offer, best, ask, list }) {
   const href = safeExternalHref(offer.url);
   const note = caution(offer);
@@ -66,6 +69,7 @@ function Offer({ offer, best, ask, list }) {
         {best && <Badge tone="strong">Best price</Badge>}
       </div>
       <p className="text-ui-body font-medium u-nums">{money(offer.delivered)}{offer.deliveryKnown ? " delivered" : " before delivery"}{offer.pack ? ` for ${offer.pack}` : ""}{each}</p>
+      <AfterRebate offer={offer} />
       {compared && <p className="text-ui-body text-ink-primary u-nums">{compared}</p>}
       <Quiet><BrandName name={offer.store} />{offer.branch ? `, ${offer.branch}` : ""} · {delivery(offer)} · checked {day(offer.checkedOn)}{offer.found ? " by the weekly check" : ""}</Quiet>
       {offer.generic && offer.approvedOn && <Quiet>Generic, same ingredient as {offer.brand}. You approved it {day(offer.approvedOn)}.</Quiet>}
