@@ -43,7 +43,7 @@ async function fromEstimates(db, since, now) {
 /** Our own newest monthly price for the same customer and the same single service, by `customer:service`. */
 async function ourPrices(db, customerIds) {
   const rows = await db('estimates').whereIn('customer_id', customerIds).whereNotNull('sent_at').whereNull('archived_at').where('monthly_total', '>', 0).orderBy('sent_at')
-    .select('customer_id', 'monthly_total', 'estimate_data', 'service_interest', 'notes', 'onetime_total');
+    .select('customer_id', 'monthly_total', 'estimate_data', 'service_interest', 'notes', 'onetime_total', 'pricing_authority');
   return new Map(rows.map((row) => [`${row.customer_id}:${oneServiceOf(row).key}`, Number(row.monthly_total)]));
 }
 

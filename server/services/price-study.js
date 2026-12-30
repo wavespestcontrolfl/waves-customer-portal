@@ -11,8 +11,7 @@
  */
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { resolvedRows, outcomeOf } = require('./estimate-winloss');
-const { oneServiceOf } = require('./estimate-one-service');
-const { parseEstimateData } = require('./estimate-service-lines');
+const { currentData, oneServiceOf } = require('./estimate-one-service');
 const { dimensionsFrom } = require('./estimate-pricing-audit');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { basisOf, pricedVisits } = require('./real-margins');
@@ -27,11 +26,12 @@ const SMALL_GAP = 0.1; // or no more than this much less, which is no real diffe
 const CLEARLY_NOT_LUCK = 1.64; // standard errors: about 1 chance in 20
 const WINS_EASILY = 0.6;
 
-const PLANS = ['pest', 'lawn', 'mosquito', 'tree_shrub', 'termite', 'rodent'];
+const PLANS = ['pest', 'lawn', 'mosquito', 'tree_shrub', 'termite', 'rodent', 'palm_injection'];
 const HOME = { field: 'homeSqFt', steps: [1500, 2500] };
 const SIZES = {
   lawn: { field: 'lawnSqFt', steps: [4000, 8000] },
   tree_shrub: { field: 'bedArea', steps: [1000, 3000] },
+  palm_injection: { field: 'palms', steps: [4, 10], unit: 'palms' },
 };
 const NO_SIZE = 'none';
 const feet = (n) => n.toLocaleString('en-US');
@@ -46,9 +46,9 @@ function sizeOf(service, dimensions) {
 }
 
 function sizeName(service, size) {
-  const { steps: [small, large] } = SIZES[service] || HOME;
+  const { steps: [small, large], unit = 'sq ft' } = SIZES[service] || HOME;
   return {
-    small: `Under ${feet(small)} sq ft`, middle: `${feet(small)} to ${feet(large - 1)} sq ft`, large: `${feet(large)} sq ft and over`, [NO_SIZE]: 'Size not known',
+    small: `Under ${feet(small)} ${unit}`, middle: `${feet(small)} to ${feet(large - 1)} ${unit}`, large: `${feet(large)} ${unit} and over`, [NO_SIZE]: 'Size not known',
   }[size];
 }
 
@@ -59,6 +59,13 @@ function middle(prices) {
   const sorted = [...prices].sort((a, b) => a - b);
   const half = Math.floor(sorted.length / 2);
   return cents(sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2);
+}
+
+/** What the price was built on: the home, the lawn, the beds, or the palms. */
+function measured(row) {
+  const data = currentData(row);
+  const injection = data?.result?.results?.injection || data?.result?.injection;
+  return { ...dimensionsFrom(data), palms: injection?.palms ?? injection?.palmCount };
 }
 
 const wasOpened = (row) => Number(row.view_count) > 0 || Boolean(row.viewed_at || row.last_viewed_at);
@@ -73,11 +80,12 @@ function studied(row) {
   const price = monthly || Number(row.onetime_total) || 0;
   if (!service || price <= 0 || (monthly && !PLANS.includes(service)) || service.startsWith('commercial')) return { out: 'other' };
   return {
+    id: row.id,
     service,
     name,
     per: monthly ? 'month' : 'once',
     price,
-    size: sizeOf(service, dimensionsFrom(parseEstimateData(row.estimate_data))),
+    size: sizeOf(service, measured(row)),
     customerId: row.customer_id,
     won: isWon,
     opens: Number(row.view_count),
@@ -157,7 +165,8 @@ function markDearer(list) {
 function serviceRow(own, visits) {
   const [{ service, name, per }] = own;
   const sizes = ['small', 'middle', 'large', NO_SIZE].map((size) => ({ size, list: own.filter((one) => one.size === size) })).filter(({ list }) => list.length);
-  sizes.forEach(({ list }) => markDearer(list));
+  // Homes of a size we do not know can be of any size, so their prices are not compared.
+  sizes.filter(({ size }) => size !== NO_SIZE).forEach(({ list }) => markDearer(list));
   return {
     key: rowKeyOf(own[0]),
     name,
@@ -170,15 +179,28 @@ function serviceRow(own, visits) {
 /** A plan is one row per service. A one-time job is one row per job: an inspection and a treatment are not two prices of one thing. */
 const rowKeyOf = ({ service, name, per }) => (per === 'month' ? `${service}:month` : `${name.toLowerCase()}:once`);
 
-/** Finished visits with the two things the study adds: whether they belong to a plan, and the size of the home. */
+/** Finished visits with what the study adds: whether they belong to a plan, the estimate they came from, and the size. */
 async function sizedVisits(db, from, to, sizeByCustomer) {
   const { visits } = await pricedVisits(db, from, to);
-  const ids = visits.map((visit) => visit.visitId).filter(Boolean);
-  const plans = new Set((await db('scheduled_services').whereIn('id', ids).where((q) => q.where('is_recurring', true).orWhereNotNull('recurring_parent_id')).select('id')).map(({ id }) => id));
-  return visits.map((visit) => ({ ...visit, per: plans.has(visit.visitId) ? 'month' : 'once', size: sizeByCustomer.get(`${visit.customerId}:${visit.key}`) }));
+  const booked = await db('scheduled_services').whereIn('id', visits.map((visit) => visit.visitId).filter(Boolean)).select('id', 'source_estimate_id', db.raw('(COALESCE(is_recurring, false) OR recurring_parent_id IS NOT NULL) AS plan'));
+  const byId = new Map(booked.map((visit) => [visit.id, visit]));
+  return visits.map((visit) => {
+    const { plan = false, source_estimate_id: estimateId = null } = byId.get(visit.visitId) || {};
+    // The Margins screen keeps palms with trees and shrubs. Here they have a price of their own.
+    const key = visit.key === 'tree_shrub' && /\bpalm\b/i.test(visit.serviceType) ? 'palm_injection' : visit.key;
+    return { ...visit, key, plan, estimateId, size: sizeByCustomer.get(`${visit.customerId}:${key}`) };
+  });
 }
 
-const realCustomers = (query) => query
+/** The visits behind a row's price. A plan's are the service's plan visits. A one-time job's are only those its own estimates sold. */
+function visitsBehind(own, visits) {
+  const [{ service, per }] = own;
+  if (per === 'month') return visits.filter((visit) => visit.plan && visit.key === service);
+  const sizes = new Map(own.map((one) => [one.id, one.size]));
+  return visits.filter((visit) => sizes.has(visit.estimateId)).map((visit) => ({ ...visit, size: sizes.get(visit.estimateId) }));
+}
+
+const realCustomers = (query) => query.select('pricing_authority')
   .whereRaw(`NOT (LOWER(COALESCE(estimates.customer_name, '')) = ANY(?))`, [INTERNAL_TEST_CUSTOMERS])
   .modify(whereNotInternalTestCustomer, 'estimates.customer_id');
 
@@ -192,7 +214,7 @@ async function getPriceStudy(db, { now = new Date() } = {}) {
   for (const one of list) rowsOf.set(rowKeyOf(one), [...(rowsOf.get(rowKeyOf(one)) || []), one]);
   // A job done once or twice has nothing to compare, so it is counted and not listed. A plan always has its row.
   const [listed, rare] = [true, false].map((shown) => [...rowsOf.values()].filter((own) => (own[0].per === 'month' || own.length >= ENOUGH_FOR_A_MIDDLE) === shown));
-  const services = listed.map((own) => serviceRow(own, visits.filter((visit) => visit.key === own[0].service && visit.per === own[0].per)));
+  const services = listed.map((own) => serviceRow(own, visitsBehind(own, visits)));
   return {
     from,
     to,

@@ -63,10 +63,10 @@ postgres('the price check (live Postgres)', () => {
   const many = async (n, ...args) => { for (let i = 0; i < n; i += 1) await estimate(...args); };
   // 20 at $40 (15 won) and 20 at $60 (5 won), all one size.
   const tooDear = async () => { await many(15, 40, 'accepted'); await many(5, 40, 'expired'); await many(5, 60, 'accepted'); await many(15, 60, 'declined'); };
-  const visit = async (customer_id, fields = {}, { is_recurring = true, service_type = 'Quarterly Pest Control Service' } = {}) => {
+  const visit = async (customer_id, fields = {}, { is_recurring = true, service_type = 'Quarterly Pest Control Service', source_estimate_id = null } = {}) => {
     const scheduled_service_id = randomUUID();
     const base = { customer_id, service_type };
-    await trx('scheduled_services').insert({ ...base, id: scheduled_service_id, scheduled_date: '2026-12-01', status: 'completed', is_recurring });
+    await trx('scheduled_services').insert({ ...base, id: scheduled_service_id, scheduled_date: '2026-12-01', status: 'completed', is_recurring, source_estimate_id });
     await trx('job_costs').insert({ ...base, scheduled_service_id, service_date: '2026-12-01', labor_cost: 0, drive_cost: 0, products_cost: 40, total_cost: 40, revenue: 100, products_used: '[]', charged_on_job_minutes: 1, charged_drive_minutes: 0, ...fields });
   };
   const call = (customer_id, amount_usd, quote, fields = {}) => trx('call_log').insert({
@@ -116,16 +116,45 @@ postgres('the price check (live Postgres)', () => {
     expect(await study()).toMatchObject({ services: [], bundles: 2 });
   });
 
-  test('compares a one-time job only with the same job, beside the margin of its own visits', async () => {
+  const job = (name, onetime_total, { data, ...fields } = {}) => estimate(0, 'accepted', { onetime_total, estimate_data: { inputs: { homeSqFt: 2000 }, result: { oneTime: { items: [{ name, price: onetime_total }] } }, ...data }, ...fields });
+
+  test('compares a one-time job only with the same job, beside the margin of the visits it sold', async () => {
     const own = await customer();
-    const job = (name, onetime_total, fields) => estimate(0, 'accepted', { onetime_total, estimate_data: { inputs: { homeSqFt: 2000 }, result: { oneTime: { items: [{ name, price: onetime_total }] } } }, ...fields });
-    for (let i = 0; i < 4; i += 1) await job('Cockroach Treatment', 200, { customer_id: own });
+    const sold = await job('WDO Inspection', 200, { customer_id: own });
+    for (let i = 0; i < 3; i += 1) await job('WDO Inspection', 200);
+    for (let i = 0; i < 4; i += 1) await job('Termite Trenching', 1200);
     await job('Bed Bug Treatment', 900);
-    for (let i = 0; i < 10; i += 1) await visit(own, {}, { service_type: 'Cockroach Treatment', is_recurring: false });
+    for (let i = 0; i < 10; i += 1) await visit(own, {}, { service_type: 'WDO Inspection', is_recurring: false, source_estimate_id: sold });
     const { services, rareJobs } = await study();
-    expect(services).toMatchObject([{ key: 'cockroach treatment:once', name: 'Cockroach Treatment', decided: 4, price: 200 }]);
-    expect(services[0].marginPct).toBeGreaterThan(0);
+    const byName = new Map(services.map((one) => [one.name, one]));
+    expect([...byName.keys()].sort()).toEqual(['Termite Trenching', 'WDO Inspection']);
+    expect(byName.get('WDO Inspection')).toMatchObject({ decided: 4, price: 200 });
+    expect(byName.get('WDO Inspection').marginPct).toBeGreaterThan(0);
+    expect(byName.get('Termite Trenching').marginPct).toBeNull();
     expect(rareJobs).toBe(1);
+  });
+
+  test('reads a revised estimate as it is now, not the older pricing it still holds', async () => {
+    const older = { engineResult: { oneTime: { items: [{ name: 'Rodent Sanitation', price: 700 }] } } };
+    for (let i = 0; i < 4; i += 1) await job('Rodent Trapping', 395, { data: older });
+    expect(await study()).toMatchObject({ bundles: 0, services: [{ name: 'Rodent Trapping', decided: 4 }] });
+  });
+
+  test('has a row for palm injection, by number of palms, beside the margin of palm visits', async () => {
+    const own = await customer();
+    const palms = (count) => ({ result: { recurring: { services: [], palmInjectionMo: 45 }, results: { injection: { palms: count, mo: 45 } } } });
+    await estimate(45, 'accepted', { customer_id: own, estimate_data: palms(5) });
+    for (let i = 0; i < 10; i += 1) await visit(own, {}, { service_type: 'Palm Injection Service' });
+    const { services } = await study();
+    expect(services).toMatchObject([{ key: 'palm_injection:month', decided: 1, sizes: [{ name: '4 to 9 palms' }] }]);
+    expect(services[0].marginPct).toBeGreaterThan(0);
+  });
+
+  test('does not compare prices of homes whose size is not known', async () => {
+    await many(15, 40, 'accepted', { home: 0 });
+    await many(15, 90, 'expired', { home: 0 });
+    const { services: [pest] } = await study();
+    expect(pest).toMatchObject({ decided: 30, verdict: 'unsure', sizes: [{ name: 'Size not known', verdict: 'unsure' }] });
   });
 
   test('uses the real margin of the plan visits, and of each size', async () => {
