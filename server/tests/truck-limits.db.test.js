@@ -94,6 +94,8 @@ postgres('each truck on its own', () => {
       const id = await insert('products_catalog', { name: `Sample ${randomUUID()}`, active: true, ...over });
       const [mine] = await withOwnStock(alex, [await trx('products_catalog').where({ id }).first()], trx);
       expect(mine.inventory_on_hand).toBeNull();
+      mockHeld.outlook = new Map([[id, { unit: 'fl_oz', byTechnician: { [alex]: { need: 5, held: 0 } } }]]);
+      expect((await splitWithMarks([await trx('products_catalog').where({ id }).first()])).get(id).trucks.map(({ low }) => low)).toEqual([false, false]);
     }
     expect((await withOwnStock(alex, [await row()], trx))[0].inventory_on_hand).toBe(0);
   });
@@ -120,7 +122,7 @@ postgres('each truck on its own', () => {
     booked({ [alex]: { need: 48, held: 18 } });
     expect((await put({ truckLimits: [{ technicianId: alex, lowAt: 10 }] })).status).toBe(200);
     expect((await marks())[1]).toMatchObject({ typedLowAt: 10, suggestedLowAt: 48, lowAt: 10, low: false });
-    for (const mark of [{ technicianId: alex }, null]) expect((await put({ truckLimits: [mark] })).status).toBe(400);
+    for (const mark of [{ technicianId: alex }, null, ...['', true, 1e8].map((lowAt) => ({ technicianId: alex, lowAt }))]) expect((await put({ truckLimits: [mark] })).status).toBe(400);
     expect((await marks())[1]).toMatchObject({ typedLowAt: 10 });
     expect((await put({ truckLimits: [{ technicianId: alex, lowAt: null }] })).status).toBe(200);
     expect((await marks())[1]).toMatchObject({ typedLowAt: null, lowAt: 48, low: true });

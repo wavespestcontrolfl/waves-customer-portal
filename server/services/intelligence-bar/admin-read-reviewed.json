@@ -817,7 +817,7 @@
         "services/truck-stock.js#inUnit (depth limit)",
         "services/truck-stock.js#isAfter (depth limit)"
       ],
-      "hash": "ff5d437da7a79255e9fb8f13bff540ae"
+      "hash": "39c35a7e0c83daf2f94b57a1ade78625"
     },
     {
       "endpoint": "/admin/dispatch/technicians",

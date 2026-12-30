@@ -17,6 +17,9 @@ async function typedMarks(conn, products) {
   return new Map(rows.map((row) => [`${row.technician_id}:${row.product_id}`, row]));
 }
 
+// A product the company keeps no count of has none on a truck either, unless one was counted there: "Not counted", never "0 left".
+const isKept = (product, truck) => truck.amount > 0 || Boolean(product.inventory_unit && product.inventory_on_hand != null);
+
 // `held` is what the truck had when its visits were read: a visit finished since is still in `need`, so the larger of the two counts.
 function withMark(truck, product, typed, booked) {
   const typedLowAt = typed ? inStockUnit(typed.low_at, typed.unit, product) : null;
@@ -25,7 +28,7 @@ function withMark(truck, product, typed, booked) {
   const lowAt = typedLowAt ?? suggestedLowAt;
   const held = booked?.held == null ? 0 : inStockUnit(booked.held, booked.unit, product) ?? 0;
   const has = typedLowAt == null ? Math.max(truck.amount, held) : truck.amount;
-  return { ...truck, typedLowAt, suggestedLowAt, lowAt, low: truck.amount != null && !truck.countIt && lowAt != null && has <= lowAt };
+  return { ...truck, typedLowAt, suggestedLowAt, lowAt, low: isKept(product, truck) && !truck.countIt && lowAt != null && has <= lowAt };
 }
 
 // The booked visits take many seconds to read after a restart, too long to hold a page or a job card for: until then a truck
@@ -51,9 +54,8 @@ async function splitWithMarks(products, conn = db) {
 async function ownTruck(technicianId, products, conn = db) {
   const splits = await splitWithMarks(products, conn);
   if (!splits.size) return null;
-  // One that has to be counted, or that the company keeps no count of, has no amount to go by: "Not counted", never "0 left".
-  const kept = ({ inventory_unit: unit, inventory_on_hand: onHand }) => Boolean(unit) && onHand != null;
-  const own = (product) => splits.get(product.id).trucks.find((truck) => truck.technicianId === technicianId && !truck.countIt && (truck.amount > 0 || kept(product)));
+  // One that has to be counted has no amount to go by either.
+  const own = (product) => splits.get(product.id).trucks.find((truck) => truck.technicianId === technicianId && !truck.countIt && isKept(product, truck));
   return new Map(products.map((product) => [product.id, own(product) || { amount: null, low: false }]));
 }
 
@@ -123,7 +125,7 @@ async function saveMarks(trx, product, marks, actorId) {
     const { technicianId, lowAt } = mark || {};
     if (!trucks.some((truck) => truck.technicianId === technicianId)) throw refuse('Pick a truck that is in use.');
     // Only a null clears one: a limit left out of the request is refused.
-    if (lowAt !== null && !(Number.isFinite(Number(lowAt)) && Number(lowAt) >= 0)) throw refuse('A low mark must be zero or more.');
+    if (lowAt !== null && !(typeof lowAt === 'number' && lowAt >= 0 && lowAt < 1e8)) throw refuse('A low mark must be a number, zero or more.');
     if (lowAt != null && !product.inventory_unit) throw refuse('Set the stock unit first.');
     const key = { technician_id: technicianId, product_id: product.id };
     if (lowAt == null) await trx('truck_stock_limits').where(key).del();
