@@ -40,6 +40,11 @@ test('equipment, vehicles and products are on it, with their field names', () =>
   expect(find({ ...actor, areasOff: ['equipment'] }, { words: 'equipment' }).changes.filter((row) => row.endpoint.includes('equipment'))).toEqual([]);
 });
 
+test('only the owner says he read a promise: that tap is never open to Claude', () => {
+  expect(closed('/admin/agents/checks/7f1d/done')).toBe('own_taps');
+  expect(listed.filter((one) => one.endpoint.startsWith('/admin/agents/checks/'))).toEqual([]);
+});
+
 test('a blocked time and a hand-typed trip list the names their save reads, and a bid draft that takes files is not on it', () => {
   const row = (key) => listed.find((one) => `${one.method} ${one.endpoint}` === key);
   const source = (file) => require('fs').readFileSync(require.resolve(file), 'utf8');

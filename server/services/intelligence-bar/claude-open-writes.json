@@ -48,7 +48,6 @@
   {"method":"POST","endpoint":"/admin/agent-decisions/:id/review","fields":["correctedActions"]},
   {"method":"POST","endpoint":"/admin/agent-estimate/memory","fields":[]},
   {"method":"PATCH","endpoint":"/admin/agent-estimate/memory/:id","fields":[]},
-  {"method":"POST","endpoint":"/admin/agents/checks/:id/done","fields":[]},
   {"method":"POST","endpoint":"/admin/agents/gratitude-qualification","fields":[]},
   {"method":"PUT","endpoint":"/admin/agents/intent-modes/:intent","fields":["reason"]},
   {"method":"POST","endpoint":"/admin/agents/models/probe","fields":["id","provider"]},
