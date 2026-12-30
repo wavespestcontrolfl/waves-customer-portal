@@ -6,7 +6,7 @@
 const NO_WATER = 'No watering for 24 hours';
 const PATCH = 'Only the patches on file or found today';
 const EDGE = 'Count first, at the edge of the damage';
-const TETRINO_PACK = 'By itself in FlowZone #2 or #3';
+const TETRINO_PACK = 'FlowZone #2 or #3';
 const TETRINO_STOP = ['Within 25 ft of water', 'Anything in bloom'];
 
 const VELISTA = { product: 'Velista', stop: ['A third time in a row'] };

@@ -2,6 +2,8 @@
 
 The owner turns this on in Settings > Account > Access and saves the key as a network secret for `portal.wavespestcontrol.com`. The secret is added to the request on its way out. Never ask for the key in chat, print it or put it in a file.
 
+Each cloud environment has its own key, named after it on that card. Renewing or deleting one leaves the others working. Never tell the owner to save one key in two environments.
+
 It looks things up, and it makes changes in one of two ways. The owner picks which with "Ask me first" on the same card:
 
 - **On** (how it starts): `suggest_change` makes a card under Agents (Needs you), and the change happens only when the owner taps it. One exception: a lead status its own quote proves (sent or opened) is changed at once, and the answer says `changed: true`.
@@ -16,7 +18,7 @@ ask '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"query_custo
 - 401: this session has no key, or the key was renewed, deleted, switched off or ran out. Do not stop there or ask the owner what the portal holds. Get in, in this order:
   1. In a cloud session, `get_environment` shows whether this environment has a network secret for the portal. If not, `list_environments` and look for a saved one that does (one is set up for this repository). Ask to move with `switch_environment`; the owner gets an approval prompt. Then try again.
   2. No environment has it: ask with `request_credential` for `portal.wavespestcontrol.com`. The owner gets a secure form.
-  3. The key is there and still refused, or those tools are missing: tell the owner to open Settings > Account > Access, and say what you need to look up.
+  3. The key is there and still refused, or those tools are missing: tell the owner to open Settings > Account > Access, renew the key named after this environment (or create it) and save it in this environment. Say what you need to look up.
 - `area_off`: the owner turned that area off. Name the area. Never look for a way around it.
 - `find_admin_reads` finds an admin screen no other look-up covers; `read_admin_data` reads it.
   This key opens about 420 screens and gets up to 200,000 characters. A screen that changes something, calls an outside or paid service, or hands out a file or a link stays closed. When a new screen should open too, run `npm run claude:open-reads` and commit the list. Ask Waves opens the same screens on the owner login (owner 2026-12-30), 12,000 characters an answer.

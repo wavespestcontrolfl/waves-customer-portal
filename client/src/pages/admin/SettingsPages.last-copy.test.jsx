@@ -19,7 +19,7 @@ const ANSWERS = {
   '/admin/kpi-targets': { targets: [] },
   '/admin/revenue/settings': { settings: { owner_office_hours_per_month: 10 } },
   '/admin/revenue/costs': { revenue: 0, ebitda: 0, marginPct: null, month: '2026-12', months: ['2026-12'], lines: [], leftOut: [], software: [{ month: '2026-12', amount: 0 }] },
-  '/admin/claude-access': { on: true, changes: false, asksFirst: true, areas: [], key: null },
+  '/admin/claude-access': { on: true, changes: false, asksFirst: true, areas: [], keys: [] },
   '/admin/glasses/passes': { phones: [] },
   '/admin/settings/visit-timeline': { config: { minimumDurationMinutes: 5 } },
   '/admin/settings/service-coverage': { config: { defaultTitle: 'Synthetic coverage' } },

@@ -2,6 +2,7 @@
 // staged rows, the ladder that reads them, and the way back. Self-skips without DATABASE_URL.
 const { randomUUID } = require('node:crypto');
 const migration = require('../models/migrations/20261229040000_lawn_v13_chinch_arena_then_tetrino');
+const later = require('../models/migrations/20261230070000_tetrino_mixes_stonewall_number');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
 
 const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
@@ -23,6 +24,7 @@ describeDb('v13 chinch bugs: Arena, then Tetrino (20261229040000) through Postgr
   // The migrated database already holds the new rows: each test starts from the rows before them and rolls back.
   beforeEach(async () => {
     trx = await db.transaction();
+    await later.down(trx); // its Tetrino rows come from this migration's
     await migration.down(trx);
   });
   afterEach(async () => { await trx.rollback(); jest.restoreAllMocks(); });

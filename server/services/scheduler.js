@@ -9677,8 +9677,6 @@ function initScheduledJobs() {
         if (result.reason === 'alert_not_persisted') throw new Error('spend spike item was not persisted');
       });
     } catch (e) { logger.error(`[llm-cost] daily spend check failed: ${e.message}`); }
-    // Same tick, its own job: newly released AI models (no tokens spent, not gated).
-    await runExclusive('model-release-check', () => require('./model-releases').runModelReleaseCheck()).catch((e) => logger.error(`[model-releases] daily check failed: ${e.message}`));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -9695,6 +9693,8 @@ function initScheduledJobs() {
         if (result.reason === 'alert_not_persisted') throw new Error('intraday spend spike item was not persisted');
       });
     } catch (e) { logger.error(`[llm-cost] intraday spend check failed: ${e.message}`); }
+    // Same tick, its own job: newly released AI models (no tokens spent, not gated).
+    await runExclusive('model-release-check', () => require('./model-releases').runModelReleaseCheck()).catch((e) => logger.error(`[model-releases] hourly check failed: ${e.message}`));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================

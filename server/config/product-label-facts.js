@@ -81,6 +81,8 @@ const FACTS = {
   '101563-315': { name: 'Dismiss NXT', sites: TURF, mixes: ANY },
   '62719-542': { name: 'Dimension 2EW', sites: LAWN_AND_PLANTS, mixes: ['herbicide'], surfactant: 'ok', fertilizer: 'ok', worksOn: [...PRE_EMERGENT, 'Spurge'] },
   '10404-114': { name: 'LESCO Stonewall 0.37% 18-0-10', worksOn: PRE_EMERGENT },
+  // LESCO Stonewall 4FL (100-1139-10404) is the Barricade 4FL label: "may be tank mixed with certain other EPA-registered herbicides".
+  '100-1139': { name: 'LESCO Stonewall 4FL', sites: LAWN_AND_PLANTS, mixes: ['herbicide'] },
   '10404-122': { name: 'LESCO Stonewall 4L Herbicide', sites: LAWN_AND_PLANTS, mixes: ['herbicide'] },
   '53883-429': { name: 'Prodiamine 65 WDG', sites: LAWN_AND_PLANTS, mixes: ['herbicide'], fertilizer: 'ok',
     noted: 'Can tank-mix with liquid fertilizer. Water in within 48h.' },

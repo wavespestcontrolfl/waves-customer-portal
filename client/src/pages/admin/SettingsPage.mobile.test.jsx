@@ -53,7 +53,7 @@ beforeEach(() => {
         }],
       });
     }
-    if (path === "/admin/claude-access") return response({ on: true, changes: true, key: null, areas: [] });
+    if (path === "/admin/claude-access") return response({ on: true, changes: true, keys: [], areas: [] });
     if (path === "/admin/glasses/passes") return response({ phones: [] });
     if (path === "/admin/gbp/locations") return response({ locations: [] });
     if (path === "/admin/settings/linkedin/status") return response({ configured: false });
