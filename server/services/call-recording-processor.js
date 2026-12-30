@@ -28209,6 +28209,8 @@ CallRecordingProcessor.reconcileCorrectedCallbackVerdicts = reconcileCorrectedCa
 // exact post-finalization step; it was never exported, so every replay threw
 // "recordCommitmentsStep is not a function" (first apply 2026-10-20, 0 written).
 CallRecordingProcessor.recordCommitmentsStep = recordCommitmentsStep;
+// outbound-review-confirm.js marks the call's lead won when the office confirms the booking.
+CallRecordingProcessor.convertCallLeadOnPhoneBooking = convertCallLeadOnPhoneBooking;
 
 CallRecordingProcessor.whereUnattendedClaim = whereUnattendedClaim;
 CallRecordingProcessor.cardAddCustomerInitiated = cardAddCustomerInitiated;

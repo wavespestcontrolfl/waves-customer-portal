@@ -62,7 +62,7 @@ describe("non-JSON error bodies", () => {
   it("reads a Cloudflare 524 HTML page as the status, not its markup", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => response(524, "<!DOCTYPE html><html><title>524: A timeout occurred</title></html>", "text/html; charset=UTF-8")));
     await expect(adminFetch("/admin/lawn-assessment/assess", { method: "POST" }))
-      .rejects.toMatchObject({ status: 524, message: "Request failed (524)" });
+      .rejects.toMatchObject({ status: 524, message: "The server had a problem. This may have gone through, so check first." });
   });
 
   it("still surfaces a plain-text server message (Express labels res.send strings text/html)", async () => {

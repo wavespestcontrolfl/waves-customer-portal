@@ -430,6 +430,82 @@ async function deleteMaintenance({ equipmentId, entryId, actorId }) {
   });
 }
 
+// ─── Add, edit and delete a maintenance schedule ───────────────
+const SCHEDULE_NUMBERS = { interval_miles: 'Miles', interval_hours: 'Hours', interval_days: 'Days', interval_months: 'Months', next_due_miles: 'Next due miles', next_due_hours: 'Next due hours', estimated_cost: 'Estimated cost' };
+const SCHEDULE_FIELDS = ['task_name', 'description', 'priority', 'next_due_at', 'notify_days_before', 'notify_technician', 'notify_admin', 'estimated_downtime_hours', 'is_active', ...Object.keys(SCHEDULE_NUMBERS)];
+const DUE_POINTS = { next_due_at: ['interval_days', 'interval_months'], next_due_miles: ['interval_miles'], next_due_hours: ['interval_hours'] };
+
+function scheduleChanges(body) {
+  const changes = Object.fromEntries(SCHEDULE_FIELDS.filter((key) => body[key] !== undefined).map((key) => [key, body[key] === '' ? null : body[key]]));
+  for (const [key, label] of Object.entries(SCHEDULE_NUMBERS)) {
+    if (changes[key] == null) continue;
+    const value = Number(changes[key]);
+    const whole = !['estimated_cost', 'next_due_hours'].includes(key);
+    if (!(value >= 0 && value < 1e7) || (whole && !Number.isInteger(value))) refuse(`${label} must be a ${whole ? 'whole ' : ''}number`);
+    changes[key] = value || null;
+  }
+  if (changes.next_due_at && !validDateOnly(changes.next_due_at)) refuse('The next due date is not a real date');
+  return changes;
+}
+
+// A due point typed by the office stands. One left as it was is counted again when its interval changed, one left
+// blank always: from the last time the task was done, or from today when it never was. Past work with no reading has
+// no mile or hour point until the office types one.
+function duePoints(before, after, equipment) {
+  const day = after.last_performed_at ? etCalendarDayOf(after.last_performed_at) : etDateString();
+  const counted = nextDueAfter(after, day, equipment, { miles: after.last_performed_miles, hours: after.last_performed_hours });
+  // A meter still at zero counts its first interval from there.
+  const fromZero = (key, [interval]) => (!after.last_performed_at && key !== 'next_due_at' && after[interval]) || null;
+  const plain = (row, key) => (key === 'next_due_at' ? row[key] && etCalendarDayOf(row[key]) : Number(row[key])) || null;
+  const due = Object.entries(DUE_POINTS).map(([key, intervals]) => {
+    const typed = plain(after, key) !== plain(before, key);
+    const recount = !typed && intervals.some((interval) => (after[interval] || null) !== (before[interval] || null));
+    return [key, plain(after, key) && !recount ? plain(after, key) : counted[key] ?? fromZero(key, intervals)];
+  });
+  return Object.fromEntries(due);
+}
+
+const lockSchedule = async (trx, scheduleId) => await trx('maintenance_schedules').where({ id: scheduleId }).forUpdate().first()
+  || refuse('That schedule is gone. Reload the list.', 404);
+const closeScheduleAlerts = (trx, scheduleId) => trx('maintenance_alerts').where({ schedule_id: scheduleId }).whereIn('status', ['new', 'acknowledged'])
+  .update({ status: 'resolved', resolved_at: trx.fn.now(), resolved_by: 'system', updated_at: trx.fn.now() });
+const auditSchedule = (trx, action, schedule, actorId, metadata) => recordAuditEvent({
+  actor_type: 'admin', actor_id: actorId || null, action, resource_type: 'maintenance_schedules', resource_id: schedule.id,
+  metadata: { equipment_id: schedule.equipment_id, ...metadata }, critical: true, trx,
+});
+
+// Adds a schedule to an item, or with `scheduleId` saves the fields it was sent.
+async function saveSchedule({ equipmentId, scheduleId, body, actorId }) {
+  return db.transaction(async (trx) => {
+    const before = scheduleId ? await lockSchedule(trx, scheduleId) : { equipment_id: equipmentId };
+    const equipment = await trx('equipment').where({ id: before.equipment_id }).first() || refuse('Equipment not found', 404);
+    const changes = scheduleChanges(body);
+    const after = { ...before, ...changes };
+    if (!String(after.task_name || '').trim()) refuse('Task is required');
+    Object.assign(changes, duePoints(before, after, equipment));
+    if (!Object.entries(DUE_POINTS).flat(2).some((key) => ({ ...after, ...changes })[key])) refuse('Enter how often, or when it is next due');
+    changes.is_overdue = dueStateOf({ ...equipment, ...after, ...changes }).isOverdue;
+    const table = trx('maintenance_schedules');
+    const [saved] = await (scheduleId ? table.where({ id: scheduleId }).update({ ...changes, updated_at: trx.fn.now() }) : table.insert({ ...changes, equipment_id: equipmentId })).returning('*');
+    const moved = scheduleId && Object.keys(DUE_POINTS).some((key) => String(saved[key]) !== String(before[key]));
+    if (moved && !saved.is_overdue) await closeScheduleAlerts(trx, scheduleId);
+    await auditSchedule(trx, scheduleId ? 'maintenance_schedule_edited' : 'maintenance_schedule_added', saved, actorId, { before: scheduleId ? before : null, after: saved });
+    return saved;
+  });
+}
+
+// Past work keeps its own task name and stays in the history.
+async function deleteSchedule({ scheduleId, actorId }) {
+  return db.transaction(async (trx) => {
+    const schedule = await lockSchedule(trx, scheduleId);
+    await closeScheduleAlerts(trx, scheduleId);
+    const entries = await trx('maintenance_records').where({ schedule_id: scheduleId }).pluck('id');
+    await trx('maintenance_schedules').where({ id: scheduleId }).del();
+    // The whole schedule and the entries tied to it stay in the audit log, so a wrong delete can be put back.
+    await auditSchedule(trx, 'maintenance_schedule_deleted', schedule, actorId, { before: schedule, entries });
+  });
+}
+
 // ─── Cost of Ownership ──────────────────────────────────────────
 /**
  * Calculate total cost of ownership for an equipment item. `useOf` answers an item's miles and fuel; a list passes one read of all the trucks.
@@ -759,6 +835,8 @@ module.exports = {
   recordMaintenance,
   updateMaintenance,
   deleteMaintenance,
+  saveSchedule,
+  deleteSchedule,
   costOfOwnership,
   generateMaintenanceAlert,
   getFleetOverview,

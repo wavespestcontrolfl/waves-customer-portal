@@ -8,6 +8,7 @@ import EquipmentPicture from "../../components/EquipmentPicture";
 import { StaffChatPhotos } from "../../components/admin/StaffChat";
 import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
+import MaintenanceScheduleForm, { useRecordSave } from "./MaintenanceScheduleForm";
 import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
 // admin-ui-standard: v1
 import ChartsTab from "../../components/dashboard/ChartsTab";
@@ -465,42 +466,42 @@ function LineText({ title, sub, right, alert }) {
 }
 const Line = props => <li className="flex items-start justify-between gap-3 border-t border-zinc-200 py-2 text-14 first:border-t-0"><LineText {...props} /></li>;
 const URGENT = ["critical", "high"];
-function Schedules({ schedules, readOnly }) {
+// A line the office taps to fix or delete what it shows.
+function EditLine({ line, readOnly, busy, children }) {
+  const [open, setOpen] = useState(false);
+  if (readOnly) return <Line {...line} />;
+  return <li className="border-t border-zinc-200 first:border-t-0">
+      <button type="button" aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)} className="u-focus-ring flex min-h-[44px] w-full items-start gap-3 border-0 bg-transparent px-0 py-2 text-left text-14">
+        <LineText {...line} />
+        <ChevronRight size={16} aria-hidden="true" className={cn("mt-[3px] shrink-0 text-ink-tertiary transition-transform", open && "rotate-90")} />
+      </button>
+      {open && <div className="pb-4">{children}</div>}
+    </li>;
+}
+
+function Schedules({ schedules, readOnly, editor }) {
   if (!schedules.length) return null;
   return <>
       <Heading>Maintenance Schedules</Heading>
       <ul className="m-0 list-none p-0">
-        {schedules.map(s => <Line key={s.id} title={s.task_name} alert={s.is_overdue} right={[s.is_overdue && "Overdue", dueText(s)].filter(Boolean).join(" ")} sub={[
+        {schedules.map(s => <EditLine key={s.id} readOnly={readOnly} busy={editor.busy} line={{ title: s.task_name, alert: s.is_overdue, right: [s.is_overdue && "Overdue", dueText(s)].filter(Boolean).join(" "), sub: [
           intervalText(s) && `Every ${intervalText(s)}`,
           !readOnly && Number(s.estimated_cost) > 0 && `about ${fmt(s.estimated_cost)}`,
           URGENT.includes(s.priority) && <Badge tone={SEVERITY_TONES[s.priority]}>{plainWords(s.priority)}</Badge>,
-        ]} />)}
+        ] }}><MaintenanceScheduleForm {...editor.form} record={s} /></EditLine>)}
       </ul>
     </>;
 }
 
-// One past job. The office taps it to fix or delete it.
-function HistoryLine({ record: r, readOnly, editor }) {
-  const [open, setOpen] = useState(false);
-  const line = { title: r.task_name, right: !readOnly && r.total_cost != null && fmt(r.total_cost), sub: [
-    formatETDate(r.performed_at), count(r.miles_at_service, " miles"), r.performed_by || r.vendor_name, r.maintenance_type && r.maintenance_type !== "scheduled" && plainWords(r.maintenance_type),
-  ] };
-  if (readOnly) return <Line {...line} />;
-  return <li className="border-t border-zinc-200 first:border-t-0">
-      <button type="button" aria-expanded={open} disabled={editor.busy} onClick={() => setOpen(!open)} className="u-focus-ring flex min-h-[44px] w-full items-start gap-3 border-0 bg-transparent px-0 py-2 text-left text-14">
-        <LineText {...line} />
-        <ChevronRight size={16} aria-hidden="true" className={cn("mt-[3px] shrink-0 text-ink-tertiary transition-transform", open && "rotate-90")} />
-      </button>
-      {open && <div className="pb-4"><MaintenanceForm {...editor.form} record={r} /></div>}
-    </li>;
-}
-
+const historyLine = (r, readOnly) => ({ title: r.task_name, right: !readOnly && r.total_cost != null && fmt(r.total_cost), sub: [
+  formatETDate(r.performed_at), count(r.miles_at_service, " miles"), r.performed_by || r.vendor_name, r.maintenance_type && r.maintenance_type !== "scheduled" && plainWords(r.maintenance_type),
+] });
 function History({ records, readOnly, editor }) {
   if (!records.length) return null;
   return <>
       <Heading>Maintenance History</Heading>
       <ul className="m-0 list-none p-0">
-        {records.slice(0, 10).map(r => <HistoryLine key={r.id} record={r} readOnly={readOnly} editor={editor} />)}
+        {records.slice(0, 10).map(r => <EditLine key={r.id} readOnly={readOnly} busy={editor.busy} line={historyLine(r, readOnly)}><MaintenanceForm {...editor.form} record={r} /></EditLine>)}
       </ul>
     </>;
 }
@@ -535,26 +536,30 @@ function MileageLog({ mileage }) {
     </>;
 }
 
-// The office's button and the form it opens.
-function MaintenanceActions({ eq, schedules, busy, onBusy, onSaved }) {
-  const [open, setOpen] = useState(false);
-  const saved = message => {
-    setOpen(false);
-    onSaved(message);
-  };
+// The office's buttons and the form each opens.
+function MaintenanceActions({ editor }) {
+  const [open, setOpen] = useState(null);
+  const form = { ...editor.form, onDone: message => {
+    setOpen(null);
+    editor.form.onDone(message);
+  } };
+  const button = (key, label) => (!open || open === key) && <EquipmentFormButton onClick={() => setOpen(open ? null : key)} open={!!open} disabled={editor.busy}>{label}</EquipmentFormButton>;
   return <>
       <div className="flex gap-2 [&>*]:flex-1 md:[&>*]:flex-none">
-        <EquipmentFormButton onClick={() => setOpen(!open)} open={open} disabled={busy}>Record maintenance</EquipmentFormButton>
+        {button("entry", "Record maintenance")}
+        {button("schedule", "Add schedule")}
       </div>
-      {open && <MaintenanceForm equipmentId={eq.id} schedules={schedules} onDone={saved} onPendingChange={onBusy} />}
+      {open === "entry" && <MaintenanceForm {...form} />}
+      {open === "schedule" && <MaintenanceScheduleForm {...form} />}
     </>;
 }
 
-function EquipmentDetail({ detail, readOnly, actions, editorFor, mileage }) {
+function EquipmentDetail({ detail, readOnly, editorFor, mileage }) {
   const { equipment, costOfOwnership } = detail;
   const schedules = detail.schedules || [];
+  const editor = editorFor(schedules);
   return <>
-      {!readOnly && actions(schedules)}
+      {!readOnly && <MaintenanceActions editor={editor} />}
       <ReadRetry what="mileage" error={mileage.error} onRetry={mileage.reload} className="mt-4" />
       <Facts items={[
         ["Tag", equipment.asset_tag], ["Model", model(equipment)], ["Serial", equipment.serial_number], ["VIN", equipment.vin], ["Plate", equipment.license_plate],
@@ -562,8 +567,8 @@ function EquipmentDetail({ detail, readOnly, actions, editorFor, mileage }) {
         ["Warranty until", formatETDateOnly(equipment.warranty_expiration)], ["Engine", equipment.engine_type], ["Kept", equipment.location && plainWords(equipment.location)],
         !readOnly && ["Depreciation", equipment.depreciation_method && plainWords(equipment.depreciation_method)],
       ]} />
-      <Schedules schedules={schedules} readOnly={readOnly} />
-      <History records={detail.recentRecords || []} readOnly={readOnly} editor={editorFor(schedules)} />
+      <Schedules schedules={schedules} readOnly={readOnly} editor={editor} />
+      <History records={detail.recentRecords || []} readOnly={readOnly} editor={editor} />
       {!readOnly && <OwnershipCost cost={costOfOwnership} />}
       {!readOnly && <MileageLog mileage={mileage.value} />}
     </>;
@@ -595,8 +600,7 @@ function EquipmentRow({ eq, isExpanded, onToggle, showToast, loadFleet, readOnly
     loadFleet();
     showToast(message);
   };
-  const actions = schedules => <MaintenanceActions eq={eq} schedules={schedules} busy={busy} onBusy={setBusy} onSaved={onSaved} />;
-  const editorFor = schedules => ({ busy, form: { equipmentId: eq.id, schedules, onDone: onSaved, onPendingChange: setBusy } });
+  const editorFor = schedules => ({ busy, form: { equipmentId: eq.id, vehicle: eq.category === "vehicle", schedules, onDone: onSaved, onPendingChange: setBusy } });
   return <li className="border-t border-zinc-200 first:border-t-0">
       <button type="button" aria-expanded={isExpanded} aria-controls={`equipment-detail-${eq.id}`} disabled={busy} onClick={onToggle} className="u-focus-ring flex min-h-[88px] w-full items-center gap-3 border-0 bg-transparent px-3 py-3 text-left">
         <EquipmentPicture item={eq} />
@@ -608,7 +612,7 @@ function EquipmentRow({ eq, isExpanded, onToggle, showToast, loadFleet, readOnly
       </button>
       {isExpanded && <div id={`equipment-detail-${eq.id}`} className="px-3 pb-4">
           {detail.value
-            ? <EquipmentDetail detail={detail.value} readOnly={readOnly} actions={actions} editorFor={editorFor} mileage={mileage} />
+            ? <EquipmentDetail detail={detail.value} readOnly={readOnly} editorFor={editorFor} mileage={mileage} />
             : <ReadRetry what="equipment details" error={detail.error} onRetry={detail.reload} pending={<div className="text-14 text-ink-secondary">Loading equipment details…</div>} />}
         </div>}
     </li>;
@@ -675,15 +679,9 @@ export function MaintenanceForm({
   onDone,
   onPendingChange
 }) {
-  const actionRef = useRef(false);
-  const [actionError, setActionError] = useState("");
+  const { error: actionError, saving, send } = useRecordSave({ onDone, onPendingChange });
   const [form, setForm] = useState(() => entryForm(record));
   const [confirm, confirmDialog] = useConfirmDialog();
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    onPendingChange?.(saving);
-    return () => onPendingChange?.(false);
-  }, [saving, onPendingChange]);
   const set = (k, v) => setForm(p => ({
     ...p,
     [k]: v
@@ -694,28 +692,9 @@ export function MaintenanceForm({
     set("scheduleId", id);
   };
   const path = `/admin/equipment-maintenance/${equipmentId}/records${record ? `/${record.id}` : ""}`;
-  // One request at a time. A refusal stays on the open form.
-  const send = async (verb, request, message) => {
-    if (actionRef.current) return;
-    actionRef.current = true;
-    setActionError("");
-    setSaving(true);
-    try {
-      await af(path, request);
-      onDone(message);
-    } catch (e) {
-      setActionError(`${verb} failed: ${e.message || "Request failed"}`);
-    } finally {
-      setSaving(false);
-      actionRef.current = false;
-    }
-  };
-  const submit = () => form.taskName.trim() && send("Save", {
-    method: record ? "PUT" : "POST",
-    body: JSON.stringify(entryBody(form))
-  }, record ? "Entry saved" : "Maintenance recorded");
+  const submit = () => form.taskName.trim() && send(record ? "PUT" : "POST", path, entryBody(form), record ? "Entry saved" : "Maintenance recorded");
   const remove = async () => {
-    if (await confirm(`Delete “${record.task_name}” from ${formatETDate(record.performed_at)}?`, { confirmLabel: "Delete" })) send("Delete", { method: "DELETE" }, "Entry deleted");
+    if (await confirm(`Delete “${record.task_name}” from ${formatETDate(record.performed_at)}?`, { confirmLabel: "Delete" })) send("DELETE", path, undefined, "Entry deleted");
   };
   return <div {...swipeHold(true)} className="mt-4">
       {actionError && <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>}

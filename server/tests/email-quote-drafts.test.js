@@ -58,8 +58,10 @@ jest.mock('../services/lead-estimate-automation', () => ({
   buildAutomatedLeadDraftEstimate: (...args) => mockBuilder(...args),
 }));
 
-// The real switch, under the name the route module really exports: a made-up name here hid that every draft failed (#12119).
-const gates = require('../config/feature-gates');
+const mockGate = jest.fn((readiness) => readiness);
+jest.mock('../routes/lead-webhook', () => ({
+  applyLeadEstimateAutomationGate: (readiness) => mockGate(readiness),
+}));
 
 const mockDuplicate = jest.fn();
 jest.mock('../services/estimate-automation-duplicates', () => ({
@@ -97,7 +99,6 @@ const EXTRACTED = {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  gates.gates.leadEstimateAutomation = true;
   mockState = { inserts: [], updates: [], threadEmails: [], wheres: [], archived: [], leadClosed: false };
   mockReadiness.mockReturnValue({ ready: true, serviceInterest: 'Pest Control', missing: [] });
   mockBuilder.mockReturnValue({
@@ -164,7 +165,9 @@ describe('maybeDraftEstimateFromEmailLead', () => {
   });
 
   test('the global GATE_LEAD_ESTIMATE_AUTOMATION kill switch stops email drafts too', async () => {
-    gates.gates.leadEstimateAutomation = false;
+    mockGate.mockImplementationOnce((readiness) => ({
+      ...readiness, ready: false, disabled: true, status: 'disabled',
+    }));
     const result = await maybeDraftEstimateFromEmailLead({ email: EMAIL, extracted: EXTRACTED, lead: LEAD });
     expect(result.created).toBe(false);
     expect(result.skipped).toBe('automation_disabled');
@@ -474,4 +477,9 @@ describe('maybeDraftEstimateFromEmailLead', () => {
     expect(result).toMatchObject({ created: false, archived: true });
     expect(mockState.archived).toEqual([{ id: 'estimates-row-1', reason: 'lead_closed_before_link' }]);
   });
+});
+
+// The mock above supplies the gate whatever the route exports, so these tests passed while the real draft always failed.
+test('the real lead route exports the gate that a draft goes through', () => {
+  expect(jest.requireActual('../routes/lead-webhook').applyLeadEstimateAutomationGate({ ready: true })).toHaveProperty('ready');
 });
