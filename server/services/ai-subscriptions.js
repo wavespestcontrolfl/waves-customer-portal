@@ -39,36 +39,42 @@ const KINDS = [
 
 /** What an expense row paid for, or null when it is not AI. */
 function kindOf(row) {
-  const words = `${row.description || ''} ${row.vendor_name || ''}`;
+  const words = `${row.bank_words || ''} ${row.description || ''} ${row.vendor_name || ''}`;
   const match = KINDS.find(([pattern]) => pattern.test(words));
   return match ? match[1](row) : null;
 }
 
 // The part of a receipt number that stays the same for one billing account: "Invoice #ABCD1234-0012" → ABCD1234.
 const payerOf = (description) => /invoice #(\w+)-\d+/i.exec(description || '')?.[1] || null;
-const cardOf = (notes) => /\[Bank import [a-z-]*card-(\d{4})\]/i.exec(notes || '')?.[1] || null;
+const cardOf = (row) => (/\[Bank import [a-z-]*card-(\d{4})\]/i.exec(row.notes || '') || /card-(\d{4})$/i.exec(row.bank_account || ''))?.[1] || null;
+
+function chargeOf(row) {
+  const amount = Number(row.amount);
+  const emailed = row.payment_method === 'invoice';
+  return {
+    ids: [row.id], kind: kindOf({ ...row, amount }), amount, day: row.day, card: cardOf(row), payer: payerOf(row.description), emailed,
+    // The bank's line for this receipt was matched to it, so it was never booked on its own.
+    linked: emailed && Boolean(row.bank_words),
+    label: row.plan || row.account ? { plan: row.plan, account: row.account } : null,
+  };
+}
 
 async function readCharges(conn) {
   const rows = await conn('expenses as e').leftJoin('ai_subscription_labels as l', 'l.expense_id', 'e.id')
+    .leftJoin('bank_transactions as b', 'b.matched_expense_id', 'e.id')
     .where('e.amount', '>', 0)
-    .whereRaw("concat_ws(' ', e.description, e.vendor_name) ~* ?", ['anthropic|claude|openai|chatgpt|google ?\\*? ?one'])
+    .whereRaw("concat_ws(' ', b.description, e.description, e.vendor_name) ~* ?", ['anthropic|claude|openai|chatgpt|google ?\\*? ?one'])
     .orderBy('e.expense_date').orderBy('e.created_at').orderBy('e.id')
-    .select('e.id', 'e.description', 'e.vendor_name', 'e.amount', 'e.payment_method', 'e.notes', conn.raw("to_char(e.expense_date, 'YYYY-MM-DD') as day"), 'l.plan', 'l.account');
-  const charges = rows.flatMap((row) => {
-    const amount = Number(row.amount);
-    const kind = kindOf({ ...row, amount });
-    if (!kind) return [];
-    return [{ ids: [row.id], kind, amount, day: row.day, emailed: row.payment_method === 'invoice', card: cardOf(row.notes), payer: payerOf(row.description), label: row.plan || row.account ? { plan: row.plan, account: row.account } : null }];
-  });
-  return withBankedKinds(charges);
+    .select('e.id', 'e.description', 'e.vendor_name', 'e.amount', 'e.payment_method', 'e.notes', conn.raw("to_char(e.expense_date, 'YYYY-MM-DD') as day"), 'l.plan', 'l.account', 'b.description as bank_words', 'b.account_label as bank_account');
+  return withBankedKinds(rows.map(chargeOf).filter((c) => c.kind));
 }
 
 // A receipt by email names only the company, and the bank says what it was for. So a receipt takes the kind of the bank's line
 // for the same charge, a later receipt from a billing account the bank called a plan is that plan's, and any other stays as it is.
 function withBankedKinds(charges) {
   const banked = charges.filter((c) => !c.emailed);
-  const kindInBank = (receipt) => banked.find((b) => b.kind.company === receipt.kind.company && b.amount === receipt.amount
-    && b.day >= receipt.day && diffDateOnlyDays(receipt.day, b.day) <= SAME_CHARGE_DAYS)?.kind;
+  const kindInBank = (receipt) => (receipt.linked ? receipt : banked.find((b) => b.kind.company === receipt.kind.company && b.amount === receipt.amount
+    && b.day >= receipt.day && diffDateOnlyDays(receipt.day, b.day) <= SAME_CHARGE_DAYS))?.kind;
   const plans = new Map(charges.filter((c) => c.payer).map((c) => [c.payer, kindInBank(c)]).filter(([, kind]) => kind?.plan));
   return charges.map((c) => ({ ...c, kind: (c.emailed && kindInBank(c)) || plans.get(c.payer) || c.kind }));
 }
@@ -77,7 +83,7 @@ function withBankedKinds(charges) {
 function withoutDoubles(charges) {
   const kept = [];
   for (const charge of charges) {
-    const twin = kept.find((k) => k.ids.length === 1 && k.emailed !== charge.emailed && k.kind.name === charge.kind.name
+    const twin = !charge.linked && kept.find((k) => !k.linked && k.ids.length === 1 && k.emailed !== charge.emailed && k.kind.name === charge.kind.name
       && k.amount === charge.amount && diffDateOnlyDays(k.day, charge.day) <= SAME_CHARGE_DAYS && (k.emailed || k.day === charge.day));
     if (!twin) kept.push({ ...charge });
     else Object.assign(twin, { ids: [...twin.ids, ...charge.ids], card: twin.card || charge.card, payer: twin.payer || charge.payer, label: charge.label || twin.label });
@@ -97,13 +103,14 @@ function nextDay(charges) {
   return addMonthsSameDay(days[best], days.length - best);
 }
 
+const samePrice = (a, b) => Math.abs(a - b) <= b * PRICE_MOVES;
 const labelledCharge = ({ charges }) => charges.findLast((c) => c.label);
 const labelOf = (sub) => labelledCharge(sub)?.label;
 // A plan name goes with its price: after an upgrade or a downgrade the old name would be wrong, and the account is not.
 function planOf(sub) {
   const named = labelledCharge(sub);
   const { amount } = sub.charges.at(-1);
-  return named && Math.abs(amount - named.amount) <= named.amount * PRICE_MOVES ? named.label.plan : null;
+  return named && samePrice(amount, named.amount) ? named.label.plan : null;
 }
 
 const payerOfSub = ({ charges }) => charges.find((c) => c.payer)?.payer;
@@ -139,21 +146,24 @@ function subscriptionsOf(charges) {
   return found;
 }
 
-// An account holds one plan of a product. When it is charged on a new day (an upgrade, a downgrade, a restart), the owner
-// gives that charge the same account and the newest one stands for both, so the old plan is not counted beside the new.
+const accountOf = (sub) => labelOf(sub)?.account?.toLowerCase();
+const sameAccount = (a, b) => Boolean(accountOf(a)) && accountOf(a) === accountOf(b) && a.charges[0].kind.name === b.charges[0].kind.name;
+// Charged again at its own price after the other one began, so both are being paid.
+const stillPaid = (sub, other) => sub.charges.some((c, i) => i > 0 && c.day > other.charges[0].day && samePrice(c.amount, sub.charges[i - 1].amount));
+
+// When a plan is charged on a new day (an upgrade, a downgrade, a restart), the owner gives that charge the same account and the
+// newest one stands for both, so the old plan is not counted beside the new. Two that are both still paid stay two.
 function onePerAccount(subs) {
-  const kept = new Map();
+  const kept = [];
   for (const sub of subs) {
-    const account = labelOf(sub)?.account?.toLowerCase();
-    const key = account ? `${sub.charges[0].kind.name}|${account}` : sub;
-    const other = kept.get(key);
-    if (!other) kept.set(key, sub);
+    const at = kept.findIndex((k) => sameAccount(k, sub) && !stillPaid(k, sub));
+    if (at < 0) kept.push(sub);
     else {
-      const [older, newer] = other.charges.at(-1).day <= sub.charges.at(-1).day ? [other, sub] : [sub, other];
-      kept.set(key, { ...newer, before: [...(older.before || []), ...(newer.before || []), ...older.charges] });
+      const [older, newer] = kept[at].charges.at(-1).day <= sub.charges.at(-1).day ? [kept[at], sub] : [sub, kept[at]];
+      kept[at] = { ...newer, before: [...(older.before || []), ...(newer.before || []), ...older.charges] };
     }
   }
-  return [...kept.values()];
+  return kept;
 }
 
 function stateOf(due, today) {
@@ -221,14 +231,13 @@ async function label(id, body = {}, { now = new Date(), conn = db } = {}) {
   const plan = textOrNull(body?.plan, 60, 'Plan');
   const account = textOrNull(body?.account, 120, 'Account');
   const charges = withoutDoubles(await readCharges(conn)).filter((c) => c.kind.plan);
-  const sub = subscriptionsOf(charges).find((s) => s.charges.some((c) => c.ids.includes(id)));
+  const sub = onePerAccount(subscriptionsOf(charges)).find((s) => [...s.charges, ...(s.before || [])].some((c) => c.ids.includes(id)));
   if (!sub) throw wrong('That subscription is not in the books anymore.', 404);
-  const ids = sub.charges.flatMap((c) => c.ids);
-  if (!plan && !account) await conn('ai_subscription_labels').whereIn('expense_id', ids).del();
-  else {
-    await conn('ai_subscription_labels').insert(ids.map((expense_id) => ({ expense_id, plan, account, updated_at: now })))
-      .onConflict('expense_id').merge(['plan', 'account', 'updated_at']);
-  }
+  const rowsOf = (list, planFor) => list.flatMap((c) => c.ids.map((expense_id) => ({ expense_id, plan: planFor(c), account, updated_at: now })));
+  // A plan it replaced moves to the new account with it and keeps its own name.
+  const rows = [...rowsOf(sub.charges, () => plan), ...rowsOf(sub.before || [], (c) => c.label?.plan || null)];
+  await conn('ai_subscription_labels').insert(rows).onConflict('expense_id').merge(['plan', 'account', 'updated_at']);
+  await conn('ai_subscription_labels').whereNull('plan').whereNull('account').del();
   return { saved: true };
 }
 

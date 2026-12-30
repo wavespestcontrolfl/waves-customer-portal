@@ -38,6 +38,11 @@ postgres('AI subscriptions (PostgreSQL)', () => {
       t.text('notes');
       t.timestamp('created_at', { useTz: true }).defaultTo(conn.fn.now());
     });
+    await conn.schema.createTable('bank_transactions', (t) => {
+      t.uuid('matched_expense_id').unique().references('id').inTable('expenses').onDelete('CASCADE');
+      t.string('description', 500).notNullable();
+      t.string('account_label', 100).notNullable();
+    });
     await require('../models/migrations/20261230090000_ai_subscription_labels').up(conn);
   });
   beforeEach(async () => {
@@ -146,6 +151,41 @@ postgres('AI subscriptions (PostgreSQL)', () => {
     await book('2035-07-02', 'ANTHROPIC* CLAUDE SUB', 200);
     const july = (await read(new Date('2035-07-05T15:00:00Z'))).subscriptions.filter((s) => s.account);
     expect(july).toMatchObject([{ amount: 200, plan: null, due: '2035-08-02' }]);
+  });
+
+  test('a new account name moves the plan it replaced too, which keeps its own plan name', async () => {
+    const old = await book('2035-06-02', 'ANTHROPIC* CLAUDE SUB', 100);
+    const upgrade = await book('2035-06-15', 'ANTHROPIC* CLAUDE SUB', 200);
+    await label(old, { plan: 'Small', account: 'a@example.com' }, { now: NOW, conn });
+    await label(upgrade, { plan: 'Big', account: 'a@example.com' }, { now: NOW, conn });
+    await label(upgrade, { plan: 'Big', account: 'b@example.com' }, { now: NOW, conn });
+    expect((await read()).subscriptions).toMatchObject([{ amount: 200, plan: 'Big', account: 'b@example.com' }]);
+    expect(await conn('ai_subscription_labels').where({ expense_id: old }).first()).toMatchObject({ plan: 'Small', account: 'b@example.com' });
+  });
+
+  test('two plans both still paid under one account stay two', async () => {
+    const first = await book('2035-05-02', 'ANTHROPIC* CLAUDE SUB', 100);
+    const second = await book('2035-05-15', 'ANTHROPIC* CLAUDE SUB', 200);
+    for (const id of [first, second]) await label(id, { account: 'a@example.com' }, { now: NOW, conn });
+    await book('2035-06-02', 'ANTHROPIC* CLAUDE SUB', 100);
+    await book('2035-06-15', 'ANTHROPIC* CLAUDE SUB', 200);
+    expect((await read()).subscriptions.map((s) => [s.amount, s.account])).toEqual([[100, 'a@example.com'], [200, 'a@example.com']]);
+  });
+
+  test('a receipt the bank line was matched to is what that line says, and is no other charge', async () => {
+    const receipt = { payment_method: 'invoice', notes: null };
+    const plan = await book('2035-06-07', 'OpenAI Invoice #AB-0001', 20, receipt);
+    const api = await book('2035-06-07', 'OpenAI Invoice #CD-0001', 30, receipt);
+    await conn('bank_transactions').insert([
+      { matched_expense_id: plan, description: 'OPENAI *CHATGPT SUBSCR', account_label: 'capone-card-5678' },
+      { matched_expense_id: api, description: 'OPENAI', account_label: 'capone-card-5678' },
+    ]);
+    await book('2035-06-08', 'OPENAI *CHATGPT SUBSCR', 20);
+    const { subscriptions, other } = await read();
+    expect(subscriptions.map((s) => [s.amount, s.charges])).toEqual([
+      [20, [{ day: '2035-06-07', amount: 20, card: '5678' }]], [20, [{ day: '2035-06-08', amount: 20, card: '1234' }]],
+    ]);
+    expect(other).toMatchObject([{ name: 'OpenAI', amount: 30 }]);
   });
 
   test('a receipt is a plan only when the bank called one from the same billing account a plan', async () => {
