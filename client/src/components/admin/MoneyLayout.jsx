@@ -59,10 +59,15 @@ export function MoneySectionNav({
   );
 }
 
+// Three or more boxes are one line that swipes on a phone, the next box cut off at the edge (owner 2026-12-30).
+// A red one comes first, so a swipe never hides a warning.
 export function MoneySummaryGrid({ items, className }) {
+  const slides = items.length > 2;
+  const isRed = (item) => Boolean(item.alert || item.extra);
+  const ordered = slides ? [...items.filter(isRed), ...items.filter((item) => !isRed(item))] : items;
   return (
-    <div className={cn("money-stats", className)}>
-      {items.map((item) => {
+    <div className={cn("money-stats", slides && "money-stats-slide", className)} data-own-swipe={slides || undefined}>
+      {ordered.map((item) => {
         const content = (
           <>
             <div className="money-stat-label">{item.label}</div>

@@ -98,6 +98,9 @@ describeOrSkip('edit and delete on Taxes', () => {
       expect((await call('PATCH', `/mileage/${id}`, { tripDate: '2026-08-30', distanceMiles: '20', purpose: 'personal' }))[0]).toBe(200);
       expect([(await read(id)).is_business, (await read(id)).deduction_amount]).toEqual([false, '0.00']);
       expect((await call('PATCH', `/mileage/${id}`, { tripDate: '2026-08-30', distanceMiles: '0', purpose: 'business' }))[0]).toBe(400);
+      expect(await call('PATCH', `/mileage/${id}`, { tripDate: '2026-08-30', distanceMiles: '1000000000000', purpose: 'business' }))
+        .toEqual([400, { error: 'Enter a real date, and miles above 0 and up to 9,999.' }]);
+      expect(await call('PATCH', '/mileage/nope', { tripDate: '2026-08-30', distanceMiles: '1' })).toEqual([404, { error: 'Trip not found' }]);
     });
 
     test('a delete removes the trip and keeps what it said in the audit log', async () => {

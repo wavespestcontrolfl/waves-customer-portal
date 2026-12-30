@@ -828,13 +828,13 @@ export function EquipmentTab() {
       <TaxRows read={read} what="equipment">
       {equipment.some((e) => e.active) && (
         <MoneySummaryGrid items={[
-          { label: "Cost", value: fmtM(totalCost) },
-          { label: "Book value", value: fmtM(totalBookVal) },
-          { label: "Depreciated", value: fmtM(totalDepr) },
+          { label: "Paid", value: fmtM(totalCost) },
+          { label: "Written off", value: fmtM(totalDepr) },
+          { label: "Not written off", value: fmtM(totalBookVal) },
         ]} />
       )}
       {equipment.some((e) => e.active) && (
-        <MoneySectionCard title="Book value">
+        <MoneySectionCard title="Not written off">
           {equipment.filter((e) => e.active).map((e) => (
             <ListRow
               key={e.id}

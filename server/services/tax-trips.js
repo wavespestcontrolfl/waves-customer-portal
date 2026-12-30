@@ -4,6 +4,9 @@ const { getIrsRate } = require('./bouncie-mileage');
 const { recordAuditEvent } = require('./audit-log');
 const { validCalendarDate } = require('../utils/datetime-et');
 
+const MOST_MILES = 9999; // in one trip: more is a slip of the finger
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 const refuse = (message, status) => Object.assign(new Error(message), { status });
 
 // The saved row for what was typed.
@@ -14,8 +17,8 @@ function tripRow({ vehicleName, tripDate, startAddress, endAddress, distanceMile
   const tripDay = validCalendarDate(tripDate);
   const miles = ['string', 'number'].includes(typeof distanceMiles) && String(distanceMiles).trim() !== ''
     ? Number(distanceMiles) : NaN;
-  if (!tripDay || !Number.isFinite(miles) || miles <= 0) {
-    throw refuse('tripDate (YYYY-MM-DD) and a positive distanceMiles are required', 400);
+  if (!tripDay || !(miles > 0 && miles <= MOST_MILES)) {
+    throw refuse(`Enter a real date, and miles above 0 and up to ${MOST_MILES.toLocaleString('en-US')}.`, 400);
   }
 
   // A hand-entered trip IS an operator classification — mark it as such so
@@ -52,7 +55,8 @@ function tripRow({ vehicleName, tripDate, startAddress, endAddress, distanceMile
 }
 
 // Holds one hand-entered trip, makes the change and keeps what it said before in the audit log.
-function changeTrip(conn, id, action, actorId, write) {
+async function changeTrip(conn, id, action, actorId, write) {
+  if (!UUID.test(id)) throw refuse('Trip not found', 404);
   return conn.transaction(async (trx) => {
     const trip = await trx('mileage_log').where({ id }).forUpdate().first();
     if (!trip) throw refuse('Trip not found', 404);
