@@ -336,7 +336,7 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
           <Field label="Price Range Max">
             {input("price_range_max", "number")}
           </Field>
-          <Field label="Sort Order">{input("sort_order", "number")}</Field>
+          <Field label="Search tie-breaker">{input("sort_order", "number")}</Field>
         </div>
         <Field label="Default Products (JSON)">
           <Textarea

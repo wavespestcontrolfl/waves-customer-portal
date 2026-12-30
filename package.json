@@ -85,7 +85,10 @@
     "qa:e2e": "node scripts/qa/e2e.js",
     "qa:seed": "node scripts/qa/e2e.js --seed",
     "qa:cleanup": "node scripts/qa/e2e.js --cleanup",
-    "qa:database": "node scripts/qa/database.js"
+    "qa:database": "node scripts/qa/database.js",
+    "verify:setup": "node scripts/dev/local-database.js start",
+    "verify:app": "node scripts/qa/e2e.js --hold",
+    "verify:stop": "node scripts/dev/local-database.js stop"
   },
   "lint-staged": {
     "*.{js,jsx,cjs,mjs}": "eslint --fix --cache --cache-location node_modules/.cache/eslint --no-warn-ignored"
@@ -98,12 +101,12 @@
     "glob@^10.0.0": "^14.0.7",
     "glob@^13.0.0": "^14.0.7",
     "joi": "17.13.9",
-    "minimatch@^9.0.0": "^11.0.10",
-    "minimatch@^10.0.0": "^11.0.10",
+    "minimatch@^9.0.0": "^11.0.25",
+    "minimatch@^10.0.0": "^11.0.25",
     "parse5@^7.0.0": "^8.1.1",
     "plist@^3.0.0": "^5.0.1",
     "semver@7.5.3": "^7.8.6",
-    "tar": "^8.1.2",
+    "tar": "^8.2.3",
     "uuid": "^11.1.1",
     "ws": "^8.23.1"
   },

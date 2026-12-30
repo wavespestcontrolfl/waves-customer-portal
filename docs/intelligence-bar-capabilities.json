@@ -29086,26 +29086,6 @@
       "status": "unmapped"
     },
     {
-      "id": "afb3eed2f2806cdabf01b571",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/ConsultationOutcomeSheet.jsx",
-        "line": 271,
-        "handler": "useRecordedOutcome"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/consultations/:param/outcome",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "mz4yBzeDGnhGMB7emJjwS_6JcXGP9jtvOCTTku0PjUw",
-      "exception": {
-        "review": "Consultation closeout UI (PR after #4710): the tech portal and admin appointment sheet call the existing consultation outcome routes. Reviewed with backend route/service tests (server/tests/admin-consultations-routes.test.js, server/tests/consultation-outcomes.test.js) and client tests (client/src/components/ConsultationOutcomeSheet.test.jsx).",
-        "reason": "Read-only: loads the recorded warm/cold/lost outcome for one Waves Assessment visit through the existing GET /admin/consultations/:id/outcome (adminAuthenticate + requireTechOrAdmin, own-visit check). No mutation or customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "b042f6d4fd382c72b6ed5c58",
       "module": "CustomerSameFamilySection.jsx",
       "ui": {
@@ -42051,26 +42031,6 @@
       "exception": {
         "review": "Fast Complete voice fill (GATE_FAST_COMPLETE_VOICE_FILL; owner rulings 2026-10-02 \"one tap per product\" and \"confirm visit taps too\", 2026-10-03 \"always our transcriber\"): the mic on the pest re-service Fast Complete sheet records a clip and sends it to POST /admin/dispatch/:id/fast-complete/voice-fill/clip, which transcribes it with the sheet's own product names (services/fast-complete-voice-fill.js voiceFillFromClip) and returns a validated proposal plus Checks. The sheet applies it as unconfirmed taps the technician confirms one by one; the route stores nothing and completes nothing, and no transcript reaches the browser. Tests: server admin-dispatch-fast-complete-voice-fill-clip.test.js and fast-complete-voice-fill.test.js, client FastCompleteSheet.voice-fill.test.jsx, useVoiceFill.test.jsx and fast-complete-voice-plan.test.js. PR #9916 adds optional privacy-safe numeric capture telemetry headers with no route behavior change.",
         "reason": "A read-only helper inside the completion sheet: it proposes values for the form and the person confirms and completes it. Not an operator action for the Intelligence Bar to map."
-      }
-    },
-    {
-      "id": "fc624c0572475cad1ab93092",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/ConsultationOutcomeSheet.jsx",
-        "line": 312,
-        "handler": "save"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/consultations/:param/outcome",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "MHrAF1K9kGQEGVqQRcuKRRqsXXKsoZpUWkm1j4WKFoU",
-      "exception": {
-        "review": "Consultation closeout UI (PR after #4710): the tech portal and admin appointment sheet call the existing consultation outcome routes. Reviewed with backend route/service tests (server/tests/admin-consultations-routes.test.js, server/tests/consultation-outcomes.test.js) and client tests (client/src/components/ConsultationOutcomeSheet.test.jsx).",
-        "reason": "Staff-internal write through the existing POST /admin/consultations/:id/outcome (adminAuthenticate + requireTechOrAdmin, own-visit check; won is refused and stamped only by a real sale). Writes consultation_outcomes only; sends no customer communication. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
     {

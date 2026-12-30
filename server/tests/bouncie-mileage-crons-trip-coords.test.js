@@ -9,6 +9,7 @@ jest.mock('../utils/scheduled-cron', () => ({
 jest.mock('../utils/cron-lock', () => ({
   // Matches real cron-lock.js: returns fn()'s result directly on success.
   runExclusive: jest.fn(async (_name, fn) => fn()),
+  runWithHealth: jest.fn(async (_name, fn) => fn()),
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../models/db', () => {
@@ -37,7 +38,7 @@ const { initBouncieMileageCrons } = require('../services/bouncie-mileage-crons')
 const mileageService = require('../services/bouncie-mileage');
 const coords = require('../services/mileage-trip-coords');
 const logger = require('../services/logger');
-const { runExclusive } = require('../utils/cron-lock');
+const { runExclusive, runWithHealth } = require('../utils/cron-lock');
 
 beforeEach(() => { mockOrder.length = 0; jest.clearAllMocks(); });
 
@@ -64,4 +65,14 @@ test('weekly cron runs locked auto-match over the past 7 days', async () => {
   await mockHandlers['0 3 * * 0']();
   expect(runExclusive).toHaveBeenCalledWith('bouncie-mileage-auto-match', expect.any(Function));
   expect(mileageService.autoMatchUnclassifiedTrips).toHaveBeenCalledWith({ sinceDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+});
+
+test('a failed Bouncie sync still summarizes the trips on file, then fails the job', async () => {
+  require('../services/bouncie').syncMileage.mockRejectedValueOnce(new Error('boom'));
+  initBouncieMileageCrons();
+  await mockHandlers['0 1 * * *']();
+  expect(mockOrder).toEqual(['fill', 'gallons', 'autoMatch', 'allBusiness', 'vehicles', 'summary']);
+  expect(runWithHealth).toHaveBeenCalledWith('bouncie-mileage-daily-sync', expect.any(Function));
+  await expect(runWithHealth.mock.results[0].value).rejects.toThrow('Bouncie sync failed');
+  expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('Daily sync complete'));
 });

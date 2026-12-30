@@ -13,8 +13,9 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import useModalFocus from '../../hooks/useModalFocus';
 import { Button, SearchInput, cn } from '../ui';
+import { byName } from '../../lib/by-name';
 import {
-  byName, categoryLabel, lawnProductGroup, productGroup, rankProducts, stationProductGroup, usualAmountText,
+  categoryLabel, lawnProductGroup, productGroup, rankProducts, stationProductGroup, usualAmountText,
 } from '../../lib/fast-complete-products';
 import { ProductPhotoById } from '../ProductPhoto';
 

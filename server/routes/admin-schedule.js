@@ -30391,7 +30391,7 @@ router.get('/services-dropdown', async (req, res, next) => {
   try {
     let groups = [];
     try {
-      const services = await db('services').where({ is_active: true }).orderBy('sort_order');
+      const services = await db('services').where({ is_active: true }).orderBy(['category', 'name']);
       if (services.length > 0) {
         const byCategory = {};
         // NULL catalog prices must stay null — emitting 0 here reads as a

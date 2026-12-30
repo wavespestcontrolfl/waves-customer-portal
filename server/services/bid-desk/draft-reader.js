@@ -10,6 +10,7 @@ const { PDFDocument } = require('pdf-lib');
 const MODELS = require('../../config/models');
 const { dispatchWithFallback } = require('../llm/call');
 const catalog = require('../../../shared/bid-kit-catalog.cjs');
+const { SERVICE_KEYS } = require('./draft-quote');
 
 const MAX_PAGES = 120; // about $2 for one read at the flagship's price (owner 2026-12-30: "$1 to $2 per bid")
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -25,6 +26,8 @@ class DraftReadError extends Error {}
 
 const object = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
 const text = { type: 'string' };
+const number = { type: ['number', 'null'] };
+const SIZES = ['homes', 'buildings', 'turf_sqft', 'building_sqft', 'lot_sqft'];
 const where = { document: { type: 'integer' }, page: { type: 'integer' }, quote: text };
 const SCHEMA = object({
   requirements: {
@@ -44,6 +47,14 @@ const SCHEMA = object({
     type: 'array',
     items: object({ kind: { type: 'string', enum: RULE_KINDS }, label: text, value: text, required: { type: 'boolean' }, ...where }),
   },
+  scope: object({
+    client_name: text,
+    property_address: text,
+    ...Object.fromEntries(SIZES.map((key) => [key, number])),
+    services: { type: 'array', items: object({ service: { type: 'string', enum: SERVICE_KEYS }, visits_per_year: number }) },
+    other_work: { type: 'array', items: text },
+    not_our_work: { type: 'array', items: text },
+  }),
 });
 
 const SYSTEM = `You read a public agency's or a contractor's bid documents for a small pest control and lawn care company, and list what the bidder must supply and the rules it must follow.
@@ -60,7 +71,14 @@ ${catalog.ITEMS.filter((item) => item.kind !== 'reference').map((item) => `  ${i
 - draft: for a narrative only. Write the answer in "we" form, in short plain sentences, promising only the work these documents require. Never state a fact about the company (its size, history, licenses, products, equipment or past work); you do not know any. Otherwise "".
 rules: due date, required or optional site visit, questions deadline, who may be contacted, how to turn it in, how the winner is picked, contract length and renewals, bonds, and anything else that gets a bid thrown out. value is short: a date and time exactly as written, or at most 12 words. required is true only when missing it gets the bid rejected.
 A later addendum replaces what an earlier document says: list only the rule that now applies, with the addendum's page.
-document is the file's number from the list you are given; page is the page's place in that PDF, counting its first page as 1, never the printed page number. quote is the exact words that show it, at most 25 words. Leave out anything you cannot quote.`;
+document is the file's number from the list you are given; page is the page's place in that PDF, counting its first page as 1, never the printed page number. quote is the exact words that show it, at most 25 words. Leave out anything you cannot quote.
+
+scope: the work asked for. A number that is not written is null: never estimate it or work it out from another one.
+- client_name: the community, business or agency the work is for, not the manager who wrote. property_address: the work site, with city, state and ZIP when written. Use "" when not written.
+- turf_sqft: the lawn area to be treated (1 acre is 43,560 square feet). building_sqft: floor area. lot_sqft: total land.
+- services: only repeating programs asked for. lawn is fertilizer, weed control and lawn insect treatment. visits_per_year only when stated.
+- other_work: pest, termite, rodent, lawn or tree treatment asked for that is not one of those programs, such as one-time work, termite pre-treatment or trenching, rodent trapping or sealing. Never list it in services.
+- not_our_work: mowing, irrigation, mulch, trimming and other landscaping.`;
 
 // Files with the same bytes are read (and paid for) once; two files that only share a name and size are both read. A name
 // that carries a tax ID is replaced before it can be sent, saved or shown.
@@ -137,6 +155,16 @@ function merged(first, next) {
   return { ...first, count: Math.max(first.count, next.count), limits: [...limits.values()] };
 }
 
+// The work asked for, as the quote step (draft-quote.js) uses it.
+function scopeOf(scope) {
+  if (!scope) return null;
+  const list = (lines) => lines.map((line) => clean(line, 120)).filter(Boolean).slice(0, 12);
+  return {
+    ...scope, client_name: clean(scope.client_name, 100), property_address: clean(scope.property_address, 200),
+    other_work: list(scope.other_work), not_our_work: list(scope.not_our_work),
+  };
+}
+
 /** The model's reply as the row stores it. Pure: bad pages, repeats, tax IDs and unquoted numbers are dropped here. */
 function normalize(reply, documents) {
   const quoted = new Set([...reply.requirements, ...reply.rules].flatMap((entry) => numbersIn(entry.quote)));
@@ -157,7 +185,7 @@ function normalize(reply, documents) {
   const rules = reply.rules
     .map((entry) => ({ kind: entry.kind, label: clean(entry.label, 120), value: clean(entry.value, 300), required: entry.required, ...placeOf(entry, documents) }))
     .filter((rule) => rule.label && rule.value);
-  return { documents: documents.map(({ name, pages, attachment_ids: ids }) => ({ name, pages, attachment_ids: ids || [] })), requirements: [...requirements.values()], rules };
+  return { documents: documents.map(({ name, pages, attachment_ids: ids }) => ({ name, pages, attachment_ids: ids || [] })), requirements: [...requirements.values()], rules, scope: scopeOf(reply.scope) };
 }
 
 function rejectReply({ json }) {

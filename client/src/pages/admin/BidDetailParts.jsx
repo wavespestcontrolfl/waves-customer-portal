@@ -65,6 +65,7 @@ export function BidSummary({ bid, headingRef, onClose }) {
         <div className="flex flex-wrap items-center gap-x-2">
           <span><span className="text-ink-secondary">Due: </span>{dueText(bid.due_at)}</span>
           {bid.due_at && <Badge tone={bid.due_confirmed ? "strong" : "warn"}>{bid.due_confirmed ? "Confirmed" : "Unconfirmed"}</Badge>}
+          {bid.status === "submitted" && <Badge tone="strong">Submitted</Badge>}
         </div>
         <SourceLines bid={bid} />
         <DateWarning bid={bid} />

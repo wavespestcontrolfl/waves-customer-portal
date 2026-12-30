@@ -165,17 +165,10 @@ schedule inserts) and sometimes the bug (you expected a reminder to send).
   file's rollback record and the later `down()` deletes it. Enforced by
   `server/tests/migration-state-key-uniqueness.test.js` (also fails on a
   stale stamp after a rename); fix = take a free stamp, never share one.
-- **The 000018 pending-count illusion.**
-  `20260415000018_pest_service_cost_truing.js` is a no-op placeholder
-  (source lost, recreated empty), and `…000019` deleted its
-  `knex_migrations` row ONCE when 000019 itself ran — so in an environment
-  that has run 000019, 000018 reads as pending again and the next
-  `migrate:latest` (or a `migrate:up`, instead of your migration) re-runs
-  the harmless no-op and chain counts come out one higher than expected
-  for that run. Do NOT conclude `migrate:down` is broken from any of this
-  (that wrong call shipped once). To test a specific migration's up/down,
-  `require()` the module and call `up(knex)`/`down(knex)` directly against
-  a throwaway DB.
+- `20260415000018_pest_service_cost_truing.js` is a harmless no-op that can
+  show as pending again. A chain count one higher than expected is that, not a
+  broken `migrate:down`. To test one migration, `require()` it and call
+  `up(knex)`/`down(knex)` against a throwaway DB.
 - Seed/data-correction migrations whose `up()` preserves admin edits must
   make `down()` a DOCUMENTED NO-OP — a blanket revert erases exactly the
   admin edits `up()` preserved. Seed rollbacks are never destructive.
@@ -251,13 +244,9 @@ A row that is replayed or re-rendered later — `irrigation_week_plans`,
 `estimate_data` blob — must store every input its decision used: rate
 table, resolved cost basis, render/prompt version, opt-out state.
 Re-resolving any of them from live config at read time silently moves an
-answer the customer was already shown. A gate flip rebuilt a published
-week plan with a different rate and replay then rejected its own
-snapshot, hiding the plan (#6236); a widened company-facts render stopped
-matching stored drafts compared byte-for-byte, so grounded replies were
-marked unsafe (#6197); and live labor/drive-time inputs moved a saved
-4,500 sq ft quote from $693 to $864 on the customer's existing link
-(#6195). Version the render and treat legacy rows as the old version.
+answer the customer was already shown: live labor and drive-time inputs moved
+a saved quote from $693 to $864 on the customer's existing link (#6195).
+Version the render and treat legacy rows as the old version.
 
 This governs FAITHFUL HISTORICAL REPLAY only — never send-time or
 commit-time eligibility, which must read live state and fail closed.
@@ -281,72 +270,26 @@ lead-reply path upserted `contact_preference` beside
 (#6337 P1). Extend the existing writer with your path instead of adding a
 second persistence mechanism.
 
-Lock ORDER is part of the same contract. Any NEW writer that LOCKS OR WRITES rows
-in more than one of `call_log`, `call_commitments`, `outbox_messages` and
-`triage_items` in a single transaction takes the shared per-call advisory lock
-`lockTriageCall` (`server/utils/triage-locks.js`) FIRST, before locking any of
-them. With MORE THAN ONE call in that transaction, first is not enough — two
-writers each holding one call's lock and waiting for the other still deadlock —
-so acquire every call id in ONE deterministic order: dedupe and sort, then lock
-in that order, before any protected row lock or write. Both live multi-call
-writers do exactly that (`customer-email-fanout.js`:
-`[...new Set(openItems.map((i) => i.call_log_id).filter(Boolean))].sort()` then a
-lock per id; `admin-triage.js`: the same over `sortedCallIds`), and a later
-acquisition of a lock the transaction already holds is a no-op. A plain unlocked SELECT does not count, and the distinction is load-bearing:
-`renewPromiseOnOfficeVerdict` reads `outbox_messages` that way and locks only
-`call_commitments`, so it is a single-resource path and is excluded from the
-canonical table by construction. The
-relative order of the four afterwards is not load-bearing BETWEEN WRITERS THAT
-ALL TAKE THE LOCK — that is what the advisory lock buys, and the reasoning is in
-the `reschedule-link-promises.js` module doc: two writers that both take it
-first can never hold a row lock at the same time, so they cannot form a cycle.
+Lock ORDER is part of the same contract. A NEW writer that locks or writes
+rows in more than one of `call_log`, `call_commitments`, `outbox_messages`
+and `triage_items` in one transaction takes the per-call advisory lock
+`lockTriageCall` (`server/utils/triage-locks.js`) FIRST, before any row lock.
+For more than one call, dedupe and sort the call ids and lock them in that
+order (`customer-email-fanout.js` and `admin-triage.js` do this). Without it
+two writers on one call can deadlock, and the abort lands in a fail-soft
+`catch`: the operation reports success and is never retried (#6271 P1). A
+plain unlocked SELECT does not count as a second resource.
 
-It buys nothing against a writer that never queues on it, and such writers exist
-IN BOTH ORDERS, so there is no row order a new writer can pick that is safe
-against all of them:
+A few older paths (customer relink, recording adoption, and
+`parkAdditionalRecording` in `twilio-voice-webhook.js`) take no advisory lock
+and write `call_log` before `triage_items`. After `lockTriageCall`, use that
+same row order. Leave those paths as they are; do not add or remove a lock
+there in passing.
 
-- `admin-call-recordings.js` — operator relink and recording adoption:
-  `call_log`, then `triage_items`.
-- `twilio-voice-webhook.js` — the recovery branch of `parkAdditionalRecording`
-  (~514): `triage_items` insert, then `call_log` update. The inverse.
-
-So ORDERING CANNOT MAKE A NEW WRITER SAFE here. A new writer that must touch
-more than one of the four still takes `lockTriageCall` first — that is what
-protects it against every other writer that takes it — and then accepts that no
-ordering protects it against these two until they migrate. If your change needs
-that protection, raise the migration rather than picking an order and hoping:
-ask which of the two moves under the lock. Picking `call_log` first is safe
-against the first bullet and is exactly the inversion against the second.
-
-The failure mode is not hypothetical. It is the round-6 P1 in that same module
-doc, where `upsertCommitments` sat outside the lock and deadlocked against
-`applyHumanUpdate`. And note what the two bullets mean on their own, with no new
-writer involved: they are an unlocked pair in opposite orders on the same call
-id, which is the shape of that same inversion between two paths that ship today.
-That is an owner decision (#6342), not something to settle in a review.
-
-It does NOT describe all existing code, and a review must not read it as
-licence to reject what is there: the two operator-initiated transactions in
-`admin-call-recordings.js` — customer relink (`call_log`, then `triage_items`)
-and recording adoption (the same two) — write two of the four without taking the
-lock, and they are established paths. Whether they migrate to the advisory lock
-or are documented as safe as they stand is an owner decision, not one to settle
-in a review of whatever file happens to touch them; until it is made, leave them
-as they are and raise the question rather than adding or removing a lock in
-passing. Their row order is `call_log` first, then `triage_items` (relink at
-~553 and ~615, adoption at ~754 and ~843) — and the webhook recovery path above
-takes the two in the opposite order, which is why no single compatible order
-exists and the migration question is the real one.
-Skip it and two writers on the same call can still form a row-lock cycle —
-and the deadlock abort lands in a fail-soft `catch`, so the operation reports
-success and is never retried. A settlement locked `call_log` and then updated
-`triage_items` without it (#6271 P1). Take the advisory lock first. On the
-`lockTriageCall` paths, close with `syncCallReviewStatus`
-(`server/utils/triage-locks.js`) rather than writing a new local recompute —
-but it is not universal: `clearPromiseException`
-(`reschedule-link-promises.js`) and `admin-triage.js` still inline the same
-aggregate, so an existing inline recompute is authoritative, not a defect to
-reject.
+Close with `syncCallReviewStatus` (`server/utils/triage-locks.js`) instead of
+a new local recompute. The inline recomputes already in
+`clearPromiseException` and `admin-triage.js` are correct, not defects. Other
+lock orders: `docs/lock-order.md`.
 
 ## 6. Schema truth traps (wrong-answer generators)
 
@@ -467,20 +410,10 @@ reject.
 Lawn/label data has to reach BOTH sources of truth plus `products_catalog`,
 pricing.csv, and the plan-matcher (AGENTS.md P1). Before shipping a new
 limit, hold, target, or substitution, grep for the production reader in
-the path that ENFORCES it: a value living only in a note string, display
-text, or an unconsumed response key is a contradiction, not a change.
-A November large-patch nitrogen target that `v13RateOptions`
-(`waveguard-plan-engine.js`) never read would have left the plan
-calculating 3.1 lb per 1,000 while the same note told the technician
-2.1 lb (#6233, closed unmerged). `sodSwap` went up as an unconsumed
-response marker while completion rebuilt substitutions from
-`plan.mixCalculator.items[].substitution`, which would have attributed
-the substitute off-protocol and logged the default as skipped — review
-caught it and the merged change added `sodSwapSubstitutions` (#6231). A
-Dylox surface-feeder cap that lived only in display text let `checkLimits`
-count 2 of 3 applications and allow a third past the label limit (#6228).
-A migration that records a limit the runtime does not read is the same
-finding (#6243).
+the path that ENFORCES it. A value living only in a note string, display
+text, a migration or an unconsumed response key is a contradiction, not a
+change: a surface-feeder cap that lived only in display text let `checkLimits`
+allow a third application past the label limit (#6228).
 
 ## 7. Verification before "done"
 

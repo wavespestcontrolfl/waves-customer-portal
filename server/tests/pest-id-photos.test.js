@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
 const catalog = require('../services/species-catalog');
+const { ENTRIES } = require('../services/lawn-target-photos');
 const records = require('../data/pest-id-photos/photos.json');
 const { photoFile, photoProblems, photosForSpecies } = require('../services/species-library-photos');
 
@@ -51,10 +52,10 @@ describe('staff Pest ID pictures', () => {
     expect(photo).not.toHaveProperty('author');
   });
 
-  test('every record is credited, unique, captioned and on a real entry', () => {
+  test('every record is credited, unique, captioned and on a real entry, or on a name the lawn sheet shows', () => {
     expect(records.filter((r) => photoProblems(r).length)).toEqual([]);
     expect(new Set(records.map((r) => r.id)).size).toBe(records.length);
-    expect(records.filter((r) => !r.caption || !catalog.getEntry(r.slug)).map((r) => r.id)).toEqual([]);
+    expect(records.filter((r) => !r.caption || !(catalog.getEntry(r.slug) || Object.values(ENTRIES).includes(r.slug))).map((r) => r.id)).toEqual([]);
   });
 
   test('every record has both files, at most 900 px, and no file is left over', async () => {

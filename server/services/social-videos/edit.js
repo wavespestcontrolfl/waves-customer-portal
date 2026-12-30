@@ -41,7 +41,7 @@ async function claimNext(knex) {
 async function hearWords(sound) {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   const heard = await transcribeGeminiClip({
-    buffer: await fs.promises.readFile(sound), mimeType: 'audio/mpeg', customVocabulary: STT_HINTS, apiKey, wordTimes: true,
+    buffer: await fs.promises.readFile(sound), mimeType: 'audio/mpeg', customVocabulary: STT_HINTS, apiKey, wordTimes: true, laneId: 'social_video_words',
   });
   if (heard.status && heard.status !== 'completed') throw new Error(`transcription ${heard.status}`);
   // Words without times cannot be cut or captioned; they are a failed listen, not a silent clip.

@@ -37,3 +37,11 @@ test('the knowledge base says Waves applies only a product that is on the plan',
   expect(said.map(([slug]) => slug)).toContain('fact-gentrol-igr-hydroprene');
   for (const [slug, name] of said) expect([slug, products.some((product) => name.startsWith(product))]).toEqual([slug, true]);
 });
+
+test('wherever Gentrol IGR is on the plan, a gallon covers its label\'s 1,500 sq ft, and in the Antapex tank it says so', () => {
+  const rows = Object.values(protocols).flatMap(({ visits = [] }) => visits.flatMap(({ mixRates = [] }) => mixRates.filter(({ product }) => product === 'Gentrol IGR')));
+  expect(rows.map(({ sprayVolume }) => sprayVolume)).toEqual(rows.map(() => '1 gal per 1,500 sq ft'));
+  const shared = rows.filter(({ limit }) => limit.startsWith('Same tank as the Antapex'));
+  expect(shared).toHaveLength(2);
+  for (const { limit } of shared) expect(limit).toContain('a gallon covers at least 1,500 sq ft');
+});

@@ -790,7 +790,7 @@ describe("FollowupPanel send-now on combined reminders (Codex #5503 r2 P1)", () 
     }
   });
 
-  it("a refused action shows the server's own words, else the generic toast", () => {
+  it("a refused action shows the server's own words, else what the request says", () => {
     const refused = Object.assign(new Error("This customer is on combined reminders. Reload to see the combined step before sending."), {
       status: 409,
       code: "COMBINED_CONFIRM_REQUIRED",
@@ -799,8 +799,8 @@ describe("FollowupPanel send-now on combined reminders (Codex #5503 r2 P1)", () 
     expect(followupActionErrorMessage(refused)).toBe(
       "This customer is on combined reminders. Reload to see the combined step before sending.",
     );
-    expect(followupActionErrorMessage(Object.assign(new Error("HTTP 502"), { status: 502 }))).toBe("Action failed");
-    expect(followupActionErrorMessage(new TypeError("Failed to fetch"))).toBe("Action failed");
-    expect(followupActionErrorMessage(undefined)).toBe("Action failed");
+    expect(followupActionErrorMessage(Object.assign(new Error("The server had a problem."), { status: 502 }))).toBe("The server had a problem.");
+    expect(followupActionErrorMessage(new TypeError("No answer from Waves."))).toBe("No answer from Waves.");
+    expect(followupActionErrorMessage(undefined)).toBe("No answer from Waves.");
   });
 });

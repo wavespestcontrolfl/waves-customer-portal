@@ -11,6 +11,7 @@
 //   Custom D: { kind: 'custom_discount', discount_type, amount }
 
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
+import { byName } from '../../lib/by-name';
 import VisitSheet from './VisitSheet';
 import { useEffect, useState } from 'react';
 import { stackablePresets } from '../../lib/discountStack';
@@ -66,7 +67,7 @@ function useSavedDiscounts() {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     adminFetch('/admin/discounts')
-      .then((d) => setDiscounts(Array.isArray(d) ? d : (d.discounts || [])))
+      .then((d) => setDiscounts([...(Array.isArray(d) ? d : (d.discounts || []))].sort(byName)))
       .catch(() => setFailed(true))
       .finally(() => setLoading(false));
   }, []);

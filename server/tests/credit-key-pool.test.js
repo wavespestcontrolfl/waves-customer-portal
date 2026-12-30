@@ -3,6 +3,7 @@ const {
   createCreditKeyFetch,
   getCreditKeyPoolStatus,
 } = require('../services/llm/credit-key-pool');
+const { trackBilledKey, billedKey } = require('../services/llm/billed-key');
 
 const MAIN_A = 'main-anthropic-key';
 const MAIN_O = 'main-openai-key';
@@ -468,5 +469,49 @@ describe('failover', () => {
     expect(status.anthropic[0].pausedUntil).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     const text = JSON.stringify(status);
     for (const k of [A1, A2, O1, O2, MAIN_A, MAIN_O]) expect(text).not.toContain(k);
+  });
+});
+
+describe('which key a call billed', () => {
+  const billed = (f, url, init, provider) => trackBilledKey(async () => {
+    await f(url, init);
+    return billedKey(provider);
+  });
+
+  test('credit when a credit key answers, main when the call falls through or is pinned', async () => {
+    expect(await billed(pool(makeBase()).f, ANTHROPIC_URL, anthropicInit(), 'anthropic')).toBe('credit');
+    const spent = makeBase((call) => (call.key === MAIN_A ? ok() : creditLow()));
+    expect(await billed(pool(spent).f, ANTHROPIC_URL, anthropicInit(), 'anthropic')).toBe('main');
+    const pinned = openaiInit(MAIN_O, { body: JSON.stringify({ model: 'm', input: 'x' }) }); // no "store":false
+    expect(await billed(pool(makeBase()).f, OPENAI_RESP, pinned, 'openai')).toBe('main');
+  });
+
+  test('two calls at once each keep their own answer', async () => {
+    const { f } = pool(makeBase((call) => (call.key.includes(O1) || call.key.includes(O2) ? quota() : ok())));
+    expect(await Promise.all([
+      billed(f, ANTHROPIC_URL, anthropicInit(), 'anthropic'),
+      billed(f, OPENAI_CHAT, openaiInit(), 'openai'),
+    ])).toEqual(['credit', 'main']);
+  });
+});
+
+describe('credit used up', () => {
+  const run = async (script) => {
+    const onCreditOut = jest.fn();
+    const f = createCreditKeyFetch(makeBase(script), { env: baseEnv(), now: () => 1_000_000, logger: silentLogger(), onCreditOut });
+    await f(ANTHROPIC_URL, anthropicInit());
+    await f(OPENAI_CHAT, openaiInit());
+    return onCreditOut.mock.calls;
+  };
+
+  test('reported once the last credit key is out, not while another still pays', async () => {
+    expect(await run((call) => (call.key === A1 ? creditLow() : ok()))).toEqual([]);
+    expect(await run((call) => ([A1, A2].includes(call.key) ? creditLow() : ok()))).toEqual([['anthropic']]);
+    expect(await run((call) => (/credit-o/.test(call.key) ? quota() : ok()))).toEqual([['openai']]);
+  });
+
+  test('a rate limit is not a used-up credit', async () => {
+    const limited = () => json(429, { error: { type: 'rate_limit_error', message: 'slow down' } });
+    expect(await run((call) => (call.key === A2 ? creditLow() : call.key === A1 ? limited() : ok()))).toEqual([]);
   });
 });

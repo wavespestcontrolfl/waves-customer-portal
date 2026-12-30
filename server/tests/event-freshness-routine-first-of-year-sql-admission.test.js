@@ -1,31 +1,8 @@
 /**
- * Real-Postgres regression test, Codex P1 (2026-09-27, second pass) on
- * event-curation.js's applyCurationHardGates (and the same duplicated
- * pattern in newsletter-autopilot.js's buildDigestPlan, newsletter-draft.js's
- * locked-event reload, and routes/admin-newsletter.js's approved-ids /
- * digest-plan endpoints): each one ANDed an unconditional
- * `whereNotIn('freshness_status', [...'stale_recurring'...])` at the TOP
- * LEVEL of its query, OUTSIDE excludeRoutineRecurringFromQuery's own
- * OR-group — so EVERY stale_recurring row was removed before that shared
- * gate's first-of-year admission (the NOT EXISTS "no earlier-this-ET-year
- * sibling" branch, event-freshness.js's buildRoutineFirstOfYearAdmission)
- * ever got a chance to run. A continuity-proven first-of-year weekly/monthly
- * row KEEPS the normalizer's 'stale_recurring' classification —
- * classifyFreshness has no pool access to know about continuity — so this
- * silently defeated the owner's 2026-09-27 recurring-first-of-year ruling
- * for every one of these consumers, despite excludeRoutineRecurringFromQuery
- * itself generating the correct admission SQL.
- *
- * event-freshness-routine-first-of-year-sql.test.js only inspects
- * `.toSQL()` text for excludeRoutineRecurringFromQuery in isolation, which
- * cannot catch an UNRELATED WHERE clause elsewhere in the same query
- * silently defeating the admission branch it correctly generates. These
- * tests run the REAL generated SQL against a live Postgres connection
- * (self-skips without DATABASE_URL, same convention as
- * event-ingestion-legacy-key-migration-postgres.test.js) to prove the fix
- * end to end: a genuine first-of-year stale_recurring row is admitted, a
- * non-first-of-year one is still rejected, and expired/needs_review remain
- * hard-excluded regardless.
+ * Real-Postgres test of the newsletter's shared recurring-event gate, excludeRoutineRecurringFromQuery
+ * (event-freshness.js). event-freshness-routine-first-of-year-sql.test.js only reads its SQL text; this runs it.
+ * A weekly or monthly row is let through only as its series' first occurrence this Eastern calendar year (owner
+ * ruling 2026-09-27); a later one stays out. Self-skips without DATABASE_URL.
  */
 
 const { randomUUID } = require('crypto');
@@ -51,21 +28,22 @@ function sameYearDays() {
 const SKIP = !process.env.DATABASE_URL;
 const describeOrSkip = SKIP ? describe.skip : describe;
 
-describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale_recurring row on real Postgres', () => {
+describeOrSkip('excludeRoutineRecurringFromQuery admits a genuine first-of-year stale_recurring row on real Postgres', () => {
   jest.setTimeout(30000);
 
   const db = require('../models/db');
-  const {
-    buildCurationCandidateQuery, fetchCurationCandidates,
-  } = require('../services/event-curation');
+  const { excludeRoutineRecurringFromQuery } = require('../services/event-freshness');
   const { filterRepeatedDateIdentities } = require('../services/newsletter-event-selection');
 
-  const feedUrl = `https://test.invalid/curation-first-of-year-sql/${randomUUID()}`;
+  const feedUrl = `https://test.invalid/first-of-year-sql/${randomUUID()}`;
   let sourceId;
+  const admittedRows = () => excludeRoutineRecurringFromQuery(
+    db('events_raw as e').select('e.id').where({ 'e.source_id': sourceId, 'e.admin_status': 'pending' }).whereNull('e.merged_into'),
+  );
 
   beforeAll(async () => {
     const [row] = await db('event_sources').insert({
-      name: `TEST curation-first-of-year-sql ${randomUUID()}`,
+      name: `TEST first-of-year-sql ${randomUUID()}`,
       url: 'https://test.invalid/',
       feed_url: feedUrl,
       feed_type: 'scrape',
@@ -108,16 +86,14 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
       title: 'TEST Weekly Trivia First Of Year',
       start_at: etAt(sameYearDays().laterDay),
     });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).toContain(id);
   });
 
   test('a routine stale_recurring row WITH an earlier-this-ET-year sibling of the same identity is still EXCLUDED (unchanged)', async () => {
     const title = 'TEST Weekly Trivia With Earlier Sibling';
     // The earlier occurrence is pure occurrence EVIDENCE for the NOT EXISTS
-    // subquery — it need not itself be a curation candidate (a past-dated
-    // row never is), and loadYearIdentityPool-style evidence includes
-    // rows regardless of admin_status.
+    // subquery, whatever its admin_status.
     //
     // Codex P2, 2026-09-27 (re-raised): the admission now compares ET
     // CALENDAR DAYS, not exact timestamps (buildRoutineFirstOfYearAdmission
@@ -138,7 +114,7 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
       title,
       start_at: laterStart,
     });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).not.toContain(laterId);
   });
 
@@ -156,7 +132,7 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
       title,
       start_at: laterStart,
     });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).toContain(laterId);
   });
 
@@ -166,7 +142,7 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
     const survivorId = await insertEvent({ title, start_at: etAt(laterDay, '12:00:00') });
     const loserId = await insertEvent({ title, start_at: etAt(laterDay, '11:45:00') });
     await db('events_raw').where({ id: loserId }).update({ merged_into: survivorId });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).toContain(survivorId);
   });
 
@@ -177,7 +153,7 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
     const survivorId = await insertEvent({ title, start_at: etAt(laterDay, '12:00:00') });
     const loserId = await insertEvent({ title, start_at: etAt(earlierDay, '12:00:00') });
     await db('events_raw').where({ id: loserId }).update({ merged_into: survivorId });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).not.toContain(survivorId);
   });
 
@@ -189,7 +165,7 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
       freshness_status: 'stale_recurring',
       start_at: etAt(sameYearDays().laterDay),
     });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).not.toContain(id);
   });
 
@@ -198,7 +174,7 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
     const { laterDay, earlierDay } = sameYearDays();
     await insertEvent({ title, venue_name: '', city: 'Tampa', admin_status: 'approved', start_at: etAt(earlierDay) });
     const laterId = await insertEvent({ title, venue_name: '  ', city: 'Venice', start_at: etAt(laterDay) });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).toContain(laterId);
   });
 
@@ -225,7 +201,7 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
       freshness_status: 'stale_recurring',
       start_at: etAt(sameYearDays().laterDay),
     });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).toContain(id);
   });
 
@@ -234,7 +210,7 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
     const { laterDay, earlierDay } = sameYearDays();
     await insertEvent({ title, venue_name: null, city: 'lakewood-ranch', admin_status: 'approved', start_at: etAt(earlierDay) });
     const laterId = await insertEvent({ title, venue_name: null, city: 'Lakewood Ranch', start_at: etAt(laterDay) });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).not.toContain(laterId);
   });
 
@@ -242,38 +218,8 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
     const { laterDay, earlierDay } = sameYearDays();
     await insertEvent({ title: 'TEST Weekly Trivia & Tacos!', admin_status: 'approved', start_at: etAt(earlierDay) });
     const laterId = await insertEvent({ title: 'The TEST Weekly Trivia and Tacos', start_at: etAt(laterDay) });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).not.toContain(laterId);
-  });
-
-  test('an annual row already featured this ET year is stamped as a permanent policy drop', async () => {
-    const { laterDay, earlierDay } = sameYearDays();
-    const annual = {
-      title: 'TEST Annual Harbor Lights Festival',
-      event_type: 'annual', recurrence_type: 'annual', freshness_status: 'fresh_annual',
-      start_at: etAt(laterDay),
-    };
-    // Another listing of the same occurrence already shipped in an issue.
-    await insertEvent({
-      ...annual, admin_status: 'approved', curated_at: db.fn.now(),
-      times_featured: 1, last_featured_at: etAt(earlierDay, '06:00:00'),
-    });
-    const id = await insertEvent(annual);
-    const { policyDrops } = await fetchCurationCandidates(500);
-    expect(policyDrops.map((d) => d.id)).toContain(String(id));
-    // Each drop carries the fetched version, so its stamp can be pinned.
-    expect(policyDrops.find((d) => d.id === String(id)).updated_at).toBeTruthy();
-  });
-
-  test('an operator-reset row is never a curation candidate, even after its curated_at is re-opened', async () => {
-    const id = await insertEvent({
-      title: 'TEST Operator Reset Revived Show',
-      event_type: 'one_time', recurrence_type: 'none', freshness_status: 'fresh_one_time',
-      approved_via: 'operator_reset', curated_at: null,
-      start_at: etAt(sameYearDays().laterDay),
-    });
-    const rows = await buildCurationCandidateQuery(500);
-    expect(rows.map((r) => r.id)).not.toContain(id);
   });
 
   test('the real year-pool loader carries legacy featured history: a sibling featured last summer proves continuity', async () => {
@@ -297,7 +243,7 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
     const { laterDay, earlierDay } = sameYearDays();
     await insertEvent({ title, venue_name: null, city: null, admin_status: 'approved', start_at: etAt(earlierDay) });
     const laterId = await insertEvent({ title, venue_name: null, city: 'sarasota', start_at: etAt(laterDay) });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).not.toContain(laterId);
   });
 
@@ -307,11 +253,11 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
       event_type: 'unknown', recurrence_type: 'weekly', freshness_status: 'stale_recurring',
       start_at: etAt(sameYearDays().laterDay),
     });
-    const rows = await buildCurationCandidateQuery(500);
+    const rows = await admittedRows();
     expect(rows.map((r) => r.id)).toContain(id);
   });
 
-  test('annual and seasonal rows typed "unknown" reach the first-of-year check; a plain unknown row does not', async () => {
+  test('annual and seasonal rows typed "unknown" reach the first-of-year check', async () => {
     const start = new Date(Date.now() + 10 * 24 * 3600 * 1000);
     const annualId = await insertEvent({
       title: 'TEST Unknown Type Annual Fair', event_type: 'unknown', recurrence_type: 'annual',
@@ -321,30 +267,8 @@ describeOrSkip('buildCurationCandidateQuery admits a genuine first-of-year stale
       title: 'TEST Unknown Type Seasonal Festival', event_type: 'unknown', recurrence_type: 'seasonal',
       freshness_status: 'fresh_annual', start_at: start,
     });
-    const plainId = await insertEvent({
-      title: 'TEST Unknown Type No Recurrence', event_type: 'unknown', recurrence_type: 'none',
-      freshness_status: 'fresh_one_time', start_at: start,
-    });
-    const ids = (await buildCurationCandidateQuery(500)).map((r) => r.id);
+    const ids = (await admittedRows()).map((r) => r.id);
     expect(ids).toContain(annualId);
     expect(ids).toContain(seasonalId);
-    expect(ids).not.toContain(plainId);
-  });
-
-  test('expired and needs_review rows remain excluded unconditionally, even with no earlier sibling at all', async () => {
-    const expiredId = await insertEvent({
-      title: 'TEST Expired Row No Sibling',
-      freshness_status: 'expired',
-      start_at: new Date(Date.now() + 10 * 24 * 3600 * 1000),
-    });
-    const needsReviewId = await insertEvent({
-      title: 'TEST Needs Review Row No Sibling',
-      freshness_status: 'needs_review',
-      start_at: new Date(Date.now() + 10 * 24 * 3600 * 1000),
-    });
-    const rows = await buildCurationCandidateQuery(500);
-    const ids = rows.map((r) => r.id);
-    expect(ids).not.toContain(expiredId);
-    expect(ids).not.toContain(needsReviewId);
   });
 });

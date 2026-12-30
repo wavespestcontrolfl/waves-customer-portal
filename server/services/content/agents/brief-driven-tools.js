@@ -2,9 +2,7 @@
  * brief-driven-tools.js — tool executors for the Writer / Refresh /
  * MetaRewriter agents.
  *
- * Separate from the existing content-agent-tools.js so the
- * legacy waves-content-engine agent and its tools stay untouched.
- * The dispatcher routes tool calls from any of the three new agents
+ * The dispatcher routes tool calls from any of the three agents
  * here.
  *
  * Tool surface:
@@ -15,7 +13,7 @@
  *   get_existing_page        read an Astro page via github-client
  *   get_existing_metadata    read only the frontmatter title + meta
  *   search_knowledge_base    delegate to existing wiki-qa (lazy load)
- *   check_existing_content   delegate to existing blog-writer overlap check
+ *   check_existing_content   overlap check against existing posts
  *   get_competitor_facts     curated allowlist of nameable competitors + facts
  *   emit_draft               capture the draft on the session — does NOT publish
  *   emit_metadata_only       capture the metadata rewrite on the session

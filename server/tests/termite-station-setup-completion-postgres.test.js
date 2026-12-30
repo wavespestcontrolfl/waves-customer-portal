@@ -368,6 +368,32 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     });
   });
 
+  test('another job that day: the install keeps its own invoice, with the setup, until the setup is billed', async () => {
+    const f = await make();
+    process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'true';
+    try {
+      f.rodentId = randomUUID();
+      const { etDateString } = require('../utils/datetime-et');
+      await mockPg('scheduled_services').insert({
+        id: f.rodentId, customer_id: f.customerId, technician_id: f.techId, service_type: 'Fixture Pest Control', status: 'confirmed',
+        scheduled_date: etDateString(), window_start: '10:00', window_end: '11:00', estimated_price: 100, estimated_duration_minutes: 60,
+      });
+      const { loadDays } = require('../services/linked-day-jobs');
+      const linkedToday = async () => [...(await loadDays(mockPg, [etDateString()], f.customerId))[0].linked].sort();
+      expect(await linkedToday()).toEqual([]);
+      await complete(f, f.rootId);
+      const [invoice] = await invoicesOf(f);
+      expect(Number(invoice.subtotal)).toBe(YEAR + SETUP);
+      expect(setupLines([invoice])).toHaveLength(1);
+      // Next year owes no setup, so that visit links with the day's other job as usual.
+      await mockPg('scheduled_services').where({ id: f.rootId }).update({ scheduled_date: etDateString(new Date(Date.now() - 365 * 86400000)) });
+      await mockPg('scheduled_services').where({ id: f.childId }).update({ status: 'confirmed', scheduled_date: etDateString() });
+      expect(await linkedToday()).toEqual([f.childId, f.rodentId].sort());
+    } finally {
+      delete process.env.GATE_LINKED_JOBS_ONE_INVOICE;
+    }
+  });
+
   test('the bill keeps failing at closeout: the office gets the setup, nothing stays queued', async () => {
     const f = await make();
     const create = jest.spyOn(require('../services/invoice'), 'create').mockRejectedValue(new Error('fixture mint failure'));

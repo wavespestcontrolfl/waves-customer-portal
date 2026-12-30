@@ -70,8 +70,8 @@ async function dialogFrom(button, title) {
   return within(await screen.findByRole("dialog", { name: title, exact: true }));
 }
 // Answers the page's own question popup. `fill` is typed into its text box first.
-async function answer(button, { fill, says } = {}) {
-  const question = within(await screen.findByRole("dialog", { name: "Confirmation" }));
+async function answer(button, { fill, says, title = "Confirmation" } = {}) {
+  const question = within(await screen.findByRole("dialog", { name: title }));
   if (says) expect(question.getByText(says)).toBeInTheDocument();
   if (fill !== undefined) fireEvent.change(question.getByRole("textbox"), { target: { value: fill } });
   fireEvent.click(question.getByRole("button", { name: button, exact: true }));
@@ -110,7 +110,7 @@ describe("Invoice foundation workflow preservation", () => {
     await openPage(); await expand();
     const release = pending(`POST /api/admin/invoices/${invoice.id}/void`);
     press("Void");
-    await answer("Void", { says: "Void this invoice?" });
+    await answer("Void", { title: "Void this invoice?", says: /payment plan on it is cancelled.*credit or deposit used on it can be used again/ });
     fireEvent.click(screen.getByRole("button", { name: "Paid", exact: true }));
     const lists = () => requests.filter(request => request.key === "GET /api/admin/invoices").map(request => request.url.searchParams.get("status"));
     await waitFor(() => expect(lists()).toEqual([null, "paid"]));

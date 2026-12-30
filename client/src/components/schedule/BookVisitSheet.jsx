@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { ActionFeedback, Button, Field, Input, Select, Textarea } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { addETDays, etDateString, formatETDateOnly } from '../../lib/timezone';
+import { byName } from '../../lib/by-name';
 import { fmtHour } from './AvailabilityStrip';
 import { NewTime } from './RescheduleDialogView';
 import { ToolSheet } from './StopToolSheets';
@@ -26,7 +27,7 @@ function useServices(stop) {
     let left = false;
     adminFetch('/admin/schedule/services-dropdown').then(({ groups }) => {
       if (left) return;
-      const items = (groups || []).flatMap((group) => group.items).filter((item) => item.id && !item.retiredForSale);
+      const items = (groups || []).flatMap((group) => group.items).filter((item) => item.id && !item.retiredForSale).sort(byName);
       setServices(items);
       setServiceId(items.find(({ name }) => name === stop.serviceType)?.id || '');
     }).catch(() => { if (!left) setError('The services did not load. Close this and try again.'); });

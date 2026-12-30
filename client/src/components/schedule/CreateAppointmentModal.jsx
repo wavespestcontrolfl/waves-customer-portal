@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import MoreMatches from '../admin/MoreMatches';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
+import { byName } from '../../lib/by-name';
 import { BookingError, useBookingDialogs, useDiscountEntry } from './AppointmentDialogs';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // client/src/components/schedule/CreateAppointmentModal.jsx
@@ -3559,9 +3560,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         const r = await adminFetch('/admin/discounts');
         if (cancelled) return;
         const list = Array.isArray(r) ? r : [];
-        const filtered = list
-          .filter(d => d.is_active)
-          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
+        const filtered = list.filter(d => d.is_active).sort(byName);
         setDiscountPresets(filtered);
         setDiscountCatalogStatus('ready');
       } catch {

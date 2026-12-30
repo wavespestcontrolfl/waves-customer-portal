@@ -22,6 +22,8 @@
       "Bash(npm run verify:affiliate-registry)",
       "Bash(npm run gates:index)",
       "Bash(npm run worktree:status)",
+      "Bash(node scripts/ask-first.js:*)",
+      "Bash(node scripts/live-check.js:*)",
       "Bash(npx vitest run:*)",
       "Bash(npx eslint:*)",
       "Bash(git add:*)",
@@ -85,6 +87,17 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-fresh-check.js\" tick",
             "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-finish-check.js\"",
+            "timeout": 10
           }
         ]
       }

@@ -6,7 +6,8 @@
 const { photosForSpecies } = require('./species-library-photos');
 
 // The Pest ID entry behind each name labels use. Only the same weed, disease or insect, or for a family name ("Spurge") the one our lawns
-// have. Each is an approved entry (lawn-target-photos.test.js). A name that is not here has no photo we can stand behind.
+// have. Each is an approved entry, or, for a label name the Pest ID has no entry for, a photo record of its own. A name that is not here has no
+// photo we can stand behind: Pythium blight, summer patch and yellow tuft have no free one on grass (looked 2026-12-30).
 const ENTRIES = {
   'annual bluegrass': 'annual-bluegrass', 'poa annua': 'annual-bluegrass', bahiagrass: 'bahiagrass', chamberbitter: 'chamberbitter',
   chickweed: 'common-chickweed', 'common chickweed': 'common-chickweed', crabgrass: 'crabgrass', dollarweed: 'dollarweed', pennywort: 'dollarweed',
@@ -17,7 +18,13 @@ const ENTRIES = {
   'leaf spot': 'leaf-spot-fungi', rust: 'turf-rust', 'take-all root rot': 'take-all-root-rot', 'take-all patch': 'take-all-root-rot',
   'big-headed ants': 'bigheaded-ant', billbugs: 'hunting-billbug', 'chinch bugs': 'chinch-bug', 'southern chinch bugs': 'chinch-bug', cutworms: 'cutworms',
   'fall armyworms': 'fall-armyworm', 'fire ants': 'fire-ant', 'ghost ants': 'ghost-ant', 'mole crickets': 'mole-cricket', 'tawny mole crickets': 'mole-cricket',
-  'sod webworms': 'sod-webworm', 'tropical sod webworms': 'sod-webworm', 'white grubs': 'white-grub',
+  'sod webworms': 'sod-webworm', 'tropical sod webworms': 'sod-webworm', 'white grubs': 'white-grub', fleas: 'cat-flea', ticks: 'lone-star-tick',
+  sandspur: 'sandbur', 'iron chlorosis': 'iron-deficiency-turf', 'magnesium deficiency': 'magnesium-deficiency-turf',
+  'brown patch': 'large-patch', // the other name UF/IFAS gives large patch (SS-PLP-5)
+  // No Pest ID entry: a photo record only.
+  clover: 'white-clover', 'white clover': 'white-clover', dandelion: 'dandelion', plantain: 'plantain', 'lawn burweed': 'lawn-burweed', foxtail: 'foxtail',
+  'rice flatsedge': 'rice-flatsedge', 'prostrate spurge': 'prostrate-spurge', 'black turfgrass ataenius': 'black-turfgrass-ataenius',
+  'florida betony': 'florida-betony', 'turf algae': 'turf-algae',
 };
 
 // "Crabgrass (pre-emergent)" is crabgrass: the note says when the product works, not another weed.

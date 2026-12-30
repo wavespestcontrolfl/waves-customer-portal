@@ -129,15 +129,14 @@ const LANE_RUNTIME = {
   // ── Calls ──
   call_extraction: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'structured_extraction', maturity: 'M0', ...CALL_PIPELINE },
   // call: the V1 backup (Claude, then OpenAI) runs through the dispatcher and records a row per
-  // leg under this lane; the Gemini primary is still a raw fetch, unrecorded, so the lane's cost reads low.
+  // leg under this lane; the Gemini primary records through ledgerFetchJson (llm/ledger-fetch.js).
   // offline (Codex r16): the background call pipeline queues and retries it.
   call_extraction_v1: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', ...CALL_PIPELINE },
-  transcription: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'interactive', eval_family: 'transcription_contact', ...CALL_PIPELINE },
-  // direct_sdk (Codex r15): transcript relabeling is a raw Gemini / OpenAI fetch in call-recording-processor.js.
+  transcription: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'transcription_contact', ...CALL_PIPELINE },
   // offline (Codex r16): one provider with no cross-provider answer, retried by the background call pipeline.
-  transcript_label: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'transcription_contact', ...CALL_PIPELINE },
+  transcript_label: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'transcription_contact', ...CALL_PIPELINE },
   // interactive: Google first, OpenAI when it fails (call-contact-pass.js).
-  contact_pass: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'interactive', eval_family: 'transcription_contact', ...CALL_PIPELINE },
+  contact_pass: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'transcription_contact', ...CALL_PIPELINE },
   // Early call summary (GATE_CALL_EARLY_SUMMARY): one Haiku summary of the live text when the call ends, saved on the call's metadata for the Calls tab; nothing is sent.
   live_call_early_summary: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', expected_duration_ms: 8_000, stall_after_ms: 60_000, hard_timeout_ms: 60_000 },
   call_self_audit: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'compliance_check', workflow_id: 'call-self-audit', ...LONG_BATCH },
@@ -163,18 +162,18 @@ const LANE_RUNTIME = {
   // offline (Codex r14): lead_synopsis, address_recovery and tech_dictation each
   // run one provider and degrade to null / a review path / typed notes — no cross-provider answer. lead_synopsis wraps its direct SDK call in ledgerCall.
   // contact_dictation rides dispatchWithFallback (Gemini -> OpenAI) with laneId: 'contact_dictation' (interactive fallback);
-  // address_recovery is still a raw Gemini fetch (address-validation/recovery.js).
+  // address_recovery records its raw Gemini fetch through ledgerFetchJson.
   csr_coach: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: null },
   // Spoken staff notes (GATE_CALL_SPOKEN_NOTES): one Haiku read per finished live call that has a trigger phrase on the staff side; a miss saves nothing.
   live_call_spoken_notes: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', expected_duration_ms: 5_000, stall_after_ms: 60_000, hard_timeout_ms: 60_000 },
   contact_dictation: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'transcription_contact' },
-  address_recovery: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'structured_extraction' },
-  tech_dictation: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'offline', eval_family: 'transcription_contact' },
-  social_video_words: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'offline', eval_family: 'transcription_contact' },
+  address_recovery: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction' },
+  tech_dictation: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'transcription_contact' },
+  social_video_words: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'transcription_contact' },
   // Speech to text for Fast Complete voice fill: one provider, no stored output (the words live only inside the request).
-  voice_fill_transcription: { side_effect_class: 'draft_for_human', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'offline', eval_family: 'transcription_contact' },
+  voice_fill_transcription: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'transcription_contact' },
   // Optional staff dictation cleanup (GATE_DICTATION_CLEANUP): direct OpenAI Responses call with store:false, fails open to raw transcript.
-  dictation_cleanup: { side_effect_class: 'draft_for_human', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'transcription_contact' },
+  dictation_cleanup: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'transcription_contact' },
   parse_when: { side_effect_class: 'read_only', ledger: 'call', fallback_class: 'interactive', eval_family: 'structured_extraction' },
 
   // ── Voice AI agent ──
@@ -191,10 +190,8 @@ const LANE_RUNTIME = {
   voice_relay_judge: { side_effect_class: 'read_only', ledger: 'call', fallback_class: 'offline', eval_family: 'compliance_check', ...LONG_BATCH },
 
   // ── Photos & property ──
-  // direct_sdk: the photo lanes call Anthropic directly and Gemini over raw HTTP, not llm/call.js (Codex r13);
-  // property_trio and turf OCR do the same for every provider arm (Codex r14);
-  // treatment_zone (raw Gemini fetch + anthropic.messages.create), lawn_quality_gate (new Anthropic()), the three
-  // lawn-diagnostic stages (raw Gemini / OpenAI fetches + the SDK) are direct_sdk too (Codex r15).
+  // The photo lanes call Anthropic directly and Gemini over raw HTTP, not llm/call.js (Codex r13); each call records
+  // itself through ledgerCall / ledgerFetchJson.
   // offline (Codex r15): the pest / lawn / tree-shrub fetches and treatment_zone's Gemini attempts carry no AbortSignal,
   // so a stalled provider hangs the request past any interactive hard timeout — same condition as chart_builder_image.
   // M3 (Codex r19): pest_id persists pest_identifications and returns the teaser + claim token with no staff review; tree_shrub
@@ -234,16 +231,16 @@ const LANE_RUNTIME = {
   typed_decisions: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', maturity: 'M0' },
   // The same packages on Cloudflare Clef (GATE_TYPED_DECISIONS_CLEF, dark): shadow-only, same rules as typed_decisions.
   typed_decisions_clef: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', maturity: 'M0' },
-  treatment_zone: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'property_measurement' },
+  treatment_zone: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'property_measurement' },
   visit_capture: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
   dashboard_reader: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy' },
   social_video_pictures: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
   // offline (Codex r17): satellite's parallel image fetches and turf OCR's Gemini leg carry no AbortSignal, and the OCR reading
   // is a background enrichment left pending for a later retry — neither can honour an interactive hard timeout.
   satellite: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'property_measurement', expected_duration_ms: 120_000 },
-  property_trio: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'interactive', eval_family: 'property_measurement', expected_duration_ms: 120_000 },
+  property_trio: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'property_measurement', expected_duration_ms: 120_000 },
   property_v2_vision: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'property_measurement', expected_duration_ms: 120_000 },
-  turf_ocr: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'vision_id' },
+  turf_ocr: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
   // draft_for_human + M2 (Codex r20): /photo-analysis/draft installs summary + captions into the tech's editable completion state; the later completion submits them.
   photo_scoring: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'vision_id', maturity: 'M2' },
   // read_only + interactive: tech-facing 1-tap photo ID (pest/weed/label/gate code) with deterministic protocols.json lookup; 25s timeoutMs via dispatchWithFallback, stores nothing.
@@ -260,13 +257,9 @@ const LANE_RUNTIME = {
   // offline (Codex r16): lawn_quality_gate fails open on a miss and lawn_challenge falls to the caller's symptom downgrade — one Anthropic request each, no second provider.
   lawn_quality_gate: { side_effect_class: 'read_only', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
   // offline (Codex r17): runPerception / runWriter await unbounded raw Gemini + OpenAI fetches before either fallback can run.
-  // Still unrecordable (#4884): only the Anthropic rungs record — runDiagnosis (legacy single-call rung) here and
-  // runNarrative (writer fallback) for lawn_diag_writer, via ledgerCall — while each lane's primary is a raw
-  // Gemini / OpenAI fetch outside the adapters. Marking them 'call' would read the unrecorded primary traffic as a
-  // silent lane.
-  // 2026-10-29: runPerception's OpenAI backup (on a Gemini miss) runs through dispatch() and records under this
-  // lane; the Gemini primary is still the raw fetch, so the lane stays unrecordable.
-  lawn_diag_vision: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'vision_id' },
+  // Every rung records under this lane: the Gemini primary through ledgerFetchJson, runPerception's OpenAI backup
+  // through dispatch(), runDiagnosis (legacy single-call rung) through ledgerCall.
+  lawn_diag_vision: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
   // Lawn assessment cards (lawn-cards/, dark: GATE_LAWN_ASSESSMENT_CARDS): saved for staff, who review, edit and send.
   lawn_assessment_cards: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id', maturity: 'M2' },
   lawn_challenge: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'compliance_check' },
@@ -349,9 +342,8 @@ const LANE_RUNTIME = {
 
   // ── Content & SEO ──
   // M3 (Codex r19): a scheduled draft whose 'publishing' claim a crash strands can still auto-merge through pages-poll after the preview + Codex gates (normally it waits for an admin's approval).
-  blog_draft: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'offline', eval_family: 'high_stakes_copy', maturity: 'M3', ...LONG_BATCH },
-  // draft_for_human + M2 (Codex r21): optimizeExistingPost only stores optimization_suggestions; the operator applies them to the draft by hand.
-  blog_optimize: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'high_stakes_copy', maturity: 'M2', ...LONG_BATCH },
+  // no_call_site: the runs are the autonomous runner's; its models run in the agent_content session, so no call carries this lane.
+  blog_draft: { side_effect_class: 'customer_visible', ledger: 'unrecordable', unrecordable_reason: 'no_call_site', fallback_class: 'offline', eval_family: 'high_stakes_copy', maturity: 'M3', ...LONG_BATCH },
   newsletter: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M2', ...LONG_BATCH },
   // irreversible_external + M3 (Codex r20): generateNewsletterSocialContent feeds publishToAll in the gated newsletter auto-share with no per-post
   // approval, outcome persisted on the newsletter row — the shared lane is classified by its worst-case path.
@@ -406,25 +398,11 @@ const LANE_RUNTIME = {
   link_investigator: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'retrieval_qa', ...LONG_BATCH },
   // event, not daily (Codex r17): the 3am tick returns before the prober when GATE_SEO_INTELLIGENCE is off, and each provider
   // skips without credentials — a dark or unconfigured lane must not page as gone-silent.
-  mentions_prober: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'search', fallback_class: 'measurement', eval_family: null, ...LONG_BATCH },
+  mentions_prober: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'measurement', eval_family: null, ...LONG_BATCH },
   // direct_sdk (Codex r16): classifySentiment builds its own Anthropic client (seo/llm-mention-prober.js), not llm/call.js.
   mentions_sentiment: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification' },
   // customer_visible + M3 (Codex r19): hero/body images are committed into the auto-mergeable post PR — same boundary as hero_alt.
-  image_gen: { side_effect_class: 'customer_visible', ledger: 'unrecordable', unrecordable_reason: 'image', fallback_class: 'offline', eval_family: null, maturity: 'M3', expected_duration_ms: 180_000 },
-  events: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', maturity: 'M3', ...LONG_BATCH },
-  // events_editorial (main 2026-09-03; split 2026-09-27 — see events_curation
-  // below): normalizing (freshness/type classification, venue cleanup) on
-  // the two-provider eventsEditorial policy; cron batch. Never flips
-  // admin_status, so this stays internal_write (events_curation is the
-  // customer-visible half).
-  events_editorial: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M3', ...LONG_BATCH },
-  // events_curation (split from events_editorial 2026-09-27, owner ruling:
-  // move scoring to the newsletterWriter policy — Opus 5.5 effort max —
-  // and stop penalizing missing price / unclear age so the weekly issue
-  // stops starving at 0 approved events). customer_visible: curation can
-  // flip events_raw.admin_status to approved, making model-selected events
-  // publishable with no human (pre-push P1, unchanged by the split).
-  events_curation: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M3', ...LONG_BATCH },
+  image_gen: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'offline', eval_family: null, maturity: 'M3', expected_duration_ms: 180_000 },
   // M3 (Codex r16): a run persists ad_advisor_reports and alerts the owner with no approval.
   // It runs only from the page's button: the Monday cron ended 2026-12-21 (owner "one list").
   ads_advisor: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: null, maturity: 'M3' },
@@ -451,8 +429,7 @@ const LANE_RUNTIME = {
   wiki_qa: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'retrieval_qa' },
   wiki_qa_staff: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'retrieval_qa' },
   kb_audit: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'compliance_check', ...LONG_BATCH },
-  wiki_compiler: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'retrieval_qa', ...LONG_BATCH },
-  embeddings: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'embedding', fallback_class: 'offline', eval_family: null },
+  embeddings: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: null },
   // no_call_site: the EXTREME tier is a deliberate opt-in with no automatic lane — nothing dispatches on it today, so there is no call to label (S2c).
   extreme_tier: { side_effect_class: 'read_only', ledger: 'unrecordable', unrecordable_reason: 'no_call_site', fallback_class: 'interactive', eval_family: null, expected_duration_ms: 300_000 },
 
@@ -469,7 +446,7 @@ const LANE_RUNTIME = {
   // offline: Managed Agents are Anthropic-only sessions (switchboard: "Managed agents (Anthropic only)") — no cross-provider path (Codex r12).
   agent_lead: { side_effect_class: 'customer_visible', ledger: 'session', fallback_class: 'offline', eval_family: 'long_running_agent', maturity: 'M3', ...AGENT_SESSION },
   // irreversible_external: distribute_to_social → SocialMedia.publishToAll
-  // posts straight to the platforms (content-agent-tools.js) — Codex r2.
+  // posts straight to the platforms — Codex r2.
   agent_content: { side_effect_class: 'irreversible_external', ledger: 'session', fallback_class: 'offline', eval_family: 'long_running_agent', maturity: 'M3', ...AGENT_SESSION },
   // agent_meta customer_visible + M3: the daily runner publishes the metadata rewrite as an Astro PR the poller can auto-merge (Codex r14).
   // agent_backlink M3: queue / prospect / report tools persist rows with no per-tool approval (Codex r14).

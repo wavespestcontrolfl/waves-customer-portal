@@ -29,5 +29,6 @@ Before you change stock, a price, what we sell or a customer's record because of
 - If access is refused, stop, say what is blocked, and ask. Never go around it.
 - Never test on a real customer's record. Keep customer details, keys and passwords out of code, documents and other companies' services.
 - Say "done", "fixed" or "live" only for what you checked yourself. Say who checked the rest, and what nobody did. Never promise a release time.
+- Finish the whole goal. Before you say you are done, go through everything he asked and each item on any list he shared. Tell him, without being asked, what is still open, what you chose not to do and why, and what waits on him. Do not add work he did not ask for.
 - Write to Adam in short, plain words. He reads on his phone. Ask one question at a time, say what it is about, and never ask it twice.
 - If you say you will check something later, save it in the portal with `promise_check`, and what you found with `answer_check`. He does not reopen finished chats. No portal tools: tell him the answer will be only in this chat.

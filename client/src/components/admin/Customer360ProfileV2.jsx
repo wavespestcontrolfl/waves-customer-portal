@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { neighborhoodFinder } from "../../lib/neighborhoodFinder";
+import { requestReason } from "../../lib/requestReason";
 import MoreMatches from "./MoreMatches";
 import usePagedSearch from "../../hooks/usePagedSearch";
 import { onStationPhoto, photoOf, stationsOnPhotos } from "../../lib/station-checks";
@@ -174,7 +175,7 @@ function adminFetch(path, options = {}) {
           /* ignore */
         }
       }
-      const err = new Error(serverMsg || `HTTP ${r.status}`);
+      const err = new Error(requestReason(serverMsg, r.status, options.method));
       err.status = r.status;
       // Structured refusals (e.g. the annual-prepay mint's 409 naming an
       // owed setup + anchor) ride along so a caller can act on them.
@@ -2968,7 +2969,7 @@ function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onS
       });
       if (!r.ok) {
         const d = await r.json().catch(() => ({}));
-        throw new Error(d.error || `HTTP ${r.status}`);
+        throw new Error(requestReason(d.error, r.status, "PUT"));
       }
       setMode(next);
       setMsg("Saved");

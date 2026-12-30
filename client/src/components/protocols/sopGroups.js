@@ -1,5 +1,6 @@
 // Where each SOP sits on the SOPs page: its heading, and the view the heading is in. Pest carries cockroach, termite and the
 // rest (owner 2026-12-24). A heading with no view shows in All only.
+import { byName } from "../../lib/by-name";
 import { withoutIntent } from "./fieldProductSearch";
 
 export const SOP_VIEWS = [
@@ -42,10 +43,10 @@ export function namedSop(services, { id, program, visit }) {
   return own.find(({ visitNumber }) => String(visitNumber) === String(visit)) || own[0];
 }
 
-/** The services of one view under their headings, in the order they came. */
+/** The services of one view under their headings, A to Z inside each. */
 export function groupSops(services, view = "all") {
   return HEADINGS.filter(([, shownIn]) => view === "all" || shownIn === view)
-    .map(([title]) => ({ title, services: services.filter((service) => headingOf(service) === title) }))
+    .map(([title]) => ({ title, services: services.filter((service) => headingOf(service) === title).sort(byName) }))
     .filter((group) => group.services.length);
 }
 

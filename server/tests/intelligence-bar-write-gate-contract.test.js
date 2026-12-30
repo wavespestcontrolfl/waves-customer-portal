@@ -328,6 +328,7 @@ const WRITE_TWO_STEP = [
   'unlink_customer_family',
   'save_field_dev_note',
   'draft_staff_document',
+  'issue_staff_document',
   'update_lead_contact',
   // propose_admin_edit (owner ruling 2026-10-12, GATE_IB_GENERAL_EDIT): one reviewed small internal
   // edit, owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES), replayed through the screen's own
@@ -1180,6 +1181,11 @@ const UNCONFIRMED_CALLS = [
       document_templates: [{ id: 'doc-1', staff_kind: 'policy' }],
       document_template_versions: [{ template_id: 'doc-1', version_id: 'ver-1', version_number: 1, title: 'Phones', body: 'Hands free.', staff_metadata: {}, published_at: null }],
     }],
+    ['staff-document-draft-tools', 'executeStaffDocumentDraftTool', 'issue_staff_document', { document: 'Phones' }, {
+      document_templates: [{ id: 'doc-1', staff_kind: 'policy', audience: 'staff', staff_access: 'staff' }],
+      document_template_versions: [{ id: 'ver-1', template_id: 'doc-1', version_id: 'ver-1', version_number: 1, title: 'Phones', body: '## Phones {#phones}\n\nHands free.',
+        staff_metadata: { owner_role: 'Owner', review_on: new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10), citations: [], fields: [] }, published_at: null }],
+    }],
     // Outside-service writes (IB scope expansion item 1) build their preview
     // from a live third-party API call, never the DB — OUTSIDE_WRITE_FIXTURES
     // below supplies the token env vars + mocked fetch responses these rows
@@ -1555,7 +1561,7 @@ const UNCONFIRMED_CALLS = [
       ? { techRole: 'technician', techId: 'tech-1' }
       : toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
-      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'draft_staff_document', 'remember_customer_decision', 'set_learned_price', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social', 'unschedule_social_post'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
+      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'draft_staff_document', 'issue_staff_document', 'remember_customer_decision', 'set_learned_price', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social', 'unschedule_social_post'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
     // book_visit asks the app's own routes for the service list, the price and the time check.
     const fromCart = { products: [{ id: 'prod-1', name: 'Fixture Product', orderSize: { key: 'k', label: '78 fl oz' } }], lines: toolName === 'order_my_cart' ? [{ requestId: 'req-1', name: 'Fixture Product', store: { id: 'st-1', name: 'Fixture Store' } }] : [] };
     const appAnswers = /_my_cart$/.test(toolName) ? jest.spyOn(global, 'fetch').mockImplementation(async () => ({ ok: true, status: 200, json: async () => fromCart }))

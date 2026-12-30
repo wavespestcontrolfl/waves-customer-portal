@@ -89,10 +89,10 @@ const SELECTORS = [
   // llm/call.js, whose wire cap gives always-thinking models (Opus 5.5, Fable)
   // the same thinking floor deep.js does and reads past thinking blocks and
   // refusals, so the Opus 5.5 default and the models like it are pickable.
-  { key: 'NEWSLETTER', env: 'MODEL_NEWSLETTER', description: 'Newsletter writer + event curation scoring (owner ruling 2026-09-27: Opus 5.5, effort max)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
-  // deep: true — same rationale as NEWSLETTER above: the websiteContent policy
-  // and the codex remediation fix both go through llm/call.js, and the
-  // content Managed Agents take the model only at registration.
+  { key: 'NEWSLETTER', env: 'MODEL_NEWSLETTER', description: 'Newsletter writer (owner ruling 2026-09-27: Opus 5.5, effort max)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
+  // deep: true — same rationale as NEWSLETTER above: the codex remediation fix
+  // goes through llm/call.js, and the content Managed Agents take the model
+  // only at registration.
   { key: 'CONTENT', env: 'MODEL_CONTENT', description: 'Website content writers: blog drafts, Codex content fixes, content agents (owner 2026-10-24: Opus 5.5)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   // lock: the picker's discovery/probing (model-discovery.js) speaks only
   // Anthropic / OpenAI / Gemini text+vision, and Jev is a decision-only model
@@ -133,8 +133,6 @@ const SELECTORS = [
   { key: 'OPENAI_FAST', env: 'MODEL_OPENAI_FAST', description: 'Cheap structured classification (Luna)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_FAST_INTERACTIVE', env: 'MODEL_OPENAI_FAST_INTERACTIVE', description: 'Fast Complete fact readers a technician waits on (Luna; does not follow OPENAI_FAST)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_SMS_DRAFT', env: 'MODEL_OPENAI_SMS_DRAFT', description: 'Sealed-eval Luna leg (pinned to Luna off OPENAI_FAST unless MODEL_OPENAI_SMS_DRAFT is set)', accepts: { providers: ['openai'], cap: 'text' }, lock: { kind: 'measurement', label: 'Measurement probe', detail: 'frozen exam leg; changing it invalidates the sealed-eval ranking' } },
-  { key: 'OPENAI_EVENTS_INGEST', env: 'MODEL_EVENTS_INGEST', description: 'Community events ingestion primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
-  { key: 'OPENAI_EVENTS_EDITORIAL', env: 'MODEL_EVENTS_EDITORIAL', description: 'Community events normalizing primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_CSR_COACH', env: 'MODEL_CSR_COACH', description: 'CSR call coaching primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_SMS_VERIFIER', env: 'MODEL_SMS_VERIFIER', description: 'SMS draft cross-family fact-check verifier primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_INTENT_COMPOSER', env: 'MODEL_INTENT_COMPOSER', description: 'Estimator intent composer primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
@@ -230,9 +228,6 @@ const POLICY_SELECTOR = {
   imageScreen: { primary: 'OPENAI_IMAGE_SCREEN', fallback: 'VISION' },
   voiceJudge: { primary: 'VOICE_JUDGE', fallback: 'OPENAI_REPORT_WRITER' },
   newsletterWriter: { primary: 'NEWSLETTER', fallback: 'OPENAI_BALANCED' },
-  websiteContent: { primary: 'CONTENT', fallback: 'OPENAI_BALANCED' },
-  eventsIngest: { primary: 'OPENAI_EVENTS_INGEST', fallback: 'WORKHORSE' },
-  eventsEditorial: { primary: 'OPENAI_EVENTS_EDITORIAL', fallback: 'WORKHORSE' },
   csrCoach: { primary: 'OPENAI_CSR_COACH', fallback: 'FLAGSHIP' },
   smsVerifier: { primary: 'OPENAI_SMS_VERIFIER', fallback: 'DEEP' },
   intentComposer: { primary: 'OPENAI_INTENT_COMPOSER', fallback: 'DEEP' },
@@ -427,15 +422,6 @@ const LANES = [
   L('prospect_score', 'Backlink prospect scoring', 'seo/prospect-scorer.js', 'fastText', T('FAST')),
   L('signup_classifier', 'Backlink signup classifier', 'seo/signup-classifier.js', 'fastText', E('MODEL_SIGNUP_CLASSIFIER', T('FAST'))),
   L('mentions_sentiment', 'LLM-mention sentiment classification', 'seo/llm-mention-prober.js', 'fastText', T('FAST')),
-  L('events', 'Community events ingestion', 'event-ingestion.js', 'fastText', P('eventsIngest', 'primary'), P('eventsIngest', 'fallback')),
-  // Split from the old combined 'events_editorial' lane (2026-09-27):
-  // curation now runs its own laneId ('events_curation') on the newsletter
-  // writer policy (owner ruling — Opus 5.5 max, stop starving the weekly
-  // issue at 0 approved events); normalizing moved to eventsEditorial (Path 1). Two
-  // laneIds means two lane rows, matching hero_alt/image_screen's precedent
-  // for one file's two policies.
-  L('events_curation', 'Community events curation (scoring)', 'event-curation.js', 'fastText', P('newsletterWriter', 'primary'), P('newsletterWriter', 'fallback'), { note: "newsletterWriter's model at effort 'high' (owner 2026-10-05; the newsletter writer stays at 'max')" }),
-  L('events_editorial', 'Community events normalizing (venue/type cleanup)', 'event-normalizer.js', 'fastText', P('eventsEditorial', 'primary'), P('eventsEditorial', 'fallback')),
   L('expense_categorize', 'Expense categorization', 'expense-categorizer.js', 'fastText', P('highStakes', 'primary'), P('highStakes', 'fallback'), { note: 'flagship: Sonnet 5.5 filed equipment as Depreciation in the 2026-10-04 bake-off (owner kept it on Opus)' }),
 
   // ── Multimodal ──
@@ -541,7 +527,7 @@ const LANES = [
   L('review_reply', 'GBP review replies', 'review-reply/drafter.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true }),
   L('email_reply', 'Email reply drafting', 'email/email-actions.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true }),
   L('invoice_summary', 'Invoice AI summary', 'invoice-ai-summary.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
-  L('blog_draft', 'Blog post drafts', 'content/blog-writer.js', 'voice', P('websiteContent', 'primary'), P('websiteContent', 'fallback')),
+  L('blog_draft', 'Blog post drafts', 'content/autonomous-runner.js, content/agents/writer-agent-config.js', 'voice', T('CONTENT')),
   L('newsletter', 'Newsletter drafts + autopilot rerank', 'newsletter-draft.js, newsletter-autopilot.js', 'voice', P('newsletterWriter', 'primary'), P('newsletterWriter', 'fallback'), { note: 'owner ruling 2026-09-27: Opus 5.5 effort max' }),
   L('content_misc', 'Content ideas, scheduler copy, automation emails', 'content-scheduler.js, routes/admin-automations.js', 'voice', P('contentDraft', 'primary'), P('contentDraft', 'fallback')),
   // Inbound Sandy calls resolve their own env chain — VOICE_RELAY_INBOUND_MODEL
@@ -614,9 +600,7 @@ const LANES = [
   L('editorial_plan_review', 'Editorial answer plan review', 'content/editorial-review.js, llm/deep.js', 'deep', P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')),
   L('fact_check_gate', 'Blog fact-check gate', 'content/fact-check-gate.js', 'deep', E('MODEL_FACTCHECK', P('deepAnalysis', 'primary')), P('deepAnalysis', 'fallback')),
   L('compliance_gate', 'Content compliance gate', 'content/compliance-gate.js', 'deep', E('MODEL_COMPLIANCE', P('deepAnalysis', 'primary')), P('deepAnalysis', 'fallback'), { note: 'GATE_COMPLIANCE ships dark' }),
-  L('blog_optimize', 'Blog optimization pass', 'content/blog-writer.js', 'deep', P('deepAnalysis', 'primary'), P('deepAnalysis', 'fallback')),
   L('kb_audit', 'Knowledge-base nightly audit', 'knowledge-base.js', 'deep', T('ROUTINE'), P('deepAnalysis', 'fallback')),
-  L('wiki_compiler', 'Wiki compiler + agronomic wiki', 'knowledge/wiki-compiler.js, agronomic-wiki.js', 'deep', T('ROUTINE'), P('deepAnalysis', 'fallback')),
   L('quarantine_arbiter', 'Contact quarantine arbiter', 'contact-quarantine-arbiter.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
   L('live_call_early_summary', 'Live call · summary from the live text', 'live-call-early-summary.js', 'fastText', T('LIVE_CALL'), null, { inbound: true }),
   L('call_self_audit', 'Call self-audit', 'call-self-audit.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
@@ -788,7 +772,6 @@ const LANE_AREA = {
   invoice_pdf: 'email',
   bid_draft_read: 'office',
   blog_draft: 'content',
-  blog_optimize: 'content',
   newsletter: 'content',
   content_misc: 'content',
   social_copy: 'content',
@@ -824,9 +807,6 @@ const LANE_AREA = {
   mentions_prober: 'content',
   mentions_sentiment: 'content',
   image_gen: 'content',
-  events: 'content',
-  events_editorial: 'content',
-  events_curation: 'content',
   ads_advisor: 'content',
   ib_admin: 'ib',
   ib_voice_fast: 'ib',
@@ -838,7 +818,6 @@ const LANE_AREA = {
   wiki_qa: 'ib',
   wiki_qa_staff: 'ib',
   kb_audit: 'ib',
-  wiki_compiler: 'ib',
   embeddings: 'ib',
   extreme_tier: 'ib',
   ask_waves: 'portal',
@@ -968,7 +947,6 @@ const LANE_DESCRIBE = {
   invoice_pdf: 'Reads vendor invoice PDFs',
   bid_draft_read: 'Reads bid documents',
   blog_draft: 'Writes blog posts',
-  blog_optimize: 'Improves a draft post',
   newsletter: 'Writes and ranks the newsletter',
   content_misc: 'Content ideas, scheduler copy, automation emails',
   social_copy: 'Writes social posts',
@@ -1004,9 +982,6 @@ const LANE_DESCRIBE = {
   mentions_prober: 'Asks each AI engine whether it mentions Waves',
   mentions_sentiment: 'Scores those mentions',
   image_gen: 'Generates blog images',
-  events: 'Finds community events',
-  events_editorial: 'Cleans up event venue/type details',
-  events_curation: 'Scores and auto-approves community events for the newsletter',
   ads_advisor: 'Daily Google Ads advice',
   ib_admin: 'The admin command bar',
   ib_voice_fast: 'Reads one spoken command for the admin command bar; code checks it and makes the card (dark: GATE_IB_VOICE_FAST)',
@@ -1018,7 +993,6 @@ const LANE_DESCRIBE = {
   wiki_qa: 'Answers from the wiki for customer-facing assistants',
   wiki_qa_staff: 'Answers staff questions from the wiki',
   kb_audit: 'Audits the knowledge base nightly',
-  wiki_compiler: 'Compiles sources into wiki entries',
   embeddings: 'Indexes knowledge for search',
   extreme_tier: 'Explicit deep audits you trigger by hand',
   ask_waves: 'Public chat on the website',
@@ -1083,7 +1057,7 @@ function resolveSelectors() {
       codeDefault: MODELS.DEFAULTS[sel.key] || null,
       unpinnedModel: overrideEnv ? afterUnpin || MODELS.DEFAULTS[sel.key] || null : null,
       // `derivesFrom`: config/models.js defaults this selector to another one
-      // (OPENAI_EVENTS_INGEST = MODEL_EVENTS_INGEST || OPENAI_BALANCED), so while
+      // (OPENAI_CSR_COACH = MODEL_CSR_COACH || OPENAI_BALANCED), so while
       // it is not set in env, a change to the parent moves it too.
       derivesFrom: sel.derivesFrom || null,
       derived: !!sel.derivesFrom && !overrideEnv,

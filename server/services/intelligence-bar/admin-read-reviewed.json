@@ -785,7 +785,7 @@
     },
     {
       "endpoint": "/admin/dispatch/products/catalog",
-      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees). Re-reviewed 2026-12-28: each product also carries dial_rates, the spreader dial numbers dialRatesFor reads from config/spreader-settings.json by product name (no new query, table, write or outside call). Re-reviewed 2026-12-29: each product also carries spot_water, the gallons per 1,000 sq ft spotWater reads from the TARGET_USES table in config/label-rate-steps.js by product name (no new query, table, write or outside call). Re-reviewed 2026-12-30: each product also carries treats, the names in its own target_pests with a Pest ID library photo's id, caption, credit, license and source link, which lawnTargets reads from data/pest-id-photos/photos.json (no new query, table, write or outside call; no customer data).",
+      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees). Re-reviewed 2026-12-28: each product also carries dial_rates, the spreader dial numbers dialRatesFor reads from config/spreader-settings.json by product name (no new query, table, write or outside call). Re-reviewed 2026-12-29: each product also carries spot_water, the gallons per 1,000 sq ft spotWater reads from the TARGET_USES table in config/label-rate-steps.js by product name (no new query, table, write or outside call). Re-reviewed 2026-12-30: each product also carries treats, the names in its own target_pests with a Pest ID library photo's id, caption, credit, license and source link, which lawnTargets reads from data/pest-id-photos/photos.json (no new query, table, write or outside call; no customer data). Hash re-signed 2026-12-30: more names in lawnTargets' ENTRIES table, same reads.",
       "scope": "broad",
       "freeText": {
         "compatibility_notes": "content",
@@ -807,7 +807,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "d16f63a00a0b8323f2e3a72165dc2b4d"
+      "hash": "3ad06679367519577c4fe5e675a5659d"
     },
     {
       "endpoint": "/admin/dispatch/technicians",
@@ -1045,7 +1045,7 @@
         "utils/address-normalizer.js#titleCaseWords (depth limit)",
         "utils/estimate-claim-sql.js#dbc"
       ],
-      "hash": "0852ff080cc01a9bfcdc6a83938675ac"
+      "hash": "079430445cba873849e9ec9f1e2f04c5"
     },
     {
       "endpoint": "/admin/estimates/source-performance",

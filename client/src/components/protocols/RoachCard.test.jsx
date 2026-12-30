@@ -12,8 +12,8 @@ const GEAR = { bg_sprayer: { ...piece("B&G sprayer"), steps: [{ title: "Start", 
 const SHARED = { parts: ["Bring", "Check", "Mix", "Treat", "Finish"], gear: GEAR, nextDay: null, sprayVolume: "1 gal per 1,000 sq ft",
   antapex: { name: "Atticus Antapex WSG", unit: "g", strengths: [{ name: "Low", amount: 10 }, { name: "Moderate", amount: 20 }, { name: "High", amount: 30 }] },
   gel: { name: "Advion Evolution Cockroach Gel Bait", each: "0.5 g", spots: "1 to 3 spots per 10 linear ft" } };
-const GENTROL = { name: "Gentrol IGR", amount: 1, unit: "fl oz", backup: false };
-const TEKKO = { name: "Tekko Pro IGR", amount: 2, unit: "fl oz", backup: true };
+const GENTROL = { name: "Gentrol IGR", sprayVolume: "1 gal per 1,500 sq ft", amount: 1, unit: "fl oz", backup: false };
+const TEKKO = { name: "Tekko Pro IGR", sprayVolume: "1 gal per 1,000 sq ft", amount: 2, unit: "fl oz", backup: true };
 const GERMAN = { ...SHARED, visit: 1, kind: "german", regulators: [GENTROL, TEKKO] };
 const VEHICLE = { ...SHARED, visit: 4, kind: "vehicle", regulators: [{ ...TEKKO, backup: false }] };
 const SECOND = { ...SHARED, visit: 3, kind: "followup", regulators: [] };
@@ -37,6 +37,15 @@ it("mixes Antapex by strength with one growth regulator", () => {
   expect(card("Growth regulator, same tank").getByText("1 fl oz")).toBeInTheDocument();
   expect(card("Growth regulator, same tank").getByText("Only if out of Gentrol")).toBeInTheDocument();
   expect(card("Do not").getByText("Use both growth regulators")).toBeInTheDocument();
+});
+
+it("says what a gallon covers with each growth regulator", () => {
+  show(GERMAN);
+  tab("Treat");
+  const amounts = card("Amount, cracks, crevices and spots");
+  expect(amounts.getByText("With Gentrol IGR")).toBeInTheDocument();
+  expect(amounts.getByText("1 gal per 1,500 sq ft")).toBeInTheDocument();
+  expect(amounts.getByText("1 gal per 1,000 sq ft")).toBeInTheDocument();
 });
 
 it("keeps spray off food, bedding and wiring, and bait off the spray", () => {

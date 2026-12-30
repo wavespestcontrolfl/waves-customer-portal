@@ -56,6 +56,7 @@ const { invoiceAmountDue, SEND_CLAIMABLE_STATUSES } = require('../../invoice-hel
 const { etCalendarDayOf, etDateString } = require('../../../utils/datetime-et');
 const { anchorInvoiceOf, orderByDue, dueDayOf, invoiceDaysOverdue, accountDaysOverdue, dunningTierForOverdue, registerForTier } = require('../account-anchor');
 const { recordStreamedMessage } = require('../../llm-dispatch-metrics');
+const { trackBilledKey } = require('../../llm/billed-key');
 const { providerErrorReason } = require('../../llm/call');
 
 function observeCollectionsStreamAttempt() {
@@ -787,7 +788,7 @@ class CollectionsConversation {
     }
     this._turns.push({ role: 'caller', text: callerText, at: Date.now() });
     this.messages.push({ role: 'user', content: modelContent });
-    await this._modelTurn();
+    await trackBilledKey(() => this._modelTurn());
   }
 
   _activeTools() {

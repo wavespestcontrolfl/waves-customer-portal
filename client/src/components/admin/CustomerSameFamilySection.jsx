@@ -166,7 +166,7 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
   };
 
   const unlink = async () => {
-    if (busy || !(await confirm("Remove this profile from the family?", { title: "Unlink profile", confirmLabel: "Unlink profile" }))) return;
+    if (busy || !(await confirm("This profile stops counting toward the family's Multi-Home Discount. Prices on booked visits do not change.", { title: "Remove this profile from the family?", confirmLabel: "Unlink profile" }))) return;
     setBusy(true);
     setActionErr("");
     try {

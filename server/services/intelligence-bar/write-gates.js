@@ -62,8 +62,10 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'remember_customer_decision',
   // What a service starts at on new AI drafts (owner 2026-12-30): a price, so owner login only, always a card.
   'set_learned_price',
-  // A new draft of a staff document (owner "Yes." 2026-12-28): owner login only, always a card; he issues it himself.
+  // A new draft of a staff document (owner "Yes." 2026-12-28): owner login only, always a card. Issuing it is its own card
+  // (owner "Yes, build the one-tap issue button" 2026-12-30).
   'draft_staff_document',
+  'issue_staff_document',
   // Money actions from the bar (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'refund_payment',
   'charge_saved_card',
@@ -124,6 +126,7 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'remember_customer_decision',
   'set_learned_price',
   'draft_staff_document',
+  'issue_staff_document',
   'optimize_all_routes',
   'optimize_tech_route',
   'assign_technician',

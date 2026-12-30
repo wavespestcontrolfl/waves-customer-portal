@@ -13,7 +13,7 @@
 
 **Reasoning:** Starting on a tap, not on every invite, means the owner pays only for bids worth reading.
 
-**Not in this part:** the packet preview, Approve and Submitted. The agency's own forms are still filled in by hand.
+**Not in this part:** the packet preview, Approve and Submitted (`2026-12-30-a-bid-packet-is-approved-as-it-stands.md`). The agency's own forms are still filled in by hand.
 
 **Technician view:** none. Bids is admin only.
 

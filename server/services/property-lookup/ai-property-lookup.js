@@ -23,6 +23,7 @@ const { readCountyConstruction } = require('../pricing-engine/structural-facts')
 const MODELS = require('../../config/models');
 const { anthropicMaxTokens } = require('../llm/anthropic-wire');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { ledgerFetchJson } = require('../llm/ledger-fetch');
 const { lookupParcelByPoint, parcelGisTimeoutMs } = require('./parcel-gis');
 const { condoUnitFolioLive, lookupBusinessIdentityLive, commercialSuiteSizingLive } = require('../../config/feature-gates');
 const { lookupCountyParcelByPoint, unitParcelFromAggregate, unitParcelFromAggregateRow, normalizeUnitId, lookupCountyParcelAttributesById, queryStreetSitusAddresses, countyUseDescToPropertyType, dorMajorCategory, normalizeCountyName } = require('./county-parcel-gis');
@@ -1733,7 +1734,7 @@ async function lookupPropertyFromOpenAI(address) {
       timeoutMs,
     });
 
-    const resp = await fetch(OPENAI_RESPONSES_API, {
+    const data = await ledgerFetchJson('openai', OPENAI_PROPERTY_MODEL, () => fetch(OPENAI_RESPONSES_API, {
       method: 'POST',
       signal: controller.signal,
       headers: {
@@ -1755,18 +1756,11 @@ async function lookupPropertyFromOpenAI(address) {
         include: ['web_search_call.action.sources'],
         input: buildPropertyPrompt(address),
       }),
-    });
-
-    clearTimeout(timer);
-    if (!resp.ok) {
-      const text = await resp.text();
-      throw new Error(`OpenAI ${resp.status}: ${text.slice(0, 240)}`);
-    }
-
-    const data = await resp.json();
+    }).finally(() => clearTimeout(timer)), { laneId: 'property_trio' });
     const text = extractOpenAIText(data);
     const parsed = text ? parsePropertyJSON(text) : null;
     if (!parsed) {
+      ledgerCallRejected(data, text ? 'invalid_json' : 'empty_text');
       logger.warn('[ai-property] OpenAI could not parse JSON', {
         elapsedMs: Date.now() - t0,
         textLength: (text || '').length,
@@ -1828,7 +1822,7 @@ async function lookupPropertyFromGemini(address) {
       timeoutMs,
     });
 
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_PROPERTY_MODEL}:generateContent`, {
+    const data = await ledgerFetchJson('gemini', GEMINI_PROPERTY_MODEL, () => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_PROPERTY_MODEL}:generateContent`, {
       method: 'POST',
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
@@ -1840,18 +1834,11 @@ async function lookupPropertyFromGemini(address) {
           maxOutputTokens: 2048,
         },
       }),
-    });
-
-    clearTimeout(timer);
-    if (!resp.ok) {
-      const text = await resp.text();
-      throw new Error(`Gemini ${resp.status}: ${text.slice(0, 240)}`);
-    }
-
-    const data = await resp.json();
+    }).finally(() => clearTimeout(timer)), { laneId: 'property_trio' });
     const text = extractGeminiText(data);
     const parsed = text ? parsePropertyJSON(text) : null;
     if (!parsed) {
+      ledgerCallRejected(data, text ? 'invalid_json' : 'empty_text');
       logger.warn('[ai-property] Gemini could not parse JSON', {
         elapsedMs: Date.now() - t0,
         textLength: (text || '').length,

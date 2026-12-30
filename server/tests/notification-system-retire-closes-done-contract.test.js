@@ -31,7 +31,7 @@ const PERSON_OR_OTHER_TABLE = {
     { includes: 'async function putLater(', reason: 'a person putting one admin bell off until later; it stays open work and comes back unread' },
   ],
   'services/bid-desk/draft.js': [
-    { includes: 'async function runRead(', reason: "writes the bid_drafts table (when the bid's files were read), not notifications" },
+    { includes: 'async function saveRead(', reason: "writes the bid_drafts table (when the bid's files were read), not notifications" },
   ],
   'services/conversations.js': [
     { includes: 'isRead', reason: 'writes the messages table read_at, not notifications' },

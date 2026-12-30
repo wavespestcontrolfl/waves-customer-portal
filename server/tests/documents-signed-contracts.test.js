@@ -88,6 +88,13 @@ beforeEach(() => {
 const list = async () => (await fetch(`${base}/api/documents`)).json();
 
 describe('GET /api/documents lists signed contracts', () => {
+  test('a contract signed in the evening is filed under the Eastern date, the same day the page shows', async () => {
+    contracts = [{ ...SIGNED_AGREEMENT, signed_at: '2026-10-21T01:30:00.000Z' }]; // Oct 20, 9:30 PM Eastern
+    const [doc] = (await list()).documents.service_agreement;
+    expect(doc.description).toContain('Signed October 20, 2026');
+    expect(doc.fileName).toMatch(/_2026-10-20\.pdf$/);
+  });
+
   test('the holder sees each signed contract once, filed by kind, with a customer-scoped download and no share', async () => {
     const body = await list();
     const agreements = body.documents.service_agreement || [];

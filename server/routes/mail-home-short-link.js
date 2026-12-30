@@ -38,7 +38,7 @@ const logger = require('../services/logger');
 const MARKETING_SITE = 'https://www.wavespestcontrol.com/?utm_source=new_home_postcard&utm_medium=print&utm_campaign=typed_link_miss';
 // A typed-view write that waits longer (a row lock) is canceled, so it never holds a pool connection for long.
 const VIEW_WRITE_TIMEOUT_MS = 2000;
-const LIST_KEY = 'new_home'; // services/mail/new-home-list.js LIST_KEY
+const LIST_KEY = 'new_home'; // mail_prospects.list_key of the new-home list
 const LIVE_STATUSES = ['eligible', 'held_back'];
 const TOKEN_RE = /^[0-9a-f]{32}$/;
 // The raw path, before Express decodes it: one slug (any letter case) with or without a trailing slash. A bad percent

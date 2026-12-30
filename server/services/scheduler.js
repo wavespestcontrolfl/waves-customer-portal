@@ -128,7 +128,7 @@ const { etDateString, addETDays, etParts, parseETDateTime } = require('../utils/
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { acceptedScheduledSms, markScheduledSmsSent, dispatchScheduledSms } = require('./scheduled-sms-delivery');
 const { isEnabled, gateEnvValue, aioGapSweepMonthlyLive } = require('../config/feature-gates');
-const { runExclusive, recordMissedTick, recordLeaseFreeJobEnd } = require('../utils/cron-lock');
+const { runExclusive, recordMissedTick, recordLeaseFreeJobEnd, runWithHealth } = require('../utils/cron-lock');
 const { registerDeployKillRetry, retryDeployKilledJobs, deployKillRetryPending } = require('../utils/deploy-kill-retry');
 const { REPRICE_PENDING_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 // Required HERE, at scheduler init (= process boot), not lazily inside the
@@ -4938,19 +4938,7 @@ function initScheduledJobs() {
     logger.info('Running: SMS suggestion recovery + expiry sweep');
     try {
       const { runExclusive } = require('../utils/cron-lock');
-      const { recoverSuggestionHoldingStates, expireStaleSuggestions, expireLegacyShadowDecisions } = require('./sms-suggest-mode');
-      const { reconcileAutoSendClaims } = require('./sms-auto-send');
-      const { enforceAutoSendDemotions } = require('./sms-graduation');
-      await runExclusive('sms-suggest-expiry', async () => {
-        await recoverSuggestionHoldingStates();
-        if (isEnabled('smsSuggestMode')) await expireStaleSuggestions();
-        await expireLegacyShadowDecisions();
-        // UNGATED like the suggestion recovery: an auto-send claim left in
-        // 'sending' by a crash must be reconciled even if the gate was since
-        // turned off (a turned-off gate just stops NEW claims).
-        await reconcileAutoSendClaims();
-        await enforceAutoSendDemotions();
-      });
+      await runExclusive('sms-suggest-expiry', runSuggestionExpiry);
     } catch (err) {
       logger.error(`SMS suggestion recovery/expiry sweep failed: ${err.message}`);
     }
@@ -6368,7 +6356,7 @@ function initScheduledJobs() {
     if (!isEnabled('smsGratitudeReplies') || gratitudeSweepRunning) return;
     gratitudeSweepRunning = true;
     try {
-      const result = await require('./sms-auto-send').processGratitudeAutoSendCandidates();
+      const result = await runWithHealth('sms-gratitude-replies', () => require('./sms-auto-send').processGratitudeAutoSendCandidates());
       if (result?.attempted) logger.info(`[sms-gratitude] delayed send sweep: ${result.sent} sent of ${result.attempted} attempted`);
     } catch (err) {
       logger.warn(`[sms-gratitude] delayed send sweep failed: ${err.message}`);
@@ -6395,7 +6383,7 @@ function initScheduledJobs() {
     if (!unanswered.unansweredClaimsPossible() || unansweredSweepRunning) return;
     unansweredSweepRunning = true;
     try {
-      const result = await unanswered.processUnansweredReplyCandidates();
+      const result = await runWithHealth('sms-unanswered-replies', () => unanswered.processUnansweredReplyCandidates());
       // Every run that read anything, refusals included: the rollout is judged
       // on what was held back and why (docs/sms-unanswered-reply.md).
       if (result?.scanned || result?.attempted) {
@@ -6423,7 +6411,7 @@ function initScheduledJobs() {
     if (!require('../config/feature-gates').portalMessagesDayAiLive?.() || portalDayAiRunning) return;
     portalDayAiRunning = true;
     try {
-      const counts = await require('./portal-messages-day-ai').answerWaitingMessages();
+      const counts = await runWithHealth('portal-messages-day-ai', () => require('./portal-messages-day-ai').answerWaitingMessages());
       if (counts?.scanned > 0) {
         logger.info(`[portal-day-ai] sweep: scanned=${counts.scanned} answered=${counts.answered} silent=${counts.silent} leftForTeam=${counts.leftForTeam} capped=${counts.capped} superseded=${counts.superseded} failed=${counts.failed}`);
       }
@@ -9615,7 +9603,7 @@ function initScheduledJobs() {
     try {
       // The checks and the owner's alert row (was an internal text to the owner's phone, silenced since
       // 2026-09: services/owner-alerts.js) are in token-health.js runDailyCheck.
-      const { failures, total } = await require('./token-health').runDailyCheck();
+      const { failures, total } = await runWithHealth('token-health', () => require('./token-health').runDailyCheck());
       logger.info(`Token health check done: ${failures} failure(s) out of ${total}`);
     } catch (err) {
       logger.error(`Token health check failed: ${err.message}`);
@@ -11232,12 +11220,38 @@ function initBankingSync() {
   cron.schedule('0 8,20 * * *', async () => {
     try {
       const StripeBanking = require('./stripe-banking');
-      const result = await StripeBanking.syncPayouts(50);
+      const result = await runWithHealth('stripe-payout-sync', () => StripeBanking.syncPayouts(50));
       logger.info(`[stripe-banking] Scheduled sync: ${result.synced} payouts`);
     } catch (err) {
       logger.error(`[stripe-banking] Scheduled sync failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
+}
+
+// The nightly suggestion clean-up. Every step runs even when an earlier one
+// fails: the last two are the auto-send safety checks.
+async function runSuggestionExpiry() {
+  const { recoverSuggestionHoldingStates, expireStaleSuggestions, expireLegacyShadowDecisions } = require('./sms-suggest-mode');
+  const steps = [
+    ['suggestion recovery', recoverSuggestionHoldingStates],
+    ['suggestion expiry', () => isEnabled('smsSuggestMode') && expireStaleSuggestions()],
+    ['old shadow expiry', expireLegacyShadowDecisions],
+    // UNGATED like the suggestion recovery: an auto-send claim left in
+    // 'sending' by a crash must be reconciled even if the gate was since
+    // turned off (a turned-off gate just stops NEW claims).
+    ['auto-send claims', require('./sms-auto-send').reconcileAutoSendClaims],
+    ['auto-send demotions', require('./sms-graduation').enforceAutoSendDemotions],
+  ];
+  const failed = [];
+  for (const [name, run] of steps) {
+    try {
+      await run();
+    } catch (err) {
+      failed.push(name);
+      logger.error(`[sms-suggest-expiry] ${name} failed: ${err.message}`);
+    }
+  }
+  if (failed.length) throw new Error(`${failed.length} step(s) failed (${failed.join(', ')})`);
 }
 
 // One SMS profile-capture recovery tick. runExclusive returns

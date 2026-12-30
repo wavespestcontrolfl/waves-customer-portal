@@ -4,6 +4,7 @@ import { ActionFeedback, Badge, Button, Card } from "../ui";
 import KeptRows from "./KeptRows";
 import useKeptRead from "../../hooks/useKeptRead";
 import AdsGapRulePanel from "./AdsGapRulePanel";
+import AdsLsaAgentPanel from "./AdsLsaAgentPanel";
 import AdsLsaSimulationPanel from "./AdsLsaSimulationPanel";
 import { ChartGrid } from "../dashboard/ChartsTab";
 import { routeFillSlides } from "./route-fill-slides";
@@ -235,6 +236,7 @@ function RouteFill({ data }) {
           ))}
         </div>
       )}
+      <AdsLsaAgentPanel agent={data.lsaAgent} />
       <AdsLsaSimulationPanel pool={data.capacityPool} />
       <ChartGrid slides={routeFillSlides(data)} fit />
       <StatusCard data={data} />

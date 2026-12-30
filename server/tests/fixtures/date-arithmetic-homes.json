@@ -219,7 +219,6 @@
     "services/lawn-last-visit-scores.js": 1,
     "services/lawn-sod-report-card.js": 1,
     "services/live-eta-destination.js": 1,
-    "services/mail/clerk-deed-list.js": 1,
     "services/mail/home-book.js": 1,
     "services/mail/mailed-record.js": 1,
     "services/mail/prospect-store.js": 1,

@@ -20,6 +20,7 @@
 // don't get the 429 grace path. Migrate as touched.
 
 import { countRequestWait, subscribeApiWrites, writesInFlight } from '../lib/portalVersion';
+import { requestReason } from '../lib/requestReason';
 import {
   getTransientRefreshError, handleAdminUnauthorized, isSameStaffSessionRenewal, refreshAdminSession,
 } from '../lib/adminAuth';
@@ -93,9 +94,9 @@ async function tryRefreshForRetry(sentToken, signal) {
   }
 }
 
-async function buildFailedResponseError(r) {
+async function buildFailedResponseError(r, method) {
   // Try to surface the server's error string when present, otherwise
-  // fall back to status text. Don't blow up if the body isn't JSON.
+  // plain words. Don't blow up if the body isn't JSON.
   let serverMsg = '';
   let serverCode = null;
   let serverBody = null;
@@ -107,7 +108,7 @@ async function buildFailedResponseError(r) {
   } catch {
     serverMsg = await plainTextError(r);
   }
-  const err = new Error(serverMsg || `Request failed (${r.status}${r.statusText ? ` ${r.statusText}` : ''})`);
+  const err = new Error(requestReason(serverMsg, r.status, method));
   err.status = r.status;
   if (serverCode) err.code = serverCode;
   if (serverBody && typeof serverBody === 'object') err.details = serverBody;
@@ -248,7 +249,7 @@ async function executeAdminFetch(path, { redirectOn401 = true, ...options } = {}
     }
 
     if (!r.ok) {
-      throw await buildFailedResponseError(r);
+      throw await buildFailedResponseError(r, options.method);
     }
 
     if (r.status === 204) return null;

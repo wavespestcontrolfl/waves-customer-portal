@@ -196,3 +196,8 @@ it('changing the Taxable box or the building use updates the warning; the saved 
   expect(saved.buildings[0].lineItems[0].taxable).toBe(false);
   expect(JSON.stringify(saved)).not.toMatch(/Visit bills do not read|usual tax rule|bizTaxable|warning/i);
 });
+
+it('business building: an untaxed generated lawn line is not warned, by its family default or its saved rule', async () => {
+  await mount({ buildings: [{ name: 'Office', lineItems: [line(false, { family: 'lawn' }), line(false, { id: 'line-1', family: 'lawn' })] }], businessTaxRules: { 'line-1': false } });
+  expect(warnings()).toEqual([]);
+});

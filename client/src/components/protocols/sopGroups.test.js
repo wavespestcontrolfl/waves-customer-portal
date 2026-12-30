@@ -32,6 +32,11 @@ describe("groupSops", () => {
     expect(groupSops(SERVICES).at(-1).services.map(({ name }) => name)).toEqual(["Waves Assessment"]);
   });
 
+  it("lists the services under a heading A to Z", () => {
+    const pest = ["Quarterly Pest Control Service", "Bi-Monthly Pest Control Service"].map((name) => service(name, "pest_control", "pest"));
+    expect(groupSops(pest)[0].services.map(({ name }) => name)).toEqual(["Bi-Monthly Pest Control Service", "Quarterly Pest Control Service"]);
+  });
+
   it("never drops a service it has no heading for", () => {
     expect(groupSops([service("New thing", "something_new", null)])).toEqual([{ title: "General", services: [expect.objectContaining({ name: "New thing" })] }]);
   });

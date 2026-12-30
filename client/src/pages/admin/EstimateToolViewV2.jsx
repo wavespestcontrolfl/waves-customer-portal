@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { byName } from "../../lib/by-name";
 import { useCustomerSms, openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
 import OfflineQuoteNotesBar from "../../components/admin/OfflineQuoteNotesBar";
 // Canonical admin estimate builder. Create and revise share service inputs
@@ -4799,10 +4800,10 @@ function EstimateToolViewV2({
         const rows = await r.json();
         const manual = (rows || [])
           .filter(isEstimatorManualDiscount)
-          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
+          .sort(byName);
         const serviceCredits = (rows || [])
           .filter(isServiceSpecificCredit)
-          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
+          .sort(byName);
         setDiscountPresets(manual);
         setServiceCreditPresets(serviceCredits);
         setDiscountsReady(true);

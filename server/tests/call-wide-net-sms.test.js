@@ -569,6 +569,51 @@ describe('Phase 2a: gated wide-net call SMS guards & exact 1/2 booking reply', (
     });
     expect(capBlocked).toEqual({ matched: true, booked: false, noticeSent: false, serviceId: null });
 
+    // 4b. 9:40 PM ET (owner 2026-12-30): the customer just texted us, so the answer goes out now, marked as an answer.
+    const night = { fromPhone: '+19415550101', toPhone: '+19412975749', body: '1', repliedAt: new Date('2026-12-19T02:40:00Z'), env };
+    const openSlot = async () => ({ slots: [{ date: '2026-12-20', window_start: '09:00', window_end: '11:00', technician: { id: 't-1' } }] });
+    const bells = [];
+    const nightDeps = {
+      ...baseDeps,
+      findAvailableSlots: openSlot,
+      createScheduledService: async () => ({ id: 'svc-night' }),
+      raiseAdminAlert: async (...args) => { bells.push(args); },
+    };
+    const nightTexts = [];
+    expect(await handleWideNetSlotReply({
+      ...night,
+      db: makeTrxDb(),
+      deps: { ...nightDeps, sendCustomerMessage: async (msg) => { nightTexts.push(msg); return { deliveryOutcome: 'accepted', providerMessageId: 'SM125' }; } },
+    })).toEqual({ matched: true, booked: true, noticeSent: true, serviceId: 'svc-night' });
+    expect(nightTexts).toHaveLength(1);
+    expect(nightTexts[0]).toMatchObject({ conversationalContext: true, to: '+19415550101' });
+    expect(bells).toEqual([]);
+
+    // 4c. Booked, but no confirmation went out (blocked, or the send threw): the office is told, once, and the visit stands.
+    const { composeAdminAlert } = require('../services/admin-alert-compose');
+    for (const sendCustomerMessage of [
+      async () => ({ sent: false, deliveryOutcome: 'not_sent', code: 'SUPPRESSED' }),
+      async () => { throw new Error('provider down'); },
+    ]) {
+      bells.length = 0;
+      expect(await handleWideNetSlotReply({
+        ...night, db: makeTrxDb({ ...customerRow, last_name: 'Rivera' }), deps: { ...nightDeps, sendCustomerMessage },
+      })).toEqual({ matched: true, booked: true, noticeSent: false, serviceId: 'svc-night' });
+      expect(bells).toHaveLength(1);
+      const [category, spec, opts] = bells[0];
+      expect(category).toBe('appointment');
+      expect(composeAdminAlert(spec)).toMatchObject({
+        headline: 'Schedule — tell Sam Rivera their visit is booked',
+        why: 'They picked Sun Dec 20 (9-11 AM) by text, and our confirmation text did not go through.',
+      });
+      expect(spec.subject).toEqual({ type: 'visit', id: 'svc-night' });
+      expect(opts).toMatchObject({ bell: true, dedupeKey: 'slot-reply-unconfirmed:svc-night' });
+    }
+    // A bell that fails never undoes the booking or throws into the webhook.
+    await expect(handleWideNetSlotReply({
+      ...night, db: makeTrxDb(), deps: { ...nightDeps, sendCustomerMessage: async () => ({ deliveryOutcome: 'not_sent' }), raiseAdminAlert: async () => { throw new Error('bell down'); } },
+    })).resolves.toMatchObject({ booked: true, noticeSent: false });
+
     // 5. Covered re-service/callback options are refused on wide-net reply & post-repliedAt messages supersede choices
     const cbOffer = {
       ...offerRow,

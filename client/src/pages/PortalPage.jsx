@@ -16,6 +16,7 @@ import { OfflineCard, PortalRefreshArea, SavedPortalRead } from '../components/p
 import { formatAddress } from '../utils/format-address';
 import { propertyRelationshipChip } from '../lib/contact-roles';
 import { fmtMoney } from '../lib/money';
+import { noClearAnswer } from '../lib/noClearAnswer';
 import { COLORS as B, TIER, FONTS, BUTTON_BASE } from '../theme-brand';
 import { CUSTOMER_SURFACE, NOTES_BOX_HEIGHT } from '../theme-customer';
 import NotificationBell from '../components/NotificationBell';
@@ -12489,7 +12490,7 @@ function TermiteAnnualRenewalCard({
         onDeclined({ declined: true, canDecline: false, covered: false });
         setConfirming(false);
       } else {
-        setError(err?.message || 'Something went wrong. Please try again.');
+        setError(noClearAnswer(err) ? "We couldn't confirm that. Check your plan before you try again." : err.message);
       }
     } finally {
       setSubmitting(false);

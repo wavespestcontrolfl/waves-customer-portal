@@ -37,6 +37,8 @@ const journeys = [
   require('./journeys/tech-two-browser-schedule-and-closeout'),
   require('./journeys/public-book-checkout-and-slot-collision'),
   require('./journeys/customer-self-service-cancel-and-reschedule'),
+  require('./journeys/inbound-customer-text-reaches-staff-and-closes'),
+  require('./journeys/office-plan-downgrade-tier-change-and-cancel'),
   // Last: accepting an annual prepay enrolls the saved card in Auto Pay, which earlier journeys' invoices must not see.
   require('./journeys/prepay-at-booking-matches-quoted-total'),
 ];
@@ -45,11 +47,62 @@ const journeys = [
 // Florida starts just after it instead.
 const LONGEST_RUN_MS = 8 * 60 * 1000; // with the build
 function msUntilClearOfMidnight(now = new Date()) {
+  if (process.argv.some((arg) => arg.startsWith('--'))) return 0; // --hold, --seed and --cleanup run no journeys
   const left = startOfETDay(addETDays(now, 1)).getTime() - now.getTime();
   return left < LONGEST_RUN_MS ? left + 1000 : 0;
 }
 
+// verify:app only: the switches to try, e.g. GATE_VISIT_HOLD=false. Background jobs stay off.
+function gateOverrides(args) {
+  const rest = args.filter((arg) => !arg.startsWith('--'));
+  const bad = rest.find((arg) => !/^GATE_[A-Z0-9_]+=\w*$/.test(arg) || arg.startsWith('GATE_CRON_JOBS='));
+  if (bad) throw new Error(`Expected GATE_NAME=value, got ${bad}. Background jobs cannot be switched on here.`);
+  return Object.fromEntries(rest.map((arg) => arg.split('=')));
+}
+
+// Keeps the test app open for hands-on checks until Ctrl-C, or until verify:stop removes hold.json.
+async function holdOpen(details, server) {
+  const file = path.join(path.dirname(details.fixtureFile), 'hold.json');
+  fs.writeFileSync(file, JSON.stringify(details, null, 2) + '\n', { mode: 0o600 });
+  console.log(`Test app open.\n${JSON.stringify(details, null, 2)}`);
+  let stopping = false;
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { stopping = true; });
+  while (!stopping && fs.existsSync(file)) {
+    if (server.exitCode !== null) throw new Error('Test app stopped by itself; read the private server.log.');
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  fs.rmSync(file, { force: true });
+}
+
+// Always rebuild: ignored dist assets can belong to a previous checkout.
+// Use the managed frontend environment, without database/provider secrets.
+async function buildFrontend(context) {
+  await new Promise((resolve, reject) => {
+    const build = spawn('npm', ['run', 'build'], { cwd: context.root,
+      env: { ...childEnvironment(context), NODE_ENV: 'production' }, stdio: 'inherit' });
+    build.once('error', reject);
+    build.once('exit', (code, signal) => code === 0 ? resolve()
+      : reject(new Error(`Frontend QA build failed (${signal || code}).`)));
+  });
+  if (!fs.existsSync(path.join(context.root, 'client/dist/index.html'))) throw new Error('Frontend QA build did not produce client/dist/index.html.');
+}
+
+async function serverReady(baseUrl, server) {
+  for (let attempt = 0; attempt < 120; attempt++) {
+    try { if ((await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(1000) })).ok) return; } catch { /* startup */ }
+    if (server.exitCode !== null) throw new Error('QA server exited; inspect the private server.log.');
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error('QA server readiness timed out.');
+}
+
+const REPORT_FILES = { '--cleanup': 'cleanup.json', '--hold': 'hold-report.json' };
+
 async function main() {
+  const holding = process.argv.includes('--hold');
+  // A restart after a server-only edit can keep the screens this checkout just built.
+  const reuseBuild = holding && process.argv.includes('--no-build');
+  const gates = holding ? gateOverrides(process.argv.slice(2)) : {};
   const context = readContext();
   const env = childEnvironment(context, { database: true });
   const databaseName = `waves_qa_${context.id.replaceAll('-', '')}`;
@@ -74,17 +127,8 @@ async function main() {
     }
     if (process.argv.includes('--cleanup')) return;
     await doctor(context);
-    if (!process.argv.includes('--seed')) {
-      // Always rebuild: ignored dist assets can belong to a previous checkout.
-      // Use the managed frontend environment, without database/provider secrets.
-      await new Promise((resolve, reject) => {
-        const build = spawn('npm', ['run', 'build'], { cwd: context.root,
-          env: { ...childEnvironment(context), NODE_ENV: 'production' }, stdio: 'inherit' });
-        build.once('error', reject);
-        build.once('exit', (code, signal) => code === 0 ? resolve()
-          : reject(new Error(`Frontend QA build failed (${signal || code}).`)));
-      });
-      if (!fs.existsSync(path.join(context.root, 'client/dist/index.html'))) throw new Error('Frontend QA build did not produce client/dist/index.html.');
+    if (!process.argv.includes('--seed') && !reuseBuild) {
+      await buildFrontend(context);
     }
     fixture = { ...fixtureIdentity(), databaseFingerprint };
     fs.writeFileSync(fixtureFile, JSON.stringify(fixture, null, 2), { mode: 0o600 });
@@ -105,22 +149,16 @@ async function main() {
       RECURRING_CARD_ON_FILE: 'true', GATE_PREPAY_CARD_AND_CHARGE: 'true', GATE_AUTO_APPLY_ACCOUNT_CREDIT: 'true',
       // Visit hold, technician work days, and job-type capability checks exercised by their dedicated journeys.
       GATE_VISIT_HOLD: 'true', GATE_TECH_WORK_DAYS: 'true', GATE_TECH_JOB_TYPE_CHECKS: 'true',
-      // Public /book customers-only checkout and customer self-service CancelFlow v2 exercised by their journeys.
-      GATE_SELF_BOOKING: 'true', GATE_BOOKING_CUSTOMERS_ONLY: 'true', GATE_CANCEL_FLOW_V2: 'true',
+      // Public /book customers-only checkout, CancelFlow v2 and signed inbound texts exercised by their journeys.
+      GATE_SELF_BOOKING: 'true', GATE_BOOKING_CUSTOMERS_ONLY: 'true', GATE_CANCEL_FLOW_V2: 'true', GATE_WEBHOOKS: 'true',
       TWILIO_ACCOUNT_SID: `AC${'0'.repeat(32)}`, TWILIO_AUTH_TOKEN: 'qa-fixture-auth-token',
       AWS_ACCESS_KEY_ID: 'qa-fixture', AWS_SECRET_ACCESS_KEY: 'qa-fixture-secret',
-      CLIENT_URL: baseUrl, STRIPE_SECRET_KEY: 'sk_test_qa_fixture', STRIPE_WEBHOOK_SECRET: webhookSecret };
+      CLIENT_URL: baseUrl, STRIPE_SECRET_KEY: 'sk_test_qa_fixture', STRIPE_WEBHOOK_SECRET: webhookSecret, ...gates };
     const log = fs.openSync(path.join(artifactDir, 'server.log'), 'w', 0o600);
     server = spawn(process.execPath, ['scripts/qa/server.js'], { cwd: context.root, env: localEnv, stdio: ['ignore', log, log] });
     fs.closeSync(log);
-    let ready = false;
-    for (let attempt = 0; attempt < 120; attempt++) {
-      try { ready = (await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(1000) })).ok; } catch { /* startup */ }
-      if (ready) break;
-      if (server.exitCode !== null) throw new Error('QA server exited; inspect the private server.log.');
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    if (!ready) throw new Error('QA server readiness timed out.');
+    await serverReady(baseUrl, server);
+    if (holding) return void await holdOpen({ url: baseUrl, fixtureFile, captureFile, serverLog: path.join(artifactDir, 'server.log'), gates }, server);
     browser = await launchBrowser();
     browserContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'America/New_York', serviceWorkers: 'block' });
     await browserContext.tracing.start({ screenshots: true, snapshots: true });
@@ -180,7 +218,7 @@ async function main() {
       catch (error) { report.cleanupErrors.push(`${label}: ${error.message}`); }
     }
     if (report.cleanupErrors.length) process.exitCode = 1;
-    const reportFile = process.argv.includes('--cleanup') ? 'cleanup.json' : 'report.json';
+    const reportFile = REPORT_FILES[process.argv.find((arg) => arg in REPORT_FILES)] || 'report.json';
     fs.writeFileSync(path.join(artifactDir, reportFile), JSON.stringify(report, null, 2) + '\n');
     console.log(`Private QA artifacts: ${artifactDir}`);
   }

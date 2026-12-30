@@ -1,7 +1,6 @@
 {
   "references": [
     ".claude/skills/waves-db/SKILL.md :: server/server/knexfile.js",
-    ".claude/skills/waves-llm/SKILL.md :: GATE_PLANT_ID_REFEREE",
     ".claude/skills/waves-ship/SKILL.md :: GATE_SMS_SHARED_PHONE_LINK",
     "docs/affiliate-links-pilot.md :: GATE_AFFILIATE_WRITER_PROPOSALS",
     "docs/autonomous-editorial-evidence.md :: docs/editorial-evidence.md",

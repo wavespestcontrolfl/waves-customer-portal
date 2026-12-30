@@ -87,7 +87,9 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | No explaining sentences on admin screens, and no Refresh buttons. | 2026-12-28 | `docs/design/decisions/2026-12-24-no-explanatory-text.md`, `docs/design/decisions/2026-12-28-screens-reload-instead-of-refresh.md` |
 | Technicians have the same Intelligence Bar as the office, limited to what the app lets them do. "Field Coach" is gone. | 2026-12-28 | `docs/design/decisions/2026-12-28-one-intelligence-bar-for-technicians.md` |
 | Approvals is a tab of Agents, Needs you (owner only). A lead status its quote proves no longer asks. | 2026-12-30 | `docs/design/decisions/2026-12-30-approvals-moves-into-agents.md` |
+| A staff document's draft can be issued from a card in Agents, Needs you, not only on its page. | 2026-12-30 | `docs/design/decisions/2026-12-30-issue-a-staff-document-from-a-card.md` |
 | A chat that says "I'll check later" saves the check and its answer in the portal; Adam does not reopen finished chats. | 2026-12-30 | `docs/claude-portal-access.md` |
+| Claude's portal key cannot change a staff email, Google sign-in, voice line PIN, hiring, permission switch or vendor password. Only Adam can, on the screen. | 2026-12-30 | `docs/claude-portal-access.md` |
 | Send to Claude is gone from the portal. | 2026-12-24 | `docs/design/decisions/2026-12-24-send-to-claude-removed.md` |
 | Knowledge base copies of live data and the lawn wiki writer are retired. | 2026-11-29 | PR #8996 |
 | Hermes is not in use. Its doors into the portal are removed. The files in `docs/hermes/` are history, apart from the uptime check. | 2026-12-28 | PR #11696 |

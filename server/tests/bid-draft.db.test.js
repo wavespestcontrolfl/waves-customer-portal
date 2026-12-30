@@ -18,6 +18,7 @@ const express = require('express');
 const { randomUUID } = require('crypto');
 const { readDocuments, DraftReadError } = require('../services/bid-desk/draft-reader');
 const migration = require('../models/migrations/20261230020000_bid_drafts');
+const approvalMigration = require('../models/migrations/20261230060000_bid_draft_approval');
 
 const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }], rules: [], requirements: [
   { id: 'price:per-visit', kind: 'price', kit_key: null, label: 'Per visit', detail: '', count: 1, limits: [], draft: '', document: 1, page: 2 },
@@ -85,6 +86,51 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect(readDocuments.mock.calls[0][0]).toHaveLength(25);
   });
 
+  const SCOPE = {
+    client_name: 'Sample Pines', property_address: '1 Sample Way', homes: 192, buildings: 10, turf_sqft: null, building_sqft: 200000, lot_sqft: null,
+    services: [{ service: 'pest', visits_per_year: 12 }, { service: 'termite_bait_monitoring', visits_per_year: null }], other_work: ['Termite pre-treatment'], not_our_work: ['Mowing'],
+  };
+  const bid = () => mockPg('bid_opportunities').where({ id: bidId }).first();
+
+  test('a finished read starts one quote on the bid: unpriced, not sendable, with staff notes', async () => {
+    readDocuments.mockResolvedValue({ ...RESULT, scope: SCOPE });
+    await start();
+    await until('ready');
+    const { estimate_id: quoteId } = await bid();
+    const quote = await mockPg('estimates').where({ id: quoteId }).first();
+    expect(quote).toMatchObject({ status: 'draft', customer_name: 'Sample Pines', address: '1 Sample Way', category: 'COMMERCIAL' });
+    expect([quote.monthly_total, quote.annual_total, quote.onetime_total].every((total) => !Number(total))).toBe(true);
+    const data = typeof quote.estimate_data === 'string' ? JSON.parse(quote.estimate_data) : quote.estimate_data;
+    expect(data.requiresCustomQuote).toBe(true);
+    expect(data.result.recurring.services.map((line) => [line.service, line.requiresManualReview])).toEqual([['commercial_pest', true], ['commercial_termite_bait', true]]);
+    expect(data.commercialProspect.openQuestions).toEqual([
+      'Station setup is a separate one-time price. Add it to the proposal.', 'Also asked for. Add it by hand: Termite pre-treatment.', 'They also ask for work we do not do: Mowing.',
+    ]);
+    await start();
+    await until('ready');
+    expect((await bid()).estimate_id).toBe(quoteId);
+  });
+
+  test('no quote starts on a decided bid or when none of our programs are asked for', async () => {
+    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...SCOPE, services: [] } });
+    await start();
+    await until('ready');
+    expect((await bid()).estimate_id).toBeNull();
+    await mockPg('bid_opportunities').where({ id: bidId }).update({ status: 'no_bid' });
+    readDocuments.mockResolvedValue({ ...RESULT, scope: SCOPE });
+    await start();
+    await until('ready');
+    expect((await bid()).estimate_id).toBeNull();
+  });
+
+  test('a quote that cannot be started keeps the paid read', async () => {
+    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...SCOPE, property_address: 'x'.repeat(5000) } }); // longer than the quote's column
+    await start();
+    await until('ready');
+    expect((await row()).status).toBe('ready');
+    expect((await bid()).estimate_id).toBeNull();
+  });
+
   test('a read that a newer one replaced never saves its late answer', async () => {
     let finish;
     readDocuments.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
@@ -107,6 +153,57 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     await start();
     await until('failed');
     expect((await call('GET', '')).draft).toMatchObject({ error: 'These files have 300 pages.', answers: [{ value: '$90' }] });
+  });
+
+  describe('Approve', () => {
+    const PRICED = { ...RESULT, requirements: [RESULT.requirements[0]] };
+    let readId;
+    const type = (value) => call('PATCH', '/answer', { read_id: readId, item_id: 'price:per-visit', value });
+    const now = async () => (await call('GET', '')).draft.packet;
+    const approve = async (packet) => call('POST', '/approve', { packet: packet || (await now()).id });
+    beforeEach(async () => { readDocuments.mockResolvedValue(PRICED); await start(); ({ read_id: readId } = await until('ready')); });
+
+    test('is refused while something is missing, for a packet that changed, and on a decided bid', async () => {
+      expect((await approve()).status).toBe(409);
+      await type('$90');
+      const seen = (await now()).id;
+      await type('$95');
+      expect((await approve(seen)).status).toBe(409);
+      expect((await approve('nope')).status).toBe(400);
+      await mockPg('bid_opportunities').where({ id: bidId }).update({ status: 'no_bid' });
+      expect((await approve()).status).toBe(409);
+      expect((await row()).approved_packet).toBeNull();
+    });
+
+    test('holds until an answer changes, an addendum arrives or the files are read again', async () => {
+      await type('$90');
+      expect((await approve()).draft.packet.approved).toBe(true);
+      await type('$95');
+      expect((await now()).approved).toBe(false);
+      await approve();
+      const { first_email_id: emailId } = await mockPg('bid_opportunities').where({ id: bidId }).first();
+      await mockPg('email_attachments').insert({ email_id: emailId, filename: 'addendum.pdf', mime_type: 'application/pdf', size_bytes: 9, gmail_attachment_id: 'att2' });
+      expect((await now()).approved).toBe(false);
+      await approve();
+      expect((await now()).approved).toBe(true);
+      let finish;
+      readDocuments.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+      await start();
+      expect((await approve()).status).toBe(409);
+      finish(PRICED);
+      await until('ready');
+      expect((await now()).approved).toBe(false);
+    });
+
+    test('the packet is a PDF no one may keep a copy of, and it is gone while the gate is off', async () => {
+      const get = () => fetch(`${base}/${bidId}/draft/packet`);
+      const res = await get();
+      expect([res.status, res.headers.get('content-type'), res.headers.get('cache-control')]).toEqual([200, 'application/pdf', 'private, no-store']);
+      expect(Buffer.from(await res.arrayBuffer()).subarray(0, 5).toString()).toBe('%PDF-');
+      delete process.env.GATE_BID_DRAFT;
+      expect((await get()).status).toBe(404);
+      expect((await approve('a'.repeat(64))).status).toBe(404);
+    });
   });
 
   test('an answer is refused when it is a tax ID, belongs to the kit, or was typed on an older draft', async () => {
@@ -147,5 +244,9 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect(await mockPg.schema.hasTable('bid_drafts')).toBe(false);
     await migration.up(mockPg); await migration.up(mockPg);
     expect(await mockPg.schema.hasTable('bid_drafts')).toBe(true);
+    await approvalMigration.up(mockPg); await approvalMigration.up(mockPg);
+    expect(await mockPg.schema.hasColumn('bid_drafts', 'approved_packet')).toBe(true);
+    await approvalMigration.down(mockPg); await approvalMigration.down(mockPg);
+    expect(await mockPg.schema.hasColumn('bid_drafts', 'approved_packet')).toBe(false);
   });
 });

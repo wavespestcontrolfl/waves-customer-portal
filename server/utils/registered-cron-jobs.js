@@ -6,7 +6,7 @@
  * or failing forever in `getScheduledJobHealth()` and `failing-jobs-check.js`.
  *
  * This module scans `server/services`, `server/routes`, and `server/utils`
- * once per process for static `runExclusive('...')` / `recordLeaseFreeJobEnd('...')`
+ * once per process for static `runExclusive('...')` / `runWithHealth('...')` / `recordLeaseFreeJobEnd('...')`
  * / `recordJobStart('...')` / `recordJobEnd('...')` job names and template
  * prefixes (e.g. `data-manager-upload:${...}`), so any retired job disappears
  * from active health alerts automatically.
@@ -19,7 +19,7 @@ const path = require('path');
 const SERVER_ROOT = path.resolve(__dirname, '..');
 const SCAN_DIRS = ['services', 'routes', 'utils'];
 const SCAN_FILES = ['index.js'];
-const CALL_SITES = '(?:runExclusive|recordLeaseFreeJobEnd|recordJobStart|recordJobEnd|recordMissedTick)';
+const CALL_SITES = '(?:runExclusive|runWithHealth|recordLeaseFreeJobEnd|recordJobStart|recordJobEnd|recordMissedTick)';
 const STATIC_JOB_RE = new RegExp(`\\b${CALL_SITES}\\(\\s*['"\`]([a-z0-9:_-]+)['"\`]`, 'gi');
 const DYNAMIC_PREFIX_RE = new RegExp(`\\b${CALL_SITES}\\(\\s*\`([a-z0-9:_-]+)\\$\\{`, 'gi');
 const IDENT_JOB_RE = new RegExp(`\\b${CALL_SITES}\\(\\s*([A-Z][A-Z0-9_]*)\\b`, 'g');

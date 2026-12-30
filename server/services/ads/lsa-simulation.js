@@ -12,10 +12,11 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString } = require('../../utils/datetime-et');
-const { NOT_A_ROUTE_STOP_STATUSES, placedOrLegacySql } = require('../stops-ahead');
+const { placedOrLegacySql } = require('../stops-ahead');
 const { heldSqlGuard } = require('../visit-hold');
 const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('../voice-agent/relay-protocol');
 const { ownsCampaign, _private: { customerId } } = require('./google-lsa');
+const { et, NO_STOP, customerSql, firstSaleSql, oneCustomerOnce } = require('./lsa-paid-leads');
 const P = require('./lsa-practice');
 
 // The approved LSA run (owner 2026-12-18). The simulation follows this fixed plan, never a live setting: a finished
@@ -37,19 +38,6 @@ const CALLS_A_DAY = { enough: 1, few: 0.1 }; // how many calls Google may send; 
 const ORDINARY_PICK = 18; // the pick of callers that stays closest to the middle result over all past two-week stretches
 
 const last10 = (col) => `right(regexp_replace((${col})::text, '\\D', '', 'g'), 10)`;
-const et = (col) => `(${col} at time zone 'America/New_York')`;
-
-// SQL about the lead `ld` of a call. A lead became a customer when it is won and a visit is still on the calendar or an
-// invoice is paid: a won lead that cancelled every visit and paid nothing is not a customer. The first sale is the first
-// visit with a price (a free check does not count), else the first paid invoice.
-const NO_STOP = NOT_A_ROUTE_STOP_STATUSES.map((status) => `'${status}'`).join(', ');
-const visits = (day) => `from scheduled_services s where s.customer_id = ld.customer_id and s.status not in (${NO_STOP}) and (s.track_state is null or s.track_state <> 'cancelled') and s.scheduled_date >= ${day}`;
-const paid = (since) => `from invoices i where i.customer_id = ld.customer_id and i.status = 'paid' and i.created_at >= ${since} - interval '1 day'`;
-const customerSql = (day, since) => `coalesce(ld.status = 'won' and (exists (select 1 ${visits(day)}) or exists (select 1 ${paid(since)})), false)`;
-const firstSaleSql = (day, since) => `coalesce(
-      (select sum(s.estimated_price) ${visits(day)} and s.estimated_price > 0 group by s.scheduled_date order by s.scheduled_date limit 1),
-      (select i.total ${paid(since)} order by i.created_at limit 1), 0)`;
-
 /** New callers since `:since`, in time order: the first call ever of a number that was no customer yet. No LSA calls, and
  * no test calls to the voice assistant and no calls of our technicians to it (as whereNotSandboxCall). */
 const CALLERS_SQL = `
@@ -159,17 +147,6 @@ function practiceAd(pool, ad, today) {
     kind: 'practice', days: shown.map(({ date, darkAt, spend }) => ({ date, darkAt, spend })), calls: recent(calls).map(publicCall), totals: totals(calls),
     open: { calls: recent(open).filter((c) => !bought.has(c.pick)).map(publicCall), totals: totals(open) },
   };
-}
-
-// A new customer who called twice is two paid calls but one customer: only the first call gets the customer and the sale.
-function oneCustomerOnce(rows) {
-  const seen = new Set();
-  return rows.map((row) => {
-    if (!row.won) return row;
-    if (seen.has(row.customer_id)) return { ...row, won: false };
-    seen.add(row.customer_id);
-    return row;
-  });
 }
 
 // Leads are matched every hour, but Google's cost comes at 5:10 and 6:10 AM. So the totals stop at yesterday, and the

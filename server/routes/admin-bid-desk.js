@@ -13,7 +13,8 @@ const { parseETDateTime, validCalendarDate, etParts, etWallClockOccurrences } = 
 const { closeDoneAlerts } = require('../services/bid-desk/close-alerts');
 const { errorTag } = require('../services/bid-kit-log');
 const multer = require('multer');
-const { loadDraft, startDraft, saveAnswer } = require('../services/bid-desk/draft');
+const { loadDraft, startDraft, saveAnswer, draftPacket, approvePacket } = require('../services/bid-desk/draft');
+const { PacketError } = require('../services/bid-desk/packet');
 const { MAX_BYTES } = require('../services/bid-desk/draft-reader');
 const { bidDraftLive } = require('../config/feature-gates');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -515,6 +516,9 @@ const answerSchema = Joi.object({
   value: Joi.string().trim().max(6000).allow('').required(),
 }).unknown(false);
 
+const approveSchema = Joi.object({ packet: Joi.string().hex().length(64).required() }).unknown(false);
+const draftBid = (id) => db('bid_opportunities').where({ id }).first(columnsFor());
+
 const draftUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BYTES, files: 10 } }).array('files', 10);
 function receiveDraftFiles(req, res, next) {
   draftUpload(req, res, (err) => {
@@ -528,7 +532,7 @@ function receiveDraftFiles(req, res, next) {
 
 router.get('/:id/draft', draftGate, async (req, res, next) => {
   try {
-    const bid = await db('bid_opportunities').where({ id: req.params.id }).first('id', 'due_at');
+    const bid = await draftBid(req.params.id);
     if (!bid) return notFound(res);
     return res.json({ draft: await loadDraft(bid) });
   } catch (err) {
@@ -556,8 +560,31 @@ router.patch('/:id/draft/answer', draftGate, async (req, res, next) => {
     if (error) return res.status(400).json({ error: 'Invalid answer' });
     const outcome = await saveAnswer({ bidId: req.params.id, readId: value.read_id, itemId: value.item_id, value: value.value });
     if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
-    const bid = await db('bid_opportunities').where({ id: req.params.id }).first('id', 'due_at');
-    return res.json({ draft: await loadDraft(bid) });
+    return res.json({ draft: await loadDraft(await draftBid(req.params.id)) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// The packet as one PDF, built now. It can hold the W-9, so nothing on the way may keep a copy.
+router.get('/:id/draft/packet', draftGate, async (req, res, next) => {
+  try {
+    const bid = await draftBid(req.params.id);
+    const pdf = bid && await draftPacket(bid);
+    if (!pdf) return notFound(res);
+    return res.set('Cache-Control', 'private, no-store').type('application/pdf').send(pdf);
+  } catch (err) {
+    return err instanceof PacketError ? res.status(409).json({ error: err.message }) : next(err);
+  }
+});
+
+router.post('/:id/draft/approve', draftGate, async (req, res, next) => {
+  try {
+    const { error, value } = approveSchema.validate(req.body || {});
+    if (error) return res.status(400).json({ error: 'Invalid approval' });
+    const outcome = await approvePacket({ bidId: req.params.id, packetId: value.packet, actorId: req.technicianId });
+    if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+    return res.json({ draft: await loadDraft(await draftBid(req.params.id)) });
   } catch (err) {
     return next(err);
   }

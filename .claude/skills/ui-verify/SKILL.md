@@ -1,6 +1,6 @@
 ---
 name: ui-verify
-description: Verify rendered Waves UI changes locally or before PR review — render the page, inspect desktop and mobile screenshots, and exercise changed interactions. Not for server-internal changes that do not affect rendered output.
+description: Verify rendered Waves UI changes locally or before PR review — render the page, inspect desktop and mobile screenshots, and exercise changed interactions. For server changes that do not affect rendered output, use verify.
 ---
 
 # Vision-verify UI changes before review
@@ -12,9 +12,8 @@ Codex on a UI-touching PR:
 
 Identify the changed surfaces, expected behavior, selected checkout,
 target environment, and synthetic test account or fixture before starting.
-Inspect available browser tools before choosing commands. Use an available
-Chrome DevTools or Playwright tool, or the selected checkout's existing
-browser-QA script. Do not assume an MCP declaration means a tool is loaded.
+Admin screens: `qa:admin-shot` (below). Everything else: Playwright, which is
+already installed in cloud sessions, or the checkout's own browser-QA script.
 
 If the required browser, safe backend, or fixture is unavailable, continue
 independent authorized checks and report the exact missing prerequisite.
@@ -50,12 +49,9 @@ It opens the real admin app with a made-up login and saves phone and desktop, li
    server-rendered or backend-dependent pages, against a dev/preview DB.
 3. Admin screens: use `qa:admin-shot` (above), which takes every size and theme. Other
    surfaces: screenshot at TWO widths minimum: desktop (~1440) and mobile (390 —
-   Virginia and the techs live on phones). With Chrome DevTools, use
-   `resize_page` then `take_screenshot` with a distinct `filePath` per width (e.g.
-   `<scratchpad>/desktop-1440.png`, `<scratchpad>/mobile-390.png`) —
-   without `filePath` the image is attached to the tool response only and
-   there is no file to hand to step 6. With another browser tool or script,
-   save equivalent artifacts at both widths.
+   Virginia and the techs live on phones). Save one
+   file per width in the scratchpad (`desktop-1440.png`, `mobile-390.png`) so
+   step 6 has files to attach.
 4. Read the screenshots with vision and check, explicitly:
    - Does the rendered result match what the task asked for?
    - Admin pages: check the [current admin contract](../../../docs/design/admin-ui-consistency-contract.md) at 390 × 844 first, then desktop, in light and dark. Use synthetic data.
@@ -87,18 +83,16 @@ It opens the real admin app with a made-up login and saves phone and desktop, li
 
 ## Additional checks
 
-- **Worst-case data check (folded from `break-ui`):** before finishing a UI edit, inspect the surface with realistic extremes — long names/addresses/emails with no spaces, empty/zero-item states, missing optional fields, `99+` or large counts, and `390px` phone width for overflow/clipping — plus error/retry states.
+- **Worst-case data check:** before finishing a UI edit, inspect the surface with realistic extremes — long names/addresses/emails with no spaces, empty/zero-item states, missing optional fields, `99+` or large counts, and `390px` phone width for overflow/clipping — plus error/retry states.
 - New `top:0` fixed/sticky headers, bottom bars, or full-screen overlays:
   verify safe-area padding on an iPhone-sized viewport — `viewport-fit=cover`
   is global in the standalone PWA and desktop Chrome emulation does NOT
   reproduce notch/status-bar overlap (see waves-design hard lines).
-- When jsdom-only checks aren't enough, a full local stack is workable:
-  scratch `createdb` + `migrate:latest` (~10 min), seed an admin
-  `technicians` row + a customer, run server with `DATABASE_URL`/`JWT_SECRET`
-  + `npm run dev` in `client/`, login via `/api/admin/auth/login` and stash
-  `waves_admin_token` in localStorage. Routing trap: admin Customer 360 is a
-  PANEL at `/admin/customers?customerId=<id>` — `/admin/customers/<id>`
-  lands on `/admin/dashboard` (unknown staff URLs redirect there).
+- A screen that needs the real server and database: open the test app with the
+  `verify` skill. Its made-up admin signs in at `/admin/login`. Routing trap:
+  admin Customer 360 is a PANEL at `/admin/customers?customerId=<id>`;
+  `/admin/customers/<id>` lands on `/admin/dashboard` (unknown staff URLs
+  redirect there).
 - NEVER verify against a real customer's live record — use the staff
   `adminDraftPreview` path or owner-created test records. On a real
   estimate page, frequency-tab clicks POST selection events even in
