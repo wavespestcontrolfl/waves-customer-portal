@@ -6,7 +6,8 @@ const knexLib = require('knex');
 const { randomUUID } = require('crypto');
 const { loadPaidLeads } = require('../services/ads/lsa-paid-leads');
 
-const run = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const run = SKIP ? describe.skip : describe;
 const NOW = new Date('2031-03-12T10:20:00Z');
 
 run('paid Local Services leads on real tables', () => {
