@@ -3,10 +3,10 @@
 // What each lawn product is rated for, with a photo from the Pest ID library, for the lawn Complete sheet (owner 2026-12-30). Staff only, as
 // the library is. The names are the catalog's own `target_pests`; a photo is matched to a name, never the other way round. A name with no
 // photo shows as words.
-const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
+const { photosForSpecies } = require('./species-library-photos');
 
 // The Pest ID entry behind each name labels use. Only the same weed, disease or insect, or for a family name ("Spurge") the one our lawns
-// have. A name that is not here has no photo we can stand behind.
+// have. Each is an approved entry (lawn-target-photos.test.js). A name that is not here has no photo we can stand behind.
 const ENTRIES = {
   'annual bluegrass': 'annual-bluegrass', 'poa annua': 'annual-bluegrass', bahiagrass: 'bahiagrass', chamberbitter: 'chamberbitter',
   chickweed: 'common-chickweed', 'common chickweed': 'common-chickweed', crabgrass: 'crabgrass', dollarweed: 'dollarweed', pennywort: 'dollarweed',
@@ -23,10 +23,7 @@ const ENTRIES = {
 // "Crabgrass (pre-emergent)" is crabgrass: the note says when the product works, not another weed.
 const plainName = (target) => String(target || '').replace(/\s*\([^)]*\)/g, '').trim();
 
-function photoOf(name) {
-  const entry = approvedStaffEntry(ENTRIES[name.toLowerCase()]);
-  return (entry && staffEntry(entry).libraryPhotos[0]) || null;
-}
+const photoOf = (name) => photosForSpecies(ENTRIES[name.toLowerCase()])[0] || null;
 
 /** `[{ name, photo }]` for a catalog row, each name once; [] for a product that is not for lawns or lists nothing. */
 function lawnTargets({ target_pests: targets, service_lines: lines }) {

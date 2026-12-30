@@ -78,6 +78,15 @@ test('a feed, a micronutrient and a soil product share a tank, and a dye goes in
   expect(key('LESCO Tracker Green Spray Indicator Dye', 'adjuvant')).toBe(key('Celsius WG', 'herbicide'));
 });
 
+test('square feet typed for a tank stay when the product they were typed on leaves it', () => {
+  const row = (productId, category, extra = {}) => ({ productId, product: { category }, method: 'broadcast_spray', ...extra });
+  const before = [row('A', 'herbicide', { treatedSqft: '1500' }), row('B', 'herbicide'), row('E', 'fungicide')];
+  const kept = (after) => keepTankGallons(before, after).map(({ productId, treatedSqft }) => [productId, treatedSqft]);
+  expect(kept(before.slice(1))).toEqual([['B', '1500'], ['E', undefined]]);
+  expect(kept([{ ...before[0], treatedSqft: '' }, ...before.slice(1)])).toEqual([['A', ''], ['B', undefined], ['E', undefined]]);
+  expect(kept([before[1], { ...before[2], treatedSqft: '900' }])).toEqual([['B', '1500'], ['E', '900']]);
+});
+
 test('square feet typed for a tank are every product\'s in it, one added later too; gallons picked or an amount entered stand', () => {
   const row = (productId, category, extra = {}) => ({ productId, product: { category }, method: 'broadcast_spray', ...extra });
   const rows = withTankArea([row('A', 'herbicide', { treatedSqft: '1500' }), row('B', 'herbicide'), row('C', 'herbicide', { sprayedGallons: 2 }), row('D', 'herbicide', { amountEntered: true }), row('E', 'fungicide')]);

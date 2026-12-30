@@ -2229,7 +2229,7 @@ function ProductsSection({ ctx, request, newSod = null, weedMix, gov, rows, prod
   // Gallons say nothing of the size, so a size typed before them goes. It stays beside an exact amount (Other).
   const onGallons = ({ row, shown: usage, tank }, patch) => updateRow(row.productId, { ...(tank ? lawnGallonsPatch(usage, tank, patch) : spotGallonsPatch(row, patch)), ...(patch.sprayedGallons && { treatedSqft: '' }) });
   // Square feet typed take the place of gallons picked, and of an amount entered.
-  const onArea = ({ row }, treatedSqft) => updateRow(row.productId, { treatedSqft, sprayedGallons: '', gallonsOther: false, ...(row.amountEntered && { totalAmount: '', amountPicked: false }) });
+  const onArea = ({ row }, treatedSqft) => updateRow(row.productId, { treatedSqft, sprayedGallons: '', gallonsOther: false, ...((row.amountEntered || row.amountPicked) && { totalAmount: '', amountPicked: false }) });
   const onAmount = ({ row, shown: usage }, patch) => updateRow(row.productId, { amountUnit: usage.amountUnit, amountPicked: true, ...patch });
   // The server left the surfactant out of this visit's mix, for the heat.
   const surfactantNote = (row) => (shown && weedMix?.surfactant?.included === false && sameId(row.productId, weedMix.surfactant.productId) ? weedMix.surfactant.note : '');

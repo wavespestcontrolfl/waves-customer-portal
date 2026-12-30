@@ -1212,6 +1212,13 @@ describe('products', () => {
     expect(talak).toMatchObject({ totalAmount: 1.6, amountUnit: 'fl_oz', areaValue: 1500, areaUnit: 'sqft', rate: 1.07 });
     expect(iron.areaValue).not.toBe(1500);
   });
+  test('square feet typed after Other was opened and left empty still set the amount', async () => {
+    await openSheet();
+    amountBlock('Talak 7.9%');
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    fireEvent.change(sqftTreated('Talak 7.9%'), { target: { value: '1500' } });
+    expect(cardAmount('Talak 7.9%')).toBe('1.61 fl oz');
+  });
   test('the lawn\'s own square feet is with the fertilizers only', async () => {
     await openSheet();
     expect(lawnSizeBox()).toBeTruthy();

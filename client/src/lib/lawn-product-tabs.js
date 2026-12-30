@@ -176,6 +176,12 @@ function moved(row, was, rows) {
   return { ...row, ...(isSpot(was) ? {} : { totalAmount: '', amountPicked: false, amountEntered: false }), ...(taken ? { sprayedGallons: '', gallonsOther: false, treatedSqft: '' } : {}) };
 }
 
+// Square feet typed on a product that leaves its tank stay with the products still in it.
+function keepTankArea(before, rows) {
+  const left = before.filter((row) => treatedSqftOf(row) && tankKeyOf(row) && tankKeyOf(sameRow(rows, row) || {}) !== tankKeyOf(row));
+  return left.reduce((kept, gone) => withTankArea([...kept, gone]).slice(0, -1), rows);
+}
+
 /**
  * The rows after a change, each tank still at the gallons picked for it: when the product they were picked on leaves the tank, or gets an
  * amount typed, the others in it keep them. A whole-lawn surfactant is worked out from its tank's, so it never holds any.
@@ -191,5 +197,5 @@ export function keepTankGallons(before, after) {
     if (!key || pickedIn(kept, key)) return kept;
     const takes = (row) => tankKeyOf(row) === key && !row.amountEntered && !row.gallonsOther && (isSpot(row) || !isSurfactant(row.product));
     return kept.map((row) => (takes(row) ? { ...row, sprayedGallons: gone.sprayedGallons, gallonsOther: gone.gallonsOther } : row));
-  }, rows);
+  }, keepTankArea(before, rows));
 }
