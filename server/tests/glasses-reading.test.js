@@ -15,8 +15,8 @@ describe('a rate', () => {
   });
   test.each([
     ['the pest is not named', 'rate for this one'],
-    ['the pest is one the label leaves out', 'brown recluse spiders'],
-    ['only a general word fits', 'bed bugs'],
+    ['the pest is one the label leaves out', 'rate for brown recluse spiders'],
+    ['only a general word fits', 'rate for bed bugs'],
     ['he names another kind of it', 'how much for fire ants'],
   ])('no rate is said when %s', (_label, words) => {
     const { say, ends, asksAloud } = product({ uses: [use('Ants'), use('Spiders (not brown recluse)', '30 g per gallon of water'), use('Chinch bugs')] }, words);
@@ -39,6 +39,14 @@ describe('a rate', () => {
   });
   test('the pest is enough when the use also names the lawn', () => {
     expect(product({ uses: [use('Lawn caterpillars'), use('Lawn white grubs (1+ gal/1k)', '1 oz per gallon of water')] }, 'how much for white grubs').say).toMatch(/^Fixture SC, Lawn white grubs .*: 1 ounce per gallon/);
+  });
+  test.each(['how much Fixture do we have', 'how much Fixture is left', 'what does Fixture cost for ants', 'active ingredient in Fixture', 'tell me about Fixture'])(
+    'another question about the product gets no rate: %s', (words) => {
+      expect(product({ uses: [use('Ants')] }, words)).toBeNull();
+      expect(product({ uses: [use('Ants'), use('Fleas')] }, words)).toBeNull();
+    });
+  test('"how much do I have to mix" is a rate', () => {
+    expect(product({ uses: [use('Ants')] }, 'how much do I have to mix for ants').say).toMatch(/10 grams/);
   });
   test('a limit that does not fit is told of', () => {
     expect(product({ uses: [use('Ants', undefined, { note: 'x'.repeat(300) })] }, 'ants')).toEqual({ say: 'Fixture SC, Ants: 10 grams per gallon of water. More is on your phone.', ends: 'phone' });
@@ -78,6 +86,9 @@ describe('a protocol', () => {
   test('a line with a cost is not said', () => {
     expect(steps(plan([{ month: 'Any', primary: 'Spray\nCosts $12' }]), 'steps')).toEqual({ say: 'Spray. More is on your phone.', ends: 'phone' });
   });
+  test('what a visit costs or how long it takes is not its steps', () => {
+    for (const words of ['what do we charge for a spray visit', 'how long is the spray visit']) expect(steps(plan([{ month: 'Any', primary: 'Spray' }]), words)).toBeNull();
+  });
   test('gear before the other safety rules', () => {
     expect(steps(plan([{ month: 'Any', primary: 'Spray' }], { safety_rules: ['No fog.', 'Gloves on.'] }), 'safety gear').say).toBe('Fixture Protocol, safety. Gloves on. No fog.');
   });
@@ -89,9 +100,10 @@ describe('a pest', () => {
   test('how to recognize it, never the staff notes', () => {
     expect(pest([entry], 'how do I tell a german roach')).toEqual({ say: 'German Cockroach. Small, tan. Two stripes.', ends: null });
   });
-  test('another pest or an article stays on the phone', () => {
+  test('another pest, another question or an article stays on the phone', () => {
     expect(pest([entry], 'what do termites look like')).toBeNull();
-    expect(pest([{ ...entry, category: 'facts' }], 'german roach')).toBeNull();
+    expect(pest([entry], 'how do I treat german roaches')).toBeNull();
+    expect(pest([{ ...entry, category: 'facts' }], 'german roach id')).toBeNull();
     expect(pest([], 'german roach')).toBeNull();
   });
 });

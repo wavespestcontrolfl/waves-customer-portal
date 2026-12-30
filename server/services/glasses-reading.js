@@ -54,7 +54,12 @@ function questionWith(first, choices) {
 const stem = (word) => word.replace(/^cockroach/, 'roach').replace(/s$/, '').replace(/e$/, '').replace(/y$/, 'i');
 const stems = (text) => (String(text).toLowerCase().match(/[a-z]+|\d+/g) || []).map(stem);
 const GEAR = /\b(?:wear|gloves?|goggles|glasses|respirator|mask|ppe|safety|gear|protect\w*)\b/i;
-const RATE = /\b(?:rates?|mix(?:ing)?|how much|amount|ounces?|grams?|gallons?)\b/i;
+// The same lookups answer other questions too: what is in stock, what it costs, what is in it. Those stay on the phone.
+const ANOTHER_SUBJECT = new RegExp(['stock', 'on hand', 'left', 'remaining', '(?:we|i|you)(?: still)? (?:have|got)\\b(?! to)', 'have we', 'did (?:we|i|you)', 'used', 'costs?', 'prices?', 'charge', 'worth', 'pay',
+  '(?:re)?order', 'buy', 'bought', 'ingredients?', 'active', 'moa', 'mode of action', 'irac', 'frac', 'hrac', 'epa', 'registration', 'sds', 'expires?', 'how (?:long|often|many)'].map((word) => `\\b(?:${word})\\b`).join('|'), 'i');
+const YES = /^\W*(?:yes|yeah|yep|sure|ok|okay|right|that one)\b/i;
+const LOOKS = /\b(?:look|looks|identify|identification|id|recogni[sz]e|tell|spot|signs?|know|what(?:'s| is| are))\b/i;
+const RATE = /\b(?:rates?|mix(?:ing)?|how much|amount|ounces?|grams?|gallons?|dose|dosage)\b/i;
 const REENTRY = /\b(?:re-?entry|re-?enter|dry|dries|pets?|kids|children|back (?:in|on|inside))\b/i;
 
 // ── One product ──
@@ -116,18 +121,26 @@ function rateWords({ name, warnings, conditions, yearly_limit: yearly }, use) {
   return saidWithin(`${name}, ${use.use}: ${first}`, [start && amountWords(start), ...limits, water && `Water: ${water}`, ...others]);
 }
 
-function product(result, words) {
-  const { name, uses = [], safety = {}, not_used: notUsed } = result;
-  if (!name) return null;
-  if (notUsed) return saidWithin(`We no longer use ${name}`, []);
-  if (GEAR.test(words)) return safety.ppe ? saidWithin(`${name}: ${safety.ppe}`, [safety.reentry]) : null;
-  if (REENTRY.test(words) && !RATE.test(words) && safety.reentry) return saidWithin(`${name}: ${safety.reentry}`, []);
+/** The rate he asked for, or the question which one. Only when he asks for a rate, names a pest or a place, or says yes to
+ * the one he was offered. */
+function rateOrQuestion(result, words) {
+  const { name, uses = [] } = result;
+  const wanted = RATE.test(words) || YES.test(words) || uses.some(({ use }) => fit(use, new Set(stems(words))));
+  if (!uses.length || !wanted) return null;
   const asked = usesAsked(result, words);
   if (asked.length === 1) return rateWords(result, asked[0]);
-  if (!uses.length) return null;
   const which = (asked.length ? asked : uses).map(({ use }) => use);
   if (which.length === 1) return questionWith(`${name} has one rate here, for ${which[0]}. Is that the one?`, []);
   return questionWith(`${name} has ${which.length} rates${asked.length ? ' for that' : ''}. Which one?`, which);
+}
+
+function product(result, words) {
+  const { name, safety = {}, not_used: notUsed } = result;
+  if (!name || ANOTHER_SUBJECT.test(words)) return null;
+  if (notUsed) return saidWithin(`We no longer use ${name}`, []);
+  if (GEAR.test(words)) return safety.ppe ? saidWithin(`${name}: ${safety.ppe}`, [safety.reentry]) : null;
+  if (REENTRY.test(words) && !RATE.test(words) && safety.reentry) return saidWithin(`${name}: ${safety.reentry}`, []);
+  return rateOrQuestion(result, words);
 }
 
 // ── One visit of a protocol ──
@@ -165,7 +178,7 @@ function visitByName(visits, words) {
 
 function protocol({ protocol: plan }, words) {
   const visits = (plan?.visits || []).filter((visit) => linesOf(visit).length);
-  if (!visits.length) return null;
+  if (!visits.length || ANOTHER_SUBJECT.test(words)) return null;
   if (GEAR.test(words)) {
     const rules = plan.safety_rules || [];
     const gear = rules.filter((rule) => GEAR.test(rule));
@@ -185,7 +198,7 @@ function protocol({ protocol: plan }, words) {
 /** Only the approved Pest ID entry, only its "How to recognize" line: the lines beside it can be staff notes. */
 function pest({ results }, words) {
   const [first] = results || [];
-  if (first?.category !== 'pest_id') return null;
+  if (first?.category !== 'pest_id' || !LOOKS.test(words) || ANOTHER_SUBJECT.test(words)) return null;
   const title = first.title.replace(/\s*\([^()]*\)/g, '');
   const asked = new Set(stems(words));
   if (!stems(title).some((word) => word !== 'bug' && asked.has(word))) return null;
