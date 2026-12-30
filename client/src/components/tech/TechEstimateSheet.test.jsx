@@ -366,7 +366,7 @@ describe('refusals', () => {
     open();
     pick('Recurring pest control');
     getPrice();
-    expect(await screen.findByText('Something went wrong. Try again.')).toBeInTheDocument();
+    expect(await screen.findByText('Could not get the price. Try again.')).toBeInTheDocument();
   });
 
   it('the card shows the address the visit itself carries (a second home)', () => {
@@ -387,7 +387,25 @@ describe('refusals', () => {
     open();
     pick('Recurring pest control');
     getPrice();
-    expect(await screen.findByText('Something went wrong. Try again.')).toBeInTheDocument();
+    expect(await screen.findByText('Could not get the price. Try again.')).toBeInTheDocument();
+  });
+
+  it('a save whose answer was lost does not say it failed, and Save sends the same draft id again', async () => {
+    reply('POST /price', 200, READY);
+    open();
+    pick('Recurring pest control');
+    getPrice();
+    await screen.findByText('This estimate is ready. Save it.');
+    const normal = fetch.getMockImplementation();
+    fetch.mockImplementationOnce(async (...args) => { reply('POST /', 200, SAVED); await normal(...args); throw new TypeError('Failed to fetch'); });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('The app cannot tell if this saved. Tap Save again. It will not save twice.')).toBeInTheDocument();
+    reply('POST /', 200, SAVED);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/^Saved\./);
+    const saves = calls.filter((c) => c.method === 'POST' && c.path === '/');
+    expect(saves).toHaveLength(2);
+    expect(saves[1].body.clientDraftId).toBe(saves[0].body.clientDraftId);
   });
 
   it('409 price_changed prices the quote again by itself, with a new id, and asks him to look', async () => {

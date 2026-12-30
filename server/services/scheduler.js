@@ -1341,6 +1341,13 @@ async function runGoogleLsaSyncTick() {
   } catch (err) {
     logger.error(`Google Local Services sync failed: ${err.message}`);
   }
+  // The Local Services agent (GATE_LSA_GAP_FILL, off = nothing runs), before the 5:30 email that tells what it did.
+  if (require('../config/feature-gates').lsaGapFillMode() === 'off') return;
+  try {
+    await runExclusive('lsa-gap-fill', () => require('./ads/lsa-gap-fill').runLsaGapFill());
+  } catch (err) {
+    logger.error(`Local Services agent failed: ${err.message}`);
+  }
 }
 
 function initScheduledJobs() {
@@ -4207,8 +4214,8 @@ function initScheduledJobs() {
   // row's email_sent_at is the second guard).
   // =========================================================================
   cron.schedule('20 6 1-7 * *', async () => {
-    const { rateReviewLive } = require('../config/feature-gates');
-    if (!rateReviewLive()) return;
+    require('./price-study-monthly').priceStudyTick();
+    if (!require('../config/feature-gates').rateReviewLive()) return;
     logger.info('Running: rate review monthly batch');
     try {
       await runExclusive('rate-review-monthly', async () => {
@@ -11220,6 +11227,8 @@ function runDuplicatesEmailTick() {
 // even when GATE_CRON_JOBS is off — matching the behavior of the legacy
 // 15-min setInterval that previously lived in server/index.js.
 function initBankingSync() {
+  // Also ungated by GATE_CRON_JOBS: the one-time call move test has its own gate and does nothing without it.
+  require('./call-move-replay').startCallMoveReplay();
   cron.schedule('0 8,20 * * *', async () => {
     try {
       const StripeBanking = require('./stripe-banking');

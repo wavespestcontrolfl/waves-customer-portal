@@ -1,9 +1,11 @@
 // What the lawn Complete sheet shows under a product: the catalog's own targets, each with a Pest ID photo when we have one.
 const { ENTRIES, lawnTargets } = require('../services/lawn-target-photos');
-const { approvedStaffEntry, staffEntry } = require('../services/species-staff-entry');
+const { getEntry } = require('../services/species-catalog');
+const { photosForSpecies } = require('../services/species-library-photos');
+const { approvedStaffEntry } = require('../services/species-staff-entry');
 
-test('every name it knows is an approved Pest ID entry with a photo', () => {
-  const missing = Object.entries(ENTRIES).filter(([, slug]) => !approvedStaffEntry(slug) || !staffEntry(approvedStaffEntry(slug)).libraryPhotos.length);
+test('every name it knows has a photo, and none is of a Pest ID entry still in draft', () => {
+  const missing = Object.entries(ENTRIES).filter(([, slug]) => !photosForSpecies(slug).length || (getEntry(slug) && !approvedStaffEntry(slug)));
   expect(missing).toEqual([]);
 });
 
