@@ -75,11 +75,15 @@ async function suggestFix(actor, { id, ...input }, conn = db) {
 }
 
 async function fixShipped(_actor, { id }, conn = db) {
-  const row = UUID.test(String(id)) && await conn('ai_fix_proposals').where({ id, status: 'pr_open', owner_answer: 'yes' }).first('suggestion');
-  if (!row) return { error: 'The owner has not approved an open fix with that id. Use list_fixes.', code: 'not_found' };
-  const { commit } = row.suggestion;
-  await transitionProposal({ dbi: conn, id, to: 'shipped', fields: { reviewed_commit: commit, shipped_version: commit.slice(0, 12) }, by: 'claude:fix_shipped' });
-  return { saved: true };
+  // Held while it is marked, so a newer suggestion cannot take this one's yes.
+  const shipped = UUID.test(String(id)) && await conn.transaction(async (trx) => {
+    const row = await trx('ai_fix_proposals').where({ id, status: 'pr_open', owner_answer: 'yes' }).forUpdate().first('suggestion');
+    if (!row) return false;
+    const { commit } = row.suggestion;
+    await transitionProposal({ dbi: trx, id, to: 'shipped', fields: { reviewed_commit: commit, shipped_version: commit.slice(0, 12) }, by: 'claude:fix_shipped' });
+    return true;
+  });
+  return shipped ? { saved: true } : { error: 'The owner has not approved an open fix with that id. Use list_fixes.', code: 'not_found' };
 }
 
 const input = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });

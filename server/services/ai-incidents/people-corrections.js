@@ -39,6 +39,9 @@ const save = (conn, rows) => conn('ai_incidents').insert(rows.map(({ mode, key, 
   summary: right ? null : SUMMARIES[mode], adjudication: JSON.stringify({ rule: evidenceType, staff_user_id: by || null }), schema_version: SCHEMA_VERSION,
 }))).onConflict().ignore();
 
+const creatingCall = (conn, customerId) => conn('call_log').where({ customer_id: customerId })
+  .whereRaw("metadata->>'created_customer_id' = ?", [String(customerId)]).first('id', 'created_at');
+
 // What each question is about, as [failure mode, incident keys].
 const ABOUT = {
   mixed_up_caller: ({ call_id: call }) => ['wrong_phone', [String(call)]],
@@ -46,10 +49,12 @@ const ABOUT = {
   repeated_leads: ({ lead_ids: leads }) => ['repeated_leads', leads.slice(1).map((id) => `lead:${id}`)],
 };
 
-/** In the caller's transaction: the tap and what it teaches are saved together. */
+/** In the caller's transaction: the tap and what it teaches are saved together. A wrong phone belongs to the call that made the
+ * customer, as in recordCustomerFix, even when a later call raised the question. */
 async function recordOwnerAnswer(conn, { key, kind, refs, at, answer, by }) {
   if (!ABOUT[kind]) return;
-  const [mode, keys] = ABOUT[kind](refs);
+  const maker = kind === 'mixed_up_caller' && await creatingCall(conn, refs.customer_id);
+  const [mode, keys] = ABOUT[kind](maker ? { call_id: maker.id } : refs);
   await save(conn, keys.map((incident, i) => ({ mode, key: incident, evidenceType: 'owner_answer', evidenceId: `${key}:${i}`, by, at, right: answer === 'right' })));
 }
 
@@ -64,7 +69,7 @@ async function quietly(what, work) {
 const recordCustomerFix = ({ before, after, by, now = new Date(), conn = require('../../models/db') }) => quietly('customer fix', async () => {
   const modes = changedModes(before, after);
   if (!modes.length || now - new Date(before.created_at) > COUNTS_FOR_MS) return;
-  const call = await conn('call_log').where({ customer_id: before.id }).whereRaw("metadata->>'created_customer_id' = ?", [String(before.id)]).first('id', 'created_at');
+  const call = await creatingCall(conn, before.id);
   if (!call) return;
   await save(conn, modes.map((mode) => ({ mode, key: String(call.id), evidenceType: 'staff_customer_fix', evidenceId: `${call.id}:${mode}`, by, at: call.created_at })));
 });

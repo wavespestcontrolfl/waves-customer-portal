@@ -47,10 +47,11 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await incidents()).toEqual([]);
   });
 
-  test('a mistake the owner and staff both report counts once', async () => {
-    const { customer, call } = await fromCall();
+  test('a mistake the owner and staff both report counts once, even when a later call raised the question', async () => {
+    const { customer } = await fromCall();
+    const [later] = await conn('call_log').insert({ customer_id: customer.id, direction: 'inbound', from_phone: customer.phone }).returning('id');
+    await recordOwnerAnswer(conn, { key: `caller:${customer.id}`, kind: 'mixed_up_caller', refs: { customer_id: customer.id, call_id: later.id }, answer: 'wrong' });
     await fix(customer, { phone: '+15550700099' });
-    await recordOwnerAnswer(conn, { key: `caller:${customer.id}`, kind: 'mixed_up_caller', refs: { call_id: call.id }, answer: 'wrong' });
     await fix({ ...customer, phone: '+15550700099' }, { phone: '+15550700098' });
     expect(await modes()).toEqual(['wrong_phone']);
   });
@@ -76,7 +77,7 @@ const SKIP = !process.env.DATABASE_URL;
   test('five corrections of one kind become a proposal that says people confirmed it', async () => {
     for (let i = 0; i < 5; i += 1) await fix((await fromCall()).customer, { phone: `+1555070010${i}` });
     await proposeFromIncidents({ dbi: conn, area: 'calls', promptVersion: null, minEvidence: 5, now: new Date(Date.now() + 1000) });
-    const [proposal] = await conn('ai_fix_proposals').where({ surface: 'call_records' });
+    const [proposal] = await conn('ai_fix_proposals').where({ surface: 'call_records', failure_mode: 'wrong_phone' });
     expect(proposal).toMatchObject({ failure_mode: 'wrong_phone', fix_kind: 'tool', evidence_count: 5 });
     expect(proposal.proposal).toContain('Confirmed by the owner or staff.');
   });

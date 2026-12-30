@@ -199,3 +199,12 @@ test('a suggested fix sits under Approvals; Approve is saved for that commit and
   expect(screen.queryByText(fix.title)).not.toBeInTheDocument();
   expect(sent()).toEqual([['answer', { key: 'fix:1:abc', answer: 'yes' }]]);
 });
+
+test('a suggested fix can be answered while the list of requests cannot be read', async () => {
+  const fix = { key: 'fix:1:abc', kind: 'fix', title: 'One lead for one caller?', fact: '5 mistakes', from: 'Two', to: 'One', rows: [] };
+  serve([], { 'waiting?from=claude': 'Down' }, [], { fixes: [fix], questions: [], audits: [] });
+  page();
+  await press(`Review: ${fix.title}`);
+  await press('Approve');
+  await waitFor(() => expect(sent()).toEqual([['answer', { key: 'fix:1:abc', answer: 'yes' }]]));
+});

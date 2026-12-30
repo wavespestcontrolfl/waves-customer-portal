@@ -74,10 +74,11 @@ const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(check
 const answeredItem = (check) => ({ id: check.id, title: check.what, fact: check.answer });
 const without = (id, key = "id") => (list) => list.filter((one) => one[key] !== id);
 
-// `items` have a Review button; `quiet` ones are only read. A suggested fix comes from the board, so it is `held` until that answers.
+// `items` have a Review button; `quiet` ones are only read. Requests and fixes share a section but not a read, so each row is held by its own.
 function sectionsOf({ requests, checks, board }) {
   return [
-    { title: "Approvals", read: requests, items: [...(requests.value || []), ...(board.value?.fixes || []).map((fix) => ({ ...fixItem(fix), held: !board.known }))],
+    { title: "Approvals", read: requests, held: !requests.known && !board.known,
+      items: [...(requests.value || []).map((item) => ({ ...item, held: !requests.known })), ...(board.value?.fixes || []).map((fix) => ({ ...fixItem(fix), held: !board.known }))],
       leave: (id) => board.change((was) => ({ ...was, fixes: without(id, "key")(was.fixes) })) },
     { title: "Promises", read: checks, items: (checks.value?.needsYou || []).map(promiseItem), quiet: (checks.value?.waiting || []).map(comingUp),
       leave: (id) => checks.change((was) => ({ ...was, needsYou: without(id)(was.needsYou) })) },
@@ -86,7 +87,7 @@ function sectionsOf({ requests, checks, board }) {
     { title: "Audits", read: board, items: (board.value?.audits || []).map(auditItem),
       leave: (id) => board.change((was) => ({ ...was, audits: without(id, "key")(was.audits) })) },
     { title: "Answered", read: checks, items: [], quiet: (checks.value?.answered || []).map(answeredItem) },
-  ];
+  ].map((section) => ({ held: !section.read.known, ...section }));
 }
 
 // Every list is drawn together, so a late one never moves a button of another.
@@ -95,9 +96,9 @@ function WaitingSections({ sections, busy, onReview }) {
   const shown = sections.filter(({ items, quiet = [] }) => items.length + quiet.length);
   if (!reads.every(({ answered }) => answered)) return <PhoneListLoading>Loading requests…</PhoneListLoading>;
   if (!shown.length) return reads.every(({ known, error }) => known && !error) ? <AllDone /> : null;
-  const firstHeld = shown.find(({ read }) => !read.known);
+  const firstHeld = shown.find(({ held }) => held);
   return shown.map((section) => (
-    <HoldUntilFresh key={section.title} held={!section.read.known} noted={section !== firstHeld}>
+    <HoldUntilFresh key={section.title} held={section.held} noted={section !== firstHeld}>
       <section aria-label={section.title}>
         <h2 className="mb-2 mt-0 text-16 font-semibold text-ink-primary">{section.title}</h2>
         <RowList>
@@ -124,7 +125,7 @@ export default function ApprovalsPage() {
   const [open, setOpen] = useState(null);
   const [busy, setBusy] = useState("");
   const sections = sectionsOf({ requests, checks, board });
-  const next = open && nextAfter(sections.flatMap(({ read, items }) => (read.known ? items.filter(({ held }) => !held) : [])), open.item);
+  const next = open && nextAfter(sections.flatMap((section) => (section.held ? [] : section.items.filter(({ held }) => !held))), open.item);
 
   // A card ends after 10 minutes. One that ended is made again at the tap, from the records as they are now.
   const review = async (item) => {
