@@ -145,7 +145,7 @@
 /* Fade the side that still has buttons, so a cut-off one reads as "swipe", not
    as a broken screen (owner 2026-12-22). A row that fits has no scroll range,
    so its fade stays off; a browser without scroll timelines shows no fade.
-   Every sliding row of tabs, buttons or boxes in the admin app has it (owner 2026-12-30). A row with
+   Every sliding row of tabs, buttons, boxes or chart cards in the admin app has it (owner 2026-12-30). A row with
    none of these classes takes `u-edge-fade`. */
 @property --slider-fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --slider-fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
