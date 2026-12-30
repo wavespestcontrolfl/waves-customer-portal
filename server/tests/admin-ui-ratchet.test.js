@@ -40,6 +40,7 @@ test.each([
   ['help-text', '<Field help={open ? "Count a clump as one palm." : ""} />'],
   ['help-text', '<Row caption={"Goes to the payer " + "once it is sent"} />'],
   ['help-text', '<Field help={<>Each riser <b>carries</b> one nozzle.</>} />'],
+  ['help-text', "const copy = { help: 'Each riser carries one nozzle.' }"],
 ])('sees %s in %s', (rule, source) => { expect(found(source)).toEqual([rule]); });
 
 test.each([
@@ -116,6 +117,16 @@ describe('a change may only lower the counts', () => {
     const button = (does) => `<Button variant="danger" onClick={${does}} />`;
     const big = { file: 'Big.jsx', before: button('a'), after: button('b') };
     expect(addedAdminUi([big, { file: 'New.jsx', before: null, after: button('a') }])).toEqual([expect.objectContaining({ file: 'New.jsx' })]);
+  });
+
+  test('two files can give to one new file, in either order', () => {
+    const lines = (...names) => `<>${names.map((name) => `<p>${name} — reload</p>`).join('')}</>`;
+    const a = { file: 'A.jsx', before: lines('x', 'y'), after: lines('z') };
+    const b = { file: 'B.jsx', before: lines('x'), after: lines() };
+    const both = { file: 'New.jsx', before: null, after: lines('x', 'y') };
+    expect(addedAdminUi([a, b, both])).toEqual([]);
+    expect(addedAdminUi([b, a, both])).toEqual([]);
+    expect(addedAdminUi([a, both])).toHaveLength(1);
   });
 
   test('swapping one kind for another is still a gain', () => {

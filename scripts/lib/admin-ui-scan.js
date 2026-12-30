@@ -37,6 +37,8 @@ const RULES = {
 const EMOJI = /\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|[\u26A0\u2705\u274C]/gu;
 const YELLOW_BOX = /(?:^|[\s:!])(?:bg-(?:amber|yellow|orange)-(?:50|[123]00)|bg-warn-bg|bg-waves-gold-light|waves-tint-warn)(?![\w-])|--[a-z-]*warn-bg(?![\w-])/g;
 const HELP_PROP = /^(?:description|subtitle|help|helpText|helper|hint|caption|intro|blurb|explain)$/;
+// In an object, `description` and the others are often saved data, so only the names that always mean help count there.
+const HELP_KEY = /^(?:help|helpText|hint)$/;
 const HELP_WORDS = 5;
 const POPUPS = new Set(['alert', 'confirm', 'prompt']);
 const COMPARE = new Set(['==', '===', '!=', '!==', 'in']);
@@ -171,11 +173,12 @@ function valueRules(node, ancestors) {
   if (node.type !== 'JSXAttribute' && node.type !== 'ObjectProperty') return [];
   const name = nameOf(node.type === 'JSXAttribute' ? node.name : node.key);
   const values = results(node.value);
+  const helps = node.type === 'JSXAttribute' ? HELP_PROP : HELP_KEY;
   if (name === 'variant') return [values.some((value) => /^(?:secondary|danger)$/.test(textOf(value) ?? '')) && 'old-button'];
   if (name === 'fontSize' && node.type === 'ObjectProperty') {
     return [isPageStyle(ancestors) && values.some((value) => (pixels(value) ?? 14) < 14) && 'small-text'];
   }
-  return [node.type === 'JSXAttribute' && HELP_PROP.test(name) && longestText(node.value) >= HELP_WORDS && 'help-text'];
+  return [helps.test(name) && longestText(node.value) >= HELP_WORDS && 'help-text'];
 }
 
 /** Removes the first entry with this text from the list and gives it back. */
@@ -220,12 +223,14 @@ function addedAdminUi(changes) {
     const files = scanned.map((entry) => ({
       ...entry, was: entry.was.filter((hit) => hit.rule === rule), now: entry.now.filter((hit) => hit.rule === rule),
     }));
-    // A file gives away at most what it lost. Rewording a break does not make room for a copy of the old one.
-    const givers = files.map(({ was, now }) => {
+    // Files with fewer than before give away the text they lost, and no more pieces than they lost, so the total never grows.
+    const givers = files.filter(({ was, now }) => now.length < was.length);
+    const gone = givers.flatMap(({ was, now }) => {
       const still = now.map(({ text }) => ({ text }));
-      return { left: was.length - now.length, gone: was.filter(({ text }) => !take(still, text)) };
+      return was.filter(({ text }) => !take(still, text));
     });
-    const cameFromAnother = ({ text }) => givers.some((giver) => giver.left > 0 && take(giver.gone, text) && giver.left--);
+    let left = sum(givers.map(({ was, now }) => was.length - now.length));
+    const cameFromAnother = ({ text }) => left > 0 && take(gone, text) && left--;
     return files.flatMap(({ file, isNew, was, now }) => {
       if (now.length <= was.length || (isNew && now.every(cameFromAnother))) return [];
       return [{ file, rule, was: was.length, lines: now.map((hit) => hit.line) }];
