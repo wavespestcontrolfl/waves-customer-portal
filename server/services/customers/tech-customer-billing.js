@@ -18,6 +18,7 @@ const { openBalanceSummary } = require('../open-balance');
 const { resolveForInvoice } = require('../payer');
 const { loadLivePayerLinkage } = require('../payer-linkage');
 const { listCustomerPrepaidPlans } = require('../prepaid-series');
+const { collectStoredAccessCodes, redactFreeTextAccessCodes } = require('../technician-visit-scope');
 const { namedToTechnicians } = require('../tech-own-estimates');
 const { techHandlesBilling, techPaymentHistory } = require('../tech-billing');
 const { mapEstimateFor360, mapInvoiceFor360, mapBillingSummaryFor360, mapPrepaidPlanFor360 } = require('./serialize-customer-360');
@@ -70,23 +71,36 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
   };
 }
 
-// With one time offered in place of the plan, its price is not the stored total (tech-own-estimates.js) unless the customer
-// took it: accepting one time saves the price they took.
-const withoutOpenPrice = (estimate) => (estimate.show_one_time_option && estimate.accepted_service_mode !== 'one_time'
-  ? { ...estimate, onetime_total: null, oneTimePriceHeld: true } : { ...estimate, oneTimePriceHeld: false });
+// A total of zero is a price still to be set. With one time offered in place of the plan, its price is not the stored total
+// (tech-own-estimates.js) unless the customer took it: accepting one time saves the price they took. Written text can hold a
+// gate code, which stays with the visit.
+function techEstimate(estimate, codes) {
+  const oneTimePriceHeld = estimate.show_one_time_option === true && estimate.accepted_service_mode !== 'one_time';
+  const price = (value) => (Number(value) > 0 ? value : null);
+  return pick({
+    ...estimate, oneTimePriceHeld,
+    service_interest: redactFreeTextAccessCodes(estimate.service_interest, codes),
+    monthly_total: price(estimate.monthly_total), annual_total: price(estimate.annual_total),
+    onetime_total: oneTimePriceHeld ? null : price(estimate.onetime_total),
+    priceReferences: estimate.priceReferences.map((line) => ({ ...line, name: redactFreeTextAccessCodes(line.name, codes) })),
+  }, ESTIMATE_FIELDS);
+}
 
 // A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
-async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps) {
-  const [cards, payer, estimates] = await Promise.all([
+async function techCustomerAccount(req, customer, estimateDeps) {
+  const { id, payer_id: payerId } = customer;
+  const [cards, payer, prefs, estimates] = await Promise.all([
     db('payment_methods').where({ customer_id: id }).whereRaw("LOWER(COALESCE(method_type, '')) = 'card'")
       .orderBy('is_default', 'desc').orderBy('created_at', 'desc'),
     resolveForInvoice({ customer: { id, payer_id: payerId }, throwOnError: true }),
+    db('property_preferences').where({ customer_id: id }).first(),
     namedToTechnicians(db('estimates').where({ customer_id: id }), 'estimates').whereRaw("status IS DISTINCT FROM 'declined'").orderBy('created_at', 'desc'),
   ]);
+  const codes = collectStoredAccessCodes(prefs, customer);
   return {
     cards: cards.map((card) => pick(card, CARD_FIELDS)),
     payerName: payer.payerId ? payer.snapshot.display_name || 'Someone else (no name saved)' : null,
-    estimates: estimates.map((estimate) => pick(withoutOpenPrice(mapEstimateFor360(estimate, estimateDeps)), ESTIMATE_FIELDS)),
+    estimates: estimates.map((estimate) => techEstimate(mapEstimateFor360(estimate, estimateDeps), codes)),
     canOpenEstimates: require('./tech-customer-history').mayOpenEstimates(req),
   };
 }

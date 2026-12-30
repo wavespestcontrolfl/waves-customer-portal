@@ -284,6 +284,16 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         .toEqual([404, 404, 404, 404, 404, 404]);
     });
 
+    test('a gate code written into an estimate stays with the visit, and a price still to be set is not $0', async () => {
+      const id = await billedClient(mockStaff);
+      await trx('property_preferences').insert({ customer_id: id, property_gate_code: 'Heron77' });
+      await trx('estimates').where({ customer_id: id }).update({ service_interest: 'Mosquito, gate Heron77', monthly_total: 0, onetime_total: 0 });
+      const [estimate] = (await call(`/${id}`)).body.estimates;
+      expect(estimate.service_interest).toMatch(/^Mosquito/);
+      expect(estimate).toMatchObject({ monthly_total: null, onetime_total: null });
+      expect(JSON.stringify(estimate)).not.toMatch(/Heron77/);
+    });
+
     test('a payer switched off by the office no longer pays, so is not named', async () => {
       const id = await billedClient(mockStaff);
       await trx('payers').update({ active: false }).whereIn('id', trx('customers').where({ id }).select('payer_id'));
