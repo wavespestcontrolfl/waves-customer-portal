@@ -24,6 +24,7 @@ const MAX_RECORD_BYTES = 1024 * 1024;
 const LISTS_A_RUN = 10;
 const READS_A_RUN = 200;
 const PAUSE_MS = 250;
+const MAX_MISSES = 3;
 const LIST_DAYS = 30;
 const LISTED_FOR_DAYS = 45;
 const PRICE_DAYS = 14;
@@ -101,6 +102,18 @@ async function readJson(path, maxBytes, read) {
   return payload;
 }
 
+// One EPA does not answer for is left for tomorrow, so it never holds up the rest. After a few, EPA itself is down: stop.
+async function attempt(context, readOne) {
+  try {
+    await readOne();
+    return true;
+  } catch (err) {
+    context.misses += 1;
+    if (context.misses >= MAX_MISSES) throw err;
+    return false;
+  }
+}
+
 async function readRecord(registration, { conn, now, read }) {
   const facts = factsOf(await readJson(`ppls/${registration}`, MAX_RECORD_BYTES, read), registration);
   await conn(TABLE).insert({ registration, facts: JSON.stringify(facts), read_at: now }).onConflict('registration').merge(['facts', 'read_at']);
@@ -123,7 +136,7 @@ async function readLists(pcs, context) {
   const readOn = JSON.parse(saved?.value || '{}');
   const due = pcs.filter((pc) => !readOn[pc] || new Date(readOn[pc]) < addETDays(now, -LIST_DAYS)).slice(0, LISTS_A_RUN);
   for (const pc of due) {
-    await readList(pc, context);
+    if (!(await attempt(context, () => readList(pc, context)))) continue;
     readOn[pc] = now.toISOString();
     await conn('system_settings').insert({ key: LISTS_KEY, value: JSON.stringify(readOn), category: 'price_scan', description: 'When the price check last read EPA\'s product list of each ingredient' })
       .onConflict('key').merge(['value']);
@@ -147,9 +160,9 @@ const listedWith = (conn, product, now) => conn(TABLE).whereRaw('listed_pcs @> ?
 /** Reads a day's share of EPA: our own products' records, their ingredients' lists, then the products on those lists. */
 async function readEpa(spend, { conn, now, read, reads = READS_A_RUN }) {
   let left = reads;
-  const context = { conn, now, read };
+  const context = { conn, now, read, misses: 0 };
   for (const { registration } of (await loadBought(conn, spend)).filter((row) => !row.isRead).slice(0, left)) {
-    await readRecord(registration, context);
+    await attempt(context, () => readRecord(registration, context));
     left -= 1;
   }
   const bought = (await loadBought(conn, spend)).filter((product) => pcsOf(product).length);
@@ -157,7 +170,7 @@ async function readEpa(spend, { conn, now, read, reads = READS_A_RUN }) {
   for (const product of bought) {
     if (left <= 0) break;
     const unread = await listedWith(conn, product, now).whereNull('read_at').orderBy('registration').limit(left).pluck('registration');
-    for (const registration of unread) await readRecord(registration, context);
+    for (const registration of unread) await attempt(context, () => readRecord(registration, context));
     left -= unread.length;
   }
   return reads - left;

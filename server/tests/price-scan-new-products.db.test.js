@@ -87,6 +87,15 @@ describeDb('cheaper products we do not carry', () => {
     expect(await lookUp(later(50))).toEqual([]);
   });
 
+  test('a record EPA does not answer for does not hold up the ones after it', async () => {
+    const answer = read.getMockImplementation();
+    epa.push(record('1111-1', 'BROKEN SC'));
+    read.mockImplementation(async (url) => { if (url.endsWith('/1111-1')) throw new Error('down'); return answer(url); });
+    expect(await names()).toEqual(['QUILLMARK SC']);
+    read.mockImplementation(answer);
+    expect(await names()).toEqual(['BROKEN SC', 'QUILLMARK SC']);
+  });
+
   test('EPA not answering keeps what was read before', async () => {
     await lookUp();
     read.mockRejectedValue(new Error('down'));
