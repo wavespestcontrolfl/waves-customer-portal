@@ -72,9 +72,9 @@ describe('staff Pest ID pictures', () => {
     expect(photosForSpecies('ghost-ant')[0].closeRelative).toBeNull();
   });
 
-  test('only the staff reference route and the staff entry read the pictures, and the catalog entries never carry them', () => {
+  test('only the staff reference route, the staff entry and the staff lawn sheet read the pictures, and the catalog entries never carry them', () => {
     const readers = sourceFiles(SERVER).filter((f) => /species-library-photos|'data', 'pest-id-photos'|data\/pest-id-photos/.test(fs.readFileSync(f, 'utf8')));
-    expect(readers.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/species-library-photos.js', 'services/species-staff-entry.js']);
+    expect(readers.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/lawn-target-photos.js', 'services/species-library-photos.js', 'services/species-staff-entry.js']);
     expect(catalog.listEntries().filter((e) => 'photos' in e)).toEqual([]);
   });
 });
