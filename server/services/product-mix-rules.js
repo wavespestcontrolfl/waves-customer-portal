@@ -397,8 +397,9 @@ function evaluatePair(first, second, rules, notesById) {
   // background only: listed as an older note with no verdict. A note on a row changed after the rule (or with no date
   // to compare) keeps its Caution, and so does a do-not-mix item (do_not_tank_mix_with).
   const rowOf = (pid) => (String(pid).toLowerCase() === xid ? x : y);
-  // Once a product's label is read (config/product-label-facts.js), its free-text note about something else says nothing of this pair.
-  const aside = (note) => !pairRule && note.field === 'compatibility_notes' && labelFacts(rowOf(note.productId).epa_reg_number);
+  // A note its label facts already carry (config/product-label-facts.js) is not said again. Any other note keeps its Caution.
+  const carried = ({ epa_reg_number: epa, compatibility_notes: text }) => String(text).trim() === labelFacts(epa)?.noted;
+  const aside = (note) => !pairRule && note.field === 'compatibility_notes' && carried(rowOf(note.productId));
   const catalog = [...notesById.get(xid), ...notesById.get(yid)].filter((note) => !aside(note)).map((note) => (pairRule && note.field === 'compatibility_notes' && olderThan(rowOf(note.productId), pairRule)
     ? { ...note, kind: 'catalog_note', ruleId: null, jarTestRequired: false, verdict: null, reason: `Catalog note (older): ${note.reason}` }
     : { kind: 'catalog', ruleId: null, jarTestRequired: false, ...note }));

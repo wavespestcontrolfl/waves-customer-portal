@@ -80,17 +80,21 @@ function lawnMonth(month) {
 // The amount is the guide's own, never rounded up past the most a label allows. A third of an ounce is cut to two places.
 const exact = (amount) => (Number(amount?.toFixed(4)) === amount ? amount : Math.floor(amount * 100) / 100);
 const BY_AREA = /^([\d.]+)(?:, [\d.]+)* or ([\d.]+) lb per 1,000 sq ft/;
+// Two doses for two kinds of plant (DiPel): each says which.
+const forPlants = (rates, linesFor) => rates.flatMap((rate) => linesFor(rate).map((line) => (rates.length > 1 ? `${rate.where}: ${line}` : line)));
 function treeRow({ name, picture, note, rates, how, stop, limits }) {
-  const spray = rates.find(({ perGallon }) => perGallon)?.perGallon;
-  const doses = rates.map(({ dose }) => dose).filter(Boolean);
-  const [, low, high] = doses[0]?.match(BY_AREA) || [];
-  const value = spray ? range(exact(spray.amount), spray.amountMax && exact(spray.amountMax), spray.unit) : low && range(low, high, 'lb');
-  return { name, picture, note: low ? `${note}, per 1,000 sq ft` : note, value: value || 'By size', amount: rulesOf(...doses), how, stop, limits };
+  const spray = rates.find(({ perGallon }) => perGallon);
+  const amount = forPlants(rates, ({ dose }) => rulesOf(dose));
+  const [, low, high] = rates.find(({ dose }) => dose)?.dose.match(BY_AREA) || [];
+  const { perGallon } = spray || {};
+  const value = perGallon ? range(exact(perGallon.amount), perGallon.amountMax && exact(perGallon.amountMax), perGallon.unit) : low && range(low, high, 'lb');
+  const plants = spray && rates.length > 1 ? spray.where : null;
+  return { name, picture, note: [note, low && 'per 1,000 sq ft', plants?.toLowerCase()].filter(Boolean).join(', '), value: value || 'By size', plants, amount, how, stop, limits };
 }
 // The ceilings first; a label line that gives the same number is not said twice.
-const treeLimits = ({ most, limit }) => [
+const treeLimits = ({ most, limits }) => [
   ...most.map(([what, amount, also]) => `${what}: ${amount} at most${also ? `. ${also}` : ''}`),
-  ...new Set(rulesOf(...limit).filter((rule) => !most.some(([, amount]) => rule.includes(amount)))),
+  ...forPlants(limits, ({ limit }) => rulesOf(limit).filter((rule) => !most.some(([, amount]) => rule.includes(amount)))),
 ];
 function treeMonth(step) {
   const { spread, finds: found } = monthPlan(step);

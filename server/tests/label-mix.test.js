@@ -110,3 +110,9 @@ test('a bait is not a tank partner, and the active on the label is there for a r
   expect(isSprayed(make('Extinguish Plus', 'insecticide', '2724-496', 'S-methoprene'))).toBe(false);
   expect(isSprayed(make('Maxforce Complete Granular Insect Bait', 'insecticide', null, 'Hydramethylnon'))).toBe(false);
 });
+
+test('what one label warns of holds when the other says nothing', () => {
+  const FLUDIOXONIL = make('Fludioxonil SC Fungicide', 'fungicide', '42750-255', 'Fludioxonil 40.3%');
+  const SUFFOIL = make('SuffOil-X', 'insecticide', null, 'Mineral oil 80%');
+  expect(said(FLUDIOXONIL, SUFFOIL)).toEqual(['caution: Label: oil can damage plants in this mix.']);
+});

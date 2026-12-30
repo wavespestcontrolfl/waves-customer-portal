@@ -26,9 +26,9 @@ const readProgram = () => adminFetch('/admin/protocols/by-month').then((res) => 
 
 const LargePicture = ({ url }) => <Card><CardBody className="flex justify-center"><ProductPhoto url={useLargePhoto(url)} size={220} /></CardBody></Card>;
 
-// The amount with what it is per, which the list says once in its heading, then any other way it is measured.
-function amountLines({ value, amount = [], per }) {
-  if (per && /^\d[^%]*$/.test(value)) return [`${value} ${per}`, ...amount];
+// The amount with what it is per, which the list says once in its heading, and the plants it is for when others get another amount.
+function amountLines({ value, amount = [], per, plants }) {
+  if (per && /^\d[^%]*$/.test(value)) return [`${plants ? `${plants}: ` : ''}${value} ${per}`, ...amount];
   return amount.length ? amount : [value];
 }
 

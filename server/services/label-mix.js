@@ -41,7 +41,7 @@ function wateringClash(wet, dry) {
 }
 
 const isEc = (product) => /\bec\b|emulsifiable/.test(lower(product.formulation)) || Boolean(labelFacts(product.epa_reg_number)?.ec);
-const names = (active, other) => active === 'any' || (active === 'ec' ? isEc(other) : lower(other.active_ingredient).includes(active));
+const names = (active, other) => (active === 'ec' ? isEc(other) : lower(other.active_ingredient).includes(active));
 const namedIn = (actives, other) => Object.entries(actives || {}).filter(([active]) => names(active, other)).map(([, why]) => why);
 const nevers = (facts, other) => namedIn(facts?.never, other).map((why) => entry('never', why));
 
@@ -61,8 +61,8 @@ function withHelper(facts, other, is) {
 
 function bothLabels(x, y, xFacts, yFacts) {
   if (!letsIn(xFacts, y) || !letsIn(yFacts, x)) return [];
-  const cautions = [...namedIn(xFacts.careful, y), ...namedIn(yFacts.careful, x)].map((why) => entry('caution', why, { jarTestRequired: true }));
-  return [...cautions, entry('ok', 'Both labels allow it.', { jarTestRequired: true })];
+  const always = [xFacts, yFacts].flatMap(({ careful }) => careful?.any || []).map((why) => entry('caution', why, { jarTestRequired: true }));
+  return [...always, entry('ok', 'Both labels allow it.', { jarTestRequired: true })];
 }
 
 // One of each kind is enough in a tank: the same active ingredient, two pyrethroids (the pest program: "never two in one tank"), two
@@ -100,7 +100,9 @@ function labelEntries(x, y, inGroup, ruled) {
   if (notTogether.length) return [...forbidden, ...notTogether];
   if (apart(xFacts, yFacts)) return [...forbidden, entry('caution', 'They go in different places. Use two tanks.')];
   const clash = [wateringClash(x, y), wateringClash(y, x)].filter(Boolean).slice(0, 1);
-  const found = [...forbidden, ...clash];
+  // What one label warns of holds with or without the other's.
+  const warned = [...namedIn(xFacts?.careful, y), ...namedIn(yFacts?.careful, x)].map((why) => entry('caution', why, { jarTestRequired: true }));
+  const found = [...forbidden, ...clash, ...warned];
   if (xFacts && yFacts) return [...found, ...bothLabels(x, y, xFacts, yFacts)];
   const [known, other] = xFacts ? [xFacts, y] : [yFacts, x];
   const is = { surfactant: inGroup(other, 'surfactant'), fertilizer: inGroup(other, 'spray_fertilizer') };

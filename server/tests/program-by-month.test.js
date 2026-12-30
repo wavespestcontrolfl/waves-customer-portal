@@ -116,6 +116,9 @@ describe('a product of the program, opened', () => {
     expect(tristar.limits).toEqual(['Mix per 1,000 sq ft: 3.5 gal at most', 'A year, per 1,000 sq ft: 2.12 fl oz at most', 'At most 4 sprays a year, 7 days apart']);
     expect(first('TriTek 1%', 'Mites').value).toBe('1.28 fl oz');
     expect(first('Reliant Systemic Fungicide', 'Root rot on file').value).toBe('0.33 to 0.66 fl oz');
+    const dipel = first('DiPel PRO DF', 'Caterpillars, ornamental and shade trees');
+    expect([dipel.plants, dipel.value, ...dipel.amount]).toEqual(['Ornamental and shade trees', '0.08 to 0.16 oz', 'Shrubs, flowers and bedding plants: 0.2 to 0.7 oz of product per 1,000 sq ft treated']);
+    expect(dipel.limits).toContain('Shrubs, flowers and bedding plants: Measure by area, not by gallons sprayed');
     for (const row of found.filter(({ name }) => !/Manganese/.test(name))) expect(row.limits).not.toEqual([]);
   });
 
