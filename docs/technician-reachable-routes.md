@@ -78,6 +78,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/customers/:id/home-note/photos` | admin-customers |
 | DELETE | `/api/admin/customers/:id/home-note/photos/:photoId` | admin-customers |
 | GET | `/api/admin/customers/:id/latest-scheduled-service` | admin-customers |
+| GET | `/api/admin/customers/:id/new-sod` | admin-customers |
 | PUT | `/api/admin/customers/:id/notification-prefs` | admin-customers |
 | GET | `/api/admin/customers/:id/properties` | admin-customers |
 | POST | `/api/admin/customers/:id/refund` | admin-customers |
@@ -158,6 +159,10 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/dispatch/:stageCompleteServiceId/stage-complete/cancel` | admin-dispatch |
 | POST | `/api/admin/dispatch/:stageCompleteServiceId/stage-complete/flush` | admin-dispatch |
 | GET | `/api/admin/dispatch/:stageCompleteServiceId/stage-complete/status` | admin-dispatch |
+| GET | `/api/admin/dispatch/customers/:customerId/property-map` | admin-dispatch |
+| GET | `/api/admin/dispatch/customers/:customerId/property-outlines` | admin-dispatch |
+| PUT | `/api/admin/dispatch/customers/:customerId/property-zones` | admin-dispatch |
+| PUT | `/api/admin/dispatch/customers/:customerId/termite-stations` | admin-dispatch |
 | GET | `/api/admin/dispatch/products/catalog` | admin-dispatch |
 | POST | `/api/admin/dispatch/recap-preview` | admin-dispatch |
 | PUT | `/api/admin/dispatch/reorder/bulk` | admin-dispatch |
@@ -244,6 +249,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/lawn-assessment/mowing-day` | admin-lawn-assessment |
 | POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/service/:serviceId` | admin-lawn-assessment |
+| GET | `/api/admin/neighborhood-access/customers/:customerId/properties` | admin-neighborhood-access |
 | GET | `/api/admin/neighborhood-access/mine` | admin-neighborhood-access |
 | POST | `/api/admin/neighborhood-access/mine/:neighborhoodId/entries` | admin-neighborhood-access |
 | PATCH | `/api/admin/neighborhood-access/mine/entries/:id` | admin-neighborhood-access |

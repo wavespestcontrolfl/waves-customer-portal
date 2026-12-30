@@ -508,17 +508,14 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
     expect(screen.queryByTestId('sod-hold-lines')).not.toBeInTheDocument();
   });
 
-  it('a technician sees no new-sod fields and never calls the office-only endpoint', async () => {
+  it('a technician reads the saved sod and its hold dates, with no way to change them', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
-    // A saved record: the read view must not show it to a technician either.
-    const fetchMock = stubFetch({ prefs: { sod_laid_on: '2026-10-01', sod_covers: 'part', sod_area: 'Back yard strip' }, onPut: () => response({}) });
+    stubFetch({ prefs: { sod_laid_on: '2026-10-01', sod_covers: 'part', sod_area: 'Back yard strip' }, onPut: () => response({}) });
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
-    await screen.findAllByText('Avery Customer');
     fireEvent.click(await screen.findByRole('tab', { name: 'Property' }));
-    await screen.findByText('Access');
-    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/new-sod'))).toBe(false);
-    expect(screen.queryByText('New sod')).not.toBeInTheDocument();
-    expect(screen.queryByText('Sod Laid On')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Back yard strip/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Back yard strip/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('sod-loading')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('sod-failed')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit Access & Preferences' })).not.toBeInTheDocument();
   });
 });

@@ -12,7 +12,10 @@ with the office's own components, for a customer on their route. A colleague's c
   to the app, are see only: the office alone gives a contact access (owner 2026-12-18).
   "Send the on-the-way text automatically" left this tab for everyone: the feature behind it was removed in #6408, so the
   switch saved a choice nothing read.
-- Property: "About this home" with its photos, and the service addresses.
+- Property: "About this home" with its photos, the service addresses, new sod with its hold dates, the neighborhood's name, and
+  Maps and tools: treatment areas, bait stations and outlines. A technician marks and saves them as the office does; an outline
+  is drawn on a visit of their own. A neighborhood's gate codes stay with the visit and the Gates tab, and linking a home to a
+  neighborhood stays with the office.
 
 **What stays with the office:** what was said on a call, office notes, the account log, a declined estimate, card
 details in a text, and a third party's bills and payments. These rows never reach the page, a search or the count.
