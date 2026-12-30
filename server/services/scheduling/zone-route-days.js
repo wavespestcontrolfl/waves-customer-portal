@@ -180,6 +180,7 @@ module.exports = {
   readZoneRouteDays,
   zoneRouteDaysPolicyKey,
   routeDayRuleFor,
+  zoneSlugsMatch,
   resolveZoneRouteDaySlug,
   preferRouteDayDates,
 };

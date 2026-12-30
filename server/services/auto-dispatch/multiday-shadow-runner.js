@@ -8,7 +8,7 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const db = require('../../models/db');
 const logger = require('../logger');
-const { autoDispatchMultidaySolverMode } = require('../../config/feature-gates');
+const { autoDispatchMultidaySolverMode, zoneRouteDaysLive } = require('../../config/feature-gates');
 const { etDateString, parseETDateTime } = require('../../utils/datetime-et');
 const { dateOnlyWeekday } = require('../../utils/date-only');
 const { toDateStr, shiftDateStr } = require('./dates');
@@ -40,6 +40,9 @@ const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy')
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
 const { applyAssignable, absentTechDays } = require('../technician-eligibility');
 const { excludeHeld } = require('../visit-hold');
+const { nearestZoneByCoords, zoneSlugOf } = require('../slot-zone');
+const { readZoneRouteDays, routeDayRuleFor, zoneSlugsMatch } = require('../scheduling/zone-route-days');
+const { describePicks } = require('./planner-picks');
 
 const HORIZON_DAYS = 30;
 const FREEZE_MS_24H = flexTier.FLEX_TIER_FREEZE_HOURS_24H * 3600000;
@@ -63,7 +66,7 @@ function dayBlockedMinutes(blocks, shiftStart, shiftEnd) {
   }, 0);
 }
 
-function buildTechDayEntry(t, d, weekday, { blackouts, absentSet, startPoints, dayBlocks }) {
+function buildTechDayEntry(t, d, weekday, { blackouts, absentSet, startPoints, dayBlocks, routeDays }) {
   const sMin = hhmmMin(t.shift_start);
   const eMin = hhmmMin(t.shift_end);
   const validShift = sMin != null && eMin != null && eMin > sMin;
@@ -77,6 +80,7 @@ function buildTechDayEntry(t, d, weekday, { blackouts, absentSet, startPoints, d
     rampExtraMinutes: normalizeRampMinutes(t.ramp_extra_minutes),
     isBlackout: unavailable || blockedMin > 0 || blocks.some(hasBlockCoords),
     startPoint: (startPoints && homeFromMap(startPoints, t.id)) || HQ,
+    routeZones: Object.keys(routeDays).filter((zoneSlug) => routeDayRuleFor(routeDays, { zoneSlug, date: d, technicianId: t.id })),
     maxWorkMin: Math.max(0, (shiftEnd - shiftStart) - blockedMin),
   };
 }
@@ -183,8 +187,7 @@ function stopPrefConstraints(row, guards) {
   };
 }
 
-function coVisitKeyOf(row) {
-  if (row.visit_id != null) return `v:${row.visit_id}`;
+function homeKeyOf(row) {
   if (row.customer_id == null) return null;
   if (row.property_id != null) return `p:${row.customer_id}:${row.property_id}`;
   const eff = effectiveServiceAddress(row, {
@@ -193,6 +196,14 @@ function coVisitKeyOf(row) {
   });
   const addr = [eff.line1, eff.line2, eff.zip].map((s) => String(s || '').trim().toLowerCase()).join('|');
   return eff.line1 ? `a:${row.customer_id}:${addr}` : null;
+}
+const coVisitKeyOf = (row) => (row.visit_id != null ? `v:${row.visit_id}` : homeKeyOf(row));
+
+// The configured route-day zone this stop belongs to, or null.
+function routeZoneOf(geo, { zones, routeDays }) {
+  const zoneSlug = geo && zoneSlugOf(nearestZoneByCoords(zones, geo.lat, geo.lng));
+  if (!zoneSlug) return null;
+  return Object.keys(routeDays).find((key) => zoneSlugsMatch(zoneSlug, key)) || null;
 }
 
 function toSolverStop(row, guards) {
@@ -209,7 +220,7 @@ function toSolverStop(row, guards) {
     durationMin: stopPlanningMinutes(row) + rampExtra,
     locked: !geo || unassigned || hasTimePref || isRowLocked(row, guards, bounds),
     minDate: bounds?.minDate || serviceDate, maxDate: bounds?.maxDate || serviceDate,
-    coVisitKey: coVisitKeyOf(row), ...prefFields,
+    coVisitKey: coVisitKeyOf(row), customerId: row.customer_id, homeKey: homeKeyOf(row), routeZone: routeZoneOf(geo, guards), ...prefFields,
   };
 }
 
@@ -282,13 +293,20 @@ async function loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed) {
   };
 }
 
+// The far zones with their own route days (GATE_ZONE_ROUTE_DAYS): none when the switch is off.
+async function loadRouteZones(conn) {
+  if (!zoneRouteDaysLive()) return { zones: [], routeDays: {} };
+  const [zones, routeDays] = await Promise.all([conn('service_zones').select('zone_name', 'center_lat', 'center_lng'), readZoneRouteDays(conn)]);
+  return { zones, routeDays };
+}
+
 async function loadShadowSnapshot(conn, nowDate, horizonDays = HORIZON_DAYS) {
   const todayEt = etDateString(nowDate);
   const startDate = shiftDateStr(todayEt, 1);
   const endDate = shiftDateStr(todayEt, horizonDays);
   const dateRange = [];
   for (let d = startDate; d <= endDate; d = shiftDateStr(d, 1)) dateRange.push(d);
-  const [rows, techs, blackouts] = await Promise.all([
+  const [rows, techs, blackouts, routeZones] = await Promise.all([
     excludeHeld(
       conn('scheduled_services')
         .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
@@ -299,12 +317,13 @@ async function loadShadowSnapshot(conn, nowDate, horizonDays = HORIZON_DAYS) {
       'scheduled_services',
     ).select(
       'scheduled_services.*', 'svc.service_key as catalog_service_key', 'svc.name as catalog_service_name',
-      'c.active as customer_active', 'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
+      'c.first_name', 'c.last_name', 'c.active as customer_active', 'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
       'c.address_line1 as customer_address_line1', 'c.address_line2 as customer_address_line2',
       'c.city as customer_city', 'c.state as customer_state', 'c.zip as customer_zip',
     ).limit(5000),
     applyAssignable(conn('technicians')).select('id', 'name', 'shift_start', 'shift_end', 'work_days', 'ramp_extra_minutes'),
     getBlackoutDates(startDate, endDate, conn, { strict: true }).catch(() => null),
+    loadRouteZones(conn).catch(() => null),
   ]);
   await attachPropertySizing(conn, rows);
   const techIds = techs.map((t) => t.id);
@@ -314,11 +333,12 @@ async function loadShadowSnapshot(conn, nowDate, horizonDays = HORIZON_DAYS) {
     absentTechDays(conn, { dateFrom: startDate, dateTo: endDate, technicianIds: techIds }).catch(() => null),
     loadDayBlocks(conn, { dates: dateRange, technicianIds: techIds }).catch(() => null),
   ]);
-  const calendarFailed = blackouts === null || absentSet === null || startPoints === null || dayBlocks === null;
-  const guards = { ...(await loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed)), rampByTech };
+  const calendarFailed = blackouts === null || absentSet === null || startPoints === null || dayBlocks === null || routeZones === null;
+  const { zones, routeDays } = routeZones || { zones: [], routeDays: {} };
+  const guards = { ...(await loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed)), rampByTech, zones, routeDays };
   return {
     todayEt, degraded: guards.degraded, rawRows: rows, dayBlocks,
-    days: buildTechDays(techs, { dateRange, blackouts, absentSet, startPoints, dayBlocks }),
+    days: buildTechDays(techs, { dateRange, blackouts, absentSet, startPoints, dayBlocks, routeDays }),
     stops: rows.map((r) => toSolverStop(r, guards)).filter(Boolean),
   };
 }
@@ -419,13 +439,13 @@ async function runMultidayShadowIfEnabled({ conn = db, now = new Date(), horizon
     }
   }
   const swaps = result.operations.filter((o) => o.type === 'exchange').length;
-  const sample = result.moves.slice(0, 3).map((m) => `${m.serviceId}:${m.fromDate}->${m.toDate}`).join(',');
+  const moved = result.moves.map((m) => `${m.serviceId}:${m.fromDate}->${m.toDate}`).join(',');
   logger.info(
     `[multiday-solver] shadow mode=${mode} degraded=${snapshot.degraded} stops=${snapshot.stops.length} movable=${result.movableUnits} locked=${result.lockedUnits} `
     + `beforeMin=${result.before.totalDriveMin} afterMin=${result.after.totalDriveMin} savedMin=${result.savedDriveMin} `
-    + `moves=${result.moves.length} swaps=${swaps} clearedLightDays=${result.clearedLightDays} ms=${result.elapsedMs}${sample ? ` sample=${sample}` : ''}`,
+    + `moves=${result.moves.length} swaps=${swaps} clearedLightDays=${result.clearedLightDays} ms=${result.elapsedMs}${moved ? ` picks=${moved}` : ''}`,
   );
-  return { status: 'shadow', mode, degraded: snapshot.degraded, ...result };
+  return { status: 'shadow', mode, degraded: snapshot.degraded, ...result, picks: describePicks(result.moves, snapshot.rawRows) };
 }
 
 module.exports = { runMultidayShadowIfEnabled, loadShadowSnapshot, findHourlyInfeasibleIds };
