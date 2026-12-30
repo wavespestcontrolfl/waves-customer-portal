@@ -50,10 +50,10 @@ const LEAD_WRITERS = [
   // ── Routes ────────────────────────────────────────────────────────────────
   {
     file: 'routes/admin-leads.js',
-    anchor: "const [lead] = await db('leads').insert({",
+    anchor: "const [lead] = await leadSourceEdit.fileUnderSource(lead_source_id, (trx) => trx('leads').insert({",
     context: 'POST /api/admin/leads — manual lead create from the admin UI',
     identityResolver: 'none',
-    reason: PENDING_RULING_REASON,
+    reason: 'staff decide: the form lists possible matches (GET /contact-matches) and never merges them',
   },
   {
     file: 'routes/lead-webhook.js',
