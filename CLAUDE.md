@@ -20,6 +20,7 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
 - Diagnose task-relevant startup failures. Report unrelated failures and
   continue independent authorized work; do not expand the task to fix them.
 - **Starting another chat:** give it this repository, or put [Adam's rules for any chat](docs/rules-for-any-chat.md) in its brief. A check stops one with neither. For portal or website code, also give it the `waves-portal-and-astro` cloud environment (`list_environments` has its id): a new chat otherwise takes this one's, and `Default` has no setup script.
+- **Two failed tries at one bug: start a fresh chat (owner 2026-12-30).** A failed try is a fix you ran that did not work. Stop fixing it here. Give the new chat the bug, the raw error, the branch and three lines on what you ruled out, and give Adam its link. The fix is then its job, not yours. If it fails twice too, it asks an advisor and tells Adam; no third chat.
 
 ## Project Overview
 
@@ -99,7 +100,7 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
 
 ## Advisors and Adam's Mac (owner 2026-12-28)
 
-**You have three advisors. Use them on hard calls:** a plan with more than one good answer, a risk to money, records or the schedule, math that must be right, evidence that conflicts, or a problem you failed at twice. Skip them for routine work.
+**You have three advisors. Use them on hard calls:** a plan with more than one good answer, a risk to money, records or the schedule, math that must be right, evidence that conflicts, or a problem you failed at twice (a bug gets a fresh chat first). Skip them for routine work.
 
 | Advisor | What it is | How to reach it |
 | --- | --- | --- |
