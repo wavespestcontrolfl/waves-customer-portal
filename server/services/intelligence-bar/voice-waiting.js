@@ -7,7 +7,7 @@
  * Eastern on the day it was said, its undecided card can be asked for again (/show-again), each time a new preview of
  * the records as they are now. Nothing here writes, confirms or keeps a card alive.
  *
- * A change Claude asked for with the owner's key (claude-changes.js) waits the same way, on the Approvals page and until
+ * A change Claude asked for with the owner's key (claude-changes.js) waits the same way, under Agents, Needs you, until
  * the owner decides it (owner 2026-12-28), whatever the spoken switch says.
  */
 const db = require('../../models/db');
@@ -55,11 +55,11 @@ const WAITS = {
   claude: (q) => q.whereRaw("task.request->>'asked_by' = 'claude'"),
 };
 
-/** One row in Approvals: what the change is, and the fact that tells it apart, from the card's own words (plain-card.js). */
+/** One row in Agents, Needs you: what the change is, and the fact that tells it apart, from the card's own words (plain-card.js). */
 function rowWords(plain, said) {
   if (!plain?.title) return { title: words(said), fact: null };
   const row = (plain.rows || []).find(({ value }) => String(value).length <= MAX_FACT);
-  const facts = [plain.quote, [plain.from, plain.to].filter(Boolean).join(' to '), row && `${row.label} ${row.value}`, plain.place, plain.lines?.[0]];
+  const facts = [plain.quote, [plain.from, plain.to].filter(Boolean).join(' → '), row && `${row.label} ${row.value}`, plain.place, plain.lines?.[0]];
   return { title: plain.title.replace(/\?$/, ''), fact: words(facts.find(Boolean)) || null };
 }
 

@@ -48,9 +48,9 @@ class CaptureError extends Error {
   }
 }
 
-function workFor(name, { video }) {
+function workFor(name) {
   const work = workOf(name);
-  if (!work || (video && !work.video)) throw new CaptureError(400, 'This visit has no video.');
+  if (!work) throw new CaptureError(400, 'This visit takes no video or photos.');
   return work;
 }
 
@@ -168,7 +168,7 @@ async function store({ key, contentType, body }) {
 
 /** Keeps the video (`body` is the request itself) and starts its read. */
 async function addVideo({ visitId, technicianId, workName, contentType, bytes, body }) {
-  workFor(workName, { video: true });
+  workFor(workName);
   checkVideo({ contentType, bytes });
   const id = crypto.randomUUID();
   const key = `visit-captures/${id}/video.${EXTENSIONS[contentType]}`;
@@ -210,7 +210,7 @@ async function keepPlacePhotos(row, result, pictures) {
 
 /** Reads photos the technician just took. The sheet keeps the photos: `frame` in the answer counts them from 1. */
 async function readPhotos({ visitId, technicianId, workName, photos }) {
-  workFor(workName, { video: false });
+  workFor(workName);
   if (!Array.isArray(photos) || !photos.length || photos.length > MAX_PHOTOS) throw new CaptureError(400, `Pick 1 to ${MAX_PHOTOS} photos.`);
   const pictures = await Promise.all(photos.map(decoded));
   const [row] = await db(TABLE).insert({ scheduled_service_id: visitId, technician_id: technicianId || null, work: workName, status: 'reading', attempts: 1 }).returning('*');
@@ -255,15 +255,15 @@ async function keepStations({ visitId, stations, idOf }) {
   }
 }
 
-/** What the sheet starts with: whether this work can be filmed, and the picture of each station on record, by its id. */
+/** What the sheet starts with: the picture of each station on record, by its id. `video` is for a page opened before every visit had it. */
 async function offerFor({ visit, workName }) {
-  const work = workFor(workName, { video: false });
-  if (!work.program) return { video: Boolean(work.video), pictures: {} };
+  const work = workFor(workName);
+  if (!work.program) return { video: true, pictures: {} };
   const reads = await db(`${TABLE} as vc`).join('scheduled_services as ss', 'ss.id', 'vc.scheduled_service_id')
     .where({ 'ss.customer_id': visit.customer_id, 'vc.work': workName, 'vc.status': 'ready' }).orderBy('vc.created_at').select('vc.id', 'vc.result');
   const kept = reads.flatMap((read) => read.result.places.filter((place) => place.station).map((place) => [place.station, stillKey(read.id, place.frame)]));
   const pictures = await Promise.all(kept.map(async ([station, key]) => [station, await PhotoService.getViewUrl(key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS)]));
-  return { video: Boolean(work.video), pictures: Object.fromEntries(pictures) };
+  return { video: true, pictures: Object.fromEntries(pictures) };
 }
 
 /** The visit's read, or null when there is none. */

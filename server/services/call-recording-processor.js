@@ -12193,7 +12193,7 @@ async function applyCallRescheduleStep({ call, callSid, customerId, extracted, v
   if (v2Result?.status !== 'valid' || !v2Result.extraction) return;
   if (!(call?.customer_id || customerId)) return;
   try {
-    const result = await require('./call-reschedule-apply').applyCallReschedule({
+    const result = await require('./call-move-live').applyCallMove({
       conn: db,
       call,
       procGeneration,

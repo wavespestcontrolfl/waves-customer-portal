@@ -44,6 +44,10 @@ vi.mock("./FieldNotices", () => ({ default: ({ today, onToday }) => (
     <button onClick={() => onToday([{ id: "old-copy" }], 0)}>Older read lands</button></div>) }));
 vi.mock("./ReportArchivePanel", () => ({ default: () => <div>Past service reports workspace</div> }));
 
+vi.mock("./ProgramPage", () => ({
+  default: ({ renderHubHeader }) => <div>{renderHubHeader({})}<div>Program workspace</div></div>,
+}));
+
 vi.mock("./SopsPage", () => ({
   default: ({ renderHubHeader }) => <div>{renderHubHeader({})}<div>SOPs workspace</div></div>,
 }));
@@ -289,12 +293,21 @@ describe("AdminDispatchPage", () => {
     for (const label of ["Board", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
       expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
     }
-    for (const label of ["Schedule", "SOPs", "Gates", "Reports"]) {
+    for (const label of ["Schedule", "Program", "SOPs", "Gates", "Reports"]) {
       expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
     expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
     expect(screen.queryByText("Dispatch board workspace")).not.toBeInTheDocument();
   });
+  it.each(["admin", "technician"])("opens Program for %s, and leaves its service and month behind on the way out", async (role) => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
+    renderSchedule("/admin/dispatch?tab=program&view=trees&month=Mar");
+    expect(await screen.findByText("Program workspace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "SOPs" }));
+    expect(await screen.findByText("SOPs workspace")).toBeInTheDocument();
+    expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=protocols");
+  });
+
   it("opens Gate codes as a Schedule tab under one header, with its views and its own action", async () => {
     renderSchedule("/admin/dispatch?tab=gate-codes&view=found");
     expect(await screen.findByText("Gate code directory")).toBeInTheDocument();

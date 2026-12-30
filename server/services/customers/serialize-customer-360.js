@@ -18,7 +18,7 @@ function mapInvoiceFor360(inv, invoiceAmountDue) {
   };
 }
 
-function mapCustomerCoreFor360(c, { lastContactDate, lifetimeRevenue, etDateString }) {
+function mapCustomerCoreFor360(c, { lastContactDate, lifetimeRevenue, etDateString, countyHomes }) {
   return {
     id: c.id, firstName: c.first_name, lastName: c.last_name,
     accountId: c.account_id,
@@ -39,7 +39,7 @@ function mapCustomerCoreFor360(c, { lastContactDate, lifetimeRevenue, etDateStri
     serviceContact3Phone: c.service_contact3_phone,
     serviceContact3Email: c.service_contact3_email,
     address: { line1: c.address_line1, line2: c.address_line2, city: c.city, state: c.state, zip: c.zip },
-    property: { type: c.property_type, lawnType: c.lawn_type, sqft: c.property_sqft, lotSqft: c.lot_sqft, palmCount: c.palm_count },
+    property: { type: c.property_type, lawnType: c.lawn_type, sqft: c.property_sqft, lotSqft: c.lot_sqft, palmCount: c.palm_count, countyHomes },
     tier: c.waveguard_tier, monthlyRate: parseFloat(c.monthly_rate || 0),
     billingMode: c.billing_mode || null,
     billingLane: resolveBillingLane(c).mode,
@@ -181,7 +181,7 @@ function buildCustomer360Payload({ c, currentYear, sources, deps }) {
 
   return {
     billingSummary: mapBillingSummaryFor360(sources.balanceSummary),
-    customer: mapCustomerCoreFor360(c, { lastContactDate: sources.lastContactDate, lifetimeRevenue, etDateString }),
+    customer: mapCustomerCoreFor360(c, { lastContactDate: sources.lastContactDate, lifetimeRevenue, etDateString, countyHomes: sources.countyHomes }),
     accountProperties: sources.accountProperties.map((p) => ({
       id: p.id, profileLabel: p.profile_label,
       address: { line1: p.address_line1, line2: p.address_line2, city: p.city, state: p.state, zip: p.zip },

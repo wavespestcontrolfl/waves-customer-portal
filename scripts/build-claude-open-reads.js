@@ -23,13 +23,15 @@ const scan = require('./build-ib-admin-read-catalog');
 const rules = require('../server/utils/admin-read-rules');
 
 const OUT_FILE = path.join(__dirname, '../server/services/intelligence-bar/claude-open-reads.json');
-const SOFT_SIGNAL_RE = /^(credential_|effect_call:)/;
+// `outside_service:llm-cost` is a match on that file's name: its price maths reads our own tables. The price pull in the
+// same file writes them, so a screen that reached it would still show `write:` and stay shut.
+const SOFT_SIGNAL_RE = /^(credential_|effect_call:|outside_service:llm-cost$)/;
 const MAKES_LINK_RE = /^credential_link:(mint|issue|sign)[A-Z]/;
 // Query-builder calls the scan reports beside the real req.query keys.
 const NOT_A_FILTER_RE = /^(where\w*|orderBy\w*|select|clone|raw|trim)$/;
 // Calls the scan cannot follow, each read by hand: list checks on a constant, UTC date parts, files shipped with the
 // app, the sign-in check, the 60-second answer cache, savepoints around a read, address and price-row helpers, logging,
-// the text searches that turn an HTML email into text.
+// the text searches that turn an HTML email into text, the AI job list's own settings, the draft scores' tally.
 const READ_BY_HAND = [
   /#[A-Z][A-Z0-9_]*\.(includes|has|find|filter|some|every|map|get|indexOf)$/, /\.getUTC(Milliseconds|Seconds)$/,
   /#fs\.(readFileSync|readdirSync|existsSync)$/, /^middleware\/admin-auth\.js#jwt\.verify$/,
@@ -37,6 +39,7 @@ const READ_BY_HAND = [
   /^services\/estimate-result-container\.js#hasPricedLines$/, /^services\/estimate-property-linkage\.js#(normalizeZip|stripUnitDesignators)$/,
   /^middleware\/staff-call-recording-privacy\.js#json$/, /^middleware\/technician-scope\.js#require\.(info|warn)$/,
   /^services\/newsletter-proof\.js#(bareEnd|closeAt|marker|ends\.<dynamic>)$/,
+  /^services\/model-switchboard\.js#(lane\.geminiFoldsSystem|ref\.(allowed|fallbackModel))$/, /^routes\/admin-agents\.js#bucket$/,
 ];
 
 const isPlainRead = verdict => Array.isArray(verdict.signals)

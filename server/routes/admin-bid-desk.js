@@ -12,6 +12,10 @@ const { loadBidPacketReadiness } = require('../services/bid-desk/packet-readines
 const { parseETDateTime, validCalendarDate, etParts, etWallClockOccurrences } = require('../utils/datetime-et');
 const { closeDoneAlerts } = require('../services/bid-desk/close-alerts');
 const { errorTag } = require('../services/bid-kit-log');
+const multer = require('multer');
+const { loadDraft, startDraft, saveAnswer } = require('../services/bid-desk/draft');
+const { MAX_BYTES } = require('../services/bid-desk/draft-reader');
+const { bidDraftLive } = require('../config/feature-gates');
 const { applyListSearch } = require('../services/list-search-sql');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 
@@ -317,6 +321,7 @@ router.get('/:id', async (req, res, next) => {
       estimate: estimate ? estimateSummary(estimate) : null,
       documents: await bidDocuments(db, bid.id),
       readiness,
+      draft: await loadDraft(bid),
     });
   } catch (err) {
     return next(err);
@@ -494,6 +499,65 @@ router.delete('/:id/checklist/:itemId', async (req, res, next) => {
     });
     if (!outcome) return notFound(res);
     return res.json({ ok: true, checklist_progress: checklist.progressOf(outcome.items) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// ---------- the draft (services/bid-desk/draft.js); every route is a 404 while GATE_BID_DRAFT is off ----------
+
+const draftGate = (req, res, next) => (bidDraftLive() && UUID.test(req.params.id) ? next() : notFound(res));
+// Every emailed PDF is chosen by default, copies too, so this is far above any real bid; the reader's own limits hold the cost.
+const startDraftSchema = Joi.object({ attachment_ids: Joi.array().items(Joi.string().uuid()).single().max(200).unique().default([]) }).unknown(false);
+const answerSchema = Joi.object({
+  read_id: Joi.string().uuid().required(),
+  item_id: Joi.string().max(120).required(),
+  value: Joi.string().trim().max(6000).allow('').required(),
+}).unknown(false);
+
+const draftUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BYTES, files: 10 } }).array('files', 10);
+function receiveDraftFiles(req, res, next) {
+  draftUpload(req, res, (err) => {
+    if (err?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'That file is over 20 MB.' });
+    if (err instanceof multer.MulterError) return res.status(400).json({ error: 'Add up to 10 PDFs.' });
+    if (err) return next(err);
+    if ((req.files || []).some((file) => file.buffer.subarray(0, 5).toString('latin1') !== '%PDF-')) return res.status(400).json({ error: 'Add PDFs only.' });
+    return next();
+  });
+}
+
+router.get('/:id/draft', draftGate, async (req, res, next) => {
+  try {
+    const bid = await db('bid_opportunities').where({ id: req.params.id }).first('id', 'due_at');
+    if (!bid) return notFound(res);
+    return res.json({ draft: await loadDraft(bid) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// One tap, one paid read. Answers at once; the page asks again until the read is done.
+router.post('/:id/draft', draftGate, receiveDraftFiles, async (req, res, next) => {
+  try {
+    const { error, value } = startDraftSchema.validate({ ...req.body });
+    if (error) return res.status(400).json({ error: 'Invalid draft request' });
+    const added = (req.files || []).map((file) => ({ name: file.originalname.slice(0, 200), data: file.buffer }));
+    const outcome = await startDraft({ bidId: req.params.id, attachmentIds: value.attachment_ids, added, actorId: req.technicianId });
+    if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+    return res.status(202).json({ ok: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/:id/draft/answer', draftGate, async (req, res, next) => {
+  try {
+    const { error, value } = answerSchema.validate(req.body || {});
+    if (error) return res.status(400).json({ error: 'Invalid answer' });
+    const outcome = await saveAnswer({ bidId: req.params.id, readId: value.read_id, itemId: value.item_id, value: value.value });
+    if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+    const bid = await db('bid_opportunities').where({ id: req.params.id }).first('id', 'due_at');
+    return res.json({ draft: await loadDraft(bid) });
   } catch (err) {
     return next(err);
   }

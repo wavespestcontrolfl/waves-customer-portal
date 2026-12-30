@@ -1334,6 +1334,8 @@ const VERIFIED_VERSION_PARAMS = {
   save_field_dev_note: '_verified_field_dev_note_version',
   // remember_customer_decision binds the records the card named and the earlier decisions it said it replaces.
   remember_customer_decision: '_verified_customer_decision_version',
+  // set_learned_price binds the raise the card said is in use now.
+  set_learned_price: '_verified_learned_price_version',
   // draft_staff_document binds the version the edits were made to and the whole new text.
   draft_staff_document: '_verified_staff_document_version',
   // compose_email binds the recipient, customer link, From, subject and a digest of the exact body the card showed.
@@ -4087,7 +4089,7 @@ async function commitForClaude(req, { task, actorId, taskContext, card }) {
 }
 
 // A change Claude asks for with the owner's key (services/claude-changes.js): one request, one card, no model. It waits in
-// Approvals (voice-waiting.js) and only the owner's own tap on it commits. `req` is his login, read fresh there.
+// Agents, Needs you (voice-waiting.js), and only the owner's own tap on it commits. `req` is his login, read fresh there.
 // `direct`: he turned "Ask me first" off, so the card is committed at once through the same commit path (its pins, receipt
 // and action row stay) and the answer carries `direct`, what happened.
 async function proposeForClaude(req, { tool, input, why, context, direct = false }) {
@@ -5958,7 +5960,7 @@ router.post('/show-again', async (req, res, next) => {
 });
 
 // Requests with no decision yet: today's spoken ones ("Waiting for you"), or with ?from=claude what Claude asked for
-// (the Approvals page). A live card comes along; an ended one is asked for again through /show-again.
+// (Agents, Needs you). A live card comes along; an ended one is asked for again through /show-again.
 router.get('/waiting', async (req, res, next) => {
   if (!VoiceWaiting.live()) return res.status(404).json({ error: 'Not found' });
   if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });

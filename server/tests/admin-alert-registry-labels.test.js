@@ -175,7 +175,7 @@ describe('needs-me and the Monday review read the stored labels', () => {
       .filter(([key]) => waits(mapAlertRow(rowFor(key, metaFor(key, { labels: false })))) && !waits(mapAlertRow(rowFor(key, metaFor(key)))))
       .map(([k]) => k).sort();
     // The banner counts who 'person' only. No customer type is among them.
-    expect(moved).toEqual(['event_sources_unhealthy', 'internal_admin_alert', 'kb_audit_flagged', 'property_lookup_canary_failed',
+    expect(moved).toEqual(['broken_work', 'event_sources_unhealthy', 'internal_admin_alert', 'kb_audit_flagged', 'property_lookup_canary_failed',
       'seo_sync_failed', 'service_report_delivery_failed', 'service_report_pdf_failed', 'service_report_token_mint_failed']);
     for (const key of CUSTOMER_KEYS) expect(moved).not.toContain(key);
   });

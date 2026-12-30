@@ -8,6 +8,7 @@ import { formatETDateOnly } from "../../lib/timezone";
 import KeptRows from "../../components/admin/KeptRows";
 import useKeptRead from "../../hooks/useKeptRead";
 import { PhoneListLoading } from "../../hooks/usePhoneListReturn";
+import PoolCustomers from "./PoolCustomers";
 
 // Builders (admin only, read only). Which builders pull permits in unincorporated Manatee County, so the owner can pitch
 // pre-slab termite treatment. Pool builders come first. Nothing here is sent to anyone and no AI is used.
@@ -185,7 +186,11 @@ function Builders({ data, active, jobSites }) {
   );
 }
 
-export default function BuilderProspectsPage({ view: kind }) {
+export default function BuilderProspectsPage({ view }) {
+  return view === "customers" ? <PoolCustomers /> : <BuilderList kind={view} />;
+}
+
+function BuilderList({ kind }) {
   const active = KINDS.find((entry) => entry.key === kind);
   // Another kind never shows this one's rows. Each kind opens again on its last copy.
   const read = useKeptRead(`builders:${kind}`, () => readBuilders(kind), { anyWidth: true });

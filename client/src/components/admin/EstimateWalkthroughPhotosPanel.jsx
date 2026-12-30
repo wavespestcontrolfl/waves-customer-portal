@@ -323,7 +323,11 @@ export default function EstimateWalkthroughPhotosPanel(props) {
   const actions = useWalkthroughActions(estimateId, photos, { isCurrent, setState, setBusy, setError, setNotice, load });
   const [confirm, confirmDialog] = useConfirmDialog();
   const askDelete = async (photoId) => {
-    if (await confirm('Delete this photo?', { confirmLabel: 'Delete' })) actions.deletePhoto(photoId);
+    // Deleting a published photo also takes it off the customer's estimate link. The server counts what is live but
+    // not which photos, so the question says "if" for any photo the customer could be seeing.
+    const mayBeLive = Number(data.publishedCount || 0) > 0 && photos.some((p) => p.id === photoId && p.visibleToCustomer);
+    const question = mayBeLive ? 'It cannot be brought back. If it is on the customer\'s estimate, it comes off there too.' : 'It cannot be brought back.';
+    if (await confirm(question, { title: 'Delete this photo?', confirmLabel: 'Delete' })) actions.deletePhoto(photoId);
   };
 
   if (!estimateId) {

@@ -2549,6 +2549,25 @@ async function handleServiceLibraryQuery(req, res, protocols) {
   return true;
 }
 
+// GET /api/admin/protocols/by-month — what goes down, by service and month: the Program tab of Schedule. No home and no price.
+router.get('/by-month', (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(require('../services/program-by-month').programByMonth());
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/protocols/by-month/product?service=&visit=&name= — what that product works on, and what of its visit may share the tank.
+router.get('/by-month/product', async (req, res, next) => {
+  try {
+    const [service, visit, name] = [req.query.service, req.query.visit, req.query.name].map(String);
+    const product = await require('../services/program-by-month').programProduct({ service, visit, name });
+    if (!product) return res.status(404).json({ error: 'Not in the program.' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json(product);
+  } catch (err) { return next(err); }
+});
+
 // GET /api/admin/protocols/programs — WaveGuard lawn + service-line protocols
 router.get('/programs', async (req, res, next) => {
   try {

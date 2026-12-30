@@ -2,7 +2,7 @@
 /**
  * Video and photos read by AI for Complete service (GATE_VISIT_CAPTURE; off, every route answers 404 { enabled: false }).
  *
- * GET  /visits/:visitId?work=             { enabled: true, video, pictures }: whether a lap can be filmed, and the picture of each station on record, by its id
+ * GET  /visits/:visitId?work=             { enabled: true, video: true, pictures }: the picture of each station on record, by its id
  * POST /visits/:visitId/video?work=       the video itself as the body -> { capture: { id, status } }
  * POST /visits/:visitId/photos            { work, photos: [data URL] } -> { capture }, read
  * GET  /visits/:visitId/captures/:id      { capture }: waiting, reading, failed with its problem, or ready with what was found

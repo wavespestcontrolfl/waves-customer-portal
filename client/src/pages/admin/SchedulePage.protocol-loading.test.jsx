@@ -45,6 +45,44 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+describe("ProtocolPanel while the job card is read", () => {
+  const card = {
+    enabled: true, serviceId: service.id, serviceLine: "lawn", strip: { name: "Fixture account", program: "Lawn Care" },
+    products: [], addons: [], planBlocks: [], sprayCheck: { window: "not_today" }, tank: { calibrated: false, reason: "Fixture rig unavailable" },
+  };
+  const open = async (visit = service) => {
+    const wait = deferred();
+    fetch.mockImplementation((url) => (url.includes("/protocols/job-card/") ? wait.promise : reply(fixture(url))));
+    await act(async () => { render(<ProtocolPanel service={visit} onClose={() => {}} />); });
+    return (body, status) => act(async () => { wait.resolve(await reply(body, status)); });
+  };
+
+  it("has Ask and Diagnose in place, locked, so nothing under them moves when the card arrives", async () => {
+    const answer = await open();
+    const diagnose = screen.getByRole("button", { name: "Diagnose" });
+    const ask = screen.getByPlaceholderText("Ask about this stop");
+    expect(diagnose).toBeDisabled();
+    expect(ask).toBeDisabled();
+    await answer(card);
+    expect(screen.getByRole("button", { name: "Diagnose" })).toBe(diagnose);
+    expect(screen.getByPlaceholderText("Ask about this stop")).toBe(ask);
+    expect(diagnose).toBeEnabled();
+    expect(ask).toBeEnabled();
+  });
+
+  it("has no Diagnose on a visit whose card will have none", async () => {
+    await open({ ...service, serviceType: "Mosquito Control" });
+    expect(screen.queryByRole("button", { name: "Diagnose" })).toBeNull();
+  });
+
+  it("takes both away when the card cannot be read", async () => {
+    const answer = await open();
+    await answer({ error: "x" }, 503);
+    expect(screen.queryByRole("button", { name: "Diagnose" })).toBeNull();
+    expect(screen.queryByPlaceholderText("Ask about this stop")).toBeNull();
+  });
+});
+
 describe("ProtocolPanel mix previews", () => {
   it("uses the server-selected procedure when enabled and shows its steps in place without the annual calendar", async () => {
     vi.stubGlobal('scrollTo', vi.fn());

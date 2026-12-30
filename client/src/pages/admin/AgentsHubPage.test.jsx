@@ -6,7 +6,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./AutoDispatchPage", () => ({ default: () => <div>Auto-Dispatch workspace</div> }));
@@ -20,6 +20,8 @@ vi.mock("./PendingDraftsTab", () => ({
 vi.mock("./agents/AgentControlCenterTab", () => ({
   default: ({ areas, view }) => <div>{areas ? `${view === "models" ? "Models" : "Areas"} overview` : "Reading"}</div>,
 }));
+vi.mock("./ApprovalsPage", () => ({ default: () => <div>Needs you workspace</div> }));
+vi.mock("./agents/AgentChecks", () => ({ default: () => <div>Checking workspace</div> }));
 vi.mock("./AgentActivityTab", () => ({
   default: () => <div>Activity workspace</div>,
 }));
@@ -50,11 +52,13 @@ function LocationSpy() {
   return <output data-testid="search">{useLocation().search}</output>;
 }
 
-function renderHub(entry = "/admin/agents") {
+function renderHub(entry = "/admin/agents", ownerLogin = false) {
   render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
-        <Route path="/admin/agents" element={<><AgentsHubPage /><LocationSpy /></>} />
+        <Route element={<Outlet context={{ user: { role: "admin", ownerLogin } }} />}>
+          <Route path="/admin/agents" element={<><AgentsHubPage /><LocationSpy /></>} />
+        </Route>
       </Routes>
     </MemoryRouter>,
   );
@@ -238,5 +242,24 @@ describe("Dispatch oversight", () => {
     renderHub("/admin/agents?tab=dispatch");
     expect(screen.queryByRole("button", { name: "Dispatch" })).not.toBeInTheDocument();
     expect(screen.queryByText("Auto-Dispatch workspace")).not.toBeInTheDocument();
+  });
+});
+
+describe("AgentsHubPage for the owner", () => {
+  it("opens on Needs you, one tap from Checking, and keeps Overview and Runs", async () => {
+    renderHub("/admin/agents", true);
+    expect(await screen.findByText("Needs you workspace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Checking" }));
+    expect(screen.getByText("Checking workspace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Runs" })).toBeInTheDocument();
+  });
+
+  it.each(["needs-you", "checking"])("another admin has no such tab, even by link (%s)", async (tab) => {
+    renderHub(`/admin/agents?tab=${tab}`);
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Needs you" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Checking" })).toBeNull();
   });
 });

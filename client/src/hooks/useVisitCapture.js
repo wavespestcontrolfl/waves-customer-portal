@@ -14,7 +14,7 @@ const ASK_EVERY_MS = 3000;
 const HOLD_MS = 60 * 1000;
 // The server gives a read up after two tries; past this the sheet stops asking.
 const GIVE_UP_MS = 15 * 60 * 1000;
-const OFF = { enabled: false, video: false, pictures: {} };
+const OFF = { enabled: false, pictures: {} };
 const runs = new Map();
 
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -124,7 +124,7 @@ export default function useVisitCapture({ serviceId, request, work, onNote, onPl
     if (!serviceId || !work) { setOffer(OFF); return undefined; }
     let current = true;
     Promise.resolve(request(runKey))
-      .then((data) => { if (current && data?.enabled === true) setOffer({ enabled: true, video: data.video === true, pictures: data.pictures || {} }); })
+      .then((data) => { if (current && data?.enabled === true) setOffer({ enabled: true, pictures: data.pictures || {} }); })
       .catch(() => {});
     return () => { current = false; };
   }, [path, work]);

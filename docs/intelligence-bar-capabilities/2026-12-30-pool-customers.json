@@ -1,0 +1,32 @@
+[
+  {
+    "id": "a1de640c8884c7b8c24302c6",
+    "module": "PoolCustomers.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/PoolCustomers.jsx",
+      "line": 13,
+      "handler": "readPoolCustomers"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/prospects/pool-customers",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Xi16CLLhFz3kachqOWv5e8v3GamNDPo24T3T8mwDK2w",
+    "tools": [],
+    "evidence": [
+      "server/tests/pool-customers.test.js",
+      "server/tests/pool-customers.db.test.js",
+      "server/tests/admin-prospects-routes.test.js",
+      "client/src/pages/admin/BuilderProspectsPage.test.jsx"
+    ],
+    "permission": "Existing adminAuthenticate + requireAdmin at router level (server/routes/admin-prospects.js)",
+    "approval": "None: read-only fetch when the Customers view opens or Retry is pressed.",
+    "inputsAndEffects": "No input. Returns current customers whose home has a pool permit from the last 12 months, with the permit date, booked services and address; changes nothing.",
+    "exception": {
+      "review": "Customers with a pool permit (read only): the matching, database, route and page tests cover it.",
+      "reason": "Admin-only read of customers and public county permits. It sends nothing, calls no AI and writes nothing. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

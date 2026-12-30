@@ -255,6 +255,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/projects/wdo-history` | admin-projects |
 | POST | `/api/admin/projects/wdo-intelligence` | admin-projects |
 | POST | `/api/admin/projects/wdo-treatment-photo` | admin-projects |
+| GET | `/api/admin/protocols/by-month` | admin-protocols |
+| GET | `/api/admin/protocols/by-month/product` | admin-protocols |
 | GET | `/api/admin/protocols/completion-actions` | admin-protocols |
 | GET | `/api/admin/protocols/diagnose-answers` | admin-protocols |
 | GET | `/api/admin/protocols/diagnose-reads` | admin-protocols |

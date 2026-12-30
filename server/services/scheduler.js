@@ -3106,11 +3106,11 @@ function initScheduledJobs() {
   // estimate-actuals reconcile maintains; sends to the internal ops inbox.
   // =========================================================================
   cron.schedule('5 7 * * 1', async () => {
+    require('./learned-prices-weekly').learnedPricesTick();
     try {
       // runExclusive: a deploy-overlap tick must not double-send the email.
       await runExclusive('turf-variance-digest', async () => {
-        const { runTurfVarianceDigest } = require('./turf-variance-digest');
-        const result = await runTurfVarianceDigest();
+        const result = await require('./turf-variance-digest').runTurfVarianceDigest();
         logger.info(`[turf-variance] cron run: ${JSON.stringify({ sent: result.sent || false, skipped: result.skipped || null, avg: result.avgDeltaPct ?? null, samples: result.samples ?? null })}`);
         // A swallowed failure must still read as a FAILED run in job_health
         // (codex #3230 P2, both rounds) — rethrow so runExclusive records it
@@ -4214,8 +4214,8 @@ function initScheduledJobs() {
   // row's email_sent_at is the second guard).
   // =========================================================================
   cron.schedule('20 6 1-7 * *', async () => {
-    const { rateReviewLive } = require('../config/feature-gates');
-    if (!rateReviewLive()) return;
+    require('./price-study-monthly').priceStudyTick();
+    if (!require('../config/feature-gates').rateReviewLive()) return;
     logger.info('Running: rate review monthly batch');
     try {
       await runExclusive('rate-review-monthly', async () => {
@@ -8432,8 +8432,7 @@ function initScheduledJobs() {
   cron.schedule('31 23 * * *', async () => {
     try {
       await runExclusive('failing-jobs-check', async () => {
-        const { runFailingJobsCheck } = require('./failing-jobs-check');
-        const result = await runFailingJobsCheck();
+        const result = await require('./failing-jobs-check').runFailingJobsCheck();
         logger.info(`[failing-jobs-check] cron run: ${JSON.stringify({ failing: result.failing })}`);
         // A finding that could not be delivered must read as a FAILED run in
         // job_health: rethrow so runExclusive records it.
@@ -8444,6 +8443,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Failing jobs check failed: ${err.message}`);
     }
+    await require('./broken-lookups-check').brokenLookupsTick();
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -10866,8 +10866,7 @@ function initScheduledJobs() {
   cron.schedule('5 7-22 * * *', async () => {
     try {
       await runExclusive('external-heartbeat-watch', async () => {
-        const { runExternalHeartbeatWatch } = require('./external-job-heartbeat-watch');
-        const result = await runExternalHeartbeatWatch();
+        const result = await require('./external-job-heartbeat-watch').runExternalHeartbeatWatch();
         if (result.alerted > 0 || result.closed > 0) {
           logger.warn(`[external-heartbeat-watch] alerted=${result.alerted} closed=${result.closed}`);
         }
@@ -10875,6 +10874,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`External heartbeat watch tick failed: ${err.message}`);
     }
+    await require('./broken-work-alert').brokenWorkTick();
   }, { timezone: 'America/New_York' });
 
   // EVERY 10 MIN — the timed bells for a visit the office booked by address
@@ -11227,6 +11227,8 @@ function runDuplicatesEmailTick() {
 // even when GATE_CRON_JOBS is off — matching the behavior of the legacy
 // 15-min setInterval that previously lived in server/index.js.
 function initBankingSync() {
+  // Also ungated by GATE_CRON_JOBS: the one-time call move test has its own gate and does nothing without it.
+  require('./call-move-replay').startCallMoveReplay();
   cron.schedule('0 8,20 * * *', async () => {
     try {
       const StripeBanking = require('./stripe-banking');
