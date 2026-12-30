@@ -404,3 +404,38 @@ describe('loadCloseoutDosageHints', () => {
     });
   });
 });
+
+describe('sizes from the free county pass', () => {
+  const { addressKey } = require('../services/customer-properties');
+  beforeEach(() => { process.env.GATE_COUNTY_HOME_FACTS = 'true'; process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL = 'true'; });
+  afterEach(() => { delete process.env.GATE_COUNTY_HOME_FACTS; delete process.env.GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL; });
+  const ADDRESS = { address_line1: '100 Oak St', city: 'Parrish', zip: '34219' };
+  const hints = (property = {}, estimates = []) => {
+    const row = { id: 'p1', customer_id: 'c1', active: true, is_primary: true, property_type: 'single_family', latitude: 27.58, longitude: -82.42, ...ADDRESS, ...property };
+    row.county_facts = { status: 'matched', addressKey: addressKey(ADDRESS), homeSqft: 2000, lotSqft: 9000, stories: 1, linearFt: 250 };
+    return loadCloseoutDosageHints(
+      fakeDb({ customers: [{ id: 'c1', ...ADDRESS }], customer_properties: [row], estimates, customer_turf_profiles: [] }),
+      { id: 's1', customer_id: 'c1', property_id: 'p1', service_type: 'Quarterly Pest Control Service' },
+      { deps: { getCachedLookup: async () => null, getStoredPropertyDimensions: async () => null, fetchStarterFootprint: async () => null } },
+    );
+  };
+
+  test('a home with nothing else on file gets its size and feet', async () => {
+    expect(await hints()).toMatchObject({ homeSqft: 2000, linearFtPerimeter: 250, firstFloorSqft: 2000, mosquitoAreaEstimated: true });
+  });
+
+  test('feet a technician saved and a home size on the estimate win', async () => {
+    const estimate = { id: 'e1', customer_id: 'c1', status: 'accepted', address: '100 Oak St, Parrish, FL 34219', estimate_data: { engineInputs: { homeSqFt: 2600 } } };
+    expect(await hints({ linear_ft_perimeter: 310 }, [estimate])).toMatchObject({ homeSqft: 2600, linearFtPerimeter: 310, linearFtSource: 'property' });
+  });
+
+  test('a townhome\'s feet stay unknown', async () => {
+    expect((await hints({ property_type: 'townhome' })).feetUnknown).toBe(true);
+  });
+
+  test('switched off, the sheet is as before', async () => {
+    delete process.env.GATE_COUNTY_HOME_FACTS;
+    const out = await hints();
+    expect([out.homeSqft, out.linearFtPerimeter]).toEqual([null, undefined]);
+  });
+});

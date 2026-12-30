@@ -11,6 +11,7 @@
  *   GATE_LINKED_JOBS_ONE_INVOICE=true (owner 2026-12-24 "perfect", $0/mo, dark by default because it is the switch for billing a customer's back-to-back same-day jobs on one invoice. On: the Same-day jobs box with the office's Link and Unlink, and a finished linked job waits (no invoice, charge, text or email) until the last one of the day is done; then one invoice, one charge, one text and one email go out. A group still waiting when its day ends goes out only when the office taps Send; the office gets a Billing alert at 7 AM. Off = no box, every close sends its own as before; jobs already waiting still go out. Read at call time via linkedJobsOneInvoiceLive(), strict 'true'. Kill = unset.)
  *   GATE_EMAIL_DRAFT_CLEANUP=true (owner 2026-12-23 "Yes", $0/mo, dark by default because it deletes drafts from Gmail: the nightly retention run deletes a reply draft the email agent wrote once its email was answered or the draft is 30 days old, only when nobody edited it)
  *   GATE_EMAIL_LIKE=true (owner 2026-12-25 "finish the email", $0/mo, dark by default because a tap emails a customer: the thumbs-up on a received email sends its sender one Gmail reaction; strict `=== 'true'`, read at call time by emailLikeLive(). Off = no button and the route refuses; reactions people send still show on their email)
+ *   GATE_COUNTY_HOME_FACTS=true (owner 2026-12-30 "Yes", $0/mo, dark by default because it changes the amounts a visit sheet suggests: an hourly pass saves free public-record facts [home, lot, floors, year built, walls, roof, pool, water, flood zone] on every active home, and a visit with no other size on file suggests its amounts from them. No paid lookup, no AI, no quote price, nothing sent. Kill switch: unset)
  *   GATE_EMAIL_FILE_CLEANUP=true (owner 2026-12-23 "both", $0/mo, dark by default because it deletes stored files: the nightly retention run deletes stored copies of email attachments 30 days after upload, except copies a scheduled email still needs)
  *   GATE_TECH_PRICE_CHANGES=true (owner 2026-12-23 "You might need to edit prices", $0/mo, dark by default because it changes what a customer is billed: a technician may change the price of an open visit on their own route, or add an item or discount at its checkout, with a short reason, and the admins get a Billing bell each time. One visit, never its series; no limit on the amount. Off = only the office changes a price. Read at call time via techPriceChangesLive(), strict 'true'. Owner-flip only. Kill = unset.)
  *   GATE_UNDO_PAYMENT_CORRECTION=true (owner 2026-12-28: after an undone payment the customer was already told about, the Undo payment window offers a short text already written; only a person's Send sends it, $0/mo, dark until the owner approves the words, unset = no offer)
@@ -3362,6 +3363,12 @@ const gates = {
   // gate above so the two lanes flip separately. Real nightly LLM spend —
   // explicit opt-in in EVERY environment. Kill switch: unset.
   propertyEnrichBackfill: gateEnvValue('GATE_PROPERTY_ENRICH_BACKFILL'),
+
+  // Free public-record facts for every customer's home, however it was added
+  // (services/property-county-facts.js): an hourly pass of 40 homes, no paid
+  // lookup and no AI. Also turns on the visit sheet reading the saved sizes
+  // last, after everything else on file. Read at CALL time. Kill: unset.
+  countyHomeFacts: gateEnvValue('GATE_COUNTY_HOME_FACTS'),
 
   // Weekly Manatee pool-permit sync (ACA "Pool Permits (CSV)" report →
   // pool_permit_records). Closes the closed-permit blind window between the

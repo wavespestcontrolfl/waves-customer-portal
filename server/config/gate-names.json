@@ -93,6 +93,7 @@
   "GATE_BOOKING_MAKE_ROOM": ["Make room for new estimate customers", "Lets a new customer take a prime hour and moves regular stops later to fit them."],
   "GATE_BOOKING_PAY_AT_VISIT": ["Pay-at-visit pricing for online bookings", "For online pest bookings tied to an estimate, saves the price so the customer is billed after each visit."],
   "GATE_BOOKING_ROUTE_OFFERS": ["Offer times that fit the driving route", "The estimate page offers hours near booked stops, hides far-costlier hours, and make-room may move reminded stops within 2 hours."],
+  "GATE_COUNTY_HOME_FACTS": ["Free county facts for every home", "Saves each home's size, lot, floors and other public-record facts, and suggests visit amounts from them when no other size is on file."],
   "GATE_PICKER_ROUTE_OFFERS": ["Route test on reschedule and re-service", "The reschedule and re-service pages offer hours near booked stops and hide far-costlier hours."],
   "GATE_BOOK_AI_SEARCH": ["Smart schedule search on website booking", "Shows an AI search bar for finding appointment times on the website booking page."],
   "GATE_BOOK_ARRIVAL_GRACE": ["Extra arrival leeway for online booking", "Offers online booking times using the same arrival leeway as the estimate page."],

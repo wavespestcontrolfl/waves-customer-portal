@@ -11,6 +11,7 @@ const { detectServiceLine } = require('./service-report/service-line-configs');
 const { countyWallsForVisit } = require('./property-lookup/termite-bait-walls');
 const { MOSQUITO } = require('./pricing-engine/constants');
 const { mosquitoMixFor } = require('./mosquito-rotation');
+const { savedCountyFacts } = require('./property-county-facts');
 
 const FOOTPRINT_LOOKUP_TIMEOUT_MS = 2500;
 const SARASOTA_CITIES_RE = /\b(sarasota|venice|osprey|nokomis|north\s*port|siesta\s*key|englewood|longboat\s*key)\b/i;
@@ -312,6 +313,20 @@ function trustedOutline(footprintDims, { estimateDims, estimateSizing, lookupDim
   return { ...footprintDims, linearFtPerimeter: feet };
 }
 
+// The sizes the free county pass keeps on the home, behind everything the lookup already has. A shared building's say nothing
+// about one unit, so they are left out with the lookup's own.
+function withCountyFacts(lookupDims, property) {
+  const facts = lookupDims.unsafeAggregate ? null : savedCountyFacts(property);
+  if (!facts) return lookupDims;
+  return {
+    ...lookupDims,
+    homeSqFt: firstPos(lookupDims.homeSqFt, facts.homeSqft),
+    lotSqFt: firstPos(lookupDims.lotSqFt, facts.lotSqft),
+    stories: firstPos(lookupDims.stories, facts.stories),
+    savedLinearFt: firstPos(facts.linearFt),
+  };
+}
+
 // The walls only. The way around the pool cage goes along when it is longer, for a technician who sprays around it.
 function countyFeet({ wallsFt, aroundCageFt }) {
   const cage = aroundCageFt > wallsFt ? { linearFtWithCage: Math.round(aroundCageFt) } : {};
@@ -390,15 +405,17 @@ async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], 
     const { customer, property, scope, isPrimary, address } = ctx;
     const areas = propertyServiceAreasEnabled() && property?.address_line1 ? reviewedAreas(property) : {};
     const estimateSizing = dimsFromEstimateSizing(property);
-    const [estimateDims, lookupDims, turf] = await Promise.all([
+    const [estimateDims, foundDims, turf] = await Promise.all([
       loadScopedEstimateDims(db, svc, scope),
       loadLookupDims(address, deps, svc),
       isPrimary ? db('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft').catch(() => null) : Promise.resolve(null),
     ]);
+    const lookupDims = withCountyFacts(foundDims, property);
     const outline = await loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps });
-    const footprintDims = trustedOutline(outline, { estimateDims, estimateSizing, lookupDims });
+    const trusted = trustedOutline(outline, { estimateDims, estimateSizing, lookupDims });
+    const footprintDims = { ...trusted, linearFtPerimeter: firstPos(trusted.linearFtPerimeter, lookupDims.savedLinearFt) };
     return { ...buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc }), pestBand, ...await mosquitoMixFor(db, svc, profile) };
   } catch { return null; }
 }
 
-module.exports = { loadCloseoutDosageHints, resolveVisitContext };
+module.exports = { loadCloseoutDosageHints, resolveVisitContext, trustedOutline };

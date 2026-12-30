@@ -1942,6 +1942,14 @@ function initScheduledJobs() {
           customerSweepError = err;
         }
         await require('./geocoder-county-fallback').sweepCountyFallback();
+        // Free public-record facts (sizes, floors, year built...) for homes not checked yet or due again, 40 a run. Last, so
+        // a home pinned above is read in the same run. Does nothing while GATE_COUNTY_HOME_FACTS is off.
+        try {
+          const facts = await require('./property-county-facts').sweepCountyFacts();
+          if (facts.checked) logger.info(`[county-facts] checked=${facts.checked} matched=${facts.matched} partial=${facts.partial} no_match=${facts.no_match} no_answer=${facts.outages}`);
+        } catch (err) {
+          logger.error(`[county-facts] pass failed (${err.code || err.name})`);
+        }
         if (customerSweepError) throw customerSweepError;
       });
     } catch (err) {
