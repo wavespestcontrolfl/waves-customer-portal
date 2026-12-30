@@ -283,6 +283,17 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         .toEqual([404, 404, 404, 404, 404, 404]);
     });
 
+    test('a charge date shows only when that charge will run', async () => {
+      const id = await billedClient(mockStaff);
+      const read = async (fields) => { await trx('customers').where({ id }).update(fields); return (await call(reads(id)[2])).body; };
+      const dues = { billing_mode: 'monthly_membership', monthly_rate: 50, next_charge_date: '2099-02-15' };
+      expect(await read({ ...dues, autopay_paused_until: '2020-01-01' })).toEqual({ state: 'active', paused_until: null, next_charge_date: '2099-02-15' });
+      expect(await read({ autopay_paused_until: '2099-02-01' })).toEqual({ state: 'paused', paused_until: '2099-02-01', next_charge_date: '2099-02-15' });
+      expect(await read({ autopay_paused_until: '2099-02-15' })).toEqual({ state: 'paused', paused_until: '2099-02-15', next_charge_date: null });
+      expect((await read({ autopay_paused_until: null, billing_mode: 'per_application' })).next_charge_date).toBeNull();
+      expect((await read({ ...dues, monthly_rate: null })).next_charge_date).toBeNull();
+    });
+
     test('a payer switched off by the office no longer pays, so is not named', async () => {
       const id = await billedClient(mockStaff);
       await trx('payers').update({ active: false }).whereIn('id', trx('customers').where({ id }).select('payer_id'));
@@ -301,7 +312,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       await add('Plan or once', { monthly_total: 50, onetime_total: 999, show_one_time_option: true });
       await add('Chose once', { status: 'accepted', monthly_total: 50, onetime_total: 210, show_one_time_option: true, accepted_service_mode: 'one_time' });
       const { estimates } = (await call(`/${id}`)).body;
-      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.oneTimeChoiceOpen]).sort()).toEqual([['Chose once', 210, false], ['Mosquito', 180, false], ['Plan or once', null, true]]);
+      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.oneTimeOffered]).sort()).toEqual([['Chose once', 210, false], ['Mosquito', 180, false], ['Plan or once', null, true]]);
       const history = (await call(`/${id}/timeline?type=estimate`)).body.timeline;
       expect(history.filter((row) => row.title === 'Estimate created')).toHaveLength(3);
     });

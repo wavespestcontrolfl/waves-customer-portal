@@ -206,7 +206,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/autopay-state",
-      "reviewed": "Handler + isPaused (autopay-eligibility.js): customers explicit autopay columns (payment method is an internal uuid) and the last 20 autopay_log rows (details is JSON that passes through run-time key redaction); read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged. The route guard also selects the customer, so an archived one is 404 for a technician; an admin passes it at once.",
+      "reviewed": "Handler + isPaused (autopay-eligibility.js): customers explicit autopay columns (payment method is an internal uuid) and the last 20 autopay_log rows (details is JSON that passes through run-time key redaction); read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged. The route guard also selects the customer, so an archived one is 404 for a technician; an admin passes it at once. A technician's charge date is blank unless resolveBillingLane says monthly dues run (pure text and number checks on the same row, which now also selects billing_mode).",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -223,7 +223,7 @@
         "credential_table:scheduled_services"
       ],
       "unresolved": [],
-      "hash": "27466f2b8ac772685a548959c1927d9e"
+      "hash": "956a3b1d6be1cc2279727b07fa529a50"
     },
     {
       "endpoint": "/admin/customers/:id/cards",

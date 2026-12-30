@@ -12,6 +12,8 @@
  * pays by default, and the estimates. See only: never a Stripe id, a pay link or an estimate's public token.
  */
 const db = require('../../models/db');
+const { dateOnlyString } = require('../../utils/date-only');
+const { resolveBillingLane } = require('../billing-lane');
 const { invoiceAmountDue } = require('../invoice-helpers');
 const { techSafeInvoiceLineItems } = require('../invoice-property-lines');
 const { openBalanceSummary } = require('../open-balance');
@@ -29,9 +31,8 @@ const TERM_FIELDS = ['id', 'planLabel', 'status', 'termStart', 'termEnd', 'prepa
   'coverageVisitCount', 'lastScheduledServiceDate', 'renewalDecision'];
 const CARD_FIELDS = ['method_type', 'card_brand', 'last_four', 'exp_month', 'exp_year', 'is_default'];
 const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'created_at',
-  'monthly_total', 'annual_total', 'onetime_total', 'oneTimeChoiceOpen', 'priceReferences'];
+  'monthly_total', 'annual_total', 'onetime_total', 'oneTimeOffered', 'priceReferences'];
 const CREDIT_FIELDS = ['id', 'delta', 'balance_after', 'source', 'created_at'];
-const AUTOPAY_FIELDS = ['state', 'paused_until', 'next_charge_date'];
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field] ?? null]));
 
 // A discount taken off the whole invoice has no line of its own, so it gets one and the lines add up to the total.
@@ -73,8 +74,8 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
 
 // While the customer may still pick one time in place of the plan, their one-time price is not the stored total
 // (tech-own-estimates.js). Once they accept, the total is the price they took.
-const withOpenChoice = (estimate) => (estimate.show_one_time_option && !estimate.accepted_service_mode
-  ? { ...estimate, onetime_total: null, oneTimeChoiceOpen: true } : { ...estimate, oneTimeChoiceOpen: false });
+const withOneTimeOffer = (estimate) => (estimate.show_one_time_option && !estimate.accepted_service_mode
+  ? { ...estimate, onetime_total: null, oneTimeOffered: true } : { ...estimate, oneTimeOffered: false });
 
 // A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
 async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps) {
@@ -87,13 +88,20 @@ async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps)
   return {
     cards: cards.map((card) => pick(card, CARD_FIELDS)),
     payerName: payer.payerId ? payer.snapshot.display_name || 'Someone else (no name saved)' : null,
-    estimates: estimates.map((estimate) => pick(withOpenChoice(mapEstimateFor360(estimate, estimateDeps)), ESTIMATE_FIELDS)),
+    estimates: estimates.map((estimate) => pick(withOneTimeOffer(mapEstimateFor360(estimate, estimateDeps)), ESTIMATE_FIELDS)),
     canOpenEstimates: require('./tech-customer-history').mayOpenEstimates(req),
   };
 }
 
 // The office's notes on a credit, who made it, and the log of charge attempts stay with the office.
 const creditForTechnician = ({ balance, ledger }) => ({ balance, ledger: ledger.map((row) => pick(row, CREDIT_FIELDS)) });
-const autopayForTechnician = (state) => pick(state, AUTOPAY_FIELDS);
+// A charge date stays stored after the account leaves monthly billing: it is shown only when that charge will run, as on the
+// customer's own Auto Pay page (routes/customer-autopay.js).
+function autopayForTechnician(answer, customer) {
+  const day = dateOnlyString(answer.next_charge_date);
+  const pausedUntil = answer.state === 'paused' ? dateOnlyString(answer.paused_until) : null;
+  const billsMonthly = resolveBillingLane(customer).mode === 'monthly_membership' && Number(customer.monthly_rate) > 0;
+  return { state: answer.state, paused_until: pausedUntil, next_charge_date: billsMonthly && day && !(pausedUntil >= day) ? day : null };
+}
 
 module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician };

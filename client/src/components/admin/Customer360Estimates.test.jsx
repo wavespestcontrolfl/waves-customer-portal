@@ -33,9 +33,9 @@ it("opens an estimate on the technician's own screen, never in the office's list
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
 
-it("says the customer can choose one time, when no one-time price was sent for it", () => {
-  render(<Customer360Estimates estimates={[{ id: "estimate-a", monthly_total: "50.00", annual_total: "600.00", onetime_total: null, oneTimeChoiceOpen: true }]} />);
-  expect(screen.getByText("Quoted one-time").closest("div")).toHaveTextContent("Customer can choose");
+it("says one time is offered, when no one-time price was sent for it", () => {
+  render(<Customer360Estimates estimates={[{ id: "estimate-a", monthly_total: "50.00", annual_total: "600.00", onetime_total: null, oneTimeOffered: true }]} />);
+  expect(screen.getByText("Quoted one-time").closest("div")).toHaveTextContent("Offered instead of the plan");
 });
 
 it("keeps mixed service units separate and preserves a fully discounted application", () => {

@@ -38,7 +38,7 @@ router.get('/customers/:id/autopay-state', ownCustomerOnly, async (req, res, nex
     const customer = await db('customers')
       .where({ id: customerId })
       .select(
-        'id', 'monthly_rate', 'waveguard_tier',
+        'id', 'monthly_rate', 'waveguard_tier', 'billing_mode',
         'autopay_enabled', 'autopay_paused_until', 'autopay_pause_reason',
         'autopay_payment_method_id', 'billing_day', 'next_charge_date',
       )
@@ -66,7 +66,7 @@ router.get('/customers/:id/autopay-state', ownCustomerOnly, async (req, res, nex
       monthly_rate: customer.monthly_rate,
       recent_events,
     };
-    res.json(isTechnicianRequest(req) ? autopayForTechnician(answer) : answer);
+    res.json(isTechnicianRequest(req) ? autopayForTechnician(answer, customer) : answer);
   } catch (err) { next(err); }
 });
 
