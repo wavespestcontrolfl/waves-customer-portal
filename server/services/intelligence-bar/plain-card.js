@@ -520,7 +520,7 @@ WORDS.pause_invoice_reminders = reminderWords((who) => `Pause reminders for ${wh
 WORDS.resume_invoice_reminders = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders are still off.' });
 WORDS.stop_invoice_reminders = reminderWords((who) => `Stop reminders for ${who} for good`, { button: 'Stop', done: 'The reminders are stopped.', not_done: 'The reminders are still on.' });
 WORDS.unschedule_social_post = named(({ preview }) => preview.preview === true && {
-  title: 'Stop this post?', quote: preview.post, due: preview._version?.at || null, lines: (preview.lines || []).filter((line) => !line.startsWith('The post: ')),
+  title: `Stop the post “${preview.post}”?`, due: preview._version?.at || null, lines: (preview.lines || []).filter((line) => !line.startsWith('The post: ')),
   button: 'Stop post', done: 'The post does not go out.', not_done: 'The post was not stopped.',
 });
 WORDS.create_customer = named(({ preview: { would_create: person } }) => person && {

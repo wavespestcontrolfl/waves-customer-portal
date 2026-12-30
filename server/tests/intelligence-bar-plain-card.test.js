@@ -212,3 +212,13 @@ test('only a text drops the details fold, and its words still name the person, t
   expect(card).toMatchObject({ who: 'Sam Rivera, number ending 0100', title: 'Text Sam Rivera?', quote: 'Running late.', lines: ['Goes to the number ending 0100.'] });
   Object.keys(PREVIEWS).forEach((toolName) => expect(plainCard({ toolName, ...PREVIEWS[toolName], contract: contractOf() }).who).toBeUndefined());
 });
+
+test('cards that had only a general name now name who or what, and a change by an amount is never called a count', () => {
+  const ask = (toolName, params, preview) => plainCard({ toolName, params, preview: { preview: true, ...preview }, contract: contractOf({}) });
+  expect(ask('pause_invoice_reminders', {}, { customer_name: 'Sam Rivera', invoice_number: 'T-1' })).toMatchObject({ title: 'Pause reminders for Sam Rivera?', place: 'Bill T-1', button: 'Pause' });
+  expect(ask('unschedule_social_post', {}, { post: 'Bats', lines: ['The post: Bats', 'Planned for Facebook'], _version: { at: '2026-12-31T17:05:00Z' } })).toMatchObject({ title: 'Stop the post “Bats”?', due: '2026-12-31T17:05:00Z', lines: ['Planned for Facebook'] });
+  expect(ask('create_customer', {}, { would_create: { first_name: 'Sam', last_name: 'Rivera', city: 'Bradenton' } })).toMatchObject({ title: 'Add Sam Rivera as a customer?', place: 'Bradenton' });
+  const stock = (params) => ask('adjust_stock', params, { product: { name: 'Talak' }, movement_type: 'correction', entered_quantity: 2, entered_unit: 'gal' }).title;
+  expect(stock({ set_total: 2 })).toBe('Set Talak to 2 gal?');
+  expect(stock({ delta: 2 })).toBe('Fix a thing?');
+});

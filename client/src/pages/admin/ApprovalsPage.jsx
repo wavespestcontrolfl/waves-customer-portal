@@ -127,7 +127,7 @@ function NeedYou({ items, busy, onOpen }) {
         <h2 className="m-0 text-22 font-semibold text-ink-primary">{items.length} {items.length === 1 ? "needs" : "need"} you</h2>
         <p className="m-0 text-14 text-ink-secondary">About {minutes(items.length)} {minutes(items.length) === 1 ? "minute" : "minutes"}</p>
       </div>
-      <Button className="w-full" disabled={!first || Boolean(busy)} onClick={() => onOpen(first)}>Start</Button>
+      <Button className="w-full md:w-48" disabled={!first || Boolean(busy)} onClick={() => onOpen(first)}>Start</Button>
       <RowList>{items.map((item) => <Row key={item.id} item={item}><RowButton item={item} word="Decide" busy={busy} onOpen={onOpen} /></Row>)}</RowList>
     </section>
   );
