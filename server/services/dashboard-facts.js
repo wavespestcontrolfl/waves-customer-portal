@@ -115,8 +115,7 @@ function planTotal({ months }) {
 const FEW = 5; // the page leaves out a channel, or a year, with fewer plan customers: its average means nothing
 
 function planKept({ kept }) {
-  if (kept?.pct == null) return [];
-  if (kept.customers < FEW) return [{ text: `Too early to say: plans that are a year old: ${kept.customers}` }];
+  if (kept?.pct == null || kept.customers < FEW) return [];
   return [
     { text: `Plans a year ago: ${money(kept.monthly)} a month` },
     { text: `Still coming in: ${money(kept.keptMonthly)} a month, ${kept.pct}% of it` },

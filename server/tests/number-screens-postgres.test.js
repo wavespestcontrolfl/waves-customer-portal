@@ -139,10 +139,13 @@ postgres('The screens against migrated PostgreSQL', () => {
     await add('payments', { customer_id: pat, payment_date: last('10'), amount: 600, status: 'paid', processor: 'stripe', description: 'Synthetic' });
     await add('service_records', { customer_id: pat, service_date: last('10'), service_type: 'Pest Control', status: 'completed', revenue: 90 });
     const charts = await facts();
-    expect(Object.keys(charts)).toEqual(expect.arrayContaining(['revenue.Month', 'revenue.Year', 'services.Trend', 'recurring.Month', 'recurring.Total', 'recurring.Kept']));
+    expect(Object.keys(charts)).toEqual(expect.arrayContaining(['revenue.Month', 'revenue.Year', 'services.Trend', 'recurring.Month', 'recurring.Total']));
+    expect(charts).not.toHaveProperty(['recurring.Kept']); // four plans a year old are too few to say who stays
     expect(collected(charts) - before).toBe(600);
     expect(charts['recurring.Month'].facts[0].text).toBe('Plans bring in $160 a month now');
     for (const { basis } of Object.values(charts)) expect(Object.values(basis)).not.toContain(null); // every part it names is in the feed
+    await customer();
+    expect(await facts()).toHaveProperty(['recurring.Kept']);
   });
 
   test('a missing day of search clicks is said, not read as screens that agree on nothing', async () => {
