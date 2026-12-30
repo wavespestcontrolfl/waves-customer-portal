@@ -12,6 +12,7 @@
 - **Photos.** "There should also be a way where the tech can actually see a picture of what they're rated for." A tap opens a small pop-up, never the full screen, and never picks the product. The photos are the Pest ID library's. A name with no photo shows as a word.
 - **A picked row** shows the product's picture on the row's blue, not on a white square.
 - Espoma Soil Acidifier and Alfalfa Meal leave this list and stay in inventory.
+- **Added the same day:** Snapshot leaves it too, for Tree & Shrub: it is a bed product. Gravex says "Brown patch", its home-lawn label name. Crosscheck says "Ants" and no chinch bugs.
 
 **Replaces:** Order on every product, and sprays with no area (2026-12-26); [four tabs](2026-12-28-lawn-sheet-products-in-four-tabs.md); the order and headings in [a list with pictures](2026-12-29-lawn-products-are-a-list-with-pictures.md).
 

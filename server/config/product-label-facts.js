@@ -111,7 +111,7 @@ const FACTS = {
     noted: 'Can burn plants when mixed with emulsifiable concentrates (ECs) or silicone additives. Do not use a sprayer that held this product on apple trees.' },
   '53883-418': { name: 'Quali-Pro Strobe Pro SC', sites: TURF, mixes: ANY },
   '100-1534': { name: 'Velista', sites: TURF, mixes: ANY, surfactant: ONLY_IF_USED_BEFORE, fertilizer: ONLY_IF_USED_BEFORE },
-  '91234-283': { name: 'Gravex 20 EW', active: 'Myclobutanil', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok', worksOn: ['Gray leaf spot', 'Dollar spot', 'Rust', 'Leaf spot', 'Large patch', 'Take-all'] },
+  '91234-283': { name: 'Gravex 20 EW', active: 'Myclobutanil', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok', worksOn: ['Gray leaf spot', 'Dollar spot', 'Rust', 'Leaf spot', 'Brown patch', 'Take-all'] },
   '100-1216': { name: 'Headway Fungicide', sites: TURF, mixes: ANY, surfactant: ONLY_IF_USED_BEFORE, fertilizer: 'ok', worksOn: ['Take-all', 'Large patch', 'Brown patch', 'Gray leaf spot', 'Dollar spot', 'Fairy ring'] },
   '42750-255': { name: 'Fludioxonil SC Fungicide', sites: TURF, mixes: ANY, careful: { oil: 'Label: oil can damage plants in this mix.' },
     noted: 'Label: "Use with oils or adjuvants may cause plant damage."' },
