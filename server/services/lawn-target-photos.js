@@ -1,8 +1,8 @@
 'use strict';
 
 // What each lawn product is rated for, with a photo from the Pest ID library, for the lawn Complete sheet (owner 2026-12-30). Staff only, as
-// the library is. The names are
-// the catalog's own `target_pests`; a photo is matched to a name, never the other way round. A name with no photo shows as words.
+// the library is. The names are the catalog's own `target_pests`; a photo is matched to a name, never the other way round. A name with no
+// photo shows as words.
 const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
 
 // The Pest ID entry behind each name labels use. Only the same weed, disease or insect, or for a family name ("Spurge") the one our lawns

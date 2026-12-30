@@ -473,8 +473,7 @@ export function SavedView({ stay = false, collects = true, followupBooking = fal
 }
 
 // "Time on-site", as the full form's Complete service page shows it: a small
-// label over the live elapsed time since check-in (h:mm:ss), ticking every
-// second. The page shows the card only when the visit has a check-in time, and so
+// label over the time since check-in, in hours and minutes. The page shows the card only when the visit has a check-in time, and so
 // does this: no check-in time, no card. `onSiteAt` is that time (the on-site
 // status-log entry, else checkInTime; see lib/on-site-time.js), passed by Dispatch.
 // Shared by the lawn sheet and (with the Wrap-up) the Tree & Shrub sheet.
