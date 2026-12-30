@@ -552,7 +552,7 @@ function DiscountsSection({ opened, saving, setSaving, onNotice }) {
                     }
                   />
                 </Field>
-                <Field label="Sort Order">
+                <Field label="Sort order (not used)" help="Discount lists are A to Z.">
                   <Input
                     type="number"
                     value={form.sort_order}
