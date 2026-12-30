@@ -2,7 +2,7 @@
 
 **Decision:** A bid draft has Preview, Approve and Submitted above its tabs. Preview opens the packet as the real PDF: our answers, our references and a line to sign, then each signed-off Bid kit paper the agency asked for.
 
-- Approve waits until nothing is Missing. It covers that exact packet. A changed answer, kit paper, bid, read or emailed file brings Approve back.
+- Approve waits until nothing is Missing. It covers that exact packet. A changed answer, kit paper, due date, bid title, read or emailed file brings Approve back.
 - After Approve the page says "Not turned in yet", with the due date, and names what is not in the packet: a form to sign, a bond, a tax ID.
 - Submitted appears only after Approve. It marks the bid Submitted with the time. The portal turns nothing in.
 - The portal keeps no copy of a packet. It is built each time it is opened.

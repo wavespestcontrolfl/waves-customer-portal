@@ -40,9 +40,9 @@ test('the fingerprint moves with an answer, a new sign-off, a new read, a new em
   expect(make({ fileIds: ['b', 'a'] }).id).toBe(same);
   const moved = [
     { answers: { ...ANSWERS, price: { value: '$91', label: 'price' } } }, { kitRows: [paper('w9', { attested_at: new Date('2026-12-02') }), KIT[1]] },
-    { readAt: 'later' }, { fileIds: ['a', 'b', 'c'] }, { bid: { solicitation_number: 'RFQ 2' } }, { answers: { ...ANSWERS, form: undefined } },
+    { readAt: 'later' }, { fileIds: ['a', 'b', 'c'] }, { bid: { solicitation_number: 'RFQ 2' } }, { bid: { due_at: '2027-01-22T19:00:00Z' } }, { bid: { due_at: '2027-01-22T20:00:00Z' } }, { answers: { ...ANSWERS, form: undefined } },
   ].map((over) => make({ ...over, answers: Object.fromEntries(Object.entries(over.answers || ANSWERS).filter(([, value]) => value)) }).id);
-  expect(new Set([same, ...moved]).size).toBe(7);
+  expect(new Set([same, ...moved]).size).toBe(9);
 });
 
 test('the PDF is our pages, then every page of every paper', async () => {
@@ -69,6 +69,11 @@ test('long answers and odd signs print: no page is lost and a fraction stays a f
   const packet = make({ answers, kitRows: [], reqs: [need('price', 'price'), need('x'.repeat(400), 'other', { draft: 'y'.repeat(299) })] });
   expect(packet.long).toHaveLength(1);
   expect(await pagesOf(await buildPacket(packet))).toBeGreaterThan(5);
+});
+
+test('a paper the kit cannot match is named for a person to add, and nothing breaks', () => {
+  const kitRows = [{ ...paper('legal_name', { kind: 'fact', value: 'Sample LLC' }) }];
+  expect(make({ kitRows, answers: {}, reqs: [need('Name paper', 'document', { kit_key: 'legal_name' })] })).toMatchObject({ papers: [], byHand: ['Name paper'] });
 });
 
 test('the file is named after the bid', () => {

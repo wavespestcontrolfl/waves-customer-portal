@@ -23,7 +23,7 @@ const REFERENCE_LABEL = { entity: 'Name', contactRole: 'Contact', phone: 'Phone'
 /** A failure whose message is safe to show on the page. */
 class PacketError extends Error {}
 
-const canAttach = (row) => row.file_content_type === 'application/pdf' || PICTURES.includes(row.file_content_type);
+const canAttach = (row) => row?.file_content_type === 'application/pdf' || PICTURES.includes(row?.file_content_type);
 const isReady = (row, day) => ['ready', 'expiring'].includes(catalog.itemStatus(row, { today: day }));
 
 const inCell = (answer) => !answer.long && answer.value.length <= CELL_CHARS && answer.value.split('\n').length <= 6;
@@ -49,7 +49,7 @@ function packetOf({ bid, result, view, kitRows, today, dueDay, readAt, fileIds }
   const kitPapers = answers.filter((answer) => answer.source === 'paper' && reqs.get(answer.id).kind === 'document')
     .map((answer) => ({ name: answer.name, row: rows.find((row) => row.kind === 'document' && row.item_key === reqs.get(answer.id).kit_key) }))
     // Two lines of one bid can ask for the same paper; it goes in once.
-    .filter(({ row }, index, all) => all.findIndex((other) => other.row.id === row.id) === index);
+    .filter(({ row }, index, all) => !row || all.findIndex((other) => other.row?.id === row.id) === index);
   const asksReferences = answers.some((answer) => reqs.get(answer.id).kind === 'reference');
   const content = {
     title: bid.project_title || bid.package_name || 'Bid', agency: bid.gc_or_agency || bid.buyer_name || '', number: bid.solicitation_number || '',
@@ -64,8 +64,8 @@ function packetOf({ bid, result, view, kitRows, today, dueDay, readAt, fileIds }
       ...result.requirements.filter((req) => req.kind === 'tax_id').map((req) => req.label),
     ],
   };
-  // The read and the bid's emailed files count too: a new read, or an addendum that arrives after Approve, takes the approval away.
-  const id = createHash('sha256').update(JSON.stringify([content, readAt, [...fileIds].sort()])).digest('hex');
+  // The read and the bid's emailed files count too: a new due date, a new read, or an addendum that arrives after Approve, takes the approval away.
+  const id = createHash('sha256').update(JSON.stringify([content, bid.due_at ? new Date(bid.due_at).getTime() : null, readAt, [...fileIds].sort()])).digest('hex');
   return { id, ...content };
 }
 

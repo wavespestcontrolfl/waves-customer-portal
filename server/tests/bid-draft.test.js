@@ -131,3 +131,11 @@ describe('before the paid read', () => {
     await expect(readDocuments([{ name: 'W9_12-3456789.pdf', data: Buffer.from('nope') }])).rejects.toThrow('File 1.pdf could not be opened');
   });
 });
+
+test('the kit, not the model, says whether an item is a fact, a paper or a reference', () => {
+  const kinds = reqs(
+    { kind: 'document', kit_key: 'legal_name', label: 'Legal name' }, { kind: 'fact', kit_key: 'w9', label: 'W-9' },
+    { kind: 'document', kit_key: 'reference', label: 'References', count: 3 }, { kind: 'narrative', kit_key: 'ipm_plan', label: 'Plan' },
+  ).requirements.map(({ kind, kit_key: key }) => [kind, key]);
+  expect(kinds).toEqual([['fact', 'legal_name'], ['document', 'w9'], ['reference', null], ['narrative', null]]);
+});
