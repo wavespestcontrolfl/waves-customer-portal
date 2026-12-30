@@ -12131,6 +12131,8 @@ Learned prices on AI drafts (`GATE_ESTIMATE_LEARNED_PRICES`, owner 2026-12-30, d
 
 **Google Shopping in the daily price check (`GATE_PRICE_SCAN_SHOPPING`, owner 2026-12-30): no public route changes.** With the gate on, the daily price check asks DataForSEO what sellers charge for the products we buy and keeps the prices for staff. No public or token route reads the gate or shows a price from it. The gate is read only by `price-scan/shopping.js`.
 
+**Monthly web search for rebates (`GATE_REBATE_SEARCH`, owner 2026-12-30): no public route changes.** With the gate on, the Monday deals job searches the web once a month for makers' and stores' rebates and adds new ones to the owner's Rebates list. No public or token route reads the gate or the list. The gate is read only by `price-scan/rebate-search.js`.
+
 **Cheaper products we do not carry (`GATE_PRICE_SCAN_NEW_PRODUCTS`, owner 2026-12-30): no public route changes.** The daily price check keeps EPA records and shop prices in `epa_registrations` for the owner's Monday note. No public or token route reads the table or the gate.
 
 **Corrections of saved vendor prices (`GATE_PRICE_CORRECTIONS`, owner 2026-12-30): no public route changes.** With the gate on, the daily price check corrects a saved vendor price when the store shows the same item, size and unit at another price. A product whose catalog price sets customer quotes is never corrected, only listed for the owner. No public or token route reads the gate. The gate is read only by `price-scan/saved-prices.js`.
