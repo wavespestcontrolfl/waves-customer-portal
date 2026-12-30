@@ -128,8 +128,8 @@ async function conversation(passId, seq, lateFrom) {
   return saved ? { conversationHistory: asHeard(saved), thread_id: saved.threadId, thread_seq: saved.threadSeq } : {};
 }
 
-/** What he said in it, oldest first. */
-const hisWords = ({ conversationHistory: turns = [] }) => turns.filter(({ role, content }) => role === 'user' && typeof content === 'string').map(({ content }) => content);
+/** What he said in it, oldest first. The bar can add a line of its own under his words. */
+const hisWords = ({ conversationHistory: turns = [] }) => turns.filter(({ role, content }) => role === 'user' && typeof content === 'string').map(({ content }) => content.split('\n')[0]);
 
 /** The saved turns, with the choices he heard after the question, in that order: "the second one" means one of them. */
 function asHeard({ conversationHistory: turns = [], ...saved }) {
