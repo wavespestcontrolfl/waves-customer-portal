@@ -184,16 +184,22 @@ describe('the daily run', () => {
   });
 
   test('another Google account starts fresh: nothing of the old one comes along, not even with restore', async () => {
-    google();
+    perDay = 10; // few places open: the agent turns termite and lawn off in the old account
+    const old = google();
     await run('2027-01-11');
+    expect(old.services()).toEqual(['ants']);
+    perDay = 2;
     const other = google({ places: ['999'], services: ['ants'], campaign: 'customers/2/campaigns/6' });
     await run('2027-01-12', 'restore');
     expect([other.writes, other.places(), state().owner.services]).toEqual([0, ['999'], ['ants']]);
   });
 
   test('a failed first run on another account leaves nothing of the old one behind either', async () => {
-    google();
+    perDay = 10; // few places open: the agent turns termite and lawn off in the old account
+    const old = google();
     await run('2027-01-11');
+    expect(old.services()).toEqual(['ants']);
+    perDay = 2;
     const other = google({ places: ['999'], services: ['ants'], campaign: 'customers/2/campaigns/6' });
     mockGoogle.noZips = true;
     try { await expect(run('2027-01-12')).rejects.toThrow('ZIP lookup'); } finally { mockGoogle.noZips = false; }
