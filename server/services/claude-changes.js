@@ -3,7 +3,7 @@
 /**
  * Changes Claude asks for with the owner's key (claude-access.js; owner "Read and change access. All access." and "Yes."
  * 2026-12-28). suggest_change stores the bar's own confirm card, through the same checks, pins and preview as any other
- * card, and it waits in Agents, Needs you, until the owner decides it. One kind does not wait: a lead status its own quote proves
+ * card, and it waits in Agents, Waiting, until the owner decides it. One kind does not wait: a lead status its own quote proves
  * (owner "Yes" 2026-12-30).
  *
  * Once the owner turns "Ask me first" off (owner "I don't care. Give it access to everything." 2026-12-28), make_change

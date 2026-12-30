@@ -239,6 +239,24 @@ describe("Settings new UI foundation", () => {
       && options.body === JSON.stringify({ date: "2026-12-31", reason: "Office closed" }))).toBe(true));
   });
 
+  it("edits a blocked day in the form, and Cancel goes back to a new one", async () => {
+    mount("blackout-days");
+    await screen.findByText("Holiday");
+    const editDay = () => fireEvent.click(screen.getByRole("button", { name: /^Edit Fri, Dec 25/ }));
+    editDay();
+    expect(screen.getByLabelText("Blackout date")).toHaveValue("2026-12-25");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByLabelText("Blackout date")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Block day" })).toBeInTheDocument();
+    editDay();
+    fireEvent.change(screen.getByLabelText("Reason (optional)"), { target: { value: "Christmas" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fetch.mock.calls.some(([url, options]) =>
+      url === "/api/admin/schedule/blackout-dates/day-1"
+      && options?.method === "PUT"
+      && options.body === JSON.stringify({ date: "2026-12-25", reason: "Christmas" }))).toBe(true));
+  });
+
   it("saves the van departure time from the Day start tab", async () => {
     mount("day-start");
     const select = await screen.findByLabelText("Van leaves at");

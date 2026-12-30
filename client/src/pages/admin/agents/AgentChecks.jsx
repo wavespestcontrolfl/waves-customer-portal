@@ -1,28 +1,23 @@
 // admin-ui-standard: v1
 /** What chats promised the owner they would check, with each answer, so he never reopens a chat for it (owner 2026-12-30).
  * GET /admin/agents/checks (server/services/agent-checks.js). Its words are text a chat wrote: shown, never acted on. */
-import { useCallback, useEffect, useState } from "react";
 import { ActionFeedback, Card, UiSurface } from "../../../components/ui";
+import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
+import useKeptRead from "../../../hooks/useKeptRead";
 import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
 import { formatETDateTime } from "../../../lib/timezone";
 import { adminFetch } from "../../../utils/admin-fetch";
 
-const when = (iso) => formatETDateTime(new Date(iso), { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-
-export const NOTE = "m-0 py-8 text-center text-14 text-ink-secondary";
+const when = (iso) => formatETDateTime(new Date(iso), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export function useAgentChecks() {
-  const [checks, setChecks] = useState(null);
-  const [failed, setFailed] = useState("");
-  const load = useCallback(async () => {
-    try {
-      setChecks(await adminFetch("/admin/agents/checks"));
-      setFailed("");
-    } catch { setFailed("Checks did not load."); }
-  }, []);
-  useEffect(() => { load(); }, [load]);
-  useVisiblePageRefresh(load, { intervalMs: 120_000 });
-  return { checks, failed, load };
+  const read = useKeptRead("agents:checks", () => adminFetch("/admin/agents/checks"), { anyWidth: true });
+  useVisiblePageRefresh(read.reread, { intervalMs: 120_000 });
+  return read;
+}
+
+export function AllDone() {
+  return <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">All done</p>;
 }
 
 export function RowList({ children }) {
@@ -33,18 +28,20 @@ export function RowList({ children }) {
   );
 }
 
-export function CheckRow({ check, late = false, children }) {
-  const time = check.answer ? when(check.answered_at) : when(check.due_at);
+// `children` is the button on a check that needs him. Only there does the row link its chat: that is where he would answer.
+export function CheckRow({ check, children }) {
+  const time = when(check.answer ? check.answered_at : check.due_at);
+  const late = children && !check.answer;
+  const link = children && check.chat_link;
   return (
-    <li className="flex items-center gap-3 px-4 py-3">
+    <li className={`flex items-center gap-3 px-4 pt-3 ${link ? "pb-0" : "pb-3"}`}>
       <span className="min-w-0 flex-1">
         <span className="block text-16 font-medium text-ink-primary [overflow-wrap:anywhere]">{check.what}</span>
         {check.answer && <span className="mt-1 block whitespace-pre-wrap text-14 text-ink-primary [overflow-wrap:anywhere]">{check.answer}</span>}
-        <span className="mt-1 block text-14 text-ink-secondary [overflow-wrap:anywhere]">
-          {late ? <span className="text-alert-fg">No answer since {time}</span> : time}
-          {" · "}
-          {check.chat_link ? <a href={check.chat_link} target="_blank" rel="noreferrer" className="text-ink-secondary underline">{check.chat}</a> : check.chat}
-        </span>
+        <span className={`mt-1 block text-14 ${late ? "text-alert-fg" : "text-ink-secondary"}`}>{late ? `No answer since ${time}` : time}</span>
+        {link && (
+          <a href={link} target="_blank" rel="noreferrer" className="flex min-h-[44px] items-center text-14 text-ink-secondary underline [overflow-wrap:anywhere]">{check.chat}</a>
+        )}
       </span>
       {children}
     </li>
@@ -62,14 +59,20 @@ function Section({ title, checks }) {
 }
 
 export default function AgentChecksTab() {
-  const { checks, failed, load } = useAgentChecks();
+  const { value: checks, error, known, reread } = useAgentChecks();
   return (
     <UiSurface density="comfortable" className="grid grid-cols-1 gap-4 pb-6">
-      {failed && <ActionFeedback error onRetry={load}>{failed}</ActionFeedback>}
-      {!checks && !failed && <p role="status" className={NOTE}>Loading checks...</p>}
-      {checks && !checks.waiting.length && !checks.answered.length && <p role="status" className={NOTE}>Nothing to check</p>}
-      {checks && <Section title="Coming up" checks={checks.waiting} />}
-      {checks && <Section title="Answered" checks={checks.answered} />}
+      {error && <ActionFeedback error onRetry={reread}>Checks did not load.</ActionFeedback>}
+      {!checks && !error && <PhoneListLoading>Loading checks…</PhoneListLoading>}
+      {checks && (
+        <HoldUntilFresh held={!known}>
+          <div className="grid grid-cols-1 gap-4">
+            <Section title="Coming up" checks={checks.waiting} />
+            <Section title="Answered" checks={checks.answered} />
+          </div>
+          {known && !checks.waiting.length && !checks.answered.length && <AllDone />}
+        </HoldUntilFresh>
+      )}
     </UiSurface>
   );
 }

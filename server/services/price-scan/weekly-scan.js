@@ -48,7 +48,8 @@ const RUN_HOUR = 6; // the daily check starts at 6am Eastern
 function scheduledRun(now = new Date()) {
   const { hour } = etParts(now);
   const day = hour < RUN_HOUR ? addETDays(now, -1) : now;
-  return { day, monday: etParts(day).dayOfWeek === 1 };
+  // The quoted prices are checked by the scheduled run only: a scan started by hand is for new prices.
+  return { day, monday: etParts(day).dayOfWeek === 1, tellBrokenQuotes: require('./quote-alert').tellBrokenQuotes };
 }
 
 // Every day checks the ten products we spend most on, and a share of the others: over four days, all of them, or
@@ -286,6 +287,22 @@ async function selectGenericSpecs(db, { siteoneSpecs, vendors, given = {} }) {
   }
 }
 
+// The price an ask to the rep starts from is SiteOne's as we last read it signed in, not an older saved one. When the
+// readings cannot be read the saved price stands.
+async function withTodaysPrice(db, rows, now = new Date()) {
+  try {
+    const catalog = await require('../purchase-receipts/product-matcher').loadMatchCatalog(db);
+    const read = await require('./find-prices').siteOneReader(catalog, { conn: db, now });
+    return rows.map((row) => {
+      const { price } = read({ ...row, vendor_name: 'SiteOne', price: row.siteone_price, price_read_at: row.price_read_at || 0 });
+      return { ...row, siteone_price: price };
+    });
+  } catch (err) {
+    logger.error(`[price-scan] SiteOne's own readings could not be used, saved prices stand: ${err.message}`);
+    return rows;
+  }
+}
+
 // Fetch the products that have an APPROVED SiteOne baseline, their booked spend + each
 // scrapable vendor's APPROVED, on-host product URL, then assemble scan specs. Wrapped so
 // a schema surprise degrades to an empty list (the cron logs zero rather than crashing).
@@ -293,6 +310,7 @@ async function selectScanProducts(db, { limit = DEFAULT_LIMIT, day, siteoneId, v
   try {
     const baselineRows = await db('products_catalog as pc')
       .join('vendor_pricing as so', 'so.product_id', 'pc.id')
+      .leftJoin('price_snapshots', 'price_snapshots.id', 'so.latest_snapshot_id')
       .where('so.vendor_id', siteoneId)
       .andWhere('so.price', '>', 0)
       .andWhere('so.is_active', true)
@@ -302,13 +320,15 @@ async function selectScanProducts(db, { limit = DEFAULT_LIMIT, day, siteoneId, v
         'pc.id', 'pc.name', 'pc.epa_reg_number', 'pc.formulation',
         'pc.container_size', 'pc.unit_size_oz',
         'so.price as siteone_price', 'so.quantity as siteone_quantity', 'so.unit as siteone_unit',
+        'so.product_id', 'so.quantity', 'so.vendor_sku', 'so.vendor_product_url', 'so.availability_status',
+        db.raw(`${require('./invoice-check').readAtSql('so')} as price_read_at`),
       )
       .orderBy('so.last_checked_at', 'desc'); // most-recent SiteOne row wins the per-product dedup
 
     const ids = [...new Set(baselineRows.map((r) => r.id))];
     const spendByProduct = await rankingSpendByProduct(db, ids);
     const urlByProduct = await loadProductUrls(db, ids, vendors);
-    return assembleScanSpecs(baselineRows, urlByProduct, { limit, day, vendors, spendByProduct });
+    return assembleScanSpecs(await withTodaysPrice(db, baselineRows), urlByProduct, { limit, day, vendors, spendByProduct });
   } catch (err) {
     logger.error(`[price-scan] product selection failed: ${err.message}`);
     return [];
@@ -463,13 +483,13 @@ function throwIfScanFailed(result) {
 
 // Run one scan. Returns a summary; never throws. deps are injectable for tests:
 //   { db, scanMany, createDraft, keepPrices, selectSpecs, scrapableVendors, vendorByName, specs,
-//     genericSpecs, vendors, pastAsks, limit, selectOnly, day, monday }   (day, monday: scheduledRun)
+//     genericSpecs, vendors, pastAsks, limit, selectOnly, day, monday, tellBrokenQuotes }   (day, monday: scheduledRun)
 async function runWeeklyScan(opts = {}) {
   const db = opts.db || dbModule;
   const scanMany = opts.scanMany || runScanMany;
   const create = opts.createDraft || createDraft;
   const resolveVendor = opts.vendorByName || vendorByName;
-  const limit = opts.limit || DEFAULT_LIMIT;
+  await opts.tellBrokenQuotes?.({ conn: db });
 
   const siteone = await resolveVendor(db, 'SiteOne');
   if (!siteone) {
@@ -482,7 +502,7 @@ async function runWeeklyScan(opts = {}) {
     return { ok: false, reason: 'no_scrapable_vendors', evaluated: 0 };
   }
 
-  const specs = opts.specs || await (opts.selectSpecs || selectScanProducts)(db, { limit, day: opts.day, siteoneId: siteone.id, vendors });
+  const specs = opts.specs || await (opts.selectSpecs || selectScanProducts)(db, { limit: opts.limit, day: opts.day, siteoneId: siteone.id, vendors });
   const genericSpecs = await selectGenericSpecs(db, { siteoneSpecs: specs, vendors, given: opts });
 
   // Verification mode: prove the selection without launching the browser.

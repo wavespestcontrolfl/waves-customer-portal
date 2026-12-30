@@ -6312,7 +6312,7 @@ function initScheduledJobs() {
     try {
       await runExclusive('card-spend-daily-digest', async () => {
         const result = await require('./card-spend-alerts').runCardSpendDailyDigest();
-        logger.info(`Card spend daily digest: ${result.count ?? 0} charge(s) (${result.skipped || (result.sent ? 'sent' : 'deduped')})`);
+        logger.info(`Card spend daily digest: ${result.count ?? 0} charge(s) (${result.skipped || (result.sent ? 'sent' : (result.deduped ? 'deduped' : 'not written'))})`);
       });
     } catch (err) {
       logger.error(`Card spend daily digest failed: ${err.message}`);
@@ -9677,8 +9677,6 @@ function initScheduledJobs() {
         if (result.reason === 'alert_not_persisted') throw new Error('spend spike item was not persisted');
       });
     } catch (e) { logger.error(`[llm-cost] daily spend check failed: ${e.message}`); }
-    // Same tick, its own job: newly released AI models (no tokens spent, not gated).
-    await runExclusive('model-release-check', () => require('./model-releases').runModelReleaseCheck()).catch((e) => logger.error(`[model-releases] daily check failed: ${e.message}`));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -9695,6 +9693,8 @@ function initScheduledJobs() {
         if (result.reason === 'alert_not_persisted') throw new Error('intraday spend spike item was not persisted');
       });
     } catch (e) { logger.error(`[llm-cost] intraday spend check failed: ${e.message}`); }
+    // Same tick, its own job: newly released AI models (no tokens spent, not gated).
+    await runExclusive('model-release-check', () => require('./model-releases').runModelReleaseCheck()).catch((e) => logger.error(`[model-releases] hourly check failed: ${e.message}`));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================

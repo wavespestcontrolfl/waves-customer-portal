@@ -412,8 +412,9 @@ describeDb('technician alerts off', () => {
   });
 
   test("a technician's route block rings the office; an admin's own block still rings their phone", async () => {
-    const block = { id: randomUUID(), date: TOMORROW, start_time: '12:00', end_time: '12:30', title: 'Lunch', notes: '' };
+    const block = { id: randomUUID(), date: TOMORROW, start_time: '12:00', end_time: '12:30', title: 'Lunch', notes: '', reminder_at: `${TOMORROW}T16:45:00Z` };
     await deliverBlockReminder({ ...block, technician_id: tech });
+    await deliverBlockReminder({ ...block, technician_id: tech }); // a retry: the same alert
     const own = randomUUID();
     await deliverBlockReminder({ ...block, id: own, technician_id: admin });
     await settle();
@@ -421,6 +422,14 @@ describeDb('technician alerts off', () => {
     expect(banners(tech)).toEqual([]);
     expect(await cards(tech)).toEqual([]);
     expect(banners(admin).map((shown) => shown.title).sort()).toEqual(['Lunch at 12:00 PM', 'Schedule — Terry, Lunch at 12:00 PM']);
+  });
+
+  test('a route block moved after it alerted alerts the office again', async () => {
+    const block = { id: randomUUID(), technician_id: tech, date: TOMORROW, start_time: '12:00', end_time: '12:30', title: 'Lunch', notes: '', reminder_at: `${TOMORROW}T16:45:00Z` };
+    await deliverBlockReminder(block);
+    await deliverBlockReminder({ ...block, start_time: '13:00', end_time: '13:30', reminder_at: `${TOMORROW}T17:45:00Z` });
+    await settle();
+    expect(banners(admin).map((shown) => shown.title).sort()).toEqual(['Schedule — Terry, Lunch at 12:00 PM', 'Schedule — Terry, Lunch at 1:00 PM']);
   });
 
   test.each(Object.keys(require('../services/alert-sounds').TECH_ALERT_SOUNDS))('%s: no banner off, a banner on; only a message from the office always goes out', async (techAlert) => {

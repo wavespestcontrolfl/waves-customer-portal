@@ -88,14 +88,23 @@ function withReading(row, reading, lookup) {
   return { ...row, ...sticker, normalized_unit_price: null, price_per_oz: null, landed_unit_price: null, landed_cost: null, tax_rate: null };
 }
 
-async function loadAllPrices(catalog, { conn, now }) {
-  const [saved, kept, readings, listingKeys] = await Promise.all([
-    loadPrices(conn, now, { maxAgeDays: LISTED_FOR_DAYS, withSoldOut: true }), loadKept(conn, now), newestByItem(conn, 'account', etDateString(now), { answered: true }), loadListingKeys(conn, now),
-  ]);
+// Puts the newest signed-in reading on SiteOne's rows. Every other store's row stays as it is.
+async function siteOneReader(catalog, { conn, now }) {
+  const [readings, listingKeys] = await Promise.all([newestByItem(conn, 'account', etDateString(now), { answered: true }), loadListingKeys(conn, now)]);
   const lookup = { catalog, listingKeys, byId: new Map(catalog.products.map((product) => [product.id, product])) };
   const readingOf = (row) => (String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null);
+  return (row) => withReading(row, readingOf(row), lookup);
+}
+
+/** The approved price list by product, with SiteOne's price as we last read it, also where that is sold out. */
+async function loadListedPrices(catalog, { conn, now }) {
+  const [saved, read] = await Promise.all([loadPrices(conn, now, { maxAgeDays: LISTED_FOR_DAYS, withSoldOut: true }), siteOneReader(catalog, { conn, now })]);
   const isRecent = (row) => new Date(row.price_read_at) >= addETDays(now, -PRICE_MAX_AGE_DAYS);
-  const prices = new Map([...saved].map(([id, rows]) => [id, rows.map((row) => withReading(row, readingOf(row), lookup)).filter(isRecent)]));
+  return new Map([...saved].map(([id, rows]) => [id, rows.map(read).filter(isRecent)]));
+}
+
+async function loadAllPrices(catalog, { conn, now }) {
+  const [prices, kept] = await Promise.all([loadListedPrices(catalog, { conn, now }), loadKept(conn, now)]);
   for (const row of kept) prices.set(row.product_id, [...(prices.get(row.product_id) || []), row]);
   return prices;
 }
@@ -271,4 +280,4 @@ async function findPrices({ q = '', id = null }, { conn = dbModule, now = new Da
   };
 }
 
-module.exports = { findPrices, loadAllPrices, rankOffers, brandPriceOf, isProven, isComparable, isCheaper }; // generic-check.js asks the same of every pair
+module.exports = { findPrices, loadAllPrices, loadListedPrices, siteOneReader, rankOffers, brandPriceOf, isProven, isComparable, isCheaper }; // generic-check.js asks the same of every pair

@@ -476,8 +476,15 @@ async function runScheduled(jobName, lockKey, fn, recordHealth, deadlineAt, tick
   activeRuns.set(jobName, leaseDecided);
   try {
     return await runPromise;
+  } catch (err) {
+    // The try-lock query itself failed (a body error has the lease, and is already recorded).
+    if (!lease.held) lease.missed = `lock check failed: ${err.message}`;
+    throw err;
   } finally {
     activeRuns.delete(jobName);
+    // Recorded here, with the slot and the session given back, because the recorder needs a pool connection. If a
+    // coalesced tick has run the job meanwhile, recordMissedTick's own window check leaves its record alone.
+    if (recordHealth && lease.missed) await recordMissedTick(jobName, tickStartedAtMs, `${lease.missed} — tick failed`);
   }
 }
 
@@ -514,13 +521,17 @@ async function acquireAdvisoryLock(jobName, conn, lockKey, waitForLockMs) {
   return false;
 }
 
-async function runExclusiveLocked(jobName, lockKey, fn, recordHealth, heldConn, lease, waitForLockMs) {
+// A request-scoped or nested call is no scheduled tick: it has no deadline, and nobody waits on its lease.
+const noTick = () => ({ deadlineAt: Infinity, onHeld: () => {} });
+
+async function runExclusiveLocked(jobName, lockKey, fn, recordHealth, heldConn, lease = noTick(), waitForLockMs = 0) {
   let conn = heldConn;
   if (!conn) {
     try {
       conn = await db.client.acquireConnection();
     } catch (err) {
       logger.error(`[cron-lock] ${jobName}: could not acquire DB connection (${err.message}) — skipping tick`);
+      lease.missed = `no DB connection: ${err.message}`;
       return { skipped: true, reason: 'no_connection' };
     }
   }
@@ -539,7 +550,7 @@ async function runExclusiveLocked(jobName, lockKey, fn, recordHealth, heldConn, 
     // and permanently misses the ending one. Same visible failure as a
     // slot timeout; the coalesced tick (if any) sees no_connection and
     // fails on its own passed deadline.
-    if (lease && Date.now() >= lease.deadlineAt) {
+    if (Date.now() >= lease.deadlineAt) {
       logger.error(`[cron-lock] ${jobName}: lease acquired after the tick's deadline — not running`);
       if (recordHealth) await recordMissedTick(jobName, lease.tickStartedAtMs, 'lease acquired after tick deadline — tick failed', conn);
       return { skipped: true, reason: 'no_connection' };
@@ -553,6 +564,7 @@ async function runExclusiveLocked(jobName, lockKey, fn, recordHealth, heldConn, 
         // body now would race another instance that can take the lease.
         conn.__knex__disposed = `cron-lock session lost before body: ${err.message}`;
         logger.error(`[cron-lock] ${jobName}: lock session lost before the body ran (${err.message}) — skipping tick, connection flagged for destruction`);
+        lease.missed = `lock session lost before the body ran: ${err.message}`;
         return { skipped: true, reason: 'no_connection' };
       }
     }
@@ -560,14 +572,14 @@ async function runExclusiveLocked(jobName, lockKey, fn, recordHealth, heldConn, 
     // immediately before the body so nothing between "lease usable" and
     // "body runs" can carry the tick across its cutoff. The row already
     // says 'running' under our own lease, so this is a plain failed end.
-    if (lease && Date.now() >= lease.deadlineAt) {
+    if (Date.now() >= lease.deadlineAt) {
       logger.error(`[cron-lock] ${jobName}: deadline passed before the body could start — not running`);
       if (recordHealth) await recordJobEnd(jobName, lease.tickStartedAtMs, new Error('deadline passed before body start — tick failed'), conn);
       return { skipped: true, reason: 'no_connection' };
     }
     // Lease confirmed usable: tell coalesced ticks of this job they are
     // covered (see runScheduled).
-    if (lease) lease.onHeld();
+    lease.onHeld();
     try {
       // The held connection rides the async context so nested runExclusive
       // calls (any depth) reuse this session instead of pinning another.

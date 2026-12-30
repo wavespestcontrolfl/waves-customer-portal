@@ -1374,7 +1374,7 @@ function RecommendationsCard({ data, heading = 'You could add', surface = 'home'
             tierLine={card.kind === 'offer' ? tierLineFor(card) : null}
             oneTap={!!data?.oneTap}
             onRequest={() => handleRequest(card)}
-            onBuy={() => setPurchaseCard(card)}
+            onBuy={setPurchaseCard}
           />
         ))}
       </div>

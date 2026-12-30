@@ -54,9 +54,7 @@ const MAX_PINS = 6;
 const ONE_CALL_POLICY = Object.freeze({ ...MODELS.TEXT_POLICIES.estimateVision, fallback: null });
 
 // Free public county imagery (4 served counties + USGS public-domain fallback + legacy replay registry live in
-// roof-imagery-geometry.js). Manatee uses 2026 3-inch, Hillsborough uses 2023 3-inch, Charlotte uses 2026 5-inch,
-// and Sarasota checks City-of-Sarasota bounds before falling back to USGS NAIP so Venice/North Port never bill AI on
-// blank white squares.
+// roof-imagery-geometry.js): the newest photo each county has published.
 const IMAGE_SOURCES = COUNTY_IMAGERY;
 
 // Spend estimate when the model's per-token price is not in llm_model_prices (the weekly OpenRouter pull; prices are

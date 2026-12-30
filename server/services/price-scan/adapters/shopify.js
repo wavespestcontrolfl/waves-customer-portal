@@ -39,9 +39,17 @@ function handleOf(href) {
   return m ? m[1] : null;
 }
 
+// Open a store page. A refusal ("too many requests") or a server error is a failed read, never "not sold here".
+async function open(page, url, timeout) {
+  const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout });
+  const status = res && typeof res.status === 'function' ? res.status() : 200;
+  if (status >= 400 && status !== 404) throw new Error(`store answered HTTP ${status}`);
+  return res;
+}
+
 // Read /products/<handle>.js (Shopify product JSON) via the page.
 async function fetchProductJs(page, origin, handle, timeout) {
-  await page.goto(`${origin}/products/${handle}.js`, { waitUntil: 'domcontentloaded', timeout });
+  await open(page, `${origin}/products/${handle}.js`, timeout);
   const txt = await page.evaluate(() => (document.body ? document.body.innerText : ''));
   try { return JSON.parse(txt); } catch (e) { return null; }
 }
@@ -64,6 +72,42 @@ function packSizeOfVariant(data, v) {
   const labelled = text.match(/\b(?:size|net\s*(?:wt|weight)|package\s*size|pack\s*size|contents?)\s*[:\-]\s*([^.;|]{1,40})/i);
   if (labelled && extractSizeToken(labelled[1])) return labelled[1];
   return null;
+}
+
+// Fluid ounces and the listing weight (lb) one full container of that size can have, packed.
+const BARE_SIZES = [
+  { word: /\bgallons?\b/i, size: '1 gallon', lb: [7, 14] },
+  { word: /\bquarts?\b/i, size: '1 quart', lb: [1.7, 4] },
+  { word: /\bpints?\b/i, size: '1 pint', lb: [0.8, 3.2] },
+];
+
+// "1 Pint & 1 Gallon", "Quarts & Gallons", "1 & 2.5 Gallons": the price cannot be tied to one of them.
+const SIZE_WORD = /(?<![a-z])(?:gallon|gal|quart|qt|pint|pt|ounce|oz|pound|lb|liter|litre|ml|kg|gram)s?\b/gi;
+const NUMBER_LIST = /\d\s*(?:&|,\s|\band\b|\bor\b)\s*\d[\d.]*\s*(?:gal|quart|qt|pint|pt|ounce|oz|fl|pound|lb|lit|ml|kg|gram)/i;
+const namesSeveralSizes = (title) => (String(title || '').match(SIZE_WORD) || []).length > 1 || NUMBER_LIST.test(title || '');
+
+// PURE: the pack size a store states only in the page's own title ("Cyper TC Insecticide | Cypermethrin | Gallons").
+// A stated number counts as it is. A bare "Gallons" is one gallon only when the listing weighs what one gallon weighs, and a
+// title that names two sizes ("Quarts & Gallons") names none.
+function sizeFromPageTitle(pageTitle, grams) {
+  if (namesSeveralSizes(pageTitle)) return null;
+  const stated = extractSizeToken(pageTitle);
+  if (stated) return stated;
+  const lb = Number(grams) / 453.592;
+  const named = BARE_SIZES.find(({ word }) => word.test(pageTitle || ''));
+  return named && lb >= named.lb[0] && lb <= named.lb[1] ? named.size : null;
+}
+
+// A listing with one pack and no size in its data: read the size off the product page's title. Only for a listing whose
+// name can be ours, so a search does not open pages for nothing.
+async function addPageTitleSize(page, data, productUrl, product, timeout) {
+  const [only, ...more] = (data && data.variants) || [];
+  if (!only || more.length || !targetOzOf(product) || packSizeOfVariant(data, only)) return;
+  const anySize = '1 lb'; // the size is what we are looking for, so only the name and registration decide here
+  if (!verifyMatch({ name: data.title, text: descriptionText(data), quantity: anySize }, { ...product, quantity: anySize, packSizeValue: null }).matched) return;
+  await open(page, productUrl, timeout);
+  const size = sizeFromPageTitle(await page.title(), only.weight);
+  if (size) only.title = size;
 }
 
 // One product's variants -> the {size, price, availabilityRaw} shape pickVariantOffer wants.
@@ -137,15 +181,22 @@ const LINK_SOURCES = [
   },
 ];
 
+// The same product under several links (?variant=, /collections/x/products/) is one candidate.
+function oneLinkPerProduct(links) {
+  const byHandle = new Map();
+  for (const link of links) if (!byHandle.has(handleOf(link))) byHandle.set(handleOf(link), link);
+  return [...byHandle.values()];
+}
+
 async function findProductLinks(page, origin, q, timeout) {
-  await page.goto(`${origin}/search?q=${encodeURIComponent(q)}`, { waitUntil: 'domcontentloaded', timeout });
+  await open(page, `${origin}/search?q=${encodeURIComponent(q)}`, timeout);
   // A source that FAILS (timeout, HTTP error, bad JSON) is not "no results": if nothing found
   // links, the last source error is thrown so the scan records fetch_error (retry), and only a
   // search that worked and found zero products returns [] (-> no_candidate).
   let lastError = null;
   for (const source of LINK_SOURCES) {
     try {
-      const found = await source(page, origin, q, timeout);
+      const found = oneLinkPerProduct(await source(page, origin, q, timeout));
       if (found.length) return found;
     } catch (e) { lastError = e; }
   }
@@ -227,9 +278,12 @@ async function fetchCandidate(page, vendor, product) {
   for (const link of links) {
     const handle = handleOf(link);
     let data = null;
-    try { data = handle ? await fetchProductJs(page, origin, handle, timeout) : null; } catch (e) { candidateError = e; }
-    if (!data) continue;
     const productUrl = `${origin}/products/${handle}`;
+    try {
+      data = handle ? await fetchProductJs(page, origin, handle, timeout) : null;
+      await addPageTitleSize(page, data, productUrl, product, timeout);
+    } catch (e) { candidateError = e; }
+    if (!data) continue;
     const offer = targetOz ? pickVariantOffer(variantsFromShopify(data), { targetOz }) : null;
     if (!offer) { fallback = fallback || fallbackCandidate(data, productUrl, ctx); continue; }
     const cand = buildCandidate(data, offer, proofUrlOf(productUrl, offer), ctx);
@@ -253,6 +307,8 @@ module.exports = {
   fetchCandidate,
   // exposed for unit tests
   variantsFromShopify,
+  sizeFromPageTitle,
+  oneLinkPerProduct,
   handlesFromSuggest,
   specialFreightFromShopify,
   restrictedInFlorida,

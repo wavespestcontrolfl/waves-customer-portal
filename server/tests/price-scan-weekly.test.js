@@ -1,3 +1,5 @@
+jest.mock('../services/price-scan/quote-alert', () => ({ tellBrokenQuotes: jest.fn(async () => 1) }));
+
 const {
   toScanSpec,
   assembleScanSpecs,
@@ -390,6 +392,16 @@ test('a rerun after midnight still belongs to the day before; only Monday\'s run
   const note = (iso) => scheduledRun(new Date(iso)).monday;
   expect(['2027-01-04T11:00:00Z', '2027-01-05T10:20:00Z', '2027-07-05T10:00:00Z'].map(note)).toEqual([true, true, true]);
   expect(['2027-01-04T10:20:00Z', '2027-01-05T11:00:00Z', '2027-01-06T11:00:00Z'].map(note)).toEqual([false, false, false]);
+});
+
+test('the scheduled run checks the quoted prices every day, also when the scan itself cannot run; one by hand does not', async () => {
+  const { scheduledRun } = require('../services/price-scan/weekly-scan');
+  const { tellBrokenQuotes } = require('../services/price-scan/quote-alert');
+  const run = (extra) => runWeeklyScan({ db: {}, vendorByName: async () => null, ...extra });
+  expect(await run()).toMatchObject({ reason: 'vendors_missing' });
+  expect(tellBrokenQuotes).not.toHaveBeenCalled();
+  expect(await run(scheduledRun())).toMatchObject({ reason: 'vendors_missing' });
+  expect(tellBrokenQuotes).toHaveBeenCalledTimes(1);
 });
 
 describe('the Monday note', () => {

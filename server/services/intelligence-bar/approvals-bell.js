@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * One bell for "Needs you" in Agents (owner 2026-12-28 and 2026-12-30): it rings when Claude asks for a change or answers a
+ * One bell for "Waiting" in Agents (owner 2026-12-28 and 2026-12-30): it rings when Claude asks for a change or answers a
  * check with something the owner must do (agent-checks.js), and closes itself when nothing is left there. Its words name no request, so deciding one of several never leaves an old name on it.
  */
 const db = require('../../models/db');
