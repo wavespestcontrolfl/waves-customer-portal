@@ -56,7 +56,7 @@ import {
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
-import { TruckLines, trucksOf } from "./truckStock";
+import { limitFields, TruckLimits, TruckLines, trucksOf, withLimits } from "./truckStock";
 import ProductStockPanel from "./ProductStockPanel";
 import { blocksPerStockUnit, shownStock, storedStock } from "../../lib/bait-blocks";
 import { readStock } from "../../lib/dry-ounces";
@@ -1632,7 +1632,7 @@ export function ProductsTab({
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = { inBlocks: !!blocksPerStockUnit(p), onTrucks: trucksOf(p).length > 0, ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
+    const form = { inBlocks: !!blocksPerStockUnit(p), onTrucks: trucksOf(p).length > 0, ...limitFields(p), ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
     editStart.current = { ...form, held: p.inventoryOnHand ?? "", product: p };
     setEditing(p.id);
     setEditForm(form);
@@ -1659,7 +1659,7 @@ export function ProductsTab({
     try {
       await adminFetch(`/admin/inventory/${p.id}`, {
         method: "PUT",
-        body: JSON.stringify(changes),
+        body: JSON.stringify(withLimits(start.product, changes)),
       });
       showToast("Product updated");
       setEditing(null);
@@ -1733,7 +1733,7 @@ export function ProductsTab({
                 <TR key={p.id} className="inv-expanded-row">
                   <TD colSpan={7}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
-                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
+                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} limits={(parts) => <TruckLimits product={p} {...parts} />} />
                   </TD>
                 </TR>
               );

@@ -29,7 +29,8 @@
  *     services"). A product with no set amount is never guessed: each technician's
  *     list says how many visits have one.
  *
- * Supply is products_catalog.inventory_on_hand plus what is already ordered and not
+ * Two trucks in use: each list has its own truck's stock (truck-shares.js). Until then:
+ * supply is products_catalog.inventory_on_hand plus what is already ordered and not
  * received (a request marked ordered, or an automatic order placing or placed and not
  * revoked; an open request with no order is not supply), one company-wide figure. With
  * two technicians drawing on it, stock goes to assigned technicians first (earliest
@@ -58,6 +59,8 @@ const { appliesToLine, noKitReason, serviceLinesInvalid, INSPECTION_SERVICE_RE }
 const { detectServiceLine } = require('../service-report/service-line-configs');
 const { isPestHouseMixVisit, resolveHouseMix, PEST_HOUSE_MIX } = require('./pest-house-mix');
 const { projectTaurusEligibility } = require('../taurus-yearly-count');
+const { splitOf } = require('../truck-split');
+const { shareCompany, shareTrucks } = require('./truck-shares');
 const { RECEIVED_SETTLES_SQL, liveOrderSql } = require('./order-dispatch');
 
 // The forecast reads at most this many lawn visits (its own cap).
@@ -318,34 +321,49 @@ function costCents(product, packs) {
  */
 const storeProduct = (products, pid, techs, key) => products.has(pid) && productForStore(products.get(pid), techs.get(key)?.supplyStore);
 
-function planGroups({ groups, products, techs }) {
-  const order = [...groups.keys()].sort(compareGroups(groups));
-  const stock = new Map();
-  const lines = new Map(order.map((key) => [key, []]));
-  const notes = new Map(order.map((key) => [key, []]));
-  const sharing = new Map();
+function needsOf({ order, groups, products, techs }) {
+  const needs = [];
   for (const key of order) {
     for (const [pid, d] of groups.get(key).demand) {
       const product = storeProduct(products, pid, techs, key);
       if (!product) continue;
       const need = d.unit === product.unit ? d.qty : convertInventoryQuantity(d.qty, d.unit, product.unit);
       if (need == null) { groups.get(key).unitProblems.add(pid); continue; }
-      if (!stock.has(pid)) stock.set(pid, Math.max(0, product.onHand ?? 0) + product.onOrder);
-      const take = Math.min(stock.get(pid), need);
-      stock.set(pid, exact(stock.get(pid) - take));
-      sharing.set(pid, (sharing.get(pid) || 0) + 1);
-      const gap = exact(need - take);
-      const short = gap > (product.pack?.pack > 0 ? product.pack.pack : need) * NOISE ? gap : 0;
-      const line = { key, pid, product, need, short, least: 0, reasons: [...d.reasons], packs: null, label: null };
-      if (line.short > 0) Object.assign(line, packsFor(product, line.short));
-      lines.get(key).push(line);
-      notes.get(key).push(...lineNotes(product, line));
+      needs.push({ key, pid, product, need, reasons: [...d.reasons] });
     }
+  }
+  return needs;
+}
+
+// `trucks`: what each truck holds (truck-split.js splitOf), empty with one truck.
+function planGroups({ groups, products, techs, trucks = new Map() }) {
+  const order = [...groups.keys()].sort(compareGroups(groups));
+  const lines = new Map(order.map((key) => [key, []]));
+  const notes = new Map(order.map((key) => [key, []]));
+  const sharing = new Map();
+  const needs = needsOf({ order, groups, products, techs });
+  if (trucks.size) shareTrucks(needs, trucks);
+  else shareCompany(needs);
+  for (const { take, ...share } of needs) {
+    const { key, pid, product, need } = share;
+    if (!trucks.size) sharing.set(pid, (sharing.get(pid) || 0) + 1);
+    const gap = exact(need - take);
+    const short = gap > (product.pack?.pack > 0 ? product.pack.pack : need) * NOISE ? gap : 0;
+    const line = { ...share, short, least: 0, packs: null, label: null };
+    if (line.short > 0) Object.assign(line, packsFor(product, line.short));
+    lines.get(key).push(line);
+    notes.get(key).push(...lineNotes(product, line));
+  }
+  for (const key of order) {
     if (groups.get(key).taurusLeft) notes.get(key).push(`Taurus SC is left out of ${groups.get(key).taurusLeft} ${plural(groups.get(key).taurusLeft, 'visit', 'visits')}: the home reached the label's yearly limit, or its count is unavailable.`);
   }
   applySpareFloor({ order, lines, groups });
+  // Short on one truck and not on this one: said, so nobody buys it for both.
+  const shortOnATruck = new Set([...lines.values()].flat().filter((line) => line.truck && line.short > 0).map((line) => line.pid));
+  const coveredBy = (key) => lines.get(key).filter((line) => line.truck && !(line.short > 0) && !line.packs && shortOnATruck.has(line.pid))
+    .map((line) => ({ name: line.product.name, truck: line.truck, needQty: line.need, onHand: line.onHand, noTruck: line.noTruck, onOrder: line.onOrder, unit: line.product.unit }));
   const out = new Map();
-  for (const key of order) out.set(key, groupEntry({ key, group: groups.get(key), lines: lines.get(key), notes: notes.get(key), sharing, techs }));
+  for (const key of order) out.set(key, groupEntry({ key, group: groups.get(key), lines: lines.get(key), notes: notes.get(key), sharing, techs, covered: coveredBy(key) }));
   return out;
 }
 
@@ -376,6 +394,9 @@ function applySpareFloor({ order, lines, groups }) {
     const bought = entries.reduce((sum, l) => sum + (l.packs || 0) * sizeOf(l), 0);
     const need = entries.reduce((sum, l) => sum + l.need, 0);
     const remaining = Math.max(0, product.onHand ?? 0) + product.onOrder + bought - need;
+    // Moving instead of buying would use the spare up: the other truck only helps out until the order comes.
+    const untilOrder = exact((remaining - bought) / sizeOf(entries[0])) < 1 - NOISE;
+    entries.forEach((l) => Object.assign(l.move || {}, { untilOrder }));
     const first = entries[0];
     if (exact(remaining / sizeOf(first)) >= 1 - NOISE) continue;
     first.packs = (first.packs || 0) + 1;
@@ -398,7 +419,7 @@ const WARNING_TEXT = [
 function itemOf(l, cents) {
   return {
     productId: l.pid, name: l.product.name, needQty: l.need, unit: l.product.unit,
-    onHand: Math.max(0, l.product.onHand ?? 0), onOrder: l.product.onOrder, shortQty: l.short,
+    onHand: l.onHand, companyOnHand: Math.max(0, l.product.onHand ?? 0), companyNeed: l.companyNeed, truck: l.truck, move: l.move, noTruck: l.noTruck, onOrder: l.onOrder, shortQty: l.short,
     packs: l.packs, packLabel: l.label,
     // What those packs hold, in the stock unit: a spare container, or `least` of a thing counted by the piece, is bought
     // with nothing short.
@@ -423,7 +444,7 @@ function totalsOf(items) {
 // pack on its price row is bought in its catalog container, priced only when the row's own size reads as that container.
 function lowItem({ product, need, short, size }) {
   const least = product.countOrder || size?.unit === 'each' ? 1 : 0;
-  const line = { pid: product.id, product, need, short, least, reasons: ['low_stock'], ...packsFor(product, short) };
+  const line = { pid: product.id, product, need, short, least, onHand: Math.max(0, product.onHand ?? 0), onOrder: product.onOrder, reasons: ['low_stock'], ...packsFor(product, short) };
   if (line.packs != null || !size?.isPack) return itemOf(line, costCents(product, line.packs));
   const packs = Math.max(1, Math.ceil(short / size.amountPerUnit - NOISE));
   const { parsePackIntoUnit } = require('../inventory-order-sizes');
@@ -431,7 +452,7 @@ function lowItem({ product, need, short, size }) {
   return itemOf({ ...line, packs, packSize: size.amountPerUnit, label: size.label }, samePack ? costCents(product, packs) : null);
 }
 
-function groupEntry({ key, group, lines, notes, sharing, techs }) {
+function groupEntry({ key, group, lines, notes, sharing, techs, covered }) {
   const tech = key === UNASSIGNED ? null : techs.get(key);
   const items = [];
   for (const l of lines.sort((a, b) => a.product.name.localeCompare(b.product.name))) {
@@ -444,6 +465,7 @@ function groupEntry({ key, group, lines, notes, sharing, techs }) {
     technicianName: tech?.name || (key === UNASSIGNED ? null : 'Technician'),
     supplyStore: tech?.supplyStore || null,
     items,
+    covered,
     ...totalsOf(items),
     notes: [...new Set(notes)],
     warnings: [...WARNING_TEXT.filter(([read]) => read(group)).map(([read, text]) => text(read(group))), ...[...group.extra].sort()],
@@ -797,7 +819,7 @@ async function buildWeeklyBuyList({ knex = db, now = new Date() } = {}) {
   if (taurusFailed) warnGroups(groups, (g) => g.mixVisit, TAURUS_FAILED);
   if (lawnCapped) warnGroups(groups, (g) => g.hasLawn, LAWN_CAPPED);
   const listWarnings = [taurusFailed && TAURUS_FAILED, lawnCapped && LAWN_CAPPED].filter(Boolean);
-  const planned = planGroups({ groups, products, techs });
+  const planned = planGroups({ groups, products, techs, trucks: read.trucks });
   const unassigned = planned.get(UNASSIGNED) || groupEntry({ key: UNASSIGNED, group: newGroup(), lines: [], notes: [], sharing: new Map(), techs });
   planned.delete(UNASSIGNED);
   return {
@@ -831,18 +853,23 @@ async function readWeek(conn, { now, fromDate, weekEnd }) {
   const groups = deriveDemand({ visits: withTaurus, forecast, mix, kit });
   const demandIds = new Set([...groups.values()].flatMap((g) => [...g.demand.keys()]));
   const catalog = await readCatalog(conn, { ids: [...demandIds], mixRows: mix, now });
-  return { groups, techs, kit, demandIds, taurusFailed, lawnCapped: (forecast.serviceCount || 0) >= FORECAST_VISIT_LIMIT, ...catalog };
+  const trucks = await splitOf([...catalog.products.values()].map(({ catalogRow }) => catalogRow), conn);
+  return { trucks, groups, techs, kit, demandIds, taurusFailed, lawnCapped: (forecast.serviceCount || 0) >= FORECAST_VISIT_LIMIT, ...catalog };
 }
 
 const readDays = ({ knex, now, fromDate, toDate }) => inSnapshot(knex, (conn) => readWeek(conn, { now, fromDate, weekEnd: toDate }));
 
-function demandOf({ groups, products }) {
+function demandOf({ groups, products, trucks = new Map() }) {
   const out = new Map();
-  for (const { demand } of groups.values()) {
+  for (const [key, { demand }] of groups) {
     for (const [id, { qty, unit }] of demand) {
       const product = products.get(id);
       const amount = product && convertInventoryQuantity(qty, unit, product.unit);
-      if (amount > 0) out.set(id, { demand: exact((out.get(id)?.demand || 0) + amount), onHand: product.onHand, onOrder: product.onOrder || 0 });
+      if (!(amount > 0)) continue;
+      const had = out.get(id);
+      const truck = trucks.get(id)?.trucks.find(({ technicianId }) => technicianId === key);
+      const byTechnician = truck ? { ...had?.byTechnician, [key]: { need: amount, held: truck.amount } } : had?.byTechnician;
+      out.set(id, { demand: exact((had?.demand || 0) + amount), onHand: product.onHand, onOrder: product.onOrder || 0, ...(byTechnician && { byTechnician }) });
     }
   }
   return out;
@@ -850,7 +877,7 @@ function demandOf({ groups, products }) {
 
 /**
  * What the visits booked from `fromDate` to `toDate` take, company-wide: Map(product id -> { demand, onHand, onOrder }) in the
- * product's stock unit (stock-outlook.js), all from one database snapshot. A demand that does not convert to it is left out, never guessed.
+ * product's stock unit (stock-outlook.js), with each truck's part once there are two ({ byTechnician: { id: { need, held } } }), all from one database snapshot. A demand that does not convert to it is left out, never guessed.
  */
 async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDate }) {
   return demandOf(await readDays({ knex, now, fromDate, toDate }));

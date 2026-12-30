@@ -107,19 +107,28 @@ const visitGap = (item) => (item.reasons?.includes('low_stock') ? Math.max(0, it
 // Booked visits take more than there is and what is on its way. Anything else is only running low.
 const forVisits = (item) => item.visitShort > 0;
 const stockNote = (item) => {
-  const left = item.onHand > 0 ? `${amount(item.onHand, item.unit)} left` : 'Out of stock';
+  const where = item.truck ? ` on ${item.truck}'s truck` : '';
+  const left = item.onHand > 0 ? `${amount(item.onHand, item.unit)} left${where}` : item.truck ? `None${where}` : 'Out of stock';
   // The visits have taken all there is and is coming, so what they need is that and the gap: a list with enough is not in `needQty`.
-  return forVisits(item) ? `${left}, booked visits need ${amount(item.onHand + (item.onOrder || 0) + item.visitShort, item.unit)}` : left;
+  // With two trucks a list's `needQty` is all of its visits' need, and what no truck was named for may cover part of it.
+  const need = item.perTruck ? item.needQty : item.onHand + (item.onOrder || 0) + item.visitShort;
+  return forVisits(item) ? `${left}, booked visits need ${amount(need, item.unit)}` : left;
 };
 
-const noteOf = (item) => [stockNote(item), waitText(item.waitFor)].filter(Boolean).join(', ');
+const moveNote = ({ move, unit, shortQty }) => move && (move.untilOrder || move.quantity < shortQty ? `${move.from} has ${amount(move.spare, unit)} to spare` : `or move ${amount(move.quantity, unit)} from ${move.from}`);
+const noteOf = (item) => [stockNote(item), moveNote(item), waitText(item.waitFor)].filter(Boolean).join(', ');
+
+// Two lists short of one product. With two trucks the row is then about all there is and all that is needed, a list with enough too.
+const bothLists = (had, item) => (had.perTruck
+  ? { truck: null, onHand: had.companyOnHand, needQty: had.companyNeed, move: had.move || item.move }
+  : { needQty: had.needQty + item.needQty });
 
 // The week's lists are per technician; the cart buys once, so what each list buys of a product adds up.
 function suggestedItems(groups) {
   const merged = new Map();
-  for (const item of groups.flatMap((group) => group.items).filter((i) => i.packs !== 0 && i.buyQty > 0).map((i) => ({ ...i, visitShort: visitGap(i) }))) {
+  for (const item of groups.flatMap((group) => group.items).filter((i) => i.packs !== 0 && i.buyQty > 0).map((i) => ({ ...i, perTruck: i.truck !== undefined, visitShort: visitGap(i) }))) {
     const had = merged.get(String(item.productId));
-    merged.set(String(item.productId), had ? { ...had, shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, needQty: had.needQty + item.needQty, visitShort: had.visitShort + item.visitShort } : item);
+    merged.set(String(item.productId), had ? { ...had, ...bothLists(had, item), shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, visitShort: had.visitShort + item.visitShort } : item);
   }
   return [...merged.values()];
 }

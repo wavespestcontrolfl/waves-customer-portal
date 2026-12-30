@@ -26916,9 +26916,9 @@
       },
       "baselineFingerprint": "EyE45FTRQnJecK2otC-jC_ZFKUts0jdVLb_0Mdscc5g",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SSnu_EUXbZWrG8e0xT327atN15v4tVPJzud-k515zFg",
+      "reviewedFingerprint": "LL0Zury27OykaVb0sZPTx6hZmly5Q-ZBINPFQ_HHC88",
       "exception": {
-        "review": "Daily-work audit 11-05 (stale stock overwrite): the Products table inline edit now sends only the fields the operator changed, plus inventoryOnHandBefore when the stock box changed, instead of the whole row form. Endpoint and method are unchanged.",
+        "review": "Daily-work audit 11-05 (stale stock overwrite): the Products table inline edit now sends only the fields the operator changed, plus inventoryOnHandBefore when the stock box changed, instead of the whole row form. Endpoint and method are unchanged. 2026-12-30 (stock per truck): with two trucks the same save also carries truckLimits, each truck's typed low limit, admin only and audited.",
         "reason": "Existing Products table inline edit PUT to /admin/inventory/:id (catalog fields, stock count, unit, low-stock threshold). The server refuses a stock change whose start count no longer matches the live count (409). Intelligence Bar parity remains unsupported and unverified."
       }
     },

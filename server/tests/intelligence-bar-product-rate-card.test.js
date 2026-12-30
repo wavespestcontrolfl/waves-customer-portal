@@ -2,6 +2,7 @@
 // get_product_info gives the mix calculator's own amounts, for any product, and never an amount for a guessed name.
 let mockCatalog = [];
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/truck-limits', () => ({ withOwnStock: async (_technicianId, products) => products })); // one truck: truck-limits.db.test.js has two
 jest.mock('../models/db', () => jest.fn((table) => (String(table).startsWith('product_aliases')
   ? { join: () => ({ where: () => ({ select: async () => [] }) }) }
   : {

@@ -317,7 +317,7 @@ const TECH_TOOL_HANDLERS = {
   get_my_route: (input, { techContext, technician }) => getMyRoute(techContext.techId, techContext.techName, input.date, { technician }),
   get_stop_details: (input, { techId, technician, forTech }) => getStopDetails(input, techId, technician, forTech),
   get_service_history: (input, { techId, technician, forTech }) => getServiceHistory(input, techId, technician, forTech),
-  get_product_info: (input, { forTech }) => getProductInfo(input.product_name, { forTech, gallons: input.water_gal, sqft: input.area_sqft }),
+  get_product_info: (input, { forTech, technician, techId }) => getProductInfo(input.product_name, { forTech, truckOf: technician ? techId : null, gallons: input.water_gal, sqft: input.area_sqft }),
   get_protocol: (input, { technician }) => getProtocol(input, { technician }),
   get_mix_sheet: (input, { techId, technician }) => getMixSheet(input, { techId, technician }),
   check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
@@ -752,7 +752,7 @@ function productSafety(product) {
   };
 }
 
-async function getProductInfo(productName, { forTech = false, gallons, sqft } = {}) {
+async function getProductInfo(productName, { forTech = false, truckOf = null, gallons, sqft } = {}) {
   // Every match is read: an exact name or a second active match beyond a
   // row cap would otherwise be missed. Only the candidate list is capped.
   const rows = await db('products_catalog')
@@ -762,6 +762,7 @@ async function getProductInfo(productName, { forTech = false, gallons, sqft } = 
   const aliasProducts = activeProductsForAlias(productName, await loadActiveAliasRows(db));
   const { product, result } = pickFor(forTech, rows || [], productName, aliasProducts);
   if (!product) return closeNamesResult(productName, result, forTech);
+  const [onTruck] = await require('../truck-limits').withOwnStock(truckOf, [product]);
   const rateCard = productRateCard(product, { gallons, sqft, forTech });
 
   // For a technician, a label rate is left out when the catalog keeps it in
@@ -786,7 +787,7 @@ async function getProductInfo(productName, { forTech = false, gallons, sqft } = 
       : undefined,
     ...rateCard,
     sku: product.sku,
-    on_hand: onHandText(product, forTech),
+    on_hand: onHandText(onTruck, forTech),
     safety: productSafety(product),
   };
 }

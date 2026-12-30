@@ -23,6 +23,8 @@ jest.mock('../models/db', () => {
   return db;
 });
 
+jest.mock('../services/truck-limits', () => ({ ownTruck: async () => null })); // one truck: truck-limits.db.test.js has two
+
 const { listRestockRequests } = require('../services/inventory-restock-queue');
 
 describe('restock list office detail', () => {

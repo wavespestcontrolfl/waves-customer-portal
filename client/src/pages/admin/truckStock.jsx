@@ -2,8 +2,8 @@
 // Stock per truck on the Inventory screens, once a second truck is in use (server/services/truck-split.js). With one
 // truck the server sends no `truckStock`, and every part here shows nothing.
 import { useState } from "react";
-import { Field, Select } from "../../components/ui";
-import { shownStock } from "../../lib/bait-blocks";
+import { Field, Input, Select } from "../../components/ui";
+import { shownStock, storedStock } from "../../lib/bait-blocks";
 import { adminFetch, formatStockText } from "./inventoryCompactHelpers";
 
 export const trucksOf = (product) => product.truckStock?.trucks || [];
@@ -93,6 +93,33 @@ export function TruckPreview({ product, draft, after }) {
       {over && <div className="text-alert-fg">That is more than {from.name}’s truck shows. Count it after.</div>}
     </div>
   );
+}
+
+/* Low limits, in the product's Edit form: one per truck, blank for the one its booked visits suggest. */
+
+const limitKey = (technicianId) => `lowAt:${technicianId}`;
+export const limitFields = (product) => Object.fromEntries(trucksOf(product).map(({ technicianId, typedLowAt }) => [limitKey(technicianId), shownStock(product, typedLowAt ?? "").amount]));
+
+/** An edit's changes as the server wants them: each truck's limit that changed goes under `truckLimits`. */
+export function withLimits(product, changes) {
+  const body = { ...changes };
+  for (const { technicianId } of trucksOf(product)) {
+    const typed = body[limitKey(technicianId)];
+    delete body[limitKey(technicianId)];
+    if (typed === undefined) continue;
+    (body.truckLimits ||= []).push({ technicianId, lowAt: typed === "" ? null : Number(storedStock(product, typed)) });
+    body.expectedInventoryUnit = product.inventoryUnit || "";
+  }
+  return body;
+}
+
+export function TruckLimits({ product, form, set, amountLabel }) {
+  return trucksOf(product).map(({ technicianId, name, suggestedLowAt }) => (
+    <Field key={technicianId} label={amountLabel(`${name} low at`)}>
+      <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form[limitKey(technicianId)]} onChange={set(limitKey(technicianId))}
+        placeholder={suggestedLowAt == null ? "" : `Auto: ${Number(Number(shownStock(product, suggestedLowAt).amount).toPrecision(4))}`} />
+    </Field>
+  ));
 }
 
 const asksTruck = ({ movementType, createdAt }, product) => movementType === "restock" && trucksOf(product).length > 0 && createdAt >= product.truckStock.since;

@@ -268,7 +268,7 @@
   {"endpoint":"/admin/health/quiet","blocked":[],"query":["limit"]},
   {"endpoint":"/admin/health/scores","blocked":[],"query":["churn_risk","grade","limit","offset","order","search","sort","trend"]},
   {"endpoint":"/admin/health/scores/:customerId","blocked":[],"query":[]},
-  {"endpoint":"/admin/inventory","blocked":[],"query":["limit","page","photos"]},
+  {"endpoint":"/admin/inventory","blocked":[],"query":["limit","page","photos","stock"]},
   {"endpoint":"/admin/inventory/:productId/movements","blocked":["/admin/inventory/item-finds/:id","/admin/inventory/price-history/:productId"],"query":["limit"]},
   {"endpoint":"/admin/inventory/aliases","blocked":[],"query":[]},
   {"endpoint":"/admin/inventory/approvals","blocked":[],"query":["limit","page","status"]},
