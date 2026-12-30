@@ -2,6 +2,7 @@
 /**
  * <AgentsHubPage> — unified agent oversight surface at /admin/agents.
  * Visible everyday tabs:
+ *   - "Needs you" and "Checking" — the owner's login only, and he lands on the first (owner 2026-12-30)
  *   - "Overview" — AgentControlCenterTab, by Areas or by Models (?tab=models), owner 2026-12-24
  *   - "Runs"     — AgentActivityTab (?tab=activity)
  *
@@ -14,13 +15,15 @@
  * removed here; legacy ?tab=typed, ?tab=hygiene, and ?tab=queue links fall back to Overview.
  */
 import React, { useState, useCallback, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import { Bot } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { Button, UiSurface } from "../../components/ui";
 import AgentShadowDraftsPage from "./AgentShadowDraftsPage";
+import ApprovalsPage from "./ApprovalsPage";
 import PendingDraftsTab from "./PendingDraftsTab";
 import AgentActivityTab from "./AgentActivityTab";
+import AgentChecksTab from "./agents/AgentChecks";
 import AgentControlCenterTab from "./agents/AgentControlCenterTab";
 import AutoDispatchPage from "./AutoDispatchPage";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -31,6 +34,8 @@ import { readLastList, startLastList } from "../../lib/adminReadCache";
 const TAB_KEY = "tab";
 const AREAS_KEY = "agents:areas";
 const TABS = {
+  NEEDS_YOU: "needs-you",
+  CHECKING: "checking",
   OVERVIEW: "overview",
   ACTIVITY: "activity",
   DISPATCH: "dispatch",
@@ -52,6 +57,10 @@ const TAB_LIST = [
 // reachable via direct links; Typed, Hygiene, and Queue are retired to terminal.
 const VISIBLE_AGENT_TABS = new Set([TABS.OVERVIEW, TABS.ACTIVITY]);
 const VISIBLE_TABS = TAB_LIST.filter((t) => VISIBLE_AGENT_TABS.has(t.key));
+const OWNER_TABS = [
+  { key: TABS.NEEDS_YOU, label: "Needs you" },
+  { key: TABS.CHECKING, label: "Checking" },
+];
 const VALID_TABS = [...TAB_LIST.map((t) => t.key), TABS.MODELS];
 // Overview's two views, in the header's second row. Models keeps its own ?tab= key, so links to it still open it.
 const OVERVIEW_VIEWS = [
@@ -72,6 +81,23 @@ function OverviewTab({ hub, view, onRetry }) {
     </UiSurface>
   );
 }
+
+// The tab a link opens for this login. Auto-Dispatch is autonomous: its diagnostic deep links remain admin-only, but it is
+// no longer a section in the everyday navigation.
+function tabFor(param, owner) {
+  if (param === TABS.DISPATCH && getAdminUser()?.role === "admin") return param;
+  if (VALID_TABS.includes(param) || (owner && OWNER_TABS.some(({ key }) => key === param))) return param;
+  return owner ? TABS.NEEDS_YOU : TABS.OVERVIEW;
+}
+
+const TAB_PAGES = {
+  [TABS.NEEDS_YOU]: ApprovalsPage,
+  [TABS.CHECKING]: AgentChecksTab,
+  [TABS.ACTIVITY]: AgentActivityTab,
+  [TABS.DISPATCH]: AutoDispatchPage,
+  [TABS.DRAFTS]: PendingDraftsTab,
+  [TABS.SHADOW]: AgentShadowDraftsPage,
+};
 
 export default function AgentsHubPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -95,11 +121,10 @@ export default function AgentsHubPage() {
     setHub({ areas: null, failed: false });
     setAttempt((n) => n + 1);
   };
-  // Auto-Dispatch is autonomous. Its diagnostic deep links remain admin-only,
-  // but it is no longer a section in the everyday navigation.
-  const paramTab = searchParams.get(TAB_KEY);
-  const diagnosticDispatch = paramTab === TABS.DISPATCH && getAdminUser()?.role === "admin";
-  const tab = diagnosticDispatch || VALID_TABS.includes(paramTab) ? paramTab : TABS.OVERVIEW;
+  // The server says which login is the owner's; the owner's two tabs hold only his own requests and checks.
+  const owner = useOutletContext()?.user?.ownerLogin === true;
+  const tab = tabFor(searchParams.get(TAB_KEY), owner);
+  const TabPage = TAB_PAGES[tab];
   const openView = useCallback(
     (next) => {
       // Re-clicking the active section renders nothing new — skip the URL
@@ -121,7 +146,7 @@ export default function AgentsHubPage() {
   );
 
   // Usage beacon for the tab that actually RENDERS: an invalid deep link
-  // (?tab=typo) falls back to Overview without rewriting the URL, so the
+  // (?tab=typo) falls back to the first tab without rewriting the URL, so the
   // layout's raw-query beacon would record a tab that never rendered
   // (Codex #2961 r15).
   useRenderedTabBeacon("/admin/agents", tab, [searchParams]);
@@ -134,11 +159,11 @@ export default function AgentsHubPage() {
         title="Agents"
         swipe
         icon={Bot}
-        sections={VISIBLE_TABS}
+        sections={owner ? [...OWNER_TABS, ...VISIBLE_TABS] : VISIBLE_TABS}
         activeKey={onOverview ? TABS.OVERVIEW : tab}
         onSectionChange={openView}
         ariaLabel="Agents section"
-        navGridClassName="grid-cols-2"
+        navGridClassName={owner ? "grid-cols-4" : "grid-cols-2"}
         secondarySections={onOverview ? OVERVIEW_VIEWS : []}
         secondaryActiveKey={tab}
         onSecondaryChange={openView}
@@ -146,17 +171,7 @@ export default function AgentsHubPage() {
         secondaryNavGridClassName="grid-cols-2"
       />
       <div aria-label="Agents content" className="flex-1 min-h-0 flex flex-col">
-        {tab === TABS.ACTIVITY ? (
-          <AgentActivityTab />
-        ) : tab === TABS.DISPATCH ? (
-          <AutoDispatchPage />
-        ) : tab === TABS.DRAFTS ? (
-          <PendingDraftsTab />
-        ) : tab === TABS.SHADOW ? (
-          <AgentShadowDraftsPage />
-        ) : (
-          <OverviewTab hub={hub} view={tab === TABS.MODELS ? "models" : "areas"} onRetry={retryHub} />
-        )}
+        {TabPage ? <TabPage /> : <OverviewTab hub={hub} view={tab === TABS.MODELS ? "models" : "areas"} onRetry={retryHub} />}
       </div>
     </div>
   );

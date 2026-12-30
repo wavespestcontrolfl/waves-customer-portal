@@ -12,7 +12,7 @@ const { bandMixRow } = require('./pest-band-sprayer');
 
 const PICTURES = {
   flowzone: 'FlowZone Typhoon 2.5', bg: 'B&G 1 gal sprayer N124-S', battery: 'FlowZone 18V battery', taurus: 'Taurus SC', crosscheck: 'LESCO Crosscheck Plus',
-  surfactant: 'Surf-AC 910', antapex: 'Atticus Antapex WSG', cup: 'antapex-measuring-cup', duster: 'Vitever cobweb duster head twist-on',
+  surfactant: 'Surf-AC 910', antapex: 'Atticus Antapex WSG', gentrol: 'Gentrol IGR', cup: 'antapex-measuring-cup', duster: 'Vitever cobweb duster head twist-on',
   pole: 'JT Eaton Pro Line aluminum extension pole 20 ft', flashlight: 'Outlite flashlight #1', glueBoards: 'Catchmaster 288i', gloves: 'Vulcan blue nitrile gloves', glasses: 'safety-goggles',
 };
 // The gear that is on the card, so the Brief's own equipment list leaves it out (visit-gear.js).
@@ -49,6 +49,9 @@ function stepParts(title, step, band, lines = linesOf(step.primary)) {
     { title: `${title}: notes`, lines: sentencesOf(step.notes) },
   ];
 }
+
+// The one tank for inside, each product at its rate for a gallon.
+const insideTank = () => [...stepOf('pest', 1).mixRates.filter(({ where }) => where.startsWith('Inside')).map((mix) => rowOf(mix, true)), WATER];
 
 function antParts() {
   const antapex = stepOf('pest', 1).mixRates.find(({ product }) => /antapex/i.test(product));
@@ -88,11 +91,12 @@ function pestCard({ visitId = null, mixRates = stepOf('pest', 1).mixRates, sizin
   const finds = findsAt(sizing?.pestBand);
   return {
     // What "This step is wrong" can name (sop-step-reports.js).
-    parts: ['Bring', 'Check', 'Outside: sweep', 'Outside: foundation', 'Outside: change over', 'Outside: band', 'Outside: keep off', ...finds.map(({ see }) => `Inside: ${see.toLowerCase()}`), 'Finish'],
+    parts: ['Bring', 'Check', 'Outside: sweep', 'Outside: foundation', 'Outside: change over', 'Outside: band', 'Outside: keep off', 'Inside: tank', ...finds.map(({ see }) => `Inside: ${see.toLowerCase()}`), 'Finish'],
     visitId,
     sizing: visitId ? sizing || {} : null,
     stations,
     mixRates: mixRates.map(ownRow),
+    insideTank: insideTank(),
     finds: finds.map((find) => ({ ...find, picture: find.picture ? productThumb(find.picture) : null })),
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
     // How to run its sprayers, by the picture's key.

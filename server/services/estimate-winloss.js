@@ -677,6 +677,7 @@ module.exports = {
   isBookedOtherWayRow,
   excludedFromRatesRow,
   outcomeOf,
+  resolvedRows,
   // Canonical sent anchor (first durable delivery evidence) and resolution
   // date — shared with the dashboard's service-line card so no second copy of
   // the fallback chains can drift from Pipeline Analytics.

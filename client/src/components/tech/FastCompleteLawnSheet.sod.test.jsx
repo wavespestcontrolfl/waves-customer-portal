@@ -432,11 +432,11 @@ describe('the rooted tick', () => {
     // Codex round 4 on #6240.
     test('the add-ons follow the re-read too: one the refreshed plan dropped is gone, a new one is offered', async () => {
       await openSheet(context(DAY31), context(AFTER, { addOns: [addOn(P_DYLOX, 'Test Dylox'), addOn(P_DIM, 'Test Dimension Bag')] }));
-      expect(productCard('Test Celsius')).toBeTruthy();
-      expect(productCard('Test Dimension Bag')).toBeNull();
+      // Every lawn product is in its section, so what follows the plan is the month's own list.
+      const inMonth = (name) => productCard(name)?.closest('section')?.getAttribute('aria-label') === 'This month';
+      expect([inMonth('Test Celsius'), inMonth('Test Dimension Bag')]).toEqual([true, false]);
       await tickIt();
-      expect(productCard('Test Celsius')).toBeNull();
-      expect(productCard('Test Dimension Bag')).toBeTruthy();
+      expect([inMonth('Test Celsius'), inMonth('Test Dimension Bag')]).toEqual([false, true]);
     });
 
     test('a re-read that could not read the plan changes nothing and keeps Complete off', async () => {

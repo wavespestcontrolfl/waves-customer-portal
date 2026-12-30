@@ -1016,9 +1016,9 @@ async function readCampaignGeoTargets(platformCampaignId) {
 /**
  * Google's location id of each US ZIP code: { '34202': '9012345' }. A ZIP
  * Google has no enabled postal-code target for is left out of the answer.
+ * The ids are the same in every account: `customer` is the account that asks.
  */
-async function findPostalGeoTargets(zips) {
-  const customer = getCustomer();
+async function findPostalGeoTargets(zips, customer = getCustomer()) {
   if (!customer) return null;
   const wanted = [...new Set((zips || []).map(String).filter((z) => /^\d{5}$/.test(z)))];
   if (!wanted.length) return {};

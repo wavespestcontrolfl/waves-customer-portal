@@ -549,6 +549,16 @@ router.post('/proposals/:id/dismiss', async (req, res, next) => {
 });
 
 // Admin-only read-only weekly sales & compliance coaching digest (zero staff emails).
+// What the call move agent read, newest first: the two answers and the decision (call-move-agent.js). Read only.
+router.get('/move-reads', requireAdmin, async (req, res, next) => {
+  try {
+    const mode = ['shadow', 'live', 'replay'].includes(req.query.mode) ? req.query.mode : 'shadow';
+    const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
+    const rows = await db('call_move_reads').where({ mode }).orderBy('created_at', 'desc').orderBy('id').offset(offset).limit(100);
+    res.json({ mode, offset, reads: rows });
+  } catch (err) { next(err); }
+});
+
 router.get('/coaching-digest', requireAdmin, async (req, res, next) => {
   try {
     const days = req.query.days !== undefined ? Number(req.query.days) : 7;

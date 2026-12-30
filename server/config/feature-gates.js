@@ -100,6 +100,8 @@
  *   GATE_NEW_LEAD_DRIP_EXTENDED=true (owner 2026-11-29 /grill-me, $0/mo extra: upgrades the residential new_lead drip across Steps 1-4 [Days 2, 5, 10, 21] to 3 service-matched click-driven tracks [General Pest w/ live pricing_config range, Lawn/T&S no-price, Specialty no-price; Termite/WDO & Commercial stay manual], ignores unsent draft estimates so they no longer stop the drip, adds answered-call hard stop + 48-hour manual-outreach breather, enables dual tracked CTA buttons + safe GET/POST Close-my-file confirmation route + 15-min hot-click watcher [2h jump + bell + 24h smart follow-up], and retires the dead 0-of-93 auto phone SMS cron. Strict `=== 'true'`, read at call time via newLeadDripExtendedLive(). Ships 100% DARK until owner approves exact copy and flips. Kill: unset.)
  *   GATE_TERMITE_SETUP_WITH_FIRST_YEAR=true (owner 2026-12-26 "Yes" to "build and switch on billing the termite setup fee together with the first year's fee on install day", $0/mo: bills the yearly termite bait plan's one-time station setup, at the price the accepted estimate stored, with the first year's fee: on the acceptance invoice when that bills the first year, else at the first performed termite visit [server/services/termite-station-setup.js]; the quote page lists it in the first bill. A waived setup [takeover home] and the older quarterly plan bill none. Has a gate because it charges customers. Read at call time via termiteSetupWithFirstYearLive(), strict 'true', off by default. Off = the setup is on no automatic bill, as before. Kill = unset.)
  *   GATE_CALL_RETIRE_V1_EXTRACTION=true (owner 2026-11-28 "yes, all", Track B PR B3: retires the redundant paid V1 call extraction LLM call when V2 primary adoption is active, saving ~$15-$25/mo. On (with CALL_EXTRACTION_V2_ENABLED and CALL_EXTRACTION_V2_DRIVES_ROUTING and CALL_EXTRACTION_V2_PRIMARY !== 'false'), runs V2 first and synthesizes the canonical flat extraction from flatView(v2.extraction) when status === 'valid', falling back seamlessly to V1 extractCallData only if V2 fails or returns invalid schema; email dictation and read-back verification stay intact. Has a gate as a named instant kill switch and because retiring V1 ends dual-extractor V1/V2 email-disagreement comparison (owner ruling 2026-09-25). Read at call time via callRetireV1ExtractionLive(), strict 'true', dark by default. Off = runs V1 then V2 byte-identically to before. Kill = unset.)
+ *   GATE_CALL_MOVE_AGENT=off|shadow|live (owner 2026-12-30, the call move agent: two AI readers from two companies read a finished call beside the customer's calendar, and a visit moves only when both name the same visit, day and time. shadow = both read and the answers are saved in call_move_reads, nothing else changes. live = the agent decides instead of the fixed wording rules, through the same mover and its safety checks, and the office gets a bell for each move and for each call a person must settle. It has a gate because it moves customers' visits and each read is a paid API call. Dark by default; read at call time via callMoveAgentMode(); live also needs GATE_CALL_RESCHEDULE_APPLY. Kill = unset.)
+ *   GATE_CALL_MOVE_REPLAY=true (owner 2026-12-30, one-time test: at server start, reads old calls with the call move agent and saves the answers in call_move_reads. It moves nothing and sends nothing. It has a gate because it spends money: it never spends more than $20 in all. Strict 'true', dark by default. Kill = unset and restart.)
  *   GATE_CALL_SPELLING_RECOVERY=true (owner 2026-11-28, Track C PR C2: enables the optional second Gemini audio pass in call-sound-check.js for open email/address spelling triage cards — email_unverified, email_invalid, name_spelling_differs, address_recovered — inside the existing $0.83/day call_sound_check_spend ceiling. Requires GATE_CALL_SOUND_CHECK=true too. Has a gate because enabling it runs additional paid Gemini audio calls within the shared daily cap; owner approval with spend estimate required before flipping. Read at call time via callSpellingRecoveryLive(), strict 'true', dark by default. Off = zero extra queries or model calls. Kill = unset.)
  *   GATE_ACCOUNTING_GL=true (owner 2026-11-27, QuickBooks-style double-entry General Ledger core: exposes /api/admin/accounting/* and /admin/accounting with Chart of Accounts, balanced Journal Entries, Statement Reconciliation, Period Locks, Vendor 1099 Master, Subledger Sync, Trial Balance, Accrual & Cash P&L, Balance Sheet, and Statement of Cash Flows; all accounting mutations require full owner access and log critical audit_log entries; sends nothing to customers. Strict `=== 'true'`, read at call time via accountingGlLive(); dark by default. Off = /api/admin/accounting/status returns {enabled:false} and every other /api/admin/accounting route answers 404 {enabled:false}. Kill: unset.)
  *   GATE_NO_YEAR1_PREPAY_DISCOUNT=true (owner 2026-11-05 + 2026-11-27: new estimates carry 0% Year-1 annual prepay discount across all mixes — solo pest/mosquito still waive the $99 setup fee, setup-waived offers like One-Time-to-Plan and multi-service bundles get 0% in Year 1, and 5% starts on Year 2+ renewals; pre-gate quotes replay unchanged; strict `=== 'true'`, read at call time via noYear1PrepayDiscountLive(); dark by default; kill: unset.)
@@ -157,6 +159,7 @@
  *   GATE_EMAIL_AUTH_STRICT=true (inbound email trust: hasAlignedAuth parses only real Authentication-Results method results, and a vendor invoice books an expense only when the sender authenticated as its From domain; strict `=== 'true'`, read at call time by emailAuthStrictLive(); dark by default; sends nothing to a customer)
  *   GATE_NEWSLETTER_CLICK_BOUND=true (security audit run 2, 2026-10-22: the newsletter event link /api/public/newsletter/e/:token/:eventId redirects to the event's URL only when the token is a real delivery and the event is in that send's lineup (locked or alternate ids); any other pair goes to the homepage, so the portal host is not an open redirect; the target is the URL the send carried (newsletter_sends.event_url_snapshot, written at send time). Read at call time via newsletterClickBoundLive(), strict 'true', dark by default; off = redirect exactly as before. Sends nothing.)
  *   GATE_NEWSLETTER_AUTO_SEND=true (owner 2026-10-30, option A: the weekly issue sends itself Thursday at 6:00 AM ET once the automatic checks pass (day moved from Tuesday, owner 2026-11-26). The Wednesday proof step queues it and emails the owner an FYI copy; the first 3 weekly issues go only to readers who opened a Waves email in the last 90 days, then to every active reader; a HOLD reply or Cancel schedule in History skips that week. The inactive-reader check-in email also queues itself. Needs GATE_NEWSLETTER_PROOF_APPROVAL on. Read at call time via newsletterAutoSendLive(), strict 'true', dark by default; off = the issue waits for an APPROVED reply, as before. Emails the list.)
+ *   GATE_BID_DRAFT=true (owner 2026-12-30, about $1 to $2 per tap): the Draft button on an open bid reads its PDFs with a paid model and lists what is missing, the answers from the Bid kit and the rules, each with its page
  *   GATE_PEST_INSIDER_AUTO_SEND=true (owner 2026-11-19 build go, Waves Pest Insider: an issue the planner built the Wednesday before its 1st- or 3rd-Thursday send date becomes a draft for its warm audience; the proof step emails the owner an FYI copy and queues it, and it sends itself Thursday at 7:00 AM ET (only until 10:00 AM ET). A HOLD reply or Cancel schedule in History skips that issue. Needs GATE_NEWSLETTER_PROOF_APPROVAL on and NEWSLETTER_PROOF_APPROVERS set. Read at call time via pestInsiderAutoSendLive(), strict 'true', dark by default; off = the planner only records a shadow row, and a queued issue stays unsent. Emails the list.)
  *   GATE_CAGE_TWO_SIZES=true (owner 2026-11-19, reply "cage 1000": the pool cage size has two sizes, Medium for a cage up to 1,000 sq ft and Large above, in place of Small, Medium, Large and Oversized. The property lookup sizes a county-measured cage that way, the satellite answer maps Small, Medium and Large to Medium and Oversized to Large, and the estimate tool offers only Medium and Large. The 2,000 sq ft Medium office start no longer applies while this is on. Not changed: any saved estimate keeps its saved size and price; the price of each size; the satellite prompt; every automatic customer price (website quote, service-report offer card, restart offer) keeps today's manual-quote hold for a cage that today's four sizes call Large or Oversized. It has a gate because it changes a starting price. Read at call time via cageTwoSizesLive(), strict 'true', dark by default; off or unset = four sizes exactly as before.)
  *   GATE_TERMITE_COUNTY_WALLS=true (owner 2026-12-23, "exact station count": a new termite bait quote for a detached Manatee home counts stations from the county appraiser's wall lengths, around the pool cage when there is one, instead of the square-foot formula. One free county request and one free FEMA roof outline per home, kept on the lookup cache by parcel; no AI call. A length staff type for the bait wins; a drawing that does not check out keeps the formula; a count the photo does not confirm goes to the office before a price goes out. Not changed: sent and saved quotes, trenching, rodent, commercial. It has a gate because it changes a price; the owner flips it after seeing old and new prices side by side. Read at call time via termiteCountyWallsLive(), strict 'true', dark by default; off or unset = the formula exactly as before.)
@@ -327,6 +330,7 @@
  *   GATE_GLASSES_COMMANDS=true (needs GATE_IB_PLATFORM; commands spoken into the glasses while the iPhone is locked, owner "yes" 2026-12-21, and "Yes." 2026-12-24 to the pass. It has a gate because it adds a way in without a staff sign-in and because a long answer is a paid model call: POST /api/glasses/command runs the words through the Intelligence Bar as spoken words, so every change is a confirm card, and the owner's iPhone holds a pass (services/glasses-pass.js) that opens the two glasses doors only and ends at sign-out, a password change, or a week without opening the app. Long answers share the $25 a month limit of voice-spend.js, with the last $2 kept for the short path. Read at call time via glassesCommandsLive(), strict 'true', dark by default; off = the doors answer 404 and no pass is given out. Kill: unset.)
  *   GATE_GLASSES_PRESS_FINISH=true (needs GATE_GLASSES_COMMANDS and GATE_IB_COMPLETE_VISIT; owner "Yes." 2026-12-28 to a double press that finishes a visit and sends the report and the bill: Waves reads the whole completion card aloud in the glasses and pressing twice within 15 seconds confirms it, with the iPhone locked. It has a gate because it messages the customer and can bill or charge a saved card. So does a photo label (GATE_IB_LABEL_PHOTO). Every other card, a card too long to read aloud and a product over its visit limit still wait on the phone. Read at call time via glassesPressFinishLive(), strict 'true', dark by default; off = no card takes a press. Kill: unset.)
  *   GATE_GLASSES_ANSWERS=true (needs GATE_GLASSES_COMMANDS; owner "Yes, add 3 through 8." 2026-12-28: his next stop, one customer's stop and the last visit are answered aloud in the glasses, in sentences made by code (services/glasses-answers.js). It has a gate because people nearby can hear a customer's name and visit. Codes, balances, prices, phone numbers and staff notes are never said. No new model call, inside the $25 monthly limit. Read at call time via glassesAnswersLive(), strict 'true', dark by default; off = those answers wait on the phone. Kill: unset.)
+ *   GATE_GLASSES_READING=true (needs GATE_GLASSES_COMMANDS; owner "Yes, build the reading aloud" 2026-12-29: a product's rate, mix and safety gear, the steps of a protocol visit and how to recognize a pest are read aloud in the glasses, in sentences made by code from the lookup (services/glasses-reading.js). It has a gate because a rate heard wrong can be mixed wrong: product, use and limits are always named, and an unclear question gets no rate. No new model call, inside the $25 monthly limit. Read at call time via glassesReadingLive(), strict 'true', dark by default; off = those answers wait on the phone. Kill: unset.)
  *   GATE_GLASSES_PHOTOS=true (needs GATE_GLASSES_COMMANDS and app 1.17; owner "Yes." 2026-12-28 to the locked iPhone sending glasses photos to his own open visits: POST /api/glasses/photo takes one JPEG with the glasses pass and puts it on the visit as the open page does, never on a finished visit or on another technician's. It has a gate because it adds something the pass can do. No model, no message, no charge. Read at call time via glassesPhotosLive(), strict 'true', dark by default; off = that door answers 404 and photos wait on the iPhone for the open page, as before. Kill: unset.)
  *   GATE_GLASSES_SOS=true (needs GATE_GLASSES_COMMANDS; owner "Yes, add 3 through 8." 2026-12-28: "SOS", "emergency" or "call 911" said into the glasses raises the same office bell alert as the SOS button on the phone (services/tech-sos-alert.js), and "cancel SOS" or "false alarm" closes the ones he raised by voice. Heard by code before any model, so no paid call and no monthly limit. The alert shows where the iPhone was when the app sent it (owner 2026-12-28). It has a gate because a misheard word rings the office. It calls, texts and emails nobody, never 911, and says so. Read at call time via glassesSosLive(), strict 'true', dark by default; off = the words go to the Intelligence Bar like any other. Kill: unset.)
  *   GATE_IB_ACCEPT_ESTIMATE=true (the Intelligence Bar's accept_estimate marks one sent or viewed estimate accepted from the bar, exactly as the estimate page's Mark accepted does (same handler, same conversion), always behind a confirm card that shows the service lines, the monthly bill before and after, the billing lane and tier, and every customer message; owner ruling 2026-10-07 Q5. Read at call time via ibAcceptEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
@@ -521,6 +525,7 @@
  *   GATE_ADS_NEGATIVES=true (owner plan A 2026-11-02: the owner's negative word list goes to Google Ads as phrase negatives on every linked campaign, each ads-advisor word arrives as one bell row with Add and Decline (3 a day at most), and every block can be undone on the Ads page; sends nothing to a customer and moves no money, but changes where the ads can show. Read at call time via adsNegativesLive(), strict 'true', dark by default; off = the /negatives routes answer 404, the bell rows serve no buttons, the advisor writes no rows, the 6 AM sync skips the step and no Google write runs.)
  *   GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS=true (live Google Ads ConversionAdjustmentUploadService uploads for offline conversion RETRACTION on cancelled/refunded jobs and RESTATEMENT on one-time to recurring WaveGuard LTV upgrades; named instant kill switch for mutating Google Ads conversion data; strict 'true', read at call time via isGoogleAdsConversionAdjustmentsLive(), dark by default; off = dry-run preview returns the exact adjustment payload without calling Google Ads. Kill = unset.)
  *   GATE_ADS_HEALTH_ALERTS=shadow|true (owner 2026-11-05, "ALERT", after the Ad health card: every 2 hours one standing Leads bell for a person while an enabled Google Ads campaign cannot serve (Google's primary status Not eligible or Misconfigured, for a reason nobody chose: a pause or a date never counts) or an enabled ad in an enabled ad group of an enabled campaign is disapproved; it rings when a campaign or ad joins the set and closes itself at zero; plus one engineering row in Claude's queue while a live Google or Meta conversion upload failed on a try in the last 48 hours or Google's upload check reads Needs attention, retired at the first clean check. `shadow` = the same reads and one audit_log row (ads_health_alert.shadow) when the problems change, no alert; `true` = raise and close. Anything else = off: no query. Reads Google only; changes no ad or budget; sends nothing to a customer. Read at call time via adsHealthAlertsMode(). See services/ads/ads-health-alerts.js.)
+ *   GATE_LSA_GAP_FILL=shadow|true|restore (owner 2026-12-30 "The agent should have authority to change zip codes based on gaps we're trying to fill": the Local Services agent, once a day after the 5:10 AM sync, counts the open places of the next 14 days, Matt's first from Feb 1, and picks the areas and services that fill them. `shadow` = record it and have Google check the change without making it; `true` = also change the ad's ZIPs and services, from Jan 11, at most once a week, never over a change made by hand in the last 14 days; `restore` = put the owner's own ZIPs and services back. Anything else = off. Never changes the budget, bids, hours or on/off. See services/ads/lsa-gap-fill.js)
  *   GATE_LSA_LEAD_FEEDBACK=off|shadow|live (owner 2026-12-03, "build": deterministic Google Local Services Ads lead-quality feedback via LocalServicesLeadService.ProvideLeadFeedback inside server/services/ads/google-lsa-feedback.js, called from the hourly google-lsa-leads sync. `shadow` records booked-customer, 30-day duplicate, and explicit out-of-area geo-mismatch decisions in `lsa_lead_feedback` with zero Google Ads writes; `live` also submits decided ratings to Google (positive wins, 2h/24h/72h settle windows, max 5/run & 20/day, fresh `lead_feedback_submitted` read before each send, stop on first API error). `off`/unset = no queries, no writes, no API calls. Read at call time via lsaLeadFeedbackMode(). Kill = unset.)
  *   GATE_ESTIMATE_APPROVE_PREFERRED_TIME=true (owner 2026-11-23 "do all": under the time picker on a standard recurring estimate, a customer who cannot use any offered time can send a first-visit request: preferred days (Mon to Sat), morning, afternoon or either, and an optional note. It is a request, NOT an acceptance, and it is stateless: the estimate row is not written at all, no visit, invoice, card step, price change or customer text or email is made, and the only effect is ONE office bell (Schedule - book the first visit, with the days, the masked note and the estimate's expiry date), deduped open-only per estimate; the office books it with the existing accept-on-book from the estimate. Adds POST /api/estimates/:token/first-visit-request and estimate.acceptance.preferredTime ({ offered: true }) on GET /:token/data. The settle pass closes the bell once the estimate is no longer open. Read at call time via estimateApprovePreferredTimeLive(), strict `true`, dark by default; off = byte-identical estimate page and routes. Named risk: a request the office misses leaves the customer waiting; kill = unset.)
  *   GATE_ESTIMATE_SOFT_EXIT=true (customer soft exit on a sent estimate: reason-tagged decline, still-deciding signal, change request → service_requests row + admin bell; no customer comms; dev-open, prod dark)
@@ -2722,6 +2727,8 @@ const gates = {
   adsNegatives: process.env.GATE_ADS_NEGATIVES === 'true',
   // GATE_ADS_HEALTH_ALERTS (ads health alerts: a Google Ads serving and disapproval bell, upload faults to Claude's queue; dark). Boot-log entry only; the call-time reader is adsHealthAlertsMode().
   adsHealthAlerts: ['shadow', 'true'].includes(String(process.env.GATE_ADS_HEALTH_ALERTS || '').trim().toLowerCase()),
+  // GATE_LSA_GAP_FILL: read at CALL time via lsaGapFillMode(); this entry is for logGateStatus.
+  lsaGapFill: ['shadow', 'true', 'restore'].includes(process.env.GATE_LSA_GAP_FILL),
   // GATE_LSA_LEAD_FEEDBACK (LSA lead-quality feedback: off | shadow | live; dark). Boot-log entry only; call-time reader is lsaLeadFeedbackMode().
   lsaLeadFeedback: ['shadow', 'live'].includes(String(process.env.GATE_LSA_LEAD_FEEDBACK || '').trim().toLowerCase()),
 
@@ -4436,6 +4443,8 @@ const gates = {
   dunningLadder90: process.env.GATE_DUNNING_LADDER_90 === 'true',
 
   // Waves Pest Insider auto-send. Ships DARK: off unless exactly 'true'.
+  // For logGateStatus only; bidDraftLive() reads GATE_BID_DRAFT at call time.
+  bidDraft: process.env.GATE_BID_DRAFT === 'true',
   // For logGateStatus only; pestInsiderAutoSendLive() reads
   // GATE_PEST_INSIDER_AUTO_SEND at call time.
   pestInsiderAutoSend: process.env.GATE_PEST_INSIDER_AUTO_SEND === 'true',
@@ -4807,6 +4816,8 @@ const gates = {
   glassesPressFinish: process.env.GATE_GLASSES_PRESS_FINISH === 'true',
   // Stop answers said aloud. For logGateStatus only; the call-time reader is glassesAnswersLive() below.
   glassesAnswers: process.env.GATE_GLASSES_ANSWERS === 'true',
+  // Rates, steps and pest ID read aloud. For logGateStatus only; the call-time reader is glassesReadingLive() below.
+  glassesReading: process.env.GATE_GLASSES_READING === 'true',
   // A spoken SOS from the glasses. For logGateStatus only; the call-time reader is glassesSosLive() below.
   glassesSos: process.env.GATE_GLASSES_SOS === 'true',
   // Intelligence Bar move of a recurring-plan visit together with its later visits (gap #22): the card lists every
@@ -5561,6 +5572,11 @@ function glassesAnswersLive() {
   return process.env.GATE_GLASSES_ANSWERS === 'true' && glassesCommandsLive();
 }
 
+// GATE_GLASSES_READING read at CALL time: strict `=== 'true'`, dark. A rate heard wrong can be mixed wrong. Kill: unset.
+function glassesReadingLive() {
+  return process.env.GATE_GLASSES_READING === 'true' && glassesCommandsLive();
+}
+
 // GATE_GLASSES_PHOTOS read at CALL time: strict `=== 'true'`, dark. The locked iPhone puts a photo on an open visit. Kill: unset.
 function glassesPhotosLive() {
   return process.env.GATE_GLASSES_PHOTOS === 'true' && glassesCommandsLive();
@@ -6164,6 +6180,13 @@ function adsNegativesLive() {
 function adsHealthAlertsMode() {
   const value = String(process.env.GATE_ADS_HEALTH_ALERTS || '').trim().toLowerCase();
   return value === 'shadow' || value === 'true' ? value : 'off';
+}
+
+// GATE_LSA_GAP_FILL read at CALL time: 'shadow', 'true', 'restore' or 'off' (services/ads/lsa-gap-fill.js, owner 2026-12-30).
+// Exact values only. Unset is the kill: the ad then stays as it is at Google.
+function lsaGapFillMode() {
+  const value = process.env.GATE_LSA_GAP_FILL;
+  return ['shadow', 'true', 'restore'].includes(value) ? value : 'off';
 }
 
 
@@ -8181,6 +8204,13 @@ function callSoundCheckLive() {
 }
 // GATE_CALL_SOUND_CHECK reader, on its own line so gate PRs never conflict.
 module.exports.callSoundCheckLive = callSoundCheckLive;
+// GATE_CALL_MOVE_AGENT: 'off' | 'shadow' | 'live', read at call time, dark by default (owner 2026-12-30).
+module.exports.callMoveAgentMode = () => {
+  const value = String(process.env.GATE_CALL_MOVE_AGENT || '').trim().toLowerCase();
+  return value === 'shadow' || value === 'live' ? value : 'off';
+};
+// GATE_CALL_MOVE_REPLAY: the one-time paid test on old calls, strict 'true' (owner 2026-12-30).
+module.exports.callMoveReplayLive = () => process.env.GATE_CALL_MOVE_REPLAY === 'true';
 module.exports.typedDecisionsClefLive = typedDecisionsClefLive;
 module.exports.visitAccessSweepLive = visitAccessSweepLive;
 module.exports.visitAccessCardsLive = visitAccessCardsLive;
@@ -8233,6 +8263,7 @@ module.exports.glassesCommandsLive = glassesCommandsLive;
 // GATE_GLASSES_PRESS_FINISH reader, on its own line.
 module.exports.glassesPressFinishLive = glassesPressFinishLive;
 module.exports.glassesAnswersLive = glassesAnswersLive;
+module.exports.glassesReadingLive = glassesReadingLive;
 module.exports.glassesPhotosLive = glassesPhotosLive;
 module.exports.glassesSosLive = glassesSosLive;
 // GATE_IB_ACCEPT_ESTIMATE reader, on its own line.
@@ -8249,6 +8280,8 @@ module.exports.shortlinkLegacyExpireLive = shortlinkLegacyExpireLive;
 module.exports.adsNegativesLive = adsNegativesLive;
 // GATE_ADS_HEALTH_ALERTS reader, on its own line so gate PRs never conflict.
 module.exports.adsHealthAlertsMode = adsHealthAlertsMode;
+// GATE_LSA_GAP_FILL reader, on its own line so gate PRs never conflict.
+module.exports.lsaGapFillMode = lsaGapFillMode;
 // GATE_DUPLICATES_SAME_ADDRESS reader, on its own line.
 module.exports.duplicatesSameAddressLive = duplicatesSameAddressLive;
 // GATE_DUPLICATES_SAME_NAME reader, on its own line.
@@ -10908,6 +10941,14 @@ function junkOpenLeadRingsLive(env = process.env) {
 }
 // GATE_JUNK_OPEN_LEAD_RINGS reader, on its own line so gate PRs never conflict.
 module.exports.junkOpenLeadRingsLive = junkOpenLeadRingsLive;
+
+// GATE_BID_DRAFT read at CALL time (owner 2026-12-30, DARK by default). Strict `=== 'true'`. On: an open bid has a Draft button
+// that reads its PDFs with a paid model, once per tap (services/bid-desk/draft.js). Kill = unset: the section and its routes go away.
+function bidDraftLive(env = process.env) {
+  return env.GATE_BID_DRAFT === 'true';
+}
+// GATE_BID_DRAFT reader, on its own line so gate PRs never conflict.
+module.exports.bidDraftLive = bidDraftLive;
 
 // GATE_ESTIMATE_LEARNED_PRICES read at CALL time (owner 2026-12-30, DARK by default). Strict `=== 'true'`. It changes the price
 // of new AI drafts (services/learned-prices.js), each one after the owner's own yes. Off = no card, no learned raise. Kill = unset.

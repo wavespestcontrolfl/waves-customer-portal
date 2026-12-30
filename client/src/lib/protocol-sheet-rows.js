@@ -15,7 +15,7 @@ const PEST_LINE_REASONS = ['fire_ant_service'];
 const MOST_PLANNED_GALLONS = 8;
 
 // `optional`: what a follow-up may use, only where something live is found.
-const CARDS = {
+export const CARDS = {
   flea_service: { strengths: [[/\bantapex\b/i, 10], [/\btekko\b/i, 0.66]], sharedTank: true, sqFtPerGallon: 1000 },
   flea_followup: { strengths: [[/\bonslaught\b/i, 0.5]], optional: true },
   bed_bug_treatment: { strengths: [[/\bcrossfire\b/i, 13]] },
