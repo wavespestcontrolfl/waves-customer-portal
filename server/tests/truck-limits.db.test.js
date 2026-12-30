@@ -319,6 +319,12 @@ postgres('each truck on its own', () => {
     booked({ [alex]: { need: 48, held: 18 } });
     as('technician', sam);
     expect((await get(`?stock=low&search=${name}`)).products).toEqual([]);
+    await trx('products_catalog').where({ id: product }).update({ active: false });
+    as('technician', alex);
+    expect((await get(`?stock=in&search=${name}`)).products).toHaveLength(1); // no longer in use, and still on the truck
+    expect((await get(`?stock=low&search=${name}`)).products).toEqual([]);
+    await trx('products_catalog').where({ id: product }).update({ active: true });
+    as('technician', sam);
     expect(alexLow - (await get('/stats')).products.lowStock).toBe(1);
   });
 

@@ -91,12 +91,12 @@ const withoutAmounts = (notices) => (Array.isArray(notices)
   ? notices.map((notice) => (notice?.code === 'inventory_insufficient_stock' ? { ...notice, message: shortStockText(notice) } : notice))
   : notices);
 
-const stocked = (conn) => conn('products_catalog').whereRaw('active IS NOT FALSE').select('id', 'name', 'inventory_unit', 'inventory_on_hand');
+const stocked = (conn) => conn('products_catalog').select('id', 'name', 'active', 'inventory_unit', 'inventory_on_hand');
 
 /** Each truck that is low: [{ product, truck }], none with one truck. */
 async function lowTrucks(conn = db) {
   if (!await splitTrucks(conn)) return [];
-  const products = await stocked(conn);
+  const products = await stocked(conn).whereRaw('active IS NOT FALSE');
   const splits = await splitWithMarks(products, conn);
   return products.flatMap((product) => (splits.get(product.id)?.trucks || []).filter(({ low }) => low).map((truck) => ({ product, truck })));
 }
@@ -109,8 +109,9 @@ async function ownTruckIds(technicianId, conn = db) {
   const products = await stocked(conn).where('tech_selectable', true);
   const own = await ownTruck(technicianId, products, conn);
   if (!own) return { in: [], low: [] };
-  const idsWhere = (test) => products.map(({ id }) => id).filter((id) => test(own.get(id)));
-  return { in: idsWhere(({ amount }) => amount > 0), low: idsWhere(({ low }) => low) };
+  // One no longer in use is still in stock while a truck has some, and never low.
+  const idsWhere = (test) => products.filter((product) => test(own.get(product.id), product)).map(({ id }) => id);
+  return { in: idsWhere(({ amount }) => amount > 0), low: idsWhere(({ low }, { active }) => low && active !== false) };
 }
 
 /** Saves the marks the office typed, if any: { technicianId, lowAt } each; no amount goes back to the suggested one. Under the product's lock. */
