@@ -3,10 +3,11 @@ const Joi = require('joi');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { KINDS, listBuilders, builderPermits } = require('../services/prospects/builder-list');
+const { listPoolCustomers } = require('../services/prospects/pool-customers');
 const { PERIODS, listRestaurants } = require('../services/prospects/restaurant-list');
 
 // Prospects (admin only, read only). The Builders list: who pulls permits in unincorporated Manatee County, so the owner
-// can pitch pre-slab termite treatment. The Restaurants list: new restaurants, new owners and pest findings from the
+// can pitch pre-slab termite treatment. Pool customers: current customers with a pool permit. The Restaurants list: new restaurants, new owners and pest findings from the
 // state's public restaurant files. Nothing here sends a message, calls an AI service or writes a row.
 const router = express.Router();
 router.use(adminAuthenticate, requireAdmin);
@@ -44,6 +45,15 @@ router.get('/builders/permits', async (req, res) => {
   } catch (err) {
     logger.error(`[admin-prospects] builder permits failed (${errorCode(err)})`);
     return res.status(500).json({ error: 'Could not load that builder’s permits.' });
+  }
+});
+
+router.get('/pool-customers', async (_req, res) => {
+  try {
+    return res.json(await listPoolCustomers());
+  } catch (err) {
+    logger.error(`[admin-prospects] pool customers failed (${errorCode(err)})`);
+    return res.status(500).json({ error: 'Could not load customers with a pool permit.' });
   }
 });
 

@@ -670,6 +670,22 @@ async function checkAdsAndLeads(conn, nowDate) {
   return lsaSimulation.length ? { items, meta: { lsaSimulation } } : { items };
 }
 
+// Each morning until it is fixed (owner 2026-12-30). The nightly check itself failing shows as a failing job above it.
+async function checkBrokenLookups(conn) {
+  const { readBrokenLookups, lookupWords } = require('./broken-lookups-check');
+  const broken = (await readBrokenLookups(conn))?.broken || [];
+  if (!broken.length) return { items: [] };
+  return { items: [{
+    key: `broken-lookups:${broken.join(',')}`,
+    bucket: 'adam',
+    title: `${broken.length} Ask Waves look-up${broken.length === 1 ? '' : 's'} broken, on Claude's list`,
+    detail: broken.slice(0, 3).map(lookupWords).join(', '),
+    dollarImpact: 0,
+    urgent48h: true,
+    link: '/admin/agents',
+  }] };
+}
+
 async function checkSpendAndCrons(conn, nowDate) {
   const items = [];
   const breaches = await findRecentSpendWriteBreaches(conn, { now: nowDate });
@@ -922,6 +938,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('review_reply_wording', 'Automatic Google reply wording', () => checkReviewReplyWording(conn, nowDate)),
     await runCheck('ai_spend_total', 'AI spend for the day', () => checkAiSpend(conn, nowDate)),
     await runCheck('spend_and_crons', 'AI spend & cron health', () => checkSpendAndCrons(conn, nowDate)),
+    await runCheck('broken_lookups', 'Broken look-ups', () => checkBrokenLookups(conn)),
     await runCheck('report_stock', 'Service reports & stock', () => checkReportStock(conn, nowDate)),
     await runCheck('shelf_count', 'Weekly shelf count', () => checkShelfCount(conn, nowDate)),
     await runCheck('code_not_live', 'Finished code not live', () => checkCodeNotLive(nowDate)),
@@ -954,6 +971,7 @@ module.exports = {
     checkParkedZelleNotices,
     checkUnreadCriticalBells,
     checkPaymentsAndQuotes,
+    checkBrokenLookups,
     checkSpendAndCrons,
     checkHoldsPromisesComms,
     mapBriefHoldsAndPromises,
