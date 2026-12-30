@@ -7,7 +7,7 @@ const knexFactory = require('knex');
 const { toLookUp, findNewProducts } = require('../services/price-scan/new-products');
 const { runShopping } = require('../services/price-scan/shopping');
 const { isCheaper } = require('../services/price-scan/find-prices');
-const migrations = ['20261224070000_approved_product_generics', '20261224090000_approved_generics_buy_ok', '20261224093000_approved_generics_own_product', '20261228100000_generic_off_for_price', '20261230180000_epa_registrations']
+const migrations = ['20261224070000_approved_product_generics', '20261224090000_approved_generics_buy_ok', '20261224093000_approved_generics_own_product', '20261228100000_generic_off_for_price', '20261230200000_epa_registrations']
   .map((name) => require(`../models/migrations/${name}`));
 const TABLES = ['products_catalog', 'vendors', 'price_snapshots', 'system_settings'];
 
