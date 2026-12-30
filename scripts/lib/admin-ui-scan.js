@@ -36,7 +36,7 @@ const POPUPS = new Set(['alert', 'confirm', 'prompt']);
 const COMPARE = new Set(['==', '===', '!=', '!==', 'in']);
 // The first thing these get is looked for, not shown.
 const TEXT_LOOKUPS = new Set(['includes', 'startsWith', 'endsWith', 'indexOf', 'lastIndexOf', 'split', 'replace', 'replaceAll', 'has', 'get']);
-// The sentences the contract allows. `admin-ui-keep: safety` on the line, or the line above, keeps one.
+// The sentences the contract allows. A comment `admin-ui-keep: safety` keeps one, on its own line or, alone on a line, the next.
 const KEEP = /admin-ui-keep:\s*(?:error|warning|safety|money|confirm)\b/;
 
 const nameOf = (node) => node?.name ?? node?.value;
@@ -92,10 +92,16 @@ function isPageStyle(ancestors) {
 
 const wordCount = (text) => text.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length;
 
+const sum = (numbers) => numbers.reduce((total, number) => total + number, 0);
+
+/** Words in the longest version of this text. One side of a condition shows at a time, so sides are never added up. */
 function longestText(node) {
+  if (!node) return 0;
+  if (node.type === 'JSXExpressionContainer') return longestText(node.expression);
+  if (node.type === 'JSXElement' || node.type === 'JSXFragment') return sum(node.children.map(longestText));
   if (node.type === 'BinaryExpression') return longestText(node.left) + longestText(node.right);
-  if (node.type === 'JSXElement' || node.type === 'JSXFragment') return node.children.flatMap(results).reduce((sum, child) => sum + longestText(child), 0);
-  return wordCount(textOf(node) ?? '');
+  const sides = results(node);
+  return sides[0] === node ? wordCount(textOf(node) ?? '') : Math.max(...sides.map(longestText));
 }
 
 const declaresName = (pattern, name) => {
@@ -162,31 +168,36 @@ function valueRules(node, ancestors) {
   if (name === 'fontSize' && node.type === 'ObjectProperty') {
     return [isPageStyle(ancestors) && values.some((value) => (pixels(value) ?? 14) < 14) && 'small-text'];
   }
-  return [node.type === 'JSXAttribute' && HELP_PROP.test(name) && values.some((value) => longestText(value) >= HELP_WORDS) && 'help-text'];
+  return [node.type === 'JSXAttribute' && HELP_PROP.test(name) && longestText(node.value) >= HELP_WORDS && 'help-text'];
+}
+
+/** Removes the first entry with this text from the list and gives it back. */
+function take(list, text) {
+  const at = list.findIndex((entry) => entry.text === text);
+  return at < 0 ? null : list.splice(at, 1)[0];
+}
+
+/** The lines whose sentence a comment keeps, one entry for each comment. */
+function keptLines(comments, lines) {
+  return comments.filter((comment) => KEEP.test(comment.value)).map(({ loc }) => {
+    const alone = !lines[loc.start.line - 1].slice(0, loc.start.column).replace('{', '').trim();
+    return alone ? loc.end.line + 1 : loc.start.line;
+  });
 }
 
 /** [{ rule, line, text }] for one file; `text` is the source it was found in. Throws when the file does not parse. */
 function scanAdminUi(source) {
   // Loaded here so a push that changes no staff screen needs no installed packages.
-  const nodes = flatten(require('@babel/parser').parse(source, PARSER_PLUGINS).program);
-  const lines = source.split('\n');
-  const kept = (line) => KEEP.test(lines[line - 1]) || KEEP.test(lines[line - 2] ?? '');
+  const { program, comments } = require('@babel/parser').parse(source, PARSER_PLUGINS);
+  const nodes = flatten(program);
+  const kept = keptLines(comments, source.split('\n')).map((line) => ({ text: line }));
   const hit = (from) => (rule) => ({ rule, from });
-  return nodes.flatMap(({ node, ancestors }) => [
+  const hits = nodes.flatMap(({ node, ancestors }) => [
     ...[...textRules(node, ancestors), isBrowserPopup(node, ancestors) && 'browser-popup'].filter(Boolean).map(hit(node)),
     // `fontSize: 12` alone says little, so a value is known by the tag or the object it sits in.
     ...valueRules(node, ancestors).filter(Boolean).map(hit(ancestors.at(-1))),
-  ].map(({ rule, from }) => ({ rule, line: node.loc.start.line, text: source.slice(from.start, from.end).replace(/\s+/g, ' ') })))
-    .filter(({ rule, line }) => rule !== 'help-text' || !kept(line));
-}
-
-/** Takes each of `hits` out of `pool` once, by its text, and returns the hits that were not there. */
-function notIn(pool, hits) {
-  return hits.filter(({ text }) => {
-    const at = pool.indexOf(text);
-    if (at >= 0) pool.splice(at, 1);
-    return at < 0;
-  });
+  ].map(({ rule, from }) => ({ rule, line: node.loc.start.line, text: source.slice(from.start, from.end).replace(/\s+/g, ' ') })));
+  return hits.filter(({ rule, line }) => rule !== 'help-text' || !take(kept, line));
 }
 
 /**
@@ -202,9 +213,14 @@ function addedAdminUi(changes) {
     const files = scanned.map((entry) => ({
       ...entry, was: entry.was.filter((hit) => hit.rule === rule), now: entry.now.filter((hit) => hit.rule === rule),
     }));
-    const takenOut = files.flatMap(({ was, now }) => notIn(now.map((hit) => hit.text), was)).map((hit) => hit.text);
+    // A file gives away at most what it lost. Rewording a break does not make room for a copy of the old one.
+    const givers = files.map(({ was, now }) => {
+      const still = now.map(({ text }) => ({ text }));
+      return { left: was.length - now.length, gone: was.filter(({ text }) => !take(still, text)) };
+    });
+    const cameFromAnother = ({ text }) => givers.some((giver) => giver.left > 0 && take(giver.gone, text) && giver.left--);
     return files.flatMap(({ file, isNew, was, now }) => {
-      if (now.length <= was.length || (isNew && notIn(takenOut, now).length === 0)) return [];
+      if (now.length <= was.length || (isNew && now.every(cameFromAnother))) return [];
       return [{ file, rule, was: was.length, lines: now.map((hit) => hit.line) }];
     });
   });

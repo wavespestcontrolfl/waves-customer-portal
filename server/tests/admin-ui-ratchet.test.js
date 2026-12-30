@@ -60,6 +60,8 @@ test.each([
   "function Row({ ask: confirm = no, ...rest }) { return () => { confirm('a') } }",
   "function Row({ confirm }) { confirm('a') }",
   '<Field help="Up to 15 ft" />',
+  '<Field help={<>{open ? "Count each palm" : "Not needed"}</>} />',
+  '<Field help="Never spray within ten feet of water." /> // admin-ui-keep: safety',
   '<SwitchRow detail="Goes to the payer once it is sent" />',
   '<Row note="Photo and call the office first" />',
   '// admin-ui-keep: safety\n<Field help="Never spray within ten feet of water." />',
@@ -67,6 +69,9 @@ test.each([
 
 test('the keep comment saves only an allowed sentence, for a reason the contract names', () => {
   expect(found('// admin-ui-keep: useful\n<Field help="Each riser carries one nozzle." />')).toEqual(['help-text']);
+  const sentence = '<Field help="Each riser carries one nozzle." />';
+  expect(found(`${sentence}; // admin-ui-keep: safety\n${sentence}`)).toEqual(['help-text']);
+  expect(found(`// admin-ui-keep: safety\n<>${sentence}${sentence}</>`)).toEqual(['help-text']);
   expect(found('// admin-ui-keep: safety\n<p>Saved — reload</p>')).toEqual(['em-dash']);
 });
 
@@ -97,6 +102,12 @@ describe('a change may only lower the counts', () => {
     const cell = (color) => `<td style={{ fontSize: 12, color: ${color} }} />`;
     expect(addedAdminUi([{ file: 'New.jsx', before: null, after: cell('red') }, { file: 'Big.jsx', before: cell('red'), after: '<td />' }])).toEqual([]);
     expect(addedAdminUi([{ file: 'New.jsx', before: null, after: cell('red') }, { file: 'Big.jsx', before: cell('blue'), after: '<td />' }])).toHaveLength(1);
+  });
+
+  test('rewording a break does not make room for a copy of the old one', () => {
+    const button = (does) => `<Button variant="danger" onClick={${does}} />`;
+    const big = { file: 'Big.jsx', before: button('a'), after: button('b') };
+    expect(addedAdminUi([big, { file: 'New.jsx', before: null, after: button('a') }])).toEqual([expect.objectContaining({ file: 'New.jsx' })]);
   });
 
   test('swapping one kind for another is still a gain', () => {
