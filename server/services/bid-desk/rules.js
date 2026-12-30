@@ -62,10 +62,9 @@ const dueDateSettled = (bid) => bid.due_confirmed === true && !bid.needs_date_co
  */
 function reminderDue(bid, now = new Date()) {
   if (!bid || bid.historical || !bid.due_at) return null;
-  if (bid.status !== 'bid' && !dueDateSettled(bid)) return null;
+  if (!{ new: dueDateSettled(bid), bid: true }[bid.status]) return null;
   // A notice SAM.gov lists as closed (archived, awarded, gone) never reminds, even after the date is confirmed.
   if (bid.source_active === false) return null;
-  if (!OPEN_STATUSES.includes(bid.status)) return null;
   const left = new Date(bid.due_at).getTime() - new Date(now).getTime();
   if (!(left > 0)) return null;
   if (left <= 2 * DAY_MS) return bid.reminder_2d_sent_at ? null : '2d';
