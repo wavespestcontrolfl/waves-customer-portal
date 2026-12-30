@@ -168,10 +168,8 @@ describe('buildLanes', () => {
 
   test('an unrecordable lane carries its reason; extreme_tier has no call site', () => {
     const rows = hubRead.buildLanes({ lanes: lanesFixture(), window, ledger: { current: [], prior: [], chains: [], buckets: [] } });
-    const t = rows.find((l) => l.id === 'transcription');
-    expect(t.ledger).toBe('unrecordable');
-    expect(t.unrecordableReason).toBe('audio');
-    expect(rows.find((l) => l.id === 'extreme_tier').unrecordableReason).toBe('no_call_site');
+    expect(rows.find((l) => l.id === 'extreme_tier')).toMatchObject({ ledger: 'unrecordable', unrecordableReason: 'no_call_site' });
+    expect(rows.find((l) => l.id === 'transcription')).toMatchObject({ ledger: 'call', unrecordableReason: null });
     expect(rows.find((l) => l.id === 'wdo_project_brief').ledger).toBe('call');
   });
 
@@ -315,8 +313,8 @@ describe('estimated cost (GATE_LLM_COST_TRACKING)', () => {
     expect(lanes.lanes.find((l) => l.id === 'sms_draft')).toMatchObject({ estCostUsd: 1.2346, unpricedCalls: 2 });
     // a quiet lane is a measured zero once prices exist
     expect(lanes.lanes.find((l) => l.id === 'estimate_followup')).toMatchObject({ estCostUsd: 0, unpricedCalls: 0 });
-    // a lane with no ledger rows by policy (image generation) is never a measured zero
-    expect(lanes.lanes.find((l) => l.id === 'image_gen').estCostUsd).toBeNull();
+    // a lane with no ledger rows by policy is never a measured zero
+    expect(lanes.lanes.find((l) => l.id === 'extreme_tier').estCostUsd).toBeNull();
     const areas = await hubRead.readAreas({ window: '7d', now: NOW });
     expect(areas.areas.find((a) => a.key === 'sms').estCostUsd).toBe(1.7346);
   });

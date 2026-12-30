@@ -10241,25 +10241,20 @@ async function transcribeWithOpenAI(audioBuffer, opts = {}) {
     }
     form.append('temperature', '0');
 
-    const res = await fetch(OPENAI_TRANSCRIPTIONS_API, {
+    const data = await ledgerFetchJson('openai', model, () => fetch(OPENAI_TRANSCRIPTIONS_API, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}` },
       body: form,
       signal: providerTimeoutSignal('transcription'),
-    });
-
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      logger.warn(`[call-proc] OpenAI transcription failed: ${res.status} ${errBody.slice(0, 200)}`);
-      return null;
-    }
-
-    const contentType = res.headers.get('content-type') || '';
-    const data = contentType.includes('application/json') ? await res.json() : await res.text();
+    }), { laneId: opts.laneId || 'transcription' });
     const text = normalizeOpenAITranscript(data);
     // A successful response with no words. Callers that must tell silence from a
     // provider failure (Fast Complete voice fill) ask for it with opts.emptyOk.
-    if (!text) return opts.emptyOk ? { text: '', segments: [] } : null;
+    if (!text && opts.emptyOk) return { text: '', segments: [] };
+    if (!text) {
+      ledgerCallRejected(data, 'empty_text');
+      return null;
+    }
     // PAN redaction guard — applied at the PROVIDER RETURN, before any other
     // LLM sees the text: the labeling pass (labelTranscriptWithOpenAI)
     // consumes this raw transcript, so scrubbing only at persistence would
@@ -10289,7 +10284,7 @@ async function transcribeWithOpenAI(audioBuffer, opts = {}) {
       panCount: panScrub.count + segScrubCount,
     };
   } catch (err) {
-    logger.error(`[call-proc] OpenAI transcription error: ${err.message}`);
+    logger.error(`[call-proc] OpenAI transcription error: ${err.message}${err.detail ? ` ${err.detail}` : ''}`);
     return null;
   }
 }
@@ -10303,7 +10298,7 @@ async function transcribeWithGemini(audioBuffer, opts = {}) {
     const audioBase64 = audioBuffer.toString('base64');
     const direction = isOutboundCall(opts.call) ? 'outbound' : 'inbound';
     const contactPhone = resolveCallContactPhone(opts.call || {}, opts.contactPhone);
-    const res = await fetch(
+    const data = await ledgerFetchJson('gemini', GEMINI_TRANSCRIPTION_MODEL, () => fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TRANSCRIPTION_MODEL}:generateContent`,
       {
         method: 'POST',
@@ -10331,23 +10326,20 @@ Rules:
           generationConfig: { temperature: 0 },
         }),
       }
-    );
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      logger.warn(`[call-proc] Gemini fallback transcription failed: ${res.status} ${errBody.slice(0, 200)}`);
-      return null;
-    }
-    const data = await res.json();
+    ), { laneId: 'transcription' });
     // Gemini 2.5 may return thinking parts — skip those
     const parts = data.candidates?.[0]?.content?.parts || [];
     const textPart = parts.find(p => p.text && !p.thought);
     const raw = (textPart?.text || parts[0]?.text || '').trim() || null;
-    if (!raw) return null;
+    if (!raw) {
+      ledgerCallRejected(data, 'empty_text');
+      return null;
+    }
     // PAN redaction guard at the provider return (see the OpenAI twin above).
     const panScrub = scrubPansDetailed(raw);
     return { text: panScrub.text, panCount: panScrub.count };
   } catch (err) {
-    logger.error(`[call-proc] Gemini fallback transcription error: ${err.message}`);
+    logger.error(`[call-proc] Gemini fallback transcription error: ${err.message}${err.detail ? ` ${err.detail}` : ''}`);
     return null;
   }
 }

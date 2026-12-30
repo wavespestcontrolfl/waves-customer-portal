@@ -51,11 +51,30 @@ describe('an answer the job throws away is a failed call, though the provider se
     ['property lookup, OpenAI', openai('not a record'), 'property_trio', () => require('../services/property-lookup/ai-property-lookup').lookupPropertyFromOpenAI('1 Test St')],
     ['property lookup, Gemini', gemini('not a record'), 'property_trio', () => require('../services/property-lookup/ai-property-lookup').lookupPropertyFromGemini('1 Test St')],
     ['dictation cleanup', openai('no'), 'dictation_cleanup', () => require('../services/dictation-cleanup').cleanupDictationTranscript('sprayed the whole back yard and both side gates before the rain came in today')],
+    ['a listen with no words', { text: '' }, 'contact_pass', () => require('../services/call-recording-processor').transcribeWithOpenAI(Buffer.from('a'), { laneId: 'contact_pass' })],
+    ['embeddings, one short', { data: [] }, 'embeddings', () => require('../services/llm/embed').embedTexts(['ants'])],
   ])('%s', async (_name, body, laneId, run) => {
     answers(body);
     await run();
     await flush();
     await flush();
-    expect(rows).toEqual([expect.objectContaining({ lane_id: laneId, ok: false, error_code: expect.stringMatching(/^invalid_/) })]);
+    expect(rows).toEqual([expect.objectContaining({ lane_id: laneId, ok: false, error_code: expect.stringMatching(/^(invalid_|empty_text)/) })]);
   });
+});
+
+test('chat and embedding answers count their tokens under the names those replies use', async () => {
+  const chat = { choices: [], usage: { prompt_tokens: 40, completion_tokens: 9, prompt_tokens_details: { cached_tokens: 4 } } };
+  await ledgerFetchJson('openai', 'o-1', async () => ({ ok: true, json: async () => chat }), { laneId: 'mentions_prober' });
+  await ledgerFetchJson('perplexity', 'p-1', async () => ({ ok: true, json: async () => chat }), { laneId: 'mentions_prober' });
+  await flush();
+  expect(rows.map((r) => [r.provider, r.ok, r.input_tokens, r.cached_input_tokens, r.output_tokens]))
+    .toEqual([['openai', true, 40, 4, 9], ['perplexity', true, 40, 4, 9]]);
+});
+
+test('a picture answer has no words in it and is still a good call', async () => {
+  const body = { candidates: [{ finishReason: 'STOP', content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AA==' } }] } }] };
+  await ledgerFetchJson('gemini', 'g-img', async () => ({ ok: true, json: async () => body }), { laneId: 'image_gen' });
+  await ledgerFetchJson('openai', 'o-img', async () => ({ ok: true, json: async () => ({ data: [{ b64_json: 'AA==' }] }) }), { laneId: 'image_gen' });
+  await flush();
+  expect(rows.map((r) => [r.provider, r.ok, r.error_code ?? null])).toEqual([['gemini', true, null], ['openai', true, null]]);
 });

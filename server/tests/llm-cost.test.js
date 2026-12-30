@@ -195,7 +195,7 @@ describe('costUsd', () => {
     expect(llmCost.costUsd('anthropic', { input_tokens: M, cache_write_tokens: 1 }, { input: 3, output: 15 })).toBeNull();
     expect(llmCost.costUsd('anthropic', { input_tokens: M, cache_write_tokens: 0 }, { input: 3, output: 15 })).toBeCloseTo(3, 9);
     expect(llmCost.costUsd('anthropic', { input_tokens: M }, null)).toBeNull();
-    expect(llmCost.costUsd('typesafe', { input_tokens: M }, p)).toBeNull();
+    expect(llmCost.costUsd('cloudflare', { input_tokens: M }, p)).toBeNull();
   });
 });
 
@@ -220,6 +220,26 @@ describe('foldLaneCosts', () => {
     expect(llmCost.AUDIO_INPUT_LANES.has('call_sound_check')).toBe(true);
     expect(out.get('call_sound_check').usd).toBeCloseTo(3, 9);
     expect(out.get('report').usd).toBeCloseTo(0.75 + 0.075, 9);
+  });
+
+  test('a listening model is priced as audio on any lane; picture output is counted but never priced as text', () => {
+    const rate = { input: 1.5, output: 10, cacheRead: null, audioInput: 3 };
+    const prices = new Map([['gemini-transcribe-1', rate], ['gemini-3-5-flash', rate]]);
+    const row = (laneId, model) => ({ lane_id: laneId, provider: 'gemini', model, calls: 1, usage_unknown: 0, input_tokens: 1_000_000, output_tokens: 1_000_000, reasoning_tokens: 0 });
+    const out = llmCost.foldLaneCosts([row('visit_capture', 'gemini-transcribe-1'), row('image_gen', 'gemini-3.5-flash')], prices);
+    expect(out.get('visit_capture').usd).toBeCloseTo(13, 9);
+    expect(out.get('image_gen')).toEqual({ usd: 0, unpricedCalls: 1, calls: 1 });
+  });
+
+  test('a pinned decision model is priced as the release the feed lists; another release is not', () => {
+    const feed = { data: [{ id: 'typesafe/jev-1.13', pricing: { prompt: '0.000000042', completion: '0' } }] };
+    const [listed] = llmCost.parseFeed(feed, new Date());
+    expect(listed).toMatchObject({ model_key: 'jev-1-13', provider: 'typesafe', input_per_mtok: 0.042, output_per_mtok: 0 });
+    const prices = new Map([[listed.model_key, { input: 0.042, output: 0, cacheRead: null }]]);
+    const row = (laneId, model) => ({ lane_id: laneId, provider: 'typesafe', model, calls: 1, usage_unknown: 0, input_tokens: 1_000_000, output_tokens: 1_000_000, reasoning_tokens: 0 });
+    const out = llmCost.foldLaneCosts([row('pinned', 'jev-1.13.0'), row('newer', 'jev-1.14.0')], prices);
+    expect(out.get('pinned').usd).toBeCloseTo(0.042, 9);
+    expect(out.get('newer')).toEqual({ usd: 0, unpricedCalls: 1, calls: 1 });
   });
 
   test('a batch API lane is priced at half the listed rates', () => {
