@@ -274,6 +274,7 @@ it("a decided bid keeps Preview and offers nothing to approve or submit", () => 
   expect(button("Approve")).not.toBeInTheDocument();
   expect(button("Submitted")).not.toBeInTheDocument();
   expect(screen.queryByText(/Not turned in/)).not.toBeInTheDocument();
+});
 
 it("Draft waits while a typed answer is not saved, so a new read cannot drop it", async () => {
   show(ready({ files: [...FILES, { id: "a2", name: "addendum.pdf" }] }));
