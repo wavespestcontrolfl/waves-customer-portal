@@ -1,7 +1,7 @@
 // What the last price checks got from each store: how many prices, or why none (owner 2026-12-30).
 const dbModule = require('../../models/db');
 const logger = require('../logger');
-const { addETDays, etDateString } = require('../../utils/datetime-et');
+const { addETDaysAtWallClock, etDateString } = require('../../utils/datetime-et');
 
 const TABLE = 'price_scan_runs';
 const SHOWN_DAYS = 7; // a store nobody has read for a week is not "checked"
@@ -26,7 +26,7 @@ const mainReason = (skipped) => Object.entries(skipped || {}).sort((a, b) => b[1
  * on one day; the one that got prices is that day's answer.
  */
 async function latestStores({ conn = dbModule, now = new Date() } = {}) {
-  const runs = await conn(TABLE).where('ran_at', '>', addETDays(now, -SHOWN_DAYS)).orderBy('ran_at', 'desc').select('ran_at', 'stores');
+  const runs = await conn(TABLE).where('ran_at', '>', addETDaysAtWallClock(now, -SHOWN_DAYS)).orderBy('ran_at', 'desc').select('ran_at', 'stores');
   const answers = runs.flatMap(({ ran_at: ranAt, stores }) => Object.entries(stores).map(([store, { verified, otherPacks = 0, skipped }]) => {
     const prices = verified + otherPacks; // every pack size the store priced is kept (keep-prices.js)
     return { store, prices, reason: prices ? null : mainReason(skipped), on: etDateString(new Date(ranAt)) };

@@ -29,6 +29,15 @@ d('what each store gave the price check', () => {
     });
   });
 
+  test('a store is listed for seven days to the minute', async () => {
+    await inTrx(async (trx) => {
+      const now = at('2026-12-30T22:00:00Z');
+      await recordRun({ Fresh: { verified: 1, skipped: {} } }, { conn: trx, now: at('2026-12-23T22:01:00Z') });
+      await recordRun({ Stale: { verified: 1, skipped: {} } }, { conn: trx, now: at('2026-12-23T21:59:00Z') });
+      expect((await latestStores({ conn: trx, now })).map(({ store }) => store)).toEqual(['Fresh']);
+    });
+  });
+
   test('a run that read no store is not saved, and a failed save never throws', async () => {
     await inTrx(async (trx) => {
       expect(await recordRun({}, { conn: trx })).toBe(false);

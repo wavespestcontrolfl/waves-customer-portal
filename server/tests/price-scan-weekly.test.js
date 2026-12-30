@@ -1,3 +1,4 @@
+jest.mock('../services/price-scan/scan-runs', () => ({ recordRun: jest.fn(async () => true) }));
 jest.mock('../services/price-scan/quote-alert', () => ({ tellBrokenQuotes: jest.fn(async () => 1) }));
 
 const {
@@ -566,6 +567,7 @@ describe('runWeeklyScan failed-run classification (injected scanMany)', () => {
     const r = await runWeeklyScan({ ...base, specs, scanMany: async () => results, createDraft: async () => ({ id: 21, included_count: 1 }), keepPrices });
     expect(keepPrices).toHaveBeenCalledTimes(1);
     expect(keepPrices.mock.calls[0][0]).toBe(results);
+    expect(require('../services/price-scan/scan-runs').recordRun).toHaveBeenLastCalledWith(tallyBreakdown(results).vendors, { conn: expect.anything() });
     expect(r).toMatchObject({ reason: 'degraded', pricesKept: 3 });
   });
 
