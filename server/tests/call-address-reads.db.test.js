@@ -23,7 +23,7 @@ postgres('call address look-back (real route and queries)', () => {
   const HOUR = 3600000;
   const calledAt = new Date(Date.now() - 48 * HOUR);
   const customerId = randomUUID();
-  const [cutOff, noNumber, failed] = [randomUUID(), randomUUID(), randomUUID()];
+  const [cutOff, noNumber, failed, corrected] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   let db; let server; let base;
 
   const call = (id, extraction, over = {}) => ({
@@ -43,10 +43,15 @@ postgres('call address look-back (real route and queries)', () => {
     await db('call_log').insert([
       call(cutOff, JSON.stringify({
         caller: { relationship_to_property: 'owner' }, scheduling: { status: 'confirmed' }, triage_flags: ['address_unverified'],
-        property: { service_address: { street_line_1: '26 Twin Pelican Bay Lane', street_line_2: '1D' }, additional_properties: [] },
+        property: { service_address: { street_line_1: '26 Twin Pelican Bay Lane', street_line_2: '1D', raw_text: '26 Twin Pelican Bay Lane, 1D' }, additional_properties: [] },
       }), {
+        transcription: 'Caller: It is 26 Twin Pelican Bay Lane, 1D.',
         ai_address_validation: JSON.stringify({ status: 'missing_component', normalized: null }),
         transcript_structured: JSON.stringify({ contact_pass_transcript: 'Caller: Card is 4242 4242 4242 4242, and it is twenty-six ten Pelican Bay Lane, 1D.' }),
+      }),
+      call(corrected, JSON.stringify({ property: { service_address: { street_line_1: '418 Oak Drive', raw_text: '480 Oak' } } }), {
+        customer_id: null, ai_address_validation: JSON.stringify({ status: 'corrected' }),
+        transcript_structured: JSON.stringify({ contact_pass_transcript: 'Caller: 418 Oak.' }),
       }),
       call(noNumber, JSON.stringify({ property: { service_address: { street_line_1: 'Pelican Bay Lane' } } })),
       call(failed, JSON.stringify({ property: { service_address: { street_line_1: '26 Pelican Bay Lane' } } }), { v2_extraction_status: 'failed' }),
@@ -57,7 +62,7 @@ postgres('call address look-back (real route and queries)', () => {
   });
   afterAll(async () => {
     await new Promise((resolve) => { server.close(resolve); });
-    await db('call_log').whereIn('id', [cutOff, noNumber, failed]).del();
+    await db('call_log').whereIn('id', [cutOff, noNumber, failed, corrected]).del();
     await db('scheduled_services').where({ customer_id: customerId }).del();
     await db('customer_properties').where({ customer_id: customerId }).del();
     await db('customers').where({ id: customerId }).del();
@@ -68,7 +73,7 @@ postgres('call address look-back (real route and queries)', () => {
     const { reads } = await (await fetch(base)).json();
     const read = reads.find((row) => row.call_id === cutOff);
     expect(read).toMatchObject({
-      heard: { street_line_1: '26 Twin Pelican Bay Lane' }, visit_status: 'confirmed', google: { status: 'missing_component' },
+      caller_words: '26 Twin Pelican Bay Lane, 1D', first_listen: ['Caller: It is 26 Twin Pelican Bay Lane, 1D.'], visit_status: 'confirmed', google: { status: 'missing_component' },
       homes: [{ address_line1: '2610 Pelican Bay Ln', address_line2: '1D', zip: '34237' }],
     });
     expect(read.visits).toHaveLength(1);
@@ -76,6 +81,13 @@ postgres('call address look-back (real route and queries)', () => {
     expect(read.second_listen[0]).toContain('twenty-six ten Pelican Bay Lane, 1D');
     expect(read.second_listen[0]).not.toContain('4242');
     expect(reads.some((row) => [noNumber, failed].includes(row.call_id))).toBe(false);
+  });
+
+  test('an address Google rewrote keeps the words the caller used, and a short street name is still found', async () => {
+    const { reads } = await (await fetch(base)).json();
+    expect(reads.find((row) => row.call_id === corrected)).toMatchObject({
+      caller_words: '480 Oak', saved_address: { street_line_1: '418 Oak Drive' }, second_listen: ['Caller: 418 Oak.'], homes: [], visits: [],
+    });
   });
 
   test('a technician login is refused', async () => {

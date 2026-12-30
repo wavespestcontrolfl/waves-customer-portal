@@ -13,11 +13,11 @@ const BOOKED_WITHIN = '7 days';
 const WORDS_AROUND = 90;
 const MOST_SNIPPETS = 4;
 const LONG_NUMBER_RE = /(?:\d[ .-]?){12,}/g;
-const STREET_TYPE_RE = /^(st|street|ave|avenue|dr|drive|rd|road|ln|lane|ct|court|blvd|boulevard|cir|circle|pl|place|trl|trail|way|pkwy|parkway|ter|terrace|loop|run|cove|north|south|east|west)$/;
+const STREET_TYPE_RE = /^(st|street|ave|avenue|dr|drive|rd|road|ln|lane|ct|court|blvd|boulevard|cir|circle|pl|place|trl|trail|way|pkwy|parkway|ter|terrace|loop|run|cove|north|south|east|west|nw|ne|sw|se|the|of|and)$/;
 
-/** The words around each place the second listen says the street, or a home we have on file for this caller. */
-function secondListenAround(text, streets) {
-  const words = new Set(streets.flatMap((street) => String(street || '').toLowerCase().match(/[a-z]{4,}/g) || [])
+/** The words around each place a transcript says the street, or a home we have on file for this caller. */
+function wordsAround(text, streets) {
+  const words = new Set(streets.flatMap((street) => String(street || '').toLowerCase().match(/\b(?:[a-z]{2,}|\d+(?:st|nd|rd|th))\b/g) || [])
     .filter((word) => !STREET_TYPE_RE.test(word)));
   if (!text || !words.size) return [];
   const said = text.replace(LONG_NUMBER_RE, '[long number] ');
@@ -49,19 +49,22 @@ async function readOne(conn, call) {
   const property = extraction.property || {};
   const google = call.ai_address_validation || {};
   const file = await onFile(conn, call);
-  const heard = property.service_address || {};
+  const address = property.service_address || {};
+  const streets = [address.street_line_1, ...file.homes.map((home) => home.address_line1)];
   return {
     call_id: call.id,
     at: call.created_at,
     customer_id: call.customer_id,
-    heard,
+    caller_words: address.raw_text || null,
+    // Google's own spelling once it accepted, corrected or recovered the address, so not proof of what was heard.
+    saved_address: address,
     more_homes_named: (property.additional_properties || []).length,
     caller_role: extraction.caller?.relationship_to_property || null,
     visit_status: extraction.scheduling?.status || null,
     flags: extraction.triage_flags || [],
     google: { status: google.status || null, address: google.normalized || null },
-    second_listen: secondListenAround(call.transcript_structured?.contact_pass_transcript,
-      [heard.street_line_1, ...file.homes.map((home) => home.address_line1)]),
+    first_listen: wordsAround(call.transcription, streets),
+    second_listen: wordsAround(call.transcript_structured?.contact_pass_transcript, streets),
     ...file,
   };
 }
@@ -72,7 +75,7 @@ async function listCallAddressReads(conn, { offset = 0 } = {}) {
     .whereRaw("ai_extraction_enriched #>> '{property,service_address,street_line_1}' ~ '^\\s*[0-9]'")
     .modify((query) => whereNotSandboxCall(query))
     .orderBy('created_at', 'desc').orderBy('id').offset(offset).limit(PAGE_SIZE)
-    .select('id', 'created_at', 'customer_id', 'ai_extraction_enriched', 'ai_address_validation', 'transcript_structured');
+    .select('id', 'created_at', 'customer_id', 'ai_extraction_enriched', 'ai_address_validation', 'transcription', 'transcript_structured');
   const reads = [];
   for (const call of calls) reads.push(await readOne(conn, call));
   return { offset, page_size: PAGE_SIZE, reads };
