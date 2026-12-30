@@ -856,9 +856,12 @@ async function fetchServiceWeekWeather({ latitude, longitude, serviceDate, openM
   }
 
   // The two sources are independent — fetch concurrently so a slow pair
-  // costs max(timeouts), not their sum (codex P2 #3096).
+  // costs max(timeouts), not their sum (codex P2 #3096). Only the Monday sweep
+  // (the one caller with `openMeteoRetry`) has the time to ask the radar later.
   const mrmsPromise = mode !== 'off'
-    ? require('../mrms-qpe').fetchMrmsDailyRain({ latitude: lat, longitude: lon, start: range.start, end: range.end }).catch(() => null)
+    ? require('../mrms-qpe').fetchMrmsDailyRain({
+      latitude: lat, longitude: lon, start: range.start, end: range.end, askLater: Boolean(openMeteoRetry),
+    }).catch(() => null)
     : Promise.resolve(null);
   // Paid key, week older than the forecast endpoint keeps: no Open-Meteo
   // source exists (Standard has no archive), so ask nothing and settle on

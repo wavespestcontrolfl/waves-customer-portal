@@ -86,7 +86,7 @@ describe('getWeatherSignals MRMS rainfall enrichment (public pest forecast)', ()
 
     expect(fetchMrmsDailyRain).toHaveBeenCalledTimes(1);
     expect(fetchMrmsDailyRain).toHaveBeenCalledWith({
-      latitude: BRADENTON.lat, longitude: BRADENTON.lng, start: '2026-07-14', end: '2026-07-14',
+      latitude: BRADENTON.lat, longitude: BRADENTON.lng, start: '2026-07-14', end: '2026-07-14', askLater: true,
     });
     expect(out.source).toBe('nws+mrms');
     expect(out.recentRainIn).toBeCloseTo(0.42, 5);
@@ -166,6 +166,23 @@ describe('getWeatherSignals MRMS rainfall enrichment (public pest forecast)', ()
     expect(out.hasWeather).toBe(true);
     expect(out.tempHighF).toBeNull();
     expect(out.recentRainIn).toBeCloseTo(0.3, 5);
+  });
+
+  test('a slow rain lookup holds the forecast 5 seconds at most, and its late reading serves the next fill', async () => {
+    jest.useRealTimers();
+    jest.useFakeTimers({ now: MIDDAY_ET, doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+    let answer;
+    fetchMrmsDailyRain.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; })).mockResolvedValue(null);
+    let first;
+    getWeatherSignals(BRADENTON).then((out) => { first = out; });
+    await jest.advanceTimersByTimeAsync(4900);
+    expect(first).toBeUndefined();
+    await jest.advanceTimersByTimeAsync(100);
+    expect([first.source, first.recentRainIn]).toEqual(['nws', null]);
+
+    answer(mrmsDay('2026-07-14', 0.42));
+    await jest.advanceTimersByTimeAsync(15 * 60 * 1000);
+    expect((await getWeatherSignals(BRADENTON)).recentRainIn).toBeCloseTo(0.42, 5);
   });
 
   test('non-sw regions never call MRMS and stay nws-only', async () => {
