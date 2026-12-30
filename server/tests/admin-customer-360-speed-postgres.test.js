@@ -249,7 +249,10 @@ postgres('Customer 360 speed loader golden parity and query reduction (PostgreSQ
     const expectedTech = techSafe360Payload(adminRes.payload, { technicianId: techA });
     const { invoices, payments, billingSummary, annualPrepayTerms, prepaidPlans, bookFor, cards, payerName, estimates, canOpenEstimates, ...rest } = techRes.payload;
     expect(bookFor).toBeNull(); // the office added this customer
-    expect({ cards, payerName, estimates, canOpenEstimates }).toEqual({ cards: [], payerName: null, estimates: [], canOpenEstimates: false });
+    expect({ cards, payerName, estimates, canOpenEstimates }).toEqual({
+      cards: [{ method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: '12', exp_year: '2045', is_default: true }],
+      payerName: null, estimates: [], canOpenEstimates: false,
+    });
     expect(rest).toEqual(expectedTech);
     for (const key of TECH_360_STRIPPED_KEYS) expect(rest).not.toHaveProperty(key);
     expect(rest.customer).toMatchObject({ monthlyRate: 129, billingMode: 'monthly_membership' });
