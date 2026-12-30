@@ -274,14 +274,16 @@ async function resolveStoredTouch(db, lead) {
       isPaid: !!channel.isPaid && meta.isPaidClick === true,
     };
   }
-  const source = lead.lead_source_id ? await db('lead_sources').where({ id: lead.lead_source_id }).first('source_type') : null;
+  const source = lead.lead_source_id ? await db('lead_sources').where({ id: lead.lead_source_id }).first('source_type', 'name') : null;
   const channel = attributionForSourceType(source?.source_type);
+  // A text has no click id. The number it was sent to is the evidence, as it is for a call.
+  const texted = lead.lead_type === 'inbound_sms';
   return channel && {
     channel,
-    detail: null,
+    detail: (texted && source.name) || null,
     utmCampaign: null,
     utmTerm: null,
-    isPaid: !!channel.isPaid && PAID_CLICK_ID_COLUMNS.some((col) => !!lead[col]),
+    isPaid: !!channel.isPaid && (texted || PAID_CLICK_ID_COLUMNS.some((col) => !!lead[col])),
   };
 }
 
@@ -351,7 +353,21 @@ async function stampLeadFunnelRow(database, lead, { customerId = null, serviceIn
   }
 }
 
+// A text to an ad's own number is a lead that ad paid for (owner 2026-12-29). Texts to the other lines get no row.
+async function stampTextedAdLead(database, leadId) {
+  try {
+    const lead = await database('leads').where({ id: leadId }).whereNull('deleted_at').first();
+    if (lead?.lead_type !== 'inbound_sms') return null;
+    const touch = await resolveStoredTouch(database, lead);
+    return touch?.isPaid ? await stampLeadFunnelRow(database, lead) : null;
+  } catch (err) {
+    logger.warn(`[lead-funnel-bridge] texted ad lead ${leadId} not counted: ${err.code || err.name}`);
+    return null;
+  }
+}
+
 module.exports = {
+  stampTextedAdLead,
   CLICK_ID_COLUMNS,
   PAID_CLICK_ID_COLUMNS,
   bridgeLeadFunnelStage,
