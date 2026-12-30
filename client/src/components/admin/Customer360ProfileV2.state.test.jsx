@@ -666,7 +666,12 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(within(billing).queryByRole('combobox')).not.toBeInTheDocument();
     expect(within(billing).getByRole('link', { name: '#QA-9' })).toHaveAttribute('href', '/admin/walkup-estimate/estimate-est-9');
     fireEvent.click(screen.getByRole('tab', { name: 'Contacts', exact: true }));
-    expect(await screen.findByText('Sample Property Management')).toBeInTheDocument();
+    const contacts = await screen.findByRole('tabpanel', { name: 'Contacts', exact: true });
+    expect(contacts).toHaveTextContent('Sample Property Management');
+    expect(within(contacts).queryByRole('combobox')).not.toBeInTheDocument(); // the office picks the payer
+    fireEvent.click(within(contacts).getByRole('switch', { name: 'Also email service reports to the billing recipient' }));
+    const saved = () => fetch.mock.calls.find(([url, options]) => String(url).endsWith('/customer-a/notification-prefs') && options?.method === 'PUT');
+    await waitFor(() => expect(JSON.parse(saved()[1].body)).toMatchObject({ serviceReportNotifyBilling: true }));
   });
 
   it('shows SMS follow-up to technicians in the workspace Activity section', async () => {
