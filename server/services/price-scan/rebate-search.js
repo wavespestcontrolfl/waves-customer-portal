@@ -36,19 +36,21 @@ const LISTED_AS = { 'Control Solutions': 'CSI', 'Heritage Landscape': 'Heritage'
 const words = (text) => ` ${String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
 const names = (text, brand) => words(text).includes(words(brand));
 const compact = (text) => words(text).replace(/ /g, '');
-const near = (a, b) => Boolean(a && b) && Math.abs(diffDateOnlyDays(a, b)) <= SAME_WINDOW_DAYS;
 
 /**
- * Do we have it already? Its page, or a program of this brand that ends about then. Last year's counts only when it comes back
- * by itself (`yearly`): a one-time program that is over is off the list, so its next round is a new one.
+ * Do we have it already? Always the same maker (one page can list many), and an end at about the same time. A yearly program is
+ * matched by the time of year, whatever year its row holds; a one-time program that is over does not stand for its next round.
+ * A program with no end is matched by its page.
  */
 function isKnown({ brand, url, closesOn }, programs) {
   return programs.some((row) => {
-    const end = dateOnlyString(row.closes_on);
-    if (row.url === url && (row.yearly || !end)) return true;
     const listed = compact(`${row.name} ${row.store || ''}`);
-    const sameMaker = [brand, LISTED_AS[brand]].some((name) => name && listed.includes(compact(name)));
-    return sameMaker && (near(end, closesOn) || (row.yearly && near(end, addMonthsSameDay(closesOn, -12))));
+    if (![brand, LISTED_AS[brand]].some((name) => name && listed.includes(compact(name)))) return false;
+    const end = dateOnlyString(row.closes_on);
+    if (!end) return row.url === url;
+    const days = Math.abs(diffDateOnlyDays(end, closesOn));
+    const pastYear = days % 365.25;
+    return (row.yearly ? Math.min(pastYear, 365.25 - pastYear) : days) <= SAME_WINDOW_DAYS;
   });
 }
 

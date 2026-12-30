@@ -97,6 +97,17 @@ d('the monthly web search for rebates', () => {
     expect(await run(client, week(1))).toMatchObject({ added: 1 });
   }));
 
+  test('one page can hold programs of many makers, and a yearly one is known however old its dates are', () => clean(async ({ trx, run }) => {
+    await trx('rebate_programs').insert([
+      { slug: 'lip', name: 'Liphatech pallet deal', url: RESULT.url, opens_on: '2027-03-01', closes_on: '2027-04-30' },
+      { slug: 'nis', name: 'Nisus spring rebate', url: 'https://nisus.example/old', opens_on: '2024-03-01', closes_on: '2024-04-30' },
+    ]);
+    const client = clientWith([RESULT, { ...RESULT, brand: 'Clarke', title: 'Clarke mosquito rebate' }]);
+    await run(client);
+    expect(await run(client, week(1))).toMatchObject({ added: 1 });
+    expect(await trx('rebate_programs').whereLike('slug', 'search:%').pluck('name')).toEqual(['Clarke mosquito rebate']);
+  }));
+
   test('answers that are not ready are read the week after', () => clean(async ({ run }) => {
     await run(clientWith(null));
     await run(clientWith(null), week(1));
