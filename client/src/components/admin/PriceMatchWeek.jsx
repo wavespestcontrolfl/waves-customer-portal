@@ -292,11 +292,37 @@ const pointsHeadline = ({ available, readOn }) => ({
   sub: `Points against the ${count(POINTS_TO_CASH_IN)} needed${readOn ? `, read ${day(readOn)}` : ""}`,
 });
 
-// What to know, under the email: the generics check and the SiteOne points.
+const WHY_NONE = {
+  blocked: "Turned our check away", fetch_error: "Its page did not load", shape_changed: "Its page changed, needs a fix",
+  no_candidate: "Did not have what we looked for", unverified: "No exact match for our product and size",
+};
+
+// Each store's newest answer from the daily check: how many prices, or why none.
+function Stores({ stores }) {
+  if (!stores?.length) return null;
+  const gave = stores.filter((row) => row.prices > 0).length;
+  return (
+    <Section title="Stores checked">
+      <details>
+        <summary className={cn(SUMMARY, "px-4")}>{gave} of {stores.length} gave a price</summary>
+        <ul className="m-0 grid list-none gap-1 px-4 pb-4">
+          {stores.map((row) => (
+            <li key={row.store} className="break-words text-ui-body text-ink-secondary u-nums">
+              {row.store}: {row.prices > 0 ? `${count(row.prices)} ${row.prices === 1 ? "price" : "prices"}` : WHY_NONE[row.reason] || "No price"}, {day(row.on)}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </Section>
+  );
+}
+
+// What to know, under the email: the generics check, the stores checked and the SiteOne points.
 function WeekFacts({ week }) {
   return (
     <>
       {week.generics && <Generics {...week.generics} />}
+      <Stores stores={week.stores} />
       {week.points && (
         <Card className="mb-4 min-w-0 overflow-hidden">
           <CardBody>

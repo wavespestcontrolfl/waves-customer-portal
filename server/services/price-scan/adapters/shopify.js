@@ -1,6 +1,6 @@
 /* global document */ // page.evaluate callbacks below run in the browser, not Node
 // Generic Shopify storefront adapter — serves ANY Shopify store (Chemical Warehouse, Seed
-// World USA, SeedBarn, GCI Turf Academy, Intermountain Turf, Golf Course Lawn Store, Gemplers). The store's base URL comes
+// World USA, SeedBarn, GCI Turf Academy, Intermountain Turf, Golf Course Lawn Store, Gemplers, MyPestWarehouse). The store's base URL comes
 // from vendor.website, so one adapter covers them all.
 //
 // Shopify exposes a clean JSON endpoint per product — /products/<handle>.js — listing every
@@ -187,20 +187,28 @@ function oneLinkPerProduct(links) {
   return [...byHandle.values()];
 }
 
+// A page's own links can all be from its menu (Gemplers: "shipping saver" on every page), so links count as the search's
+// answer only once one names the product. Until then the next source is asked too.
+const namesProduct = (link, q) => {
+  const first = (String(q).toLowerCase().match(/[a-z0-9]+/g) || []).find((word) => word.length >= 3);
+  return !first || String(handleOf(link)).split('-').includes(first);
+};
+
 async function findProductLinks(page, origin, q, timeout) {
   await open(page, `${origin}/search?q=${encodeURIComponent(q)}`, timeout);
   // A source that FAILS (timeout, HTTP error, bad JSON) is not "no results": if nothing found
   // links, the last source error is thrown so the scan records fetch_error (retry), and only a
   // search that worked and found zero products returns [] (-> no_candidate).
   let lastError = null;
+  let found = [];
   for (const source of LINK_SOURCES) {
     try {
-      const found = oneLinkPerProduct(await source(page, origin, q, timeout));
-      if (found.length) return found;
+      found = oneLinkPerProduct([...found, ...await source(page, origin, q, timeout)]);
+      if (found.some((link) => namesProduct(link, q))) return found;
     } catch (e) { lastError = e; }
   }
-  if (lastError) throw lastError;
-  return [];
+  if (lastError && !found.length) throw lastError;
+  return found;
 }
 
 const descriptionText = (data) => String(data.description || data.body_html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 4000) || null;

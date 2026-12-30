@@ -18,6 +18,7 @@ const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 const { quantityToOz } = require('./extract');
 const { isUnavailable } = require('./compare');
 const { keepPrices } = require('./keep-prices');
+const { recordRun } = require('./scan-runs');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { invoiceSpendByProduct } = require('./invoice-check');
 const { genericsToScan } = require('./generic-check');
@@ -598,6 +599,7 @@ async function noteAlone(db, opts) {
 async function whatWasFound(db, results, opts) {
   const { productsMatched, verifiedTotal, vendors: vendorBreakdown } = tallyBreakdown(results);
   const pricesKept = await (opts.keepPrices || keepPrices)(results, { conn: db });
+  await (opts.recordRun || recordRun)(vendorBreakdown, { conn: db });
   await opts.searchShopping?.(db, results.map(({ product }) => product).filter((product) => product?.isGeneric));
   return { productsMatched, verifiedTotal, vendorBreakdown, pricesKept };
 }

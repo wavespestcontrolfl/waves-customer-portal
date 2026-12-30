@@ -3,6 +3,7 @@
 const dbModule = require('../../models/db');
 const { runInvoiceCheck } = require('./invoice-check');
 const { runPriceWatch } = require('./price-watch');
+const { latestStores } = require('./scan-runs');
 const { loadProgramHistory } = require('../procurement/siteone-programs-check');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 
@@ -73,9 +74,9 @@ function savedByList(decisions, { savedByItem, familyOf }) {
 
 /** Everything the Price Match page and the Monday note show. */
 async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRows } = {}) {
-  const [check, watch, rows, history] = await Promise.all([
+  const [check, watch, rows, history, stores] = await Promise.all([
     runInvoiceCheck({ conn, now, days, scoreVendorRows }), runPriceWatch({ conn, now }), conn(TABLE).orderBy('decided_at', 'desc').select('*'),
-    loadProgramHistory(conn, { months: 1 }),
+    loadProgramHistory(conn, { months: 1 }), latestStores({ conn, now }),
   ]);
   const { top, rest, checkItems, savedByItem, familyOf, items, ...totals } = check;
   const generics = await require('./generic-check').checkGenerics({ conn, now, items, scoreVendorRows }); // here: find-prices.js, which it asks, reads this file
@@ -108,7 +109,7 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   const isNews = (line) => !said(line) && !isSettled({ price: line.price, on: line.readOn }, findItem(decisions, line), since);
   return {
     ...totals, savedFromList: savedByList(decisions, { savedByItem, familyOf }), week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList, generics,
-    points: pointsOf(history[0]),
+    points: pointsOf(history[0]), stores,
     watch: {
       readOn: watch.readOn, read: watch.read, notRead: watch.notRead, endingSoon: watch.endingSoon,
       wentUp: watch.wentUp.filter(isNews),

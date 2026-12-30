@@ -320,6 +320,13 @@ describe('shopify fetchCandidate link sources and weight', () => {
     expect(page.urls.some((u) => /suggest\.json/.test(u))).toBe(false);
   });
 
+  test('links from the page menu only -> the predictive search is asked too', async () => {
+    const suggest = { resources: { results: { products: [{ handle: 'acelepryn-g-insecticide-grub-and-armyworm-control' }] } } };
+    const page = pageWith({ dom: ['/products/shop-shipping-saver'], suggest });
+    expect(await shopify.fetchCandidate(page, vendor, product)).toMatchObject({ price: 155.99, quantity: '25 lb' });
+    expect(page.urls.some((u) => /suggest\.json/.test(u))).toBe(true);
+  });
+
   test('no DOM links -> falls back to the predictive-search handles', async () => {
     const suggest = { resources: { results: { products: [{ handle: 'acelepryn-g-insecticide-grub-and-armyworm-control' }] } } };
     const page = pageWith({ dom: [], suggest });
