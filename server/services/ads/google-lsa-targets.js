@@ -38,6 +38,11 @@ async function placeNames(client, geoIds) {
   return Object.fromEntries(rows.map(({ geo_target_constant: g }) => [String(g.id), `${g.name}, ${g.target_type}`]));
 }
 
+/** Google's place id of each ZIP, asked with the Local Services account: the Search account may be off or broken. */
+function placeIdsOf(zips) {
+  return require('./google-ads').findPostalGeoTargets(zips, customer()); // here: it loads Google's large library
+}
+
 /** { campaign, places: [{ resource, geoId }], excluded: [geoId], services: [{ resource, id }], names }. Throws on a doubt. */
 async function readTargets() {
   const client = customer();
@@ -83,4 +88,4 @@ async function sendChange(operations, { checkOnly }) {
   await customer().mutateResources(operations, { validate_only: checkOnly, partial_failure: false });
 }
 
-module.exports = { readTargets, changeOperations, sendChange };
+module.exports = { readTargets, placeIdsOf, changeOperations, sendChange };

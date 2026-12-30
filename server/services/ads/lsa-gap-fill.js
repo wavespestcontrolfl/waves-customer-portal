@@ -172,7 +172,7 @@ function waitReason(mode, memory, today) {
 async function settingsWanted(mode, plan, current, memory) {
   if (mode === 'restore') return memory.applied ? memory.owner : null;
   if (!plan.areas.length) return null;
-  const geo = await require('./google-ads').findPostalGeoTargets(plan.zips); // here: it loads Google's large library
+  const geo = await targets.placeIdsOf(plan.zips);
   if (!geo) throw new Error('Google did not answer the ZIP lookup');
   const wanted = wantedSettings(plan, geo, current, memory.owner);
   if (!wanted.geoIds.length) throw new Error('Google knows none of the ZIPs');

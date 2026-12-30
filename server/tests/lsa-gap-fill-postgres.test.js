@@ -11,10 +11,10 @@ jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), 
   },
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
-jest.mock('../services/ads/google-ads', () => ({ findPostalGeoTargets: async (zips) => Object.fromEntries(zips.map((z) => [z, `9${z}`])) }));
 jest.mock('../services/ads/google-lsa-targets', () => ({
   ...jest.requireActual('../services/ads/google-lsa-targets'),
   readTargets: async () => ({ campaign: 'customers/1/campaigns/5', places: [{ resource: 'customers/1/campaignCriteria/5~1', geoId: '777' }], excluded: [], services: [], names: {} }),
+  placeIdsOf: async (zips) => Object.fromEntries(zips.map((z) => [z, `9${z}`])),
   sendChange: jest.fn(async () => {}),
 }));
 

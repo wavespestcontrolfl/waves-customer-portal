@@ -4,7 +4,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../models/db', () => jest.fn(() => { throw new Error('the module must use the conn it is given'); }));
 const mockGoogle = {};
 jest.mock('../services/ads/google-lsa', () => ({ getCustomer: () => mockGoogle.client }));
-jest.mock('../services/ads/google-ads', () => ({ findPostalGeoTargets: async (zips) => Object.fromEntries(zips.map((z) => [z, `9${z}`])) }));
+jest.mock('../services/ads/google-ads', () => ({ findPostalGeoTargets: async (zips, customer) => customer === mockGoogle.client && Object.fromEntries(zips.map((z) => [z, `9${z}`])) }));
 
 const routeAreas = require('../services/ads/route-areas');
 const { ACT_FROM, STATE_KEY, planFor, runLsaGapFill, gapFillLine } = require('../services/ads/lsa-gap-fill');
