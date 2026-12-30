@@ -15,7 +15,7 @@ const MON = '2027-01-25';
 const MATT_MON = '2027-02-01';
 const stops = (date, zip, n) => Array.from({ length: n }, () => ({ date, zip, technicianId: 'adam' }));
 const input = (over = {}) => ({
-  dates: [MON], techIds: ['adam'], absent: new Set(), blackout: new Set(), stops: [], territory: TERRITORY,
+  dates: [MON], techIds: ['adam'], ownerIds: ['adam'], absent: new Set(), blackout: new Set(), stops: [], territory: TERRITORY,
   limits: { weekday_limit: 12, saturday_limit: 8, sunday_limit: 0 }, ...over,
 });
 
@@ -45,6 +45,11 @@ describe('the gap and what fills it', () => {
   test('Adam off on a day of Matt, who has no row yet: only Matt\'s places are open', () => {
     const plan = planFor(input({ dates: [MATT_MON], absent: new Set([`adam:${MATT_MON}`]) }), {});
     expect([plan.open, plan.mattOpen]).toEqual([11, 11]);
+  });
+
+  test('with a row of his own, his places count when Adam is off, and not when he is off himself', () => {
+    const both = (off) => planFor(input({ dates: [MATT_MON], techIds: ['adam', 'matt'], absent: new Set(off.map((id) => `${id}:${MATT_MON}`)), stops: stops(MATT_MON, '34219', 2) }), {});
+    expect([[], ['adam'], ['matt']].map((off) => { const { open, mattOpen } = both(off); return [open, mattOpen]; })).toEqual([[20, 9], [9, 9], [9, 0]]);
   });
 
   test('few places open in all: general pest and the work of the open day', () => {
@@ -106,6 +111,7 @@ function google({ places = ['777'], services = ['ants', 'termite', 'lawn_care'],
 describe('the daily run', () => {
   let store;
   const conn = (table) => {
+    if (table === 'technicians') return { whereIn: () => ({ select: async () => [] }) };
     if (table === 'scheduled_services') return { whereBetween: () => ({ whereNotIn: () => ({ where: () => ({ distinct: async () => [{ date: '2027-01-12', service_type: 'Quarterly Pest Control' }] }) }) }) };
     return {
       where: ({ key }) => ({ first: async () => store.get(key) }),

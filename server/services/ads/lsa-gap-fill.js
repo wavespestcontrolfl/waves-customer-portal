@@ -22,6 +22,7 @@ const logger = require('../logger');
 const { lsaGapFillMode } = require('../../config/feature-gates');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
+const { isOwnerTechnician } = require('../no-show-tracking-rules');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { classifyServiceCategory } = require('../auto-dispatch/service-category');
 const { areaLabel } = require('../../config/territory-areas');
@@ -50,17 +51,18 @@ const lineOf = (name) => {
 
 // ── The gap ──
 
-/** One date: { open, mattOpen, areas: { area: stops } }. `input` = the route-areas input of the same dates. Pure. */
+/** One date: { open, mattOpen, areas: { area: stops } }. `input` = the route-areas input of the same dates, and `ownerIds`: which technicians are Adam. Pure. */
 function dayGap(input, areaOfZip, date) {
   const stops = input.stops.filter((s) => s.date === date);
   const day = weekdayOf(date);
   const limit = { 0: input.limits.sunday_limit, 6: input.limits.saturday_limit }[day] ?? input.limits.weekday_limit;
   const places = Math.max(0, Number(limit) - 1);
   const mattDay = date >= MATT_SOLO && day >= 1 && day <= 4;
-  const working = input.techIds.filter((id) => !input.absent.has(`${id}:${date}`)).length;
+  const working = input.techIds.filter((id) => !input.absent.has(`${id}:${date}`));
   // Until Matt has his own row that takes field work, his solo days still count as his.
   const mattHasNoRow = mattDay && input.techIds.length < 2;
-  const crew = working + (mattHasNoRow ? 1 : 0);
+  const mattWorks = mattHasNoRow || working.some((id) => !input.ownerIds.includes(id));
+  const crew = working.length + (mattHasNoRow ? 1 : 0);
   const closed = input.blackout.has(date) || places === 0;
   const areas = {};
   for (const { zip } of stops) {
@@ -70,7 +72,7 @@ function dayGap(input, areaOfZip, date) {
   return {
     date,
     open: closed ? 0 : Math.max(0, crew * places - stops.length),
-    mattOpen: !closed && mattDay && (mattHasNoRow || working >= 2) ? Math.max(0, places - stops.length) : 0,
+    mattOpen: !closed && mattDay && mattWorks ? Math.max(0, places - stops.length) : 0,
     areas,
   };
 }
@@ -125,7 +127,9 @@ async function workByDate(conn, dates) {
 async function loadPlan(conn, now) {
   const dates = Array.from({ length: WINDOW_DAYS }, (_, i) => etDateString(addETDays(now, i + 1)));
   const input = await routeAreas.loadRouteAreasInput(conn, now, { dates, today: etDateString(now) });
-  return planFor(input, await workByDate(conn, dates));
+  const techs = await conn('technicians').whereIn('id', input.techIds).select('id', 'role', 'email');
+  const ownerIds = techs.filter(isOwnerTechnician).map((t) => String(t.id));
+  return planFor({ ...input, ownerIds }, await workByDate(conn, dates));
 }
 
 // ── What to do about it ──
