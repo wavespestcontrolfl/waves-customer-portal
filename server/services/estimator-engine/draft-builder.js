@@ -413,7 +413,8 @@ function buildEngineInput({
   lookupEnriched = null, unitBandPricing = null,
   // Opt-in, set by the call-agent pipeline only. The tech estimate tool and
   // the moving re-price share this mapper and price the count they were given.
-  quarterlyPestStart = false,
+  // learnedRaises: the raises the owner approved for new AI drafts (learned-prices.js), same callers.
+  quarterlyPestStart = false, learnedRaises,
 }) {
   // profileDescribesQuotedProperty is POSITIVELY established by the caller
   // (the trusted profile's saved address street-matches the final quoted
@@ -608,7 +609,7 @@ function buildEngineInput({
     // positive-integer check dressed every fallback guess as a real lookup.
     storiesSource: storiesSourceForPricing(propertyFacts),
     address: intent.address || null,
-    leadSource: 'call_pipeline',
+    leadSource: 'call_pipeline', ...require('../learned-prices').learnedOverrides(learnedRaises, intent),
   };
 }
 

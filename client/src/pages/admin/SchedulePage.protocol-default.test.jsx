@@ -40,7 +40,8 @@ it('traps focus, closes on Escape, restores the opener, and locks background scr
   expect(document.activeElement).toBe(dialog);
   expect(document.body.style.position).toBe('fixed');
 
-  const buttons = within(dialog).getAllByRole('button');
+  // A button locked until the job card is read is not a stop.
+  const buttons = within(dialog).getAllByRole('button').filter((button) => !button.matches(':disabled'));
   const first = buttons[0];
   const last = buttons[buttons.length - 1];
   last.focus();

@@ -1,4 +1,4 @@
-// DEV HARNESS — Video and Photos in the Complete service previews: `?capture=on` offers both, `?capture=photos` Photos alone.
+// DEV HARNESS — Video and Photos in the Complete service previews: `?capture=on` offers both.
 // A pretend read of whatever is picked; `?capture=limit` answers that the month's AI money is used up.
 const MODE = new URLSearchParams(window.location.search).get('capture');
 const room = (color, shape) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"><rect width="640" height="480" fill="${color}"/>${shape}</svg>`)}`;
@@ -25,6 +25,6 @@ export function withVisitCapture(request, { note, slots = [], map = null }) {
       if (MODE === 'limit') throw Object.assign(new Error('This month’s limit for AI reading is used up. Fill in the form by hand.'), { status: 409 });
       return { capture: path.endsWith('/photos') ? read : { id: 'read-1', status: 'waiting' } };
     }
-    return MODE ? { enabled: true, video: MODE !== 'photos', pictures: Object.fromEntries(Object.values(PICTURES).map((picture, i) => [`t${i + 1}`, picture])) } : { enabled: false };
+    return MODE ? { enabled: true, video: true, pictures: Object.fromEntries(Object.values(PICTURES).map((picture, i) => [`t${i + 1}`, picture])) } : { enabled: false };
   };
 }

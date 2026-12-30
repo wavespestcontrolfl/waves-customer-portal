@@ -1,12 +1,12 @@
 // admin-ui-standard: v1
-/** Every change Claude asked for that waits on the owner, one row each. Nothing runs until the button on its card. */
+/** "Needs you" in Agents, for the owner: every change Claude asked for, one row each (nothing runs until the button on its card), then
+ * the checks a chat never answered or answered with something for him (agents/AgentChecks.jsx). */
 import { useCallback, useEffect, useState } from "react";
-import { ListChecks } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
-import { ActionFeedback, Button, Card, CloseButton, Dialog, DialogBody, UiSurface } from "../../components/ui";
+import { ActionFeedback, Button, CloseButton, Dialog, DialogBody, UiSurface } from "../../components/ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
+import { CheckRow, NOTE, RowList, useAgentChecks } from "./agents/AgentChecks";
 
 function ApprovalRow({ item, busy, onReview }) {
   return (
@@ -57,7 +57,39 @@ function ApprovalDialog({ open, next, onClose, onDecided, onNext }) {
   );
 }
 
+function CheckForYou({ check, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState("");
+  const done = async () => {
+    setBusy(true);
+    try {
+      await adminFetch(`/admin/agents/checks/${check.id}/done`, { method: "POST" });
+      onDone();
+    } catch (err) { setFailed(err.message || "That was not saved."); setBusy(false); }
+  };
+  return (
+    <>
+      <CheckRow check={check} late={!check.answer}>
+        <Button className="shrink-0" loading={busy} aria-label={`Done: ${check.what}`} onClick={done}>Done</Button>
+      </CheckRow>
+      {failed && <li className="px-4 pb-3"><ActionFeedback error>{failed}</ActionFeedback></li>}
+    </>
+  );
+}
+
+function ChecksForYou({ checks, onDone }) {
+  if (!checks?.length) return null;
+  return <RowList>{checks.map((check) => <CheckForYou key={check.id} check={check} onDone={onDone} />)}</RowList>;
+}
+
+// What the page says when there is nothing to show yet, or nothing left.
+function EmptyNote({ loading, done }) {
+  if (!loading && !done) return null;
+  return <p role="status" className={NOTE}>{loading ? "Loading..." : "All done"}</p>;
+}
+
 export default function ApprovalsPage() {
+  const { checks, failed: checksFailed, load: loadChecks } = useAgentChecks();
   const [items, setItems] = useState(null);
   const [failed, setFailed] = useState("");
   const [open, setOpen] = useState(null);
@@ -68,7 +100,7 @@ export default function ApprovalsPage() {
       const receivedAt = Date.now();
       setItems(waiting.map((item) => (item.card ? { ...item, card: { ...item.card, receivedAt } } : item)));
       setFailed("");
-    } catch { setFailed("Approvals did not load."); }
+    } catch { setFailed("What Claude asked for did not load."); }
   }, []);
   useEffect(() => { load(); }, [load]);
   useVisiblePageRefresh(load, { intervalMs: 120_000 });
@@ -86,19 +118,15 @@ export default function ApprovalsPage() {
   const decided = (item) => setItems((was) => was.filter(({ taskId }) => taskId !== item.taskId));
 
   return (
-    <UiSurface density="comfortable">
-      <AdminCommandHeader title="Approvals" icon={ListChecks} />
+    <UiSurface density="comfortable" className="pb-6">
       <div className="grid grid-cols-1 gap-4">
         {failed && <ActionFeedback error onRetry={load}>{failed}</ActionFeedback>}
-        {!items && !failed && <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">Loading approvals...</p>}
-        {items?.length === 0 && <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">All done</p>}
+        {checksFailed && <ActionFeedback error onRetry={loadChecks}>{checksFailed}</ActionFeedback>}
+        <EmptyNote loading={(!items && !failed) || (!checks && !checksFailed)} done={items?.length === 0 && checks?.needsYou.length === 0} />
         {items?.length > 0 && (
-          <Card className="overflow-hidden">
-            <ul className="m-0 list-none divide-x-0 divide-y divide-solid divide-zinc-200 p-0">
-              {items.map((item) => <ApprovalRow key={item.id} item={item} busy={busy} onReview={review} />)}
-            </ul>
-          </Card>
+          <RowList>{items.map((item) => <ApprovalRow key={item.id} item={item} busy={busy} onReview={review} />)}</RowList>
         )}
+        <ChecksForYou checks={checks?.needsYou} onDone={loadChecks} />
       </div>
       {open && <ApprovalDialog key={open.card?.id || open.item.id} open={open} next={items.find(({ taskId }) => taskId !== open.item.taskId)} onClose={() => { setOpen(null); load(); }} onDecided={decided} onNext={review} />}
     </UiSurface>

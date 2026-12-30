@@ -6,7 +6,7 @@ const llmCost = require('../llm-cost');
 const { etDateString, parseETDateTime } = require('../../utils/datetime-et');
 
 const TABLE = 'visit_captures';
-const DEFAULT_CAP_CENTS = 100;
+const DEFAULT_CAP_CENTS = 2500; // $25 (owner 2026-12-29)
 const MAX_OUTPUT_TOKENS = 8192;
 const TOKENS_A_PICTURE = 1200;
 const PROMPT_TOKENS = 12000;

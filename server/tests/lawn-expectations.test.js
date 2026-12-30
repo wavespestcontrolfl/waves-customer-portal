@@ -1015,6 +1015,8 @@ describe('buildLawnExpectations', () => {
         'services/lawn-diagnostic-report.js',
         // GATE_LAWN_SPOT_TARGET: the lawn sheet's spot target lists come from the engine's own target vocabulary (TARGET_CLASS_BY_NAME), so no target name exists outside it.
         'services/lawn-spot-target.js',
+        // The staff Program tab reads only which class a product is in (PRODUCT_CLASS_ENTRIES), to say "Fertilizer" or "Pre-emergent". No expectation row, and nothing a customer sees.
+        'services/program-by-month.js',
         // P14: the v6 copy writer offers APPROVED rows' keyed sentences for selection.
         'services/service-report/lawn-copy-v6.js',
         'services/service-report/lawn-expectations.js',

@@ -1,7 +1,6 @@
 // client/src/components/tech/FastCompleteSpeedParts.jsx
 //
 // Shared Phase 1A speed primitives for tech closeout sheets:
-// - StopClockBadge: the service's standard minutes after the time on-site (of 20 min), marked once the visit runs over
 // - CollapsibleWrapUp: Send an estimate + consolidated Wrap-up
 // - UndoSendCountdownBar & StagedSheetBody: 60s server-held Undo Send + Tech #2 preview guard
 import React, { useEffect, useRef, useState } from 'react';
@@ -19,27 +18,6 @@ function elapsedMinutesSince(since) {
   const startedAt = Date.parse(since);
   if (Number.isNaN(startedAt)) return null;
   return Math.max(0, Math.floor((Date.now() - startedAt) / 60000));
-}
-
-export function StopClockBadge({ since, service, standardMinutes, enabled = true }) {
-  const startedSource = enabled ? (since ?? service?.onSiteAt) : null;
-  const [minutes, setMinutes] = useState(() => elapsedMinutesSince(startedSource));
-  useEffect(() => {
-    setMinutes(elapsedMinutesSince(startedSource));
-    if (!startedSource) return undefined;
-    const iv = setInterval(() => setMinutes(elapsedMinutesSince(startedSource)), 30000);
-    return () => clearInterval(iv);
-  }, [startedSource]);
-  if (!enabled || minutes == null || !standardMinutes) return null;
-  const over = minutes > standardMinutes;
-  return (
-    <span
-      className={cn('tech-clock-badge', over && 'tech-clock-badge--over')}
-      aria-label={`Stop clock ${minutes} of ${standardMinutes} minute standard`}
-    >
-      {`of ${standardMinutes} min`}
-    </span>
-  );
 }
 
 export const OVERNIGHT_TIMER_THRESHOLD_MINUTES = 120;
@@ -91,16 +69,6 @@ export function OvernightTimerChips({ since, service, value = null, locked = fal
           />
         ))}
       </div>
-    </div>
-  );
-}
-
-export function ClockHeader({ enabled = true, since, service, standardMinutes, children }) {
-  if (!enabled) return children;
-  return (
-    <div className="tech-clock-head">
-      {children}
-      <StopClockBadge since={since} service={service} standardMinutes={standardMinutes} />
     </div>
   );
 }

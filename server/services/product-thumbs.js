@@ -22,6 +22,8 @@ const PLAIN_WORDS = new Set(['omri', 'insecticide', 'herbicide', 'fungicide', 't
 // Catalog names that start another way than the file's own name.
 const ALSO = {
   'mosquito-dunks': ['summit mosquito dunk', 'mosquito dunks', 'mosquito dunk'],
+  // The van's row says RWD, which it is; the picture was filed under its first name.
+  'ford-transit-250-awd': ['ford transit 250 rwd'],
   in2care: ['in2care mosquito station'],
   'strobe-pro-sc': ['quali pro strobe pro sc'],
   'advance-termite-inspection-cartridge': ['advance termite inspection cartridge tic'],

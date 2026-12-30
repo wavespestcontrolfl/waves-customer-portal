@@ -61,10 +61,16 @@ const MOST = {
 const OFF_WATER = '10 ft from ponds, canals and drains. North Port: 25 ft from wetlands, none in swales';
 // How it goes down, for what is not sprayed.
 const HOW = {
+  f8012: [OFF_WATER],
+  f0016: [OFF_WATER],
   merit: ['In a bucket or the FlowZone soil injector', 'Bucket: pull the mulch back, at least 10 gal of water per 1,000 sq ft around the trunk', 'Injector: at least 4 holes, 2½ ft apart, low pressure', 'Keep the soil moist 7 to 10 days'],
   sequestar: ['In its own bucket or watering can, never a tank', 'Pour at the root zone, water in the same day', 'Spill on pavement: rinse it at once'],
   mnsulfate: ['Spread by hand, evenly under the canopy', 'Sweep it off pavement and walls', OFF_WATER],
   f13013: ['Spread evenly from the leaf edge in to the trunk', 'Sweep it off pavement', OFF_WATER],
+};
+// The card's "No Snapshot" (TreeShrubCard.jsx).
+const NOT_SPREAD = {
+  snapshot: ['Annual flowers, now or within a year', 'New plants, until the soil settles', 'Groundcover still filling in'],
 };
 const SPREAD = { snapshot: 'Weed barrier', f8012: 'Palm food', f0016: 'Palm food, no nitrogen' };
 const PICTURES = {
@@ -96,6 +102,18 @@ function findsOf(keys, labels) {
        eyewear: EYEWEAR.has(key), photos: photosOf(looks), stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
       rates: (rates.length ? rates : mixRates).map(({ where, dose, perGallon, smallSprayer }) => ({ where, dose, perGallon, smallSprayer })) }];
   });
+}
+
+/** What a month of the program puts on beds and palms when due, and on what is found, with no job behind it. Named as the guide names them. */
+function monthPlan({ fieldGuide }) {
+  const keys = [...fieldGuide.routine, ...fieldGuide.conditional].map(({ key }) => key);
+  const row = (key, note) => ({ name: named(key).name, picture: pictureOf(key), note, rates: named(key).mixRates, how: HOW[key] || [] });
+  return {
+    spread: keys.filter((key) => SPREAD[key]).map((key) => ({ ...row(key, SPREAD[key]), stop: NOT_SPREAD[key] || [] })),
+    // `most` is the year's and the area's ceiling; `limits` has what the label says of each of these rates.
+    finds: findsOf(keys, new Map()).map(({ see, key, rates, how, stop, most }) => ({ ...row(key, see), rates, how, stop, most,
+      limits: named(key).mixRates.filter(({ where }) => rates.some((rate) => rate.where === where)) })),
+  };
 }
 
 // The month's spread products and labels, from the catalog. Not read: no amounts for the home, and no label opens.
@@ -172,4 +190,4 @@ async function withTreeShrubCard(sop, conn, visitId = null) {
   return step ? { ...sop, treeShrub: await treeShrubCard(conn, step, visitId) } : sop;
 }
 
-module.exports = { attachTreeShrubCards, withTreeShrubCard, FINDS, STOP, MOST };
+module.exports = { attachTreeShrubCards, withTreeShrubCard, monthPlan, FINDS, STOP, MOST };
