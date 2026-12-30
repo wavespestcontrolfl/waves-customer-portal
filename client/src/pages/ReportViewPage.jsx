@@ -2889,6 +2889,7 @@ function ReentryReadinessCard({ context, mode, token }) {
   const readiness = readinessView(context, mode, nowMs);
   const targets = Array.isArray(context?.targets) ? context.targets : [];
   const timezone = context?.displayTimezone || SERVICE_REPORT_TIME_ZONE;
+  const onceDry = targets.length > 0 && targets.every((target) => target.untilDry);
 
   useEffect(() => {
     // A frozen condition has no timer, so there is no timer view to count.
@@ -2905,10 +2906,10 @@ function ReentryReadinessCard({ context, mode, token }) {
           <h2>Ready to Re-enter</h2>
           <p>{readiness.headline}</p>
         </div>
-        <div className="readiness-status-chip">{readiness.status}</div>
+        {!onceDry && <div className="readiness-status-chip">{readiness.status}</div>}
       </div>
-      {readiness.condition ? (
-        /* A frozen condition: the headline already says it, so only the precaution line follows. */
+      {readiness.condition || onceDry ? (
+        /* A frozen condition, or every area once dry: the headline already says it, so only the precaution line follows. */
         <div className="sr-cell">
           <div className="sr-cell-label">Precautions</div>
           <div className="sr-cell-value">{readiness.precautions}</div>
@@ -2938,7 +2939,7 @@ function ReentryReadinessCard({ context, mode, token }) {
               <div className="sr-cell-value">{readiness.precautions}</div>
             </div>
           </div>
-          {targets.some((target) => !target.untilDry) && (
+          {targets.length > 0 && (
             <div className="reentry-target-grid readiness-target-grid" aria-label="Re-entry ready times">
               {targets.map((target) => (
                 <ReentryTargetTile
