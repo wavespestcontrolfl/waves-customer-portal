@@ -22,6 +22,8 @@ Fetched: 2026-12-22.
 | `intermountain-turf.jpg` | Intermountain Turf | `https://www.intermountainturf.com/cdn/shop/files/favicon_96x96.jpg?v=1723524966` |
 | `keystone-pest-solutions.ico` | Keystone Pest Solutions | `https://www.keystonepestsolutions.com/favicon.ico` |
 | `mypestwarehouse.jpg` | MyPestWarehouse | `https://mypestwarehouse.com/cdn/shop/files/mypestwarehouse-shield.png?v=1792185759&width=180` (fetched 2026-12-26) |
+| `a-to-z-lawn-supply.png` | A to Z Lawn Supply | `https://www.atozlawnsupply.com/cdn/shop/files/A_to_Z_Logo.png?v=1614379181&width=128` (fetched 2026-12-30) |
+| `pest-control-superstore.png` | Pest Control Superstore | `https://pestcontrolsuperstore.com/cdn/shop/files/9.png?crop=center&height=128&v=1730998247&width=128` (fetched 2026-12-30) |
 | `ninja-patches.png` | Ninja Patches | `https://ninjapatches.com/cdn/shop/files/Ninja_Patches_Head_2x_b00a3788-0386-49c2-98b3-f9329a40b01a.png?width=180` (fetched 2026-12-27) |
 | `ninja-transfers.png` | Ninja Transfers | `https://ninjatransfers.com/cdn/shop/files/Ninja_Transfers_Head_2x_37a0a33c-929c-4dcf-be28-034b8e4c5682.png?width=180` (fetched 2026-12-27) |
 | `reinders.png` | Reinders | `https://www.reinders.com/media/favicon/stores/1/favicon.ico` |

@@ -2,6 +2,7 @@
 // one file and one line here; public/brands/README.md records each source.
 // [file, website hosts, other names it goes by]
 const BRANDS = [
+  ["a-to-z-lawn-supply.png", ["atozlawnsupply.com"], ["A to Z Lawn Supply"]],
   ["amazon.ico", ["amazon.com"], ["Amazon", "Amazon Business"]],
   ["bwi.ico", ["bwicompanies.com"], ["BWI", "BWI Companies"]],
   ["chemical-warehouse.png", ["chemicalwarehouse.com"], ["Chemical Warehouse"]],
@@ -23,6 +24,7 @@ const BRANDS = [
   ["mypestwarehouse.jpg", ["mypestwarehouse.com"], ["MyPestWarehouse", "My Pest Warehouse"]],
   ["ninja-patches.png", ["ninjapatches.com"], ["Ninja Patches"]],
   ["ninja-transfers.png", ["ninjatransfers.com"], ["Ninja Transfers"]],
+  ["pest-control-superstore.png", ["pestcontrolsuperstore.com"], ["Pest Control Superstore"]],
   ["reinders.png", ["reinders.com"], ["Reinders"]],
   ["seed-world-usa.png", ["seedworldusa.com"], ["Seed World USA", "Seed World"]],
   ["seedbarn.png", ["seedbarn.com"], ["SeedBarn"]],
