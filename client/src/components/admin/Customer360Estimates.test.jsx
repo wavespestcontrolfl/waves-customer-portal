@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import Customer360Estimates from "./Customer360Estimates";
+import Customer360Estimates, { technicianHref } from "./Customer360Estimates";
 afterEach(cleanup);
 it("shows stored quote amounts and distinguishes missing totals from zero", () => {
   render(<Customer360Estimates estimates={[
@@ -24,9 +24,13 @@ it("shows stored quote amounts and distinguishes missing totals from zero", () =
 });
 
 it("opens an estimate on the technician's own screen, never in the office's list", () => {
-  render(<Customer360Estimates technician estimates={[{ id: "estimate-a", estimate_slug: "QA-1042", status: "sent" }]} />);
+  render(<Customer360Estimates hrefFor={technicianHref} estimates={[{ id: "estimate-a", estimate_slug: "QA-1042", status: "sent" }]} />);
   const links = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
   expect(links).toEqual(["/admin/walkup-estimate/estimate-estimate-a", "/admin/walkup-estimate/estimate-estimate-a"]);
+  cleanup();
+  render(<Customer360Estimates hrefFor={null} estimates={[{ id: "estimate-a", estimate_slug: "QA-1042", status: "sent" }]} />);
+  expect(screen.getByText("#QA-1042")).toBeInTheDocument();
+  expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
 
 it("keeps mixed service units separate and preserves a fully discounted application", () => {

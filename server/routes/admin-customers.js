@@ -4065,7 +4065,7 @@ router.get('/:id', async (req, res, next) => {
     const [billing, account] = await Promise.all([
       billingForTechnician(req, c.id),
       require('../services/customers/tech-customer-billing')
-        .techCustomerAccount(c, { scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule }),
+        .techCustomerAccount(req, c, { scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule }),
     ]);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
     res.json({ ...techPayload, ...billing, ...account, bookFor });

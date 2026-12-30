@@ -647,7 +647,7 @@ describe('Customer360ProfileV2 profile state', () => {
   });
 
   it('shows a technician the saved cards, Auto Pay, credit, estimates and who pays, with nothing to press', async () => {
-    const detail = { ...customerDetail('customer-a', 'Avery'), payerName: 'Sample Property Management',
+    const detail = { ...customerDetail('customer-a', 'Avery'), payerName: 'Sample Property Management', canOpenEstimates: true,
       cards: [{ method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: '4', exp_year: '2039', is_default: true }],
       estimates: [{ id: 'est-9', estimate_slug: 'QA-9', status: 'sent', service_interest: 'Mosquito', onetime_total: '180.00' }] };
     detail.customer.billingLane = 'per_visit';

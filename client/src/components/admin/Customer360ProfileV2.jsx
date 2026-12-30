@@ -49,7 +49,7 @@ import { CardLabel, GmailMark, MapsMark, PhoneMark } from "./brandMarks";
 import CustomerContactEditor from "./CustomerContactEditor";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
-import Customer360Estimates from "./Customer360Estimates";
+import Customer360Estimates, { technicianHref } from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
 import useUnreadConversations, { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
 import { etParts, formatETDateOnly } from "../../lib/timezone";
@@ -5452,7 +5452,7 @@ function SavedCards({ cards, onRemove }) {
 }
 
 // The office's tab without the office's controls (owner 2026-12-23). Only who handles billing may refund.
-function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment, cards, estimates }) {
+function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment, cards, estimates, canOpenEstimates }) {
   const mayRefund = useCanHandleBilling();
   return (
     <div className="c360-billing-content">
@@ -5464,7 +5464,7 @@ function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPay
       <SavedCards cards={cards} />
       <AdminAutopayPanelV2 customerId={c.id} />
       <AccountCreditPanelV2 customerId={c.id} />
-      {estimates?.length > 0 && <Customer360Estimates estimates={estimates} technician />}
+      {estimates?.length > 0 && <Customer360Estimates estimates={estimates} hrefFor={canOpenEstimates ? technicianHref : null} />}
       <BillingFacts c={c} showLane />
     </div>
   );
@@ -5503,6 +5503,7 @@ function CustomerProfileBilling({
         setRefundPayment={setRefundPayment}
         cards={cards}
         estimates={data.estimates}
+        canOpenEstimates={data.canOpenEstimates}
       />
     );
   }

@@ -70,7 +70,7 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
 }
 
 // A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
-async function techCustomerAccount({ id, payer_id: payerId }, estimateDeps) {
+async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps) {
   const [cards, payer, estimates] = await Promise.all([
     db('payment_methods').where({ customer_id: id }).whereRaw("LOWER(COALESCE(method_type, '')) = 'card'")
       .orderBy('is_default', 'desc').orderBy('created_at', 'desc'),
@@ -81,6 +81,7 @@ async function techCustomerAccount({ id, payer_id: payerId }, estimateDeps) {
     cards: cards.map((card) => pick(card, CARD_FIELDS)),
     payerName: payerId ? payer?.display_name || 'Someone else (name not found)' : null,
     estimates: estimates.map((estimate) => pick(mapEstimateFor360(estimate, estimateDeps), ESTIMATE_FIELDS)),
+    canOpenEstimates: require('./tech-customer-history').mayOpenEstimates(req),
   };
 }
 
