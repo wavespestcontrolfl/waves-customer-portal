@@ -73,6 +73,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | True now | Since | Source |
 | --- | --- | --- |
 | The Alerts page and the Needs you tab are gone. That work is in Notifications (the bell). | 2026-12-24 | `docs/design/decisions/2026-12-24-alerts-page-retired.md`, `docs/design/decisions/2026-12-23-needs-you-tab-removed.md` |
+| A promise Waves made has a due date and stays open until it is done, not needed (with a reason) or moved. It no longer expires after 30 days; a customer's own promise does. | 2026-12-30 | `docs/design/decisions/2026-12-30-every-promise-has-a-date-and-an-ending.md` |
 | Calls are one list by time. Calls to return are tagged in it and have their own filter, not a section on top. | 2026-12-29 | `docs/design/decisions/2026-12-29-calls-in-the-order-they-came.md` |
 | The production AI phone voice is GPT-Live, behind `GATE_VOICE_GPT_LIVE_PRODUCTION`. The old Sandy is retired, and `docs/sandy-voice-agent.md` describes that old one. | 2026-11-29 | `CLAUDE.md` |
 | Nobody grades the calls the AI routed. CSR Coach scoring and nightly call research are gone. | 2026-12-28 | `docs/design/decisions/2026-12-28-no-grading-of-routed-calls.md`, `server/services/call-recording-processor.js`, PR #10961 |
@@ -86,6 +87,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | Quotes is one list of people. There is no separate Leads and Estimates work list to rebuild. | 2026-12-25 | `docs/design/decisions/2026-12-25-quotes-are-one-list-of-people.md` |
 | No explaining sentences on admin screens, and no Refresh buttons. | 2026-12-28 | `docs/design/decisions/2026-12-24-no-explanatory-text.md`, `docs/design/decisions/2026-12-28-screens-reload-instead-of-refresh.md` |
 | Technicians have the same Intelligence Bar as the office, limited to what the app lets them do. "Field Coach" is gone. | 2026-12-28 | `docs/design/decisions/2026-12-28-one-intelligence-bar-for-technicians.md` |
+| A technician can cancel or skip their own visit, change its price and take a payment from the Intelligence Bar. The admins are told each time. | 2026-12-30 | `docs/design/decisions/2026-12-30-technicians-change-their-visit-from-the-bar.md` |
 | Approvals is a tab of Agents, Waiting (owner only). A lead status its quote proves no longer asks. | 2026-12-30 | `docs/design/decisions/2026-12-30-approvals-moves-into-agents.md` |
 | A staff document's draft can be issued from a card in Agents, Waiting, not only on its page. | 2026-12-30 | `docs/design/decisions/2026-12-30-issue-a-staff-document-from-a-card.md` |
 | A chat that says "I'll check later" saves the check and its answer in the portal; Adam does not reopen finished chats. | 2026-12-30 | `docs/claude-portal-access.md` |

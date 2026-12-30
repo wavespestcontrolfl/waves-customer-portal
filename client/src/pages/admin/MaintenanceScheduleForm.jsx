@@ -59,7 +59,7 @@ export default function MaintenanceScheduleForm({ record, equipmentId, vehicle, 
     ? send("PUT", own, form, "Schedule saved")
     : send("POST", `/admin/equipment-maintenance/${equipmentId}/schedules`, form, "Schedule added");
   const remove = async () => {
-    if (await confirm(`Delete the “${record.task_name}” schedule?`, { confirmLabel: "Delete" })) send("DELETE", own, undefined, "Schedule deleted");
+    if (await confirm(`Delete the “${record.task_name}” schedule? Its alerts close. Past maintenance stays.`, { confirmLabel: "Delete" })) send("DELETE", own, undefined, "Schedule deleted");
   };
   return <div {...swipeHold(true)} className="mt-4">
       {error && <ActionFeedback error className="mb-4">{error}</ActionFeedback>}

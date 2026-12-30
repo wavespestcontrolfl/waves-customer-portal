@@ -477,6 +477,8 @@ test('every line loaded on the Buy list has a picture', () => {
   const names = [...fs.readFileSync(file, 'utf8').matchAll(/ name: '([^']+)'/g)].map((match) => match[1]);
   expect(names).toHaveLength(34);
   expect(names.filter((name) => !buyListPicture(name))).toEqual([]);
+  // The trenching tools the office added by hand (owner 2026-12-30).
+  for (const name of ['B&G VersaGun termite tool kit #435', 'Milwaukee M18 1 in SDS-Plus rotary hammer, D-handle (2613-20)', 'Bosch SDS-Plus masonry bit, 9/16 x 12 in', 'Super Plugs 9/16 in (250 count)', 'Assured Automation flow meter, 1/2 in (DM-P-050)']) expect(buyListPicture(name)).toMatch(/^data:image/);
   // A stand-in is for that list alone: the catalog shows a product's own picture or none.
   expect(productThumb('Rain jacket')).toBeNull();
 });

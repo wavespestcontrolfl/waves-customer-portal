@@ -28,6 +28,7 @@ const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
+const { withWrittenOff } = require('../services/tax-equipment');
 const techProjection = require('../services/equipment-tech-projection');
 const sprayerTests = require('../services/pest-band-sprayer');
 const {
@@ -396,19 +397,7 @@ router.get('/reconciliation', requireAdmin, async (req, res, next) => {
           'tax_equipment_id',
         )
         .orderBy('name', 'asc'),
-      db('equipment_register')
-        .select(
-          'id',
-          'name',
-          'asset_category',
-          'active',
-          'disposed',
-          'purchase_cost',
-          'current_book_value',
-          'serial_number',
-          'make_model',
-        )
-        .orderBy('name', 'asc'),
+      db('equipment_register').orderBy('name', 'asc'),
       db('equipment_calibrations')
         .where({ active: true })
         .select('id', 'equipment_system_id', 'carrier_gal_per_1000', 'calibrated_at', 'expires_at'),
@@ -417,7 +406,7 @@ router.get('/reconciliation', requireAdmin, async (req, res, next) => {
     res.json(buildEquipmentReconciliation({
       systems,
       equipment,
-      taxRegister,
+      taxRegister: withWrittenOff(taxRegister),
       calibrations,
     }));
   } catch (err) { next(err); }

@@ -157,12 +157,13 @@ describe('scanner scanProduct', () => {
   });
 
   test('non-USD candidate is skipped before opportunity ranking', async () => {
-    const cad = { ...goodCandidate, currency: 'CAD', price: 70, vendor_id: 'foreign' };
+    const cad = { ...goodCandidate, currency: 'CAD', price: 70, vendor_id: 'foreign', other_packs: [{ ...goodCandidate, currency: 'CAD', quantity: '20 oz' }] };
     const vendors = [{ vendor_id: 'foreign', name: 'CA Shop', url: 'https://ca.example/p' }];
     const scan = await scanProduct(product, vendors, { fetchCandidate: fetchFrom({ foreign: cad }) });
     expect(scan.verified).toHaveLength(0);
     expect(scan.opportunity.isOpportunity).toBe(false);
     expect(scan.skipped[0]).toMatchObject({ reason: 'non_usd', detail: 'CAD' });
+    expect(scan.otherPacks).toEqual([]); // nor is another pack of it a price to keep or count
   });
 
   test('throws if no fetchCandidate is injected', async () => {

@@ -2,6 +2,7 @@
 import { Button, buttonStyles, Select, useConfirmDialog } from '../ui';
 import FollowThroughCards from '../follow-through/FollowThroughCards';
 import RescheduleProposalCards from '../follow-through/RescheduleProposalCards';
+import usePromiseEnding from '../follow-through/usePromiseEnding';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 
 const ui = {
@@ -16,9 +17,11 @@ export default function AdminFollowThroughCards(props) {
   // The admin shell also serves technician logins (Promises tab, dashboard).
   const openCall = useCanAccessCalls();
   const [confirm, confirmDialog] = useConfirmDialog();
+  const [end, endingDialog] = usePromiseEnding();
   return <>
     <RescheduleProposalCards ui={ui} pollMs={props.pollMs} openCall={openCall} onOpenCount={props.onProposalCount} confirm={confirm} />
-    <FollowThroughCards {...props} ui={ui} openCall={openCall} confirm={confirm} />
+    <FollowThroughCards {...props} ui={ui} openCall={openCall} end={end} />
     {confirmDialog}
+    {endingDialog}
   </>;
 }

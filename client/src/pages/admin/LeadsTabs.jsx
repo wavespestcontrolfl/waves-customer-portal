@@ -27,6 +27,7 @@ import AppointmentTechnician, { appointmentTechnician, bookedNotice } from "../.
 import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
+import { withPromiseEnding } from "../../components/follow-through/usePromiseEnding";
 import PersonRow from "./quotes/PersonRow";
 import { leadInPeriod, leadSearchWords } from "./quotes/estimateSearch";
 import { draftHold, eventTime, groupPeople, isOutWithCustomer, orderPeople, stageWord } from "./quotes/quote-people";
@@ -150,7 +151,8 @@ const owedTime = (v) =>
         minute: "2-digit",
       })
     : "";
-function LeadOwedPromises({ leadId }) {
+const LeadOwed = withPromiseEnding(LeadOwedPromises);
+function LeadOwedPromises({ leadId, end }) {
   const [rows, setRows] = useState([]);
   const [enabled, setEnabled] = useState(true);
   const [busyId, setBusyId] = useState(null);
@@ -173,11 +175,11 @@ function LeadOwedPromises({ leadId }) {
     setError(null);
     load();
   }, [load]);
-  const act = async (row, action) => {
+  const act = async (row, change) => {
     if (busyId) return;
     setBusyId(row.id);
     try {
-      await adminFetch(`/admin/call-recordings/commitments/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ action, expected_at: row.updated_at }) });
+      await adminFetch(`/admin/call-recordings/commitments/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ ...change, expected_at: row.updated_at }) });
       await load();
     } catch (err) {
       setError(err.message || "That change did not save.");
@@ -218,8 +220,8 @@ function LeadOwedPromises({ leadId }) {
           </div>
           {enabled && (
             <div className="grid grid-cols-2 gap-2 md:flex">
-              <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>
-              <Button variant="ghost" disabled={busyId === row.id} onClick={() => act(row, "dismiss")}>Dismiss</Button>
+              <Button disabled={busyId === row.id} onClick={() => end(row, "fulfill", act)}>Done</Button>
+              <Button variant="ghost" disabled={busyId === row.id} onClick={() => end(row, "dismiss", act)}>Dismiss</Button>
             </div>
           )}
         </Card>
@@ -734,7 +736,7 @@ function OtherRequest({ lead, main, evidence }) {
       <h4 className="m-0 mb-1 text-zinc-900 text-ui-body">{[name, leadServiceName(lead) || "Request"].filter(Boolean).join(", ")}</h4>
       {address !== formatLeadAddress(main) && <div>{address}</div>}
       <LeadRequest lead={lead} />
-      <LeadOwedPromises leadId={lead.id} />
+      <LeadOwed leadId={lead.id} />
       <LeadCallsRoom leadId={lead.id} waiting={Boolean(read.loading)} calls={read.calls || NONE} />
       <LeadHistory leadId={lead.id} waiting={Boolean(read.loading)} activities={read.activities || NONE} error={read.error} evidence={evidence} />
     </section>
@@ -750,6 +752,28 @@ function SuggestedReply({ lead, activities, onReview }) {
       <p className="m-0 mb-2 text-ui-body text-zinc-900">{suggestedReply}</p>
       {lead.phone && <Button variant="row" onClick={() => onReview(lead, suggestedReply)}>Review</Button>}
     </div>
+  );
+}
+
+// The box holds what is typed. The address follows at the router's own pace, and a box that waited for it lost letters.
+function LeadSearch({ value, onSearch }) {
+  const [text, setText] = useState(value);
+  const sent = useRef(new Set()); // typed, and still on its way into the address
+  useEffect(() => {
+    if (sent.current.has(value) && value !== text) return;
+    // It arrived, or something else changed the search: a link, All leads.
+    sent.current.clear();
+    setText(value);
+  }, [value]); // not on text: only a new address may change the box
+  return (
+    <SearchInput
+      value={text}
+      onChange={(event) => {
+        sent.current.add(event.target.value);
+        setText(event.target.value);
+        onSearch(event.target.value);
+      }}
+    />
   );
 }
 
@@ -1455,7 +1479,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
                 });
                 setShowModal("builderWarranty");
               }} />
-            <LeadOwedPromises leadId={lead.id} />
+            <LeadOwed leadId={lead.id} />
             <LeadCallsRoom leadId={lead.id} waiting={unread} calls={leadCalls} />
           </div>{" "}
           <div className="flex-[1_1_300px]">
@@ -1504,10 +1528,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   const renderPipeline = () => (
     <>
       <div className="mb-3 grid gap-3">
-        <SearchInput
-          value={filters.search}
-          onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value, page: 1 }))}
-        />
+        <LeadSearch value={filters.search} onSearch={(search) => setFilters((current) => ({ ...current, search, page: 1 }))} />
         <LeadFilterSummary
           filters={filters}
           sourcePeriodLabel={sourcePeriodLabel}

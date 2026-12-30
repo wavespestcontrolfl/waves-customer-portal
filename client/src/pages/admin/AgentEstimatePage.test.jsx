@@ -271,7 +271,7 @@ describe('AgentEstimatePage canonical send flow and blocked Add photo', () => {
     mountPage('lead-2');
     // 1. All-failed 422 keeps status draft and reports failure, not "Estimate sent."
     fireEvent.click(await screen.findByRole('button', { name: /Review & send/i }));
-    fireEvent.click(await screen.findByRole('radio', { name: 'Text message', exact: true }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Email', exact: true })); // Text alone
     fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
     await screen.findByText(/SMS suppressed/);
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -294,20 +294,20 @@ describe('AgentEstimatePage canonical send flow and blocked Add photo', () => {
       };
     };
     fireEvent.click(screen.getByRole('button', { name: /Review & send/i }));
-    fireEvent.click(await screen.findByRole('radio', { name: 'Text message and email', exact: true }));
+    expect(await screen.findByRole('switch', { name: 'Text', exact: true })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Email', exact: true })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
     await screen.findByText(/Email bounced/);
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(await screen.findByText(/Estimate sent with an issue — email: Email bounced/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Review & retry send/i }));
-    expect(await screen.findByRole('radio', { name: 'Text message', exact: true })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: 'Text message and email', exact: true })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: 'Email', exact: true })).not.toBeDisabled();
+    expect(await screen.findByRole('switch', { name: 'Text', exact: true })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Email', exact: true })).not.toBeDisabled();
 
     // 3. Closing after an uncertain transport failure surfaces an uncertain message.
     sendResponder = async () => Promise.reject(new Error('Network down'));
-    fireEvent.click(screen.getByRole('radio', { name: 'Email', exact: true }));
+    expect(screen.getByRole('switch', { name: 'Email', exact: true })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
     await screen.findByRole('alert');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

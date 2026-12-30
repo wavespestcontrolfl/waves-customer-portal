@@ -204,9 +204,12 @@ async function detectWithThread(email, historical) {
   if (detected.reason === 'outside_trade' && !historical && !tradesOf(parseBidEmail(email)).includes('other')) {
     return { bid: true, source: 'gov_email', unclear: true, reason: 'matched' };
   }
-  if (detected.bid || !THREAD_JOIN_REASONS.has(detected.reason) || !email.gmail_thread_id) return detected;
-  const inThread = await findBid(db, email, null);
-  return inThread ? { bid: true, source: inThread.source, kind: classifyKind(email), reason: 'thread' } : detected;
+  if (detected.bid || !THREAD_JOIN_REASONS.has(detected.reason)) return detected;
+  // An agency's own number in the subject names the bid from any thread ("Reminder: PR31-04", "due tomorrow").
+  const { template, group_key: numberKey } = parseBidEmail(email);
+  const kind = classifyKind(email);
+  const saved = await findBid(db, email, template ? null : numberKey, null, kind);
+  return saved ? { bid: true, source: saved.source, kind, reason: 'thread' } : detected;
 }
 
 // A date read from a provider's fixed template counts as confirmed when the bid is first

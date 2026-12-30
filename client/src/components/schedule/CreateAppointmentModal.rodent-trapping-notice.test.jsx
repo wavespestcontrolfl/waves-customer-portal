@@ -155,7 +155,7 @@ describe('the rodent trapping notice', () => {
     await screen.findByTestId('rodent-trapping-notice');
     expect(lookups(fetcher).map((q) => q.propertyId)).toEqual(['prop-home']);
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Service address 200 Synthetic Ln' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Service address 200 Synthetic Ln' }));
     await waitFor(() => expect(lookups(fetcher).map((q) => q.propertyId)).toEqual(['prop-home', 'prop-rental']));
     await waitFor(() => expect(screen.queryByTestId('rodent-trapping-notice')).toBeNull());
   });

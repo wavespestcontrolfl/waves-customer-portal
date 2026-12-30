@@ -1973,7 +1973,7 @@ export function ProjectDetail({
       setError("Admin access required to send portal invites.");
       return;
     }
-    if (!(await confirmAsk("Send a customer portal invite email for this project?", { confirmLabel: "Send" }))) return;
+    if (!(await confirmAsk(`Email a portal invite to ${project?.customer_name || "the customer"}?`, { confirmLabel: "Send" }))) return;
     setSaving(true);
     setError("");
     setNotice("");
@@ -2096,7 +2096,7 @@ export function ProjectDetail({
   }
 
   async function handlePhotoDelete(photoId) {
-    if (saving || !(await confirmAsk("Remove this photo?", { confirmLabel: "Remove" }))) return;
+    if (saving || !(await confirmAsk("Remove this photo? It’s deleted from the project for good.", { confirmLabel: "Remove" }))) return;
     setSaving(true);
     setError("");
     setNotice("");

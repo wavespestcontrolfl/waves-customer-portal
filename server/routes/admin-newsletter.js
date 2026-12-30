@@ -300,6 +300,23 @@ router.post('/subscribers/import', async (req, res, next) => {
 // Deliberately NOT the shared :id param — newsletter_subscribers.id is an
 // INTEGER, and the router-level :id validator rejects non-UUIDs (correct for
 // every other row in this router). Same URL shape; integer-validated here.
+// PATCH /subscribers/:subscriberId: the name only. An address carries its own yes to be emailed, so another address is a new subscriber.
+router.patch('/subscribers/:subscriberId', async (req, res, next) => {
+  try {
+    const id = Number(req.params.subscriberId);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'invalid subscriber id' });
+    const { email, firstName, lastName } = req.body || {};
+    const names = [firstName, lastName].map((name) => (typeof name === 'string' ? name.trim() : null));
+    if (typeof email !== 'string' || names.includes(null)) return res.status(400).json({ error: 'email, firstName and lastName are required' });
+    if (names.some((name) => name.length > 100)) return res.status(400).json({ error: 'A name can be 100 characters or fewer.' });
+    // The address on the screen must still be this row's, as in the unsubscribe below.
+    const changed = await db('newsletter_subscribers').where({ id, email: email.trim().toLowerCase() })
+      .update({ first_name: names[0] || null, last_name: names[1] || null, updated_at: new Date() });
+    if (!changed) return res.status(409).json({ error: 'This subscriber changed. Reload the list.', code: 'SUBSCRIBER_CHANGED' });
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
 router.delete('/subscribers/:subscriberId', async (req, res, next) => {
   try {
     const subscriberId = Number(req.params.subscriberId);

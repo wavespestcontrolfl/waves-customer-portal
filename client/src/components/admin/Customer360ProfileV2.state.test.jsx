@@ -1066,7 +1066,7 @@ describe('Customer360ProfileV2 profile state', () => {
     summary.focus();
     fireEvent.keyDown(summary, { key: 'ArrowRight' });
     const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
-    expect(dialog).toHaveTextContent('This will discard the unsaved address review draft. Continue?');
+    expect(dialog).toHaveTextContent('Discard the unsaved address review draft?');
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
     // Declined: the switch never happened, the draft form is still there.
@@ -1102,7 +1102,7 @@ describe('Customer360ProfileV2 profile state', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'All customers' }));
     const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
-    expect(dialog).toHaveTextContent('This will discard the unsaved address review draft. Continue?');
+    expect(dialog).toHaveTextContent('Discard the unsaved address review draft?');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(onClose).not.toHaveBeenCalled();
 

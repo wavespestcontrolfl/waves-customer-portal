@@ -133,13 +133,21 @@ const bells = (f) => mockPg('notifications').whereRaw("metadata->>'customerId' =
 
 postgres('closeout: a hard product count limit flags, never refuses', () => {
   const savedGate = process.env.GATE_LAWN_V13;
+  let stock = [];
   beforeAll(async () => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     mockPg = knex({ client: 'pg', connection, pool: { min: 0, max: 4 } });
+    // Another suite can leave these real products counted and near zero, and a visit here would add a stock warning of its own.
+    stock = await mockPg('products_catalog').whereIn('name', ['Celsius WG', 'Arena 50 WDG']).select('id', 'inventory_on_hand');
+    await mockPg('products_catalog').whereIn('id', stock.map((row) => row.id)).update({ inventory_on_hand: 1000 });
   });
   beforeEach(() => { process.env.GATE_LAWN_V13 = 'true'; });
   afterEach(() => { if (savedGate === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = savedGate; jest.restoreAllMocks(); });
-  afterAll(async () => { if (mockPg) await mockPg.destroy(); });
+  afterAll(async () => {
+    if (!mockPg) return;
+    for (const { id, inventory_on_hand } of stock) await mockPg('products_catalog').where({ id }).update({ inventory_on_hand });
+    await mockPg.destroy();
+  });
 
   test('a 3rd Celsius application in the year (limit 2): the visit completes, the product is recorded, the completion carries the flag, the office is notified once', async () => {
     const f = await seedLawnVisit({ priorApplications: 2 });
@@ -227,8 +235,10 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
     try {
       const arena = await mockPg('products_catalog').where({ name: 'Arena 50 WDG' }).first();
       expect(await mockPg('product_limits').where({ product_id: arena.id, limit_type: 'annual_max_apps' })).toHaveLength(0);
-      const year = new Date().getFullYear();
-      for (const date of [`${year}-02-02`, `${year}-03-02`]) {
+      // Two days of this Eastern calendar year in its other half, so the 56-day spacing is not what this test is about.
+      const [year, month] = etDateString().split('-');
+      const days = Number(month) > 6 ? ['02-02', '03-02'] : ['10-02', '11-02'];
+      for (const date of days.map((day) => `${year}-${day}`)) {
         const [past] = await mockPg('scheduled_services').insert({ customer_id: f.customerId, property_id: f.propertyId, scheduled_date: date, service_type: 'Lawn fixture', status: 'completed' }).returning('*');
         const [rec] = await mockPg('service_records').insert({ customer_id: f.customerId, scheduled_service_id: past.id, service_date: date, service_type: 'Lawn fixture' }).returning('*');
         await mockPg('property_application_history').insert({ customer_id: f.customerId, product_id: arena.id, application_date: date, application_rate: 0.29, rate_unit: 'oz', service_record_id: rec.id });

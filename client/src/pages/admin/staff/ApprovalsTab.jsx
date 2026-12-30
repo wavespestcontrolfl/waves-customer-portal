@@ -204,7 +204,7 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
 
   const bulkApprove = async () => {
     if (!selected.size || bulkBusy) return;
-    const question = `Approve ${selected.size} tech week${selected.size === 1 ? "" : "s"}?`;
+    const question = `Approve the week for ${selected.size} technician${selected.size === 1 ? "" : "s"}?`;
     if (!(await askForWeek(question, { confirmLabel: "Approve selected" }))) return;
     setBulkBusy(true);
     try {

@@ -25,6 +25,9 @@ const MAX_FOUND = 12;
 // Who may reach the portal, and with what.
 const OWN_ACCESS = new Set(['claude-access', 'glasses']);
 
+// The owner's own taps in Agents: only he says he read a check, or that the AI was right.
+const OWN_TAPS = /^\/admin\/agents\/(board\/answer|checks\/[^/]+\/done)$/i;
+
 // A staff member's Google sign-in, voice line PIN and hiring (which sets how they sign in).
 const STAFF_SIGN_IN = /^\/admin\/timetracking\/technicians\/[^/]+\/(google-signin|voice-pin|hire)(\/|$)/i;
 const STAFF_SCREEN = /^\/admin\/timetracking\/technicians(\/|$)/i;
@@ -36,6 +39,7 @@ const BY_KEY = new Map(listed.map((row) => [`${row.method} ${row.endpoint}`, row
 /** Why this path is never open to Claude, or null. Checked on the pattern and again on the filled path. */
 function closed(path) {
   if (OWN_ACCESS.has(String(rules.splitPath(path)[1]).toLowerCase())) return 'own_access';
+  if (OWN_TAPS.test(path)) return 'own_taps';
   if (STAFF_SIGN_IN.test(path)) return 'staff_sign_in';
   const reason = rules.denyReason(path);
   // The last rule checked: a screen that runs something ("/sync") is no look-up, but it is a change.

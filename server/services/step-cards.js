@@ -28,9 +28,17 @@ const STEP_CARDS = {
     attach: ({ procedures }) => require('./bee-wasp-card').attachBeeWaspCards(procedures),
     withCard: (sop) => require('./bee-wasp-card').withBeeWaspCard(sop),
   },
+  termiteInspection: {
+    attach: ({ procedures }) => require('./termite-inspection-card').attachTermiteInspectionCards(procedures),
+    withCard: (sop) => require('./termite-inspection-card').withTermiteInspectionCard(sop),
+  },
   mosquito: {
     attach: ({ procedures }) => require('./mosquito-card').attachMosquitoCards(procedures),
     withCard: (sop, conn, visitId) => require('./mosquito-card').withMosquitoCard(sop, conn, visitId),
+  },
+  trenching: {
+    attach: ({ procedures, visitId, conn }) => require('./trenching-card').attachTrenchingCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./trenching-card').withTrenchingCard(sop, conn, visitId),
   },
   foam: {
     attach: ({ procedures, visitId, conn }) => require('./termite-foam-card').attachFoamCards(procedures, visitId, conn),

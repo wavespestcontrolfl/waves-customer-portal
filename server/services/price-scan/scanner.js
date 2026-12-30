@@ -116,7 +116,6 @@ async function scanProduct(product, vendors, deps = {}) {
       skipped.push({ vendor: vendorLabel(vendor), reason: 'no_candidate' });
       continue;
     }
-    otherPacks.push(...provenPacks(candidate, product));
     // Drop non-USD before verification/opportunity so a CAD/EUR number can't be
     // ranked against the USD baseline and printed as a (false) opportunity.
     const currency = (candidate.currency || 'USD').toUpperCase();
@@ -124,6 +123,7 @@ async function scanProduct(product, vendors, deps = {}) {
       skipped.push({ vendor: vendorLabel(vendor), reason: 'non_usd', detail: currency });
       continue;
     }
+    otherPacks.push(...provenPacks(candidate, product));
     const verdict = verifyMatch(
       {
         name: candidate.name,

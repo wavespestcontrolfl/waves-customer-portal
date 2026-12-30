@@ -2765,6 +2765,30 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "cancel_my_visit": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "external_action",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "change_visit_price": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "internal_write",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "take_visit_payment": {
+    "module": "tech-action-tools.js",
+    "domain": "tech",
+    "kind": "external_action",
+    "role": "technician",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "get_my_cart": {
     "module": "tech-tools.js",
     "domain": "tech",

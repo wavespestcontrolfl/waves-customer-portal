@@ -17,6 +17,12 @@ const READ = {
   stopped: [{ ...SUB, id: "s3", company: "anthropic", name: "Claude", state: "stopped", last: "2035-05-11" }],
   other: [{ company: "openai", name: "ChatGPT credits", amount: 40, last: "2035-06-10" }],
   api: null,
+  credits: [
+    { id: "c1", company: "anthropic", account: "office@example.com", plan: "Big", price: 200, left: 150.5, total: 200, expiresOn: "2035-07-03", notedOn: "2035-06-20", over: false },
+    { id: "c2", company: "gemini", account: "office@example.com", plan: null, price: null, left: 80, total: null, expiresOn: null, notedOn: "2035-06-20", over: false },
+    { id: "c3", company: "openai", account: "old@example.com", plan: "Pro", price: 100, left: 60, total: null, expiresOn: "2035-06-10", notedOn: "2035-06-01", over: true },
+    { id: "c4", company: "openai", account: "bought@example.com", plan: null, price: null, left: 60, total: 100, expiresOn: "2035-06-11", notedOn: "2035-06-01", over: true },
+  ],
 };
 
 beforeEach(() => { clearLastLists?.(); adminFetch.mockReset(); });
@@ -27,8 +33,8 @@ describe("Agents subscriptions", () => {
     adminFetch.mockResolvedValue(READ);
     render(<AgentSubscriptionsTab />);
     const monthly = within(await screen.findByRole("region", { name: "Every month" }));
-    expect(monthly.getByRole("button", { name: /ChatGPT.*Which account\?.*\$200.*Renews Jul 7/ })).toBeInTheDocument();
-    expect(monthly.getByRole("button", { name: /Google One Ultra.*office@example\.com.*\$249\.99.*Was due Jun 18/ })).toBeInTheDocument();
+    expect(monthly.getByRole("button", { name: /ChatGPT.*\$200.*Which account\?.*Renews Jul 7/ })).toBeInTheDocument();
+    expect(monthly.getByRole("button", { name: /Google One Ultra.*\$249\.99.*office@example\.com.*Was due Jun 18/ })).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Not charged again" })).getByText("Last charged May 11")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "56% of the subscription cost goes to Google One" })).toBeInTheDocument();
     expect(screen.queryByText(/API cost/)).toBeNull();
@@ -55,6 +61,43 @@ describe("Agents subscriptions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("this may not have saved");
     expect(screen.getByLabelText("Account")).toHaveValue("typed");
+  });
+
+  it("shows the credit left with the day it was read, and no amount once its day has passed", async () => {
+    adminFetch.mockResolvedValue(READ);
+    render(<AgentSubscriptionsTab />);
+    const credit = within(await screen.findByRole("region", { name: "API credit left" }));
+    expect(credit.getByRole("button", { name: /Claude.*\$150\.50 of \$200.*office@example\.com.*Expires Jul 3.*As of Jun 20/ })).toBeInTheDocument();
+    expect(credit.getByRole("button", { name: /Gemini.*\$80.*As of Jun 20$/ })).toBeInTheDocument();
+    expect(credit.getByRole("button", { name: /ChatGPT.*Renewed Jun 10/ })).not.toHaveTextContent("$60");
+    expect(credit.getByRole("button", { name: /bought@example\.com.*Expired Jun 11/ })).toBeInTheDocument();
+  });
+
+  it("adds, changes and deletes a credit, and asks before it deletes", async () => {
+    adminFetch.mockResolvedValue(READ);
+    render(<AgentSubscriptionsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+    fireEvent.change(screen.getByLabelText("Company"), { target: { value: "gemini" } });
+    fireEvent.change(screen.getByLabelText("Account"), { target: { value: "new@example.com" } });
+    fireEvent.change(screen.getByLabelText("Credit left"), { target: { value: "12.50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(adminFetch).toHaveBeenCalledWith("/admin/agents/credits", { method: "POST", body: JSON.stringify({ company: "gemini", account: "new@example.com", left: "12.50", total: "", expiresOn: "", plan: "", price: "" }) });
+
+    fireEvent.click(screen.getByRole("button", { name: /\$150\.50/ }));
+    expect(screen.getByLabelText("Plan price")).toHaveValue("200");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(adminFetch.mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);
+    const ask = await screen.findByText("Delete this Claude credit for office@example.com?");
+    fireEvent.click(within(ask.closest('[role="dialog"], [role="alertdialog"]')).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/agents/credits/c1", { method: "DELETE" }));
+  });
+
+  it("opens the saved credit of a plan that has no charge in the books", async () => {
+    adminFetch.mockResolvedValue({ ...READ, subscriptions: [{ ...SUB, id: "c1", company: "anthropic", name: "Claude", plan: "Big", account: "office@example.com", creditOnly: true, charges: [] }] });
+    render(<AgentSubscriptionsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Claude Big/ }));
+    expect(screen.getByLabelText("Credit left")).toHaveValue("150.5");
   });
 
   it("says a failed load once, with Retry", async () => {

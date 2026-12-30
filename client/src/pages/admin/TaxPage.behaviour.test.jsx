@@ -177,7 +177,7 @@ it('Add equipment with no purchase date says what is missing beside Save and sen
   fireEvent.change(screen.getByLabelText('Purchase date *'), { target: { value: '' } });
   fireEvent.click(save);
   expect(await screen.findByText('Enter a name, a purchase date and a purchase cost.')).toBeInTheDocument();
-  expect(messageBefore(save)).toHaveTextContent('Enter a name, a purchase date and a purchase cost.');
+  expect(messageBefore(save.parentElement)).toHaveTextContent('Enter a name, a purchase date and a purchase cost.');
   expect(posts()).toHaveLength(0);
 
   fireEvent.change(screen.getByLabelText('Purchase date *'), { target: { value: '2026-11-02' } });

@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ActionFeedback, Badge, Button, Checkbox, Field, Input, SearchInput, Select } from "../../components/ui";
+import { ActionFeedback, Badge, Button, Checkbox, Field, Input, SearchInput, Select, SwitchRow } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { buildKitIndex, pillForLine } from "./bidChecklistKit";
 import { etDatetimeLocalValue } from "../../lib/timezone";
@@ -117,11 +117,12 @@ function Details({ bid, busy, save, onDirtyChange }) {
     onDirtyChange?.("details", dirty);
     return () => onDirtyChange?.("details", false);
   }, [dirty, onDirtyChange]);
-  const set = (key) => (event) => {
+  const put = (key, value) => {
     setUnchanged(false);
     setConflictNote("");
-    setForm((f) => ({ ...f, [key]: event.target.type === "checkbox" ? event.target.checked : event.target.value }));
+    setForm((f) => ({ ...f, [key]: value }));
   };
+  const set = (key) => (event) => put(key, event.target.value);
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <Field id="bid-type" label="Solicitation type">
@@ -144,7 +145,7 @@ function Details({ bid, busy, save, onDirtyChange }) {
         <Field id="bid-walk" label="Site visit or job walk (Eastern time)">
           <Input type="datetime-local" value={form.walk ?? ""} onChange={set("walk")} />
         </Field>
-        <Checkbox id="bid-walk-mandatory" label="Mandatory" checked={!!form.mandatory} onChange={set("mandatory")} />
+        <SwitchRow label="Mandatory" checked={form.mandatory} onChange={(on) => put("mandatory", on)} />
         {bid.job_walk_at && !bid.job_walk_confirmed && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-ui-body text-warn-fg">No reminder until you confirm it.</span>
@@ -296,7 +297,7 @@ function EditRow({ item, busy, onSave, onCancel }) {
       <Field id={`edit-source-${item.id}`} label="Quote or page from the solicitation">
         <Input value={source} maxLength={2000} onChange={(event) => setSource(event.target.value)} />
       </Field>
-      <Checkbox id={`edit-required-${item.id}`} label="Required" checked={required} onChange={(event) => setRequired(event.target.checked)} />
+      <SwitchRow label="Required" checked={required} onChange={setRequired} />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={busy || !label.trim()}>Save</Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>

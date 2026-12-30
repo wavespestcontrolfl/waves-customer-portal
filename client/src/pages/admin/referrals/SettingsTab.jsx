@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useState } from "react";
 import ActionSlider from "../../../components/admin/ActionSlider";
-import { Button, CardBody, Checkbox, Field, Input, Textarea, cn } from "../../../components/ui";
+import { Button, CardBody, Field, Input, SwitchRow, Textarea, cn } from "../../../components/ui";
 import { Empty, ErrorRow, Section } from "./parts";
 
 function settingSections(step2) {
@@ -11,7 +11,7 @@ function settingSections(step2) {
   const long = (key, label) => ({ key, label, type: "textarea" });
   return [
     ["Rewards", [
-      money("referrer_reward_cents", step2 ? "Referrer reward, used only while Step 2 is off" : "Referrer reward"),
+      { ...money("referrer_reward_cents", step2 ? "Referrer reward, used only while Step 2 is off" : "Referrer reward"), wide: step2 },
       money("referee_discount_cents", "Friend discount"),
     ]],
     ...(step2 ? [["Step 2 member credit", [
@@ -55,8 +55,11 @@ function MoneyInput({ cents, onCents, ...rest }) {
   }} />;
 }
 
+// Takes the whole phone row.
+const WIDE = "col-span-2 sm:col-span-1";
+
 function SettingControl({ field: f, value, disabled, onChange }) {
-  if (f.type === "boolean") return <Checkbox label={f.label} checked={Boolean(value)} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />;
+  if (f.type === "boolean") return <div className={WIDE}><SwitchRow label={f.label} checked={value} disabled={disabled} onChange={onChange} /></div>;
   const control = {
     money: () => <MoneyInput cents={value} disabled={disabled} onCents={onChange} />,
     number: () => <Input type="number" min={f.min || 0} step={1} value={value ?? ""} disabled={disabled}
@@ -64,7 +67,7 @@ function SettingControl({ field: f, value, disabled, onChange }) {
     text: () => <Input value={value ?? ""} disabled={disabled} onChange={(e) => onChange(e.target.value)} />,
     textarea: () => <Textarea rows={3} value={value || ""} disabled={disabled} onChange={(e) => onChange(e.target.value)} />,
   }[f.type];
-  return <Field label={f.label}>{control()}</Field>;
+  return <Field label={f.label} className={(f.wide || f.type === "text") ? WIDE : undefined}>{control()}</Field>;
 }
 
 export function SettingsTab({ settings, step2, draft, saving, onDraft, onSave, failed, onRetry }) {
@@ -80,7 +83,7 @@ export function SettingsTab({ settings, step2, draft, saving, onDraft, onSave, f
       : <Button className="w-full sm:w-auto" onClick={() => onDraft({ ...settings })}>Edit</Button>}
     {settingSections(step2).map(([title, items]) => (
       <Section key={title} title={title}>
-        <CardBody className={cn("grid grid-cols-1 gap-4", items[0].type !== "textarea" && "sm:grid-cols-2 lg:grid-cols-3")}>
+        <CardBody className={cn("grid gap-4", items[0].type === "textarea" ? "grid-cols-1" : "grid-cols-2 items-end lg:grid-cols-3")}>
           {items.map((f) => (
             <SettingControl key={`${f.key}-${editing}`} field={f} value={values[f.key]} disabled={!editing || saving}
               onChange={(value) => onDraft({ ...values, [f.key]: value })} />

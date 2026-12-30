@@ -849,7 +849,7 @@ function VisitTimelineSettingsCard({ initial, keep }) {
   };
 
   const reset = async () => {
-    if (!(await ask("Restore visit timeline settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
+    if (!(await ask("Restore visit timeline settings to their defaults? This saves right away and replaces your wording.", RESTORE_DEFAULTS_OPTS))) return;
     setBusy("restore");
     setMessage(null);
     try {
@@ -881,8 +881,8 @@ function VisitTimelineSettingsCard({ initial, keep }) {
         <Toggle checked={config.showTechnicianOnSite !== false} onChange={(value) => update({ showTechnicianOnSite: value })} label="Technician on site" />
         <Toggle checked={config.showCustomerContact !== false} onChange={(value) => update({ showCustomerContact: value })} label="Customer contact detail" />
         <Toggle checked={config.showReportGenerated === true} onChange={(value) => update({ showReportGenerated: value })} label="Report generated detail" />
-        <Toggle checked={config.showDuration === true} onChange={(value) => update({ showDuration: value })} label="Duration when reliable" />
-        <Field label="Minimum reliable duration (minutes)" className="my-3 max-w-xs">
+        <Toggle checked={config.showDuration === true} onChange={(value) => update({ showDuration: value })} label="Time on site" />
+        <Field label="Shortest time to show (minutes)" className="my-3 max-w-xs">
           <Input
             type="number" inputMode="numeric"
             min="1"
@@ -890,7 +890,7 @@ function VisitTimelineSettingsCard({ initial, keep }) {
             onChange={(event) => update({ minimumDurationMinutes: event.target.value === "" ? "" : Number(event.target.value) })}
           />
         </Field>
-        <Toggle checked={config.showTimingNoteWhenDurationUnavailable !== false} onChange={(value) => update({ showTimingNoteWhenDurationUnavailable: value })} label="Timing note when duration is unavailable" />
+        <Toggle checked={config.showTimingNoteWhenDurationUnavailable !== false} onChange={(value) => update({ showTimingNoteWhenDurationUnavailable: value })} label="Note when time on site is missing or too short" />
         <Toggle checked={config.showDataSourceNote !== false} onChange={(value) => update({ showDataSourceNote: value })} label="Data source note" />
         <Field label="Data source note text" className="mt-3">
           <Textarea
@@ -1816,7 +1816,7 @@ function ServiceCoverageSettingsTab({ initial, defaults, keep }) {
   };
 
   const reset = async () => {
-    if (!(await ask("Restore service coverage settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
+    if (!(await ask("Restore service coverage settings to their defaults? This saves right away and replaces your wording.", RESTORE_DEFAULTS_OPTS))) return;
     setBusy("restore");
     setMessage(null);
     try {
@@ -1906,7 +1906,7 @@ function ServiceCoverageSettingsTab({ initial, defaults, keep }) {
             <CardHeader><CardTitle>Map privacy and notes</CardTitle></CardHeader>
             <CardBody>
             <div className="max-w-xs">
-              <Field label="Map precision">
+              <Field label="Map">
                 <Select
                   value={config.mapPrecisionMode === "hidden" ? "hidden" : "exact"}
                   onChange={(event) => update({ mapPrecisionMode: event.target.value })}
@@ -1916,7 +1916,7 @@ function ServiceCoverageSettingsTab({ initial, defaults, keep }) {
                 </Select>
               </Field>
             </div>
-            <Toggle checked={config.showInaccessibleReasonsToCustomer !== false} onChange={(value) => update({ showInaccessibleReasonsToCustomer: value })} label="Show inaccessible reasons" />
+            <Toggle checked={config.showInaccessibleReasonsToCustomer !== false} onChange={(value) => update({ showInaccessibleReasonsToCustomer: value })} label="Show why an area couldn’t be reached" />
             </CardBody>
           </Card>
 

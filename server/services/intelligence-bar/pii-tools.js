@@ -26,6 +26,9 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'message_office',
   'add_customer',
   'book_visit',
+  'cancel_my_visit',
+  'change_visit_price',
+  'take_visit_payment',
   'remember_customer_decision',
   // cancel_plan previews/results echo the customer's name and free-text note.
   'cancel_plan',

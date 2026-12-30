@@ -181,12 +181,19 @@ it('keeps saved bid details visible but read-only after the gate is disabled', a
   expect(payload.proposal).not.toHaveProperty('validThrough');
 });
 
+// Email is on when the window opens; Text goes off when there is a phone to text.
+const emailAlone = async () => {
+  const text = await screen.findByRole('switch', { name: 'Text', exact: true });
+  if (text.getAttribute('aria-checked') === 'true') fireEvent.click(text);
+  expect(screen.getByRole('switch', { name: 'Email', exact: true })).toBeChecked();
+};
+
 it('saves edits before review and sends only the explicitly reviewed channel/version', async () => {
   mount();
   fireEvent.change(await screen.findByDisplayValue('Synthetic proposal'), { target: { value: 'Revised proposal' } });
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
   await screen.findByRole('dialog');
-  fireEvent.click(await screen.findByLabelText('Email'));
+  await emailAlone();
   expect(calls.filter((call) => call.url.endsWith('/send'))).toHaveLength(0);
   expect(calls.findIndex((call) => call.method === 'PUT')).toBeLessThan(calls.findIndex((call) => call.url.endsWith('/send-preview')));
   fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
@@ -202,7 +209,7 @@ it('keeps the form read-only while the reload after a send runs, then opens it a
   mount();
   await screen.findByDisplayValue('Synthetic proposal');
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
-  fireEvent.click(await screen.findByLabelText('Email'));
+  await emailAlone();
   let release; let reloading = false;
   holdNextGet = () => new Promise((resolve) => { reloading = true; release = resolve; });
   fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
@@ -219,7 +226,7 @@ it('keeps a changed saved offer blocked and cancel sends nothing', async () => {
   saved.proposal.commercialTerms = { initialTermMonths: 12 };
   mount(); await screen.findByDisplayValue('Synthetic proposal'); previewVersion = 'concurrent-version';
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
-  fireEvent.click(await screen.findByLabelText('Email'));
+  await emailAlone();
   expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(calls.filter((call) => call.url.endsWith('/send'))).toHaveLength(0);
@@ -475,7 +482,7 @@ it('arms beforeunload and leave guard when dirty and preserves the editor if pos
   expect(screen.getByDisplayValue('Dirty proposal')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
-  fireEvent.click(await screen.findByLabelText('Email'));
+  await emailAlone();
   holdNextGet = async () => { throw new Error('Transient reload failure'); };
   fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
   expect(await screen.findByText(/Saved, but could not refresh the proposal: Transient reload failure/)).toBeInTheDocument();

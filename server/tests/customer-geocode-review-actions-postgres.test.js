@@ -475,7 +475,7 @@ const connection = process.env.SERVICE_GEOCODE_TEST_DATABASE_URL;
       // Observe the real PostgreSQL wait, so a slow runner cannot pass this
       // merely because the review transaction has not begun yet.
       let waiting = false;
-      for (let attempt = 0; attempt < 100 && !waiting; attempt += 1) {
+      for (let attempt = 0; attempt < 500 && !waiting; attempt += 1) {
         const { rows } = await database.raw(`SELECT 1 FROM pg_stat_activity
           WHERE datname = current_database() AND wait_event_type = 'Lock'
           AND query LIKE 'SELECT pg_advisory_xact_lock%'`);

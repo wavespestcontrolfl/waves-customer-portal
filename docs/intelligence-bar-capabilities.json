@@ -1559,7 +1559,7 @@
       "module": "OwedCommitmentsSummary.jsx",
       "ui": {
         "file": "client/src/components/admin/OwedCommitmentsSummary.jsx",
-        "line": 65,
+        "line": 70,
         "handler": "act"
       },
       "operation": {
@@ -1570,10 +1570,10 @@
       "baselineFingerprint": "g5dj8G4Sew5CvboT2jTjrsB68XE5SYi8osWVeZTdA0o",
       "status": "reviewed_exception",
       "baselineSource": "1bd165d6fd9174901e679b1eb843d472a2c4df37",
-      "reviewedFingerprint": "92rF_ncXAJ7NQ1RGO9E36aw5l80Dq8ALpICZ8cnyErs",
+      "reviewedFingerprint": "XIrKjA_6hQqEwCxAGrad0x5nEZF_3Fn7kmKoqPm2mGg",
       "exception": {
-        "review": "PR #4235 call follow-through release, 2026-09-09: request and route traced in-session; 109 backend tests plus PostgreSQL callback CAS and shared office/technician browser scenarios.",
-        "reason": "Existing staff commitment editor now submits the displayed row updated_at as expected_at to the same PATCH endpoint. This binds the existing human action to the reviewed version and refuses stale callback changes; it adds no operation or permission. The callback flow is an explicit staff decision. Intelligence Bar action support remains unverified; this exception covers only the version-bound request, with no tool parity claim."
+        "review": "PR #12191 every promise has a date and an ending, 2026-12-30: request and route traced in-session; 3,681 server unit tests, 202 PostgreSQL tests and 148 client tests, plus each ending tried on the running app.",
+        "reason": "The same staff commitment editor and PATCH endpoint, still bound to the displayed row by expected_at. The body now also carries how a Waves promise ended (the proof, or why it was not needed) or its new date, which the server requires; it adds no permission. Intelligence Bar action support remains unverified; this exception covers only this request, with no tool parity claim."
       }
     },
     {
@@ -6068,7 +6068,7 @@
       "module": "OwedTabV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/OwedTabV2.jsx",
-        "line": 140,
+        "line": 425,
         "handler": "act"
       },
       "operation": {
@@ -6078,10 +6078,10 @@
       },
       "baselineFingerprint": "ngh9F-n6Df9JAXWhBK0RVLU9X9Y0fiF45tKEJ6LIaME",
       "status": "reviewed_exception",
-      "reviewedFingerprint": "dbvDT_OMwHKv0mpTy-DvvfSQVKwVRpw8LsB4fEEzkfc",
+      "reviewedFingerprint": "B5wZE5RcSLEPFSh23KNQF3fJCJKsZkP0gdgfwpQ-2LU",
       "exception": {
-        "review": "PR #4235 call follow-through release, 2026-09-09: request and route traced in-session; 109 backend tests plus PostgreSQL callback CAS and shared office/technician browser scenarios.",
-        "reason": "Existing staff commitment editor now submits the displayed row updated_at as expected_at to the same PATCH endpoint. This binds the existing human action to the reviewed version and refuses stale callback changes; it adds no operation or permission. The callback flow is an explicit staff decision. Intelligence Bar action support remains unverified; this exception covers only the version-bound request, with no tool parity claim."
+        "review": "PR #12191 every promise has a date and an ending, 2026-12-30: request and route traced in-session; 3,681 server unit tests, 202 PostgreSQL tests and 148 client tests, plus each ending tried on the running app.",
+        "reason": "The same staff commitment editor and PATCH endpoint, still bound to the displayed row by expected_at. The body now also carries how a Waves promise ended (the proof, or why it was not needed) or its new date, which the server requires; it adds no permission. Intelligence Bar action support remains unverified; this exception covers only this request, with no tool parity claim."
       }
     },
     {
@@ -14960,7 +14960,7 @@
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 98,
+        "line": 181,
         "handler": "act"
       },
       "operation": {
@@ -14970,10 +14970,10 @@
       },
       "baselineFingerprint": "ngh9F-n6Df9JAXWhBK0RVLU9X9Y0fiF45tKEJ6LIaME",
       "status": "reviewed_exception",
-      "reviewedFingerprint": "dbvDT_OMwHKv0mpTy-DvvfSQVKwVRpw8LsB4fEEzkfc",
+      "reviewedFingerprint": "B5wZE5RcSLEPFSh23KNQF3fJCJKsZkP0gdgfwpQ-2LU",
       "exception": {
-        "review": "PR #4235 call follow-through release, 2026-09-09: request and route traced in-session; 109 backend tests plus PostgreSQL callback CAS and shared office/technician browser scenarios.",
-        "reason": "Existing staff commitment editor now submits the displayed row updated_at as expected_at to the same PATCH endpoint. This binds the existing human action to the reviewed version and refuses stale callback changes; it adds no operation or permission. The callback flow is an explicit staff decision. Intelligence Bar action support remains unverified; this exception covers only the version-bound request, with no tool parity claim."
+        "review": "PR #12191 every promise has a date and an ending, 2026-12-30: request and route traced in-session; 3,681 server unit tests, 202 PostgreSQL tests and 148 client tests, plus each ending tried on the running app.",
+        "reason": "The same staff commitment editor and PATCH endpoint, still bound to the displayed row by expected_at. The body now also carries how a Waves promise ended (the proof, or why it was not needed) or its new date, which the server requires; it adds no permission. Intelligence Bar action support remains unverified; this exception covers only this request, with no tool parity claim."
       }
     },
     {

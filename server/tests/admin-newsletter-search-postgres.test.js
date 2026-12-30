@@ -154,6 +154,20 @@ postgres('Newsletter admin search and answers (real Postgres)', () => {
     expect(await statusOf('casey')).toBe('active');
   });
 
+  test('a name is corrected for the address on the screen; the address and the unsubscribe stay', async () => {
+    const [row] = await db('newsletter_subscribers')
+      .insert({ email: address('drew'), first_name: 'Drewq', status: 'unsubscribed', source: 'public_form', unsubscribed_at: new Date(Date.now() - 3 * DAY) }).returning('*');
+    const rename = (id, body) => call('PATCH', `/admin/newsletter/subscribers/${id}`, body);
+    const names = { firstName: ' Drewfixed ', lastName: `Sample${tag}` };
+    expect((await rename(row.id, { email: address('blake'), ...names })).status).toBe(409);
+    expect((await rename(row.id, { email: row.email })).status).toBe(400);
+    expect((await rename('x', { email: row.email, ...names })).status).toBe(400);
+    expect((await rename(row.id, { email: row.email, ...names, firstName: 'x'.repeat(101) })).status).toBe(400);
+    expect((await rename(row.id, { email: row.email, ...names })).status).toBe(200);
+    const after = await db('newsletter_subscribers').where({ id: row.id }).first();
+    expect(after).toMatchObject({ first_name: 'Drewfixed', email: row.email, status: 'unsubscribed', unsubscribed_at: row.unsubscribed_at });
+  });
+
   test('an unsubscribe names the address it was meant for and keeps an earlier date', async () => {
     const row = await db('newsletter_subscribers').where({ email: address('avery') }).first();
     const unsubscribe = (id, email) => call('DELETE', `/admin/newsletter/subscribers/${id}`, email ? { email } : undefined);

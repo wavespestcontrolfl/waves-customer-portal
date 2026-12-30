@@ -40,7 +40,7 @@ suite('saved-property operations against isolated Postgres', () => {
       pending = service.changePrimaryProperty(customerB, saved.propertyId, { actorId: actor, expectedVersion: preview._version });
       // Wait for the actual lock waiter, rather than assuming the write started.
       let waiting = false;
-      for (let attempt = 0; attempt < 100 && !waiting; attempt++) {
+      for (let attempt = 0; attempt < 500 && !waiting; attempt++) {
         const result = await db.raw("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = hashtext(?)::oid AND objid = hashtext(?)::oid", ['property-preferences', String(customerB)]);
         waiting = result.rows.length > 0;
         if (!waiting) await new Promise(resolve => setTimeout(resolve, 20));

@@ -333,13 +333,13 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     mount();
     // prop-1 is the default address, and the quote was priced for it.
     await linked();
-    const radio = (id) => document.querySelector(`input[name="booking-property"][value="${id}"]`);
-    await waitFor(() => expect(radio('prop-2')).not.toBeNull());
-    fireEvent.click(radio('prop-2'));
+    const address = (id) => screen.queryAllByRole('switch', { name: /^Service address/ })[id === 'prop-1' ? 0 : 1] || null;
+    await waitFor(() => expect(address('prop-2')).not.toBeNull());
+    fireEvent.click(address('prop-2'));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Link it' })).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
     expect(screen.queryByText('Quarterly Lawn Care')).toBeNull();
-    fireEvent.click(radio('prop-1'));
+    fireEvent.click(address('prop-1'));
     expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
   });
 

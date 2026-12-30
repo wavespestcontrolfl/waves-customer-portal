@@ -690,7 +690,8 @@ router.post('/calls/:id/commitments', requireCommitmentsEnabled, async (req, res
   }
 });
 
-// PATCH /commitments/:id — confirm / dismiss / fulfill / reopen / edit. A
+// PATCH /commitments/:id — confirm / dismiss / fulfill / reopen / edit / move
+// (what each ending of a Waves promise needs: promise-endings.js). A
 // human verdict is recorded on the row and survives every reprocess.
 // Staff-wide: settling a promise is the office's daily work.
 router.patch('/commitments/:id', async (req, res, next) => {
@@ -714,33 +715,39 @@ router.patch('/commitments/:id', async (req, res, next) => {
       : await ownsCall(req, existing.call_log_id))) {
       return res.status(404).json({ error: 'Commitment not found' });
     }
+    const { readEnding, withMoveRecord } = require('../services/promise-endings');
+    const asked = readEnding(req.body, existing);
+    const { action, ending, due_at, due_type } = asked;
+    const save = (update) => withMoveRecord(db, asked, { id: req.params.id, actorId: req.technicianId || null }, update);
     if (existing.sms_log_id || existing.email_id) {
       if (!UUID_RE.test(String(req.body?.customer_id || ''))) return res.status(400).json({ error: 'customer_id must be a UUID' });
       const row = await applySmsCommitmentUpdate(db, req.params.id, {
-        customerId: req.body.customer_id, action: req.body.action, note: req.body.note, reviewedBy: req.technicianId || null,
+        customerId: req.body.customer_id, action, note: req.body.note, ending, reviewedBy: req.technicianId || null,
       });
       return res.json(await promisesForLogin(req, { commitment: row }));
     }
     if (!isEnabled('callCommitments')) return res.status(409).json({ error: 'Call commitments are disabled', code: 'COMMITMENTS_DISABLED' });
     const callbacks = require('../services/callback-cards');
     if (callbacks.enabled() && existing.kind === 'callback' && existing.party === 'waves') {
-      const commitment = await callbacks.actOnCallback(db, req.params.id, {
-        action: req.body?.action, actorId: req.technicianId, expectedAt: req.body?.expected_at,
-        description: req.body?.description, due_at: req.body?.due_at, note: req.body?.note, snooze: req.body?.snooze,
-      });
+      const commitment = await save((conn) => callbacks.actOnCallback(conn, req.params.id, {
+        action, ending, actorId: req.technicianId, expectedAt: req.body?.expected_at,
+        description: req.body?.description, due_at, note: req.body?.note, snooze: req.body?.snooze,
+      }));
       return res.json(await promisesForLogin(req, { commitment }));
     }
     const { applyHumanUpdate } = require('../services/call-commitments');
-    const row = await applyHumanUpdate(db, req.params.id, {
-      action: req.body?.action,
+    const row = await save((conn) => applyHumanUpdate(conn, req.params.id, {
+      action,
+      ending,
       description: req.body?.description,
-      due_at: req.body?.due_at,
+      due_at,
+      dueType: due_type,
       note: req.body?.note,
       reviewedBy: req.technicianId || null,
-      // A Reopen acts on the version the office was shown (the Owed tab's
-      // closed-automatically list): a newer verdict answers 409.
-      ...(req.body?.action === 'reopen' && req.body?.expected_at ? { expectedAt: req.body.expected_at } : {}),
-    });
+      // A Reopen or a move acts on the version the office was shown (the Owed
+      // tab): a newer verdict answers 409.
+      ...((action === 'reopen' || asked.moved) && req.body?.expected_at ? { expectedAt: req.body.expected_at } : {}),
+    }));
     res.json(await promisesForLogin(req, { commitment: row }));
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });

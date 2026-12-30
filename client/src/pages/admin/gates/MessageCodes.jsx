@@ -131,7 +131,7 @@ function CodeRow({ row, onOpen, onChanged }) {
   const link = () => (maybe ? send('Link', () => linkCode(id, maybe.id), 'Not linked.') : onOpen());
   const [first, act] = customerId ? ['Save', save] : ['Link', link];
   const who = whoOf(row);
-  const dismiss = () => send('Dismiss', () => dismissCode(id), 'Not dismissed.', () => ask(`Dismiss the code from ${who}?`, { confirmLabel: 'Dismiss' }));
+  const dismiss = () => send('Dismiss', () => dismissCode(id), 'Not dismissed.', () => ask(`Dismiss the code from ${who}? It won't be saved.`, { confirmLabel: 'Dismiss' }));
   return (
     <OpenRow name={who} value={code} onOpen={onOpen} expanded
       note={<>
