@@ -16647,8 +16647,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
               await mergeRecordNotesKeys(record.id, droppedDelta);
             }
             let smsResult = throwIfDeliveryUnverified(await StopTextHold.sendOrHold(sendInput, {
-              payLink: [invoiceCreated, payUrl, allowCompletionInvoiceLink].every(Boolean),
-              send: async () => await sendCustomerMessage(sendInput),
+              payLink: [invoiceCreated, payUrl, allowCompletionInvoiceLink].every(Boolean), send: async () => await sendCustomerMessage(sendInput),
             }));
             if (smsResult.channel === 'push') {
               sentSmsChannel = 'push';
