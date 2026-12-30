@@ -326,6 +326,7 @@
  *   GATE_GLASSES_COMMANDS=true (needs GATE_IB_PLATFORM; commands spoken into the glasses while the iPhone is locked, owner "yes" 2026-12-21, and "Yes." 2026-12-24 to the pass. It has a gate because it adds a way in without a staff sign-in and because a long answer is a paid model call: POST /api/glasses/command runs the words through the Intelligence Bar as spoken words, so every change is a confirm card, and the owner's iPhone holds a pass (services/glasses-pass.js) that opens the two glasses doors only and ends at sign-out, a password change, or a week without opening the app. Long answers share the $25 a month limit of voice-spend.js, with the last $2 kept for the short path. Read at call time via glassesCommandsLive(), strict 'true', dark by default; off = the doors answer 404 and no pass is given out. Kill: unset.)
  *   GATE_GLASSES_PRESS_FINISH=true (needs GATE_GLASSES_COMMANDS and GATE_IB_COMPLETE_VISIT; owner "Yes." 2026-12-28 to a double press that finishes a visit and sends the report and the bill: Waves reads the whole completion card aloud in the glasses and pressing twice within 15 seconds confirms it, with the iPhone locked. It has a gate because it messages the customer and can bill or charge a saved card. So does a photo label (GATE_IB_LABEL_PHOTO). Every other card, a card too long to read aloud and a product over its visit limit still wait on the phone. Read at call time via glassesPressFinishLive(), strict 'true', dark by default; off = no card takes a press. Kill: unset.)
  *   GATE_GLASSES_ANSWERS=true (needs GATE_GLASSES_COMMANDS; owner "Yes, add 3 through 8." 2026-12-28: his next stop, one customer's stop and the last visit are answered aloud in the glasses, in sentences made by code (services/glasses-answers.js). It has a gate because people nearby can hear a customer's name and visit. Codes, balances, prices, phone numbers and staff notes are never said. No new model call, inside the $25 monthly limit. Read at call time via glassesAnswersLive(), strict 'true', dark by default; off = those answers wait on the phone. Kill: unset.)
+ *   GATE_GLASSES_READING=true (needs GATE_GLASSES_COMMANDS; owner "Yes, build the reading aloud" 2026-12-29: a product's rate, mix and safety gear, the steps of a protocol visit and how to recognize a pest are read aloud in the glasses, in sentences made by code from the lookup (services/glasses-reading.js). It has a gate because a rate heard wrong can be mixed wrong: product, use and limits are always named, and an unclear question gets no rate. No new model call, inside the $25 monthly limit. Read at call time via glassesReadingLive(), strict 'true', dark by default; off = those answers wait on the phone. Kill: unset.)
  *   GATE_GLASSES_PHOTOS=true (needs GATE_GLASSES_COMMANDS and app 1.17; owner "Yes." 2026-12-28 to the locked iPhone sending glasses photos to his own open visits: POST /api/glasses/photo takes one JPEG with the glasses pass and puts it on the visit as the open page does, never on a finished visit or on another technician's. It has a gate because it adds something the pass can do. No model, no message, no charge. Read at call time via glassesPhotosLive(), strict 'true', dark by default; off = that door answers 404 and photos wait on the iPhone for the open page, as before. Kill: unset.)
  *   GATE_GLASSES_SOS=true (needs GATE_GLASSES_COMMANDS; owner "Yes, add 3 through 8." 2026-12-28: "SOS", "emergency" or "call 911" said into the glasses raises the same office bell alert as the SOS button on the phone (services/tech-sos-alert.js), and "cancel SOS" or "false alarm" closes the ones he raised by voice. Heard by code before any model, so no paid call and no monthly limit. The alert shows where the iPhone was when the app sent it (owner 2026-12-28). It has a gate because a misheard word rings the office. It calls, texts and emails nobody, never 911, and says so. Read at call time via glassesSosLive(), strict 'true', dark by default; off = the words go to the Intelligence Bar like any other. Kill: unset.)
  *   GATE_IB_ACCEPT_ESTIMATE=true (the Intelligence Bar's accept_estimate marks one sent or viewed estimate accepted from the bar, exactly as the estimate page's Mark accepted does (same handler, same conversion), always behind a confirm card that shows the service lines, the monthly bill before and after, the billing lane and tier, and every customer message; owner ruling 2026-10-07 Q5. Read at call time via ibAcceptEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
@@ -4806,6 +4807,8 @@ const gates = {
   glassesPressFinish: process.env.GATE_GLASSES_PRESS_FINISH === 'true',
   // Stop answers said aloud. For logGateStatus only; the call-time reader is glassesAnswersLive() below.
   glassesAnswers: process.env.GATE_GLASSES_ANSWERS === 'true',
+  // Rates, steps and pest ID read aloud. For logGateStatus only; the call-time reader is glassesReadingLive() below.
+  glassesReading: process.env.GATE_GLASSES_READING === 'true',
   // A spoken SOS from the glasses. For logGateStatus only; the call-time reader is glassesSosLive() below.
   glassesSos: process.env.GATE_GLASSES_SOS === 'true',
   // Intelligence Bar move of a recurring-plan visit together with its later visits (gap #22): the card lists every
@@ -5558,6 +5561,11 @@ function glassesPressFinishLive() {
 // GATE_GLASSES_ANSWERS read at CALL time: strict `=== 'true'`, dark. People nearby can hear what is said. Kill: unset.
 function glassesAnswersLive() {
   return process.env.GATE_GLASSES_ANSWERS === 'true' && glassesCommandsLive();
+}
+
+// GATE_GLASSES_READING read at CALL time: strict `=== 'true'`, dark. A rate heard wrong can be mixed wrong. Kill: unset.
+function glassesReadingLive() {
+  return process.env.GATE_GLASSES_READING === 'true' && glassesCommandsLive();
 }
 
 // GATE_GLASSES_PHOTOS read at CALL time: strict `=== 'true'`, dark. The locked iPhone puts a photo on an open visit. Kill: unset.
@@ -8232,6 +8240,7 @@ module.exports.glassesCommandsLive = glassesCommandsLive;
 // GATE_GLASSES_PRESS_FINISH reader, on its own line.
 module.exports.glassesPressFinishLive = glassesPressFinishLive;
 module.exports.glassesAnswersLive = glassesAnswersLive;
+module.exports.glassesReadingLive = glassesReadingLive;
 module.exports.glassesPhotosLive = glassesPhotosLive;
 module.exports.glassesSosLive = glassesSosLive;
 // GATE_IB_ACCEPT_ESTIMATE reader, on its own line.

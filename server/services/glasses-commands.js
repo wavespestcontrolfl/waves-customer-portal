@@ -225,7 +225,7 @@ async function run(holder, { id, words, visitId, photoAt, lateFrom, place }) {
   } catch (err) {
     logger.error(`[glasses-commands] command failed (${err.code || err.name || 'error'})`);
   }
-  const answer = await require('./glasses-answers').answerAloud(holder, answered)
+  const answer = await require('./glasses-answers').answerAloud(holder, answered, words)
     .catch((err) => logger.warn(`[glasses-commands] no sentence made (${err.code || err.name || 'error'})`)) || spokenAnswer(answered.body, answered.status);
   const taskId = answered.body.taskId || wallet.taskId;
   if (await cameTooLate(holder, earlier, answer, answered.body.pendingActions)) return sayAgain({ seq: row.seq, words, lateFrom, startedAt, taskId });

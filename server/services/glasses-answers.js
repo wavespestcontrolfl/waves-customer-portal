@@ -13,7 +13,8 @@ const { executeTechTool } = require('./intelligence-bar/tech-tools');
 const { redactFreeTextAccessCodes } = require('./technician-visit-scope');
 const { TERMINAL_APPOINTMENT_STATUSES } = require('./intelligence-bar/proposal-pins');
 const { longDay } = require('./intelligence-bar/voice-fields');
-const { glassesAnswersLive } = require('../config/feature-gates');
+const { glassesAnswersLive, glassesReadingLive } = require('../config/feature-gates');
+const { READING } = require('./glasses-reading');
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { visitHoldLive } = require('./visit-hold');
@@ -152,25 +153,35 @@ function fitted({ parts, onPhone = false }) {
 
 const onlyLookedUp = (steps) => steps.every(({ tool }) => tool === DISCOVERY_TOOL.name || actions.get(tool)?.kind === 'read');
 
-/** The answer of the last lookup in code-made words, or null: then the bar's own rules decide what is said. */
-async function answerAloud(holder, { status, body }) {
+/** The lookups that have a sentence now: his stops and the reading each have a switch. */
+const spokenNow = () => [...(glassesAnswersLive() ? Object.keys(ANSWERS) : []), ...(glassesReadingLive() ? Object.keys(READING) : [])];
+
+/** The answer of the last lookup in code-made words, or null: then the bar's own rules decide what is said. `words` = his. */
+async function answerAloud(holder, { status, body }, words = '') {
   const steps = body?.toolActivity;
-  if (!glassesAnswersLive() || status >= 400 || !Array.isArray(steps) || body.modelFailure || body.spokenLimit || body.pendingActions?.length) return null;
+  if (status >= 400 || !Array.isArray(steps) || body.modelFailure || body.spokenLimit || body.pendingActions?.length) return null;
   const last = steps.at(-1);
-  if (last?.status !== 'done' || !Object.hasOwn(ANSWERS, last.tool) || !onlyLookedUp(steps)) return null;
-  return wordsFor(last.tool, body.structuredData, holder);
+  if (last?.status !== 'done' || !spokenNow().includes(last.tool) || !onlyLookedUp(steps)) return null;
+  return wordsFor(last.tool, body.structuredData, { holder, words });
 }
 
-async function wordsFor(action, result, holder) {
+async function wordsFor(action, result, { holder, words }) {
   if (!result || result.error || result.choices) return null;
-  const made = await ANSWERS[action](result, holder);
-  const answer = made && fitted(made);
+  const reads = Object.hasOwn(READING, action);
+  const made = reads ? READING[action](result, words) : await ANSWERS[action](result, holder);
+  const answer = made && !reads ? fitted(made) : made;
   return answer && { outcome: 'answered', asksAloud: false, action, ...answer };
 }
 
 /** For a spoken request: the lookups it starts with, so no step is paid for finding them, and what the model is told of them. */
-const spokenLookups = (req) => (req.spokenBudget && glassesAnswersLive() ? Object.keys(ANSWERS) : []);
-const lookupNote = (req) => (spokenLookups(req).length
-  ? '\nThese answers are read aloud for you, so for such a question make one of them your last lookup: get_my_route (his next stop, how many are left), get_stop_details (one customer\'s stop, pets, access), get_service_history (the last visit and what was used).' : '');
+const spokenLookups = (req) => (req.spokenBudget ? spokenNow() : []);
+const ABOUT = {
+  get_my_route: 'his next stop, how many are left', get_stop_details: 'one customer\'s stop, pets, access', get_service_history: 'the last visit and what was used',
+  get_product_info: 'one product\'s rate, mix, safety gear, when people and pets may be back', get_protocol: 'the steps or safety rules of a visit', search_knowledge_base: 'how to recognize a pest',
+};
+function lookupNote(req) {
+  const lookups = spokenLookups(req).map((name) => `${name} (${ABOUT[name]})`);
+  return lookups.length ? `\nThese answers are read aloud for you, so for such a question make one of them your last lookup: ${lookups.join(', ')}.` : '';
+}
 
 module.exports = { answerAloud, spokenLookups, lookupNote };

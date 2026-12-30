@@ -1,0 +1,81 @@
+/** Rates, steps, safety gear and pest ID read aloud in the glasses (services/glasses-reading.js). No database. */
+const { READING } = require('../services/glasses-reading');
+
+const product = (over, words) => READING.get_product_info({ name: 'Fixture SC', uses: [], safety: { ppe: 'Gloves and eyewear.', reentry: 'Keep pets off until dry.' }, ...over }, words);
+const use = (name, rate = '10 g per gallon of water', over = {}) => ({ use: name, rates: [{ rate }], ...over });
+const plan = (visits, over) => ({ protocol: { name: 'Fixture Protocol', visits, ...over } });
+const steps = (result, words) => READING.get_protocol(result, words);
+
+describe('a rate', () => {
+  test('the start rate first, then the amount asked for, the limits; the other steps when they fit', () => {
+    const uses = [{ use: 'Armyworms, lawn', water: '2 gal per 1,000 sq ft', note: 'At most 1 fl oz per 1,000 sq ft a year.', rates: [
+      { step: 'Low', rate: '0.18 fl oz per 1,000 sq ft' }, { step: 'Medium', start_here: true, rate: '0.22 fl oz per 1,000 sq ft', amount: '0.66 fl oz', water_gal: 6, covers_sqft: 3000 }] }];
+    expect(product({ uses }, 'armyworms on 3000 feet')).toEqual({ ends: 'phone', say: 'Fixture SC, Armyworms, lawn: start at 0.22 fluid ounces per 1,000 square feet. '
+      + 'That is 0.66 fluid ounces in 6 gallons, for 3000 square feet. At most 1 fluid ounce per 1,000 square feet a year. Water: 2 gallons per 1,000 square feet. More is on your phone.' });
+  });
+  test.each([
+    ['the pest is not named', 'rate for this one'],
+    ['the pest is one the label leaves out', 'brown recluse spiders'],
+    ['only a general word fits', 'bed bugs'],
+  ])('no rate is said when %s', (_label, words) => {
+    const { say, ends } = product({ uses: [use('Ants'), use('Spiders (not brown recluse)', '30 g per gallon of water'), use('Chinch bugs')] }, words);
+    expect(say).toBe('Fixture SC has 3 rates. Ask again and say which. Ants. Spiders (not brown recluse). Chinch bugs. More is on your phone.');
+    expect(ends).toBe('phone');
+  });
+  test('the longer name wins, and the place decides between two of one pest', () => {
+    expect(product({ uses: [use('Ants'), use('Carpenter ants', '20 g per gallon of water')] }, 'carpenter ants').say).toBe('Fixture SC, Carpenter ants: 20 grams per gallon of water.');
+    const both = [use('Fleas, lawn', '1 oz per gallon of water'), use('Fleas, inside', '2 oz per gallon of water')];
+    expect(product({ uses: both }, 'fleas inside').say).toBe('Fixture SC, Fleas, inside: 2 ounces per gallon of water.');
+    expect(product({ uses: both }, 'fleas').say).toMatch(/^Fixture SC has 2 rates for that\. Ask again/);
+  });
+  test('a limit that does not fit is told of', () => {
+    expect(product({ uses: [use('Ants', undefined, { note: 'x'.repeat(300) })] }, 'ants')).toEqual({ say: 'Fixture SC, Ants: 10 grams per gallon of water. More is on your phone.', ends: 'phone' });
+  });
+  test('a product we no longer use has none', () => {
+    expect(product({ uses: [use('Ants')], not_used: 'x' }, 'ants').say).toBe('We no longer use Fixture SC.');
+  });
+});
+
+test('safety gear and re-entry; pets in a rate question do not change the subject', () => {
+  expect(product({}, 'what do I wear').say).toBe('Fixture SC: Gloves and eyewear. Keep pets off until dry.');
+  expect(product({}, 'when can the dog and kids go back').say).toBe('Fixture SC: Keep pets off until dry.');
+  expect(product({ uses: [use('Fleas')] }, 'how much for fleas where pets rest').say).toMatch(/10 grams/);
+  expect(product({ safety: {} }, 'what gloves')).toBeNull();
+});
+
+describe('a protocol', () => {
+  const roach = plan([{ month: 'Any', primary: 'German Roach Treatment\nInspect' }, { month: 'Any', primary: 'Vehicle German Roach Treatment\nAsk where it parks' }]);
+  test('the visit he named; not one of two that fit the same', () => {
+    expect(steps(roach, 'german roach steps').say).toBe('German Roach Treatment. Inspect.');
+    expect(steps(roach, 'vehicle german roach').say).toBe('Vehicle German Roach Treatment. Ask where it parks.');
+    const fleas = plan([{ month: 'Any', primary: 'Flea Treatment 1\nA' }, { month: 'Any', primary: 'Flea Treatment 2 (day 14)\nB', secondary: 'C' }]);
+    expect(steps(fleas, 'flea treatment').say).toMatch(/^Fixture Protocol has 2 visits\. Ask again/);
+    expect(steps(fleas, 'flea treatment 2')).toEqual({ say: 'Flea Treatment 2 (day 14). B. More is on your phone.', ends: 'phone' });
+  });
+  test('by month: the one he said, else this month in Florida', () => {
+    jest.useFakeTimers({ now: new Date('2027-02-01T02:00:00Z') });
+    const lawn = plan([{ month: 'Jan', primary: 'LESCO 24-0-11 — 2-3 lb/1,000 sq ft ($17.16)' }, { month: 'Feb', primary: 'Nothing' }]);
+    expect(steps(lawn, 'lawn steps').say).toBe('Fixture Protocol, January. LESCO 24-0-11, 2 to 3 pounds per 1,000 square feet.');
+    expect(steps(lawn, 'lawn in February').say).toBe('Fixture Protocol, February. Nothing.');
+    jest.useRealTimers();
+  });
+  test('a line with a cost is not said', () => {
+    expect(steps(plan([{ month: 'Any', primary: 'Spray\nCosts $12' }]), 'steps')).toEqual({ say: 'Spray. More is on your phone.', ends: 'phone' });
+  });
+  test('gear before the other safety rules', () => {
+    expect(steps(plan([{ month: 'Any', primary: 'Spray' }], { safety_rules: ['No fog.', 'Gloves on.'] }), 'safety gear').say).toBe('Fixture Protocol, safety. Gloves on. No fog.');
+  });
+});
+
+describe('a pest', () => {
+  const entry = { title: 'German Cockroach (Blattella germanica)', category: 'pest_id', snippet: 'What it means: Bad.\nHow to recognize: Small, tan; Two stripes\nField notes (staff only): Quote high.' };
+  const pest = (results, words) => READING.search_knowledge_base({ results }, words);
+  test('how to recognize it, never the staff notes', () => {
+    expect(pest([entry], 'how do I tell a german roach')).toEqual({ say: 'German Cockroach. Small, tan. Two stripes.', ends: null });
+  });
+  test('another pest or an article stays on the phone', () => {
+    expect(pest([entry], 'what do termites look like')).toBeNull();
+    expect(pest([{ ...entry, category: 'facts' }], 'german roach')).toBeNull();
+    expect(pest([], 'german roach')).toBeNull();
+  });
+});
