@@ -276,6 +276,35 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect(JSON.stringify([page.body, credit.body, autopay.body])).not.toMatch(SECRET);
     });
 
+    test('an archived client is refused on every read, though their visit is still on the route', async () => {
+      const id = await billedClient(mockStaff);
+      await trx('customers').where({ id }).update({ deleted_at: new Date() });
+      expect(await Promise.all([...reads(id), `/${id}/timeline`, `/${id}/properties`, `/${id}/home-note`].map(async (path) => (await call(path)).status)))
+        .toEqual([404, 404, 404, 404, 404, 404]);
+    });
+
+    test('a payer switched off by the office no longer pays, so is not named', async () => {
+      const id = await billedClient(mockStaff);
+      await trx('payers').update({ active: false }).whereIn('id', trx('customers').where({ id }).select('payer_id'));
+      expect((await call(`/${id}`)).body.customer.payerName).toBeNull();
+    });
+
+    test('estimates the technician cannot open are not listed, here or in the history, and no one-time price is guessed', async () => {
+      const id = await billedClient(mockStaff);
+      const add = async (service, fields) => (await trx('estimates').insert({ id: randomUUID(), token: `SECRET-${randomUUID()}`, status: 'sent', customer_id: id, service_interest: service, ...fields }).returning('id'))[0].id;
+      await add('Put away', { archived_at: new Date() });
+      await add('Checkout', { source: 'one_tap_purchase' });
+      const revoked = await add('Taken back', {});
+      await trx('tech_walkup_intakes').insert({ id: randomUUID(), technician_id: mockStaff.id, estimate_id: revoked, revoked_at: new Date(), expires_at: new Date(),
+        customer_id: id, customer_was_created: false, submitted_first_name: 'Sample', submitted_last_name: 'Client', submitted_phone_raw: '9415550100', submitted_address: '1 Sample St',
+        consent_text_version: 'test', consent_text: 'test', consent_phone_normalized: '9415550100', consent_at: new Date(), idempotency_key: randomUUID() });
+      await add('Plan or once', { monthly_total: 50, onetime_total: 999, show_one_time_option: true });
+      const { estimates } = (await call(`/${id}`)).body;
+      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.show_one_time_option]).sort()).toEqual([['Mosquito', 180, false], ['Plan or once', null, true]]);
+      const history = (await call(`/${id}/timeline?type=estimate`)).body.timeline;
+      expect(history.filter((row) => row.title === 'Estimate created')).toHaveLength(2);
+    });
+
     test("a colleague's client is refused on every read; the office still gets everything", async () => {
       const id = await billedClient(await technician());
       expect(await Promise.all(reads(id).map(async (path) => (await call(path)).status))).toEqual([404, 404, 404]);

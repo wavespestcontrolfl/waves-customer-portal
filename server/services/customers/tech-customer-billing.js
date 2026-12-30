@@ -15,8 +15,10 @@ const db = require('../../models/db');
 const { invoiceAmountDue } = require('../invoice-helpers');
 const { techSafeInvoiceLineItems } = require('../invoice-property-lines');
 const { openBalanceSummary } = require('../open-balance');
+const { resolveForInvoice } = require('../payer');
 const { loadLivePayerLinkage } = require('../payer-linkage');
 const { listCustomerPrepaidPlans } = require('../prepaid-series');
+const { namedToTechnicians } = require('../tech-own-estimates');
 const { techHandlesBilling, techPaymentHistory } = require('../tech-billing');
 const { mapEstimateFor360, mapInvoiceFor360, mapBillingSummaryFor360, mapPrepaidPlanFor360 } = require('./serialize-customer-360');
 
@@ -26,8 +28,8 @@ const LINE_FIELDS = ['description', 'quantity', 'unit_price', 'amount'];
 const TERM_FIELDS = ['id', 'planLabel', 'status', 'termStart', 'termEnd', 'prepayAmount', 'coverageServiceType',
   'coverageVisitCount', 'lastScheduledServiceDate', 'renewalDecision'];
 const CARD_FIELDS = ['method_type', 'card_brand', 'last_four', 'exp_month', 'exp_year', 'is_default'];
-const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'archived_at', 'created_at',
-  'monthly_total', 'annual_total', 'onetime_total', 'priceReferences'];
+const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'created_at',
+  'monthly_total', 'annual_total', 'onetime_total', 'show_one_time_option', 'priceReferences'];
 const CREDIT_FIELDS = ['id', 'delta', 'balance_after', 'source', 'created_at'];
 const AUTOPAY_FIELDS = ['state', 'paused_until', 'next_charge_date'];
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field] ?? null]));
@@ -74,13 +76,14 @@ async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps)
   const [cards, payer, estimates] = await Promise.all([
     db('payment_methods').where({ customer_id: id }).whereRaw("LOWER(COALESCE(method_type, '')) = 'card'")
       .orderBy('is_default', 'desc').orderBy('created_at', 'desc'),
-    payerId ? db('payers').where({ id: payerId }).first('display_name') : null,
-    db('estimates').where({ customer_id: id }).whereRaw("status IS DISTINCT FROM 'declined'").orderBy('created_at', 'desc'),
+    resolveForInvoice({ customer: { id, payer_id: payerId }, throwOnError: true }),
+    namedToTechnicians(db('estimates').where({ customer_id: id }), 'estimates').whereRaw("status IS DISTINCT FROM 'declined'").orderBy('created_at', 'desc'),
   ]);
   return {
     cards: cards.map((card) => pick(card, CARD_FIELDS)),
-    payerName: payerId ? payer?.display_name || 'Someone else (name not found)' : null,
-    estimates: estimates.map((estimate) => pick(mapEstimateFor360(estimate, estimateDeps), ESTIMATE_FIELDS)),
+    payerName: payer.payerId ? payer.snapshot.display_name || 'Someone else (no name saved)' : null,
+    // With a one-time choice on a plan estimate, the customer's one-time price is not this total (tech-own-estimates.js).
+    estimates: estimates.map((estimate) => pick({ ...mapEstimateFor360(estimate, estimateDeps), ...(estimate.show_one_time_option && { onetime_total: null }) }, ESTIMATE_FIELDS)),
     canOpenEstimates: require('./tech-customer-history').mayOpenEstimates(req),
   };
 }
