@@ -4,6 +4,7 @@
  * Made-up records.
  */
 const SKIP = !process.env.DATABASE_URL;
+const { withoutIds } = require('./helpers/without-ids');
 const maybeDescribe = SKIP ? describe.skip : describe;
 
 jest.setTimeout(60000);
@@ -218,7 +219,7 @@ maybeDescribe('the duplicates agent (live Postgres)', () => {
     const { text } = await Email.runDuplicatesEmail({ mailer: mailer() });
     await db('neighborhoods').where({ id: neighborhoodId }).del();
     expect(text).toMatch(/Gate codes tried by staff\n- Fixture Bay: 1 code did not work\n.*\n- Fixture Bay: 1 code worked\n/);
-    expect(text).not.toMatch(/737373|848484/);
+    expect(withoutIds(text)).not.toMatch(/737373|848484/);
   });
 
   test('a second run the same day sends nothing', async () => {

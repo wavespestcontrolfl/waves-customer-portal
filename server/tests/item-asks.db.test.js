@@ -128,7 +128,7 @@ describeDb('asks for something not listed', () => {
     expect([await badge('matt'), await badge('office')]).toEqual([before[0], before[1] - 1]);
     const seen = await call('matt', 'GET', '/inventory/restock-requests?status=all&includeUsual=1');
     expect(seen.body.itemAsks.map((row) => row.id)).toContain(id);
-    expect(withoutIds(seen.body.itemAsks)).not.toMatch(/price|store|deciding|1347/i);
+    expect(withoutIds(seen.body.itemAsks).replaceAll(tag, '')).not.toMatch(/price|store|deciding|1347/i);
     const own = await ask('office', { price: '45.99', storeUrl: '', deciding: 'true' });
     expect(await mine('office', own.body.id)).toMatchObject({ priceCents: 4599, storeUrl: null, deciding: true });
   });

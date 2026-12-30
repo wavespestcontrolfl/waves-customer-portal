@@ -116,7 +116,7 @@ describe('buildReplyGrounding', () => {
   };
 
   test('linked review: derived account facts + provenance + allowlists', async () => {
-    mockState.customers = [{ id: 'cust-1', city: 'Venice', member_since: '2025-01-15', created_at: '2025-01-15' }];
+    mockState.customers = [{ id: 'cust-1', city: 'Venice', member_since: etDateString(addETDays(new Date(), -500)), created_at: '2025-01-15' }];
     mockState.scheduled_services = [
       // Space-separated, recognized labels (2026-09-25 round-4 allowlist
       // fix): a raw snake_case value like the old 'pest_control' fixture
