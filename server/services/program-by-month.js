@@ -108,10 +108,12 @@ function treeMonth(step) {
 
 // Pest and mosquito go by the kind of visit: their program steps have no month.
 const PEST = [['Regular', 1], ['Ants', 3], ['Ticks', 4], ['Fire ants', 5]];
-function mixRow({ product, where, dose, perGallon, limit, note }) {
+function mixRow({ product, where, dose, perGallon, sprayVolume, limit, note }) {
   const amount = dose?.split(/, | \(|; /)[0];
   const [place, ...more] = where.split(/\. | \(|; /);
   return { name: product, note: place, value: perGallon ? range(perGallon.amount, perGallon.amountMax, perGallon.unit) : amount,
+    // How much of the mix goes down. The surfactant's is an amount in the tank.
+    amount: rulesOf(/ in the /.test(sprayVolume) ? sprayVolume : sprayVolume && `Spray ${sprayVolume}`),
     how: rulesOf(more.join('. ').replace(/\)$/, ''), amount !== dose && dose), limits: rulesOf(limit, note) };
 }
 const stepOf = (program, number) => protocols[program].visits.find(({ visit }) => visit === number).mixRates;

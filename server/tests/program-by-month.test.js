@@ -122,6 +122,14 @@ describe('a product of the program, opened', () => {
     for (const row of found.filter(({ name }) => !/Manganese/.test(name))) expect(row.limits).not.toEqual([]);
   });
 
+  test('a pest or mosquito spray says how much of the mix goes down', () => {
+    const amounts = (service, visit) => programByMonth().services.find(({ key }) => key === service).visits.find(({ key }) => key === visit).sections
+      .flatMap(({ title, rows: all }) => (/per gallon/i.test(title) ? all.map(({ name, amount }) => [name, ...amount].join(': ')) : []));
+    expect(amounts('pest', 'Regular')).toEqual(['LESCO Crosscheck Plus: Spray about 1.5 gal per 1,000 sq ft', 'Taurus SC: Spray 2 qt per 160 linear ft',
+      'LESCO 90/10 Nonionic Surfactant: 0.25 fl oz in the 4 gal FlowZone', 'Atticus Antapex WSG: Spray 1 gal per 1,000 sq ft']);
+    expect(amounts('mosquito', 'Barrier').filter((line) => /Polyzone/.test(line))).toEqual(['Suspend Polyzone: Spray 1 gal per 1,500 sq ft', 'Suspend Polyzone: Spray 1 gal per 1,000 sq ft']);
+  });
+
   test('a spread product says where it does not go', () => {
     const spread = programByMonth().services.find(({ key }) => key === 'trees').visits.flatMap(({ sections }) => sections.flatMap(({ title, rows: all }) => (title === 'If due' ? all : [])));
     expect(spread.find(({ name }) => /Snapshot/.test(name)).stop).toEqual(['Annual flowers, now or within a year', 'New plants, until the soil settles', 'Groundcover still filling in']);
