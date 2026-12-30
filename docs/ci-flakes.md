@@ -4,7 +4,7 @@ A scheduled task runs once a week. It finds the tests that failed by chance in C
 
 ## Find them
 
-`node scripts/ci-flakes.js` reads the last 8 days (give a number for more). It counts a failure as chance in two cases: the same commit passed on another try, or a test failed on `main` but not in the `main` runs before and after it. Check the second kind yourself, because a quick repair of a real break looks the same.
+`node scripts/ci-flakes.js` reads the last 8 days (give a number for more). It counts a failure as chance in two cases: the same commit passed on another try, or a test failed on `main` but not in the `main` runs before and after it. In a [batch](merge-lock.md) it looks at the PR commits inside, which passed in another batch. Check failures on `main` and in batches yourself, because a quick repair of a real break on `main` looks the same.
 
 Read the whole failure with `gh api repos/wavespestcontrolfl/waves-customer-portal/actions/jobs/<job id>/logs`. Then see whether a merge after that date already fixed it.
 

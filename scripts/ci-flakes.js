@@ -6,7 +6,8 @@
  *   node scripts/ci-flakes.js [days, default 8]
  *
  * A failure counts as chance when the same commit passed the same job on another try, or when a test failed on main and
- * not in the main runs before and after it. The rules for fixing what it finds are in docs/ci-flakes.md.
+ * not in the main runs before and after it. A batch (docs/merge-lock.md) is a new commit each time, so there it is the
+ * PR commits inside that must have passed the job in another batch. The rules for fixing what it finds are in docs/ci-flakes.md.
  */
 const { execFile } = require('node:child_process');
 
@@ -79,17 +80,39 @@ function unnamedFailure(lines) {
 
 const label = (job) => job.name.replace(/ \(\d+\)$/, '');
 
-function chanceJobs(runs, jobsOf) {
+const prsIn = (run) => (run.head_branch?.startsWith('merge-batch/') ? run.head_branch.split('-').slice(3) : []);
+
+// The commits a run tested: its own, or for a batch those of its PRs. Each PR is one merge commit on top of main.
+async function testedCommits(run) {
+  const tested = [];
+  let sha = run.head_sha;
+  for (const _pr of prsIn(run)) {
+    const { parents } = JSON.parse(await gh(`${REPO}/commits/${sha}`));
+    tested.push(parents[1].sha);
+    sha = parents[0].sha;
+  }
+  return tested;
+}
+
+// Only the batches that share a PR with one that failed.
+async function batchCommits(runs) {
+  const batches = runs.filter((run) => prsIn(run).length);
+  const failed = new Set(batches.filter((run) => run.conclusion === 'failure' || run.run_attempt > 1).flatMap(prsIn));
+  return new Map(await inParallel(batches.filter((run) => prsIn(run).some((pr) => failed.has(pr))), async (run) => [[run.id, await testedCommits(run)]]));
+}
+
+function chanceJobs(runs, jobsOf, inBatch = new Map()) {
+  const commits = (run) => (inBatch.get(run.id) || [run.head_sha]).map((sha) => `${sha} ${run.event}`);
   const passed = new Set();
-  for (const run of runs) for (const job of jobsOf.get(run.id) || []) if (job.conclusion === 'success') passed.add(`${run.head_sha} ${run.event} ${job.name}`);
-  const wholeRunPassed = new Set(runs.filter((run) => run.conclusion === 'success').map((run) => `${run.head_sha} ${run.event}`));
+  for (const run of runs) for (const job of jobsOf.get(run.id) || []) if (job.conclusion === 'success') commits(run).forEach((commit) => passed.add(`${commit} ${job.name}`));
+  const wholeRunPassed = new Set(runs.filter((run) => run.conclusion === 'success').flatMap(commits));
   const main = runs.filter((run) => run.event === 'push' && run.head_branch === 'main' && ['success', 'failure'].includes(run.conclusion))
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   const chance = [];
   const onMain = [];
   for (const run of runs) for (const job of (jobsOf.get(run.id) || []).filter((row) => FAILED.has(row.conclusion))) {
     const entry = { run, job };
-    if (passed.has(`${run.head_sha} ${run.event} ${job.name}`) || wholeRunPassed.has(`${run.head_sha} ${run.event}`)) chance.push(entry);
+    if (commits(run).every((commit) => passed.has(`${commit} ${job.name}`) || wholeRunPassed.has(commit))) chance.push(entry);
     else if (main.includes(run)) onMain.push({ ...entry, before: main[main.indexOf(run) - 1], next: main[main.indexOf(run) + 1] });
   }
   return { chance, onMain };
@@ -130,10 +153,10 @@ async function main() {
   const runs = await inParallel(windows(days), (window) => pages(`${REPO}/actions/workflows/tests.yml/runs?created=${window}`, 'workflow_runs'));
   const suspects = runs.filter((run) => run.run_attempt > 1 || run.conclusion === 'failure');
   const jobsOf = new Map(await inParallel(suspects, async (run) => [[run.id, await pages(`${REPO}/actions/runs/${run.id}/jobs?filter=all`, 'jobs')]]));
-  const { chance, onMain } = chanceJobs(runs, jobsOf);
+  const { chance, onMain } = chanceJobs(runs, jobsOf, await batchCommits(runs));
   const [again, main_] = [await inParallel(chance, readFailures), await inParallel(onMain, readFailures)];
   const rows = [...again, ...onceOnMain(main_)];
-  console.log(`${runs.length} test runs in ${days} days. ${chance.length} failed job(s) passed on another try of the same commit; ${onceOnMain(main_).length} test failure(s) on main were in one run only.`);
+  console.log(`${runs.length} test runs in ${days} days. ${chance.length} failed job(s) passed on another try of the same code; ${onceOnMain(main_).length} test failure(s) on main were in one run only.`);
   console.log(rows.length ? report(rows) : 'No test failed by chance.');
 }
 

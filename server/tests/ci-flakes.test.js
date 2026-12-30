@@ -23,6 +23,14 @@ describe('finding the tests that failed by chance', () => {
     expect(chanceJobs(runs, jobs)).toEqual({ chance: [{ run: runs[0], job: jobs.get(1)[0] }], onMain: [] });
   });
 
+  test('a red batch is chance when each PR commit in it passed in another batch, not when one of them failed alone too', () => {
+    const batch = (id, conclusion) => run(id, { event: 'workflow_dispatch', head_branch: 'merge-batch/x', conclusion });
+    const runs = [batch(1, 'failure'), batch(2, 'success'), batch(3, 'failure'), batch(4, 'failure'), batch(5, 'failure')];
+    const jobs = new Map([[1, [job('server', 'failure')]], [3, [job('server', 'success'), job('client', 'failure')]], [4, [job('server', 'failure')]], [5, [job('server', 'failure')]]]);
+    const inBatch = new Map([[1, ['a', 'b']], [2, ['a']], [3, ['b']], [4, ['a', 'c']], [5, ['c']]]);
+    expect(chanceJobs(runs, jobs, inBatch).chance.map((entry) => entry.run.id)).toEqual([1]);
+  });
+
   test('on main, a test that fails two runs in a row is a real break', () => {
     const row = (id, test) => ({ run: { id }, before: { id: id - 1 }, next: { id: id + 1 }, file: 'a', test });
     expect(onceOnMain([row(1, 'broken'), row(2, 'broken'), row(1, 'once'), { ...row(9, 'newest'), next: undefined }]).map((r) => `${r.run.id} ${r.test}`)).toEqual(['1 once']);
