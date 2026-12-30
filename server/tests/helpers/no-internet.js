@@ -9,7 +9,10 @@ const net = require('node:net');
 
 const GUARD = Symbol.for('waves.tests.noInternet');
 const LOCAL = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '::']);
-if (process.env.DATABASE_URL) LOCAL.add(new URL(process.env.DATABASE_URL).hostname);
+// The test databases someone set: DATABASE_URL, or a suite's own, such as PORTAL_CHAT_TEST_DATABASE_URL.
+for (const [name, value] of Object.entries(process.env)) {
+  if (/(?:DATABASE|DB)_URL$/.test(name) && URL.canParse(value)) LOCAL.add(new URL(value).hostname);
+}
 
 // connect() takes (options), (port, host), (path), or Node's own already sorted [options, callback].
 function hostOf(args) {

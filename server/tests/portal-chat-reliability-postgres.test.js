@@ -195,10 +195,12 @@ postgres('portal chat durable turns (PostgreSQL)', () => {
 
   test('a timed-out statement rolls back and its connection is released only after cancellation', async () => {
     const requestId = randomUUID();
-    const started = Date.now();
+    // Each tick is 25 ms in which this process really ran, so a busy machine does not count as a late answer.
+    let ticks = 0;
+    const ticking = setInterval(() => { ticks += 1; }, 25);
     const response = await runPortalTurn(args(requestId, async (turn) => {
       await turn.transaction('slow guarded write', async (trx) => {
-        await trx.raw('SELECT pg_sleep(12)');
+        await trx.raw('SELECT pg_sleep(3)');
         await trx('ai_escalations').insert({
           customer_id: customerId,
           portal_chat_request_id: turn.requestRowId,
@@ -206,9 +208,10 @@ postgres('portal chat durable turns (PostgreSQL)', () => {
       });
       return { reply: 'late', escalated: true };
     }, { budgetMs: 2_000 }));
+    clearInterval(ticking);
 
     expect(response.reply).toMatch(/trouble getting that answer/);
-    expect(Date.now() - started).toBeLessThan(10_000); // the statement alone takes 12 seconds
+    expect(ticks * 25).toBeLessThan(2_500);
     await pause(100);
     expect(await mockApp('ai_escalations').count('* as n').first()).toMatchObject({ n: '0' });
     for (let attempt = 0; attempt < 10 && mockApp.client.pool.numUsed() > 0; attempt += 1) {
