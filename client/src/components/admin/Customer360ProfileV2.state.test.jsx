@@ -782,7 +782,6 @@ describe('Customer360ProfileV2 profile state', () => {
     ['appointmentNotifyPrimary', 'appointment_notify_primary', /Also send appointment texts to the account owner/, true],
     ['serviceReportNotifyPrimary', 'service_report_notify_primary', /Also email service reports to the account owner/, true],
     ['serviceReportNotifyBilling', 'service_report_notify_billing', /Also email service reports to the billing recipient/, false],
-    ['autoFlipEnRoute', 'auto_flip_en_route', /Send the on-the-way text automatically/, true],
   ])('preserves the default, patch keys, and failed-save rollback for %s', async (apiKey, storedKey, label, defaultValue) => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     const save = deferred();

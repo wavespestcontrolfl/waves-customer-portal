@@ -33,7 +33,7 @@ const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'c
   'monthly_total', 'annual_total', 'onetime_total', 'oneTimePriceHeld', 'priceReferences'];
 const CREDIT_FIELDS = ['id', 'delta', 'balance_after', 'source', 'created_at'];
 const ROUTING_FIELDS = ['billing_contact_name', 'billing_email', 'appointment_notify_primary', 'service_report_notify_primary',
-  'service_report_notify_billing', 'auto_flip_en_route'];
+  'service_report_notify_billing'];
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field] ?? null]));
 
 // A discount taken off the whole invoice has no line of its own, so it gets one and the lines add up to the total.

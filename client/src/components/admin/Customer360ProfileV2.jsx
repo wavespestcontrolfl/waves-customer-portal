@@ -8297,12 +8297,6 @@ function CustomerRecipientDetails({
               defaultOn: false,
               title: "Also email service reports to the billing recipient",
             },
-            {
-              name: "autoFlipEnRoute",
-              key: "auto_flip_en_route",
-              defaultOn: true,
-              title: "Send the on-the-way text automatically",
-            },
           ].map((field) => (
             <SwitchRow
               key={field.key}
