@@ -100,11 +100,11 @@ describe('EstimateTalkPanel', () => {
 
   it('lists the services as soon as it opens, and a tap on one adds it, then takes it off', async () => {
     render(<Screen />);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Recurring pest control' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Recurring pest control' }));
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
     fireEvent.focus(screen.getByLabelText('Search services'));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Recurring pest control', checked: true }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Recurring pest control', checked: true }));
     expect(screen.getByText('Recurring pest control removed')).toBeInTheDocument();
   });
 

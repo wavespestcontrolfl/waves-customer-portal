@@ -103,8 +103,8 @@ describe("current services at the new tier in the Pricing summary", () => {
     renderEditor();
     await screen.findByDisplayValue("QA Member");
     fireEvent.click(screen.getByRole("button", { name: "Regenerate", exact: true }));
-    const lawn = await screen.findByRole("checkbox", { name: /Lawn Care: \$70\.80 → \$66\.87 \/ application · est\. margin 1\.3%/ });
-    const pest = screen.getByRole("checkbox", { name: /^Pest Control: \$103\.75 → \$97\.99 \/ application$/ });
+    const lawn = await screen.findByRole("switch", { name: /Lawn Care: \$70\.80 → \$66\.87 \/ application · est\. margin 1\.3%/ });
+    const pest = screen.getByRole("switch", { name: /^Pest Control: \$103\.75 → \$97\.99 \/ application$/ });
     expect(lawn).toBeChecked();
     expect(pest).toBeChecked();
     expect(screen.getByText(/Also give Gold to current services/)).toBeVisible();
@@ -125,7 +125,7 @@ describe("current services at the new tier in the Pricing summary", () => {
     renderEditor();
     await screen.findByDisplayValue("QA Member");
     fireEvent.click(screen.getByRole("button", { name: "Regenerate", exact: true }));
-    const lawn = await screen.findByRole("checkbox", { name: /^Lawn Care:/ });
+    const lawn = await screen.findByRole("switch", { name: /^Lawn Care:/ });
     fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
     await screen.findByText(/Draft saved/);
     expect(screen.getByRole("button", { name: "Review and send", exact: true })).toBeEnabled();

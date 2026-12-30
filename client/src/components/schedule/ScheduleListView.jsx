@@ -2,7 +2,7 @@
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ClipboardList } from 'lucide-react';
-import { Badge, Button, SearchInput, cn, useConfirmDialog } from '../ui';
+import { Badge, Button, SearchInput, Switch, SwitchRow, cn, useConfirmDialog } from '../ui';
 import { TierMark } from '../admin/TierShield';
 import { addETDays, etDateString } from '../../lib/timezone';
 import { useBulkSlotConflicts } from './useSlotConflicts';
@@ -184,15 +184,7 @@ function BulkActionFields({
         </select>
       )}
       {bulkAction === 'cancel' && (
-        <label className="flex min-h-11 items-center gap-1.5 text-14 text-ink-primary select-none cursor-pointer">
-          <input
-            type="checkbox"
-            checked={bulkWaiveCardHoldFee}
-            onChange={e => setBulkWaiveCardHoldFee(e.target.checked)}
-            className="h-4 w-4 accent-[var(--waves-ocean)]"
-          />
-          Waive card-hold late-cancel fees (Waves-initiated)
-        </label>
+        <div className="w-full"><SwitchRow label="Waive card-hold late-cancel fees (Waves-initiated)" checked={bulkWaiveCardHoldFee} onChange={setBulkWaiveCardHoldFee} /></div>
       )}
       {bulkAction === 'mark_prepaid' && (
         <>
@@ -416,7 +408,6 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
   };
 
   const allVisibleSelected = sorted.length > 0 && sorted.every(s => selected.has(s.id));
-  const someVisibleSelected = sorted.some(s => selected.has(s.id));
 
   const toggleAll = () => {
     if (allVisibleSelected) setSelected(new Set());
@@ -604,12 +595,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
             <tr>
               {canBulk && (
                 <th className={cn(thClass, 'w-8')}>
-                  <input type="checkbox" checked={allVisibleSelected}
-                    aria-label="Select all visible appointments"
-                    ref={node => { if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected; }}
-                    disabled={loading || loadError || sorted.length === 0}
-                    onChange={toggleAll}
-                    className="h-4 w-4 accent-[var(--waves-ocean)]" />
+                  <Switch checked={allVisibleSelected} aria-label="Select all visible appointments" disabled={loading || loadError || sorted.length === 0} onChange={toggleAll} />
                 </th>
               )}
               {sortTh('customerName', 'Customer')}
@@ -645,9 +631,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
                 >
                   {canBulk && (
                     <td className={tdClass} onClick={e => e.stopPropagation()}>
-                      <input type="checkbox" checked={isSelected}
-                        onChange={() => toggleSelect(s.id)}
-                        className="h-4 w-4 accent-[var(--waves-ocean)]" />
+                      <Switch checked={isSelected} aria-label={`Select ${s.customerName}, ${s.serviceType}`} onChange={() => toggleSelect(s.id)} />
                     </td>
                   )}
                   <td className={cn(tdClass, 'font-medium text-zinc-900')}>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Input, Select, UiSurface } from '../ui';
+import { Button, Input, Select, SwitchRow, UiSurface } from '../ui';
 
 export const ONSITE_ROLE_OPTIONS = [
   { value: '', label: 'Role (optional)' },
@@ -124,35 +124,24 @@ function OnSiteContactInputs({ draft, disabled, idPrefix, onField }) {
 
 function OnSiteAutoTextToggle({ checked, disabled, mode, idPrefix, onToggle }) {
   return (
-    <label
-      htmlFor={`${idPrefix}-auto-text`}
-      data-testid={`${idPrefix}-auto-text-toggle`}
-      style={{ display: 'flex', alignItems: 'flex-start', gap: 8, margin: '8px 0 6px', cursor: disabled ? 'default' : 'pointer' }}
-    >
-      <input
-        id={`${idPrefix}-auto-text`}
-        type="checkbox"
+    <div data-testid={`${idPrefix}-auto-text-toggle`}>
+      <SwitchRow
+        label="Auto-send appointment reminders & on-the-way map link to this contact"
+        detail={mode === 'edit'
+          ? 'Applies to upcoming reminders and on-the-way map link for this visit (saving never sends an immediate text).'
+          : 'Single visit only. Informational texts and map-only link — no invoices or account details.'}
         checked={checked}
         disabled={disabled}
-        onChange={(e) => onToggle(e.target.checked)}
-        className="mt-0.5 w-5 h-5 shrink-0 accent-[var(--waves-ocean)]"
+        onChange={onToggle}
       />
-      <span className="text-16 text-ink-primary leading-snug">
-        Auto-send appointment reminders &amp; on-the-way map link to this contact
-        <span className="block text-14 text-ink-secondary mt-1">
-          {mode === 'edit'
-            ? 'Applies to upcoming reminders and on-the-way map link for this visit (saving never sends an immediate text).'
-            : 'Single visit only. Informational texts and map-only link — no invoices or account details.'}
-        </span>
-      </span>
-    </label>
+    </div>
   );
 }
 
 const hasPartialOnSiteInput = (draft) => Boolean(String(draft.name || '').trim()) !== Boolean(String(draft.phone || '').trim());
 const onSiteHelperCopy = (autoTextsEnabled, autoText) => (
   autoTextsEnabled && autoText
-    ? 'Single visit only. Uncheck above to keep manual Call/Text only.'
+    ? 'Single visit only. Turn off above to keep manual Call/Text only.'
     : 'Single visit only. Saving never texts this person.'
 );
 

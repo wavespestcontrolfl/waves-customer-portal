@@ -27,7 +27,7 @@ function findCheckboxByLabel(container, re) {
   const label = Array.from(container.querySelectorAll("label")).find((el) =>
     re.test(el.textContent || ""),
   );
-  return label ? label.querySelector('input[type="checkbox"]') : null;
+  return label ? label.querySelector('[role="switch"]') : null;
 }
 
 function stubFetch(waveguardRow) {
@@ -80,7 +80,7 @@ describe("Whole-home rodent seal choice", () => {
     expect(findCheckboxByLabel(container, /Other utility penetrations/)).toBeTruthy();
     const eave = findCheckboxByLabel(container, /Eave gaps/);
     fireEvent.click(eave);
-    expect(findCheckboxByLabel(container, /Eave gaps/).checked).toBe(true);
+    expect(findCheckboxByLabel(container, /Eave gaps/)).toHaveAttribute('aria-checked', 'true');
   });
 
   it("a commercial property shows a manual quote and no guarantee promise", async () => {

@@ -152,7 +152,7 @@ async function lookUp() {
 }
 
 function pickPest() {
-  fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+  fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
 }
 
 describe("scope question", { timeout: 20000 }, () => {

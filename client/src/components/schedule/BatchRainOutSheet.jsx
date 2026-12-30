@@ -4,7 +4,7 @@
 // outdoor stops, kept indoor/dry stops, pre-split reminders-off Office Call
 // List, and per-stop Pick-Link eligibility for today or tomorrow ($0 Maps).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, CloseButton, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select } from '../ui';
+import { Button, CloseButton, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select, SwitchRow } from '../ui';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -172,30 +172,24 @@ function MovableStopRow({ stop, checked, usePick, notifyCustomer, todayDate = ''
   const pickTitle = pickTooltip(stop, notifyCustomer);
   return (
     <div className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-      <label className="flex items-center gap-2 min-w-0 min-h-11 [overflow-wrap:anywhere]">
-        <input type="checkbox" disabled={disabled} checked={checked} onChange={(e) => onToggleSelect(stop.serviceId, e.target.checked)} />
-        <span>
-          <strong>{formatClock(stop.currentWindow?.start)}</strong> · {stop.customerName}
-          <span className="block text-zinc-500">{stop.serviceType}</span>
-        </span>
-      </label>
+      <div className="w-full [overflow-wrap:anywhere]">
+        <SwitchRow
+          label={<><strong>{formatClock(stop.currentWindow?.start)}</strong> · {stop.customerName}</>}
+          name={`Move ${stop.customerName}, ${stop.serviceType}`}
+          detail={stop.serviceType}
+          checked={checked}
+          disabled={disabled}
+          onChange={(on) => onToggleSelect(stop.serviceId, on)}
+        />
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <StopSlotBadge stop={stop} usePick={usePick} notifyCustomer={notifyCustomer} todayDate={todayDate} tomorrowDate={tomorrowDate} commitOutcome={commitOutcome} />
         <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600">
           {stop.planMoves === 'whole_plan' ? 'Whole plan' : 'This visit'}
         </span>
-        <label
-          className={`flex min-h-11 items-center gap-1 ${!pickDisabled ? 'text-zinc-700' : 'text-zinc-400'}`}
-          title={pickTitle}
-        >
-          <input
-            type="checkbox"
-            disabled={pickDisabled}
-            checked={Boolean(usePick && notifyCustomer)}
-            onChange={(e) => onTogglePick(stop.serviceId, e.target.checked)}
-          />
-          Pick Link
-        </label>
+      </div>
+      <div className="w-full" title={pickTitle}>
+        <SwitchRow label="Pick Link" name={`Pick Link for ${stop.customerName}`} checked={usePick && notifyCustomer} disabled={pickDisabled} onChange={(on) => onTogglePick(stop.serviceId, on)} />
       </div>
     </div>
   );
@@ -373,24 +367,14 @@ function PreviewBody({ preview, todayDate = '', tomorrowDate = '', notifyCustome
           <strong>{outsideCount}</strong> stop(s) outside selected block.
         </div>
       )}
-      <div className="flex flex-wrap gap-4 pt-2 border-t border-zinc-200 text-xs">
-        <label className="flex min-h-11 items-center gap-1.5">
-          <input
-            type="checkbox"
-            disabled={submitting}
-            checked={notifyCustomer}
-            onChange={(e) => {
-              const checked = e.target.checked;
-              setNotifyCustomer(checked);
-              if (!checked) setPickLinkIds({});
-            }}
-          />
-          Send rain-out texts (held until 7:30 AM ET if early)
-        </label>
-        <label className="flex min-h-11 items-center gap-1.5">
-          <input type="checkbox" disabled={submitting} checked={pauseOutdoorSelfBook} onChange={(e) => setPauseOutdoorSelfBook(e.target.checked)} />
-          Pause online outdoor self-booking for these hours (indoor stays open)
-        </label>
+      <div className="pt-2 border-t border-zinc-200">
+        <SwitchRow
+          label="Send rain-out texts (held until 7:30 AM ET if early)"
+          checked={notifyCustomer}
+          disabled={submitting}
+          onChange={(on) => { setNotifyCustomer(on); if (!on) setPickLinkIds({}); }}
+        />
+        <SwitchRow label="Pause online outdoor self-booking for these hours (indoor stays open)" checked={pauseOutdoorSelfBook} disabled={submitting} onChange={setPauseOutdoorSelfBook} />
       </div>
       <CommitResultBox result={result} preview={preview} />
     </div>

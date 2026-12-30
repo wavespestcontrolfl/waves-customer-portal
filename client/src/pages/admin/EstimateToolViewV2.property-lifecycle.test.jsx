@@ -93,7 +93,7 @@ afterEach(() => {
 });
 
 const change = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const selectService = (name) => fireEvent.click(screen.getByRole('checkbox', { name, exact: true }));
+const selectService = (name) => fireEvent.click(screen.getByRole('switch', { name, exact: true }));
 const lookUp = () => fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
 const callsTo = (suffix) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith(suffix));
 const lastBody = (suffix) => JSON.parse(callsTo(suffix).at(-1)[1].body);
@@ -280,7 +280,7 @@ it('starts the next customer with no prior-customer notes or discounts while ret
   expect(screen.getByLabelText('Amount')).toHaveValue(null);
   expect(screen.getByLabelText('Label (shown on estimate)')).toHaveValue('');
   expect(screen.getByLabelText('Internal reason')).toHaveValue('');
-  expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).toBeChecked();
   change('Customer name', 'QA Next customer');
   change('Home Sq Ft', '2000');
   const saved = await generateAndSave();
