@@ -347,6 +347,15 @@ describeDb('trip link (PostgreSQL)', () => {
     const night = await tripLink.runTripLinkNightly({ now: new Date('2026-10-12T05:40:00Z'), conn: mockPg });
     expect(night.relinked.map((r) => r.day)).toEqual(['2026-10-10', DAY]);
     expect(await legOf(f.ids.b)).toMatchObject({ status: 'matched', gps_arrived_at: new Date(iso('15:30')) });
+    // The re-cost that follows still reaches the day the link just filled (no cost card here, so its visits count as skipped).
+    const gates = { GATE_TECH_OPEN_TIME: process.env.GATE_TECH_OPEN_TIME, GATE_TECH_COST_RATES: process.env.GATE_TECH_COST_RATES };
+    process.env.GATE_TECH_OPEN_TIME = 'true'; process.env.GATE_TECH_COST_RATES = 'true';
+    try {
+      const recost = await require('../services/job-cost-recost').recostNightly({ now: new Date('2026-10-12T05:45:00Z'), conn: mockPg });
+      expect(recost).toMatchObject({ days: ['2026-10-11', '2026-10-10'], skipped: (await counts()).legs, failed: 0 });
+    } finally {
+      for (const [key, value] of Object.entries(gates)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    }
     // Every visit of the day has its row now, so the next night leaves that day alone.
     expect((await tripLink.runTripLinkNightly({ now: new Date('2026-10-13T05:40:00Z'), conn: mockPg })).relinked.map((r) => r.day)).toEqual(['2026-10-11']);
   });
