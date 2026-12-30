@@ -21,6 +21,12 @@ async function request(visitId, options, path = '') {
   return data.box || null;
 }
 
+// Only their finish text waited: no bill goes with it.
+const textQuestion = ({ jobs, left, to }) => [
+  `${to || 'The customer'} gets the finish text now for:\n${jobs.join('\n')}`,
+  left.length > 0 && `Not finished:\n${left.join('\n')}`,
+].filter(Boolean).join('\n\n');
+
 // What Send does, in full, before it does it: who gets what, the amount, and what is left to bill later.
 function sendQuestion({ jobs, left, invoices, total, to, autopay, drafts }) {
   const amount = total == null ? '' : ` (${usd(total)})`;
@@ -93,7 +99,7 @@ function Box({ visitId, onChanged, onLinkedJobs }) {
   const change = (job) => save({ jobId: job.id, linked: !job.linked });
   const send = async () => {
     const { jobs } = box.send;
-    if (await ask(sendQuestion(box.send), { title: jobs.length === 1 ? 'Send 1 finished job?' : `Send ${jobs.length} finished jobs?`, confirmLabel: 'Send' })) await save({}, '/send');
+    if (await ask((box.send.textOnly ? textQuestion : sendQuestion)(box.send), { title: jobs.length === 1 ? 'Send 1 finished job?' : `Send ${jobs.length} finished jobs?`, confirmLabel: 'Send' })) await save({}, '/send');
   };
   if (!box) return null;
   return (

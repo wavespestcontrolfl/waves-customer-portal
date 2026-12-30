@@ -83,6 +83,15 @@ it('Send promises no invoice when nothing is owed', async () => {
   expect(question).not.toHaveTextContent(/one invoice|\$|Auto Pay/);
 });
 
+it('Send of a waiting finish text names only the text: no bill waits with it', async () => {
+  serve(reply({ box: { ...three, stamp: 's2', send: { textOnly: true, jobs: ['Lawn Care'], left: ['Pest Control'], to: 'Pat Sample' } } }));
+  render(<SameDayJobs visitId="a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent(/Pat Sample gets the finish text now for:\s*Lawn Care\s*Not finished:\s*Pest Control/);
+  expect(question).not.toHaveTextContent(/invoice|billed|\$|Auto Pay/);
+});
+
 it('Send says the invoice stays a draft when no text can carry it', async () => {
   serve(reply({ box: { ...three, stamp: 's2', send: { jobs: ['12 Palm Ave', '48 Shell St'], left: ['305 Gulf Rd'], invoices: 1, total: 208.8, to: 'Pat Sample', autopay: false, drafts: 1 } } }));
   render(<SameDayJobs visitId="a" />);

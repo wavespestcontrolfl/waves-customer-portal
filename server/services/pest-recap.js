@@ -1209,6 +1209,7 @@ async function submitRecap({
       && completionSmsAttemptedAtMs
       && Date.now() - completionSmsAttemptedAtMs < 10 * 60 * 1000;
     completionSmsAlreadySent = existingNotes.completionSmsStatus === 'sent'
+      || existingNotes.completionSmsWaitsForStop === true // saved for the stop's last job (stop-text-hold.js)
       || !!existingNotes.sentSmsBody
       || completionSmsSendingFresh;
     // Fast Complete's fixed re-service text is frozen onto the record at

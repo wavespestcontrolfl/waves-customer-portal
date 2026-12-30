@@ -157,4 +157,4 @@ async function readList(token, conn, publishable) {
   };
 }
 
-module.exports = { combinedText, emailReports, ensureReports, listPath, textContacts, readList, reportsUrl };
+module.exports = { combinedText, dayWords, emailReports, ensureReports, listPath, textContacts, readList, reportsUrl };

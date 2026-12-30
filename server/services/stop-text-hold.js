@@ -1,0 +1,245 @@
+'use strict';
+
+/**
+ * The finished-visit text waits for the last job at the stop (GATE_HOLD_STOP_TEXT, owner 2026-12-30: "The text message
+ * went out. Should have held."). Only the text waits: the close-out, its bill, charge, report, report email and lawn
+ * watering text go on as they always have.
+ *
+ * A stop is stop-reports.js's: one customer, saved address, ET day and technician, and the listed services. A close-out
+ * that finds another job there still open, or another text waiting, saves its text here instead of sending it. The last
+ * job's waits too, so only releaseDue() ever sends one: every few seconds it looks at the stop as it is now, and once no
+ * job there is open it queues ONE text. Finished, skipped, cancelled, no-show and moved jobs all stop being open the same way.
+ *
+ * Nothing is sent by the clock (the linked jobs' rule, linked-day-release.js): a text leaves on a day a job of the stop was
+ * closed, or when the office presses Send in the "Same-day jobs" box. Otherwise the office is told at 7 AM.
+ *
+ * A text that carries its own bill (a pay link, a card receipt, the linked jobs' one text) never waits.
+ * Runs with the gate off too, so a saved text is never stranded.
+ */
+const db = require('../models/db');
+const logger = require('./logger');
+const { stopVisits, customerReport, toldCustomer, LINK, WAITS } = require('./stop-reports');
+const { completionStatusForService } = require('./completion-attempts');
+const { JOIN_INELIGIBLE_STATUSES, RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
+const { holdStopTextLive } = require('../config/feature-gates');
+const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
+
+const HOLDS = 'stop_text_holds';
+const HELD = 'STOP_JOBS_OPEN';
+const WAIT_MS = 30000;
+const RETRY_MS = 5 * 60000;
+const JUST_CLOSED_MS = 60 * 60000;
+const TRIES_BEFORE_ALERT = 3;
+const TEMPLATE = 'linked_jobs_complete';
+const later = (ms) => new Date(Date.now() + ms);
+const isOpen = ({ status }) => !JOIN_INELIGIBLE_STATUSES.includes(status);
+
+/** Whether a job of the stop is still open, or closed so recently that its close-out has not come to its own text yet. */
+async function unfinished(visits, conn) {
+  if (visits.some(isOpen)) return true;
+  for (const { id } of visits.filter(({ status }) => status === 'completed')) {
+    if (['running', 'resumable'].includes((await completionStatusForService({ serviceId: id }, conn)).state)) return true;
+  }
+  return false;
+}
+
+/** A customer who takes no such texts is refused by the send itself, now, as ever. A failed read is no refusal. */
+async function refusesText(input) {
+  const { loadContactState, checkConsentForPurpose } = require('./messaging/validators/consent');
+  const policy = require('./messaging/policy').resolvePolicy(input.audience, input.purpose);
+  const verdict = await checkConsentForPurpose(input, policy, await loadContactState(input));
+  return !verdict.ok && verdict.code !== 'CONSENT_LOOKUP_FAILED';
+}
+
+const carriesBill = ({ metadata }, payLink) => payLink || metadata.original_message_type === 'service_complete_paid_receipt'
+  || String(metadata.templateKey).startsWith('linked_jobs_');
+
+async function waitsForStop(input, payLink) {
+  // A review link rides only in a text without a report link, which never shares a stop's text.
+  if (!holdStopTextLive() || carriesBill(input, payLink) || input.metadata.bundled_review_request_id) return false;
+  try {
+    const { own, others } = await stopVisits(input.appointmentId, db);
+    if (!others.length || !own.report || !customerReport(own.report.notes)) return false;
+    const held = await db(HOLDS).whereIn('scheduled_service_id', others.map(({ id }) => id)).pluck('scheduled_service_id');
+    if (!held.length && !await unfinished(others, db)) return false;
+    return !await refusesText(input);
+  } catch (err) {
+    // Waiting is the safe side: releaseDue() sends it within seconds when nothing there is open.
+    logger.warn(`[stop-text] visit ${input.appointmentId}: could not read its stop, its text waits (${err.code || err.name || 'error'})`);
+    return true;
+  }
+}
+
+/** Sends a close-out's finished-visit text, or answers like the send window's own hold when it waits for the stop. */
+async function sendOrHold(input, { payLink, send }) {
+  if (!await waitsForStop(input, payLink)) return send();
+  return { sent: false, blocked: true, deferred: true, code: HELD, reason: 'Waits for the other jobs at this stop', nextAllowedAt: null };
+}
+
+/** A send result the close-out puts away for later: the send window's (it names when), or this one's (it cannot). */
+const isDeferred = (result) => !result.sent && result.deferred === true
+  && (result.code === HELD || (result.code === 'QUIET_HOURS_HOLD' && Boolean(result.nextAllowedAt)));
+
+/** What the record's notes say beside 'deferred'. */
+const holdNotes = (result) => (result.code === HELD ? { [WAITS]: true } : {});
+
+/**
+ * Puts a deferred text away, in the transaction that marks its record 'deferred': on the scheduled rail, or here until
+ * the stop is done. Answers the report link the home's own contacts are texted now: none while it waits here.
+ */
+async function putAway(trx, result, row, { visitId, recordId, reportUrl, contactReportUrl }) {
+  if (result.code !== HELD) {
+    await trx('sms_log').insert(row);
+    return contactReportUrl;
+  }
+  const now = new Date();
+  await trx(HOLDS).insert({
+    scheduled_service_id: visitId, service_record_id: recordId, message: JSON.stringify(row), report_url: reportUrl, contact_report_url: contactReportUrl,
+    next_check_at: now, send_requested_at: null, send_requested_by: null, tries: 0, created_at: now, updated_at: now,
+  }).onConflict('scheduled_service_id').merge();
+  return null;
+}
+
+/** The status staff are shown: a text that waits here is not one for the customer's messaging hours. */
+const shownStatus = (notes) => (notes[WAITS] === true && notes.completionSmsStatus === 'deferred' ? 'waiting_stop_jobs' : notes.completionSmsStatus);
+
+const alertKey = ({ customer_id: customerId, day }) => `stop-text-waiting:${customerId}:${day}`;
+
+async function tellOffice(visit, why) {
+  const { cutAtWord, raiseAdminAlert } = require('./admin-alert-compose');
+  const customer = await db('customers').where({ id: visit.customer_id }).first('first_name', 'last_name');
+  const name = cutAtWord([customer?.first_name, customer?.last_name].filter(Boolean).join(' ') || 'a customer', 28);
+  const row = await raiseAdminAlert('service', {
+    area: 'Comms', action: `Send ${name} the finish text`, why, severity: 'needs-you', who: 'person',
+    link: `/admin/dispatch?tab=schedule&date=${visit.day}&appointment=${visit.id}`,
+    subject: { type: 'customer', id: visit.customer_id }, doneWhen: 'finish_text_sent',
+  }, { dedupeKey: alertKey(visit), bell: true });
+  if (!row) throw new Error('the waiting text alert was not saved');
+}
+
+const mergeNotes = (trx, id, patch) => trx('service_records').where({ id }).update({
+  structured_notes: trx.raw("COALESCE(structured_notes::jsonb, '{}'::jsonb) || ?::jsonb", [JSON.stringify(patch)]),
+});
+
+/** The one text for all of them, in the words the linked jobs' text uses: the link opens a report that lists the others. */
+async function stopText({ count, day, customerId, reportUrl }) {
+  const { first_name: firstName } = await db('customers').where({ id: customerId }).first('first_name');
+  const body = await require('./sms-template-renderer').renderSmsTemplate(TEMPLATE, {
+    first_name: firstName || '', job_count: String(count), day: require('./linked-day-messages').dayWords(day), reports_url: reportUrl,
+  }, { workflow: TEMPLATE, entity_type: 'customer', entity_id: customerId }, { requiredVars: ['reports_url'] });
+  // Switched off or broken in Settings: the first job's own text goes, and its report lists the others.
+  return { count, body: body || null };
+}
+
+/** The sms_log row the scheduled rail sends now; the rail keeps the send window, consent, retries and the 'sent' marks. */
+function smsRow({ message }, text) {
+  const row = { ...message, scheduled_for: new Date() };
+  if (!text?.body) return row;
+  return { ...row, message_body: text.body, message_type: 'service_complete', metadata: JSON.stringify({ ...JSON.parse(row.metadata), template_key: TEMPLATE }) };
+}
+
+// The stop as it is now, under its customer's lock: { visit, all, holds }, or null when this text no longer waits.
+async function readStop(trx, id) {
+  const visit = await trx(`${HOLDS} as h`).join('scheduled_services as s', 's.id', 'h.scheduled_service_id').where('s.id', id)
+    .first('s.id', 's.customer_id', 's.status', trx.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
+  if (!visit) return null;
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['stop.text', visit.customer_id]);
+  const { own, others } = await stopVisits(id, trx);
+  const all = [own || visit, ...others];
+  const rows = await trx(HOLDS).whereIn('scheduled_service_id', all.map((one) => one.id)).orderBy('created_at').orderBy('scheduled_service_id').forUpdate();
+  // Cancelled or moved after it was finished: there is nothing left to tell about it.
+  const gone = all.filter(({ status }) => RETAINED_HISTORY_STATUSES.includes(status)).map((one) => one.id);
+  for (const hold of rows.filter((row) => gone.includes(row.scheduled_service_id))) await mergeNotes(trx, hold.service_record_id, { completionSmsStatus: null, [WAITS]: false });
+  await trx(HOLDS).whereIn('scheduled_service_id', gone).del();
+  const holds = rows.filter((row) => !gone.includes(row.scheduled_service_id));
+  return holds.some((row) => row.scheduled_service_id === id) ? { visit, all, holds } : { visit, settled: !holds.length };
+}
+
+/** Whether the texts go now, else when to look again. After the day a job was last closed only the office's Send, or a job closed then, moves them. */
+async function verdict(trx, { all, holds }) {
+  if (holds.some((hold) => hold.send_requested_at)) return { go: true };
+  const lastClosed = holds.at(-1).created_at;
+  if (etDateString(lastClosed) < etDateString(later(-JUST_CLOSED_MS))) {
+    const morning = parseETDateTime(`${etDateString(addETDays(lastClosed, 1))}T07:00`);
+    return Date.now() < morning.getTime() ? { next: morning } : { next: null, tell: true };
+  }
+  const waiting = holds.map((hold) => hold.scheduled_service_id);
+  // A held visit that was put back to work is open again; its close-out has nothing more to say about its text.
+  const busy = all.some(isOpen) || await unfinished(all.filter(({ id }) => !waiting.includes(id)), trx);
+  return busy ? { next: later(WAIT_MS) } : { go: true };
+}
+
+/** The customer was told by `teller`: these records say so, and their reports stay linked to its report. */
+async function joinTo(trx, teller, holds) {
+  const at = new Date().toISOString();
+  for (const hold of holds) await mergeNotes(trx, hold.service_record_id, { completionSmsStatus: 'skipped_recap_sms_already_sent', completionSmsSkippedAt: at, [WAITS]: false, [LINK]: teller });
+}
+
+/** One look at one stop. `text` is the shared text made for it before, when an earlier look asked for one. */
+async function settle(trx, id, text = null) {
+  const stop = await readStop(trx, id);
+  if (!stop?.holds) return stop;
+  const { visit, all, holds } = stop;
+  const { go, next, tell } = await verdict(trx, stop);
+  const mine = () => trx(HOLDS).whereIn('scheduled_service_id', holds.map((hold) => hold.scheduled_service_id));
+  if (!go) {
+    await mine().update({ next_check_at: next });
+    return { visit, tell };
+  }
+  const waiting = holds.map((hold) => hold.scheduled_service_id);
+  const finished = all.filter((one) => waiting.includes(one.id) || (one.report && customerReport(one.report.notes)));
+  const told = finished.find((one) => !waiting.includes(one.id) && toldCustomer(one.report.notes));
+  if (told) {
+    await joinTo(trx, told.report.notes[LINK] || told.report.id, holds);
+    await mine().del();
+    return { visit, settled: true };
+  }
+  const [first, ...rest] = holds;
+  if (finished.length > 1 && text?.count !== finished.length) return { ask: { count: finished.length, day: visit.day, customerId: visit.customer_id, reportUrl: first.report_url } };
+  const row = smsRow(first, text);
+  await trx('sms_log').insert(row);
+  await mergeNotes(trx, first.service_record_id, { completionSmsDeferredTo: row.scheduled_for.toISOString(), completionSmsBody: row.message_body, completionSmsType: row.message_type, [WAITS]: false });
+  await joinTo(trx, first.service_record_id, rest);
+  await mine().del();
+  return { visit, settled: true, sent: first };
+}
+
+async function release(id) {
+  let done = await db.transaction((trx) => settle(trx, id));
+  if (done?.ask) {
+    // Made outside the lock. The stop is read again under it; a count that changed meanwhile is asked for at the next look.
+    const text = await stopText(done.ask);
+    done = await db.transaction((trx) => settle(trx, id, text));
+  }
+  if (done?.tell) await tellOffice(done.visit, 'A job at that stop was not finished, so the text about the finished work is waiting.');
+  if (done?.settled) await require('./admin-alert-episodes').closeAdminAlertKeys(db, [alertKey(done.visit)], 'finish_text_sent');
+  if (done?.sent?.contact_report_url) {
+    await require('./contact-report-text').notifyContactsReportReady({
+      customerId: done.visit.customer_id, sourceKey: `record:${done.sent.service_record_id}`, reportUrl: done.sent.contact_report_url,
+      scheduledServiceId: done.sent.scheduled_service_id, notBefore: new Date(), excludePhone: done.sent.message.to_phone,
+    });
+  }
+}
+
+async function failed(id, err) {
+  logger.error(`[stop-text] the text of visit ${id} did not go out yet: ${err.code || err.message}`);
+  const [hold] = await db(HOLDS).where({ scheduled_service_id: id }).update({ next_check_at: later(RETRY_MS), tries: db.raw('tries + 1') }).returning('tries');
+  if (!hold || hold.tries < TRIES_BEFORE_ALERT) return;
+  const visit = await db('scheduled_services').where({ id }).first('id', 'customer_id', db.raw("to_char(scheduled_date, 'YYYY-MM-DD') as day"));
+  await tellOffice(visit, 'It did not go out after 3 tries; it keeps trying by itself.');
+}
+
+/** Every few seconds from server/index.js. */
+async function releaseDue({ limit = 5 } = {}) {
+  const due = await db(HOLDS).where('next_check_at', '<=', new Date()).orderBy('next_check_at').limit(limit).pluck('scheduled_service_id');
+  for (const id of due) {
+    try {
+      await release(id);
+    } catch (err) {
+      await failed(id, err).catch((e) => logger.error(`[stop-text] visit ${id}: ${e.code || e.message}`));
+    }
+  }
+  return due.length;
+}
+
+module.exports = { sendOrHold, isDeferred, holdNotes, putAway, shownStatus, releaseDue };

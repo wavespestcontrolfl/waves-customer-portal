@@ -514,6 +514,7 @@ function cardAloud(preview) {
 const TEXT_OUTCOMES = {
   sent: 'The report was texted to the customer.',
   deferred: 'The report text is queued for the next texting hours.',
+  waiting_stop_jobs: 'The report text goes out after the last job at this stop.',
   no_phone: 'No text went out: there is no phone number on file.',
   skipped_recap_sms_already_sent: 'The customer was already texted about this visit, so no second text went out.',
 };
