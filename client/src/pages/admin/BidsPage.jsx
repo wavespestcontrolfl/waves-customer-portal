@@ -16,7 +16,7 @@ import RestaurantProspectsPage from "./RestaurantProspectsPage";
 const TABS = [
   { key: "desk", label: "Open", param: null, Page: BidDeskPage, views: [] },
   { key: "kit", label: "Kit", param: "kit", Page: BidKitPage, views: [{ key: "checklist", label: "Checklist" }, { key: "facts", label: "Facts" }] },
-  { key: "builders", label: "Builders", param: "builders", Page: BuilderProspectsPage, views: [{ key: "pool", label: "Pools" }, { key: "home", label: "Homes" }] },
+  { key: "builders", label: "Builders", param: "builders", Page: BuilderProspectsPage, views: [{ key: "pool", label: "Pools" }, { key: "home", label: "Homes" }, { key: "customers", label: "Customers" }] },
   { key: "restaurants", label: "Restaurants", param: "restaurants", Page: RestaurantProspectsPage, views: [{ key: "30", label: "30 days" }, { key: "90", label: "90 days" }] },
 ];
 

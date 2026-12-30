@@ -95,6 +95,7 @@ import { STATION_PROGRAM_UI, STATION_STATUS_UI, onStationPhoto, photoOf, station
 // here for existing importers.
 export { completionAreasForTypedFindings, typedActivityScoreConflict, typedFieldLabel, typedFieldRequiredNow, typedTreatmentAreaField };
 import useModalFocus from "../../hooks/useModalFocus";
+import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import CompletionPricingCard from "../../components/schedule/CompletionPricingCard";
 import BlogPostPicker from "../../components/schedule/BlogPostPicker";
 import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
@@ -279,7 +280,7 @@ import MoveNotificationSection, {
 } from "../../components/schedule/TimePromiseChoice";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
-import { Check, X } from "lucide-react";
+import { ChevronDown, Check, X } from "lucide-react";
 import { MicGlyph } from "../../components/tech/DictationButton";
 import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
@@ -6843,11 +6844,9 @@ function JobCardCollapsible({ title, right, corner, cornerShut, aside, summary, 
           fontWeight: 500,
         }}
       >
-        <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-          <span style={{ color: D.muted, fontSize: 12, width: 10, flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
-          <span style={{ overflowWrap: "anywhere" }}>{title}</span>
-        </span>
+        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{title}</span>
         {right && !cornered && <span style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6, flexWrap: "wrap", flexShrink: 0, maxWidth: "50%", textAlign: "right" }}>{right}</span>}
+        <ChevronDown size={18} aria-hidden="true" style={{ flexShrink: 0, transform: open ? "rotate(180deg)" : undefined }} />
       </button>
   );
   return (
@@ -7503,13 +7502,14 @@ function VisitSheetButtons({ card, onOpen, D }) {
 }
 
 // Right under Ask, where the technician is when they spot something (owner 2026-12-28).
-function DiagnoseButton({ card, D }) {
+// Until the card is read, `line` (the visit's own category) says whether it will be there, so nothing under it moves.
+function DiagnoseButton({ card, line, D }) {
   const [open, setOpen] = useState(null);
-  if (!["lawn", "tree_shrub", "pest"].includes(mixLineOf(card))) return null;
+  if (!["lawn", "tree_shrub", "pest"].includes(mixLineOf(card || { serviceLine: line }))) return null;
   return (
     <>
       <button type="button" onClick={() => setOpen("photo")} style={{ ...D.action, width: "100%", marginTop: 10, fontSize: 16 }}>Diagnose</button>
-      <VisitSheets open={open} onOpen={setOpen} card={card} D={D} />
+      {card && <VisitSheets open={open} onOpen={setOpen} card={card} D={D} />}
     </>
   );
 }
@@ -7534,7 +7534,7 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
   // By row id, so an open product shows the card's newest read.
   const [openSheet, setOpenSheet] = useState(null);
   if (loading) {
-    return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
+    return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading</div>;
   }
   if (error || !card) {
     return <div style={{ padding: 24, textAlign: "center", color: D.muted }}>Job card unavailable right now.</div>;
@@ -7701,9 +7701,9 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
   const panelServiceType = service.serviceTypeRaw || service.serviceType;
   const serviceCategory = visitServiceCategory(service, panelServiceType);
   const isLawn = serviceCategory === "lawn";
-  // Fail closed: only an affirmative { enabled: true } opens the gated tab and
-  // ask bar. A failed request is shown as a notice under the header instead.
+  // Fail closed: only an affirmative { enabled: true } unlocks the card and ask bar. A failed read is a notice in the header.
   const jobCardEnabled = Boolean(jobCard?.enabled);
+  const jobCardShown = jobCardEnabled || jobCardLoading;
   // The shown card was read with other ticks, or a Refresh is out: nothing that card says about amounts, blocks or
   // mixes shows as current until the new read lands.
   const cardPending = Boolean(jobCard) && jobCardQuery !== selectedQuery;
@@ -7997,7 +7997,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
           <h2 style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
             {jobCard?.strip?.name || service.customerName}
           </h2>{" "}
-          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>{jobCard.strip.program}</div>}
+          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>{jobCard.strip.program}</div>}
           {!jobCardEnabled && service && (
             <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
               {service.serviceType}
@@ -8013,9 +8013,8 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
       </div>
       {/* One scroll for the whole panel: the ask box and its answer, then the sections. The section row stays in reach. */}
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-      {/* Ask bar — the dispatch IB context, scoped to this stop */}
-      {jobCardEnabled && (
-        <div style={{ padding: "12px 16px 0" }}>
+      {/* Ask bar — the dispatch IB context, scoped to this stop. Locked until the card it asks about is read. */}
+      {jobCardShown && <div style={{ padding: "12px 20px 0" }}><HoldUntilFresh held={!jobCardEnabled} noted>
           <IntelligenceBarShell
             key={service.id}
             context="dispatch"
@@ -8027,10 +8026,9 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
             dictationContext={{ customerId: service.customerId }}
             placeholder="Ask about this stop"
           />
-          <DiagnoseButton card={jobCard} D={D} />
-        </div>
-      )}
-      {!jobCardEnabled && !jobCardLoading && <div
+          <DiagnoseButton card={jobCard} line={serviceCategory} D={D} />
+      </HoldUntilFresh></div>}
+      {!jobCardShown && <div
         role="group"
         aria-label="Service sections"
         style={{
@@ -8069,7 +8067,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
       </div>}
       {/* Content, led by who lets them in and the codes, as on Details (owner 2026-12-27). */}
       <div style={{ padding: "16px 20px" }}><VisitFrame service={service} card={jobCard} dayServices={dayServices} onOpenDetails={onOpenDetails} onClose={onClose}>
-        {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
+        {loadErrors.length > 0 && !jobCardShown && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>
             <button
@@ -8081,7 +8079,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
             </button>
           </div>
         )}
-        {jobCardEnabled || jobCardLoading ? (
+        {jobCardShown ? (
           <VisitStock readiness={service.readiness}><JobCardTab
             card={jobCard} service={service} dayServices={dayServices}
             loading={jobCardLoading} error={jobCardError}

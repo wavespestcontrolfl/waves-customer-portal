@@ -52,7 +52,7 @@ const mix = require('../services/product-mix-rules');
         subcategory varchar(100), active_ingredient varchar(150), moa_group varchar(30), irac_group varchar(10), formulation varchar(50),
         application_method varchar(50), mixing_order_category varchar(50), requires_surfactant boolean, allows_surfactant boolean,
         do_not_tank_mix_with jsonb, compatibility_notes text, active boolean DEFAULT true, updated_at timestamptz DEFAULT now(),
-        analysis_n numeric(5,2), analysis_p numeric(5,2), analysis_k numeric(5,2)
+        analysis_n numeric(5,2), analysis_p numeric(5,2), analysis_k numeric(5,2), epa_reg_number varchar(60), post_application_watering jsonb
       );
     `);
     const products = [

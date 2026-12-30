@@ -63,8 +63,10 @@ const PHONE_TAB_PRELOADS = {
 async function launchBrowser() {
   try { return await chromium.launch({ headless: true }); }
   catch (error) {
-    const executablePath = process.env.PLAYWRIGHT_CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-    if (!fs.existsSync(executablePath)) throw error;
+    // Adam's Mac, then a Claude cloud session: its browser comes with it and may not match our Playwright version.
+    const executablePath = [process.env.PLAYWRIGHT_CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/opt/pw-browsers/chromium']
+      .find((file) => file && fs.existsSync(file));
+    if (!executablePath) throw error;
     return chromium.launch({ headless: true, executablePath });
   }
 }

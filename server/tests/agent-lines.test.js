@@ -3,7 +3,8 @@ const { composeMorningOpsAuditEmail, runMorningOpsAuditEmail } = require('../ser
 
 const NOW = new Date('2027-01-12T10:30:00Z'); // 5:30 AM ET
 const STALE = 'Pay was NOT checked this morning.';
-const connWith = (rows) => () => ({ whereRaw: () => ({ orderBy: () => ({ select: async () => { if (rows instanceof Error) throw rows; return rows; } }) }) });
+const noChecks = { whereNull() { return this; }, where() { return this; }, orderBy() { return this; }, limit() { return this; }, select: async () => [] };
+const connWith = (rows) => (table) => (table === 'agent_checks' ? noChecks : { whereRaw: () => ({ orderBy: () => ({ select: async () => { if (rows instanceof Error) throw rows; return rows; } }) }) });
 const row = (value, key = 'agent_lines.pay_checker') => ({ key, value: typeof value === 'string' ? value : JSON.stringify(value) });
 const load = (...rows) => loadAgentLines(connWith(rows), NOW);
 const compose = (agentLines) => composeMorningOpsAuditEmail({ checks: [], isFriday: false, priorState: null, autoDispatchNote: 'ok', agentLines, nowDate: NOW });

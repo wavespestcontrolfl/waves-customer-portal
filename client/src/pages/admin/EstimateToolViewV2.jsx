@@ -49,7 +49,7 @@ import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import MoreMatches from "../../components/admin/MoreMatches";
 import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, SearchInput, Select, Textarea, UiSurface, cn } from "../../components/ui";
 import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
-import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
+import { buildLinePriceOverridesPayload, raisesForSelected } from "../../lib/linePriceOverrides";
 import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
 import "../../styles/estimate-workflow.css";
 import { addressAskQuery, formatPickedAddress } from "../../lib/addressAsks";
@@ -2236,6 +2236,7 @@ function hydratedDraftServicePrefillFields(d) {
     }
   }
   if (d.serviceInterest) out.leadServiceInterest = d.serviceInterest;
+  if (d.draftPriceRaises) out.linePriceOverrides = d.draftPriceRaises;
   return out;
 }
 
@@ -5549,7 +5550,7 @@ function EstimateToolViewV2({
       }
       // Per-line price overrides / upward-only price raises.
       const linePriceOverridesBuilt = buildLinePriceOverridesPayload(
-        overrides.linePriceOverrides ?? form.linePriceOverrides,
+        raisesForSelected(overrides.linePriceOverrides ?? form.linePriceOverrides, calcForm),
       );
       if (linePriceOverridesBuilt.error) {
         await tell(linePriceOverridesBuilt.error);

@@ -241,6 +241,16 @@ describe('PR B3: Weekly Self-Audit -> Anonymized Eval Fixture Exporter (strict a
   });
 });
 
+describe('a referral is someone who sent the caller', () => {
+  const referredBy = (referral_source) => synthesizeExtractedFromV2({ customer_history: { referral_source } }).referred_by ?? null;
+  test.each(['neighbor', 'a neighbor', 'my next-door neighbour', 'Friend', 'family member', 'Google', '', null])('%s names no one who did', (said) => {
+    expect(referredBy(said)).toBeNull();
+  });
+  test.each(['Neighbor Dave', 'referred by neighbor Dave', 'recommended by a friend', 'son is a customer', 'word of mouth'])('%s does', (said) => {
+    expect(referredBy(said)).toBe(said);
+  });
+});
+
 describe('PR B3: V2-first V1 retirement (real flatView strips _v2, failed V2 reused once) & parallel post-commit execution', () => {
   test('skips paid V1 extraction on valid V2 using real flatView without persisting _v2, and reuses failed V2 once on V1 fallback', async () => {
     const v2Payload = {

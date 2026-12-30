@@ -250,7 +250,6 @@ function SopRows({ services }) {
         <div key={s.id} className="stop-brief-fold">
           <button type="button" className="flex min-h-12 w-full items-center gap-2 border-0 bg-transparent p-0 text-left text-16 font-medium text-inherit u-focus-ring" onClick={() => setVisit(s)}>
             <span className="mr-auto">{services.length > 1 ? `SOP: ${s.serviceTypeDisplay || s.serviceType}` : 'SOP'}</span>
-            <span className="text-14 font-normal text-ink-secondary">Open, download, share</span>
             <ChevronRight size={18} aria-hidden="true" />
           </button>
         </div>
