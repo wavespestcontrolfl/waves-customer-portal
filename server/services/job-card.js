@@ -567,7 +567,7 @@ const ASSESSMENT_NOTE = 'Assessment: steps only, no products on this card';
 const INSPECTION_PROCEDURE_ONLY = Object.freeze({
   lawn_inspection: ['assessment', ASSESSMENT_NOTE],
   wdo_inspection: ['termite', 'WDO inspection: steps only, no products on this card'],
-  termite_inspection: ['termite', 'Annual member termite inspection: steps only, no products on this card'],
+  termite_inspection: ['termite', 'Termite inspection: steps only, no products on this card'],
   rodent_inspection: ['rodent', PROCEDURE_ONLY_NOTE],
 });
 const NONCHEMICAL_FIELD_NOTE = 'Field procedure: steps only, no products on this card';

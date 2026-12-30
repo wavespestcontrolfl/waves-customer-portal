@@ -404,7 +404,7 @@ describe('RecruitingPage — stage change dialog', () => {
 
     await openInterviewStageDialog();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Move without notifying' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Move without notifying' }));
     fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(patchedBody).not.toBeNull());

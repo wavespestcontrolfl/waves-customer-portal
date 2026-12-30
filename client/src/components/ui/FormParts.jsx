@@ -19,14 +19,15 @@ export const FormWide = ({ children }) => <div className="col-span-2 min-w-0 md:
 
 const ROW = 'border-b border-hairline border-zinc-200 last:border-b-0';
 
-// A setting that is on or off. `children` are the boxes that only matter while it is on.
-export function SwitchRow({ label, checked, onChange, disabled, children }) {
+// The one control for on and off, and for picking: no checkbox, no radio circle (rule 29). `detail` is a fact under
+// the words, `name` what a screen reader says when the words alone are not enough, `children` what belongs to the row.
+export function SwitchRow({ label, detail, name = label, checked, onChange, disabled, children }) {
   return (
     <div className={ROW}>
       {/* A label, so a tap anywhere on the row turns it. */}
-      <label className="ui-switch-row flex min-h-[48px] cursor-pointer items-center justify-between gap-4 py-2">
-        <span className="text-ui-body text-zinc-900">{label}</span>
-        <Switch aria-label={label} checked={Boolean(checked)} disabled={disabled} onChange={onChange} />
+      <label className="ui-switch-row flex min-h-[48px] cursor-pointer items-center justify-between gap-4 py-1">
+        <span className="min-w-0 text-ui-body text-zinc-900">{label}{detail && <span className="block break-words text-14 text-ink-secondary">{detail}</span>}</span>
+        <Switch aria-label={name} checked={Boolean(checked)} disabled={disabled} onChange={onChange} />
       </label>
       {children && <div className="space-y-4 pb-4 pt-1">{children}</div>}
     </div>

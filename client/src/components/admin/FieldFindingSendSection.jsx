@@ -2,7 +2,7 @@
 // Gated yard-finding photo visibility, neutral caption selector, third-party payer privacy warning,
 // post-send takedown, and 9:00 AM ET follow-up schedule controls inside EstimateSendDialog.
 import React, { useEffect, useRef, useState } from 'react';
-import { ActionFeedback, Button, Checkbox } from '../ui';
+import { ActionFeedback, Button, SwitchRow } from '../ui';
 import { etDatetimeLocalValue, formatETDateTime } from '../../lib/timezone';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -80,10 +80,7 @@ function YardFindingPhotoControls({ ff, status, disabled, onApply }) {
       {broken && !ff.showPhotoToCustomer && (
         <p className="text-14 text-ink-secondary">Preview photo could not load — inspect photo before enabling customer view.</p>
       )}
-      <label className="ui-choice-label flex items-start gap-3 text-14">
-        <Checkbox className="mt-1 shrink-0" disabled={toggleDisabled} checked={ff.showPhotoToCustomer === true} onChange={(e) => { if (!toggleDisabled) onApply({ showPhotoToCustomer: e.target.checked }); }} />
-        <span>Show photo to customer (inspect photo for privacy before turning on)</span>
-      </label>
+      <SwitchRow label="Show photo to customer (inspect photo for privacy before turning on)" disabled={toggleDisabled} checked={ff.showPhotoToCustomer === true} onChange={(on) => { if (!toggleDisabled) onApply({ showPhotoToCustomer: on }); }} />
       <CaptionSelect choices={observationEntries(ff.observationChoices)} value={ff.observationKey} disabled={disabled} onChange={(observationKey) => onApply({ observationKey })} />
       {canRemove && (
         <div><Button type="button" variant="ghost" disabled={disabled} onClick={() => onApply({ removePhoto: true })}>Remove photo from customer view</Button></div>

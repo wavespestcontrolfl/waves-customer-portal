@@ -918,7 +918,7 @@ describe('recurring prepay preview scoping (Codex pre-push audit P1, round 2)', 
     fireEvent.change(picker, { target: { value: 'mil' } });
     await screen.findByText('Military Discount: -$10.00');
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '3' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Collect prepayment' }));
     // $100 line, $10 appointment discount: $90/visit x 3 = $270, never the
     // unscoped appointmentDiscountPreview.total the earlier bug used.
     await screen.findByText((_, node) => node?.textContent === '3 visits \u00d7 $90.00 = $270.00');
@@ -1230,7 +1230,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     // discount as an ordinary LINE pick, exactly like any pre-lane save.
     await pickDiscount('Discount for First seasonal service', /Five Percent/);
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Collect prepayment' }));
     // $20.70 - $1.04 (cent-exact half-up, matching the server regardless
     // of gate) = $19.66/visit x 2 = $39.32 — never the stale $19.67/$39.34
     // legacy-float figure.
@@ -1251,7 +1251,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     await addOneSeasonalService();
     await pickDiscount('Discount for First seasonal service', /Five Percent/);
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Collect prepayment' }));
     // $20.70 - $1.04 (cent-exact half-up) = $19.66/visit x 2 = $39.32.
     await screen.findByText((_, node) => node?.textContent === '2 visits × $19.66 = $39.32');
   });
@@ -2046,7 +2046,7 @@ describe('GitHub review round 3 disclosed audit item on PR #4656', () => {
     // An ordinary LINE discount -- no appointment-level pick at all.
     await pickDiscount('Discount for First seasonal service', /Five Percent/);
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Collect prepayment' }));
 
     const submitBtn = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submitBtn.disabled).toBe(false));
@@ -2233,7 +2233,7 @@ describe('GitHub round 4 item 2: the preview request matches the real POST body 
     await addOneSeasonalService();
     await pickDiscount('Discount for First seasonal service', /Five Percent/);
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Collect prepayment' }));
     await screen.findByText((_, node) => node?.textContent === '2 visits × $19.66 = $39.32');
 
     await waitFor(() => expect(previewPost(fetcher).length).toBeGreaterThan(0));
@@ -2464,7 +2464,7 @@ describe('GitHub round 4 item 1 (Codex, blocked push 4 on PR #4656) — prepaid 
     await addOneSeasonalService();
     await pickDiscount('Discount for First seasonal service', /Five Percent/);
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Collect prepayment' }));
 
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));
@@ -2497,7 +2497,7 @@ describe('GitHub round 4 item 1 (Codex, blocked push 4 on PR #4656) — prepaid 
     await addOneSeasonalService();
     await pickDiscount('Discount for First seasonal service', /Five Percent/);
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Collect prepayment' }));
 
     // Before the preview lands, the local (client engine) figure still
     // shows -- this fix does not change that transient window.
@@ -2631,7 +2631,7 @@ describe('GitHub round 5 P1 follow-up (Codex, on a271bcefe6) — prepayPerVisitA
     await addOneSeasonalService();
     await pickDiscount('Discount for First seasonal service', /Five Percent/);
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Collect prepayment' }));
 
     // Round 1's preview lands.
     await screen.findByText((_, node) => node?.textContent === '2 visits × $42.00 = $84.00');
