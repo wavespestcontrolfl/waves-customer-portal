@@ -6,10 +6,11 @@
 //
 //   sites      where the label lets it go: turf, ornamental, structure
 //   mixes      what its label lets into its tank: any, or the kinds named (insecticide, adulticide, herbicide, fungicide)
-//   surfactant, fertilizer   'ok', 'no silicone', or the condition the label sets
+//   surfactant, fertilizer   'ok', 'no silicone', 'nonionic', or the condition the label sets
 //   never      { an active ingredient: why }     careful   { an active ingredient, 'ec' (an emulsifiable concentrate) or 'any': why }
 //   ec         an emulsifiable concentrate the catalog calls a liquid
-//   worksOn    used only when the product's own list in the catalog is empty
+//   worksOn, active   used only when the product's own field in the catalog is empty
+//   sprayed    false for a bait the catalog does not call one
 //
 // A brand shown with its cheaper generic (approved-product-generics.js) carries only what both labels allow: Dismiss lets any product in,
 // Sulfentrazone 4SC Select other herbicides.
@@ -25,6 +26,7 @@ const ST_AUGUSTINE = { any: 'Label: St. Augustine can be more sensitive to Celsi
 const ONLY_IF_USED_BEFORE = 'Label: only if you have mixed these before without harm.';
 const EC_BURN = { ec: 'Label: can burn plants when mixed with an emulsifiable concentrate (EC).' };
 const NO_SILICONE = 'no silicone';
+const NONIONIC = 'nonionic';
 const TREE_PESTS = ['Whiteflies', 'Aphids', 'Mealybugs', 'Soft scales'];
 const PRE_EMERGENT = ['Crabgrass', 'Goosegrass', 'Annual bluegrass'];
 
@@ -41,19 +43,21 @@ const FACTS = {
   '1021-2776': { name: 'MGK Crossfire', sites: HOME, mixes: ['insecticide'] },
   '101563-143': { name: 'Suspend Polyzone', sites: EVERYWHERE, mixes: ANY },
   '10404-120': { name: 'LESCO Crosscheck Plus', sites: EVERYWHERE, mixes: ANY, surfactant: 'ok' },
-  '91234-145': { name: 'Atticus Talak', sites: EVERYWHERE, mixes: ANY, surfactant: 'ok' },
+  '91234-145': { name: 'Atticus Talak', active: 'Bifenthrin', sites: EVERYWHERE, mixes: ANY, surfactant: 'ok' },
   '53883-118': { name: 'Bifen I/T', sites: EVERYWHERE, mixes: ANY },
   '279-3206': { name: 'Talstar P', sites: EVERYWHERE, mixes: ANY, surfactant: 'ok' },
   '53883-279': { name: 'Taurus SC', sites: HOME, never: BORATE, worksOn: ['Big-headed ants', 'Carpenter ants', 'Termites', 'Cockroaches', 'Silverfish', 'Paper wasps'] },
   '93182-23': { name: 'Navigator SC', sites: HOME, never: BORATE },
   '7969-210': { name: 'Termidor SC', sites: HOME, never: BORATE },
+  '64405-1': { name: 'Bora-Care', sites: HOME },
+  '2724-496': { name: 'Extinguish Plus', sprayed: false },
   '100-1498': { name: 'Advion Ant Bait Gel', worksOn: ['Ghost ants', 'White-footed ants', 'Big-headed ants', 'Argentine ants', 'Crazy ants', 'Carpenter ants', 'Rover ants'] },
 
   // Lawn: insects.
   '59639-152': { name: 'Arena 50 WDG', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok' },
   '432-1591': { name: 'Tetrino Insecticide', sites: TURF, mixes: ANY, fertilizer: 'ok', worksOn: ['Chinch bugs', 'White grubs', 'Armyworms', 'Sod webworms', 'Cutworms', 'Billbugs'] },
   '53883-480': { name: 'Suprado Insecticide', sites: TURF, mixes: ANY, worksOn: ['Southern chinch bugs', 'White grubs', 'Armyworms', 'Cutworms'] },
-  '100-1489': { name: 'Acelepryn Insecticide', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok', worksOn: ['Armyworms', 'Cutworms', 'White grubs', 'Billbugs'] },
+  '100-1489': { name: 'Acelepryn Insecticide', active: 'Chlorantraniliprole', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok', worksOn: ['Armyworms', 'Cutworms', 'White grubs', 'Billbugs'] },
   '91234-365': { name: 'Asenra Insecticide', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok' },
   '100-1680': { name: 'Acelepryn Xtra', sites: TURF, mixes: ANY },
   '2217-937': { name: 'Zylam', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok', worksOn: ['Mealybugs', 'Whiteflies', 'Aphids', 'Soft scales', 'Chinch bugs', 'White grubs'] },
@@ -62,11 +66,11 @@ const FACTS = {
 
   // Lawn: weeds.
   '432-1507': { name: 'Celsius WG', sites: TURF, mixes: ANY, surfactant: 'ok', careful: ST_AUGUSTINE },
-  '59639-226': { name: 'Certainty Turf Herbicide', sites: TURF, mixes: ANY, surfactant: 'ok', worksOn: ['Yellow nutsedge', 'Purple nutsedge', 'Kyllinga', 'Annual sedges', 'Globe sedge'] },
+  '59639-226': { name: 'Certainty Turf Herbicide', active: 'Sulfosulfuron', sites: TURF, mixes: ANY, surfactant: 'ok', worksOn: ['Yellow nutsedge', 'Purple nutsedge', 'Kyllinga', 'Annual sedges', 'Globe sedge'] },
   '91234-120': { name: 'Atticus Sertay', sites: TURF, mixes: ANY, surfactant: 'ok', worksOn: ['Yellow nutsedge', 'Purple nutsedge', 'Kyllinga', 'Annual sedges', 'Globe sedge'] },
-  '279-3411': { name: 'Blindside Herbicide', sites: TURF, mixes: ANY, careful: PRIMO, worksOn: ['Doveweed', 'Dollarweed', 'Spurge', 'Yellow nutsedge', 'Purple nutsedge', 'Kyllinga'] },
+  '279-3411': { name: 'Blindside Herbicide', active: 'Sulfentrazone + metsulfuron', sites: TURF, mixes: ANY, careful: PRIMO, worksOn: ['Doveweed', 'Dollarweed', 'Spurge', 'Yellow nutsedge', 'Purple nutsedge', 'Kyllinga'] },
   '89442-36': { name: 'Sulfentrazone 4SC Select', sites: TURF, mixes: ['herbicide'], fertilizer: 'ok' },
-  '279-3295': { name: 'Dismiss 64 oz', sites: TURF, mixes: ['herbicide'], fertilizer: 'ok', worksOn: ['Yellow nutsedge', 'Purple nutsedge', 'Kyllinga'] },
+  '279-3295': { name: 'Dismiss 64 oz', active: 'Sulfentrazone', sites: TURF, mixes: ['herbicide'], fertilizer: 'ok', worksOn: ['Yellow nutsedge', 'Purple nutsedge', 'Kyllinga'] },
   '101563-315': { name: 'Dismiss NXT', sites: TURF, mixes: ANY },
   '62719-542': { name: 'Dimension 2EW', sites: LAWN_AND_PLANTS, mixes: ['herbicide'], surfactant: 'ok', fertilizer: 'ok', worksOn: [...PRE_EMERGENT, 'Spurge'] },
   '10404-114': { name: 'LESCO Stonewall 0.37% 18-0-10', worksOn: PRE_EMERGENT },
@@ -78,6 +82,11 @@ const FACTS = {
   '101563-365': { name: 'Xonerate 2SC Herbicide', sites: TURF, mixes: ['herbicide'] },
   '100-1658': { name: 'Recognition', sites: TURF, mixes: ['herbicide'], surfactant: 'ok', fertilizer: 'ok', worksOn: ['Bermudagrass', 'Torpedograss', 'Crabgrass'] },
   '100-1084': { name: 'Fusilade II', ec: true, sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok', fertilizer: 'ok', worksOn: ['Bermudagrass', 'Torpedograss', 'Crabgrass'] },
+  '2217-1031': { name: 'SpeedZone Southern', sites: TURF, mixes: ['herbicide'], fertilizer: 'ok' },
+  '2217-996': { name: 'Avenue South', sites: TURF, mixes: ['herbicide'], fertilizer: 'ok', careful: { any: ONLY_IF_USED_BEFORE } },
+  '10404-43': { name: 'LESCO Three-Way', sites: TURF, mixes: ['herbicide'], fertilizer: 'ok' },
+  '81880-1': { name: 'Sedgehammer', sites: LAWN_AND_PLANTS, mixes: ['herbicide'], surfactant: NONIONIC },
+  '91234-31': { name: 'Empero Herbicide', sites: TURF, mixes: ANY, surfactant: 'ok' },
   '91234-309': { name: 'Vendra II Herbicide', sites: LAWN_AND_PLANTS, mixes: ANY, fertilizer: 'ok' },
   '1001-92': { name: 'Anuew EZ', sites: TURF, surfactant: 'ok' },
   '100-937': { name: 'Primo Maxx', sites: TURF, mixes: ANY, fertilizer: 'ok' },
@@ -89,12 +98,14 @@ const FACTS = {
   '53883-343': { name: 'Strobe 50WG', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: NO_SILICONE, careful: EC_BURN },
   '53883-418': { name: 'Quali-Pro Strobe Pro SC', sites: TURF, mixes: ANY },
   '100-1534': { name: 'Velista', sites: TURF, mixes: ANY, surfactant: ONLY_IF_USED_BEFORE, fertilizer: ONLY_IF_USED_BEFORE },
-  '91234-283': { name: 'Gravex 20 EW', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok', worksOn: ['Gray leaf spot', 'Dollar spot', 'Rust', 'Leaf spot', 'Large patch', 'Take-all'] },
+  '91234-283': { name: 'Gravex 20 EW', active: 'Myclobutanil', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok', worksOn: ['Gray leaf spot', 'Dollar spot', 'Rust', 'Leaf spot', 'Large patch', 'Take-all'] },
   '100-1216': { name: 'Headway Fungicide', sites: TURF, mixes: ANY, surfactant: ONLY_IF_USED_BEFORE, fertilizer: 'ok', worksOn: ['Take-all', 'Large patch', 'Brown patch', 'Gray leaf spot', 'Dollar spot', 'Fairy ring'] },
   '42750-255': { name: 'Fludioxonil SC Fungicide', sites: TURF, mixes: ANY },
   '100-1448': { name: 'Medallion SC', sites: TURF, mixes: ANY },
   '53883-433': { name: 'Quali-Pro Mefenoxam 2 AQ', sites: LAWN_AND_PLANTS, mixes: ANY },
   '101563-142': { name: 'Armada 50 WDG', sites: LAWN_AND_PLANTS, mixes: ['insecticide', 'fungicide'], fertilizer: 'ok' },
+  '228-626': { name: 'LESCO T-Storm', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok', fertilizer: 'ok', never: { copper: 'Label: do not tank mix with copper.' } },
+  '1001-87': { name: 'Torque SC', sites: LAWN_AND_PLANTS, mixes: ['fungicide'] },
 
   // Trees and shrubs.
   '8033-106': { name: 'TriStar 8.5 SL', sites: PLANTS, mixes: ['insecticide'], surfactant: 'ok', worksOn: [...TREE_PESTS, 'Thrips', 'Leafminers'] },
@@ -108,6 +119,9 @@ const FACTS = {
   '83416-1': { name: 'Reliant Systemic Fungicide', sites: PLANTS, mixes: ANY, fertilizer: 'Label: some foliar fertilizers can burn plants in this mix.',
     careful: { copper: 'Label: copper can burn plants in this mix.' }, worksOn: ['Phytophthora', 'Pythium', 'Root rot', 'Bud rot', 'Downy mildew'] },
   '73049-39': { name: 'DiPel PRO DF', sites: PLANTS, mixes: ANY, surfactant: 'ok', worksOn: ['Caterpillars', 'Webworms', 'Bagworms', 'Armyworms'] },
+  '70051-9': { name: 'Azatin O', sites: LAWN_AND_PLANTS, mixes: ['insecticide', 'fungicide'], surfactant: 'ok', fertilizer: 'ok' },
+  '91234-58': { name: 'Defiance IGR', sites: PLANTS, mixes: ['insecticide', 'fungicide'], surfactant: 'ok' },
+  '53883-371': { name: 'Quali-Pro Abamectin 0.15 EC', ec: true, sites: PLANTS, mixes: ['insecticide'] },
   '62719-175': { name: 'Snapshot 2.5TG', worksOn: ['Spurge', 'Chamberbitter', 'Bittercress', 'Chickweed', 'Crabgrass'] },
 };
 

@@ -161,7 +161,8 @@ function surfactantRestriction(product, other) {
 
 // A product that goes in a spray tank. A bait, a station and a spreader granule do not.
 const NOT_SPRAYED = /\bbait\b|mosquito|rodent|supplies|monitoring/;
-const isSprayed = (product) => !isSpreaderGranule(product) && !NOT_SPRAYED.test(words(product.category)) && !/bait|station/.test(lower(product.application_method));
+const isSprayed = (product) => !isSpreaderGranule(product) && !NOT_SPRAYED.test(words(product.category)) && !/\bbaits?\b/.test(lower(product.name))
+  && !/bait|station/.test(lower(product.application_method)) && labelFacts(product.epa_reg_number)?.sprayed !== false;
 
 function orderedPair(a, b) {
   return String(a) < String(b) ? [String(a), String(b)] : [String(b), String(a)];
@@ -377,9 +378,13 @@ function olderThan(product, rule) {
   return Number.isFinite(productAt) && Number.isFinite(ruleAt) && productAt <= ruleAt;
 }
 
+// A row with no active ingredient on file goes by its label's, so a bifenthrin still meets the rules for pyrethroids.
+const withActive = (product) => ({ ...product, active_ingredient: product.active_ingredient || labelFacts(product.epa_reg_number)?.active || null });
+
 // One pair's answer: every matching entry (the pair's own rule, group rules with apply-alone, label restrictions,
 // catalog do-not-mix items and notes), then headline() picks the verdict.
-function evaluatePair(x, y, rules, notesById) {
+function evaluatePair(first, second, rules, notesById) {
+  const [x, y] = [first, second].map(withActive);
   const xid = String(x.id).toLowerCase();
   const yid = String(y.id).toLowerCase();
   const [lo, hi] = orderedPair(xid, yid);

@@ -5,6 +5,7 @@
 // mix rule: it never blocks a visit.
 const { labelFacts } = require('../config/product-label-facts');
 
+const HOME = ['structure'];
 const lower = (value) => String(value || '').toLowerCase();
 const entry = (verdict, reason, more = {}) => ({ kind: 'label', ruleId: null, verdict, reason, source: 'label', jarTestRequired: false, ...more });
 
@@ -45,11 +46,12 @@ const namedIn = (actives, other) => Object.entries(actives || {}).filter(([activ
 const nevers = (facts, other) => namedIn(facts?.never, other).map((why) => entry('never', why));
 
 const NO_SILICONE = 'no silicone';
+const NONIONIC_ONLY = { [NO_SILICONE]: 'Label: no silicone surfactant.', nonionic: 'Label: nonionic surfactant only.' };
 const nonionic = ({ name }) => /non-?ionic/i.test(name) && !/silicone/i.test(name);
 function said(word, other) {
-  const allowed = word === 'ok' || (word === NO_SILICONE && nonionic(other));
+  const allowed = word === 'ok' || (NONIONIC_ONLY[word] && nonionic(other));
   if (allowed) return entry('ok', 'The label allows it.', { jarTestRequired: true });
-  return entry('caution', word === NO_SILICONE ? 'Label: no silicone surfactant.' : word, { jarTestRequired: true });
+  return entry('caution', NONIONIC_ONLY[word] || word, { jarTestRequired: true });
 }
 
 // A surfactant or a sprayed fertilizer has no label facts of its own: the other product's label is the one that says.
@@ -59,18 +61,31 @@ function withHelper(facts, other, is) {
 
 function bothLabels(x, y, xFacts, yFacts) {
   if (!letsIn(xFacts, y) || !letsIn(yFacts, x)) return [];
-  if (!xFacts.sites.some((site) => yFacts.sites.includes(site))) return [entry('caution', 'They go in different places. Use two tanks.')];
   const cautions = [...namedIn(xFacts.careful, y), ...namedIn(yFacts.careful, x)].map((why) => entry('caution', why, { jarTestRequired: true }));
   return [...cautions, entry('ok', 'Both labels allow it.', { jarTestRequired: true })];
 }
 
-// One of each kind is enough in a tank: the same active ingredient, two pyrethroids (the pest program: "never two in one tank") or two
-// neonics (their yearly limits count together).
+// One of each kind is enough in a tank: the same active ingredient, two pyrethroids (the pest program: "never two in one tank"), two
+// neonics (their yearly limits count together), two growth regulators or two non-repellents (owner 2026-12-30: "we'd never use two").
 const actives = (product) => lower(product.active_ingredient).match(/[a-z]{8,}/g) || [];
+const GROWTH_REGULATORS = /hydroprene|methoprene|pyriproxyfen|novaluron|diflubenzuron|buprofezin|azadirachtin/;
+const isIgr = (product) => IGR.test(lower(product.category)) || GROWTH_REGULATORS.test(lower(product.active_ingredient));
+// Around the home only: on a lawn or a tree the same actives are not used for ants that must walk through them.
+const nonRepellent = (product) => /fipronil|dinotefuran|chlorfenapyr/.test(lower(product.active_ingredient))
+  && (labelFacts(product.epa_reg_number)?.sites || HOME).includes('structure');
 function sameKind(x, y, inGroup) {
-  const same = actives(x).some((active) => actives(y).includes(active)) || ['pyrethroid', 'neonic'].some((group) => inGroup(x, group) && inGroup(y, group));
+  const kinds = [(p) => inGroup(p, 'pyrethroid'), (p) => inGroup(p, 'neonic'), isIgr, nonRepellent];
+  const same = actives(x).some((active) => actives(y).includes(active)) || kinds.some((kind) => kind(x) && kind(y));
   return same ? [entry('caution', 'Same kind of product. Use one.')] : [];
 }
+
+// A pyrethroid keeps ants and roaches off the very spray they must walk through (trade advice; no label says so).
+function repels(x, y, inGroup) {
+  const against = [[x, y], [y, x]].some(([a, b]) => inGroup(a, 'pyrethroid') && nonRepellent(b));
+  return against ? [entry('caution', 'The repellent works against the non-repellent. Use two tanks.')] : [];
+}
+
+const apart = (xFacts, yFacts) => Boolean(xFacts?.sites && yFacts?.sites) && !xFacts.sites.some((site) => yFacts.sites.includes(site));
 
 /**
  * @param {(product: object, group: string) => boolean} inGroup services/product-mix-rules.js's groups.
@@ -80,8 +95,12 @@ function labelEntries(x, y, inGroup, ruled) {
   const [xFacts, yFacts] = [x, y].map((product) => labelFacts(product.epa_reg_number));
   const forbidden = [...nevers(xFacts, y), ...nevers(yFacts, x)];
   if (ruled) return forbidden;
+  // Nothing else matters for two that are not used together.
+  const notTogether = [...sameKind(x, y, inGroup), ...repels(x, y, inGroup)];
+  if (notTogether.length) return [...forbidden, ...notTogether];
+  if (apart(xFacts, yFacts)) return [...forbidden, entry('caution', 'They go in different places. Use two tanks.')];
   const clash = [wateringClash(x, y), wateringClash(y, x)].filter(Boolean).slice(0, 1);
-  const found = [...forbidden, ...sameKind(x, y, inGroup), ...clash];
+  const found = [...forbidden, ...clash];
   if (xFacts && yFacts) return [...found, ...bothLabels(x, y, xFacts, yFacts)];
   const [known, other] = xFacts ? [xFacts, y] : [yFacts, x];
   const is = { surfactant: inGroup(other, 'surfactant'), fertilizer: inGroup(other, 'spray_fertilizer') };

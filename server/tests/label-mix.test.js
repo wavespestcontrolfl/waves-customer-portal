@@ -31,15 +31,30 @@ const verdicts = (x, y) => labelEntries(x, y, inGroup, false).map(({ verdict }) 
 test('a yes needs both labels, and always asks for a jar test', () => {
   expect(labelEntries(ANTAPEX, GENTROL, inGroup, false)).toEqual([expect.objectContaining({ verdict: 'ok', reason: 'Both labels allow it.', jarTestRequired: true })]);
   expect(said(CROSSCHECK, TEKKO)).toEqual(['ok: Both labels allow it.']);
-  // Gentrol's label names an adult killer, not another growth regulator. Taurus's label says nothing on sharing a tank.
-  expect(said(GENTROL, TEKKO)).toEqual([]);
-  expect(said(TAURUS, ANTAPEX)).toEqual([]);
+  // Taurus's label says nothing on sharing a tank.
+  expect(said(TAURUS, NIS)).toEqual([]);
 });
 
 test('a brand shown with its generic allows only what both labels do', () => {
   const DISMISS = make('Dismiss 64 oz', 'herbicide', '279-3295', 'Sulfentrazone 39.6%');
   expect(said(DISMISS, VELISTA)).toEqual([]);
   expect(said(DISMISS, DIMENSION)).toEqual(['ok: Both labels allow it.']);
+});
+
+// Owner 2026-12-30: "we'd never use two IGRs together, or two non-repellents".
+test('two growth regulators, or two non-repellents, are never one tank', () => {
+  const SUPRADO = make('Suprado Insecticide', 'insecticide', '53883-480', 'Novaluron 10%');
+  for (const [x, y] of [[GENTROL, TEKKO], [TEKKO, SUPRADO], [TAURUS, ANTAPEX]]) expect(said(x, y)).toEqual(['caution: Same kind of product. Use one.']);
+});
+
+test('a repellent stays out of a non-repellent, around the home only', () => {
+  for (const x of [CROSSCHECK, DEMAND]) expect(said(x, ANTAPEX)).toEqual(['caution: The repellent works against the non-repellent. Use two tanks.']);
+  const ZYLAM = make('Zylam Insecticide', 'insecticide', '2217-937', 'Dinotefuran 10%');
+  expect(said(CROSSCHECK, ZYLAM).join()).not.toMatch(/repellent/);
+});
+
+test('a home product and a lawn product are apart, even when a label is silent', () => {
+  expect(said(TAURUS, DIMENSION)).toEqual(['caution: They go in different places. Use two tanks.']);
 });
 
 test('either order gives the same answer', () => {
@@ -88,4 +103,10 @@ test('the facts are complete, and are found by a reseller\'s number and by the p
   expect(labelFacts('8033-106-1001').name).toBe('TriStar 8.5 SL');
   expect(labelFacts('N/A')).toBeNull();
   expect(labelByName('TriTek 1%')[0]).toBe('48813-1');
+});
+
+test('a bait is not a tank partner, and the active on the label is there for a row without one', () => {
+  expect(labelFacts('91234-145').active).toBe('Bifenthrin');
+  expect(isSprayed(make('Extinguish Plus', 'insecticide', '2724-496', 'S-methoprene'))).toBe(false);
+  expect(isSprayed(make('Maxforce Complete Granular Insect Bait', 'insecticide', null, 'Hydramethylnon'))).toBe(false);
 });
