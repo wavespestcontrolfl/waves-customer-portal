@@ -81,7 +81,7 @@ const COVERED = {
   complete_visit: /^Completes |\. Comes out of stock$/,
   remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
   draft_staff_document: /^(Saves a draft of|Now: |Draft: |Takes the place of the draft|Nobody works from it)/,
-  issue_staff_document: /^(Issues version|Old title: |Taken out: |New: |It has never been|The same words are|Its review date|Anyone who signed|It is in force)/,
+  issue_staff_document: /^(Issues version|Old title: |Taken out of |New in |It has never been|Its sections are|Only the spacing|Its review date|Anyone who signed|It is in force)/,
   set_learned_price: /^(New AI drafts, |Now: |Your edits: |Drafts with a learned)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
   message_office: /^(Sends the office|About the stop|Only the office)/,
@@ -380,11 +380,10 @@ WORDS.draft_staff_document = ({ preview }) => preview.preview === true && {
   button: 'Save draft', done: 'Draft saved.', not_done: 'No draft was saved.', says: [],
 };
 // One row for each changed line, as someone reads it: the label once, no list or heading marks.
-const lineRows = (label, text) => text.split('\n').filter(Boolean)
-  .map((line, i) => ({ label: i ? '' : label, value: line.replace(/^(?:[-*]|#+)\s+/, '').replace(/\s*\{#[^}]*\}$/, '') }));
+const lineRows = ({ label, lines }) => lines.map((line, i) => ({ label: i ? '' : label, value: line.replace(/^(?:[-*]|#+)\s+/, '') }));
 WORDS.issue_staff_document = ({ preview }) => preview.preview === true && {
   title: `Issue ${preview.document}?`,
-  rows: [{ label: 'Old title', value: preview.old_title }, ...lineRows('Taken out', preview.removed), ...lineRows('New', preview.added)],
+  rows: [{ label: 'Old title', value: preview.old_title }, ...require('./staff-document-draft-tools').changeRows(preview).flatMap(lineRows)],
   lines: require('./staff-document-draft-tools').issueNotes(preview),
   button: 'Issue', done: 'It is in force now.', not_done: 'Nothing was issued.', says: [],
 };

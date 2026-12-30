@@ -8,7 +8,7 @@
  */
 const db = require('../../models/db');
 const documents = require('../staff-documents');
-const { hash, checkRelease } = require('../staff-document-source');
+const { hash, checkRelease, renderSource } = require('../staff-document-source');
 const { gateEnvValue } = require('../../config/feature-gates');
 const logger = require('../logger');
 
@@ -122,17 +122,38 @@ async function draft(input, actionContext) {
 }
 
 const linesOf = (text) => String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);
-const missingFrom = (lines, other) => { const has = new Set(other); return lines.filter((line) => !has.has(line)).join('\n'); };
 
-/** What the draft changes against the version issued last, line by line. */
-function changesFrom(issued, row) {
-  const [before, after] = [linesOf(issued?.body), linesOf(row.body)];
-  const [added, removed] = [missingFrom(after, before), missingFrom(before, after)];
+/** The lines taken out and put in, in order: a line that moved or is there once more counts, however often the words repeat. */
+function lineChanges(before, after) {
+  const same = Array.from({ length: before.length + 1 }, () => new Array(after.length + 1).fill(0));
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    for (let j = after.length - 1; j >= 0; j -= 1) same[i][j] = before[i] === after[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
+  }
+  const [removed, added] = [[], []];
+  let [i, j] = [0, 0];
+  while (i < before.length || j < after.length) {
+    if (i < before.length && j < after.length && before[i] === after[j]) { i += 1; j += 1; }
+    else if (j === after.length || (i < before.length && same[i + 1][j] >= same[i][j + 1])) { removed.push(before[i]); i += 1; }
+    else { added.push(after[j]); j += 1; }
+  }
+  return { removed, added };
+}
+
+/** What changes for someone who reads the document, section by section: the words in force now against the words the tap puts in force. */
+function changesFrom(old, rendered) {
+  const was = new Map((old?.sections || []).map((section) => [section.id, section]));
+  const now = new Map(rendered.sections.map((section) => [section.id, section]));
+  const lines = (section) => (section ? [section.title, ...linesOf(section.text)] : []);
+  const changes = [...new Set([...now.keys(), ...was.keys()])]
+    .map((id) => ({ section: (now.get(id) || was.get(id)).title, ...lineChanges(lines(was.get(id)), lines(now.get(id))) }))
+    .filter(({ removed, added }) => removed.length || added.length);
+  const kept = (from, other) => [...from.keys()].filter((id) => other.has(id)).join();
+  const reordered = kept(was, now) !== kept(now, was);
   return {
-    first: !issued, added, removed,
-    moved: Boolean(issued) && !added && !removed && issued.body !== row.body,
-    old_title: issued && issued.title !== row.title ? issued.title : null,
-    details: Boolean(issued) && hash(issued.staff_metadata) !== hash(row.staff_metadata),
+    first: !old, changes, reordered,
+    spacing: Boolean(old) && !changes.length && !reordered && old.body !== rendered.body,
+    old_title: old && old.title !== rendered.title ? old.title : null,
+    details: Boolean(old) && hash(old.metadata) !== hash(rendered.metadata),
   };
 }
 
@@ -152,10 +173,12 @@ async function issue(input, actionContext) {
   }
   checkRelease({ metadata: row.staff_metadata }, rendered, now);
   const issued = await db('document_template_versions').where({ template_id: row.id }).whereNotNull('published_at')
-    .orderBy('version_number', 'desc').first('title', 'body', 'staff_metadata');
-  const changes = changesFrom(issued, row);
-  if (changes.added.length + changes.removed.length > CARD_CHARS) return refusal('Too much changed to read on a card. The owner can issue it on the Staff documents page.', 'too_long');
-  return { preview: true, tool: ISSUE, document: row.title, version: row.version_number, signed: row.staff_kind === 'policy' && !changes.first, ...changes,
+    .orderBy('version_number', 'desc').first('title', 'body', 'staff_metadata', 'content_snapshot');
+  // The snapshot is what staff read: the shared policy values are already filled in.
+  const old = issued && (issued.content_snapshot || renderSource({ title: issued.title, body: issued.body, metadata: issued.staff_metadata }));
+  const changes = changesFrom(old, rendered);
+  if (JSON.stringify(changes.changes).length > CARD_CHARS) return refusal('Too much changed to read on a card. The owner can issue it on the Staff documents page.', 'too_long');
+  return { preview: true, tool: ISSUE, document: rendered.title, version: row.version_number, signed: row.staff_kind === 'policy' && !changes.first, ...changes,
     _version: version, note: 'PREVIEW ONLY: nothing was issued.' };
 }
 
@@ -180,19 +203,25 @@ async function executeStaffDocumentDraftTool(toolName, input = {}, actionContext
 function issueNotes(preview) {
   return [
     preview.first && 'It has never been issued before.',
-    preview.moved && 'The same words are in a different order.',
+    preview.reordered && 'Its sections are in a different order.',
+    preview.spacing && 'Only the spacing changed.',
     preview.details && 'Its review date, citations or form fields changed too.',
     preview.signed && 'Anyone who signed the old version has not signed this one.',
     'It is in force at once. It cannot be taken back, only replaced.',
   ].filter(Boolean);
 }
 
+/** Each section's changes, for both forms of the card. */
+function changeRows(preview) {
+  return preview.changes.flatMap(({ section, removed, added }) => [{ label: `Taken out of ${section}`, lines: removed }, { label: `New in ${section}`, lines: added }])
+    .filter(({ lines }) => lines.length);
+}
+
 function issueLines(preview) {
   return [
     `Issues version ${preview.version} of ${preview.document}`,
     ...(preview.old_title ? [`Old title: "${preview.old_title}"`] : []),
-    ...(preview.removed ? [`Taken out: "${preview.removed}"`] : []),
-    ...(preview.added ? [`New: "${preview.added}"`] : []),
+    ...changeRows(preview).map(({ label, lines }) => `${label}: "${lines.join('\n')}"`),
     ...issueNotes(preview),
   ].map((text) => ({ kind: 'operational', text }));
 }
@@ -209,4 +238,4 @@ function cardLines(preview) {
   ].map((text) => ({ kind: 'operational', text }));
 }
 
-module.exports = { STAFF_DOCUMENT_DRAFT_TOOLS, executeStaffDocumentDraftTool, cardLines, issueNotes };
+module.exports = { STAFF_DOCUMENT_DRAFT_TOOLS, executeStaffDocumentDraftTool, cardLines, issueNotes, changeRows };

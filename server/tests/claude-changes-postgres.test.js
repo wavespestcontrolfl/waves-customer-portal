@@ -426,6 +426,42 @@ suite('a change Claude asks for', () => {
         expect((await use('read_staff_document', { document: title })).data).toMatchObject({ version: 2, waiting_draft: false });
       });
 
+      const cardFor = async (before, after) => {
+        const at = new Date();
+        const documents = require('../services/staff-documents');
+        await db('document_template_versions').where({ template_id: paper }).del();
+        const insert = async (number, body) => (await db('document_template_versions').insert({ template_id: paper, version_number: number, title, body, staff_metadata: JSON.stringify(ready) }).returning('id'))[0].id;
+        const first = await insert(1, before);
+        const { preview_hash: seen } = await documents.preview(paper, first, at, { id: owner, role: 'admin' });
+        await documents.publish(paper, first, at, seen, { id: owner, role: 'admin' });
+        await insert(2, after);
+        await issue();
+        const [item] = await waiting();
+        return item.card.contract.plain;
+      };
+
+      test('a rule that moves to another section, or is said once more, is on the card beside another change', async () => {
+        const plain = await cardFor('## Inside {#inside}\n\nAsk first.\n\nWear gloves.\n\n## Outside {#outside}\n\nKeep off the road.',
+          '## Inside {#inside}\n\nWear gloves.\n\nWear gloves.\n\n## Outside {#outside}\n\nKeep off the road.\n\nAsk first.\n\nPark in the shade.');
+        expect(plain.rows).toEqual([{ label: 'Taken out of Inside', value: 'Ask first.' }, { label: 'New in Inside', value: 'Wear gloves.' },
+          { label: 'New in Outside', value: 'Ask first.' }, { label: '', value: 'Park in the shade.' }]);
+        expect(plain.lines).toEqual(['Anyone who signed the old version has not signed this one.', 'It is in force at once. It cannot be taken back, only replaced.']);
+      });
+
+      test('a shared policy value is shown as the words staff read, not as its code', async () => {
+        const values = { pay_frequency: 'weekly', pay_schedule: 'Fridays, made up', pto_accrual: [{ after_years: 0, hours_per_year: 40 }], paid_holidays: [], unpaid_holidays: [], equipment_deduction_terms: 'Made up terms.' };
+        const [policy] = await db('policy_values').insert({ revision: 900000 + Math.floor(Math.random() * 90000), values: JSON.stringify(values), effective_at: new Date(Date.now() - 1000), content_hash: 'a'.repeat(64), approved_by: owner }).returning('id');
+        try {
+          const plain = await cardFor('## Pay {#pay}\n\n{{policy.pay_schedule}}', '## Pay {#pay}\n\nMondays, made up');
+          expect(plain.rows).toEqual([{ label: 'Taken out of Pay', value: 'Fridays, made up' }, { label: 'New in Pay', value: 'Mondays, made up' }]);
+        } finally {
+          await db.transaction(async (trx) => {
+            await trx.raw("SET LOCAL session_replication_role = 'replica'");
+            await trx('policy_values').where({ id: policy.id }).del();
+          });
+        }
+      });
+
       test('a draft saved after the card was made is not issued by it', async () => {
         await save();
         await issue();
