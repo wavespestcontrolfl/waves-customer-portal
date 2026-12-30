@@ -99,13 +99,19 @@ async function tellOffice({ conn, callId, agentMove, result, raise = null }) {
 }
 
 /** The pipeline's one step for a visit change on a call: read, move or hold, tell the office. */
-async function applyCallMove({ conn, call, procGeneration, appointmentCreated }) {
+async function applyCallMove({ conn, call, procGeneration, appointmentCreated, run }) {
   const mover = require('./call-reschedule-apply');
-  const { agentMove } = await readForMove({ conn, callId: call.id, procGeneration });
+  const { agentMove } = await readForMove({ conn, callId: call.id, procGeneration, run });
   if (!agentMove) return mover.applyCallReschedule({ conn, call, procGeneration, appointmentCreated });
-  const result = await mover.applyCallReschedule({ conn, call, procGeneration, appointmentCreated, rules: mover.agentMoveRules(agentMove) });
-  await tellOffice({ conn, callId: call.id, agentMove, result });
-  return result;
+  try {
+    const result = await mover.applyCallReschedule({ conn, call, procGeneration, appointmentCreated, rules: mover.agentMoveRules(agentMove) });
+    await tellOffice({ conn, callId: call.id, agentMove, result });
+    return result;
+  } catch (err) {
+    // The schedule refused the agreed slot (taken, blocked): a person has to settle it.
+    if (!(await movedFromThisCall(conn, call.id))) await tellOffice({ conn, callId: call.id, agentMove, result: { outcome: 'skipped', reason: 'schedule_refused' } });
+    throw err;
+  }
 }
 
 module.exports = { readForMove, tellOffice, applyCallMove };

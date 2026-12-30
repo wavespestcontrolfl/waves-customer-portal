@@ -174,6 +174,20 @@ describe('the office is told', () => {
     expect(await tell(skipped, { triage_items: { id: 't1' } })).toBeUndefined();
   });
 
+  test('the schedule refuses the agreed slot: the office hears, and the error still reaches the pipeline', async () => {
+    process.env.GATE_CALL_MOVE_AGENT = 'live';
+    const mover = require('../services/call-reschedule-apply');
+    const apply = jest.spyOn(mover, 'applyCallReschedule').mockRejectedValue(new Error('SLOT_TAKEN'));
+    const raise = jest.spyOn(require('../services/admin-alert-compose'), 'raiseAdminAlert').mockResolvedValue({ id: 1 });
+    const { applyCallMove } = require('../services/call-move-live');
+    const run = jest.fn().mockResolvedValue({ ...agentMove, visitId: 'v1', newDate: '2026-12-10', newStart: '14:00' });
+    await expect(applyCallMove({ conn: tables(rows), call: { id: 'c1' }, run })).rejects.toThrow('SLOT_TAKEN');
+    expect(raise.mock.calls[0][1].action).toContain('visit change');
+    apply.mockRestore();
+    raise.mockRestore();
+    delete process.env.GATE_CALL_MOVE_AGENT;
+  });
+
   test('a call someone already handled stays quiet', async () => {
     expect(await tell({ outcome: 'skipped', reason: 'handled_after_call' })).toBeUndefined();
   });
@@ -186,8 +200,8 @@ describe('the paid test on old calls', () => {
   const conn = tables({ call_log: [{ id: 'c1' }, { id: 'c2' }], call_move_reads: spent });
   conn.raw = jest.fn();
 
-  test('stops before the next call once the budget is spent', async () => {
-    cost.mockReturnValue({ usd: 19, unpricedCalls: 0 });
+  test('stops while the dearest next batch would still go over $20', async () => {
+    cost.mockReturnValue({ usd: 17.01, unpricedCalls: 0 });
     const run = jest.fn();
     expect((await runCallMoveReplay({ conn, run })).stopped).toBe('budget');
     expect(run).not.toHaveBeenCalled();
