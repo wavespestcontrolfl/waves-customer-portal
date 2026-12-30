@@ -31,6 +31,7 @@ const { randomUUID } = require('crypto');
 const migration = require('../models/migrations/20261022090000_bid_desk');
 const retryMigration = require('../models/migrations/20261022100000_bid_desk_alert_retry_and_cursor_index');
 const checklistMigration = require('../models/migrations/20261023130000_bid_desk_checklist');
+const draftMigration = require('../models/migrations/20261230020000_bid_drafts');
 const service = require('../services/bid-desk');
 const { raiseAdminAlert, composeAdminAlert } = require('../services/admin-alert-compose');
 const { raiseAdminAlertWithReopen } = require('../services/admin-alert-episodes');
@@ -110,7 +111,8 @@ describeDb('Bid Desk (PostgreSQL)', () => {
   };
 
   test('the migrations are reversible', async () => {
-    // The checklist table references bid_opportunities, so it goes first and comes back last.
+    // The draft and checklist tables reference bid_opportunities, so they go first and come back last.
+    await draftMigration.down(mockPg);
     await checklistMigration.down(mockPg);
     await retryMigration.down(mockPg);
     expect(await mockPg.schema.hasColumn('bid_opportunity_emails', 'alert_kind')).toBe(false);
@@ -119,6 +121,7 @@ describeDb('Bid Desk (PostgreSQL)', () => {
     await migration.up(mockPg);
     await retryMigration.up(mockPg);
     await checklistMigration.up(mockPg);
+    await draftMigration.up(mockPg);
     expect(await mockPg.schema.hasTable('bid_opportunities')).toBe(true);
     expect(await mockPg.schema.hasColumn('bid_opportunity_emails', 'alert_kind')).toBe(true);
     await expect(mockPg('bid_opportunities').insert({ source: 'carrier_pigeon' })).rejects.toThrow(/source_check/);

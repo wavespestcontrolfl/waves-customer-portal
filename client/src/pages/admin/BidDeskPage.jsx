@@ -15,6 +15,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { etDateString, etDatetimeLocalValue, formatETDate, formatETTime } from "../../lib/timezone";
 import BidChecklistPanel, { UNCONFIRMED_MESSAGE } from "./BidChecklistPanel";
 import { BidEmails, BidSummary, DecisionForm, DueDateForm } from "./BidDetailParts";
+import BidDraftSection from "./BidDraftSection";
 import BidReadinessCard from "./BidReadinessCard";
 import BidWorkflowBanners from "./BidWorkflowBanners";
 import { STATUS_LABEL, SOURCE_LABEL, buyerOf, daysText, dueText, titleOf, tradeOf } from "./bidWords";
@@ -263,6 +264,7 @@ function buildLoadedExtras(data, seq) {
     missing: data.checklist_missing ?? 0,
     estimate: data.estimate || null,
     documents: data.documents || [],
+    draft: data.draft || null,
   };
 }
 
@@ -304,6 +306,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   const [status, setStatus] = useState("new");
   const [note, setNote] = useState("");
   const [checklistDirty, setChecklistDirty] = useState(false);
+  const [draftDirty, setDraftDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const headingRef = useRef(null);
@@ -453,7 +456,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   };
 
   const { bid, emails, extras, readiness } = state;
-  const dirty = isBidDetailDirty(bid, dueEditedAt, status, note, checklistDirty);
+  const dirty = isBidDetailDirty(bid, dueEditedAt, status, note, checklistDirty || draftDirty);
   useUnsavedLeaveGuard(dirty, "Leave this bid with unsaved changes?");
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -475,6 +478,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     <Card data-bid-detail className="scroll-mt-4 md:scroll-mt-40">
       <CardBody>
         <BidSummary bid={bid} headingRef={headingRef} onClose={onClose} />
+        {extras?.draft && <BidDraftSection bidId={bidId} dueAt={bid.due_at} initial={extras.draft} onDirtyChange={setDraftDirty} />}
         <DueDateForm
           bid={bid} busy={busy} value={dueInput} editedAt={dueEditedAt} save={save}
           onType={(value) => { setDueInput(value); setDueEditedAt((at) => at || bid.updated_at); }}
@@ -486,9 +490,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
         <BidReadinessCard readiness={readiness} />
         <BidWorkflowBanners bid={bid} />
 
-        {extras && (
-          <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} onReadiness={applyReadiness} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />
-        )}
+        {extras && <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} onReadiness={applyReadiness} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />}
 
         <BidEmails emails={emails} />
       </CardBody>

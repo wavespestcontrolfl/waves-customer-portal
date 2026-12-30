@@ -90,7 +90,7 @@ export function productCard(name) {
   for (const tab of within(screen.getByRole('tablist', { name: 'Products' })).getAllByRole('tab')) {
     if (cardNow(name)) break;
     fireEvent.click(tab);
-    const fold = cardNow(name) ? null : screen.queryByRole('button', { name: /^Out of stock/ });
+    const fold = cardNow(name) ? null : screen.queryByRole('button', { name: /^Not in stock/ });
     if (fold?.getAttribute('aria-expanded') === 'false') fireEvent.click(fold);
   }
   return cardNow(name);
@@ -102,6 +102,16 @@ export const surfactantBox = (name) => within(productCard(name)).queryByRole('ch
 export const onLawnVisit = (name) => !!productCard(name) && cardTile(name).getAttribute('aria-pressed') === 'true';
 /** What a picked card says went down: "6.4 fl oz", or "How much?". */
 export const cardAmount = (name) => productCard(name).querySelector('.tech-product-row-amount').textContent;
+/** The lawn's own square feet: with the fertilizers only. */
+export function lawnSizeBox() {
+  fireEvent.click(screen.getByRole('tab', { name: /^Fertilizer/ }));
+  return screen.getByLabelText('Lawn (sq ft)');
+}
+/** The square feet a product's own tank went on, in its section. */
+export function sqftTreated(name) {
+  productCard(name);
+  return screen.getByLabelText(/^Sq ft treated/);
+}
 /** The block with a product's exact amount, in its tab. A spray's opens with Other on its tank's gallons. */
 export function amountBlock(name) {
   productCard(name);
