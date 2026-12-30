@@ -60,7 +60,7 @@ describe('collectCountyFacts', () => {
     expect(lookupPropertyFromCountyByParcel).not.toHaveBeenCalled();
   });
 
-  test.each([['a unit', { address_line2: 'Unit 4' }, {}], ['a building of many units', {}, { residentialUnits: 40 }]])('%s gets facts but no sizes', async (_, row, parcel) => {
+  test.each([['a unit', { address_line2: 'Unit 4' }, {}], ['a unit on the street line', { address_line1: '104 Sample Way Apt 4' }, { residentialUnits: null }], ['a building of many units', {}, { residentialUnits: 40 }]])('%s gets facts but no sizes', async (_, row, parcel) => {
     gis.lookupCountyParcelByPoint.mockResolvedValue({ ...PARCEL, ...parcel });
     const facts = await collectCountyFacts(home(row));
     expect(facts.yearBuilt).toBe(2004);

@@ -429,6 +429,12 @@ describe('sizes from the free county pass', () => {
     expect(await hints({ linear_ft_perimeter: 310 }, [estimate])).toMatchObject({ homeSqft: 2600, linearFtPerimeter: 310, linearFtSource: 'property' });
   });
 
+  test('saved feet that no longer fit the home size on file are not used', async () => {
+    const estimate = { id: 'e1', customer_id: 'c1', status: 'accepted', address: '100 Oak St, Parrish, FL 34219', estimate_data: { engineInputs: { homeSqFt: 6000 } } };
+    const out = await hints({}, [estimate]);
+    expect([out.homeSqft, out.linearFtPerimeter]).toEqual([6000, undefined]);
+  });
+
   test('a townhome\'s feet stay unknown', async () => {
     expect((await hints({ property_type: 'townhome' })).feetUnknown).toBe(true);
   });

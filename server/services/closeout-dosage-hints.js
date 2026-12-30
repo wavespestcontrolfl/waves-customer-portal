@@ -327,6 +327,11 @@ function withCountyFacts(lookupDims, property) {
   };
 }
 
+// The county pass's saved feet stand in for an outline that did not come back. They go through trustedOutline again, because the
+// home's size on file may have changed since; the overhang it takes off is put back first.
+const withSavedFeet = (outline, { savedLinearFt }) => (firstPos(outline.linearFtPerimeter) || !savedLinearFt
+  ? outline : { ...outline, linearFtPerimeter: savedLinearFt + OVERHANG_FT });
+
 // The walls only. The way around the pool cage goes along when it is longer, for a technician who sprays around it.
 function countyFeet({ wallsFt, aroundCageFt }) {
   const cage = aroundCageFt > wallsFt ? { linearFtWithCage: Math.round(aroundCageFt) } : {};
@@ -412,8 +417,7 @@ async function loadCloseoutDosageHints(db, svc, { profile = null, catalog = [], 
     ]);
     const lookupDims = withCountyFacts(foundDims, property);
     const outline = await loadFootprintDims({ svc, property, customer, isPrimary, estimateDims, lookupDims, deps });
-    const trusted = trustedOutline(outline, { estimateDims, estimateSizing, lookupDims });
-    const footprintDims = { ...trusted, linearFtPerimeter: firstPos(trusted.linearFtPerimeter, lookupDims.savedLinearFt) };
+    const footprintDims = trustedOutline(withSavedFeet(outline, lookupDims), { estimateDims, estimateSizing, lookupDims });
     return { ...buildDosageHints({ areas, estimateDims, estimateSizing, lookupDims, footprintDims, turf, property, customer, isPrimary, profile, catalog, svc }), pestBand, ...await mosquitoMixFor(db, svc, profile) };
   } catch { return null; }
 }

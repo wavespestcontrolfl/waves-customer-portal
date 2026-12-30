@@ -66,7 +66,9 @@ function buildingFacts(parcel, record) {
 
 // One home's sizes, or {} when the parcel's may be a whole building's.
 function sizeFacts(row, parcel, record, facts) {
-  const shared = String(row.address_line2 || '').trim() || facts.units > 1 || parcel.association
+  // The unit may be typed on the street line ("104 Sample Way Apt 4"), and Charlotte gives no unit count to catch it.
+  const { _private: { addressHasSubpremise } } = require('./property-lookup/ai-property-lookup');
+  const shared = String(row.address_line2 || '').trim() || addressHasSubpremise(addressLine(row)) || facts.units > 1 || parcel.association
     || (record?.unitCount > 1) || record?._raw?.multiSitusParcel;
   if (shared) return {};
   return {
