@@ -462,7 +462,7 @@ async function readUsageRows(conn) {
             pc.name AS product_name,
             pc.inventory_unit,
             pc.cost_per_unit, pc.cost_unit,
-            pc.best_price, pc.unit_size_oz, pc.container_size,
+            pc.best_price, pc.unit_size_oz, pc.unit_weight_oz, pc.container_size,
             spu.usage_amount,
             spu.usage_unit,
             spu.usage_per_1000sf,

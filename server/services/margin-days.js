@@ -57,13 +57,15 @@ async function movedMonths(db, margins, today) {
   return { day: saved.length ? dateOnlyString(saved[0].day) : null, moved };
 }
 
-/** The 5:35 AM job: the monthly snapshots, then the day's margins, which are saved even when the snapshots failed. */
+/** The 5:35 AM job: the monthly snapshots, then the day's margins, which are saved even when the snapshots failed.
+ * Last, the staff alerts for a product list that no longer matches its protocol. */
 async function runMorningFinancials() {
   try {
     await require('./monthly-financial-snapshot').runDailyFinancialSnapshots();
   } finally {
     await saveMarginDay();
   }
+  await require('./protocol-list-watch').watchProtocolLists();
 }
 
 module.exports = { movedMonths, runMorningFinancials, saveMarginDay };

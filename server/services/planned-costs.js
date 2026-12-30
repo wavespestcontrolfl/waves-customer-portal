@@ -36,7 +36,9 @@ function costPer1000(product, row, targets) {
   const amountUnit = baseQuantityUnit(rateUnit);
   const inventoryUnit = product.inventory_unit || amountUnit;
   const deductedAmount = convertInventoryQuantity(amount, amountUnit, inventoryUnit);
-  return calculateInventoryCost({ product, deductedAmount, inventoryUnit, amount, amountUnit }).costUsed || null;
+  const costOf = (priced) => calculateInventoryCost({ product: priced, deductedAmount, inventoryUnit, amount, amountUnit }).costUsed;
+  // The package price first: a price match moves it, and can leave an older cost per ounce behind.
+  return costOf({ ...product, cost_per_unit: null }) || costOf(product) || null;
 }
 
 /**
@@ -53,6 +55,7 @@ function priceStep(step, products, rows) {
   return {
     per1000: priced.reduce((total, { cost }) => total + (cost || 0), 0),
     ids: new Set(priced.map(({ id }) => id)),
+    products: priced,
     missing: priced.filter(({ cost }) => cost == null).map(({ name }) => name),
   };
 }
@@ -130,7 +133,7 @@ async function quotedLawn(db, { booked, visitsPerYear, sizes }) {
     steps.push({ ...program.steps.get(stepKey(recipe)), month });
   }
   return {
-    months: steps.map(({ month, per1000, missing }) => ({ month, cents: missing.length ? null : Math.round((per1000 * sizes.lawn) / 10) })),
+    months: steps.map(({ month, per1000, products, missing }) => ({ month, products, cents: missing.length ? null : Math.round((per1000 * sizes.lawn) / 10) })),
     ids: [...new Set(steps.flatMap(({ ids }) => [...ids]))].filter(Boolean),
     missing: [...new Set(steps.flatMap(({ missing }) => missing))],
     list: `lawn program ${LAWN_V13_VERSION}, whole-lawn products only`,
