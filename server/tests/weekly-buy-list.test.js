@@ -242,7 +242,7 @@ describe('demand per technician', () => {
     // A delivery no truck was named for is in the company's count, so it is not taken off twice: 32 is all there is.
     trucks.get('p1').unnamed = 12;
     const loose = planGroups({ groups: new Map([['', group([['p1', demand(32)]])]]), products: new Map([['p1', plan({ onHand: 32 })]]), techs, trucks });
-    expect(loose.get('').covered).toMatchObject([{ needQty: 32 }]);
+    expect(loose.get('').items).toEqual([]);
   });
 
   test('two trucks: the cart, short on two lists, says all there is and all that is needed', () => {
