@@ -153,6 +153,20 @@ postgres('planned margins (live Postgres)', () => {
     spies.forEach((spy) => spy.mockRestore());
   });
 
+  it('plans trapping, bed bugs and foam from the quote, the target minutes and the list', async () => {
+    const product_id = await idOf('Taurus SC'); // any product: 320 oz for $32
+    const types = ['Rodent Trapping', 'Bed Bug Treatment'];
+    await trx('products_catalog').where({ name: 'Termidor Foam' }).update({ name: 'Other foam' });
+    await trx('products_catalog').insert({ name: 'Termidor Foam', best_price: 32 });
+    await trx('service_product_usage').whereIn('service_type', types).del();
+    await trx('service_product_usage').insert(types.map((service_type) => ({ service_type, product_id, usage_amount: 10, usage_unit: 'fl_oz' })));
+    const [traps, bedBug, foam] = [await plan('rodent_trapping'), await plan('bed_bug'), await plan('termite_foam')];
+    expect(traps).toMatchObject({ trips: 2, should: { minutes: 32.5, driveMinutes: 10, products: 0.5 } }); // 45 and 20; the traps are for the job
+    expect(bedBug).toMatchObject({ trips: 2, should: { minutes: 45, driveMinutes: 10, products: 1 } }); // 60 and 30; both treatments spray
+    expect(foam).toMatchObject({ trips: 1, should: { minutes: 55, driveMinutes: 10, products: 32 } }); // one can
+    for (const { should } of [traps, bedBug, foam]) expect(should.price).toBeGreaterThan(50);
+  });
+
   it('gives no figure where a price or a list is missing', async () => {
     await pestList();
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: null });
