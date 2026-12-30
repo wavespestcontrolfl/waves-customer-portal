@@ -3,15 +3,16 @@
 
 /**
  * Builds server/services/intelligence-bar/claude-open-reads.json: the admin
- * screen reads the owner's full Claude key may open besides the hand-reviewed
- * catalog (owner 2026-12-28, "Yes." to opening the remaining admin screens).
- * The Intelligence Bar and the office login never see this list.
+ * screen reads the owner may open besides the hand-reviewed catalog: on the full
+ * Claude key (owner 2026-12-28, "Yes." to opening the remaining admin screens)
+ * and in the Intelligence Bar on the owner login (owner "Yes." 2026-12-30).
+ * The office and technician logins never see this list.
  *
  * A GET is on it when the catalog's own scan (build-ib-admin-read-catalog.js)
  * follows the whole handler chain and finds no write, no outside or paid
  * service, no file or signed file link and nothing that makes a customer link.
  * A credential-looking name does not keep a screen out here: secrets are taken
- * out of every answer instead (signed-link-redaction.js, ClaudeAccess.clean).
+ * out of every answer instead (signed-link-redaction.js, money-number-redaction.js).
  *
  * Run `npm run claude:open-reads` to add new screens. claude-open-reads.test.js
  * fails only when a listed screen stopped being a plain read, never because a
