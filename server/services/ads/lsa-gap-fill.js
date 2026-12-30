@@ -225,7 +225,7 @@ async function runLsaGapFill({ now = new Date(), conn = db, mode = lsaGapFillMod
     logger.info(`[lsa-gap-fill] now at Google: ${JSON.stringify({ ...shown, excluded: current.excluded.map((id) => current.names[id] || id) })}`);
     // Another account or campaign is another ad: nothing remembered about the old one counts for it.
     const memory = remember(state.campaign === current.campaign ? state : {}, settingsOf(current), today);
-    state = { ...state, campaign: current.campaign, plan, shown };
+    state = { ...state, ...memory, campaign: current.campaign, plan, shown };
     const wanted = await settingsWanted(mode, plan, current, memory);
     state.wantedServices = wanted?.services || null;
     const done = await carryOut({ mode, today, current, memory, wanted, save });

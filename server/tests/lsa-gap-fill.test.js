@@ -4,7 +4,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../models/db', () => jest.fn(() => { throw new Error('the module must use the conn it is given'); }));
 const mockGoogle = {};
 jest.mock('../services/ads/google-lsa', () => ({ getCustomer: () => mockGoogle.client }));
-jest.mock('../services/ads/google-ads', () => ({ findPostalGeoTargets: async (zips, customer) => customer === mockGoogle.client && Object.fromEntries(zips.map((z) => [z, `9${z}`])) }));
+jest.mock('../services/ads/google-ads', () => ({ findPostalGeoTargets: async (zips, customer) => customer === mockGoogle.client && !mockGoogle.noZips && Object.fromEntries(zips.map((z) => [z, `9${z}`])) }));
 
 const routeAreas = require('../services/ads/route-areas');
 const { ACT_FROM, STATE_KEY, planFor, runLsaGapFill, gapFillLine } = require('../services/ads/lsa-gap-fill');
@@ -189,6 +189,16 @@ describe('the daily run', () => {
     const other = google({ places: ['999'], services: ['ants'], campaign: 'customers/2/campaigns/6' });
     await run('2027-01-12', 'restore');
     expect([other.writes, other.places(), state().owner.services]).toEqual([0, ['999'], ['ants']]);
+  });
+
+  test('a failed first run on another account leaves nothing of the old one behind either', async () => {
+    google();
+    await run('2027-01-11');
+    const other = google({ places: ['999'], services: ['ants'], campaign: 'customers/2/campaigns/6' });
+    mockGoogle.noZips = true;
+    try { await expect(run('2027-01-12')).rejects.toThrow('ZIP lookup'); } finally { mockGoogle.noZips = false; }
+    await run('2027-01-12', 'restore');
+    expect([other.writes, other.services(), state().owner.services]).toEqual([0, ['ants'], ['ants']]);
   });
 
   test('Google refuses: the run fails, the ad is as before, and the next run tries again', async () => {
