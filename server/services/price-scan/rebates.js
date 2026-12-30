@@ -35,12 +35,21 @@ function groupOf({ status, tooBig, step, opensOn, closesOn, owed }, today) {
   return step || (closesOn && closesOn <= addDateOnlyDays(today, DUE_DAYS)) ? 'now' : 'open';
 }
 
-function toProgram(row, { today, open }) {
+/** Our products a program covers, as the catalog has them: the shortest name that holds the program's words. Others are left out. */
+function ourProducts(names, catalog) {
+  return names.map((name) => {
+    const words = ` ${name.toLowerCase()} `;
+    const ours = catalog.find((product) => ` ${product.name.toLowerCase()} `.includes(words));
+    return ours && { id: ours.id, name };
+  }).filter(Boolean);
+}
+
+function toProgram(row, { today, open, catalog }) {
   const window = windowOn({ opensOn: dateOnlyString(row.opens_on), closesOn: dateOnlyString(row.closes_on), expected: row.expected, confirmed: row.confirmed, yearly: row.yearly }, today);
   const until = dateOnlyString(row.status_until);
   const program = {
     id: row.id, name: row.name, benefit: row.benefit, kind: row.kind, store: row.store, percentBack: row.percent_back == null ? null : Number(row.percent_back),
-    url: row.url, products: row.products, tooBig: row.too_big, ...window,
+    url: row.url, products: ourProducts(row.products, catalog), tooBig: row.too_big, ...window,
     status: until && until < today ? 'new' : row.status, // a choice made for a window that is over
     owed: open ? Number(open.amount) : null, claimed: open?.status === 'claimed', claimBy: open ? dateOnlyString(open.claim_by) : null,
   };
@@ -57,13 +66,13 @@ async function loadRebates({ conn = dbModule, now = new Date() } = {}) {
   const rows = await conn(PROGRAMS).select('*').orderBy('name');
   const money = await conn(MONEY).select('*').orderBy('paid_on', 'desc');
   const open = new Map(money.filter((row) => row.status !== 'paid').map((row) => [row.program_id, row]));
-  const names = new Map(rows.map((row) => [row.id, row.name]));
+  const catalog = (await conn('products_catalog').where({ active: true }).select('id', 'name')).sort((a, b) => a.name.length - b.name.length || a.name.localeCompare(b.name));
+  const byId = new Map(rows.map((row) => [row.id, row]));
   return {
     today,
-    notRead: rows.filter((row) => row.page_read === false && !row.too_big).map((row) => row.name),
-    programs: rows.map((row) => toProgram(row, { today, open: open.get(row.id) })).filter(({ group }) => group !== 'over')
+    programs: rows.map((row) => toProgram(row, { today, open: open.get(row.id), catalog })).filter(({ group }) => group !== 'over')
       .sort((a, b) => dateOf(a).localeCompare(dateOf(b)) || a.name.localeCompare(b.name)),
-    paid: money.filter((row) => row.status === 'paid').map((row) => ({ id: row.id, programId: row.program_id, name: names.get(row.program_id), amount: Number(row.amount), paidOn: dateOnlyString(row.paid_on) })),
+    paid: money.filter((row) => row.status === 'paid').map((row) => ({ id: row.id, programId: row.program_id, name: byId.get(row.program_id).name, brand: byId.get(row.program_id).store || byId.get(row.program_id).name, amount: Number(row.amount), paidOn: dateOnlyString(row.paid_on) })),
   };
 }
 

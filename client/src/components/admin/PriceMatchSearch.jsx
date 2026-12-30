@@ -55,7 +55,7 @@ function AskMark({ ask: { offerId, ...ask }, list }) {
 }
 
 // What it comes to once a rebate we joined is paid. The price above it stays the one that is compared.
-const AfterRebate = ({ offer: { rebate, delivered } }) => rebate && <Quiet>{money(delivered - rebate.off)} after the {rebate.name} rebate, once it is paid</Quiet>;
+const AfterRebate = ({ offer: { rebate, delivered } }) => rebate && <Quiet>{money(delivered - rebate.off)} after rebate</Quiet>;
 
 function Offer({ offer, best, ask, list }) {
   const href = safeExternalHref(offer.url);

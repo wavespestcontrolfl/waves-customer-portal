@@ -130,8 +130,8 @@ async function addFromEmail(conn, deal, today) {
     if (isNewer(window.at, known) && !keeps) await saveWindow(conn, known, window, today);
     return 0;
   }
-  await conn(PROGRAMS).insert({
-    slug, name: deal.subject.slice(0, 200), benefit: `Email from ${deal.store}`.slice(0, 300), opens_on: window.start, closes_on: window.end, window_at: window.at,
+  await conn('rebate_programs').insert({
+    slug, name: deal.subject.slice(0, 200), opens_on: window.start, closes_on: window.end, window_at: window.at,
     yearly: false, expected: window.expected, confirmed: !window.expected, source: 'email', products: JSON.stringify(deal.products),
   });
   return 1;

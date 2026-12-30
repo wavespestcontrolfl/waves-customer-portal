@@ -139,12 +139,18 @@ d('the Rebates list', () => {
     expect(await one(new Date('2027-02-01T17:00:00Z'))).toMatchObject({ status: 'new', group: 'later' });
   }));
 
+  test('only products we carry are named, each with the one catalog product its picture comes from', () => seeded({ products: JSON.stringify(['Zorvexone', 'Zorvexone SC', 'Not ours']) }, async ({ trx, one }) => {
+    const [short] = await trx('products_catalog').insert({ name: 'Zorvexone SC', category: 'Insecticide', active: true }).returning('id');
+    await trx('products_catalog').insert([{ name: 'Zorvexone SC 1 gal', category: 'Insecticide', active: true }, { name: 'Not ours', category: 'Insecticide', active: false }]);
+    expect((await one()).products).toEqual([{ id: short.id, name: 'Zorvexone' }, { id: short.id, name: 'Zorvexone SC' }]);
+  }));
+
   test('two windows that both fit, or a page that is refused, change no date; the refused page is named', () => seeded({ url: 'https://zorvex.example', expected: true, opens_on: '2027-02-01', closes_on: '2027-04-30' }, async ({ trx, one, list }) => {
     await refresh(trx, html('<p>February 9, 2027 - May 7, 2027</p><p>February 1, 2027 - April 20, 2027</p>'));
     expect(await one()).toMatchObject({ opensOn: '2027-02-01', expected: true });
     await refresh(trx, html('no', 403), new Date('2027-01-04T13:00:00Z'));
     expect(await one()).toMatchObject({ opensOn: '2027-02-01', expected: true });
-    expect((await list()).notRead).toEqual(['Zorvex Rewards']);
+    expect(await trx('rebate_programs').first('page_read')).toEqual({ page_read: false });
   }));
 
   const email = (trx, extra) => trx('emails').insert({
@@ -161,7 +167,7 @@ d('the Rebates list', () => {
     await refresh(trx, html(''));
     await refresh(trx, html(''));
     const found = (await list()).programs.filter(({ name }) => name !== 'Zorvex Rewards');
-    expect(found).toEqual([expect.objectContaining({ name: 'Zorvex fall rebate', closesOn: '2027-01-20', products: ['Zorvexone SC'], group: 'now' })]);
+    expect(found).toEqual([expect.objectContaining({ name: 'Zorvex fall rebate', closesOn: '2027-01-20', products: [{ id: expect.any(String), name: 'Zorvexone SC' }], benefit: null, group: 'now' })]);
   }));
 
   test('an older email never replaces the dates a newer page gave', () => seeded({ url: 'https://zorvex.example', words: JSON.stringify(['zorvex rewards']) }, async ({ trx, one }) => {
