@@ -110,7 +110,7 @@ postgres('planned margins (live Postgres)', () => {
     const mean = twelve.months.reduce((total, { products }) => total + products, 0) / 12;
     expect(twelve.should.products).toBeCloseTo(mean, 1);
 
-    await trx('products_catalog').where({ name: MICROS }).update({ best_price: 64 });
+    await trx('products_catalog').where({ name: MICROS }).update({ best_price: 64, cost_per_unit: 0.1, cost_unit: 'fl_oz' }); // the old price's unit cost
     expect((await plan('lawn_12')).months[0].products).toBeGreaterThan(twelve.months[0].products);
     await trx('lawn_protocol_products').where({ product_name: MICROS }).update({ product_id: null });
     expect((await plan('lawn_12')).waiting).toBe(`No price for ${MICROS}`);
