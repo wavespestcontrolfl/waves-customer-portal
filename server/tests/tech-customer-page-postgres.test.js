@@ -365,7 +365,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const id = await clientWithContacts(mockStaff);
       expect((await call(`/${id}`)).body.notificationPrefs).toEqual({
         billing_contact_name: null, billing_email: 'bills@example.invalid', appointment_notify_primary: expect.any(Boolean),
-        service_report_notify_primary: expect.any(Boolean), service_report_notify_billing: expect.any(Boolean), auto_flip_en_route: expect.any(Boolean),
+        service_report_notify_primary: expect.any(Boolean), service_report_notify_billing: expect.any(Boolean),
       });
       expect((await call(`/${id}/reminder-contacts`)).body.reminderContacts.map((row) => row.firstName)).toEqual(['Helper']);
       expect((await call(`/${id}/contact-access`)).body.contacts.map((row) => row.name)).toEqual(['Tenant Sample']);
@@ -395,6 +395,42 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
       expect((await call(`/${id}${path}`, method, body)).status).toBe(404);
       expect(await state(id)).toBe(before);
+    });
+
+    test('a visit someone is changing right now is a try-again, never a wait that could deadlock', async () => {
+      // Two connections: these rows are committed, then deleted.
+      const { lockOwnCustomer } = require('../services/technician-visit-scope');
+      const rolledBack = trx;
+      trx = database;
+      const staff = await technician();
+      const id = await client(staff);
+      trx = rolledBack;
+      const req = { techRole: 'technician', technicianId: staff.id };
+      const holder = await database.transaction();
+      try {
+        await holder('scheduled_services').where({ customer_id: id }).forUpdate();
+        await expect(database.transaction(async (conn) => { await conn.raw("SET LOCAL statement_timeout = '2s'"); return lockOwnCustomer(conn, req, id); }))
+          .rejects.toMatchObject({ statusCode: 409, code: 'visit_busy' });
+        await holder.rollback();
+        expect(await database.transaction((conn) => lockOwnCustomer(conn, req, id))).toMatchObject({ id });
+      } finally {
+        if (!holder.isCompleted()) await holder.rollback();
+        await database('scheduled_services').where({ customer_id: id }).del();
+        await database('customers').where({ id }).del();
+        await database('technicians').where({ id: staff.id }).del();
+      }
+    });
+
+    test('changes no setting the Contacts tab does not show, such as the payment receipt text', async () => {
+      const id = await clientWithContacts(mockStaff);
+      const before = await state(id);
+      expect((await call(`/${id}/notification-prefs`, 'PUT', { paymentConfirmationSms: false })).status).toBe(400);
+      expect(await state(id)).toBe(before);
+      await call(`/${id}/notification-prefs`, 'PUT', { paymentConfirmationSms: false, appointmentNotifyPrimary: false });
+      const receipt = async () => trx('notification_prefs').where({ customer_id: id }).first('payment_confirmation_sms', 'appointment_notify_primary');
+      expect(await receipt()).toEqual({ payment_confirmation_sms: true, appointment_notify_primary: false });
+      await asAdmin(() => call(`/${id}/notification-prefs`, 'PUT', { paymentConfirmationSms: false }));
+      expect((await receipt()).payment_confirmation_sms).toBe(false);
     });
 
     test('never changes who may sign in, and reads it for no one else', async () => {

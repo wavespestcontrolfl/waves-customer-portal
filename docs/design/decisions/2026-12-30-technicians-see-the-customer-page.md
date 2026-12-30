@@ -10,6 +10,8 @@ with the office's own components, for a customer on their route. A colleague's c
 - Contacts: who gets which texts and reports, with the office's own switches: the billing recipient, each on-location contact's
   choices, whether a tenant gets service reports, and people named on a call. The third-party payer's name, and who may sign in
   to the app, are see only: the office alone gives a contact access (owner 2026-12-18).
+  "Send the on-the-way text automatically" left this tab for everyone: the feature behind it was removed in #6408, so the
+  switch saved a choice nothing read.
 - Property: "About this home" with its photos, and the service addresses.
 
 **What stays with the office:** what was said on a call, office notes, the account log, a declined estimate, card

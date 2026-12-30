@@ -33,7 +33,7 @@ const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'c
   'monthly_total', 'annual_total', 'onetime_total', 'oneTimePriceHeld', 'priceReferences'];
 const CREDIT_FIELDS = ['id', 'delta', 'balance_after', 'source', 'created_at'];
 const ROUTING_FIELDS = ['billing_contact_name', 'billing_email', 'appointment_notify_primary', 'service_report_notify_primary',
-  'service_report_notify_billing', 'auto_flip_en_route'];
+  'service_report_notify_billing'];
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field] ?? null]));
 
 // A discount taken off the whole invoice has no line of its own, so it gets one and the lines add up to the total.
@@ -90,6 +90,8 @@ function techEstimate(estimate, codes) {
 
 // Who gets which text and email, as the Contacts tab shows it.
 const routingForTechnician = (row) => pick(row || {}, ROUTING_FIELDS);
+// What a technician may change: the same fields, whatever else the request names.
+const routingOnly = (updates) => Object.fromEntries(Object.entries(updates).filter(([field]) => ROUTING_FIELDS.includes(field)));
 
 // A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
 async function techCustomerAccount(req, customer, estimateDeps) {
@@ -117,4 +119,4 @@ const creditForTechnician = ({ balance, ledger }) => ({ balance, ledger: ledger.
 // No charge date: the stored one can outlive a change of billing day or type, or a month already paid.
 const autopayForTechnician = ({ state, paused_until: until }) => ({ state, paused_until: state === 'paused' ? until : null });
 
-module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician };
+module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician, routingOnly };

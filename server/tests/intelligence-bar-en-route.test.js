@@ -35,7 +35,7 @@ let visit; let siblings; let onSite;
 
 function fakeDb(table) {
   const q = {};
-  for (const m of ['where', 'whereNot', 'whereIn', 'leftJoin', 'orderBy']) q[m] = (...args) => { if (m === 'where' && args[0]?.['s.status'] === 'on_site') q.open = true; return q; };
+  for (const m of ['where', 'whereNot', 'whereIn', 'whereNull', 'whereNotIn', 'whereRaw', 'leftJoin', 'orderBy']) q[m] = (...args) => { if (m === 'where' && args[0]?.['s.status'] === 'on_site') q.open = true; return q; };
   q.first = async () => ({ ...visit });
   q.select = async () => (q.open ? onSite : siblings.map((row) => ({ ...row })));
   if (!String(table).startsWith('scheduled_services')) throw new Error(`unexpected table ${table}`);
@@ -180,7 +180,7 @@ test.each([
 
 test('confirm runs the page’s handler once as the office login and says the customer was told', async () => {
   expect(await confirm(await preview())).toMatchObject({ success: true, message_sent: true, note: expect.stringMatching(/Pat Tester was told/) });
-  expect(mockRun.mock.calls).toEqual([[{ visitId: ID, actor: 'staff-1', approved: { customer_id: 'c1', technician_id: 't1', visit_id: null, scheduled_date: etDateString(), window_start: '09:00:00', service_type: 'Pest Control' } }]]);
+  expect(mockRun.mock.calls).toEqual([[{ visitId: ID, actor: 'staff-1', approvedSiblingIds: [], approved: { customer_id: 'c1', technician_id: 't1', visit_id: null, scheduled_date: etDateString(), window_start: '09:00:00', service_type: 'Pest Control' } }]]);
 });
 
 test('a message that did not go out, or a tracker that did not start, is a warning, not a clean success', async () => {

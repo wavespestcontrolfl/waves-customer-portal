@@ -62,13 +62,16 @@ router.get('/summary', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/job-costs/margins?months=3|12: what every service makes (Pricing > Margins).
+// GET /api/admin/job-costs/margins?months=3|12: what every service should keep and what it made (Pricing > Margins).
 router.get('/margins', async (req, res, next) => {
   try {
     const { PERIODS, getRealMargins } = require('../services/real-margins');
     const months = req.query.months === undefined ? PERIODS[0] : Number(req.query.months);
     if (!PERIODS.includes(months)) return res.status(400).json({ error: 'months must be 3 or 12' });
-    res.json(await getRealMargins(db, { months }));
+    const { TARGET_PCT } = require('../services/customer-margins');
+    const { besideMade, plannedServices } = require('../services/planned-margins');
+    const { byName, ...margins } = await getRealMargins(db, { months });
+    res.json({ ...margins, targetPct: TARGET_PCT, planned: besideMade(await plannedServices(db), byName) });
   } catch (err) { next(err); }
 });
 
