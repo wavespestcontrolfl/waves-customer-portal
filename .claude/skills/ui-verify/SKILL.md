@@ -25,6 +25,19 @@ and existing permissions.
 Use only safe fixture/test flows for interactions. Preserve the prohibition
 on exercising real customer records or payment flows with live credentials.
 
+## Admin screens: one way to take the picture
+
+```sh
+npm run qa:admin-shot -- "/admin/bids?tab=builders" --data <scratchpad>/answers.json --wait "SAMPLE POOLS LLC"
+```
+
+It opens the real admin app with a made-up login and saves phone and desktop, light and dark, under `.tmp/admin-shots/<name>/`. It needs no backend. `--data` is a JSON file of made-up answers by API path (`{"/admin/prospects/builders?kind=pool": {...}}`; without `?...` it answers every query). `--click "Button name"` opens a tab or pop-up first and can repeat. `--role technician` shows a technician's view, `--full` the whole page.
+
+- **Never build your own test page for an admin screen** (a `tmp-*.html`, or a component rendered on its own). Without the admin frame it shows the old look: a serif font, gray boxed tabs, black icons. The owner takes that for the old design.
+- It gives an error and no picture when the admin look is missing. Fix the cause; never take the picture another way.
+- For a step the tool cannot do, write a script that opens the page with `openAdminPage` and checks `adminLookProblems` (`scripts/qa/admin-shell.cjs`) before each picture.
+- Look at every picture before you send it. Blue underlined tabs and Roboto are the current look.
+
 ## Procedure
 
 1. If the owner attached a reference screenshot or screen recording, open and inspect it first to lock the target layout, spacing, and hierarchy.
@@ -35,7 +48,8 @@ on exercising real customer records or payment flows with live credentials.
    the dedicated dev database without migrating; follow `docs/development.md`.
    Codex sessions must never connect to production. Reserve full `npm run dev` for
    server-rendered or backend-dependent pages, against a dev/preview DB.
-3. Screenshot at TWO widths minimum: desktop (~1440) and mobile (390 —
+3. Admin screens: use `qa:admin-shot` (above), which takes every size and theme. Other
+   surfaces: screenshot at TWO widths minimum: desktop (~1440) and mobile (390 —
    Virginia and the techs live on phones). With Chrome DevTools, use
    `resize_page` then `take_screenshot` with a distinct `filePath` per width (e.g.
    `<scratchpad>/desktop-1440.png`, `<scratchpad>/mobile-390.png`) —
@@ -50,7 +64,7 @@ on exercising real customer records or payment flows with live credentials.
      - Check one full-width action, two equal actions and three or more in one swipe row. Inspect yellow/navy hover and pressed contrast, quiet exits, confirmations and the fully visible safety, payment and answer grids.
      - Check empty search shows the Waves face, a gray "Search" and an accessible name. Confirm any Filters disclosure preserves the query through clear. Verify yellow mic and light blue recording state with simulated input where applicable.
      - Check Roboto, 14px readable text and card corners, 16px inputs and 44px phone targets. Inspect dark overlays and SVGs, bottom clearance, field contrast and 48px field targets. Keep customer Liquid Glass out of admin.
-     - Check the three rules at the top of the contract: no explanatory text, fewer clicks, no clutter. Look at the screen empty and with a failed load, not only full.
+     - Check the three anti-slop rules at the top of the contract: no explanatory text, fewer clicks, no clutter. Look at the screen empty and with a failed load, not only full.
      - Check rows and blocks against rules 14 to 20, then take the five-second test (rule 21). Check [visual polish](../../../docs/design/admin-ui-consistency-contract.md#visual-polish): one thing stands out, spacing groups things, edges line up, and nothing moves while loading.
    - Customer surfaces: glass per `docs/design/customer-doc-style-guide.md`,
      tone per `docs/design/waves-customer-facing-design-brief.md` — do NOT

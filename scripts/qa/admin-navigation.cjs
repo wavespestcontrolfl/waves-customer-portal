@@ -1,10 +1,11 @@
 'use strict';
-/* global window, document, localStorage, navigator, Response, Event */
+/* global window, document, localStorage, Event */
 // Runs the real frontend with synthetic responses. No backend or real account.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { previewServer, launchBrowser, waitForFonts, evidence } = require('./browser');
+const { openAdminPage, adminLookProblems } = require('./admin-shell.cjs');
 const root = path.resolve(__dirname, '../..');
 const output = path.join(root, '.tmp/admin-navigation/browser');
 
@@ -18,82 +19,18 @@ async function main() {
   let browser;
   const check = (name, condition) => { assert.ok(condition, name); report.checks.push(name); };
 
-  async function openPage({ width = 1440, role = 'admin', hasTouch = false } = {}) {
-    const page = await browser.newPage({ viewport: { width, height: 900 }, hasTouch, serviceWorkers: 'block' });
-    page.setDefaultNavigationTimeout(120000);
-    // Keep Vite’s local development socket. Block application and external sockets.
-    const vite = new URL(server.baseUrl.replace('http:', 'ws:'));
-    await page.routeWebSocket(url => url.origin !== vite.origin || url.pathname !== '/', socket => socket.close());
-    page.on('pageerror', (error) => report.pageErrors.push(error.message));
-    // Shaped like a staff token (Field view reads its id and role); no real signature.
-    const claims = Buffer.from(JSON.stringify({ type: 'access', technicianId: `fixture-${role}`, role, tokenVersion: 1, exp: 4102444800 })).toString('base64url');
-    await page.addInitScript((token) => {
-      localStorage.setItem('waves_admin_token', token);
-      const fetchOriginal = window.fetch.bind(window);
-      window.fetch = (input, options) => String(input).endsWith('/admin/usage/track')
-        ? Promise.resolve(new Response('{}', { status: 200 })) : fetchOriginal(input, options);
-      if (navigator.serviceWorker) navigator.serviceWorker.register = async () => ({ scope: 'synthetic-local-test' });
-    }, `synthetic.${claims}.token`);
-    await page.route('**/*', async (route) => {
-      const url = new URL(route.request().url());
-      if (url.origin !== server.baseUrl || url.pathname.startsWith('/socket.io')) return route.abort();
-      if (!url.pathname.startsWith('/api/')) return route.continue();
-      const api = url.pathname.slice(4);
-      report.requests.push({ path: api, method: route.request().method(), fieldView: route.request().headers()['x-waves-field-view'] || null });
-      const fixtures = {
-        '/health': { status: 'ok', gates: {} },
-        '/admin/auth/me': { id: `fixture-${role}`, name: 'Fixture operator', role, ownerLogin: role === 'admin' },
-        '/admin/feature-flags': { flags: {} },
-        '/admin/notifications/unread-count': { count: 0 },
-        '/admin/communications/unread-count': { conversations: role === 'admin' ? 5 : 0 },
-        '/admin/usage/track': { ok: true },
-        '/tech/dictation/availability': { available: false },
-        '/tech/rewards-scoreboard/availability': { available: false },
-        '/admin/customers': { customers: [], total: 0, totalPages: 1 },
-        '/admin/leads': { leads: [], total: 0, stats: {} },
-        '/admin/leads/sources': { sources: [] },
-        '/admin/dispatch/technicians': { technicians: [] },
-        '/admin/services': { services: [] },
-        '/admin/estimates': { estimates: [], total: 0, stats: {} },
-        '/admin/estimates/source-performance': { sources: [] },
-        '/admin/intelligence-bar/threads/latest': { thread: null },
-        '/admin/schedule': { services: [], technicians: [] },
-        '/admin/dispatch/board': { technicians: [], services: [] },
-        '/admin/schedule/reminders': { reminders: [] },
-        '/admin/schedule/recurring-alerts': {},
-        '/admin/schedule/held-visits': {},
-        '/tech/office-chat': { messages: [] },
-        '/tech/notifications': { notifications: [] },
-        '/tech/timetracking/pending-signoff': { pending: null },
-        '/tech/truck-check': { due: false },
-        '/tech/line': { enabled: false },
-        '/tech/staff-documents/availability': { available: false },
-        '/admin/intelligence-bar/tasks': { tasks: [] },
-        '/admin/intelligence-bar/waiting': { waiting: [] },
-        '/admin/communications/log': { messages: [], total: 0 },
-        '/admin/communications/blocked-numbers': { numbers: [] },
-        '/admin/command-center/stale-visits': { visits: [], total: 0 },
-        '/admin/dispatch/alerts': { alerts: [], total: 0 },
-        '/admin/schedule/forgotten-money': { stuckOnSite: [], droppedBookings: [], forgottenQuotes: [] },
-        '/admin/schedule/on-hold': { visits: [] },
-        '/admin/schedule/unassigned': { visits: [] },
-        '/admin/inventory/order-cart': { lines: [], groups: [] },
-        '/admin/inventory/tech-cart': { lines: [], groups: [] },
-        '/tech/timetracking/status': { clockedIn: false },
-        '/tech/follow-ups': { visits: [], alerts: [] },
-        '/tech/walkup-estimates/setup': { enabled: false },
-      };
-      if (!Object.hasOwn(fixtures, api)) {
-        report.unmatched.push(api);
-        return route.fulfill({ status: 404, json: { error: 'Unmatched synthetic API' } });
-      }
-      return route.fulfill({ json: fixtures[api] });
+  function openPage({ width = 1440, role = 'admin', hasTouch = false } = {}) {
+    return openAdminPage(browser, server.baseUrl, {
+      viewport: { width, height: 900 }, role, hasTouch,
+      onPageError: (message) => report.pageErrors.push(message),
+      onRequest: (request) => report.requests.push(request),
+      onUnmatched: (api) => report.unmatched.push(api),
     });
-    return page;
   }
 
   async function shot(page, name) {
     await waitForFonts(page);
+    assert.deepEqual(await adminLookProblems(page), [], `${name} is not in the admin look`);
     await page.screenshot({ path: path.join(output, `${name}.png`), animations: 'disabled' });
     report.screenshots.push(name);
   }
