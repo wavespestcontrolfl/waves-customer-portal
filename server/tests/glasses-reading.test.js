@@ -48,6 +48,18 @@ describe('a rate', () => {
   test('"how much do I have to mix" is a rate', () => {
     expect(product({ uses: [use('Ants')] }, 'how much do I have to mix for ants').say).toMatch(/10 grams/);
   });
+  test('a rate for one place is never said for another', () => {
+    const outside = use('Spiders, outside', '0.5 fl oz per 1,000 sq ft');
+    expect(product({ uses: [outside, use('Ants, lawn')] }, 'mix rate for spiders inside')).toMatchObject({ asksAloud: true, say: 'Fixture SC has 2 rates. Which one? Spiders, outside. Ants, lawn.' });
+    expect(product({ uses: [outside] }, 'rate for spiders in the kitchen')).toMatchObject({ asksAloud: true, say: 'Fixture SC has one rate here, for Spiders, outside. Is that the one?' });
+    expect(product({ uses: [outside] }, 'rate for spiders on the patio').say).toMatch(/0\.5 fluid ounces/);
+    expect(product({ uses: [use('Spiders'), use('Ants')] }, 'rate for spiders inside').say).toBe('Fixture SC, Spiders: 10 grams per gallon of water. This rate does not say where, so check the label for that.');
+  });
+  test('one mound or the whole yard; a disease called dollar spot is no price', () => {
+    const uses = [use('Fire ants, one mound'), use('Fire ants, whole yard', '1.5 lb per 1,000 sq ft'), use('Dollar spot')];
+    expect(product({ uses }, 'fire ants whole yard').say).toBe('Fixture SC, Fire ants, whole yard: 1.5 pounds per 1,000 square feet.');
+    expect(product({ uses }, 'rate for dollar spot').say).toBe('Fixture SC, Dollar spot: 10 grams per gallon of water.');
+  });
   test('a limit that does not fit is told of', () => {
     expect(product({ uses: [use('Ants', undefined, { note: 'x'.repeat(300) })] }, 'ants')).toEqual({ say: 'Fixture SC, Ants: 10 grams per gallon of water. More is on your phone.', ends: 'phone' });
   });
@@ -85,6 +97,13 @@ describe('a protocol', () => {
   });
   test('a line with a cost is not said', () => {
     expect(steps(plan([{ month: 'Any', primary: 'Spray\nCosts $12' }]), 'steps')).toEqual({ say: 'Spray. More is on your phone.', ends: 'phone' });
+  });
+  test('the gear of the visit he named comes first; without a visit he is told it differs', () => {
+    const termite = plan([{ month: 'Any', primary: 'Liquid Trench\nDig' }, { month: 'Any', primary: 'Bora-Care Wood Treatment\nSpray', safety: ['Sign first.', 'Wear 14 mil gloves and the respirator.'] }], { safety_rules: ['Wear gloves.'] });
+    expect(steps(termite, 'what PPE for bora care wood').say).toBe('Bora-Care Wood Treatment, safety. Wear 14 mil gloves and the respirator. Wear gloves. Sign first.');
+    expect(steps(termite, 'safety gear for termites')).toEqual({ say: 'Fixture Protocol: the gear is not the same for every visit. Ask for the gear and name the visit. More is on your phone.', ends: 'phone' });
+    expect(steps(termite, 'gear for the liquid trench').say).toBe('Fixture Protocol, safety. Wear gloves.');
+    expect(steps(termite, 'bora care wood steps')).toEqual({ say: 'Bora-Care Wood Treatment. Spray. More is on your phone.', ends: 'phone' });
   });
   test('what a visit costs or how long it takes is not its steps', () => {
     for (const words of ['what do we charge for a spray visit', 'how long is the spray visit']) expect(steps(plan([{ month: 'Any', primary: 'Spray' }]), words)).toBeNull();

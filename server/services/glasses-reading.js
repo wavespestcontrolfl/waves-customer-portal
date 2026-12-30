@@ -25,7 +25,7 @@ function forTheEar(text) {
     .replace(/(?<=[a-z])\/(?=\d)/g, ' per ').replace(/\b1k\b/g, '1,000 square feet').replace(/\bsq ft\b/g, 'square feet').replace(/\bft\b/g, 'feet').replace(/\s*—\s*/g, ', ').replace(/\s+/g, ' ').trim();
 }
 const sentence = (text) => forTheEar(text).replace(/[.;,:]+$/, '').replace(/(?<!\?)$/, '.');
-const HAS_COST = /\$|\bdollars?\b/i;
+const HAS_COST = /\$|\bdollars?\b(?! spot)/i;
 
 /** The first sentence, then as many whole ones as fit. Something left out is told of. Null when the first does not fit. */
 function saidWithin(first, rest, { more = false } = {}) {
@@ -65,9 +65,19 @@ const REENTRY = /\b(?:re-?entry|re-?enter|dry|dries|pets?|kids|children|back (?:
 // ── One product ──
 
 const PLACES = new Set(['lawn', 'inside', 'outside', 'indoor', 'outdoor'].map(stem));
+// Where it is put down. A rate for one of these is never said for another ("Spiders, outside" when he asks for inside).
+const WHERE = Object.entries({
+  inside: 'inside indoor interior kitchen bath bathroom bedroom attic crawlspace crawl', outside: 'outside outdoor exterior perimeter foundation patio yard', lawn: 'lawn turf grass yard',
+}).map(([place, words]) => [place, new Set(stems(words))]);
+const placesIn = (text) => WHERE.filter(([, words]) => stems(text).some((word) => words.has(word))).map(([place]) => place);
+function wrongPlace(use, words) {
+  const [asked, on] = [placesIn(words), placesIn(use)];
+  return asked.length > 0 && on.length > 0 && !on.some((place) => asked.includes(place));
+}
+const placeNote = (use, words) => (placesIn(words).length && !placesIn(use).length ? 'This rate does not say where, so check the label for that' : null);
 const partsOf = (use) => use.replace(/\([^()]*\)/g, ' ').split(/,|\band\b|\bor\b|\//).map(stems).filter((part) => part.length);
 
-/** How well a use fits the question: a whole name in it ("carpenter ants" over "ants"), then the place. 0 = not asked. */
+/** How well a use fits the question: a whole name in it ("carpenter ants" over "ants"), then every part he named ("fire ants, one mound"), then the place. 0 = not asked. */
 function fit(use, asked) {
   const parts = partsOf(use);
   const open = new Set(parts.flat());
@@ -75,7 +85,7 @@ function fit(use, asked) {
   if (stems(not).some((word) => !open.has(word) && asked.has(word))) return 0;
   const named = parts.map((part) => part.filter((word) => !PLACES.has(word))).filter((part) => part.length && part.every((word) => asked.has(word)));
   if (!named.length) return 0;
-  return Math.max(...named.map((part) => part.length)) * 10 + [...open].filter((word) => PLACES.has(word) && asked.has(word)).length;
+  return Math.max(...named.map((part) => part.length)) * 100 + named.length * 10 + [...open].filter((word) => PLACES.has(word) && asked.has(word)).length;
 }
 
 // Words that ask for a rate and name no pest, place or grass.
@@ -91,7 +101,7 @@ function namesNothingElse(name, use, words) {
 }
 
 function usesAsked({ name, uses = [] }, words) {
-  if (uses.length === 1 && namesNothingElse(name, uses[0].use.replace(/\(not [^()]*\)/i, ''), words)) return uses;
+  if (uses.length === 1 && !wrongPlace(uses[0].use, words) && namesNothingElse(name, uses[0].use.replace(/\(not [^()]*\)/i, ''), words)) return uses;
   const said = stems(words);
   const asked = new Set(said);
   // "Fire ants" is not on file as "Ants": a word of his right before the pest must be known too.
@@ -99,7 +109,7 @@ function usesAsked({ name, uses = [] }, words) {
     const known = new Set(stems(`${name} ${use}`));
     return said.some((word, i) => i > 0 && known.has(word) && !PLACES.has(word) && !stems(name).includes(word) && !known.has(said[i - 1]) && !ASKING.has(said[i - 1]));
   };
-  const scored = uses.map((use) => ({ use, score: another(use.use) ? 0 : fit(use.use, asked) }));
+  const scored = uses.map((use) => ({ use, score: another(use.use) || wrongPlace(use.use, words) ? 0 : fit(use.use, asked) }));
   const best = Math.max(...scored.map(({ score }) => score));
   return best > 0 ? scored.filter(({ score }) => score === best).map(({ use }) => use) : [];
 }
@@ -110,10 +120,10 @@ function amountWords({ amount, water_gal: water, covers_sqft: covers }) {
   return `That is ${amount}${water && !/ in /.test(amount) ? ` in ${water} gal` : ''}${covers ? `, for ${covers} sq ft` : ''}`;
 }
 
-function rateWords({ name, warnings, conditions, yearly_limit: yearly }, use) {
+function rateWords({ name, warnings, conditions, yearly_limit: yearly }, use, words) {
   const { rates = [] } = use;
   const start = rates.find((rate) => rate.start_here) || (rates.length === 1 ? rates[0] : null);
-  const limits = [use.warning, start?.note, use.note, use.sprayer, yearly, ...[warnings, conditions].flat()].filter((text) => typeof text === 'string');
+  const limits = [placeNote(use.use, words), use.warning, start?.note, use.note, use.sprayer, yearly, ...[warnings, conditions].flat()].filter((text) => typeof text === 'string');
   if (!rates.length) return use.warning ? saidWithin(`${name}, ${use.use}: ${use.warning}`, []) : null;
   const first = start ? `${rates.length > 1 ? 'start at ' : ''}${start.rate}` : rates.map(stepWords).join('; ');
   const others = start ? rates.filter((rate) => rate !== start).map((rate) => [stepWords(rate), rate.note].filter(Boolean).join(', ')) : [];
@@ -128,7 +138,7 @@ function rateOrQuestion(result, words) {
   const wanted = RATE.test(words) || YES.test(words) || uses.some(({ use }) => fit(use, new Set(stems(words))));
   if (!uses.length || !wanted) return null;
   const asked = usesAsked(result, words);
-  if (asked.length === 1) return rateWords(result, asked[0]);
+  if (asked.length === 1) return rateWords(result, asked[0], words);
   const which = (asked.length ? asked : uses).map(({ use }) => use);
   if (which.length === 1) return questionWith(`${name} has one rate here, for ${which[0]}. Is that the one?`, []);
   return questionWith(`${name} has ${which.length} rates${asked.length ? ' for that' : ''}. Which one?`, which);
@@ -176,21 +186,30 @@ function visitByName(visits, words) {
   return one && !another ? one.visit : null;
 }
 
+const byMonth = (visits) => visits.every((visit) => monthOf(visit) >= 0);
+function visitAsked(visits, words) {
+  if (byMonth(visits)) return visitByMonth(visits, words);
+  return visits.length === 1 ? visits[0] : visitByName(visits, words);
+}
+
+/** The gear of the visit he named, before the program's: one visit can need more than the rest (a respirator, thicker gloves). */
+function gearWords(plan, visits, words) {
+  const visit = visitAsked(visits, words);
+  if (!visit && visits.some(({ safety }) => safety?.length)) return saidWithin(`${plan.name}: the gear is not the same for every visit. Ask for the gear and name the visit`, [], { more: true });
+  const rules = [...(visit?.safety || []), ...(plan.safety_rules || [])];
+  const gear = rules.filter((rule) => GEAR.test(rule));
+  const title = visit?.safety?.length ? linesOf(visit)[0] : plan.name;
+  return rules.length ? saidWithin(`${title}, safety`, [...gear, ...rules.filter((rule) => !gear.includes(rule))]) : null;
+}
+
 function protocol({ protocol: plan }, words) {
   const visits = (plan?.visits || []).filter((visit) => linesOf(visit).length);
   if (!visits.length || ANOTHER_SUBJECT.test(words)) return null;
-  if (GEAR.test(words)) {
-    const rules = plan.safety_rules || [];
-    const gear = rules.filter((rule) => GEAR.test(rule));
-    return rules.length ? saidWithin(`${plan.name}, safety`, [...gear, ...rules.filter((rule) => !gear.includes(rule))]) : null;
-  }
-  if (visits.every((visit) => monthOf(visit) >= 0)) {
-    const visit = visitByMonth(visits, words);
-    return visit ? saidWithin(`${plan.name}, ${MONTHS[monthOf(visit)]}`, linesOf(visit), { more: Boolean(visit.secondary) }) : null;
-  }
-  const visit = visits.length === 1 ? visits[0] : visitByName(visits, words);
-  if (visit) return saidWithin(linesOf(visit)[0], linesOf(visit).slice(1), { more: Boolean(visit.secondary) });
-  return questionWith(`${plan.name} has ${visits.length} visits. Which one?`, visits.map((each) => linesOf(each)[0]));
+  if (GEAR.test(words)) return gearWords(plan, visits, words);
+  const visit = visitAsked(visits, words);
+  if (!visit) return byMonth(visits) ? null : questionWith(`${plan.name} has ${visits.length} visits. Which one?`, visits.map((each) => linesOf(each)[0]));
+  const [title, ...steps] = byMonth(visits) ? [`${plan.name}, ${MONTHS[monthOf(visit)]}`, ...linesOf(visit)] : linesOf(visit);
+  return saidWithin(title, steps, { more: Boolean(visit.secondary || visit.safety?.length) });
 }
 
 // ── A pest ──
