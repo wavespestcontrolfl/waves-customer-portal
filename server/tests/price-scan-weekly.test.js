@@ -418,10 +418,10 @@ describe('the saved prices, read again with the scan', () => {
   const again = { product: { name: 'B', savedRowId: 'row-1' }, vendors: VENDORS };
   const cheaper = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price: 60, quantity: '78 oz', source_url: 'https://d/a' } } };
   const failed = { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'fetch_error' }] };
-  const run = (scanMany, { scheduled = true } = {}) => {
-    const given = { savedSpecs: jest.fn(async () => [again]), checkSavedPrices: jest.fn(async () => null), createDraft: jest.fn(async (_db, matches) => ({ id: 7, included_count: matches.length })) };
+  const run = (scanMany, { scheduled = true, asks = specs, saved = [again] } = {}) => {
+    const given = { savedSpecs: jest.fn(async () => saved), checkSavedPrices: jest.fn(async () => null), createDraft: jest.fn(async (_db, matches) => ({ id: 7, included_count: matches.length })) };
     return runWeeklyScan({
-      db: {}, vendorByName: async () => ({ id: 's1', name: 'SiteOne' }), vendors: VENDORS, specs, pastAsks: { open: [], settled: [] },
+      db: {}, vendorByName: async () => ({ id: 's1', name: 'SiteOne' }), vendors: VENDORS, specs: asks, genericSpecs: [], pastAsks: { open: [], settled: [] },
       scanMany, keepPrices: async () => 0, emailNote: async () => {}, attachLoginCredentials: async () => {}, createDraft: given.createDraft, ...(scheduled ? given : {}),
     }).then((result) => ({ result, ...given }));
   };
@@ -438,6 +438,16 @@ describe('the saved prices, read again with the scan', () => {
   test('a scan that cannot run still checks what needs no page', async () => {
     const { checkSavedPrices } = await run(async () => { throw new Error('browserType.launch: Executable gone'); });
     expect(checkSavedPrices).toHaveBeenCalledWith({}, []);
+  });
+
+  test('they are checked on a day with nothing to ask SiteOne about', async () => {
+    const scanMany = jest.fn(async (list) => list.map(({ product }) => ({ product, scan: failed })));
+    const pages = await run(scanMany, { asks: [] });
+    expect(pages.checkSavedPrices.mock.calls[0][1].map(({ product }) => product.name)).toEqual(['B']);
+    expect(pages.result).toMatchObject({ ok: true, evaluated: 0 });
+    const none = await run(scanMany, { asks: [], saved: [] });
+    expect(none.checkSavedPrices).toHaveBeenCalledWith({}, []);
+    expect(scanMany).toHaveBeenCalledTimes(1);
   });
 
   test('a scan by hand reads none of them again', async () => {

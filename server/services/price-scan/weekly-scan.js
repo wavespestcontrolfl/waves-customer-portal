@@ -532,8 +532,11 @@ async function runWeeklyScan(opts = {}) {
     logger.info(`[price-scan] scan (select-only): ${specs.length} products x ${vendors.length} vendors (${vendors.map((v) => v.name).join(', ')})`);
     return { ok: true, selectOnly: true, evaluated: specs.length, vendors: vendors.map((v) => v.name), products: specs.map((s) => s.product.name), generics: genericSpecs.map((s) => s.product.name) };
   }
-  if (![...specs, ...genericSpecs].length) {
+  const { savedSpecs, checkSavedPrices } = { ...NO_SAVED, ...opts };
+  const savedAgain = await savedSpecs(db, vendors); // needs no SiteOne price to compare with
+  if (![...specs, ...genericSpecs, ...savedAgain].length) {
     logger.info('[price-scan] scan: no products with an approved SiteOne baseline to scan');
+    await checkSavedPrices(db, []); // SiteOne's are read without a store page
     await noteAlone(db, opts);
     return { ok: true, evaluated: 0, scanned: 0, opportunities: 0, draftId: null, vendors: vendors.map((v) => v.name) };
   }
@@ -542,7 +545,7 @@ async function runWeeklyScan(opts = {}) {
   // that kills Chromium mid-run is recorded as interrupted, not as an empty success.
   const interrupt = watchInterrupt();
   try {
-    return await scanAndStage({ db, scanMany, create, specs, genericSpecs, vendors, opts, interrupt });
+    return await scanAndStage({ db, scanMany, create, specs, genericSpecs, savedAgain, vendors, opts, interrupt });
   } finally {
     interrupt.dispose();
   }
@@ -621,9 +624,7 @@ async function whatWasFound(db, results, opts) {
 // Only the scheduled run reads the saved prices again (scheduledRun).
 const NO_SAVED = { savedSpecs: async () => [], checkSavedPrices: async () => null };
 
-async function scanAndStage({ db, scanMany, create, specs, genericSpecs, vendors, opts, interrupt }) {
-  const { savedSpecs, checkSavedPrices } = { ...NO_SAVED, ...opts };
-  const savedAgain = await savedSpecs(db, vendors);
+async function scanAndStage({ db, scanMany, create, specs, genericSpecs, savedAgain, vendors, opts, interrupt }) {
   // Decrypt + attach login credentials for any login-adapter vendors (Veseris account pricing).
   await (opts.attachLoginCredentials || attachLoginCredentials)(db, [...specs, ...genericSpecs, ...savedAgain], opts);
 
@@ -631,7 +632,7 @@ async function scanAndStage({ db, scanMany, create, specs, genericSpecs, vendors
   try {
     found = await scanMany([...specs, ...genericSpecs, ...savedAgain], { headless: true });
   } catch (err) {
-    await checkSavedPrices(db, []); // SiteOne's are read without this browser
+    await opts.checkSavedPrices?.(db, []); // SiteOne's are read without this browser
     if (interrupt.signal) {
       logger.error(`[price-scan] scan interrupted by ${interrupt.signal}: ${err.message}`);
       return { ok: false, reason: 'interrupted', signal: interrupt.signal, evaluated: specs.length, error: err.message };

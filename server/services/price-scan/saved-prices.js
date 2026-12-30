@@ -35,6 +35,8 @@ const cents = (n) => Math.round(Number(n) * 100);
 const money = (n) => `$${Number(n).toFixed(2)}`;
 const numberOrNull = (value) => (value == null || value === '' ? null : Number(value));
 const savedPriceOf = (row) => Number(row.price_amount ?? row.price);
+const PRICED_BY = ['price', 'price_amount', 'quantity', 'vendor_sku', 'vendor_product_url', 'price_type', 'shipping_cost', 'tax_rate'];
+const versionOf = (row) => JSON.stringify([...PRICED_BY, 'price_read_at'].map((column) => String(row[column])));
 const isSiteOne = (row) => row.vendor_name.toLowerCase() === 'siteone';
 
 // ---- what is saved ----------------------------------------------------------
@@ -63,7 +65,7 @@ function specOf(row, { vendor, pauseMs }) {
     pauseMs,
     product: {
       product_id: row.product_id, name: row.product_name, productName: row.product_name, vendorProductName: row.product_name,
-      epaReg: row.epa_reg_number || null, quantity: packOf(row), baseline: null, savedRowId: row.id,
+      epaReg: row.epa_reg_number || null, quantity: packOf(row), baseline: null, savedRowId: row.id, savedAs: versionOf(row),
     },
     vendors: [{ vendor_id: vendor.id, name: vendor.name, website: vendor.website || null, url: row.vendor_product_url }],
   };
@@ -122,7 +124,8 @@ function storeProblem(row, found) {
   return AGREED.has(row.price_type) || (row.price_type === 'account' && found.price_type !== 'account') ? 'agreed' : null;
 }
 
-function storeAnswer(row, scan, now) {
+function storeAnswer(row, { product, scan } = {}, now) {
+  if (product && product.savedAs !== versionOf(row)) return {}; // saved again while the pages were read: that price is newer
   const [found] = scan?.verified || [];
   if (found) return isUnavailable(found) ? { gone: 'is sold out' } : { price: found.price, readAt: now, url: found.source_url, problem: storeProblem(row, found) };
   const other = (scan?.skipped || []).find(({ reason, price }) => reason === 'unverified' && price > 0);
@@ -184,8 +187,6 @@ function costsOf(row, price) {
   return { ...costs, ...(isRated ? {} : none), quantity: row.quantity };
 }
 
-const PRICED_BY = ['price', 'price_amount', 'quantity', 'vendor_sku', 'vendor_product_url', 'price_type', 'shipping_cost', 'tax_rate'];
-
 /** Corrects one saved price under its product's lock. False when the row changed or stopped counting since it was read. */
 async function correct(conn, row, { price, readAt, url }, now) {
   return conn.transaction(async (trx) => {
@@ -194,7 +195,7 @@ async function correct(conn, row, { price, readAt, url }, now) {
     if (!counts || PRICED_BY.some((column) => String(current[column]) !== String(row[column]))) return false;
     const offer = { price, price_amount: price, source_type: SOURCE };
     await saveVendorPrice(trx, {
-      productId: row.product_id, vendorId: row.vendor_id, existing: current, columns: { ...offer, ...costsOf(current, price) }, source: SOURCE,
+      productId: row.product_id, vendorId: row.vendor_id, existing: current, columns: { ...offer, ...costsOf({ ...row, ...current }, price) }, source: SOURCE,
       snapshot: {
         ...offer, price_type: row.price_type, fetched_at: readAt, captured_at: readAt, source_url: url || null,
         metadata: { source: SOURCE, automatic: true, before: savedPriceOf(row) },
@@ -261,7 +262,7 @@ async function checkSavedPrices({ conn = dbModule, now = new Date(), found = [] 
     const catalog = await require('../purchase-receipts/product-matcher').loadMatchCatalog(conn);
     const siteOne = await require('./find-prices').siteOneReadings(catalog, { conn, now });
     const rules = { quoted: await require('../pricing-engine/db-bridge').quotedProductNames(conn), live: priceCorrectionsLive(), now };
-    const scanOf = new Map(found.filter(({ product }) => product?.savedRowId).map(({ product, scan }) => [product.savedRowId, scan]));
+    const scanOf = new Map(found.filter(({ product }) => product?.savedRowId).map((one) => [one.product.savedRowId, one]));
     const before = await readState(conn);
     const settled = [];
     for (const row of rows) {

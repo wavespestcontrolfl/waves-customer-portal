@@ -40,12 +40,14 @@ d('the saved prices, checked every day', () => {
       availability_status: 'in_stock', last_checked_at: new Date('2026-11-30T17:00:00Z'), ...row,
     }).returning('*');
     const offer = (extra) => ({ name: item.name, price: 110, quantity: '78 oz', source_url: PAGE, availability: 'in_stock', price_type: 'public', ...extra });
-    const run = (scan, now = NOW, conn = trx) => saved.checkSavedPrices({ conn, now, found: scan ? [{ product: { savedRowId: listed.id }, scan }] : [] });
+    // The row as the scan picks it, before it reads the pages.
+    const pick = async (now = NOW) => (await saved.savedSpecs(trx, [{ id: vendor.id, name: store }], { now, isOnHost: () => true })).find(({ product: one }) => one.savedRowId === listed.id)?.product;
+    const run = async (scan, now = NOW, conn = trx, picked = null) => saved.checkSavedPrices({ conn, now, found: scan ? [{ product: picked || await pick(now), scan }] : [] });
     const read = (extra) => run({ verified: [offer(extra)], skipped: [] });
     const now = () => trx('vendor_pricing').where({ id: listed.id }).first();
     const history = () => trx('price_history').where({ product_id: item.id });
     const reading = (extra) => trx('siteone_price_readings').insert({ source: 'account', item_number: 'Z100', title: 'Zorvex SC 78 oz', price: 110, uom: 'EA', status: 'priced', read_on: '2026-12-30', ...extra });
-    await fn({ trx, item, listed, vendor, run, read, now, history, reading });
+    await fn({ trx, item, listed, vendor, pick, offer, run, read, now, history, reading });
     throw ROLLBACK;
   })).rejects.toBe(ROLLBACK);
   const told = () => raise.mock.calls.map(([, headline, why, { detail }]) => ({ headline, why, detail }));
@@ -116,6 +118,21 @@ d('the saved prices, checked every day', () => {
   }, async ({ read, now }) => {
     expect(await read({ quantity: '12 count' })).toMatchObject({ corrected: 1 });
     expect(await now()).toMatchObject({ price: '110.00', quantity: '12 count', unit_normalized: null, normalized_unit_price: null });
+  }));
+
+  test.each([['another price', { price: 115, price_amount: 115 }], ['the same price, confirmed', { last_checked_at: new Date('2026-12-30T11:10:00Z') }]])('a row staff saved while the pages were read stays: %s', (_name, edit) => seeded({}, async ({ trx, listed, pick, offer, run, now, history }) => {
+    const picked = await pick();
+    await trx('vendor_pricing').where({ id: listed.id }).update(edit);
+    expect(await run({ verified: [offer()], skipped: [] }, NOW, trx, picked)).toEqual({ checked: 1, corrected: 0, waiting: 0 });
+    expect(Number((await now()).price)).toBe(edit.price || 100);
+    expect(await history()).toEqual([]);
+  }));
+
+  test('a row without its own size keeps its price per ounce, from the catalog\'s size', () => seeded({ row: { quantity: 'Each (1)' } }, async ({ read, now }) => {
+    expect(await read()).toEqual({ checked: 1, corrected: 1, waiting: 0 });
+    const row = await now();
+    expect(row.quantity).toBe('Each (1)');
+    expect([row.normalized_unit_price, row.price_per_oz, row.landed_unit_price].map(Number)).toEqual([1.4103, 1.4103, 1.4103]);
   }));
 
   test('exactly 25% is corrected, and less than a cent is no difference', () => seeded({}, async ({ read, now }) => {
