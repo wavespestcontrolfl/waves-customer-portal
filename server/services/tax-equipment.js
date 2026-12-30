@@ -4,6 +4,28 @@ const { validCalendarDate } = require('../utils/datetime-et');
 
 const refuse = (message, status = 400) => Object.assign(new Error(message), { status });
 
+const VALID_DEPRECIATION_METHODS = ['MACRS', 'SL', 'section_179', 'bonus_100'];
+const VALID_DEPRECIATION_CONVENTIONS = ['half_year', 'mid_quarter'];
+
+// Refuses a method, convention or yes/no answer that is not one of ours, then gives the business use as a number
+// (undefined when it was not sent). Strict: "50junk" is refused, and the text "false" is not a yes.
+function checkedBusinessUse(fields) {
+  const { depreciationMethod: method, depreciationConvention: convention, businessUsePct } = fields;
+  if (method && !VALID_DEPRECIATION_METHODS.includes(method)) {
+    throw refuse(`Invalid depreciation method. Must be one of: ${VALID_DEPRECIATION_METHODS.join(', ')}`, 400);
+  }
+  if (convention !== undefined && !VALID_DEPRECIATION_CONVENTIONS.includes(convention)) {
+    throw refuse(`Invalid depreciation convention. Must be one of: ${VALID_DEPRECIATION_CONVENTIONS.join(', ')}`, 400);
+  }
+  for (const name of ['luxuryAutoExempt', 'businessUseConfirmed']) {
+    if (fields[name] !== undefined && typeof fields[name] !== 'boolean') throw refuse(`${name} must be a boolean`, 400);
+  }
+  if (businessUsePct === undefined) return undefined;
+  const percent = Number(businessUsePct);
+  if (!(percent >= 0 && percent <= 100)) throw refuse('businessUsePct must be a number between 0 and 100', 400);
+  return percent;
+}
+
 // IRS Section 179 annual election limits. Update each tax year.
 const SECTION_179_LIMITS = { 2024: 1160000, 2025: 1220000, 2026: 1250000 };
 
@@ -75,4 +97,4 @@ async function updateTaxEquipment(conn, id, update, purchaseDate) {
   });
 }
 
-module.exports = { assertSection179Room, updateTaxEquipment };
+module.exports = { checkedBusinessUse, assertSection179Room, updateTaxEquipment };

@@ -19,7 +19,7 @@ const {
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 const TaxCalculator = require('../services/tax-calculator');
 const { sendCharts } = require('../services/chart-window');
-const { assertSection179Room, updateTaxEquipment } = require('../services/tax-equipment');
+const { assertSection179Room, checkedBusinessUse, updateTaxEquipment } = require('../services/tax-equipment');
 const { tripRow, updateTrip, deleteTrip } = require('../services/tax-trips');
 const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('../services/accounting/stripe-gap-guard');
 
@@ -470,8 +470,6 @@ router.get('/equipment', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-const VALID_DEPRECIATION_METHODS = ['MACRS', 'SL', 'section_179', 'bonus_100'];
-const VALID_DEPRECIATION_CONVENTIONS = ['half_year', 'mid_quarter'];
 // MACRS recovery classes the P&L can compute a schedule for. The equipment
 // form collects usefulLifeYears, so derive the IRS class from it when the
 // caller didn't send one — otherwise a UI-created MACRS asset lands with a
@@ -491,24 +489,9 @@ router.post('/equipment', async (req, res, next) => {
       salvageValue, depreciationMethod, usefulLifeYears, section179Elected,
       businessUsePct, luxuryAutoExempt, serialNumber, makeModel, location, notes } = req.body;
 
-    if (depreciationMethod && !VALID_DEPRECIATION_METHODS.includes(depreciationMethod)) {
-      return res.status(400).json({ error: `Invalid depreciation method. Must be one of: ${VALID_DEPRECIATION_METHODS.join(', ')}` });
-    }
-    // business_use_pct 0–100 (strict). Providing it for a vehicle CONFIRMS the
-    // business use; a vehicle created without it stays unconfirmed and its
+    // Business use given for a vehicle CONFIRMS it; a vehicle created without it stays unconfirmed and its
     // depreciation is flagged incomplete rather than deducting the 100% default.
-    let bizUsePct;
-    if (businessUsePct !== undefined) {
-      bizUsePct = Number(businessUsePct);
-      if (!Number.isFinite(bizUsePct) || bizUsePct < 0 || bizUsePct > 100) {
-        return res.status(400).json({ error: 'businessUsePct must be a number between 0 and 100' });
-      }
-    }
-    // §280F exemption is tax-sensitive — require a real boolean (a JSON string
-    // "false" must NOT enable exemption via truthiness).
-    if (luxuryAutoExempt !== undefined && typeof luxuryAutoExempt !== 'boolean') {
-      return res.status(400).json({ error: 'luxuryAutoExempt must be a boolean' });
-    }
+    const bizUsePct = checkedBusinessUse(req.body);
     const isVehicle = assetCategory === 'vehicle';
     const businessUseConfirmed = isVehicle ? businessUsePct !== undefined : true;
     if (!name || !purchaseDate || purchaseCost == null) {
@@ -542,30 +525,7 @@ router.post('/equipment', async (req, res, next) => {
 router.put('/equipment/:id', async (req, res, next) => {
   try {
     const fields = req.body;
-    if (fields.depreciationMethod && !VALID_DEPRECIATION_METHODS.includes(fields.depreciationMethod)) {
-      return res.status(400).json({ error: `Invalid depreciation method. Must be one of: ${VALID_DEPRECIATION_METHODS.join(', ')}` });
-    }
-    // business_use_pct must be 0–100; convention must be an allow-listed value.
-    // STRICT coercion (Number, not parseFloat) so "50junk" is rejected rather
-    // than validated-then-persisted as a string that Postgres 500s on.
-    let businessUsePctNormalized;
-    if (fields.businessUsePct !== undefined) {
-      const p = Number(fields.businessUsePct);
-      if (!Number.isFinite(p) || p < 0 || p > 100) {
-        return res.status(400).json({ error: 'businessUsePct must be a number between 0 and 100' });
-      }
-      businessUsePctNormalized = p;
-    }
-    if (fields.depreciationConvention !== undefined && !VALID_DEPRECIATION_CONVENTIONS.includes(fields.depreciationConvention)) {
-      return res.status(400).json({ error: `Invalid depreciation convention. Must be one of: ${VALID_DEPRECIATION_CONVENTIONS.join(', ')}` });
-    }
-    // Tax-sensitive booleans must be REAL booleans — a JSON string "false" must
-    // not enable exemption/confirmation via truthiness.
-    for (const b of ['luxuryAutoExempt', 'businessUseConfirmed']) {
-      if (fields[b] !== undefined && typeof fields[b] !== 'boolean') {
-        return res.status(400).json({ error: `${b} must be a boolean` });
-      }
-    }
+    const businessUsePctNormalized = checkedBusinessUse(fields);
     const update = { updated_at: new Date() };
     const map = {
       name: 'name', description: 'description', assetCategory: 'asset_category',
