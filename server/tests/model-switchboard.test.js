@@ -207,17 +207,17 @@ describe('model-switchboard', () => {
     }
   });
 
-  it('keeps OPENAI_SMS_DRAFT pinned to Luna off OPENAI_FAST and tracks derived selectors like OPENAI_EVENTS_INGEST', () => {
+  it('keeps OPENAI_SMS_DRAFT pinned to Luna off OPENAI_FAST and tracks derived selectors like OPENAI_CSR_COACH', () => {
     const { selectors } = sb.getSwitchboard();
     const smsDraft = selectors.find((s) => s.key === 'OPENAI_SMS_DRAFT');
     expect(smsDraft.derivesFrom).toBeNull();
     expect(smsDraft.derived).toBe(false);
     expect(MODELS.OPENAI_SMS_DRAFT).toBe(process.env.MODEL_OPENAI_SMS_DRAFT || 'gpt-5.6-luna');
 
-    const ingest = selectors.find((s) => s.key === 'OPENAI_EVENTS_INGEST');
-    expect(ingest.derivesFrom).toBe('OPENAI_BALANCED');
-    expect(ingest.derived).toBe(!process.env.MODEL_EVENTS_INGEST);
-    expect(MODELS.OPENAI_EVENTS_INGEST).toBe(process.env.MODEL_EVENTS_INGEST || MODELS.OPENAI_BALANCED);
+    const coach = selectors.find((s) => s.key === 'OPENAI_CSR_COACH');
+    expect(coach.derivesFrom).toBe('OPENAI_BALANCED');
+    expect(coach.derived).toBe(!process.env.MODEL_CSR_COACH);
+    expect(MODELS.OPENAI_CSR_COACH).toBe(process.env.MODEL_CSR_COACH || MODELS.OPENAI_BALANCED);
   });
 
   it('call extraction follows CALL_EXTRACTION_PROVIDER like the processor does (fallback flips)', () => {
@@ -493,7 +493,7 @@ describe('model-switchboard', () => {
     // routineAnswer policy goes through llm/call.js and the two direct sites
     // (invoice PDFs, lead synopsis) floor max_tokens and read the first text block.
     // CONTENT: its default (Opus 5.5) is a requires:'deep' model; the
-    // websiteContent policy and the codex remediation fix go through
+    // codex remediation fix goes through
     // llm/call.js, and the content agents take the model only at registration.
     // SMS_OPERATIONAL_ACTIONS: its default (Sonnet 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
     // EMAIL_CLASSIFY: its default (Opus 5.5) is a requires:'deep' model; its one site goes through llm/call.js.
@@ -517,8 +517,6 @@ describe('model-switchboard', () => {
     // Path 1 overflow rebalance (owner 2026-12-01): OpenAI primary + Claude fallback.
     expect(sb.MODEL_CATALOG['gpt-6.2-sol']).toMatchObject({ provider: 'openai', caps: ['text', 'vision'], status: 'current' });
     for (const [id, primarySel, fallbackSel] of [
-      ['events', 'OPENAI_EVENTS_INGEST', 'WORKHORSE'],
-      ['events_editorial', 'OPENAI_EVENTS_EDITORIAL', 'WORKHORSE'],
       ['csr_coach', 'OPENAI_CSR_COACH', 'FLAGSHIP'],
       ['sms_verifier', 'OPENAI_SMS_VERIFIER', 'DEEP'],
       ['intent_composer', 'OPENAI_INTENT_COMPOSER', 'DEEP'],
@@ -570,7 +568,6 @@ describe('model-switchboard', () => {
     expect(lanes.find((l) => l.id === 'wiki_qa').primary.selector).toBe('FLAGSHIP');
     expect(sb.MODEL_CATALOG[MODELS.NEWSLETTER].requires).toBe('deep');
     expect(lanes.find((l) => l.id === 'newsletter').primary.accepts.deep).toBe(true);
-    expect(lanes.find((l) => l.id === 'events_curation').primary.accepts.deep).toBe(true);
     for (const id of Object.keys(sb.MODEL_CATALOG).filter((k) => /fable|mythos/.test(k))) {
       expect(sb.MODEL_CATALOG[id].requires).toBe('deep');
     }

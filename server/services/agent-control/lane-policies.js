@@ -342,9 +342,8 @@ const LANE_RUNTIME = {
 
   // ── Content & SEO ──
   // M3 (Codex r19): a scheduled draft whose 'publishing' claim a crash strands can still auto-merge through pages-poll after the preview + Codex gates (normally it waits for an admin's approval).
-  blog_draft: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'offline', eval_family: 'high_stakes_copy', maturity: 'M3', ...LONG_BATCH },
-  // draft_for_human + M2 (Codex r21): optimizeExistingPost only stores optimization_suggestions; the operator applies them to the draft by hand.
-  blog_optimize: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'high_stakes_copy', maturity: 'M2', ...LONG_BATCH },
+  // no_call_site: the runs are the autonomous runner's; its models run in the agent_content session, so no call carries this lane.
+  blog_draft: { side_effect_class: 'customer_visible', ledger: 'unrecordable', unrecordable_reason: 'no_call_site', fallback_class: 'offline', eval_family: 'high_stakes_copy', maturity: 'M3', ...LONG_BATCH },
   newsletter: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M2', ...LONG_BATCH },
   // irreversible_external + M3 (Codex r20): generateNewsletterSocialContent feeds publishToAll in the gated newsletter auto-share with no per-post
   // approval, outcome persisted on the newsletter row — the shared lane is classified by its worst-case path.
@@ -404,20 +403,6 @@ const LANE_RUNTIME = {
   mentions_sentiment: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification' },
   // customer_visible + M3 (Codex r19): hero/body images are committed into the auto-mergeable post PR — same boundary as hero_alt.
   image_gen: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'offline', eval_family: null, maturity: 'M3', expected_duration_ms: 180_000 },
-  events: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', maturity: 'M3', ...LONG_BATCH },
-  // events_editorial (main 2026-09-03; split 2026-09-27 — see events_curation
-  // below): normalizing (freshness/type classification, venue cleanup) on
-  // the two-provider eventsEditorial policy; cron batch. Never flips
-  // admin_status, so this stays internal_write (events_curation is the
-  // customer-visible half).
-  events_editorial: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M3', ...LONG_BATCH },
-  // events_curation (split from events_editorial 2026-09-27, owner ruling:
-  // move scoring to the newsletterWriter policy — Opus 5.5 effort max —
-  // and stop penalizing missing price / unclear age so the weekly issue
-  // stops starving at 0 approved events). customer_visible: curation can
-  // flip events_raw.admin_status to approved, making model-selected events
-  // publishable with no human (pre-push P1, unchanged by the split).
-  events_curation: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M3', ...LONG_BATCH },
   // M3 (Codex r16): a run persists ad_advisor_reports and alerts the owner with no approval.
   // It runs only from the page's button: the Monday cron ended 2026-12-21 (owner "one list").
   ads_advisor: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: null, maturity: 'M3' },
@@ -444,7 +429,6 @@ const LANE_RUNTIME = {
   wiki_qa: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'retrieval_qa' },
   wiki_qa_staff: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'retrieval_qa' },
   kb_audit: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'compliance_check', ...LONG_BATCH },
-  wiki_compiler: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'retrieval_qa', ...LONG_BATCH },
   embeddings: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: null },
   // no_call_site: the EXTREME tier is a deliberate opt-in with no automatic lane — nothing dispatches on it today, so there is no call to label (S2c).
   extreme_tier: { side_effect_class: 'read_only', ledger: 'unrecordable', unrecordable_reason: 'no_call_site', fallback_class: 'interactive', eval_family: null, expected_duration_ms: 300_000 },
@@ -462,7 +446,7 @@ const LANE_RUNTIME = {
   // offline: Managed Agents are Anthropic-only sessions (switchboard: "Managed agents (Anthropic only)") — no cross-provider path (Codex r12).
   agent_lead: { side_effect_class: 'customer_visible', ledger: 'session', fallback_class: 'offline', eval_family: 'long_running_agent', maturity: 'M3', ...AGENT_SESSION },
   // irreversible_external: distribute_to_social → SocialMedia.publishToAll
-  // posts straight to the platforms (content-agent-tools.js) — Codex r2.
+  // posts straight to the platforms — Codex r2.
   agent_content: { side_effect_class: 'irreversible_external', ledger: 'session', fallback_class: 'offline', eval_family: 'long_running_agent', maturity: 'M3', ...AGENT_SESSION },
   // agent_meta customer_visible + M3: the daily runner publishes the metadata rewrite as an Astro PR the poller can auto-merge (Codex r14).
   // agent_backlink M3: queue / prospect / report tools persist rows with no per-tool approval (Codex r14).
