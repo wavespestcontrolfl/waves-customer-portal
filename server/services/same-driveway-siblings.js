@@ -5,6 +5,9 @@
  * visit_id IS NULL, and window_start within 120m. Sync delegates to canonical
  * track-transitions writers with SMS suppressed so stale-attempt repair, holds,
  * CAS fences, and job_status_history stay single-source-of-truth.
+ *
+ * Jobs LINKED in the Same-day jobs box (linked-day-jobs.js) at that one property follow each other at any hour and from
+ * every signal: GPS, a time clock start, an office or technician tap (owner 2026-12-30, "one arrival should mark both").
  */
 const defaultDb = require('../models/db');
 const logger = require('./logger');
@@ -85,8 +88,7 @@ function partitionSameDrivewayStops(rows) {
 
 function drivewayLookupKey(row) {
   const day = dateOnlyStr(row?.scheduled_date);
-  if (!day || !row?.customer_id || !row?.property_id || !row?.technician_id) return null;
-  if (row.visit_id || parseWindowMinutes(row.window_start) == null) return null;
+  if (!day || row.visit_id || !row.customer_id || !row.property_id || !row.technician_id) return null;
   return { customer_id: row.customer_id, property_id: row.property_id, technician_id: row.technician_id, scheduled_date: day };
 }
 
@@ -102,13 +104,61 @@ function bucketSiblingsOf(primaryRow, rows, statuses) {
   return bucket.filter((row) => String(row.id) !== primaryId && wanted.has(row.status));
 }
 
-async function loadSameDrivewayCandidates(conn, primaryRow, statuses, { excludeHeld = false } = {}) {
+// Every ungrouped job of this customer at this property with this technician that day, whatever its hour.
+async function loadSameHomeRows(conn, primaryRow, { excludeHeld = false } = {}) {
   const key = drivewayLookupKey(primaryRow);
   if (!key) return [];
   const q = conn('scheduled_services').where(key).whereNull('visit_id');
   if (typeof q.whereNotIn === 'function') q.whereNotIn('status', NON_STOP_STATUSES);
   if (excludeHeld) visitHold.excludeHeld(q, 'scheduled_services');
-  return bucketSiblingsOf(primaryRow, await q.select('*'), statuses);
+  return (await q.select('*')).filter((row) => !row.visit_id && shareRequiredIdentity(primaryRow, row));
+}
+
+// The linked jobs an En route may mark quietly. Its own En route stays for a job with an on-site contact of its own and, with
+// `needsProof`, for one no delivered text covers (the once-a-day rule's own answer): that tap still has somebody to text.
+async function quietEnRoute(conn, primaryRow, rows, needsProof) {
+  const apart = await require('./call-visit-recipient').visitsWithOwnOnSite(primaryRow.id, rows.map((row) => row.id), conn);
+  const together = rows.filter((row) => !apart.includes(row.id));
+  if (!needsProof) return together;
+  const told = await Promise.all(together.map((row) => require('./one-text-per-day').alreadyCovered(row, 'en_route')));
+  return together.filter((_, i) => told[i]);
+}
+
+// `rows` without those the office took apart by hand in the Same-day jobs box; none when `primaryRow` itself was.
+async function notUnlinked(conn, primaryRow, rows) {
+  if (!rows.length) return rows;
+  const apart = await conn('linked_day_choices').whereIn('scheduled_service_id', [primaryRow.id, ...rows.map((row) => row.id)])
+    .where({ service_date: dateOnlyStr(primaryRow.scheduled_date), linked: false }).pluck('scheduled_service_id');
+  return apart.includes(primaryRow.id) ? [] : rows.filter((row) => !apart.includes(row.id));
+}
+
+// The open jobs that go with `primaryRow`: those linked with it, and those in its driveway bucket. The bucket is for a
+// technician's own tap and for any arrival (owner 2026-12-30: annual prepay jobs never link). `linkedOnly` is every other
+// signal: its En route marks linked jobs alone, and its arrival leaves out what the office unlinked. On a failed read a
+// tapped arrival keeps to the bucket and everything else marks nobody.
+async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, needsProof = false } = {}) {
+  const rows = await loadSameHomeRows(conn, primaryRow, { excludeHeld: true });
+  const enRoute = statuses === EN_ROUTE_OPEN_STATUSES;
+  const bucket = linkedOnly && enRoute ? [] : bucketSiblingsOf(primaryRow, rows, statuses);
+  const open = rows.filter((row) => String(row.id) !== String(primaryRow.id) && statuses.includes(row.status));
+  if (!open.length) return [];
+  try {
+    const near = linkedOnly ? await notUnlinked(conn, primaryRow, bucket) : bucket;
+    const linkedIds = await require('./linked-day-arrival').linkedIdsToWatch(conn, primaryRow.technician_id, primaryRow.id);
+    const linked = open.filter((row) => linkedIds.includes(row.id));
+    const goes = enRoute && linked.length ? await quietEnRoute(conn, primaryRow, linked, needsProof) : linked;
+    return open.filter((row) => (linked.includes(row) ? goes : near).includes(row));
+  } catch (err) {
+    logger.warn(`[same-driveway] linked jobs unreadable for ${primaryRow.id}: ${err.message}`);
+    return enRoute || linkedOnly ? [] : bucket;
+  }
+}
+
+// The linked jobs an En route on `row` marks with it, and those it leaves for the office's approval (`moves` false).
+async function linkedEnRouteSiblings(conn, row) {
+  const siblings = await openSiblings(conn, row, EN_ROUTE_OPEN_STATUSES, { linkedOnly: true });
+  return siblings.map((sib) => ({ id: sib.id, service: sib.service_type, moves: !awaitingOfficeReview(sib) }))
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
 }
 
 function expectScheduledDateOf(row) {
@@ -123,29 +173,30 @@ function buildSiblingTransitionOpts(primaryRow, sib, kind, { actorType = 'tech',
     actorId: actorId || null,
     _visitSibling: true,
     expectTechnicianId: primaryRow.technician_id,
-    expect: { visitId: '', scheduledDate: expectScheduledDateOf(sib), status: sib.status },
+    expect: { visitId: '', scheduledDate: expectScheduledDateOf(sib), status: sib.status, propertyId: primaryRow.property_id },
   };
   if (kind === 'en_route') {
-    return { ...baseOpts, syncOperationalStatus: true, suppressCustomerSms: true };
+    return { ...baseOpts, syncOperationalStatus: true, suppressCustomerSms: true, keepCurrentJob: true };
   }
   return { ...baseOpts, actingTechId: actorId || null, suppressArrivalSms: true };
 }
 
 const OPEN_STATUSES_BY_KIND = { en_route: EN_ROUTE_OPEN_STATUSES, on_site: ON_SITE_OPEN_STATUSES };
 
+// `onlyIds`: the jobs a confirmation card listed; no other one moves.
 async function syncSameDrivewaySiblings(primaryRow, kind, {
-  actorType = 'tech', actorId = null, db = defaultDb, transition = null,
+  actorType = 'tech', actorId = null, db = defaultDb, transition = null, linkedOnly, needsProof, onlyIds,
 } = {}) {
   const statuses = OPEN_STATUSES_BY_KIND[kind];
   if (!primaryRow || primaryRow.visit_id || !statuses) return { siblingIds: [] };
-  let candidates;
+  let found;
   try {
-    candidates = await loadSameDrivewayCandidates(db, primaryRow, statuses, { excludeHeld: true });
+    found = await openSiblings(db, primaryRow, statuses, { linkedOnly, needsProof });
   } catch (err) {
     logger.warn(`[same-driveway] candidate lookup failed for ${primaryRow.id}: ${err.message}`);
     return { siblingIds: [] };
   }
-  const eligible = candidates.filter((sib) => !awaitingOfficeReview(sib) && !visitHold.rowIsHeld(sib));
+  const eligible = found.filter((sib) => !awaitingOfficeReview(sib) && !visitHold.rowIsHeld(sib) && (!onlyIds || onlyIds.includes(sib.id)));
   if (!eligible.length) return { siblingIds: [] };
 
   const transitions = transition || require('./track-transitions');
@@ -217,7 +268,8 @@ async function resolveSameDrivewayCostShare(conn, svc) {
 
   let siblings;
   try {
-    siblings = await loadSameDrivewayCandidates(conn, svc, ['completed']);
+    // Judged by the arrivals below, not the booked hours: linked jobs hours apart still share one arrival.
+    siblings = (await loadSameHomeRows(conn, svc)).filter((row) => row.status === 'completed' && String(row.id) !== String(svc.id));
   } catch {
     return null;
   }
@@ -261,5 +313,5 @@ async function applySameDrivewayCostShare(conn, svc, {
 module.exports = {
   MAX_DRIVEWAY_WINDOW_GAP_MIN, MAX_SHARED_ARRIVAL_DIFF_MS, dateOnlyStr, parseWindowMinutes,
   isSameDrivewayPair, partitionSameDrivewayStops, partitionSharedArrivalGroups,
-  syncSameDrivewaySiblings, resolveSameDrivewayCostShare, applySameDrivewayCostShare,
+  syncSameDrivewaySiblings, linkedEnRouteSiblings, resolveSameDrivewayCostShare, applySameDrivewayCostShare,
 };

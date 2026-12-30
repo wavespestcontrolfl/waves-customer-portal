@@ -1892,10 +1892,16 @@ async function attachLinkedJobs(rows) {
   } catch (err) { logger.warn(`[admin-schedule] linked jobs read failed (${err.code || err.name || 'error'})`); }
 }
 
+// The display-only order of the day and week feeds. The links are read first: linked jobs at one home sit together.
+// `rawRows`: where the coordinates are, when the feed's own rows do not carry them.
+async function orderFeedStops(rows, lists, rawRows) {
+  await attachLinkedJobs(rows);
+  lists.forEach((services) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(services, rawRows));
+}
+
 async function attachScheduleFeedExtras(req, rows) {
   await attachOfficeToldFields(req, rows);
   await attachPrepaidYearEnds(rows);
-  await attachLinkedJobs(rows);
   await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
 }
 
@@ -8060,12 +8066,9 @@ router.get('/', async (req, res, next) => {
     // Schedule tie-proximity display order (owner ruling 2026-09-26): DISPLAY ONLY — attaches a `displayOrder` index to each of a
     // tech's stops so the mobile day list and the desktop day board's route-
     // order badge can break a window-start tie by drive-time proximity to
-    // the previous stop, instead of booking order. Nothing is written to the
-    // DB and no stop is physically reordered here — `enriched` (and every
-    // response field built from it) keeps its DB-query order; only the new
-    // `displayOrder` field is added, in place, on the SAME objects `enriched`
-    // holds.
-    Object.values(byTech).forEach((tech) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(tech.services));
+    // the previous stop, instead of booking order. Nothing is written to the DB: `enriched` (and every response field built
+    // from it) keeps its DB-query order; only `displayOrder` is added. Linked jobs are read first: they sit together.
+    await orderFeedStops(enriched, Object.values(byTech).map((tech) => tech.services));
 
     // Pre-fetch reminder/block/start-point inputs BEFORE the final auth recheck
     // (all awaits stay before applyTechScheduleFeedRecheck; drive legs and
@@ -8597,11 +8600,6 @@ router.get('/week', async (req, res, next) => {
         };
       }));
 
-      // Same display-only tie-proximity order as the day feed, per tech per
-      // day, so week mode and day mode agree. Coordinates come from the raw
-      // rows; only `displayOrder` is added to the payload.
-      require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(servicePayloads, services);
-
       days.push({
         date: dateStr,
         dayOfWeek,
@@ -8612,8 +8610,9 @@ router.get('/week', async (req, res, next) => {
       });
     }
 
-    // Attach the office-point rain chance to each day (number|null). The NWS
-    // outlook covers ~7 days; dates past its horizon simply stay null.
+    await orderFeedStops(days.flatMap((day) => day.services), days.map((day) => day.services), allServices);
+
+    // Attach the office-point rain chance to each day (number|null). The NWS outlook covers ~7 days; later dates stay null.
     try {
       const outlook = await rainOutlookPromise;
       for (const day of days) {
@@ -32118,10 +32117,10 @@ async function lockApprovedVisit(trx, id, approved) {
 }
 
 // The Intelligence Bar's mark_en_route: the Schedule page's own status handler, as registered above, for an office login.
-module.exports.markEnRouteFromBar = function markEnRouteFromBar({ visitId, actor, approved }) {
+module.exports.markEnRouteFromBar = function markEnRouteFromBar({ visitId, actor, approved, approvedSiblingIds }) {
   const { route } = router.stack.find((layer) => layer.route?.path === '/:id/status' && layer.route.methods.put);
   const req = { params: { id: visitId }, body: { status: 'en_route' }, techRole: 'admin', technicianId: actor,
-    ibApprovedVisit: approved, ibTrackerFence: { expectTechnicianId: approved.technician_id } };
+    ibApprovedVisit: approved, ibTrackerFence: { expectTechnicianId: approved.technician_id, onlySiblingIds: approvedSiblingIds } };
   return new Promise((resolve, reject) => {
     const res = {
       statusCode: 200,

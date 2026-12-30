@@ -742,6 +742,18 @@ async function queueDeferred({ contact, kind, body, result, promiseMeta = {}, re
 }
 
 /**
+ * Those of `otherIds` with an on-site contact visit `scheduledServiceId` does not have: only their own En route tells that
+ * person (the once-a-day rule, one-text-per-day.js, stands the rest of that visit's text down).
+ */
+async function visitsWithOwnOnSite(scheduledServiceId, otherIds, conn = db) {
+  if (!otherIds.length || !onsiteAutoTextsGateLive()) return [];
+  const rows = await conn(TABLE).where({ source: ADMIN_ONSITE_SOURCE }).whereIn('scheduled_service_id', [scheduledServiceId, ...otherIds])
+    .select('scheduled_service_id', 'phone_key');
+  const told = new Set(rows.filter((row) => row.scheduled_service_id === scheduledServiceId).map((row) => row.phone_key));
+  return otherIds.filter((id) => rows.some((row) => row.scheduled_service_id === id && !told.has(row.phone_key)));
+}
+
+/**
  * Text the visit-only recipients of this visit for one kind of notice: the ONE function every sender calls.
  * `excludePhones`: the numbers the sender already texts. `context`: en route only, { techName, etaMinutes, trackUrlFor(token) }.
  * `dayOnly`: the holder's confirmation or 72 h reminder promised only the day, so this one does too.
@@ -1357,6 +1369,7 @@ module.exports = {
   recordForVisit,
   recordForCall,
   materializeForVisit,
+  visitsWithOwnOnSite,
   declinedByRecipient,
   contactsForVisit,
   informationalBody,

@@ -1,0 +1,134 @@
+// admin-ui-standard: v1
+// Pricing > Margins, the services: what a visit should keep, from the goals alone, beside what the visits made
+// (server/services/planned-margins.js). Changes nothing.
+import { useState } from "react";
+import { Card, cn } from "../../components/ui";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import SmoothLine from "../../components/dashboard/SmoothLine";
+import { BesideProductPhoto, ProductPhotoById } from "../../components/ProductPhoto";
+import PricingRow from "../../components/admin/PricingRow";
+import { ENOUGH, longMonth } from "../../components/dashboard/slide-parts";
+import { money, monthProduct, plannedProduct, underPlan } from "./margin-heads";
+
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_64px_64px] items-baseline gap-x-1 pl-4 pr-12"; // the arrow's room stays free, so figures line up
+const cents = (n) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
+const minutes = (n) => `${Math.round(n)} min`;
+const enough = (made) => made?.visits >= ENOUGH;
+const monthName = (month) => longMonth(`2026-${String(month).padStart(2, "0")}-01`);
+
+const Line = ({ name, should, made, strong }) => (
+  <div className={cn(COLUMNS, "py-1 text-14 text-ink-primary", strong && "font-semibold")}>
+    <span>{name}</span><span className="u-nums text-right">{should}</span><span className="u-nums text-right">{made}</span>
+  </div>
+);
+
+/** How many of the visits lack something the line above it needs. Red from a third of them, or as told: a second visit is in the price of the first. */
+function Count({ of, part, what, alert }) {
+  if (!of?.[part]) return null;
+  return <p className={cn("u-nums m-0 px-4 pb-1 text-14", (alert ?? of[part] * 3 >= of.visits) ? "text-alert-fg" : "text-ink-secondary")}>{`${of[part]} of ${of.visits} ${what}`}</p>;
+}
+
+function Costs({ should, made, trips }) {
+  const real = enough(made) ? made : null;
+  const both = (part, show) => ({ should: show(should[part]), made: real && show(real[part]) });
+  return (
+    <div>
+      <Line name={trips > 1 ? "Price a visit" : "Price"} {...both("price", cents)} />
+      <Count of={made} part="unbilled" what="visits billed $0" alert={!(trips > 1)} />
+      <Line name="Time on site" {...both("minutes", minutes)} />
+      <Count of={made} part="noTime" what="without time" />
+      <Line name="Labor cost" {...both("labor", cents)} />
+      <Line name="Drive time" {...both("driveMinutes", minutes)} />
+      <Line name="Drive cost" {...both("drive", cents)} />
+      <Line name="Products" {...both("products", cents)} />
+      <Count of={made} part="noProducts" what="without products" />
+      {real?.other > 0 && <Line name="Other bills" made={cents(real.other)} />}
+      <Line name="Kept" strong {...both("kept", cents)} />
+      {made && <Line name="Visits" made={made.visits.toLocaleString("en-US")} />}
+    </div>
+  );
+}
+
+const amountOf = ({ amount, unit }) => `${amount.toLocaleString("en-US", { maximumFractionDigits: 3 })} ${(unit || "").replace("_", " ")}${unit === "tube" && amount !== 1 ? "s" : ""}`;
+
+// A plan's product, so its cost stands under Should.
+const Product = ({ product }) => (
+  <div className={cn(COLUMNS, "py-2 text-14 text-ink-primary")}>
+    <BesideProductPhoto productId={product.id}>
+      <span className="block break-words font-medium">{plannedProduct(product.name)}</span>
+      <span className="u-nums block text-ink-secondary">{amountOf(product)}</span>
+    </BesideProductPhoto>
+    <span className="u-nums self-center text-right">{cents(product.cost)}</span>
+  </div>
+);
+
+// Red goes by the figure shown: 44.6 reads as 45% and is no miss of a 45% target.
+const Percent = ({ value, target }) => <span className={cn("u-nums", Math.round(value) < target && "text-alert-fg")}>{`${Math.round(value)}%`}</span>;
+
+const Month = ({ month: { month, items, products, minutes: spent, marginPct }, target }) => (
+  <div className="flex items-center gap-3 py-2 pl-4 pr-12 text-14 text-ink-primary">
+    <span className="flex w-[92px] shrink-0 flex-wrap gap-1">{items.map(({ id }) => <ProductPhotoById key={id} productId={id} size={44} />)}</span>
+    <span className="min-w-0 flex-1">
+      <span className="block font-medium">{monthName(month)}</span>
+      <span className="block text-ink-secondary">{items.map(({ name }) => monthProduct(name)).join(", ")}</span>
+      <span className="u-nums block text-ink-secondary">{`${cents(products)}, ${minutes(spent)}`}</span>
+    </span>
+    <span className="text-16 font-semibold"><Percent value={marginPct} target={target} /></span>
+  </div>
+);
+
+function Months({ months, target }) {
+  const low = months.reduce((least, month) => (month.marginPct < least.marginPct ? month : least));
+  const text = ({ marginPct }) => `${Math.round(marginPct)}%`;
+  const points = months.map((month) => ({ key: String(month.month), name: monthName(month.month), label: monthName(month.month).slice(0, 3), value: month.marginPct, text: text(month) }));
+  return (
+    <>
+      <Exhibit card={false} className="px-4 pt-3" headline={{ say: `${monthName(low.month)} should keep the least, ${text(low)}`, sub: "Planned margin by month" }}>
+        <SmoothLine label="Planned margin by month" points={points} />
+      </Exhibit>
+      <div>{months.map((month) => <Month key={month.month} month={month} target={target} />)}</div>
+    </>
+  );
+}
+
+function Made({ made, target }) {
+  if (enough(made)) return made.marginPct == null ? <span className="text-14 font-normal text-alert-fg">No bill</span> : <Percent value={made.marginPct} target={target} />;
+  return <span className="text-14 font-normal text-ink-secondary">{made?.visits ? "Few visits" : "No visits"}</span>;
+}
+
+function Service({ service: { name, should, made, months, items, trips = 1 }, target }) {
+  const [open, setOpen] = useState(false);
+  const figure = (
+    <span className="grid shrink-0 grid-cols-[64px_64px] items-baseline gap-x-1 text-right text-16 font-semibold text-ink-primary">
+      <Percent value={should.marginPct} target={target} /><Made made={made} target={target} />
+    </span>
+  );
+  return (
+    <PricingRow name={name} facts={`${money(should.price * trips)}, ${minutes(should.minutes * trips)}`} open={open} onToggle={() => setOpen(!open)} figure={figure}>
+      <div className="space-y-3 pb-4">
+        <Costs should={should} made={made} trips={trips} />
+        {months && <Months months={months} target={target} />}
+        {items?.length > 0 && <div>{items.map((product) => <Product key={product.id} product={product} />)}</div>}
+      </div>
+    </PricingRow>
+  );
+}
+
+const Waiting = ({ name, waiting }) => (
+  <div className="px-4 py-3"><span className="block text-16 font-medium text-ink-primary">{name}</span><span className="mt-1 block text-14 text-alert-fg">{waiting}</span></div>
+);
+
+/** How far the visits stay under the goals, largest first. Null when none does. */
+export function UnderPlan({ services }) {
+  const head = underPlan(services);
+  return head && <Exhibit headline={head}><BarRows rows={head.rows} /></Exhibit>;
+}
+
+export default function PlannedMargins({ services, target }) {
+  return (
+    <Card role="group" aria-label="Margin before office" className="max-w-[720px] overflow-hidden">
+      <div className={cn(COLUMNS, "py-2 text-14 font-medium text-ink-secondary")}><span>Margin before office</span><span className="text-right">Should</span><span className="text-right">Made</span></div>
+      {services.map((service) => (service.waiting ? <Waiting key={service.key} name={service.name} waiting={service.waiting} /> : <Service key={service.key} service={service} target={target} />))}
+    </Card>
+  );
+}

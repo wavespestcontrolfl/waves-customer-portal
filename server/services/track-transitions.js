@@ -449,7 +449,7 @@ async function markEnRoute(serviceId, opts = {}) {
     await applyStopFanOutOrDrivewaySync(result, {
       row: result._row, kind: 'en_route', actorType: opts.actorType || 'tech', actorId: opts.actorId || null,
       smsOutcome, notificationOwner: result.visitNotificationOwner === true, claimToken: result.visitClaimToken || null,
-      timestamp: result.enRouteAt, syncSameDriveway: opts.syncSameDriveway,
+      timestamp: result.enRouteAt, syncSameDriveway: opts.syncSameDriveway, onlySiblingIds: opts.onlySiblingIds,
     });
     await maybeDispatchGroupedSiblingEnRoute(result, opts, smsOutcome);
   }
@@ -457,19 +457,20 @@ async function markEnRoute(serviceId, opts = {}) {
   return result;
 }
 
-async function applyStopFanOutOrDrivewaySync(result, { row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken, syncSameDriveway }) {
+async function applyStopFanOutOrDrivewaySync(result, { row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken, syncSameDriveway, onlySiblingIds }) {
   const fan = await applyVisitFanOut({ row, kind, actorType, actorId, smsOutcome, notificationOwner, claimToken });
   if (fan) {
     result.visitFanOut = fan;
     if (fan.ok === false) { result.ok = false; result.reason = 'visit_fanout_incomplete'; }
     return;
   }
-  if (syncSameDriveway === true && row && !row.visit_id) {
-    const sibSync = await syncSameDrivewaySiblings(row, kind, {
-      actorType, actorId, transition: { markEnRoute, markOnProperty },
-    });
-    if (sibSync.siblingIds.length > 0) result.sameDrivewaySiblingsMoved = sibSync.siblingIds.length;
-  }
+  if (!row || row.visit_id) return;
+  // Unless the customer's settings stopped the text, a linked job is marked En route only once a delivered one covers it.
+  const needsProof = smsOutcome !== 'suppressed';
+  const { siblingIds } = await syncSameDrivewaySiblings(row, kind, {
+    actorType, actorId, transition: { markEnRoute, markOnProperty }, linkedOnly: syncSameDriveway !== true, needsProof, onlyIds: onlySiblingIds,
+  });
+  if (siblingIds.length) result.sameDrivewaySiblingsMoved = siblingIds.length;
 }
 
 /**
@@ -657,16 +658,27 @@ function matchesExpectedTechnician(row, opts) {
   return !opts.expectTechnicianId || String(row?.technician_id || '') === String(opts.expectTechnicianId);
 }
 
+// A sibling row that is no longer the one the fan-out read: rescheduled, detached, or moved to another home (`propertyId`,
+// sent for jobs at one home only).
+function siblingStateChanged(svc, opts) {
+  const e = opts._visitSibling && opts.expect;
+  if (!e) return false;
+  return String(svc.visit_id || '') !== String(e.visitId || '')
+    || (scheduledDayOf(svc) || '') !== String(e.scheduledDate || '')
+    || String(svc.status) !== String(e.status)
+    || Boolean(e.propertyId && String(svc.property_id || '') !== String(e.propertyId));
+}
+
+// The same home and technician again, in the write itself.
+function fenceFlip(flip, opts) {
+  if (opts.expectTechnicianId) flip.where('technician_id', opts.expectTechnicianId);
+  if (opts.expect?.propertyId) flip.where('property_id', opts.expect.propertyId);
+  return flip;
+}
+
 function enRouteExpectFailure(svc, opts) {
   if (!matchesExpectedTechnician(svc, opts)) return 'technician_changed';
-  if (opts._visitSibling && opts.expect) {
-    const e = opts.expect;
-    if (String(svc.visit_id || '') !== String(e.visitId || '')
-        || (scheduledDayOf(svc) || '') !== String(e.scheduledDate || '')
-        || String(svc.status) !== String(e.status)) {
-      return 'sibling_state_changed';
-    }
-  }
+  if (siblingStateChanged(svc, opts)) return 'sibling_state_changed';
   return null;
 }
 
@@ -675,8 +687,18 @@ function enRouteFlipQuery(trx, { serviceId, svc, opts, staleFlipClears, now }) {
     .where({ id: serviceId, track_state: 'scheduled' })
     .where('status', svc.status)
     .where('scheduled_date', svc.scheduled_date);
-  if (opts.expectTechnicianId) flip.where('technician_id', opts.expectTechnicianId);
-  return flip.update({ ...staleFlipClears, track_state: 'en_route', en_route_at: now, updated_at: now });
+  return fenceFlip(flip, opts).update({ ...staleFlipClears, track_state: 'en_route', en_route_at: now, updated_at: now });
+}
+
+// The technician's current job, which the tracker page shows the truck for. A job marked quietly behind the one tapped
+// (`keepCurrentJob`) never takes that place: the customer's one text links to the job tapped.
+async function makeCurrentJob(row, opts, label) {
+  if (!row.technician_id || opts.keepCurrentJob) return;
+  try {
+    await setTechJobStatus({ tech_id: row.technician_id, status: 'en_route', current_job_id: row.id });
+  } catch (err) {
+    logger.error(`[track-transitions] tech_status en_route ${label} failed: ${err.message}`);
+  }
 }
 
 async function markEnRouteCore(serviceId, opts = {}) {
@@ -823,17 +845,7 @@ async function markEnRouteCore(serviceId, opts = {}) {
         logger.error(`[track-transitions] sync en_route status failed: ${err.message}`);
       }
     }
-    if (svc.technician_id && svc.track_state === 'en_route') {
-      try {
-        await setTechJobStatus({
-          tech_id: svc.technician_id,
-          status: 'en_route',
-          current_job_id: svc.id,
-        });
-      } catch (err) {
-        logger.error(`[track-transitions] tech_status en_route idempotent sync failed: ${err.message}`);
-      }
-    }
+    if (svc.track_state === 'en_route') await makeCurrentJob(svc, opts, 'idempotent sync');
     if (svc.track_state === 'en_route') {
       emitCustomerTrackRefresh(svc, 'en_route', svc.en_route_at || new Date());
     }
@@ -899,17 +911,7 @@ async function markEnRouteCore(serviceId, opts = {}) {
     if (fresh?.track_state === 'scheduled') {
       return { ok: false, reason: 'concurrent_update' };
     }
-    if (fresh?.technician_id && fresh.track_state === 'en_route') {
-      try {
-        await setTechJobStatus({
-          tech_id: fresh.technician_id,
-          status: 'en_route',
-          current_job_id: fresh.id,
-        });
-      } catch (err) {
-        logger.error(`[track-transitions] tech_status en_route race sync failed: ${err.message}`);
-      }
-    }
+    if (fresh?.track_state === 'en_route') await makeCurrentJob(fresh, opts, 'race sync');
     return {
       ok: true,
       state: fresh?.track_state || 'en_route',
@@ -928,17 +930,7 @@ async function markEnRouteCore(serviceId, opts = {}) {
     }
   }
 
-  if (svc.technician_id) {
-    try {
-      await setTechJobStatus({
-        tech_id: svc.technician_id,
-        status: 'en_route',
-        current_job_id: svc.id,
-      });
-    } catch (err) {
-      logger.error(`[track-transitions] tech_status en_route sync failed: ${err.message}`);
-    }
-  }
+  await makeCurrentJob(svc, opts, 'sync');
   emitCustomerTrackRefresh(svc, 'en_route', now);
 
   // SMS — guarded by track_sms_sent_at. A retap that won the UPDATE race
@@ -1120,14 +1112,7 @@ async function markOnProperty(serviceId, opts = {}) {
   // Visit-sibling expected-state fence (codex #3603 r9): a fan-out write
   // for a row that no longer is the row the fan-out locked (rescheduled /
   // detached in between) is refused rather than applied to the new attempt.
-  if (opts._visitSibling && opts.expect) {
-    const e = opts.expect;
-    if (String(svc.visit_id || '') !== String(e.visitId || '')
-        || (scheduledDayOf(svc) || '') !== String(e.scheduledDate || '')
-        || String(svc.status) !== String(e.status)) {
-      return { ok: false, reason: 'sibling_state_changed' };
-    }
-  }
+  if (siblingStateChanged(svc, opts)) return { ok: false, reason: 'sibling_state_changed' };
 
   if (svc.cancelled_at) return { ok: false, reason: 'already_cancelled' };
   // A technician's own start passes expectTechnicianId: a reassignment that
@@ -1276,8 +1261,7 @@ async function markOnProperty(serviceId, opts = {}) {
     const updated = await flipUnlessStreetLevelHeld(serviceId, (trx) => {
       const flip = trx('scheduled_services')
         .where({ id: serviceId, status: svc.status, scheduled_date: svc.scheduled_date ?? null });
-      if (opts.expectTechnicianId) flip.where('technician_id', opts.expectTechnicianId);
-      return applyTrackLifecycleCas(flip.whereIn('track_state', ['scheduled', 'en_route']), svc)
+      return applyTrackLifecycleCas(fenceFlip(flip, opts).whereIn('track_state', ['scheduled', 'en_route']), svc)
         .update({
           track_state: 'on_property',
           ...onSiteUpdates,
