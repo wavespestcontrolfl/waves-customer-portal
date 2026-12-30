@@ -8158,10 +8158,10 @@ function CustomerReminderContacts({ customerId, isAdmin, refreshKey }) {
   );
 }
 
+// A technician's copy has no invoice email or notification choices: the cards below would state "No email" as a fact.
 function CustomerRecipientDetails({
   c,
   payer,
-  payerName,
   isAdmin,
   profileVersion,
   recipientPrefsDraft,
@@ -8173,17 +8173,14 @@ function CustomerRecipientDetails({
   notificationPrefs,
   updateNotificationPrefs,
 }) {
-  // The invoice email and notification choices are stripped from a technician's copy; the cards below
-  // would state "No email" as a fact.
   if (!isAdmin)
     return (
       <div>
         <SectionTitle>Contacts &amp; Recipients</SectionTitle>
         <p className="text-14 text-ink-secondary">
-          Account contact: {[c.firstName, c.lastName].filter(Boolean).join(" ")}
-          {c.email ? ` · ${c.email}` : ""}
+          Account contact: {[[c.firstName, c.lastName].filter(Boolean).join(" "), c.email].filter(Boolean).join(" · ")}
         </p>
-        <CustomerPayerName name={payerName} />
+        <CustomerPayerName name={c.payerName} />
       </div>
     );
   return (
@@ -9882,7 +9879,6 @@ export default function Customer360ProfileV2({
   const recipientDetails = (
     <CustomerRecipientDetails
       payer={payer}
-      payerName={data.payerName}
       c={c}
       isAdmin={isAdmin}
       profileVersion={profileVersion}
