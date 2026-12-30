@@ -3099,11 +3099,11 @@ function initScheduledJobs() {
   // estimate-actuals reconcile maintains; sends to the internal ops inbox.
   // =========================================================================
   cron.schedule('5 7 * * 1', async () => {
+    require('./learned-prices-weekly').learnedPricesTick();
     try {
       // runExclusive: a deploy-overlap tick must not double-send the email.
       await runExclusive('turf-variance-digest', async () => {
-        const { runTurfVarianceDigest } = require('./turf-variance-digest');
-        const result = await runTurfVarianceDigest();
+        const result = await require('./turf-variance-digest').runTurfVarianceDigest();
         logger.info(`[turf-variance] cron run: ${JSON.stringify({ sent: result.sent || false, skipped: result.skipped || null, avg: result.avgDeltaPct ?? null, samples: result.samples ?? null })}`);
         // A swallowed failure must still read as a FAILED run in job_health
         // (codex #3230 P2, both rounds) — rethrow so runExclusive records it

@@ -295,6 +295,7 @@
  *   GATE_SAME_DAY_REMINDER_DIGEST=true (owner 2026-12-18: combines 2+ eligible SMS-channel 72h or 24h appointment reminders for the same customer_id on the same ET calendar day — both multi-home landlords and same-home multi-service visits at different times or techs — into one GSM-7 list; En Route and On Site stay untouched, never merges across customer accounts, dark by default via sameDayReminderDigestLive(), $0/mo, owner flips; kill = unset)
  *   GATE_STAFF_REVIEW_TEXT=true (owner 2026-12-21 "ok go, build": a technician or the office texts a review link to a known customer from the Review code, and finds that customer by name; off = no search and no send; dark by default via staffReviewTextLive(), about $0.0083 a text, owner flips; kill = unset)
  *   GATE_TECH_ESTIMATE_DISCOUNTS=true (owner 2026-12-24 "Yes, they can give discounts": a technician may put one set discount from the Discounts list on a walk-up estimate, never a typed amount; it lowers a customer price; off = the office gives discounts; dark by default via techEstimateDiscountsLive(), owner flips; kill = unset)
+ *   GATE_ESTIMATE_LEARNED_PRICES=true (owner 2026-12-30 "build the estimates that learn from my edits": a weekly Approvals card when the owner keeps raising the same repeating service on AI drafts, and after his yes new AI drafts from calls and texts start at that raise and wait for a person. Has a gate because it changes the price of new estimates. Needs GATE_ESTIMATE_PRICE_RAISE. Read at call time via estimateLearnedPricesLive(), strict 'true', dark by default. Off = no card and no learned raise. Kill = unset.)
  *   GATE_ESTIMATE_SAVED_SIZES=true (owner 2026-12-26 "Yes." to pricing new estimates from the saved sizes before the satellite estimate: a new estimate starts with the lawn size, grass, beds and palms on the customer's file when the address matches, and the property lookup only fills what is not saved; staff can still change them and saved estimates keep their sizes; it changes a customer price; off = lookup only; dark by default via estimateSavedSizesLive(), owner flips; kill = unset)
  *   GATE_PRETREAT_CROSSCHECK=true (owner 2026-12-28 "Yes." to adding LESCO Crosscheck Plus to the termite pre-treat card but keeping it off, $0/mo, dark by default because Florida allows only products on its new-construction list and nobody has confirmed this one is on it: the pre-treat card offers Crosscheck Plus and shows its mix; off = Termidor SC and Taurus SC only, and a job sold with Crosscheck Plus says to call the office; read at call time via pretreatCrosscheckLive(), strict 'true'; owner flips once the office has checked with FDACS; kill = unset)
  *   GATE_TECH_ALERTS=true (owner 2026-12-26 "techs get nothing, only alerts are admin alerts for now": technicians get their cards, phone banners and spoken alerts again, for their own number, customers and route; product warnings on the visit screens stay off either way, owner 2026-12-28; off = none of them, and what the office would not hear another way is one admin notification; the one switch to undo it, read in services/tech-alerts.js; off by default, owner flips)
@@ -10916,3 +10917,11 @@ function junkOpenLeadRingsLive(env = process.env) {
 }
 // GATE_JUNK_OPEN_LEAD_RINGS reader, on its own line so gate PRs never conflict.
 module.exports.junkOpenLeadRingsLive = junkOpenLeadRingsLive;
+
+// GATE_ESTIMATE_LEARNED_PRICES read at CALL time (owner 2026-12-30, DARK by default). Strict `=== 'true'`. It changes the price
+// of new AI drafts (services/learned-prices.js), each one after the owner's own yes. Off = no card, no learned raise. Kill = unset.
+function estimateLearnedPricesLive(env = process.env) {
+  return env.GATE_ESTIMATE_LEARNED_PRICES === 'true';
+}
+// GATE_ESTIMATE_LEARNED_PRICES reader, on its own line so gate PRs never conflict.
+module.exports.estimateLearnedPricesLive = estimateLearnedPricesLive;

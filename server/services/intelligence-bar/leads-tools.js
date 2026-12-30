@@ -513,6 +513,7 @@ async function updateLeadStatus(input) {
   if (input._expected_status && lead.status !== input._expected_status) {
     return {
       error: `Lead status changed after the card was approved (now "${lead.status}"). Rebuild the confirmation card.`,
+      code: 'lead_changed',
       preview_changed: true,
     };
   }
@@ -534,6 +535,8 @@ async function updateLeadStatus(input) {
     const rows = await trx('leads')
       .where('id', lead.id)
       .where('status', oldStatus)
+      // A change no one tapped (claude-changes.js) stands only on the stage and quote that proved it.
+      .where({ ...input._proof })
       .whereNull('deleted_at')
       // Leaving 'handled' only from the very close the card showed (codex #5477 r18):
       // a request reopened and closed again by a later booking, or a call with no
@@ -552,6 +555,7 @@ async function updateLeadStatus(input) {
   if (!updatedRows || updatedRows.length === 0) {
     return {
       error: 'Lead changed while the update was being applied. Re-check the lead and rebuild the confirmation card.',
+      code: 'lead_changed',
       preview_changed: true,
     };
   }

@@ -1307,7 +1307,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "How the caller says they found Waves. Name a person only when the caller says that person sent them, recommended Waves or uses Waves, and write it that way: \"referred by neighbor Dave\", \"recommended by a friend\", \"son is a customer\". A neighbor, friend or relative mentioned for any other reason is not a referral (\"I asked the neighbor and they do it themselves\"), and neither is someone Waves already works with who is only calling about a job. null when the caller does not say."
         },
         "prior_complaint_mentioned": {
           "type": "boolean"

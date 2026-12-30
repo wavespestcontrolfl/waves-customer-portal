@@ -21,15 +21,19 @@ Authoritative specs (this skill is the map, those are the law):
   principles; `docs/design/customer-doc-style-guide.md` holds the sizes, colors
   and components (do NOT apply the admin spec to customer surfaces)
 
-## No explanatory text (admin and technician screens, owner 2026-12-24)
+## Anti-slop rules (admin and technician screens)
+
+When the owner says "anti-slop", "AI slop" or "the new admin UI rules", he means these three, then rules 1 to 28 of the [phone-first standard](../../../docs/design/admin-ui-consistency-contract.md#phone-first-standard). Check the screen against each one, not only its colors and font.
+
+### No explanatory text (owner 2026-12-24)
 
 Never put a sentence, subtitle, caption or list of examples under or beside a title, button, switch, row or option. If a label needs explaining, rename the label. The only sentences allowed are errors, warnings, safety information, money owed and confirmation steps. Before showing a screen, delete every other sentence. Never say how something got there, such as "Paired from tip", or show a web address under a name. A picked item comes off with an × in its corner, never a Remove button under it.
 
-## Fewer clicks (admin and technician screens, owner 2026-12-24)
+### Fewer clicks (owner 2026-12-24)
 
 Get the technician and the office where they need to be in as few clicks as possible. This is about clicks to get somewhere (owner 2026-12-28): a link opens the item itself, not a list or a page on the way to it; one step leads to the next; closing something returns people to where they were. Drop-downs and closed sections are not what it means: leave the ones a screen has. If you find one on a screen you are changing, fix it. Clicks that stay: opening a record, switching sections, filters, loading more of a long list, and confirming something that contacts a customer, moves money or deletes. Before showing a screen, count the clicks for its main job. A change never adds one.
 
-## No clutter (admin and technician screens, owner 2026-12-26)
+### No clutter (owner 2026-12-26)
 
 Show no row of zeros: leave counts out until there is something to count. Keep the status dots (owner 2026-12-26): a tag is a dot and a word. Put no box around plain words; a problem is red words. Say a failure once, in one red line with Retry, never "Unavailable" under every number. Name a problem the way staff say it: "Lakewood Ranch is not signed in to Google", never "No GBP credentials for location: bradenton". Shorter words must still be true: check what the code does before you shorten a warning. Keep zeros that answer a question someone asked, such as $0.00 owed, and never show a failed or missing number as zero.
 
