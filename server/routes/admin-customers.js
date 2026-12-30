@@ -167,7 +167,7 @@ const TECH_360_STRIPPED_KEYS = [
   'estimates',
 ];
 const TECH_360_STRIPPED_CUSTOMER_FIELDS = [
-  'payerId', 'billingLane', 'annualValue', 'lifetimeRevenue',
+  'payerId', 'annualValue', 'lifetimeRevenue',
   'pipelineStage', 'churnReasonCode', 'leadScore', 'leadSource', 'leadSourceDetail',
   'landingPageUrl', 'lastContactDate', 'nextFollowUp', 'followUpNotes',
   'crmNotes', 'referralCode', 'hasLeftGoogleReview', 'reviewMarkedAt',
@@ -4061,9 +4061,13 @@ router.get('/:id', async (req, res, next) => {
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    const billing = await billingForTechnician(req, c.id);
+    const [billing, account] = await Promise.all([
+      billingForTechnician(req, c.id),
+      require('../services/customers/tech-customer-billing')
+        .techCustomerAccount(c, { scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule }),
+    ]);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
-    res.json({ ...techPayload, ...billing, bookFor });
+    res.json({ ...techPayload, ...billing, ...account, bookFor });
   } catch (err) { next(err); }
 });
 
@@ -7406,7 +7410,7 @@ router.post('/:id/cancel-plan', requireAdmin, async (req, res, next) => {
 });
 
 // GET /:id/credits — account credit balance + ledger history for Customer 360.
-router.get('/:id/credits', requireAdmin, async (req, res, next) => {
+router.get('/:id/credits', ownCustomerOnly, async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.id }).first('id');
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
@@ -7414,7 +7418,8 @@ router.get('/:id/credits', requireAdmin, async (req, res, next) => {
       CustomerCredit.getBalance(req.params.id),
       CustomerCredit.getLedger(req.params.id, { limit: 100 }),
     ]);
-    res.json({ balance: balance || 0, ledger });
+    const credit = { balance: balance || 0, ledger };
+    res.json(isTechnicianRequest(req) ? require('../services/customers/tech-customer-billing').creditForTechnician(credit) : credit);
   } catch (err) { next(err); }
 });
 

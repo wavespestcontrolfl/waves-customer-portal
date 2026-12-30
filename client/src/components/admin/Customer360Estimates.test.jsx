@@ -23,6 +23,12 @@ it("shows stored quote amounts and distinguishes missing totals from zero", () =
   expect(screen.getByText("No matching estimates.")).toBeInTheDocument();
 });
 
+it("opens an estimate on the technician's own screen, never in the office's list", () => {
+  render(<Customer360Estimates technician estimates={[{ id: "estimate-a", estimate_slug: "QA-1042", status: "sent" }]} />);
+  const links = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
+  expect(links).toEqual(["/admin/walkup-estimate/estimate-estimate-a", "/admin/walkup-estimate/estimate-estimate-a"]);
+});
+
 it("keeps mixed service units separate and preserves a fully discounted application", () => {
   render(<Customer360Estimates estimates={[{ id: "quote-mixed", monthly_total: "39.00", annual_total: "468.00", priceReferences: [
     { name: "Pest Control", perApplicationPrice: 0, monthlyPrice: null },

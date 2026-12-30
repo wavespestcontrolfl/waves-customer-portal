@@ -64,9 +64,11 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | PUT | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | GET | `/api/admin/customers/:id` | admin-customers |
+| GET | `/api/admin/customers/:id/autopay-state` | admin-billing-health |
 | GET | `/api/admin/customers/:id/cards` | admin-customers |
 | PUT | `/api/admin/customers/:id/contact` | admin-customers |
 | GET | `/api/admin/customers/:id/contact-notification-prefs` | admin-customers |
+| GET | `/api/admin/customers/:id/credits` | admin-customers |
 | GET | `/api/admin/customers/:id/estimates-summary` | admin-customers |
 | GET | `/api/admin/customers/:id/home-note` | admin-customers |
 | PUT | `/api/admin/customers/:id/home-note` | admin-customers |

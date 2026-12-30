@@ -646,6 +646,29 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(screen.queryByRole('region', { name: 'Customer activity history' })).not.toBeInTheDocument();
   });
 
+  it('shows a technician the saved cards, Auto Pay, credit, estimates and who pays, with nothing to press', async () => {
+    const detail = { ...customerDetail('customer-a', 'Avery'), payerName: 'Sample Property Management',
+      cards: [{ method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: '4', exp_year: '2039', is_default: true }],
+      estimates: [{ id: 'est-9', estimate_slug: 'QA-9', status: 'sent', service_interest: 'Mosquito', onetime_total: '180.00' }] };
+    detail.customer.billingLane = 'per_visit';
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      const path = String(url).split('?')[0];
+      if (path.endsWith('/customer-a')) return response(detail);
+      if (path.endsWith('/autopay-state')) return response({ state: 'active', next_charge_date: '2027-01-15', paused_until: null });
+      if (path.endsWith('/credits')) return response({ balance: 25, ledger: [{ id: 'l1', delta: '25.00', balance_after: '25.00', source: 'manual', created_at: '2026-12-01T12:00:00Z' }] });
+      return response({});
+    }));
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" embedded />);
+    const billing = await screen.findByRole('tabpanel', { name: 'Billing', exact: true });
+    await waitFor(() => expect(billing).toHaveTextContent('Next charge'));
+    for (const text of ['4242', 'Expires 4/2039', 'Account credit', 'Manual credit', 'Mosquito', '$180.00', 'Per visit']) expect(billing).toHaveTextContent(text);
+    expect(within(billing).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(billing).queryByRole('combobox')).not.toBeInTheDocument();
+    expect(within(billing).getByRole('link', { name: '#QA-9' })).toHaveAttribute('href', '/admin/walkup-estimate/estimate-est-9');
+    fireEvent.click(screen.getByRole('tab', { name: 'Contacts', exact: true }));
+    expect(await screen.findByText('Sample Property Management')).toBeInTheDocument();
+  });
+
   it('shows SMS follow-up to technicians in the workspace Activity section', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url);

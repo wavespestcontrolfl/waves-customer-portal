@@ -3,6 +3,8 @@ const express = require('express');
 const router = express.Router();
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const db = require('../models/db');
+const { isTechnicianRequest, ownCustomerOnly } = require('../services/technician-visit-scope');
+const { autopayForTechnician } = require('../services/customers/tech-customer-billing');
 const { excludeNeverAttemptedHoldDeferrals } = require('../services/collections/collection-hold');
 const logger = require('../services/logger');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
@@ -25,12 +27,12 @@ const chargeNowOverrideTrail = (req) => ({
 });
 
 router.use(adminAuthenticate);
-router.use(requireAdmin);
 
 /**
- * GET /api/admin/customers/:id/autopay-state — admin read of autopay + recent events.
+ * GET /api/admin/customers/:id/autopay-state — autopay + recent events. The one route here a technician reaches, for a
+ * customer on their own route, and they get the state and its dates only.
  */
-router.get('/customers/:id/autopay-state', async (req, res, next) => {
+router.get('/customers/:id/autopay-state', ownCustomerOnly, async (req, res, next) => {
   try {
     const customerId = req.params.id;
     const customer = await db('customers')
@@ -53,7 +55,7 @@ router.get('/customers/:id/autopay-state', async (req, res, next) => {
       .orderBy('created_at', 'desc')
       .limit(20);
 
-    res.json({
+    const answer = {
       state,
       autopay_enabled: !!customer.autopay_enabled,
       paused_until: customer.autopay_paused_until,
@@ -63,9 +65,12 @@ router.get('/customers/:id/autopay-state', async (req, res, next) => {
       next_charge_date: customer.next_charge_date,
       monthly_rate: customer.monthly_rate,
       recent_events,
-    });
+    };
+    res.json(isTechnicianRequest(req) ? autopayForTechnician(answer) : answer);
   } catch (err) { next(err); }
 });
+
+router.use(requireAdmin);
 
 /**
  * POST /api/admin/customers/:id/autopay-off — staff turn Auto Pay off and the

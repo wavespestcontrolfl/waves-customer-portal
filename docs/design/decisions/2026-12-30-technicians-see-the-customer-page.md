@@ -5,6 +5,8 @@ with the office's own components, for a customer on their route. A colleague's c
 
 **Shown so far**
 - Activity: visits, texts, that a call happened, emails by subject, invoices, payments, estimates and reviews.
+- Billing: saved cards (brand, last four digits, expiry), Auto Pay, account credit, how the customer pays, and estimates,
+  each of which opens on the technician's own estimate screen. The name of a third-party payer is under Contacts.
 - Property: "About this home" with its photos, and the service addresses.
 
 **What stays with the office:** what was said on a call, office notes, the account log, a declined estimate, card
@@ -16,5 +18,8 @@ full and may change it. On other days its codes read "(shown from the day before
 **Another home on the account** shows only when the technician has a visit there. A technician reads the service addresses;
 adding and changing them stays with the office.
 
-This replaces the "other homes on the account" part of
+**Cards, payers and credit are see only.** Changing them stays with the office. A technician is never sent a bank account,
+a Stripe id, an estimate's link, the note on a credit, or the log of charge attempts.
+
+This replaces the "other homes on the account", saved cards, Auto Pay and account credit parts of
 [Technicians read the customer's billing](2026-12-23-technicians-see-customer-billing.md).

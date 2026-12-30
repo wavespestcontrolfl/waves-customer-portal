@@ -39,6 +39,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     const app = express();
     app.use(express.json());
     app.use('/c', require('../routes/admin-customers'));
+    app.use('/b', require('../routes/admin-billing-health'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}/c`;
@@ -224,5 +225,57 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       cursor = body.nextCursor;
     } while (cursor);
     expect(seen).toEqual(['Shown 0', 'Shown 2', 'Shown 4', 'Shown 6', 'Shown 8']);
+  });
+
+  describe('what the Billing tab shows a technician', () => {
+    const SECRET = /pm_SECRET|cus_SECRET|SECRET-|note SECRET|Bank SECRET|made-by|log SECRET/;
+    async function billedClient(tech) {
+      const id = await client(tech);
+      const [payer] = await trx('payers').insert({ display_name: 'Sample Property Management', notes: 'note SECRET', stripe_customer_id: 'cus_SECRET' }).returning('*');
+      await trx('customers').where({ id }).update({
+        payer_id: payer.id, account_credits: 25, autopay_enabled: true, next_charge_date: '2027-01-15', autopay_pause_reason: 'log SECRET',
+      });
+      await trx('payment_methods').insert([
+        { customer_id: id, method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: 4, exp_year: 2029, is_default: true, stripe_payment_method_id: 'pm_SECRET', stripe_customer_id: 'cus_SECRET' },
+        { customer_id: id, method_type: 'us_bank_account', bank_name: 'Bank SECRET', bank_last_four: '6789' },
+      ]);
+      await trx('customer_credit_ledger').insert({ id: randomUUID(), customer_id: id, delta: 25, balance_after: 25, source: 'manual', note: 'note SECRET', created_by: 'made-by' });
+      await trx('autopay_log').insert({ customer_id: id, event_type: 'charge_failed', details: JSON.stringify({ why: 'log SECRET' }) });
+      const estimate = (service, status) => ({ id: randomUUID(), token: `SECRET-${randomUUID()}`, status, customer_id: id, service_interest: service, onetime_total: 180, notes: 'note SECRET', decline_reason: status === 'declined' ? 'note SECRET' : null });
+      await trx('estimates').insert([estimate('Mosquito', 'sent'), estimate('Rodent', 'declined')]);
+      return id;
+    }
+    const reads = (id) => [`/${id}`, `/${id}/credits`, `/../b/customers/${id}/autopay-state`];
+
+    test('their own client: saved cards, who pays, credit, Auto Pay and estimates, by allow-list', async () => {
+      const id = await billedClient(mockStaff);
+      const [page, credit, autopay] = await Promise.all(reads(id).map((path) => call(path)));
+      expect([page.status, credit.status, autopay.status]).toEqual([200, 200, 200]);
+      expect(page.body.cards).toEqual([{ method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: '4', exp_year: '2029', is_default: true }]);
+      expect(page.body.payerName).toBe('Sample Property Management');
+      expect(page.body.customer).not.toHaveProperty('payerId');
+      expect(page.body.estimates.map((row) => [row.service_interest, row.status, Number(row.onetime_total)])).toEqual([['Mosquito', 'sent', 180]]);
+      expect(credit.body).toEqual({ balance: 25, ledger: [{ id: expect.any(String), delta: '25.00', balance_after: '25.00', source: 'manual', created_at: expect.any(String) }] });
+      expect(Object.keys(autopay.body).sort()).toEqual(['next_charge_date', 'paused_until', 'state']);
+      expect(autopay.body.state).toBe('active');
+      expect(JSON.stringify([page.body, credit.body, autopay.body])).not.toMatch(SECRET);
+    });
+
+    test("a colleague's client is refused on every read; the office still gets everything", async () => {
+      const id = await billedClient(await technician());
+      expect(await Promise.all(reads(id).map(async (path) => (await call(path)).status))).toEqual([404, 404, 404]);
+      const [page, credit, autopay] = await asAdmin(() => Promise.all(reads(id).map((path) => call(path))));
+      expect(page.body.cards).toHaveLength(2);
+      expect(page.body.estimates).toHaveLength(2);
+      expect(credit.body.ledger[0].note).toBe('note SECRET');
+      expect(autopay.body.recent_events).toHaveLength(1);
+    });
+
+    test('a technician changes neither credit nor Auto Pay', async () => {
+      const id = await billedClient(mockStaff);
+      expect((await call(`/${id}/credits`, 'POST', { amount: 10, kind: 'goodwill' })).status).toBe(403);
+      expect((await call(`/../b/customers/${id}/autopay-off`, 'POST', {})).status).toBe(403);
+      expect(await trx('customers').where({ id }).first('account_credits', 'autopay_enabled')).toMatchObject({ account_credits: '25.00', autopay_enabled: true });
+    });
   });
 });

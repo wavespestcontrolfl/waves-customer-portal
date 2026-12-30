@@ -5,8 +5,11 @@
  *
  * Fields are picked, never passed through: an invoice row carries its public pay token and office notes, and a payment
  * its Stripe ids. A bill that goes to a third party, and its payments, stay with the office: when who pays cannot be
- * told, the read fails rather than guess. The saved card's brand and last digits show
- * only to a technician who handles billing, who needs them to pick a refund.
+ * told, the read fails rather than guess. A payment says which card paid it
+ * only to a technician who handles billing, who needs that to pick a refund.
+ *
+ * techCustomerAccount adds what the customer page shows beside them (owner 2026-12-30, "Yes, they can."): saved cards, who
+ * pays by default, and the estimates. See only: never a Stripe id, a pay link or an estimate's public token.
  */
 const db = require('../../models/db');
 const { invoiceAmountDue } = require('../invoice-helpers');
@@ -15,13 +18,18 @@ const { openBalanceSummary } = require('../open-balance');
 const { loadLivePayerLinkage } = require('../payer-linkage');
 const { listCustomerPrepaidPlans } = require('../prepaid-series');
 const { techHandlesBilling, techPaymentHistory } = require('../tech-billing');
-const { mapInvoiceFor360, mapBillingSummaryFor360, mapPrepaidPlanFor360 } = require('./serialize-customer-360');
+const { mapEstimateFor360, mapInvoiceFor360, mapBillingSummaryFor360, mapPrepaidPlanFor360 } = require('./serialize-customer-360');
 
 const INVOICE_FIELDS = ['id', 'invoice_number', 'status', 'created_at', 'due_date', 'subtotal', 'tax_amount', 'total',
   'credit_applied', 'amount_paid', 'amount_due'];
 const LINE_FIELDS = ['description', 'quantity', 'unit_price', 'amount'];
 const TERM_FIELDS = ['id', 'planLabel', 'status', 'termStart', 'termEnd', 'prepayAmount', 'coverageServiceType',
   'coverageVisitCount', 'lastScheduledServiceDate', 'renewalDecision'];
+const CARD_FIELDS = ['method_type', 'card_brand', 'last_four', 'exp_month', 'exp_year', 'is_default'];
+const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'archived_at', 'created_at',
+  'monthly_total', 'annual_total', 'onetime_total', 'priceReferences'];
+const CREDIT_FIELDS = ['id', 'delta', 'balance_after', 'source', 'created_at'];
+const AUTOPAY_FIELDS = ['state', 'paused_until', 'next_charge_date'];
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field] ?? null]));
 
 // A discount taken off the whole invoice has no line of its own, so it gets one and the lines add up to the total.
@@ -61,4 +69,23 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
   };
 }
 
-module.exports = { techCustomerBilling };
+// A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
+async function techCustomerAccount({ id, payer_id: payerId }, estimateDeps) {
+  const [cards, payer, estimates] = await Promise.all([
+    db('payment_methods').where({ customer_id: id }).whereRaw("LOWER(COALESCE(method_type, '')) = 'card'")
+      .orderBy('is_default', 'desc').orderBy('created_at', 'desc'),
+    payerId ? db('payers').where({ id: payerId }).first('display_name') : null,
+    db('estimates').where({ customer_id: id }).whereRaw("status IS DISTINCT FROM 'declined'").orderBy('created_at', 'desc'),
+  ]);
+  return {
+    cards: cards.map((card) => pick(card, CARD_FIELDS)),
+    payerName: payerId ? payer?.display_name || 'Someone else (name not found)' : null,
+    estimates: estimates.map((estimate) => pick(mapEstimateFor360(estimate, estimateDeps), ESTIMATE_FIELDS)),
+  };
+}
+
+// The office's notes on a credit, who made it, and the log of charge attempts stay with the office.
+const creditForTechnician = ({ balance, ledger }) => ({ balance, ledger: ledger.map((row) => pick(row, CREDIT_FIELDS)) });
+const autopayForTechnician = (state) => pick(state, AUTOPAY_FIELDS);
+
+module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician };

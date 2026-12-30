@@ -11,5 +11,6 @@ It is the office's tab without the office's controls. A technician has no Invoic
 **What stays with the office:** bills sent to a third party, invoice notes and pay links, saved cards, Auto Pay,
 account credit, collection holds, a paused service and its reason, lifetime revenue, and other homes on the account.
 
-Since 2026-12-30 a technician sees another home on the account when they have a visit there:
+Since 2026-12-30 a technician also sees saved cards, Auto Pay, account credit, the payer's name, and another home on the
+account when they have a visit there:
 [Technicians see the office's customer page](2026-12-30-technicians-see-the-customer-page.md).
