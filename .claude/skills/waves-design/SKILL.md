@@ -37,6 +37,8 @@ Get the technician and the office where they need to be in as few clicks as poss
 
 Show no row of zeros: leave counts out until there is something to count. Keep the status dots (owner 2026-12-26): a tag is a dot and a word. Put no box around plain words; a problem is red words. Say a failure once, in one red line with Retry, never "Unavailable" under every number. Name a problem the way staff say it: "Lakewood Ranch is not signed in to Google", never "No GBP credentials for location: bradenton". Shorter words must still be true: check what the code does before you shorten a warning. Keep zeros that answer a question someone asked, such as $0.00 owed, and never show a failed or missing number as zero.
 
+Writing or changing the words on a screen: load `better-microcopy`. It checks each button, question and error against what the code does.
+
 All three rules cover mockups and any screen you change. Customer-facing pages have their own "No clutter" rule at the top of `docs/design/customer-doc-style-guide.md`.
 
 ## List the design choices nobody asked for (every surface, owner 2026-12-27)

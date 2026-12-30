@@ -506,6 +506,7 @@ const LANES = [
   L('image_screen', 'Generated image screen', 'content/hero-alt-vision.js', 'multimodal', P('imageScreen', 'primary'), P('imageScreen', 'fallback'), { note: 'blog image text/logo/uniform/van check; Sol first, Claude VISION backs it up' }),
   L('wdo_project_brief', 'WDO project brief + treatment-photo read', 'routes/admin-projects.js', 'multimodal', P('visionAnalysis', 'primary'), P('visionAnalysis', 'fallback'), { also: [P('contentDraft', 'primary'), P('contentDraft', 'fallback')], note: 'a brief with no treatment photo runs on contentDraft' }),
   L('invoice_pdf', 'Vendor invoice PDF processing', 'email/invoice-processor.js', 'multimodal', T('ROUTINE'), null, { inbound: true }),
+  L('bid_draft_read', 'Bid document reading', 'bid-desk/draft-reader.js', 'multimodal', P('highStakes', 'primary'), P('highStakes', 'fallback'), { inbound: true, note: 'GATE_BID_DRAFT, dark; one read per tap' }),
   L('contact_dictation', 'Contact dictation decoder', 'contact-dictation.js', 'multimodal', D('GEMINI_CONTACT_DECODER_MODEL', 'gemini-3.8-flash', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
   L('address_recovery', 'Address street recovery', 'address-validation/recovery.js', 'multimodal', D('GEMINI_RECOVERY_MODEL', 'gemini-3.8-flash', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
 
@@ -779,6 +780,7 @@ const LANE_AREA = {
   email_reply: 'email',
   bounce_rescue: 'email',
   invoice_pdf: 'email',
+  bid_draft_read: 'office',
   blog_draft: 'content',
   blog_optimize: 'content',
   newsletter: 'content',
@@ -956,6 +958,7 @@ const LANE_DESCRIBE = {
   email_reply: 'Drafts email replies',
   bounce_rescue: 'Fixes a bounced address',
   invoice_pdf: 'Reads vendor invoice PDFs',
+  bid_draft_read: 'Reads bid documents',
   blog_draft: 'Writes blog posts',
   blog_optimize: 'Improves a draft post',
   newsletter: 'Writes and ranks the newsletter',
