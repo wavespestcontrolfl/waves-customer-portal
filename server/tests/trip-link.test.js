@@ -69,6 +69,12 @@ describe('the visit window and the radius', () => {
     expect(w.anchorMs).toBe(min(330));
   });
 
+  test('a visit closed on a later day is stamped complete at noon: an arrival after that stamp is the end that counts', () => {
+    const w = visitWindow([member('a', 120, 300)]);
+    expect([w.startMs, w.endMs, w.anchorMs]).toEqual([min(300 - 120), min(300 + 30), min(300)]);
+    expect(matchVisit({ destination: at(0), window: w, stops: [stop(298, 340)], radius: RADIUS })).toMatchObject({ status: 'matched' });
+  });
+
   const window = visitWindow([member('a', 330, 300)]); // [180, 360]
   const match = (stops, destination = at(0)) => matchVisit({ destination, window, stops, radius: RADIUS });
 
@@ -435,7 +441,7 @@ describe('wiring and the shadow-only promise', () => {
     const full = read('services/trip-link.js');
     const source = full.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     const tables = new Set([...source.matchAll(/\b(?:conn|trx)\('([a-z_]+)'\)/g)].map((m) => m[1]));
-    expect([...tables].sort()).toEqual(['mileage_log', 'scheduled_services', 'technicians', 'trip_links', 'visit_gps_legs']);
+    expect([...tables].sort()).toEqual(['mileage_log', 'technicians', 'trip_links', 'visit_gps_legs']); // visits are read by visit-gps-context.js
     expect(source).not.toMatch(/mileage_log'\)[^;]*\.(insert|update|del|merge)\(/);
     expect(source).not.toMatch(/scheduled_services'\)[^;]*\.(insert|update|del|merge)\(/);
     expect(source).not.toMatch(/job_costs|raiseAdminAlert|notifyAdmin|sendSMS|customer_pin/);

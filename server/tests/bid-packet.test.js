@@ -5,11 +5,11 @@ jest.mock('../services/bid-kit-store', () => ({ fileInfo: jest.fn() }));
 jest.mock('../services/bid-kit-files', () => ({ ...jest.requireActual('../services/bid-kit-files'), readFile: jest.fn() }));
 
 const sharp = require('sharp');
-const { PDFDocument } = require('pdf-lib');
+const { PDFDocument, PDFArray, decodePDFRawStream } = require('pdf-lib');
 const kitStore = require('../services/bid-kit-store');
 const kitFiles = require('../services/bid-kit-files');
 const { buildDraftView } = require('../services/bid-desk/draft-view');
-const { packetOf, buildPacket, packetFileName, PacketError } = require('../services/bid-desk/packet');
+const { packetOf, buildPacket, buildPrices, packetFileName, pricesFileName, PacketError } = require('../services/bid-desk/packet');
 
 const need = (id, kind, over = {}) => ({ id, kind, kit_key: null, label: id, detail: '', count: 1, limits: [], draft: '', document: 1, page: 2, ...over });
 const paper = (key, over = {}) => ({ id: `row-${key}`, kind: 'document', item_key: key, label: key, has_file: true, file_content_type: 'application/pdf', attested_at: new Date('2026-12-01'), attested_by: 'u', archived_at: null, ...over });
@@ -78,4 +78,65 @@ test('a paper the kit cannot match is named for a person to add, and nothing bre
 
 test('the file is named after the bid', () => {
   expect(packetFileName(make({ bid: { project_title: 'Parks / Pest: 2027' } }))).toBe('Bid - Parks _ Pest_ 2027.pdf');
+});
+
+describe('a proposal in the agency’s own order', () => {
+  const part = (number, title, over = {}) => ({ number, title, asks: '', points: '', signed: false, ...over });
+  const SECTIONS = [part(1, 'Letter of interest', { signed: true }), part(2, 'Licenses', { points: '20' }), part(3, 'Fee schedule', { points: '30' })];
+  const ASKED = [
+    need('letter', 'narrative', { section: 1, draft: 'We would like to serve your parks.' }), need('w9', 'document', { section: 2, kit_key: 'w9' }),
+    need('price', 'price', { section: 3 }), need('form', 'signature', { section: 3 }), need('phone at night', 'other'),
+  ];
+  const proposal = ({ apart = false, answers = ANSWERS, sections = SECTIONS } = {}) => {
+    const result = { requirements: ASKED, rules: [], packet: { sections, separate_price: apart } };
+    const kitRows = [...KIT, paper('legal_name', { kind: 'fact', value: 'Sample LLC' }), paper('phone', { kind: 'fact', value: '555', attested_at: null })];
+    return packetOf({ bid: { project_title: 'City parks' }, result, view: buildDraftView({ result, answers, kitRows, today: '2026-12-30' }), kitRows, today: '2026-12-30', dueDay: null, readAt: 'r', fileIds: [] });
+  };
+  // The words of each page, one line for each piece of text drawn on it.
+  const pageWords = async (bytes) => (await PDFDocument.load(bytes)).getPages().map((page) => {
+    const contents = page.node.Contents();
+    const streams = contents instanceof PDFArray ? contents.asArray().map((ref) => page.doc.context.lookup(ref)) : [contents].filter(Boolean);
+    const drawn = streams.map((stream) => Buffer.from(stream.getUnencodedContents ? stream.getUnencodedContents() : decodePDFRawStream(stream).decode()).toString('latin1')).join('\n');
+    return (drawn.match(/(\[[^\]]*\]\s*TJ|<[0-9a-fA-F]*>\s*Tj)/g) || []).map((run) => run.match(/<[0-9a-fA-F]*>/g).map((hex) => Buffer.from(hex.slice(1, -1), 'hex').toString('latin1')).join('')).join('\n');
+  });
+  const wordsOf = async (bytes) => (await pageWords(bytes)).join('\n');
+
+  beforeEach(async () => { kitFiles.readFile.mockResolvedValue(await pdfOf(2)); });
+
+  test('each answer sits in its part, what fits none comes last, and only signed-off facts reach the cover', () => {
+    const { proposal: made } = proposal();
+    expect(made.sections.map(({ number, long, lines, papers, byHand, missing }) => [number, long.length, lines.length, papers.length, byHand, missing])).toEqual([
+      ['1', 1, 0, 0, [], []], ['2', 0, 0, 1, [], []], ['3', 0, 1, 0, ['form'], []], ['', 0, 0, 0, [], ['phone at night']],
+    ]);
+    expect(made.facts).toEqual(['Sample LLC']);
+    expect(proposal()).not.toHaveProperty('prices');
+  });
+
+  test('the contents page names the page each part is really on, papers counted, and every page is numbered', async () => {
+    const pages = await pageWords(await buildPacket(proposal()));
+    // Cover, contents, the letter with the licenses, the W-9's two pages, then the fees.
+    expect(pages).toHaveLength(6);
+    const listed = (title) => Number(pages[1].split(`${title}\n`)[1].match(/^(?:\d+\n)?(\d+)\n/)[1]);
+    for (const title of ['Letter of interest', 'Licenses', 'Fee schedule', 'Other answers']) expect(pages[listed(title) - 1]).toContain(title);
+    expect(listed('Fee schedule')).toBe(6);
+    pages.forEach((words, index) => expect(words).toContain(`Page ${index + 1} of 6`));
+  });
+
+  test.each([['in the agency’s order', SECTIONS], ['with no order set', []]])('prices that must go apart are in no page of the packet, and are their own file: %s', async (_, sections) => {
+    const packet = proposal({ apart: true, sections });
+    expect(Boolean(packet.proposal)).toBe(sections.length > 0);
+    expect(await wordsOf(await buildPacket(packet))).not.toContain('$90');
+    expect(await wordsOf(await buildPrices(packet))).toContain('$90');
+    expect(packet.byHand).toContain('Prices');
+    expect(pricesFileName(packet)).toBe('Prices - City parks.pdf');
+    const missing = proposal({ apart: true, answers: {}, sections });
+    expect(missing.missing).toContain('price');
+    expect(await wordsOf(await buildPrices(missing))).toContain('Missing');
+    expect(await buildPrices(proposal({ sections }))).toBeNull();
+  });
+
+  test('a price that changes takes the approval away, in the proposal or apart', () => {
+    const dearer = { ...ANSWERS, price: { value: '$91', label: 'price' } };
+    for (const apart of [false, true]) expect(proposal({ apart, answers: dearer }).id).not.toBe(proposal({ apart }).id);
+  });
 });
