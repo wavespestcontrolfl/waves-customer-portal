@@ -72,5 +72,5 @@ test('nothing white is drawn behind a product, and it opens on white like its la
   expect(picture).toHaveProperty('style.background', '');
   expect(picture.className).toContain('product-photo');
   fireEvent.click(thumb);
-  expect(screen.getByRole('dialog', { name: 'Arena 50 WDG' }).className).toContain('bg-white');
+  expect(screen.getByRole('dialog', { name: 'Arena 50 WDG' }).style.background).toBe('rgb(255, 255, 255)');
 });
