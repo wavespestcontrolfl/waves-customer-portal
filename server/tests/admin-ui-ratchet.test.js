@@ -27,6 +27,7 @@ test.each([
   ['yellow-box', "const tone = late ? 'bg-warn-bg' : ''"],
   ['yellow-box', '<div className={`p-2 ${wide} hover:bg-yellow-100`} />'],
   ['yellow-box', '<div className="waves-tint-warn" />'],
+  ['yellow-box', "<div style={{ background: 'var(--waves-tint-warn-bg)' }} />"],
   ['old-button', '<Button variant="secondary">a</Button>'],
   ['old-button', "<Button variant={busy ? 'primary' : 'danger'}>a</Button>"],
   ['old-button', "const a = buttonStyles({ variant: 'secondary' })"],
@@ -67,6 +68,12 @@ test.each([
   '// admin-ui-keep: safety\n<Field help="Never spray within ten feet of water." />',
 ])('leaves %s alone', (source) => { expect(found(source)).toEqual([]); });
 
+test('counts every one, also inside one piece of text', () => {
+  expect(found('<p>Saved — reload — try again</p>')).toEqual(['em-dash', 'em-dash']);
+  expect(found('<p>⚠️ Overlaps ⚠️</p>')).toEqual(['emoji', 'emoji']);
+  expect(addedAdminUi([{ file: 'A.jsx', before: '<p>Saved — reload</p>', after: '<p>Saved — reload — again</p>' }])).toHaveLength(1);
+});
+
 test('the keep comment saves only an allowed sentence, for a reason the contract names', () => {
   expect(found('// admin-ui-keep: useful\n<Field help="Each riser carries one nozzle." />')).toEqual(['help-text']);
   const sentence = '<Field help="Each riser carries one nozzle." />';
@@ -77,8 +84,9 @@ test('the keep comment saves only an allowed sentence, for a reason the contract
 
 test('checks staff screens, not customer pages or tests', () => {
   expect(['client/src/pages/admin/TaxPage.jsx', 'client/src/components/schedule/a/B.jsx', 'client/src/components/AdminLayoutV2.jsx',
-    'client/src/pages/AdminLoginPage.jsx', 'client/src/pages/tech/TechHomePage.jsx'].filter(isAdminUiFile)).toHaveLength(5);
-  expect(['client/src/pages/PortalPage.jsx', 'client/src/components/report/A.jsx', 'client/src/components/admin/A.test.jsx',
+    'client/src/pages/AdminLoginPage.jsx', 'client/src/pages/tech/TechHomePage.jsx',
+    'client/src/components/lawn/LawnAssessmentCompletionBlock.jsx', 'client/src/components/ProductWarnings.jsx'].filter(isAdminUiFile)).toHaveLength(7);
+  expect(['client/src/pages/PortalPage.jsx', 'client/src/components/report/A.jsx', 'client/src/components/NotificationBell.jsx', 'client/src/components/admin/A.test.jsx',
     'client/src/pages/admin/__fixtures__/a.js', 'server/services/a.js'].filter(isAdminUiFile)).toEqual([]);
 });
 

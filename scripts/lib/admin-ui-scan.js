@@ -13,7 +13,13 @@ const PARSER_PLUGINS = { sourceType: 'module', plugins: ['jsx'] };
 
 const STAFF_FOLDERS = ['admin', 'analytics', 'dashboard', 'dispatch', 'estimates', 'follow-through', 'payroll', 'protocols',
   'schedule', 'staffDocuments', 'tech', 'techRewards', 'ui', 'visit'];
-const STAFF_FILE = new RegExp(`^client/src/(?:pages/(?:admin|tech)/|components/(?:${STAFF_FOLDERS.join('|')})/|(?:pages|components)/Admin[^/]*$)`);
+// Files that only staff screens use, in folders customers share. NotificationBell and the rest there are on customer pages too.
+const STAFF_ALONE = ['components/EquipmentPicture', 'components/KeptRoom', 'components/PdfActions', 'components/PdfViewer', 'components/PhotoViewer',
+  'components/ProductPhoto', 'components/ProductWarnings', 'components/StationMarkingControls', 'components/VisitDiagnoses',
+  'components/ZeroChemPromptBanner', 'components/lawn/LawnAssessmentCompletionBlock', 'components/lawn/LawnSideBySideSlots',
+  'components/lawn/LawnVisitReview', 'hooks/useAdminNavigation', 'hooks/useReportFields', 'hooks/useRowDialogs', 'hooks/useVisitDialogs'];
+const STAFF_FILE = new RegExp(`^client/src/(?:pages/(?:admin|tech)/|components/(?:${STAFF_FOLDERS.join('|')})/|(?:pages|components)/Admin[^/]*$`
+  + `|(?:${STAFF_ALONE.join('|')})\\.jsx$)`);
 
 const isAdminUiFile = (rel) => STAFF_FILE.test(rel) && /\.jsx?$/.test(rel)
   && !/\.(?:test|spec|fixture)\./.test(rel) && !/\/(?:__tests__|__fixtures__|fixtures|_DesignSystem[^/]*)(?:\/|$)/.test(rel);
@@ -28,8 +34,8 @@ const RULES = {
   'help-text': 'sentence under a label: rename the label',
 };
 
-const EMOJI = /\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|[\u26A0\u2705\u274C]/u;
-const YELLOW_BOX = /(?:^|[\s:!])(?:bg-(?:amber|yellow|orange)-(?:50|[123]00)|bg-warn-bg|bg-waves-gold-light|waves-tint-warn)(?![\w-])/;
+const EMOJI = /\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|[\u26A0\u2705\u274C]/gu;
+const YELLOW_BOX = /(?:^|[\s:!])(?:bg-(?:amber|yellow|orange)-(?:50|[123]00)|bg-warn-bg|bg-waves-gold-light|waves-tint-warn)(?![\w-])|--[a-z-]*warn-bg(?![\w-])/g;
 const HELP_PROP = /^(?:description|subtitle|help|helpText|helper|hint|caption|intro|blurb|explain)$/;
 const HELP_WORDS = 5;
 const POPUPS = new Set(['alert', 'confirm', 'prompt']);
@@ -152,10 +158,11 @@ function textRules(node, ancestors) {
   const text = textOf(node);
   const parent = ancestors.at(-1);
   if (!text?.trim() || isHiddenText(node, parent)) return [];
+  const each = (pattern, rule) => Array.from(text.matchAll(pattern), () => rule);
   return [
-    text.includes('—') && !isLoneDash(node, parent) && 'em-dash',
-    EMOJI.test(text) && 'emoji',
-    YELLOW_BOX.test(text) && 'yellow-box',
+    ...(isLoneDash(node, parent) ? [] : each(/—/g, 'em-dash')),
+    ...each(EMOJI, 'emoji'),
+    ...each(YELLOW_BOX, 'yellow-box'),
   ];
 }
 
