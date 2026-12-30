@@ -64,7 +64,7 @@ postgres('AI subscriptions (PostgreSQL)', () => {
     await book('2035-06-08', 'OPENAI *CHATGPT SUBSCR', 200);
     const { subscriptions } = await read();
     expect(subscriptions.map(({ name, amount, due, state }) => [name, amount, due, state])).toEqual([
-      ['ChatGPT', 200, '2035-07-07', 'renews'], ['ChatGPT', 200, '2035-07-09', 'renews'],
+      ['ChatGPT', 200, '2035-07-07', 'renews'], ['ChatGPT', 200, '2035-07-08', 'renews'],
     ]);
     expect(subscriptions[0].charges).toEqual([{ day: '2035-06-07', amount: 200, card: '1234' }, { day: '2035-05-07', amount: 200, card: '1234' }]);
   });
@@ -170,6 +170,47 @@ postgres('AI subscriptions (PostgreSQL)', () => {
     expect(await rows()).toEqual([['a@example.com', 'Small', 20], ['b@example.com', 'Big', 200]]);
     await conn('expenses').where({ expense_date: '2035-06-07', amount: 20 }).update({ amount: 100 });
     expect(await rows()).toEqual([['a@example.com', null, 100], ['b@example.com', 'Big', 200]]);
+  });
+
+  test('an OpenAI receipt is what the bank says it was, and API credit stays apart', async () => {
+    const receipt = { payment_method: 'invoice', notes: null };
+    await book('2035-06-07', 'OpenAI Invoice — via email', 20, receipt);
+    await book('2035-06-08', 'OPENAI *CHATGPT SUBSCR', 20);
+    await book('2035-06-09', 'OpenAI Invoice — via email', 40, receipt);
+    await book('2035-06-10', 'OPENAI* CHATGPT CREDIT', 40);
+    await book('2035-06-12', 'OpenAI Invoice — via email', 5.05, receipt);
+    const { subscriptions, other } = await read();
+    expect(subscriptions).toMatchObject([{ name: 'ChatGPT', amount: 20, charges: [{ day: '2035-06-07' }] }]);
+    expect(other.map((o) => [o.name, o.amount])).toEqual([['ChatGPT credits', 40], ['OpenAI', 5.05]]);
+  });
+
+  test('one late posting does not move the billing day', async () => {
+    const first = await book('2035-04-07', 'OPENAI *CHATGPT SUBSCR', 200);
+    await label(first, { plan: 'Pro', account: 'a@example.com' }, { conn });
+    await book('2035-05-13', 'OPENAI *CHATGPT SUBSCR', 200);
+    expect((await read(new Date('2035-05-20T15:00:00Z'))).subscriptions).toMatchObject([{ due: '2035-06-07' }]);
+    await book('2035-06-07', 'OPENAI *CHATGPT SUBSCR', 200);
+    expect((await read()).subscriptions).toMatchObject([{ due: '2035-07-07', plan: 'Pro', account: 'a@example.com' }]);
+  });
+
+  test('a billing day that moved is followed after its second charge', async () => {
+    for (const day of ['2035-04-10', '2035-05-13', '2035-06-13']) await book(day, 'OPENAI *CHATGPT SUBSCR', 200);
+    expect((await read()).subscriptions).toMatchObject([{ due: '2035-07-13' }]);
+  });
+
+  test('a posting that slips into the next month keeps its month', async () => {
+    await book('2035-04-30', 'OPENAI *CHATGPT SUBSCR', 200);
+    await book('2035-06-02', 'OPENAI *CHATGPT SUBSCR', 200);
+    expect((await read()).subscriptions).toMatchObject([{ due: '2035-06-30' }]);
+  });
+
+  test('plans a few days apart across a month end stay on their own days', async () => {
+    const receipt = { payment_method: 'invoice', notes: null };
+    for (const day of ['2035-02-27', '2035-03-27', '2035-04-30']) await book(day, 'ANTHROPIC* CLAUDE SUB', 200);
+    await book('2035-03-03', 'ANTHROPIC* CLAUDE SUB', 200);
+    for (const [i, day] of ['2035-03-03', '2035-04-03', '2035-05-03'].entries()) await book(day, `Anthropic Invoice #PLAN-000${i}`, 200, receipt);
+    const { subscriptions } = await read(new Date('2035-05-20T15:00:00Z'));
+    expect(subscriptions.map((s) => s.charges.map((c) => c.day))).toEqual([['2035-04-30', '2035-03-27', '2035-02-27'], ['2035-05-03', '2035-04-03', '2035-03-03']]);
   });
 
   test('a name lasts for years', async () => {

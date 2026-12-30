@@ -44,8 +44,6 @@ function kindOf(row) {
   return match ? match[1](row) : null;
 }
 
-const CLAUDE_PLAN = { company: 'anthropic', name: 'Claude', plan: true };
-
 // The part of a receipt number that stays the same for one billing account: "Invoice #ABCD1234-0012" → ABCD1234.
 const payerOf = (description) => /invoice #(\w+)-\d+/i.exec(description || '')?.[1] || null;
 const cardOf = (notes) => /\[Bank import [a-z-]*card-(\d{4})\]/i.exec(notes || '')?.[1] || null;
@@ -62,17 +60,17 @@ async function readCharges(conn) {
     if (!kind) return [];
     return [{ ids: [row.id], kind, amount, day: row.day, emailed: row.payment_method === 'invoice', card: cardOf(row.notes), payer: payerOf(row.description), label: row.plan || row.account ? { plan: row.plan, account: row.account } : null }];
   });
-  return withClaudePlans(charges);
+  return withBankedKinds(charges);
 }
 
-const bankedAfter = (receipt, bank) => bank.amount === receipt.amount && bank.day >= receipt.day && diffDateOnlyDays(receipt.day, bank.day) <= SAME_CHARGE_DAYS;
-
-// A Claude receipt reads the same for a plan and for API credit. The bank does tell them apart, so a billing account with one
-// receipt the bank called a plan is a plan's, and any other stays plain Anthropic, never guessed.
-function withClaudePlans(charges) {
-  const banked = charges.filter((c) => !c.emailed && c.kind.plan && c.kind.company === 'anthropic');
-  const plans = new Set(charges.filter((c) => c.payer && c.kind.company === 'anthropic' && banked.some((b) => bankedAfter(c, b))).map((c) => c.payer));
-  return charges.map((c) => (plans.has(c.payer) ? { ...c, kind: CLAUDE_PLAN } : c));
+// A receipt by email names only the company, and the bank says what it was for. So a receipt takes the kind of the bank's line
+// for the same charge, a later receipt from a billing account the bank called a plan is that plan's, and any other stays as it is.
+function withBankedKinds(charges) {
+  const banked = charges.filter((c) => !c.emailed);
+  const kindInBank = (receipt) => banked.find((b) => b.kind.company === receipt.kind.company && b.amount === receipt.amount
+    && b.day >= receipt.day && diffDateOnlyDays(receipt.day, b.day) <= SAME_CHARGE_DAYS)?.kind;
+  const plans = new Map(charges.filter((c) => c.payer).map((c) => [c.payer, kindInBank(c)]).filter(([, kind]) => kind?.plan));
+  return charges.map((c) => ({ ...c, kind: (c.emailed && kindInBank(c)) || plans.get(c.payer) || c.kind }));
 }
 
 // One charge booked from its emailed receipt and again from the bank becomes one.
@@ -87,15 +85,16 @@ function withoutDoubles(charges) {
   return kept;
 }
 
-// The day a subscription bills next: its own day of the month, which a short month only shortens for that month.
+// Days off a bill's own day. A bank can post late but hardly early, so a day early counts double.
+const misses = (late) => (late < 0 ? -2 * late : late);
+
+// The day a subscription bills next. It has one charge a month, so each of the latest says which day it bills on. The one that
+// explains the others best is used; a short month shortens only its own.
 function nextDay(charges) {
-  const last = charges.at(-1).day;
-  const billDay = Math.max(...charges.map(({ day }) => Number(day.slice(8))));
-  const next = addMonthsSameDay(`${last.slice(0, 8)}01`, 1);
-  const monthEnd = addDateOnlyDays(addMonthsSameDay(next, 1), -1);
-  const steady = charges.every(({ day }) => Math.abs(Number(day.slice(8)) - billDay) <= EARLY_DAYS);
-  if (!steady) return addMonthsSameDay(last, 1);
-  return `${next.slice(0, 8)}${String(Math.min(billDay, Number(monthEnd.slice(8)))).padStart(2, '0')}`;
+  const days = charges.slice(-6).map((c) => c.day);
+  const misfit = (from) => days.reduce((sum, day, i) => sum + misses(diffDateOnlyDays(addMonthsSameDay(days[from], i - from), day)), 0);
+  const best = days.map((_, i) => i).sort((a, b) => misfit(a) - misfit(b) || b - a)[0];
+  return addMonthsSameDay(days[best], days.length - best);
 }
 
 const labelledCharge = ({ charges }) => charges.findLast((c) => c.label);
@@ -109,12 +108,12 @@ function planOf(sub) {
 
 const payerOfSub = ({ charges }) => charges.find((c) => c.payer)?.payer;
 
-// How far a charge is from a subscription's next bill, or null when it cannot be that bill.
+// How badly a charge misses a subscription's next bill, or null when it cannot be that bill.
 function daysOff(sub, charge) {
   const payer = payerOfSub(sub);
   if (sub.charges[0].kind.name !== charge.kind.name || (payer && charge.payer && payer !== charge.payer)) return null;
   const off = diffDateOnlyDays(nextDay(sub.charges), charge.day);
-  return off >= -EARLY_DAYS && off <= LATE_DAYS ? Math.abs(off) : null;
+  return off >= -EARLY_DAYS && off <= LATE_DAYS ? misses(off) : null;
 }
 
 // Two plans can bill on one day. What a charge shares with a subscription's last one decides, in this order.
