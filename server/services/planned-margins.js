@@ -73,9 +73,15 @@ const WAITING = [
 const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item), 0);
 const round = (value, places = 2) => Math.round(value * 10 ** places) / 10 ** places;
 
+/** The package price goes first: a price match moves it, and can leave an older stored cost per ounce behind. */
+const todaysCost = (row, areaSqFt) => {
+  const line = costLineWithBlockWeight({ ...row, cost_per_unit: null }, areaSqFt);
+  return line.source ? line : costLineWithBlockWeight(row, areaSqFt);
+};
+
 /** One planned product for a visit. `cost` is null when the catalog cannot price that amount. */
 function priced(row, areaSqFt = 0, times = 1) {
-  const { cost, source, usageAmount } = costLineWithBlockWeight(row, areaSqFt);
+  const { cost, source, usageAmount } = todaysCost(row, areaSqFt);
   return { id: row.product_id, name: row.product_name, amount: usageAmount && round(usageAmount * times, 4), unit: row.usage_unit, cost: source ? cost * times : null };
 }
 

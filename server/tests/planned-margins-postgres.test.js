@@ -95,6 +95,8 @@ postgres('planned margins (live Postgres)', () => {
     await pestList();
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: 64 });
     expect((await plan('pest_quarterly')).should.products).toBe(0.4);
+    await trx('products_catalog').where({ name: MICROS }).update({ cost_per_unit: 0.1, cost_unit: 'fl_oz' }); // left behind by the old price
+    expect((await plan('pest_quarterly')).should.products).toBe(0.4);
     await pestList('Taurus SC');
     const { items } = await plan('pest_quarterly');
     expect(items.map(({ id }) => id)).toEqual([await idOf('Taurus SC')]);
