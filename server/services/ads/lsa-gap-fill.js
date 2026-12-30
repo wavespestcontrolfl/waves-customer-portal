@@ -24,11 +24,11 @@ const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const { isOwnerTechnician } = require('../no-show-tracking-rules');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
-const { classifyServiceCategory } = require('../auto-dispatch/service-category');
 const { areaLabel } = require('../../config/territory-areas');
 const { errorText } = require('./google-ads-config');
 const routeAreas = require('./route-areas');
 const targets = require('./google-lsa-targets');
+const { lineOf } = require('./lsa-paid-leads');
 
 const STATE_KEY = 'ads.lsa_gap_fill';
 const ACT_FROM = '2027-01-11';
@@ -44,10 +44,6 @@ const HAND_HOLD_DAYS = 14;
 const weekdayOf = (ymd) => new Date(`${ymd}T12:00:00Z`).getUTCDay();
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
 const sameList = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
-const lineOf = (name) => {
-  const line = classifyServiceCategory(String(name || '').replace(/_/g, ' '));
-  return line === 'exclusion' ? 'rodent' : line;
-};
 
 // ── The gap ──
 
