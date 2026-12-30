@@ -478,6 +478,7 @@ postgres('llm cost (PostgreSQL)', () => {
   const knex = require('knex');
   const migration = require('../models/migrations/20261001190000_llm_model_prices');
   const audioMigration = require('../models/migrations/20261126130000_llm_model_prices_audio_input');
+  const billedKeyMigration = require('../models/migrations/20261230030000_llm_dispatch_log_billed_key');
   let admin;
   let app;
 
@@ -509,6 +510,7 @@ postgres('llm cost (PostgreSQL)', () => {
     });
     await migration.up(app);
     await audioMigration.up(app);
+    await billedKeyMigration.up(app);
   });
 
   afterAll(async () => {
