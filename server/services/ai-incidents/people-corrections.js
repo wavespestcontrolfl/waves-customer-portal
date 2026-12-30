@@ -27,7 +27,10 @@ const SUMMARIES = {
 
 const digits = (value) => String(value || '').replace(/\D/g, '').slice(-10);
 const words = (value) => String(value || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-const FIELDS = [['wrong_phone', 'phone', digits], ['wrong_name', 'first_name', words], ['wrong_name', 'last_name', words], ['wrong_address', 'address_line1', words]];
+const unit = (value) => words(value).replace(/\b(apartment|apt|unit|suite|ste)\b/g, '').replace(/ /g, '');
+const zip = (value) => String(value || '').replace(/\D/g, '').slice(0, 5);
+const FIELDS = [['wrong_phone', 'phone', digits], ['wrong_name', 'first_name', words], ['wrong_name', 'last_name', words], ['wrong_address', 'address_line1', words],
+  ['wrong_address', 'address_line2', unit], ['wrong_address', 'city', words], ['wrong_address', 'zip', zip]];
 const changedModes = (before, after) => [...new Set(FIELDS
   .filter(([, field, same]) => same(before[field]) && same(after[field]) && same(before[field]) !== same(after[field]))
   .map(([mode]) => mode))];

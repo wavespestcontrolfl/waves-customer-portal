@@ -41,6 +41,14 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await incidents()).toEqual([]);
   });
 
+  test.each([['address_line2', 'Apt 4', '#4', 'Unit 5'], ['city', 'Venice', 'VENICE ', 'Nokomis'], ['zip', '34285', '34285-1234', '34275']])('a corrected %s is a wrong address; the same one written another way is not', async (field, saved, sameThing, corrected) => {
+    const customer = { ...(await fromCall()).customer, [field]: saved };
+    await fix(customer, { [field]: sameThing });
+    expect(await modes()).toEqual([]);
+    await fix(customer, { [field]: corrected });
+    expect(await modes()).toEqual(['wrong_address']);
+  });
+
   test.each([['staff made the customer', false, 1], ['the customer is older than a month', true, 31]])('does not count when %s', async (_why, made, days) => {
     const { customer } = await fromCall(made, days);
     await fix(customer, { phone: '+15550700099' });
