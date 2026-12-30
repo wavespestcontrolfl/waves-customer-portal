@@ -13,7 +13,7 @@ const PARSER_PLUGINS = { sourceType: 'module', plugins: ['jsx'] };
 
 const STAFF_FOLDERS = ['admin', 'analytics', 'dashboard', 'dispatch', 'estimates', 'follow-through', 'payroll', 'protocols',
   'schedule', 'staffDocuments', 'tech', 'techRewards', 'ui', 'visit'];
-const STAFF_FILE = new RegExp(`^client/src/(?:pages/admin/|components/(?:${STAFF_FOLDERS.join('|')})/|components/Admin[^/]*$)`);
+const STAFF_FILE = new RegExp(`^client/src/(?:pages/(?:admin|tech)/|components/(?:${STAFF_FOLDERS.join('|')})/|(?:pages|components)/Admin[^/]*$)`);
 
 const isAdminUiFile = (rel) => STAFF_FILE.test(rel) && /\.jsx?$/.test(rel)
   && !/\.(?:test|spec|fixture)\./.test(rel) && !/\/(?:__tests__|__fixtures__|fixtures|_DesignSystem[^/]*)(?:\/|$)/.test(rel);
@@ -98,27 +98,31 @@ function longestText(node) {
   return wordCount(textOf(node) ?? '');
 }
 
-/** Names the file declares itself, so `const [confirm] = useConfirmDialog()` is not the browser's confirm. */
-function declaredPopups(nodes) {
-  const own = new Set();
-  const add = (node) => {
-    if (!node) return;
-    if (node.type === 'Identifier') { if (POPUPS.has(node.name)) own.add(node.name); return; }
-    [node.value, node.left, node.argument, ...(node.elements ?? []), ...(node.properties ?? [])]
-      .forEach((part) => part && typeof part === 'object' && add(part));
-  };
-  for (const { node } of nodes) {
-    if (node.type === 'VariableDeclarator') add(node.id);
-    if (/^Import.*Specifier$/.test(node.type)) add(node.local);
-    if (/Function/.test(node.type)) { add(node.id); node.params.forEach(add); }
-  }
-  return own;
+const declaresName = (pattern, name) => {
+  if (!pattern) return false;
+  if (pattern.type === 'Identifier') return pattern.name === name;
+  return [pattern.left, pattern.argument, pattern.type === 'ObjectProperty' && pattern.value, ...(pattern.elements ?? []), ...(pattern.properties ?? [])]
+    .some((part) => part && declaresName(part, name));
+};
+
+function statementDeclares(statement, name) {
+  const made = statement.declaration ?? statement;
+  if (made.type === 'ImportDeclaration') return made.specifiers.some((part) => part.local.name === name);
+  if (made.type === 'VariableDeclaration') return made.declarations.some((part) => declaresName(part.id, name));
+  return /^(?:Function|Class)Declaration$/.test(made.type) && made.id?.name === name;
 }
 
-function isBrowserPopup(node, own) {
+/** Whether a scope around the call names it, so `const [confirm] = useConfirmDialog()` covers its own component only. */
+function scopeDeclares(scope, name) {
+  if (scope.type === 'Program' || scope.type === 'BlockStatement') return scope.body.some((statement) => statementDeclares(statement, name));
+  if (!/Function|ObjectMethod|ClassMethod/.test(scope.type)) return false;
+  return scope.params.some((param) => declaresName(param, name)) || (scope.type === 'FunctionExpression' && scope.id?.name === name);
+}
+
+function isBrowserPopup(node, ancestors) {
   if (!isCall(node)) return false;
   const { callee } = node;
-  if (callee.type === 'Identifier') return POPUPS.has(callee.name) && !own.has(callee.name);
+  if (callee.type === 'Identifier') return POPUPS.has(callee.name) && !ancestors.some((scope) => scopeDeclares(scope, callee.name));
   return isMember(callee) && /^(?:window|globalThis|self)$/.test(nameOf(callee.object)) && POPUPS.has(nameOf(callee.property));
 }
 
@@ -161,39 +165,47 @@ function valueRules(node, ancestors) {
   return [node.type === 'JSXAttribute' && HELP_PROP.test(name) && values.some((value) => longestText(value) >= HELP_WORDS) && 'help-text'];
 }
 
-/** [{ rule, line }] for one file. Throws when the file does not parse. */
+/** [{ rule, line, text }] for one file; `text` is the source it was found in. Throws when the file does not parse. */
 function scanAdminUi(source) {
   // Loaded here so a push that changes no staff screen needs no installed packages.
   const nodes = flatten(require('@babel/parser').parse(source, PARSER_PLUGINS).program);
-  const own = declaredPopups(nodes);
   const lines = source.split('\n');
   const kept = (line) => KEEP.test(lines[line - 1]) || KEEP.test(lines[line - 2] ?? '');
+  const hit = (from) => (rule) => ({ rule, from });
   return nodes.flatMap(({ node, ancestors }) => [
-    ...textRules(node, ancestors),
-    ...valueRules(node, ancestors),
-    isBrowserPopup(node, own) && 'browser-popup',
-  ].filter(Boolean).map((rule) => ({ rule, line: node.loc.start.line })))
+    ...[...textRules(node, ancestors), isBrowserPopup(node, ancestors) && 'browser-popup'].filter(Boolean).map(hit(node)),
+    // `fontSize: 12` alone says little, so a value is known by the tag or the object it sits in.
+    ...valueRules(node, ancestors).filter(Boolean).map(hit(ancestors.at(-1))),
+  ].map(({ rule, from }) => ({ rule, line: node.loc.start.line, text: source.slice(from.start, from.end).replace(/\s+/g, ' ') })))
     .filter(({ rule, line }) => rule !== 'help-text' || !kept(line));
+}
+
+/** Takes each of `hits` out of `pool` once, by its text, and returns the hits that were not there. */
+function notIn(pool, hits) {
+  return hits.filter(({ text }) => {
+    const at = pool.indexOf(text);
+    if (at >= 0) pool.splice(at, 1);
+    return at < 0;
+  });
 }
 
 /**
  * What a set of changed files adds. Each entry is { file, before, after }: the text on main and in the commit, or null.
- * A file main already has may not gain any. A new file may only hold what the same change took out of another file, so
- * splitting a big screen in two stays possible.
+ * A file main already has may not gain any. A new file may only hold what the same change took out of another file, word
+ * for word, so splitting a big screen in two stays possible.
  */
 function addedAdminUi(changes) {
-  const count = (hits, rule) => hits.filter((hit) => hit.rule === rule).length;
   const scanned = changes.map(({ file, before, after }) => ({
     file, isNew: before == null, was: before == null ? [] : scanAdminUi(before), now: after == null ? [] : scanAdminUi(after),
   }));
   return Object.keys(RULES).flatMap((rule) => {
-    const grown = scanned.map((entry) => ({ ...entry, was: count(entry.was, rule), hits: entry.now.filter((hit) => hit.rule === rule) }));
-    let moved = grown.reduce((sum, { was, hits }) => sum + Math.max(0, was - hits.length), 0);
-    return grown.flatMap(({ file, isNew, was, hits }) => {
-      const extra = hits.length - was;
-      if (extra <= 0) return [];
-      if (isNew && extra <= moved) { moved -= extra; return []; }
-      return [{ file, rule, was, lines: hits.map((hit) => hit.line) }];
+    const files = scanned.map((entry) => ({
+      ...entry, was: entry.was.filter((hit) => hit.rule === rule), now: entry.now.filter((hit) => hit.rule === rule),
+    }));
+    const takenOut = files.flatMap(({ was, now }) => notIn(now.map((hit) => hit.text), was)).map((hit) => hit.text);
+    return files.flatMap(({ file, isNew, was, now }) => {
+      if (now.length <= was.length || (isNew && notIn(takenOut, now).length === 0)) return [];
+      return [{ file, rule, was: was.length, lines: now.map((hit) => hit.line) }];
     });
   });
 }

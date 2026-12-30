@@ -34,6 +34,7 @@ test.each([
   ['browser-popup', "window?.alert?.('a')"],
   ['browser-popup', "alert('a')"],
   ['browser-popup', "if (!confirm('a')) stop()"],
+  ['browser-popup', "function A() { const [confirm] = useConfirmDialog(); confirm('a') } function B() { confirm('b') }"],
   ['help-text', '<Field help="Each riser carries one nozzle." />'],
   ['help-text', '<Field help={open ? "Count a clump as one palm." : ""} />'],
   ['help-text', '<Row caption={"Goes to the payer " + "once it is sent"} />'],
@@ -55,6 +56,8 @@ test.each([
   '<span className="rounded-full bg-amber-500" />',
   '<Button variant={tone === "danger" ? "primary" : "ghost"}>a</Button>',
   "const [confirm] = useConfirmDialog(); confirm('a')",
+  "import { alert } from './a'; const run = () => alert('a')",
+  "function Row({ ask: confirm = no, ...rest }) { return () => { confirm('a') } }",
   "function Row({ confirm }) { confirm('a') }",
   '<Field help="Up to 15 ft" />',
   '<SwitchRow detail="Goes to the payer once it is sent" />',
@@ -68,7 +71,8 @@ test('the keep comment saves only an allowed sentence, for a reason the contract
 });
 
 test('checks staff screens, not customer pages or tests', () => {
-  expect(['client/src/pages/admin/TaxPage.jsx', 'client/src/components/schedule/a/B.jsx', 'client/src/components/AdminLayoutV2.jsx'].filter(isAdminUiFile)).toHaveLength(3);
+  expect(['client/src/pages/admin/TaxPage.jsx', 'client/src/components/schedule/a/B.jsx', 'client/src/components/AdminLayoutV2.jsx',
+    'client/src/pages/AdminLoginPage.jsx', 'client/src/pages/tech/TechHomePage.jsx'].filter(isAdminUiFile)).toHaveLength(5);
   expect(['client/src/pages/PortalPage.jsx', 'client/src/components/report/A.jsx', 'client/src/components/admin/A.test.jsx',
     'client/src/pages/admin/__fixtures__/a.js', 'server/services/a.js'].filter(isAdminUiFile)).toEqual([]);
 });
@@ -86,6 +90,13 @@ describe('a change may only lower the counts', () => {
     expect(addedAdminUi([{ file: 'New.jsx', before: null, after: dash(2) }, { file: 'Big.jsx', before: dash(5), after: dash(3) }])).toEqual([]);
     expect(addedAdminUi([{ file: 'New.jsx', before: null, after: dash(3) }, { file: 'Big.jsx', before: dash(5), after: dash(3) }])).toHaveLength(1);
     expect(addedAdminUi([{ file: 'Old.jsx', before: dash(0), after: dash(2) }, { file: 'Big.jsx', before: dash(5), after: dash(3) }])).toHaveLength(1);
+  });
+
+  test('a new file gets no credit for different words taken out elsewhere', () => {
+    expect(addedAdminUi([{ file: 'New.jsx', before: null, after: '<p>New — words</p>' }, { file: 'Big.jsx', before: dash(5), after: dash(1) }])).toHaveLength(1);
+    const cell = (color) => `<td style={{ fontSize: 12, color: ${color} }} />`;
+    expect(addedAdminUi([{ file: 'New.jsx', before: null, after: cell('red') }, { file: 'Big.jsx', before: cell('red'), after: '<td />' }])).toEqual([]);
+    expect(addedAdminUi([{ file: 'New.jsx', before: null, after: cell('red') }, { file: 'Big.jsx', before: cell('blue'), after: '<td />' }])).toHaveLength(1);
   });
 
   test('swapping one kind for another is still a gain', () => {
