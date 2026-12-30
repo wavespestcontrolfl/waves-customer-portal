@@ -6,16 +6,29 @@
  * (real-margins.js), so a price and the finished visits behind it meet.
  */
 const { SERVICE_LINE_LABELS, inferEstimateServiceLines, parseEstimateData, structuredServiceLinesFromData } = require('./estimate-service-lines');
+const { linesIn } = require('./estimate-pricing-audit');
 const { storedEstimateContainer } = require('./estimate-result-container');
 const { serviceKeyOf } = require('./real-margins');
 
-const itemsOf = (result) => [result?.oneTime?.items, result?.oneTime?.specItems, result?.specItems].filter(Array.isArray).flat();
-const nameOf = (item) => String(item.name || item.label || item.service || '').replace(/_/g, ' ').trim();
+// What starts a plan is part of the plan, not a second thing sold.
+const MEMBERSHIP = /membership/i;
+const STARTS_A_PLAN = /set-?\s?up|bait\b.*install|install.*\bbait/i;
 
-/** The one-time jobs priced on it, by name, each with its service key. */
-function jobsOn(data) {
-  const items = itemsOf(data?.result).filter((item) => item && !item.onProg && !item.includedOnProgram && nameOf(item));
-  return new Map(items.map((item) => [nameOf(item).toLowerCase(), { name: nameOf(item), key: serviceKeyOf({ service_type: `${nameOf(item)} ${item.service || ''}`.replace(/_/g, ' '), revenue: 1 }) }]));
+/** The result without the rows a plan already includes, which keep a price nobody is charged. */
+function charged(result) {
+  const keep = (rows) => (Array.isArray(rows) ? rows.filter((item) => item && !item.onProg && !item.includedOnProgram) : rows);
+  const { oneTime } = result;
+  return { ...result, lineItems: keep(result.lineItems), oneTime: oneTime && { ...oneTime, items: keep(oneTime.items), specItems: keep(oneTime.specItems) } };
+}
+
+/** What was sold on it, each once: plans by service, one-time jobs by name. */
+function soldOn(data, plan) {
+  const words = (line) => `${line.label} ${line.serviceKey}`.replace(/_/g, ' ');
+  const sold = linesIn(charged(data?.result || {})).filter((line) => line.price > 0 && !MEMBERSHIP.test(words(line)) && !(plan && line.cadence === 'one_time' && STARTS_A_PLAN.test(words(line))));
+  return [...new Map(sold.map((line) => {
+    const name = String(line.label).replace(/_/g, ' ').trim();
+    return [line.cadence === 'recurring' ? line.serviceKey : name.toLowerCase(), { name, cadence: line.cadence, visits: line.visitsPerYear, key: serviceKeyOf({ service_type: words(line), revenue: 1 }) }];
+  })).values()];
 }
 
 /** The estimate as it is now: a revised one can still hold its older pricing beside the current one. */
@@ -25,7 +38,7 @@ function currentData(row) {
   return result ? { ...data, result, engineResult: null } : data;
 }
 
-/** `{ count, key, name }`, with no key when it was for more than one, or for one we cannot name. A one-time job is told apart by its own name. */
+/** `{ count, key, name, visits }`, with no key when it was for more than one, or for one we cannot name. A one-time job is told apart by its own name. */
 function oneServiceOf(row) {
   const data = currentData(row);
   const estimate = { ...row, estimateData: data, serviceInterest: row.service_interest };
@@ -33,11 +46,13 @@ function oneServiceOf(row) {
   const keys = new Set(lines.map((line) => line.key).filter((key) => key && key !== 'unknown'));
   if (keys.size !== 1) return { count: keys.size };
   const [key] = keys;
-  const jobs = [...jobsOn(data).values()].filter((job) => job.key !== 'other');
   const plan = Number(row.monthly_total) > 0;
-  const others = jobs.filter((job) => (plan ? job.key !== key : job !== jobs[0]));
-  if (others.length) return { count: 1 + others.length };
-  return { count: 1, key: plan || !jobs.length ? key : jobs[0].key, name: plan || !jobs.length ? SERVICE_LINE_LABELS[key] : jobs[0].name };
+  const sold = soldOn(data, plan);
+  // A plan's own line can be missing from an old estimate. The jobs beside it still count.
+  const count = Math.max(1, sold.length + (plan && sold.length && !sold.some((one) => one.cadence === 'recurring') ? 1 : 0));
+  if (count > 1) return { count };
+  const [only] = sold;
+  return !plan && only ? { count, key: only.key, name: only.name } : { count, key, name: SERVICE_LINE_LABELS[key], visits: only?.visits };
 }
 
 module.exports = { currentData, oneServiceOf };

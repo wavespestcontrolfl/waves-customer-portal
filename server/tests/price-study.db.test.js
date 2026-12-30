@@ -157,6 +157,42 @@ postgres('the price check (live Postgres)', () => {
     expect(pest).toMatchObject({ decided: 30, verdict: 'unsure', sizes: [{ name: 'Size not known', verdict: 'unsure' }] });
   });
 
+  const raw = (...lineItems) => ({ data: { result: null, engineResult: { lineItems } } });
+
+  test('reads one-time jobs by name from raw engine lines, and two of them are a bundle', async () => {
+    const [trapping, sanitation] = [{ service: 'rodent_trapping', name: 'Rodent Trapping', price: 395 }, { service: 'rodent_sanitation', name: 'Rodent Sanitation', price: 700 }];
+    for (let i = 0; i < 4; i += 1) await job('Rodent Trapping', 395, raw(trapping));
+    await job('both', 1095, raw(trapping, sanitation));
+    expect(await study()).toMatchObject({ bundles: 1, services: [{ name: 'Rodent Trapping', decided: 4 }] });
+  });
+
+  test('a job sold beside a plan of the same family is a bundle, the plan setup and included work are not', async () => {
+    const plan = (...items) => ({ estimate_data: { inputs: { homeSqFt: 2000 }, result: { recurring: { services: [{ name: 'Rodent Bait Stations', mo: 49 }] }, oneTime: { items } } } });
+    await estimate(49, 'accepted', plan({ service: 'rodent_bait_setup', name: 'Bait Station Setup', price: 199 }, { service: 'rodent_trapping', name: 'Rodent Trapping', price: 395, onProg: true }));
+    await estimate(49, 'accepted', plan({ service: 'rodent_trapping', name: 'Rodent Trapping', price: 395 }));
+    expect(await study()).toMatchObject({ bundles: 1, services: [{ key: 'rodent:month', decided: 1 }] });
+  });
+
+  const planOf = (name, mo, fields, inputs) => ({ estimate_data: { inputs, result: { recurring: { services: [{ name, mo, ...fields }] } } } });
+
+  test('compares mosquito prices by lot, not by house', async () => {
+    for (let i = 0; i < 15; i += 1) {
+      await estimate(80, 'accepted', planOf('Mosquito Control', 80, {}, { homeSqFt: 2000, lotSqFt: 8000 }));
+      await estimate(190, 'expired', planOf('Mosquito Control', 190, {}, { homeSqFt: 2000, lotSqFt: 30000 }));
+    }
+    const { services: [mosquito] } = await study();
+    expect(mosquito).toMatchObject({ verdict: 'unsure', sizes: [{ name: 'Under 10,000 sq ft' }, { name: '20,000 sq ft and over' }] });
+  });
+
+  test('compares a plan only with plans of as many visits', async () => {
+    for (let i = 0; i < 15; i += 1) {
+      await estimate(40, 'accepted', planOf('Pest Control', 40, { visitsPerYear: 4 }, { homeSqFt: 2000 }));
+      await estimate(90, 'expired', planOf('Pest Control', 90, { visitsPerYear: 12 }, { homeSqFt: 2000 }));
+    }
+    const { services: [pest] } = await study();
+    expect(pest).toMatchObject({ decided: 30, verdict: 'unsure', sizes: [{ verdict: 'unsure' }] });
+  });
+
   test('uses the real margin of the plan visits, and of each size', async () => {
     const own = await customer();
     await estimate(40, 'accepted', { customer_id: own });

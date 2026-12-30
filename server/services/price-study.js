@@ -30,13 +30,14 @@ const PLANS = ['pest', 'lawn', 'mosquito', 'tree_shrub', 'termite', 'rodent', 'p
 const HOME = { field: 'homeSqFt', steps: [1500, 2500] };
 const SIZES = {
   lawn: { field: 'lawnSqFt', steps: [4000, 8000] },
+  mosquito: { field: 'lotSqFt', steps: [10000, 20000] },
   tree_shrub: { field: 'bedArea', steps: [1000, 3000] },
   palm_injection: { field: 'palms', steps: [4, 10], unit: 'palms' },
 };
 const NO_SIZE = 'none';
 const feet = (n) => n.toLocaleString('en-US');
 
-/** The size group of a home, lawn or planting bed. */
+/** The size group of a home, lawn, lot, planting bed or number of palms. */
 function sizeOf(service, dimensions) {
   const { field, steps: [small, large] } = SIZES[service] || HOME;
   const area = Number(dimensions[field]) || 0;
@@ -74,7 +75,7 @@ const wasOpened = (row) => Number(row.view_count) > 0 || Boolean(row.viewed_at |
 function studied(row) {
   const { isWon, leavesRates } = outcomeOf(row);
   if (row.archived_at || leavesRates) return null;
-  const { count: services, key: service, name } = oneServiceOf(row);
+  const { count: services, key: service, name, visits } = oneServiceOf(row);
   if (services > 1) return { out: 'bundles' };
   const monthly = Number(row.monthly_total) || 0;
   const price = monthly || Number(row.onetime_total) || 0;
@@ -86,6 +87,7 @@ function studied(row) {
     per: monthly ? 'month' : 'once',
     price,
     size: sizeOf(service, measured(row)),
+    visits,
     customerId: row.customer_id,
     won: isWon,
     opens: Number(row.view_count),
@@ -133,7 +135,7 @@ const half = (list, dearer) => {
 
 const sidesOf = (list) => ({ usual: half(list, false), dearer: half(list, true) });
 
-/** One row's numbers: its estimates, split into the sizes they are compared within. */
+/** One row's numbers: its estimates, split into the groups they are compared within. */
 function figures(lists, marginPct) {
   const list = lists.flat();
   const seen = list.filter((one) => !one.unseen);
@@ -154,7 +156,7 @@ function figures(lists, marginPct) {
   };
 }
 
-/** Marks each estimate of one size as over its middle price or not. A size with too few has no middle, so it is on neither side. */
+/** Marks each estimate of one group as over its middle price or not. A group with too few has no middle, so it is on neither side. */
 function markDearer(list) {
   const seen = list.filter((one) => !one.unseen);
   if (seen.length < ENOUGH_FOR_A_MIDDLE) return;
@@ -162,17 +164,24 @@ function markDearer(list) {
   for (const one of seen) one.dearer = one.price > price;
 }
 
+/** One size's estimates by visits a year: a monthly plan costs more than a quarterly one because it is more work. */
+function byVisits(list) {
+  const groups = new Map();
+  for (const one of list) groups.set(one.visits, [...(groups.get(one.visits) || []), one]);
+  return [...groups.values()];
+}
+
 function serviceRow(own, visits) {
   const [{ service, name, per }] = own;
-  const sizes = ['small', 'middle', 'large', NO_SIZE].map((size) => ({ size, list: own.filter((one) => one.size === size) })).filter(({ list }) => list.length);
+  const sizes = ['small', 'middle', 'large', NO_SIZE].map((size) => ({ size, lists: byVisits(own.filter((one) => one.size === size)) })).filter(({ lists }) => lists.length);
   // Homes of a size we do not know can be of any size, so their prices are not compared.
-  sizes.filter(({ size }) => size !== NO_SIZE).forEach(({ list }) => markDearer(list));
+  sizes.filter(({ size }) => size !== NO_SIZE).forEach(({ lists }) => lists.forEach(markDearer));
   return {
     key: rowKeyOf(own[0]),
     name,
     per,
-    ...figures(sizes.map(({ list }) => list), marginOf(visits)),
-    sizes: sizes.map(({ size, list }) => ({ key: size, name: sizeName(service, size), ...figures([list], marginOf(visits.filter((visit) => visit.size === size))) })),
+    ...figures(sizes.flatMap(({ lists }) => lists), marginOf(visits)),
+    sizes: sizes.map(({ size, lists }) => ({ key: size, name: sizeName(service, size), ...figures(lists, marginOf(visits.filter((visit) => visit.size === size))) })),
   };
 }
 
