@@ -6312,7 +6312,7 @@ function initScheduledJobs() {
     try {
       await runExclusive('card-spend-daily-digest', async () => {
         const result = await require('./card-spend-alerts').runCardSpendDailyDigest();
-        logger.info(`Card spend daily digest: ${result.count ?? 0} charge(s) (${result.skipped || (result.sent ? 'sent' : 'deduped')})`);
+        logger.info(`Card spend daily digest: ${result.count ?? 0} charge(s) (${result.skipped || (result.sent ? 'sent' : (result.deduped ? 'deduped' : 'not written'))})`);
       });
     } catch (err) {
       logger.error(`Card spend daily digest failed: ${err.message}`);

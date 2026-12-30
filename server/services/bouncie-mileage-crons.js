@@ -32,13 +32,15 @@ async function runLockedAutoMatch(sinceDays, label) {
   logger.info(`[bouncie-crons] ${label}: ${r.autoTagged} tagged, ${r.ratePending} rate-pending, ${r.promoted} promoted (${r.scanned} scanned)`);
 }
 
+const SYNC_DAYS = 3;
+
 async function runDailySync() {
   const failed = [];
-  // Calculate yesterday's date
+  // The past 3 days, not just yesterday: a night that was missed or failed is made up by the next one.
+  // Trips already on file are skipped by their Bouncie id.
   const now = new Date();
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const dateStr = yesterday.toISOString().split('T')[0];
+  const fromDate = etDateString(addETDays(now, -SYNC_DAYS));
+  const toDate = etDateString(addETDays(now, -1));
 
   // Sync from Bouncie API using existing bouncie service
   let syncResult = null;
@@ -48,7 +50,7 @@ async function runDailySync() {
     const instance = typeof bouncie === 'function' ? new bouncie() : bouncie;
 
     if (instance && typeof instance.syncMileage === 'function') {
-      syncResult = await instance.syncMileage(dateStr, dateStr);
+      syncResult = await instance.syncMileage(fromDate, toDate);
       logger.info(`[bouncie-crons] Sync result: ${JSON.stringify(syncResult)}`);
     }
   } catch (syncErr) {
@@ -64,24 +66,19 @@ async function runDailySync() {
     logger.error(`[bouncie-crons] Daily auto-match error: ${err.message}`);
   }
 
-  // Compute daily summaries for all vehicles that had trips yesterday
-  const vehiclesWithTrips = await db('mileage_log')
-    .where('trip_date', dateStr)
+  // Compute daily summaries for every vehicle and day in that window that had trips
+  const vehicleDays = await db('mileage_log')
+    .where('trip_date', '>=', fromDate)
+    .where('trip_date', '<=', toDate)
     .whereNotNull('equipment_id')
-    .distinct('equipment_id')
-    .pluck('equipment_id');
+    .distinct('equipment_id', 'trip_date');
 
-  for (const equipmentId of vehiclesWithTrips) {
-    try {
-      await mileageService.computeDailySummary(equipmentId, dateStr);
-    } catch (err) {
-      failed.push('daily summary');
-      logger.error(`[bouncie-crons] Daily summary failed for ${equipmentId}: ${err.message}`);
-    }
-  }
+  // Its month too: a trip made up on the 2nd can belong to the month just closed.
+  const { failures } = await mileageService.recomputeSummariesForTrips(vehicleDays);
+  if (failures) failed.push('daily summary');
 
   if (failed.length) throw new Error(`${[...new Set(failed)].join(', ')} failed`);
-  logger.info(`[bouncie-crons] Daily sync complete: ${vehiclesWithTrips.length} vehicle(s) summarized`);
+  logger.info(`[bouncie-crons] Daily sync complete: ${vehicleDays.length} vehicle day(s) summarized`);
 }
 
 async function runMonthlySummary() {
@@ -121,7 +118,7 @@ async function runMonthlySummary() {
 function initBouncieMileageCrons() {
   logger.info('[bouncie-crons] Initializing Bouncie mileage cron jobs');
 
-  // ── Daily 1:00 AM ET — Sync yesterday's trips + compute daily summary ──
+  // ── Daily 1:00 AM ET — Sync the past 3 days' trips + compute daily summaries ──
   cron.schedule('0 1 * * *', async () => {
     logger.info('[bouncie-crons] Daily sync started');
 

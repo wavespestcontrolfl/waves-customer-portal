@@ -14,13 +14,13 @@ jest.mock('../utils/cron-lock', () => ({
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../models/db', () => {
   const chain = {
-    where: () => chain, whereNotNull: () => chain, distinct: () => chain,
-    pluck: async () => { mockOrder.push('vehicles'); return ['equip-1']; },
+    where: () => chain, whereNotNull: () => chain,
+    distinct: async () => { mockOrder.push('vehicles'); return [{ equipment_id: 'equip-1', trip_date: '2026-12-01' }]; },
   };
   return jest.fn(() => chain);
 });
 jest.mock('../services/bouncie-mileage', () => ({
-  computeDailySummary: jest.fn(async () => { mockOrder.push('summary'); }),
+  recomputeSummariesForTrips: jest.fn(async () => { mockOrder.push('summary'); return { failures: 0 }; }),
   tagJobReturnTrips: jest.fn(async () => ({ tagged: 0 })),
   tagAllBusinessTrips: jest.fn(async () => { mockOrder.push('allBusiness'); return { tagged: 0 }; }),
   autoMatchUnclassifiedTrips: jest.fn(async () => {
@@ -49,7 +49,7 @@ test('daily cron runs sync, coordinate fill, locked auto-match, then daily summa
   expect(coords.fillRecentTripCoordinates).toHaveBeenCalledTimes(1);
   expect(runExclusive).toHaveBeenCalledWith('bouncie-mileage-auto-match', expect.any(Function));
   expect(mileageService.autoMatchUnclassifiedTrips).toHaveBeenCalledWith({ sinceDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
-  expect(mileageService.computeDailySummary).toHaveBeenCalledWith('equip-1', expect.any(String));
+  expect(mileageService.recomputeSummariesForTrips).toHaveBeenCalledWith([{ equipment_id: 'equip-1', trip_date: '2026-12-01' }]);
   expect(logger.info).toHaveBeenCalledWith('[bouncie-crons] Daily auto-match: 1 tagged, 0 rate-pending, 0 promoted (2 scanned)');
 });
 
@@ -75,4 +75,20 @@ test('a failed Bouncie sync still summarizes the trips on file, then fails the j
   expect(runWithHealth).toHaveBeenCalledWith('bouncie-mileage-daily-sync', expect.any(Function));
   await expect(runWithHealth.mock.results[0].value).rejects.toThrow('Bouncie sync failed');
   expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('Daily sync complete'));
+});
+
+test('each night asks Bouncie for the past 3 days, so the next night makes up a missed one', async () => {
+  jest.useFakeTimers({ now: new Date('2027-01-02T06:00:00Z') }); // Jan 2, 1:00 AM ET
+  try {
+    initBouncieMileageCrons();
+    await mockHandlers['0 1 * * *']();
+  } finally { jest.useRealTimers(); }
+  expect(require('../services/bouncie').syncMileage).toHaveBeenCalledWith('2026-12-30', '2027-01-01');
+});
+
+test('a totals refresh that fails for one truck fails the job', async () => {
+  mileageService.recomputeSummariesForTrips.mockResolvedValueOnce({ failures: 1 });
+  initBouncieMileageCrons();
+  await mockHandlers['0 1 * * *']();
+  await expect(runWithHealth.mock.results[0].value).rejects.toThrow('daily summary failed');
 });

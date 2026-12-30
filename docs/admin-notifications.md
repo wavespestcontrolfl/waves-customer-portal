@@ -333,6 +333,10 @@ customer's message by this rule.
    Bids with no decision are one row (`server/services/bid-desk/undecided-alert.js`, `dedupeKey` `bid-desk:undecided`, done-when
    `bid_decided`): from a day after a bid is filed it names every bid still new, rings with one phone banner (`bids_undecided`) once a
    day, Monday to Saturday, 8 AM to 6 PM Eastern, and closes by itself when none waits. Done hides it until the next day's ring.
+   Quoted SiteOne prices that are not held are one row (`server/services/price-scan/quote-alert.js`, `dedupeKey`
+   `siteone-quotes-not-honored`, done-when `quotes_honored`; owner 2026-12-30): checked daily with the 6 AM price scan, it names every
+   item SiteOne's newest invoice or newer signed-in price puts above the rep's quote, also after the quote ended. It rings when an item
+   joins or its price moves, and closes by itself when none is left.
    A standing backlog (overdue promises past five) is a count on its page, never a bell:
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a
    Claude window picks up by itself (an Intelligence Bar gap) goes to the Activity feed

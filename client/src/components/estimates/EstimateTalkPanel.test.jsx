@@ -167,6 +167,26 @@ describe('EstimateTalkPanel', () => {
     expect(screen.queryByText('Built')).toBeNull();
   });
 
+  it('puts the county photos first with when they were taken, and drops one that does not load', () => {
+    render(<Screen over={{ satellite: { closeUrl: 'https://maps.example/a', countyPhotos: [{ url: 'https://county.example/lot', flown: 'Dec 2025 to Jan 2026' }] } }} />);
+    const pictures = screen.getAllByRole('img', { name: /^The home from above/ });
+    expect(pictures.map((img) => img.getAttribute('src'))).toEqual(['https://county.example/lot', 'https://maps.example/a']);
+    expect(screen.getByText('Dec 2025 to Jan 2026')).toBeInTheDocument();
+    fireEvent.error(pictures[0]);
+    expect(screen.getAllByRole('img', { name: /^The home from above/ })).toHaveLength(1);
+    expect(screen.queryByText('Dec 2025 to Jan 2026')).toBeNull();
+  });
+
+  it.each([
+    ['little lawn read from the photos', { lawnSource: 'estimate' }, { estimatedTurfSf: 800 }, true],
+    ['a size someone typed', { lawnSource: '' }, { estimatedTurfSf: 800 }, false],
+    ['a normal lawn', { lawnSource: 'estimate' }, { estimatedTurfSf: 4000 }, false],
+    ['no county records to judge by', { lawnSource: 'estimate' }, { estimatedTurfSf: 800, countyTurfCeilingSf: null }, false],
+  ])('questions the lawn size: %s', (_name, over, profile, asks) => {
+    render(<Screen over={{ ...over, profile: { turfSource: 'vision', countyTurfCeilingSf: 7000, ...profile } }} />);
+    expect(screen.queryAllByText('Photos show little lawn. Check the yard')).toHaveLength(asks ? 1 : 0);
+  });
+
   it('shows no property fact before the lookup, which starts on a tap', () => {
     render(<Screen over={{ hasProfile: false, lookupStatus: { type: '' } }} />);
     expect(screen.queryByText('Landscape')).toBeNull();
