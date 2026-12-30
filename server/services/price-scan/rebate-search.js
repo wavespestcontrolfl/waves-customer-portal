@@ -8,7 +8,7 @@
  */
 const crypto = require('crypto');
 const logger = require('../logger');
-const { rebateSearchLive } = require('../../config/feature-gates');
+const { rebateSearchLive, isEnabled } = require('../../config/feature-gates');
 const { dateOnlyString, diffDateOnlyDays, addMonthsSameDay } = require('../../utils/date-only');
 
 const MAX_SEARCHES = 66;
@@ -38,14 +38,17 @@ const names = (text, brand) => words(text).includes(words(brand));
 const compact = (text) => words(text).replace(/ /g, '');
 const near = (a, b) => Boolean(a && b) && Math.abs(diffDateOnlyDays(a, b)) <= SAME_WINDOW_DAYS;
 
-/** Do we have it already? The same page, or a program of this brand that ends about then, this year or last. */
+/**
+ * Do we have it already? Its page, or a program of this brand that ends about then. Last year's counts only when it comes back
+ * by itself (`yearly`): a one-time program that is over is off the list, so its next round is a new one.
+ */
 function isKnown({ brand, url, closesOn }, programs) {
   return programs.some((row) => {
-    if (row.url === url) return true;
     const end = dateOnlyString(row.closes_on);
+    if (row.url === url && (row.yearly || !end)) return true;
     const listed = compact(`${row.name} ${row.store || ''}`);
     const sameMaker = [brand, LISTED_AS[brand]].some((name) => name && listed.includes(compact(name)));
-    return sameMaker && end && (near(end, closesOn) || near(end, addMonthsSameDay(closesOn, -12)));
+    return sameMaker && (near(end, closesOn) || (row.yearly && near(end, addMonthsSameDay(closesOn, -12))));
   });
 }
 
@@ -64,7 +67,7 @@ function programIn(item, brand, today, catalog = []) {
 async function add(found, { conn, now }) {
   let added = 0;
   for (const one of found) {
-    const programs = await conn('rebate_programs').select('name', 'store', 'url', 'closes_on');
+    const programs = await conn('rebate_programs').select('name', 'store', 'url', 'closes_on', 'yearly');
     if (isKnown(one, programs)) continue;
     const slug = `search:${crypto.createHash('sha256').update(words(one.brand) + one.closesOn).digest('hex').slice(0, 32)}`;
     const rows = await conn('rebate_programs').insert({
@@ -108,7 +111,8 @@ async function ask({ client, conn, today }) {
 }
 
 async function searchForRebates({ conn, now, today, client = require('../seo/dataforseo') }) {
-  if (!rebateSearchLive() || !client.configured) return null;
+  // Without the last two the searches are never sent, so the month must not be claimed.
+  if (!rebateSearchLive() || !client.configured || !isEnabled('seoIntelligence')) return null;
   const state = await readState(conn);
   const { waiting, added } = await readAnswers(state, { client, conn, now, today });
   const due = !state.month || state.month < today.slice(0, 7);

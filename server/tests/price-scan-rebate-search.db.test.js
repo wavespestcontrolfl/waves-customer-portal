@@ -3,6 +3,8 @@ const SKIP = !process.env.DATABASE_URL;
 const d = SKIP ? describe.skip : describe;
 jest.setTimeout(60000);
 
+const { gates } = require('../config/feature-gates');
+
 d('the monthly web search for rebates', () => {
   const ROLLBACK = new Error('rollback');
   const NOW = new Date('2027-01-04T13:00:00Z');
@@ -88,10 +90,25 @@ d('the monthly web search for rebates', () => {
     expect(await run(client, week(1))).toMatchObject({ added: 0 });
   }));
 
+  test('a one-time program that is over is listed again when it comes back, also on the same page', () => clean(async ({ trx, run }) => {
+    await trx('rebate_programs').insert({ slug: 'old', name: 'Nisus spring rebate', url: RESULT.url, opens_on: '2026-03-01', closes_on: '2026-04-30', yearly: false });
+    const client = clientWith([RESULT]);
+    await run(client);
+    expect(await run(client, week(1))).toMatchObject({ added: 1 });
+  }));
+
   test('answers that are not ready are read the week after', () => clean(async ({ run }) => {
     await run(clientWith(null));
     await run(clientWith(null), week(1));
     expect(await run(clientWith([RESULT]), week(2))).toMatchObject({ added: 1 });
+  }));
+
+  test('while the searches cannot be sent, the month is not used up', () => clean(async ({ run }) => {
+    const client = clientWith([]);
+    gates.seoIntelligence = false;
+    try { expect(await run(client)).toBeNull(); } finally { gates.seoIntelligence = true; }
+    await run(client, week(1));
+    expect(client.posts).toHaveLength(1);
   }));
 
   test('with the switch off nothing is asked', () => clean(async ({ run }) => {
