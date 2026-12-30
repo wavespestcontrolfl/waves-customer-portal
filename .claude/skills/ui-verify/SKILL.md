@@ -1,6 +1,6 @@
 ---
 name: ui-verify
-description: Verify rendered Waves UI changes locally or before PR review — render the page, inspect desktop and mobile screenshots, and exercise changed interactions. Not for server-internal changes that do not affect rendered output.
+description: Verify rendered Waves UI changes locally or before PR review — render the page, inspect desktop and mobile screenshots, and exercise changed interactions. For server changes that do not affect rendered output, use verify.
 ---
 
 # Vision-verify UI changes before review
@@ -92,13 +92,11 @@ It opens the real admin app with a made-up login and saves phone and desktop, li
   verify safe-area padding on an iPhone-sized viewport — `viewport-fit=cover`
   is global in the standalone PWA and desktop Chrome emulation does NOT
   reproduce notch/status-bar overlap (see waves-design hard lines).
-- When jsdom-only checks aren't enough, a full local stack is workable:
-  scratch `createdb` + `migrate:latest` (~10 min), seed an admin
-  `technicians` row + a customer, run server with `DATABASE_URL`/`JWT_SECRET`
-  + `npm run dev` in `client/`, login via `/api/admin/auth/login` and stash
-  `waves_admin_token` in localStorage. Routing trap: admin Customer 360 is a
-  PANEL at `/admin/customers?customerId=<id>` — `/admin/customers/<id>`
-  lands on `/admin/dashboard` (unknown staff URLs redirect there).
+- A screen that needs the real server and database: open the test app with the
+  `verify` skill. Its made-up admin signs in at `/admin/login`. Routing trap:
+  admin Customer 360 is a PANEL at `/admin/customers?customerId=<id>`;
+  `/admin/customers/<id>` lands on `/admin/dashboard` (unknown staff URLs
+  redirect there).
 - NEVER verify against a real customer's live record — use the staff
   `adminDraftPreview` path or owner-created test records. On a real
   estimate page, frequency-tab clicks POST selection events even in

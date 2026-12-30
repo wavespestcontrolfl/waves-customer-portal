@@ -85,7 +85,10 @@
     "qa:e2e": "node scripts/qa/e2e.js",
     "qa:seed": "node scripts/qa/e2e.js --seed",
     "qa:cleanup": "node scripts/qa/e2e.js --cleanup",
-    "qa:database": "node scripts/qa/database.js"
+    "qa:database": "node scripts/qa/database.js",
+    "verify:setup": "node scripts/dev/local-database.js start",
+    "verify:app": "node scripts/qa/e2e.js --hold",
+    "verify:stop": "node scripts/dev/local-database.js stop"
   },
   "lint-staged": {
     "*.{js,jsx,cjs,mjs}": "eslint --fix --cache --cache-location node_modules/.cache/eslint --no-warn-ignored"
