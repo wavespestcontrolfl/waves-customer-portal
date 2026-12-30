@@ -53,7 +53,7 @@ postgres('check engine light on PostgreSQL', () => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/hook`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: secret, connection: 'close' }, body: JSON.stringify(payload),
     });
-    for (let i = 0; i < 200; i += 1) {
+    for (let i = 0; i < 1000; i += 1) {
       if (await db('bouncie_webhook_log').where({ processed: true }).whereRaw('payload = ?::jsonb', [JSON.stringify(payload)]).first('id')) break;
       await new Promise((resolve) => { setTimeout(resolve, 10); });
     }

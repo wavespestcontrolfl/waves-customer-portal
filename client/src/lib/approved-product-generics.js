@@ -29,6 +29,19 @@ const GENERIC_BY_PRODUCT = new Map([
   ["heritage wdg", "Strobe 50WG"],
   ["dismiss 64 oz", "Albaugh Sulfentrazone 4SC Select"],
   ["dismiss", "Albaugh Sulfentrazone 4SC Select"],
+  // Owner 2026-12-30: comparable and cheaper. Suspend Polyzone keeps no generic: its label claims a polymer Adjourn does not have.
+  ["dimension 2ew dithiopyr 24% pre-emergent liquid herbicide", "Quali-Pro Dithiopyr 2EW"],
+  ["primo maxx", "Quali-Pro T-Nex"],
+  ["primo maxx plant growth regulator for turf", "Quali-Pro T-Nex"],
+  ["barricade 65wg", "Prodiamine 65 WDG"],
+  ["manor", "QP MSM 60DF"],
+  ["subdue maxx fungicide", "Quali-Pro Mefenoxam 2 AQ"],
+  ["medallion sc", "Fludioxonil SC"],
+  ["suspend sc", "Adjourn SC"],
+  ["arborjet phospho-jet systemic fungicide", "Reliant"],
+  ["headway g", "AzProp G Select"],
+  ["hexygon iq miticide", "Hexamite 1AQ Select"],
+  ["shortstop 2sc plant growth regulator for trees & shrubs", "Tide Paclo 2SC"],
 ]);
 
 export function genericForProduct(name) {

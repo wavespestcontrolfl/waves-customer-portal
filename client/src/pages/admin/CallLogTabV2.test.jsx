@@ -682,8 +682,11 @@ describe("CallLogTabV2 calls by time", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Dana/ }));
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
     const done = await waitFor(() => within(document.getElementById("call-intel-3")).getByRole("button", { name: "Done" }));
-    promises = [];
     fireEvent.click(done);
+    const how = await screen.findByRole("dialog", { name: "How was it done?" });
+    expect(toReturn()).toContain("3");
+    promises = [];
+    fireEvent.click(within(how).getByRole("button", { name: "Call" }));
     await waitFor(() => expect(toReturn()).not.toContain("3"));
     expect(allRows()).toContain("3");
   });

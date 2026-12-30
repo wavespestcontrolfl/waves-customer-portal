@@ -46,6 +46,7 @@ import {
   buttonStyles,
   cn,
 } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -58,15 +59,15 @@ async function adminFetch(path, options = {}) {
     ...options,
   });
   if (!r.ok) {
-    let message = `HTTP ${r.status}`;
+    let message = "";
     let body = null;
     try {
       body = await r.clone().json();
-      message = body.error || body.message || message;
+      message = body.error || body.message;
     } catch {
       /* noop */
     }
-    const err = new Error(message);
+    const err = new Error(requestReason(message, r.status, options.method));
     err.status = r.status;
     err.body = body;
     throw err;

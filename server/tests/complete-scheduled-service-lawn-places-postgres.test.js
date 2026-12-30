@@ -73,6 +73,9 @@ const postgres = SKIP ? describe.skip : describe;
 let mockPg;
 jest.setTimeout(90000);
 
+// The yearly amounts count one calendar year, so "40 days ago" and January 2 have to be in it, in the past. Only Date is held.
+beforeAll(() => { jest.useFakeTimers({ now: new Date('2026-12-28T17:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] }); });
+afterAll(() => { jest.useRealTimers(); });
 const LAWN_TYPE = 'Every 6 Weeks Lawn Care Service';
 const GATES = ['GATE_LAWN_V13', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_TREATMENT_GUIDE'];
 

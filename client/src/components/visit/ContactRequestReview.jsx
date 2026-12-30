@@ -94,7 +94,7 @@ export default function ContactRequestReview({ request, ask = null, customerId =
           <span>Also save {open.email}. Check the spelling. When this is ticked, the list above says which emails it starts getting.</span>
         </label>
       )}
-      <div role="group" aria-label="Contact decision" style={btnSlideRow}>
+      <div role="group" aria-label="Contact decision" className="u-edge-fade" style={btnSlideRow}>
         {plan?.effects
           ? <button type="button" disabled={busy} onClick={approve} style={{ ...primaryBtn, ...slideBtn }}>Approve</button>
           : <button type="button" disabled={busy} onClick={() => check(false)} style={{ ...primaryBtn, ...slideBtn }}>Check and approve</button>}

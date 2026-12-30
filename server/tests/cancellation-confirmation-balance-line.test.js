@@ -120,9 +120,10 @@ describe('sendCancellationConfirmations open-balance line', () => {
   test.each([
     ['scoped', { result: { scope: ['lawn_care'], remaining: ['pest_control'] }, processed: true }],
     ['by-hand (not processed)', { result: null, processed: false }],
-  ])('a %s confirmation never reads the balance', async (_, args) => {
+  ])('a %s confirmation never reads the balance', async (kind, args) => {
     await sendCancellationConfirmations({ customer, request, ...args });
     expect(mockResolveSet).not.toHaveBeenCalled();
-    expect(mockRender).not.toHaveBeenCalled();
+    // One service cancelled: only the sentence about the kept service is rendered, never a balance.
+    expect(mockRender.mock.calls.map(([key]) => key)).toEqual(kind === 'scoped' ? ['service_cancellation_scoped_confirmation_price'] : []);
   });
 });

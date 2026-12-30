@@ -9,6 +9,7 @@ import AdsLsaSimulationPanel from "./AdsLsaSimulationPanel";
 import { ChartGrid } from "../dashboard/ChartsTab";
 import { routeFillSlides } from "./route-fill-slides";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const STATUS_META = {
@@ -215,7 +216,7 @@ function RecentChangesCard({ changes }) {
 async function readRouteFill() {
   const res = await fetch(`${API_BASE}/admin/ads/route-fill`, { headers: authHeaders() });
   const body = await res.json().catch(() => null);
-  if (!res.ok || !body) throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), { status: res.ok ? 502 : res.status });
+  if (!res.ok || !body) throw Object.assign(new Error(requestReason(body?.error, res.status)), { status: res.ok ? 502 : res.status });
   return body;
 }
 

@@ -28,6 +28,7 @@ import DiscountList from "./service-library/DiscountList";
 import SaveActions from "./service-library/SaveActions";
 import { NEW } from "./service-library/useOpenService";
 import useRecords from "./service-library/useRecords";
+import { requestReason } from "../../lib/requestReason";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -41,7 +42,7 @@ function af(path, opts = {}) {
   }).then(async (response) => {
     if (response.ok) return response.json();
     const body = await response.json().catch(() => null);
-    throw Object.assign(new Error(body?.error || `HTTP ${response.status}`), {
+    throw Object.assign(new Error(requestReason(body?.error, response.status, opts.method)), {
       code: body?.code,
     });
   });

@@ -10,6 +10,7 @@ import { day } from "../../components/dashboard/slide-parts";
 import { adminFetch } from "../../lib/adminFetch";
 import { plural } from "./margin-heads";
 import { costOfHigherPrices, nameOf, openedAndLost, wins } from "./price-check-heads";
+import { requestReason } from "../../lib/requestReason";
 
 const SHOWN = 5;
 const VERDICTS = { high: "Too high", low: "Too low", right: "About right", unsure: "Not enough data" };
@@ -123,7 +124,7 @@ export default function PriceCheck({ lastPriceRequest }) {
     setAnswer({});
     lastPriceRequest.current // a price can still be on its way
       .then(() => adminFetch("/admin/job-costs/margins/price-check"))
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(requestReason("", response.status)))))
       .then((next) => current && setAnswer({ value: next }))
       .catch(() => current && setAnswer({ error: true }));
     return () => { current = false; };

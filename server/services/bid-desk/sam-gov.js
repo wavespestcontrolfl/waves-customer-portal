@@ -17,6 +17,7 @@
  * owed on the bid and delivered by the Bid Desk's shared owed-bell sweep (deliverOwedAlerts). No AI call; nothing is sent to an
  * agency, a contractor or a customer. The API key is never logged (errors carry the HTTP status only).
  */
+const { isDeepStrictEqual } = require('util');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, addETDays, parseETDateTime, validCalendarDate } = require('../../utils/datetime-et');
@@ -24,6 +25,7 @@ const { deliverOwedAlerts } = require('./index');
 const { closeDoneAlerts } = require('./close-alerts');
 const { OPEN_STATUSES, notOurWork, NOT_OUR_WORK_NOTE } = require('./rules');
 const { remindSamKeyExpiry } = require('./sam-key-expiry');
+const { fileIds, nameFiles } = require('./sam-files');
 
 const LOG = '[bid-desk-sam]';
 const API_URL = 'https://api.sam.gov/opportunities/v2/search';
@@ -278,7 +280,7 @@ function refreshPatch(bid, row) {
 // Files one notice: a new bid (with its new-bid bell owed), a refresh of the bid already filed for it, or nothing.
 // The partial unique index on (source, external_id) cannot be named by knex's onConflict, so the conflict target is
 // written out; DO NOTHING keeps the transaction usable, and the existing row is then re-read under a row lock.
-async function upsertNotice(row, { block = null } = {}) {
+async function upsertNotice({ source_files: files, ...row }, { block = null } = {}) {
   return db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', ['bid-desk:ingest']);
     if (!block) {
@@ -290,7 +292,7 @@ async function upsertNotice(row, { block = null } = {}) {
       const filing = declined
         ? { ...row, due_confirmed, status: 'no_bid', decision_note: NOT_OUR_WORK_NOTE }
         : { ...row, due_confirmed, owed_alert_kind: 'new' };
-      const { sql, bindings } = trx('bid_opportunities').insert(filing).toSQL();
+      const { sql, bindings } = trx('bid_opportunities').insert({ ...filing, ...(files ? { source_files: JSON.stringify(files) } : {}) }).toSQL();
       const inserted = await trx.raw(`${sql} ON CONFLICT (source, external_id) WHERE external_id IS NOT NULL DO NOTHING RETURNING id`, bindings);
       const id = inserted.rows?.[0]?.id;
       if (id) {
@@ -301,6 +303,7 @@ async function upsertNotice(row, { block = null } = {}) {
     const bid = await trx('bid_opportunities').where({ source: 'sam_gov', external_id: row.external_id }).forUpdate().first();
     if (!bid) return { outcome: block || 'not_open' };
     const patch = refreshPatch(bid, row);
+    if (files && !isDeepStrictEqual(files, bid.source_files)) patch.source_files = JSON.stringify(files);
     if (!Object.keys(patch).length) return { outcome: 'already_filed' };
     // clock_timestamp(), not now(): the version the page fences a date save on must move.
     await trx('bid_opportunities').where({ id: bid.id }).update({ ...patch, updated_at: trx.raw('clock_timestamp()') });
@@ -399,11 +402,21 @@ async function openSamBids(after, limit) {
   return rows.map((r) => r.external_id);
 }
 
-async function fileNotices(notices, now) {
+// The files a notice lists now, by name, so Draft can offer them (sam-files.js). Asked before the filing transaction, and
+// only for a notice that is or may become a bid. Undefined when the notice lists none, which changes nothing.
+async function sourceFiles(notice, { row, block }, fetchImpl) {
+  const ids = fileIds(notice);
+  if (!ids.length) return undefined;
+  const bid = await db('bid_opportunities').where({ source: 'sam_gov', external_id: row.external_id }).first('source_files');
+  return bid || !block ? nameFiles(ids, bid?.source_files, fetchImpl) : undefined;
+}
+
+async function fileNotices(notices, now, fetchImpl) {
   const counts = { filed: 0, refreshed: 0, skippedByReason: {} };
   for (const notice of notices) {
     const mapped = mapOpportunity(notice, now);
-    const outcome = mapped.skip || (await upsertNotice(mapped.row, { block: mapped.block })).outcome;
+    const files = mapped.skip ? undefined : await sourceFiles(notice, mapped, fetchImpl);
+    const outcome = mapped.skip || (await upsertNotice({ ...mapped.row, source_files: files }, { block: mapped.block })).outcome;
     if (outcome === 'filed' || outcome === 'refreshed') counts[outcome] += 1;
     else counts.skippedByReason[outcome] = (counts.skippedByReason[outcome] || 0) + 1;
   }
@@ -430,7 +443,7 @@ async function runSamGovPoll({ now = new Date(), fetchImpl = globalThis.fetch, a
   const { notices, missing, nextRefreshAfter, refreshError } = await collectNotices({
     apiKey: key, postedFrom: apiDate(from), postedTo: apiDate(today), refreshFrom: apiDate(oldest), refreshAfter: cursor.refreshAfter, fetchImpl,
   });
-  const counts = await fileNotices(notices, now);
+  const counts = await fileNotices(notices, now, fetchImpl);
   counts.unreachable = 0;
   for (const externalId of missing) if (await markUnreachable(externalId)) counts.unreachable += 1;
   await writeCursor({ from: etDayOffset(now, -CURSOR_OVERLAP_DAYS), refreshAfter: nextRefreshAfter });

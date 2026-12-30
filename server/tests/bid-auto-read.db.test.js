@@ -25,7 +25,7 @@ const { saveBidUpdate } = require('../routes/admin-bid-desk');
 const migration = require('../models/migrations/20261230070000_bid_auto_read');
 
 const { primary, fallback } = MODELS.TEXT_POLICIES.highStakes;
-const SCOPE = { client_name: 'Sample Pines', property_address: '1 Sample Way', homes: null, buildings: null, turf_sqft: null, building_sqft: null, lot_sqft: null, services: [{ service: 'pest', visits_per_year: 12 }], other_work: [], not_our_work: [] };
+const SCOPE = { client_name: 'Sample Pines', sites: [{ name: '', address: '1 Sample Way', homes: null, buildings: null, turf_sqft: null, building_sqft: null, lot_sqft: null, services: [{ service: 'pest', visits_per_year: 12 }] }], one_time: [], other_work: [], not_our_work: [] };
 const JSON_REPLY = { requirements: [{ kind: 'price', kit_key: 'none', label: 'Per visit', detail: '', count: 1, limits: [], draft: '', document: 1, page: 1, quote: 'price per visit' }], rules: [], scope: SCOPE };
 const ok = (usage = { input_tokens: 100000, output_tokens: 10000 }) => ({ ok: true, json: JSON_REPLY, provider: primary.provider, model: primary.model, usage, failures: [] });
 const DAY = 24 * 60 * 60 * 1000;
@@ -90,7 +90,7 @@ const DAY = 24 * 60 * 60 * 1000;
     expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
   });
 
-  test('only an open, current bid that names our trade and carries a PDF is read, soonest due first', async () => {
+  test('only an open, current bid that names our trade and holds a file is read, soonest due first', async () => {
     await addBid({ project_title: 'Lot mowing' });
     await addBid({ project_title: 'Lobby renovation' });
     await addBid({ status: 'no_bid' });
@@ -101,6 +101,19 @@ const DAY = 24 * 60 * 60 * 1000;
     const later = await addBid({ due_at: new Date(Date.now() + 9 * DAY) });
     const sooner = await addBid({ due_at: new Date(Date.now() + 2 * DAY) });
     expect([await runBidAutoRead(), await runBidAutoRead(), await runBidAutoRead()]).toEqual([sooner.id, later.id, null]);
+  });
+
+  test('an email a person wrote is read with no file; a portal notice that only points to its site is not', async () => {
+    const ask = async (source) => {
+      const { id } = await addBid({ pdf: false, source });
+      const { first_email_id: emailId } = await bidOf(id);
+      await mockPg('emails').where({ id: emailId }).update({ body_text: 'Please quote monthly pest control for the 185 homes at Sample Pines.' });
+      return id;
+    };
+    await ask('buildingconnected');
+    const direct = await ask('email_subject');
+    expect([await runBidAutoRead(), await runBidAutoRead()]).toEqual([direct, null]);
+    expect(dispatchWithFallback.mock.calls[0][1].documents).toHaveLength(1);
   });
 
   test('a bid a person already read is left alone', async () => {

@@ -2,6 +2,7 @@
 /** Pre-hire verification toolkit on technician Recruiting detail (owner ruling 2026-12-15). */
 import React, { useEffect, useRef, useState } from "react";
 import { ActionFeedback, Button, Checkbox, CloseButton, Field, Input, buttonStyles } from "../../ui";
+import { requestReason } from "../../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -12,9 +13,9 @@ async function patchPrehireCheck(applicationId, payload) {
     body: JSON.stringify(payload),
   });
   if (!r.ok) {
-    let message = `HTTP ${r.status}`;
-    try { const body = await r.json(); message = body.error || body.message || message; } catch { /* noop */ }
-    throw new Error(message);
+    let message = "";
+    try { const body = await r.json(); message = body.error || body.message; } catch { /* noop */ }
+    throw new Error(requestReason(message, r.status, "PATCH"));
   }
   return r.json();
 }

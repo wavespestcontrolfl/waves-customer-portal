@@ -45,6 +45,8 @@ Single source of truth for what this engine prices, how, and with what constants
 
 ## 2. Services Priced
 
+Priced here does not mean sold. The engine keeps prices for services taken off sale so saved quotes replay. The list of those is `REMOVED_SERVICES` and `RETIRED_SALE_SERVICE_KEYS` in `retired-sale-catalog.js`.
+
 | Service | Recurring? | One-Time? | Tier qualifier (WG)? |
 |---|---|---|---|
 | Pest Control | ✅ quarterly / bimonthly / monthly | ✅ | ✅ |
@@ -122,7 +124,7 @@ residential recurring lawn care only. New quotes always price off the market tab
   by cadence, one program for every grass) + labor with `spotMinutesPerVisit` more
   minutes a visit + the usual drive, callback and admin costs.
 - List annual = `max(market table, ceil(annualCost / (1 - listMargin) / visits) * visits, minimumPerVisit * visits)`.
-  Defaults: `listMargin` 0.45, `minimumPerVisit` $55, `spotMinutesPerVisit` 10. The lawn size is not rounded.
+  Defaults: `listMargin` 0.45, `minimumPerVisit` $0 (off), `spotMinutesPerVisit` 10. The lawn size is not rounded.
 - The program minimum, the cadence-ladder lift and the Bermuda adder then apply as before.
 - The mode no longer arms the cost floor (owner 2026-11-02, "remove this"): WaveGuard and manual
   discounts on the lawn line apply in full. A discounted line under `minimumCollectedAnnualPrice` =
@@ -599,8 +601,7 @@ the quoted base amount with no surcharge.
 
 ## TODOs in the engine (for v4.4 documentation)
 
-`constants.js` flags several policy values as deserving written rationale:
+`constants.js` flags these policy values as deserving written rationale. What is written so far is in [`docs/pricing/POLICY.md`](../../../docs/pricing/POLICY.md):
 - MARGIN_FLOOR 35% threshold justification
 - URGENCY multiplier values (why 1.25/1.50/2.00)
 - PEST base/floor anchor (market analysis vs historical)
-- ONE_TIME pest multiplier (2.2× off quarterly) + floor rationale

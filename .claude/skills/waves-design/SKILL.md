@@ -23,7 +23,7 @@ Authoritative specs (this skill is the map, those are the law):
 
 ## Anti-slop rules (admin and technician screens)
 
-When the owner says "anti-slop", "AI slop" or "the new admin UI rules", he means these three, then rules 1 to 29 of the [phone-first standard](../../../docs/design/admin-ui-consistency-contract.md#phone-first-standard). Check the screen against each one, not only its colors and font.
+When the owner says "anti-slop", "AI slop" or "the new admin UI rules", he means these three, then rules 1 to 30 of the [phone-first standard](../../../docs/design/admin-ui-consistency-contract.md#phone-first-standard). Check the screen against each one, not only its colors and font.
 
 ### No explanatory text (owner 2026-12-24)
 

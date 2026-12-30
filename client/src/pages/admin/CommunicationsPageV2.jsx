@@ -183,6 +183,7 @@ import { OfficeLikeButton, SmsLikeBadges } from "../../components/admin/SmsLikeC
 import { smsLikeThread } from "../../lib/smsLikes";
 import { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
 import { formatBytes } from "../../utils/imageCompression";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -233,7 +234,7 @@ function adminFetch(path, options = {}) {
           /* ignore */
         }
       }
-      const err = new Error(serverMsg || `HTTP ${r.status}`);
+      const err = new Error(requestReason(serverMsg, r.status, options.method));
       err.status = r.status;
       throw err;
     }

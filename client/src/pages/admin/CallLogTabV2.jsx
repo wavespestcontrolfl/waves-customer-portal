@@ -125,6 +125,7 @@ import { describeProcessResult } from "../../lib/callProcessResult";
 import { formatPhone } from "../../lib/formatPhone";
 import { formatETDateTime } from "../../lib/timezone";
 import { callStatus, isDeadAirVm, isReallyMissed, isVoicemailCall } from "./callClassification";
+import { requestReason } from "../../lib/requestReason";
 
 // A 409 from the process route is the documented blocked-claim conflict and
 // carries a classifiable body. Any other non-2xx — an expired session, a
@@ -264,16 +265,16 @@ async function adminFetch(path, options = {}) {
   });
 
   if (!response.ok) {
-    let message = `HTTP ${response.status}`;
+    let message = "";
     let payload = null;
     try {
       payload = await response.json();
-      message = payload?.error || payload?.message || message;
+      message = payload?.error || payload?.message;
     } catch {}
     // Carry the parsed body: a 409 from the process route is a blocked
     // claim, which is a classifiable OUTCOME rather than a bare failure —
     // describeProcessResult turns it into the actionable line.
-    const error = new Error(message);
+    const error = new Error(requestReason(message, response.status, options.method));
     error.status = response.status;
     error.body = payload;
     throw error;

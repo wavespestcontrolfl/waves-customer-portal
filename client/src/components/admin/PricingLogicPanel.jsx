@@ -30,6 +30,7 @@ import { formatETDateTime } from "../../lib/timezone";
 import { cn } from "../ui/cn";
 import PricingRow from "./PricingRow";
 import { fieldLabel, isPercent, isShown, labelsIn, listText, percentProblem, settingFacts, settingTitle, sharedColumns, sizeKey, sizeLabel, toStored, toTyped, unitOf, valueText } from "./pricingWords";
+import { requestReason } from "../../lib/requestReason";
 
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -46,7 +47,7 @@ const af = (p, o = {}) =>
     // A 401/403/500 JSON body is not data — throw so a technician's 403 on
     // save is reported instead of reading as success (same as PricingLogicPage).
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(body.error || `HTTP ${r.status}`), { status: r.status });
+    if (!r.ok) throw Object.assign(new Error(requestReason(body.error, r.status, o.method)), { status: r.status });
     return body;
   });
 

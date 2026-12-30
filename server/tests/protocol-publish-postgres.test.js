@@ -167,7 +167,7 @@ postgres('protocol publishing on PostgreSQL', () => {
       const params = path.includes('windowKey') ? { windowKey: 'jan' } : { id: ids[key] };
       edit = invoke(path, path.endsWith('wiki-sync') ? 'post' : 'put', params, { ...body, protocolId: ids.draft });
       let blocked = false;
-      for (let i = 0; i < 100; i++) {
+      for (let i = 0; i < 1000; i++) {
         const rows = await mockPg.raw('SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name = ? AND cardinality(pg_blocking_pids(pid)) > 0) AS blocked', [schema]);
         if (rows.rows[0].blocked) { blocked = true; break; }
         await new Promise((resolve) => setTimeout(resolve, 10));

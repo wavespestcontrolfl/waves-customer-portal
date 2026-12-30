@@ -36,6 +36,7 @@ import { formatETDate } from "../../lib/timezone";
 import { GmailMark, SourceMark } from "../../components/admin/brandMarks";
 import CallBridgeLink from "../../components/admin/CallBridgeLink";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
+import { requestReason } from "../../lib/requestReason";
 
 const STATUS_TONES = {
   draft: "neutral",
@@ -139,7 +140,7 @@ export default function CustomerEstimatesPanel({
       const d = await summaryRes.json();
       if (seq !== loadSeqRef.current || controller.signal.aborted) return;
       if (!summaryRes.ok)
-        throw new Error(d?.error || `HTTP ${summaryRes.status}`);
+        throw new Error(requestReason(d?.error, summaryRes.status));
       setData(d);
       if (commsRes && commsRes.ok) {
         const cd = await commsRes.json();
@@ -605,7 +606,7 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
                   });
                   if (!r.ok) {
                     const errBody = await r.json().catch(() => ({}));
-                    throw new Error(errBody.error || `HTTP ${r.status}`);
+                    throw new Error(requestReason(errBody.error, r.status, "DELETE"));
                   }
                   onDeleted?.();
                 } catch (err) {

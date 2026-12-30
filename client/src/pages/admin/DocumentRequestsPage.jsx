@@ -37,6 +37,7 @@ import {
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { thirdPartyRoleLabel } from "./contractSendFields";
+import { requestReason } from "../../lib/requestReason";
 
 const STATUS_TABS = [
   { key: "open", label: "Open" },
@@ -52,7 +53,7 @@ const PAGE_SIZE = 100;
 function api(path, options = {}) {
   return rawAdminFetch(path, options).then(async (res) => {
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || body.reason || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(requestReason(body.error || body.reason, res.status, options?.method));
     return body;
   });
 }

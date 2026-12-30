@@ -412,6 +412,8 @@
   {"method":"PUT","endpoint":"/admin/equipment-maintenance/:id","fields":[]},
   {"method":"POST","endpoint":"/admin/equipment-maintenance/:id/downtime","fields":["backup_equipment_used","duration_hours","ended_at","jobs_affected","maintenance_record_id","operational_notes","reason","revenue_impact","started_at"]},
   {"method":"POST","endpoint":"/admin/equipment-maintenance/:id/records","fields":[]},
+  {"method":"DELETE","endpoint":"/admin/equipment-maintenance/:id/records/:recordId","fields":[]},
+  {"method":"PUT","endpoint":"/admin/equipment-maintenance/:id/records/:recordId","fields":["description","downtimeHours","followUpDate","followUpNeeded","followUpNotes","hoursAtService","laborCost","maintenanceType","milesAtService","partsCost","performedAt","performedBy","scheduleId","taskName","vendorCost","vendorName","warrantyClaim"]},
   {"method":"POST","endpoint":"/admin/equipment-maintenance/:id/schedules","fields":[]},
   {"method":"PUT","endpoint":"/admin/equipment-maintenance/alerts/:id","fields":["outcome","resolved_by","status"]},
   {"method":"PUT","endpoint":"/admin/equipment-maintenance/downtime/:id/resolve","fields":["duration_hours","jobs_affected","operational_notes","revenue_impact"]},

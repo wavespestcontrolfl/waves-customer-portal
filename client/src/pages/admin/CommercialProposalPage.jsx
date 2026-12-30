@@ -18,6 +18,7 @@ import { formatETDateOnly, formatETDateTime } from '../../lib/timezone';
 import { PROGRAM_TEMPLATES } from '../../lib/commercialProgramTemplates';
 import useIsMobile from '../../hooks/useIsMobile';
 import { useUnsavedLeaveGuard } from '../../hooks/useUnsavedLeaveGuard';
+import { requestReason } from "../../lib/requestReason";
 
 // Commercial proposal builder — the full-page surface for authoring the
 // multi-building, per-line-item commercial bid on an estimate (HOAs,
@@ -47,7 +48,7 @@ function adminFetch(path, options = {}) {
       } catch {
         try { serverMsg = await r.text(); } catch { /* ignore */ }
       }
-      throw new Error(serverMsg || `HTTP ${r.status}`);
+      throw new Error(requestReason(serverMsg, r.status, options.method));
     }
     return r.json();
   });
@@ -93,11 +94,23 @@ const generatedMonthlyRow = ({ family, description, unitPrice, needsPrice }, tax
 const generatedWorkRow = (w, tax) => ({
   id: w.id || crypto.randomUUID(),
   ...(w.service ? { service: w.service } : {}),
+  ...(w.family ? { family: w.family } : {}),
   label: w.label,
-  amount: w.amount,
+  amount: w.amount ?? '',
+  needsPrice: w.needsPrice,
   ...tax,
   includesText: (w.includes || []).join('\n'),
 });
+// Each site of a bid is its own building, in the bid's order. Lines with no site share one.
+function generatedBuildings(lines, taxOf) {
+  const sites = new Map();
+  for (const line of lines) {
+    const key = JSON.stringify(line.site || null);
+    if (!sites.has(key)) sites.set(key, { ...emptyBuilding(sites.size), ...(line.site ? { name: line.site.name, note: line.site.address || '' } : {}), lineItems: [] });
+    sites.get(key).lineItems.push(generatedMonthlyRow(line, taxOf(line)));
+  }
+  return [...sites.values()];
+}
 const emptyBuilding = (i, tax) => ({ name: `Building ${i + 1}`, note: '', lineItems: [emptyLine(tax)] });
 
 // Building use decides Florida sales tax on pest work (Rule 12A-1.009): homes, apartments, condos and their common
@@ -288,13 +301,16 @@ const PROGRAM_FAMILY_OPTIONS = [
 // priced — same predicate everywhere so the sidebar shows what will save.
 const programRowIsPriced = (p) => String(p.label || '').trim()
   && Number(p.frequencyPerYear) >= 1 && Number(p.pricePerApplication) > 0;
+const lineNeedsPrice = (line) => line.needsPrice && !(Number(line.unitPrice) > 0);
 // Why the form cannot save yet: a program row without its price, or a generated line whose price was only a rough number
 // and came in blank ($0 must never save in its place).
-function unpricedRowProblem({ programsState, buildings }) {
+function unpricedRowProblem({ programsState, buildings, correctiveWork }) {
   const program = programsState.find((row) => !programRowIsPriced(row));
   if (program) return `Program “${program.label?.trim() || '(unnamed)'}” needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52) — fix or remove it.`;
-  const line = buildings.flatMap((b) => b.lineItems).find((l) => l.needsPrice && !(Number(l.unitPrice) > 0));
-  return line ? `Type the monthly price for “${line.description.split(':')[0]}”.` : null;
+  const building = buildings.find((b) => b.lineItems.some(lineNeedsPrice));
+  if (building) return `Type the monthly price for “${building.lineItems.find(lineNeedsPrice).description.split(':')[0]}”${buildings.length > 1 ? ` at ${building.name}` : ''}.`;
+  const work = correctiveWork.find((w) => w.needsPrice && w.label.trim() && !(Number(w.amount) > 0));
+  return work ? `Type the price for “${work.label}”.` : null;
 }
 
 // The common program cadences as one pick (owner 2026-10-28 builder scope); Custom shows the 1–52 visits-per-year box.
@@ -685,7 +701,7 @@ function CommercialProposalEditor() {
     if (data.familyRegistry) familyRegistryRef.current = data.familyRegistry;
     setCorrectiveWork((p.correctiveWork || []).map((w) => ({
       id: w.id || crypto.randomUUID(),
-      ...(w.service ? { service: w.service } : {}),
+      service: w.service || undefined, family: w.family,
       ...(w.originalRequestedService ? { originalRequestedService: w.originalRequestedService } : {}),
       label: w.label || '',
       amount: w.amount ?? 0,
@@ -924,7 +940,7 @@ function CommercialProposalEditor() {
         recurringInstalled = true;
       }
       if (monthlyLines.length && !monetaryInstallBlocked) {
-        setBuildings([{ ...emptyBuilding(0), lineItems: monthlyLines.map((line) => generatedMonthlyRow(line, taxUnderUse(line.taxable === true))) }]);
+        setBuildings(generatedBuildings(monthlyLines, (line) => taxUnderUse(line.taxable === true)));
         buildingsEditedRef.current = true;
         recurringInstalled = true;
         filled += 1;
@@ -1270,7 +1286,7 @@ function CommercialProposalEditor() {
     const work = f.correctiveWork
       .map((w) => ({
         ...(w.id ? { id: w.id } : {}),
-        ...(w.service ? { service: w.service } : {}),
+        service: w.service || undefined, family: w.family,
         ...(w.originalRequestedService ? { originalRequestedService: w.originalRequestedService } : {}),
         label: w.label.trim(),
         amount: Number(w.amount) || 0,

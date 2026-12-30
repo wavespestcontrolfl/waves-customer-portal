@@ -8,6 +8,7 @@ import { useRef, useState } from 'react';
 import { Button, Checkbox, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Field, Input, UiSurface } from '../ui';
 import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -22,7 +23,7 @@ function adminFetch(path, options = {}) {
   }).then(async (r) => {
     if (!r.ok) {
       const text = await r.text().catch(() => '');
-      let msg = `HTTP ${r.status}`;
+      let msg = '';
       if (text) {
         try {
           const parsed = JSON.parse(text);
@@ -31,7 +32,7 @@ function adminFetch(path, options = {}) {
           msg = text;
         }
       }
-      throw new Error(msg);
+      throw new Error(requestReason(msg, r.status, options.method));
     }
     return r.json();
   });

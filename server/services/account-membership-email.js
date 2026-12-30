@@ -483,23 +483,45 @@ async function sendRequestReceived({
   });
 }
 
+// What the cancellation email says: the news first, then what is still owed (owner 2026-12-30, wording approved).
+function cancellationEmailLines({ processed, scope, effectiveDateLabel, keptThrough, feeWaived }) {
+  if (processed !== true) {
+    return { outcomeLine: 'We got your cancellation request. A team member will confirm what has stopped within 1 business day.', payableLine: '' };
+  }
+  const payable = 'Completed visits are still payable.';
+  if (scope?.cancelled?.length) {
+    const stopped = `Your ${scope.cancelled.join(' and ')} ${scope.cancelled.length > 1 ? 'services are' : 'service is'} cancelled as of ${effectiveDateLabel}.`;
+    return { outcomeLine: [stopped, scope.continuingLine].filter(Boolean).join(' '), payableLine: payable };
+  }
+  if (keptThrough) {
+    return {
+      outcomeLine: `Your Waves plan is cancelled and won't renew. Paid visits stay on the calendar through ${effectiveDateLabel}. After that, nothing new is scheduled or charged.`,
+      payableLine: payable,
+    };
+  }
+  return {
+    outcomeLine: `Your Waves plan is cancelled as of ${effectiveDateLabel}. Upcoming visits are off the calendar and autopay is off.`,
+    payableLine: `${payable} ${feeWaived ? 'Our office waived the scheduled-visit fee.' : 'A visit already inside its late-cancellation window keeps its scheduled-visit fee.'}`,
+  };
+}
+
 // Cancellation-request confirmation — the fallback when the dedicated
 // cancellation SMS could not be delivered. By the time this sends the
 // auto-processor has churned the account (active=false blocks portal auth),
 // so the template deliberately carries NO portal CTAs (seeded by migration
-// 20260701000003, outcome line added by 20260830000030).
+// 20260701000003; the outcome and payable lines by 20261230090000).
 async function sendCancellationReceived({
   customerId,
   request,
   idempotencyKey,
-  // Processor outcome (H0, migration 20260830000030): fills {{outcome_line}}
+  // Processor outcome: fills {{outcome_line}}
   // so the one template is true whether the cancel completed or the office
   // is finishing it by hand. Defaults to the neutral line — never claim
   // billing stopped unless the caller proved it.
   processed = false,
-  // Scoped (per-service) cancel: { cancelled: [labels], remaining: [labels],
-  // tierAfter } — the account stays, so the line names what stopped and
-  // what continues; never "your plan is cancelled" (ruling C-3).
+  // Scoped (per-service) cancel: { cancelled: [labels], continuingLine } —
+  // the account stays, so the line names what stopped and what continues;
+  // never "your plan is cancelled" (ruling C-3).
   scope = null,
   // When the cancel takes effect on a date other than the request (C3
   // end-of-coverage), the caller names it; the request date is the fallback.
@@ -522,25 +544,7 @@ async function sendCancellationReceived({
   if (!request?.id) return { ok: false, skipped: true, reason: 'missing_request' };
   const submittedAt = request.created_at || request.createdAt || new Date();
   const effectiveDateLabel = displayDate(effectiveAt || submittedAt);
-  const { cancelled, remaining = [], tierAfter, continuingLine } = scope || {};
-  const scopedLabels = cancelled?.length ? cancelled : null;
-  const remainingLabels = remaining.filter(Boolean);
-  const [verb, them] = remainingLabels.length > 1 ? ['continue', 'them'] : ['continues', 'it'];
-  // The sentence with the kept service's price (continuing-service-line.js) already names it, so "It" follows.
-  const kept = continuingLine || remainingLabels.join(' and ');
-  const outcomeLine = processed === true
-    ? (scopedLabels
-      ? `${scopedLabels.join(' and ')} ${scopedLabels.length > 1 ? 'are' : 'is'} cancelled as of ${effectiveDateLabel}: those upcoming visits are off the calendar.`
-        + (remainingLabels.length
-          ? ` ${kept} ${verb}${tierAfter ? ` under WaveGuard ${tierAfter}` : ''}, and AutoPay stays as it was for ${them}.`
-          : '')
-        + ' Charges for visits already completed remain payable.'
-      : (keptThrough
-        ? `Your plan is cancelled and will not renew. Visits already paid for stay on the calendar through ${effectiveDateLabel}; after that, nothing further is scheduled or charged, and autopay is off. Charges for visits already completed remain payable.`
-        : `Your plan is cancelled as of ${effectiveDateLabel}: upcoming visits are off the calendar and autopay is off. Nothing further is charged for future service; charges for visits already completed remain payable${feeWaived
-          ? ', and our office waived the scheduled-visit fee'
-          : ', and a visit already inside its late-cancellation window keeps its scheduled-visit fee'}.`))
-    : 'Our office is closing out your plan by hand and will confirm exactly what has stopped within 1 business day.';
+  const { outcomeLine, payableLine } = cancellationEmailLines({ processed, scope, effectiveDateLabel, keptThrough, feeWaived });
   // Legacy-key compat: sends recorded before the class-suffixed key deployed
   // live under the unsuffixed key, and the old behavior deduped EVERY retry
   // for the request. Honor that for existing rows — the received→completed
@@ -578,6 +582,7 @@ async function sendCancellationReceived({
       request_subject: customerRequestSubject(request.subject, 'Cancellation request'),
       submitted_at: displayDate(submittedAt),
       outcome_line: outcomeLine,
+      payable_line: payableLine,
     },
     // The outcome class is part of the identity: a repaired retry reuses the
     // SAME request, and its completed confirmation must not dedupe against

@@ -131,7 +131,7 @@ describe('FieldAiScoreboardTab', () => {
       return { ok: true, json: async () => ({ totalActiveLawns: 0, unconfirmedCount: 0, lawns: [] }) };
     });
     render(<FieldAiScoreboardTab token="tok-admin" />);
-    expect(await screen.findByText("Couldn't load Field AI: HTTP 503")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load Field AI: The server had a problem. Try again.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Free lawn callbacks (90 days)')).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load Field AI/)).not.toBeInTheDocument();

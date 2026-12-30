@@ -18,6 +18,7 @@ import { stackablePresets } from '../../lib/discountStack';
 import { ActionFeedback, SearchInput } from '../ui';
 import { rankDiscounts } from '../../lib/catalog-search';
 import { Tag, Gift, Star, DollarSign } from 'lucide-react';
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -29,7 +30,7 @@ function adminFetch(path, opts = {}) {
       ...opts.headers,
     },
     ...opts,
-  }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
+  }).then((r) => { if (!r.ok) throw new Error(requestReason("", r.status, opts.method)); return r.json(); });
 }
 
 function formatAmount(d) {

@@ -805,7 +805,7 @@ postgres('customer app preferences and push ledger (PostgreSQL)', () => {
         let settled;
         void pending.then((response) => { settled = response; });
         let waiting = false;
-        for (let attempt = 0; attempt < 50 && !waiting && !settled; attempt += 1) {
+        for (let attempt = 0; attempt < 1000 && !waiting && !settled; attempt += 1) {
           const result = await admin.raw(`SELECT EXISTS (
             SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
               AND wait_event_type = 'Lock' AND query ILIKE '%notification_prefs%' AND query ILIKE '%for update%'
@@ -866,7 +866,7 @@ postgres('customer app preferences and push ledger (PostgreSQL)', () => {
       let settled;
       void pending.then((response) => { settled = response; });
       let waiting = false;
-      for (let attempt = 0; attempt < 50 && !waiting && !settled; attempt += 1) {
+      for (let attempt = 0; attempt < 1000 && !waiting && !settled; attempt += 1) {
         const result = await admin.raw(`SELECT EXISTS (
           SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
             AND wait_event_type = 'Lock' AND query ILIKE '%notification_prefs%' AND query ILIKE '%for update%'

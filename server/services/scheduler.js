@@ -10292,8 +10292,8 @@ function initScheduledJobs() {
 
   // =========================================================================
   // DAILY 1:44AM — Promise age-out (owner 2026-11-16, "do these"). Dismisses,
-  // never deletes, an open promise nobody touched whose last date is 30 days
-  // old (promise-age-out.js), with one audit_log summary row per run that
+  // never deletes, a customer's open promise nobody touched whose last date is
+  // 30 days old; ours stay open (owner 2026-12-30) (promise-age-out.js), with one audit_log summary row per run that
   // closed something. Minute 44 of the 1am hour has no other job (#3208 rule).
   // runExclusive: a deploy overlap must not run two passes over the same
   // promises. A deploy that kills the run re-runs it: a second run finds

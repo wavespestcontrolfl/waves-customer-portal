@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { TierMark } from "../../components/admin/TierShield";
 import AdminLink from "../../components/admin/AdminLink";
 import { Button, CloseButton, Card, Select, buttonStyles } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const POLL_MS = 5000;
@@ -18,7 +19,7 @@ async function fetchLiveCalls(signal) {
     headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` },
     signal,
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new Error(requestReason("", response.status));
   const body = await response.json();
   return { enabled: body?.enabled !== false, calls: Array.isArray(body?.calls) ? body.calls : [] };
 }
@@ -533,7 +534,7 @@ function InlineBookPanel({
       });
       if (!res.ok) {
         if (res.status < 500) clearAttemptKey(slotScope);
-        setError(res.json?.error || `Booking failed (HTTP ${res.status})`);
+        setError(requestReason(res.json?.error, res.status, "POST"));
         return;
       }
       clearAttemptKey(slotScope);
@@ -599,7 +600,7 @@ function FlexBookPanel({
       });
       if (!res.ok) {
         if (res.status < 500) clearAttemptKey(flexScope);
-        setError(res.json?.error || `Flex booking failed (HTTP ${res.status})`);
+        setError(requestReason(res.json?.error, res.status, "POST"));
         return;
       }
       clearAttemptKey(flexScope);
@@ -730,7 +731,7 @@ function InlineQuotePanel({ callId, estimateId, preview, onClose, onSent }) {
         messageVersion: preview?.messageVersion,
         ...groupVersions,
       });
-      if (!res.ok) setError(res.json?.error || `Send failed (HTTP ${res.status})`);
+      if (!res.ok) setError(requestReason(res.json?.error, res.status, "POST"));
       else onSent(res.json);
     } catch {
       setError("Network error while sending quote.");
@@ -891,7 +892,7 @@ function QuickActionsBar({ call, onActionComplete }) {
     setQuoteError(null);
     try {
       const res = await fetchLiveEstimatePreview(call.id, state.openEst.id);
-      if (!res.ok) setQuoteError(res.json?.error || `Preview failed (HTTP ${res.status})`);
+      if (!res.ok) setQuoteError(requestReason(res.json?.error, res.status));
       else setQuotePreview({ ...res.json, id: res.json?.id || state.openEst.id });
     } catch {
       setQuoteError("Network error loading quote preview.");

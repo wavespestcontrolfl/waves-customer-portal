@@ -65,6 +65,8 @@ vi.mock("../../components/admin/AdminFollowThroughCards", async () => {
 const openMessages = vi.hoisted(() => vi.fn());
 vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({ useCustomerSms: () => openMessages }));
 
+const answer = async (name) => fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name }));
+
 describe("OwedTabV2", () => {
   it("paints only the latest response: a filter change while an earlier load is pending is not overwritten when the older reply lands", async () => {
     let releaseFirst;
@@ -225,10 +227,11 @@ describe("OwedTabV2", () => {
     render(<OwedTabV2 />);
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Done" })[0]).toBeInTheDocument());
     fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
+    await answer("Text");
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
     const patch = calls.find((c) => c.method === "PATCH");
     expect(patch.url).toContain("/admin/call-recordings/commitments/c1");
-    expect(patch.body).toEqual({ action: "fulfill" });
+    expect(patch.body).toEqual({ action: "fulfill", ending: "text" });
     expect(calls.filter((c) => c.url.includes("/commitments/open"))).toHaveLength(2);
   });
 
@@ -263,6 +266,7 @@ describe("OwedTabV2", () => {
     await waitFor(() => expect(resolvePendingRead).toBeTypeOf("function"));
 
     fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
+    await answer("Text");
     expect(await screen.findByRole("alert")).toHaveTextContent("Synthetic action failure");
 
     await act(async () => {
@@ -305,6 +309,7 @@ describe("OwedTabV2", () => {
     render(<OwedTabV2 />);
     await screen.findByText("Send the caller an estimate");
     fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
+    await answer("Text");
     expect(await screen.findByText("Synthetic action failure")).toBeInTheDocument();
 
     failRead = true;
@@ -321,6 +326,7 @@ describe("OwedTabV2", () => {
 
     failPatch = false;
     fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
+    await answer("Text");
     await waitFor(() => expect(screen.queryByText("Synthetic action failure")).toBeNull());
   });
 
@@ -351,16 +357,41 @@ describe("OwedTabV2", () => {
     expect(screen.getByText("Promise tracking is off")).toBeInTheDocument();
   });
 
-  it("asks before a promise is dismissed", async () => {
+  it("asks why before a promise is dismissed, and backing out changes nothing", async () => {
     render(<OwedTabV2 />);
     await screen.findByText("Send the caller an estimate");
-    const dismissed = () => globalThis.fetch.mock.calls.filter(([, options]) => String(options?.body).includes('"dismiss"'));
+    const patched = () => calls.filter((c) => c.method === "PATCH");
     fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]);
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("Dismiss “Send the caller an estimate”?");
-    expect(dismissed()).toHaveLength(0);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(dismissed()).toHaveLength(1));
+    expect(dialog).toHaveTextContent("Why is it not needed?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(patched()).toHaveLength(0);
+    fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]);
+    await answer("Customer said no");
+    await waitFor(() => expect(patched()).toHaveLength(1));
+    expect(patched()[0].body).toEqual({ action: "dismiss", ending: "customer_declined" });
+  });
+
+  it("moves a promise only with a new date and the customer told", async () => {
+    render(<OwedTabV2 />);
+    await screen.findByText("Send the caller an estimate");
+    fireEvent.click(screen.getAllByRole("button", { name: "Move" })[0]);
+    const dialog = await screen.findByRole("dialog");
+    const move = within(dialog).getByRole("button", { name: "Move" });
+    fireEvent.change(within(dialog).getByLabelText("New date"), { target: { value: "2099-01-05T10:00" } });
+    expect(move).toBeDisabled();
+    fireEvent.click(within(dialog).getByLabelText("Customer told"));
+    fireEvent.click(move);
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    expect(calls.find((c) => c.method === "PATCH").body).toEqual({ action: "move", due_at: "2099-01-05T15:00:00.000Z", customer_told: true });
+  });
+
+  it("offers no Move on a reschedule link, which sends itself", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ commitments: [{ ...rows()[0], kind: "send_reschedule_link" }], overdue_implicit_days: 3, enabled: true }) })));
+    render(<OwedTabV2 />);
+    await screen.findByRole("button", { name: "Done" });
+    expect(screen.queryByRole("button", { name: "Move" })).not.toBeInTheDocument();
   });
 
   it("lists what the portal closed on its own with the stored proof, and Reopen sends the reopen action at the row's version", async () => {

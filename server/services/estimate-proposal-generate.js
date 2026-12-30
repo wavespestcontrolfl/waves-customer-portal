@@ -492,8 +492,34 @@ function storedTotalConflict(recurring, storedAnnual, storedMonthly) {
   return null;
 }
 
-const priceToType = ({ label, annual }) => `Type the monthly price for ${label}.${annual > 0
-  ? ` The rough number is $${(annual / 12).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} a month. Check it first.` : ''}`;
+const MOST_PRICE_SENTENCES = 2;
+const monthlyMoney = (annual) => `$${(annual / 12).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const priceToType = ({ label, annual, site }) => `Type the monthly price for ${label}${site ? ` at ${site.name}` : ''}.${annual > 0
+  ? ` The rough number is ${monthlyMoney(annual)} a month. Check it first.` : ''}`;
+
+// What a person still has to price, one sentence each. More than two get one sentence and only the rough numbers.
+function pricesToType(lines, work) {
+  const monthly = lines.filter((line) => line.needsPrice);
+  const oneTime = work.filter((line) => line.needsPrice);
+  const each = [...monthly.map(priceToType), ...oneTime.map(({ label }) => `Type the price for ${label}.`)];
+  if (each.length <= MOST_PRICE_SENTENCES) return each;
+  const rough = monthly.filter((line) => line.annual > 0).map(({ label, site, annual }) => `${site ? `${site.name}, ` : ''}${label}: ${monthlyMoney(annual)}`);
+  return [`Type a price on each of the ${each.length} blank lines.`, ...(rough.length ? [`Rough monthly numbers to check first: ${rough.join('; ')}.`] : [])];
+}
+
+// A quote a bid started (bid-desk/draft-quote.js) waits for a person's price on every line, so nothing here is merged by
+// service or checked against a total: each site keeps its own lines, and one-time work comes in as unpriced corrective work.
+// Null for any other estimate, and once someone priced the quote in the estimator (its rows then carry no review mark).
+function bidQuoteLines(estimateData, taxabilityMap) {
+  const { bidRequest, result } = estimateData || {};
+  const rows = result?.recurring?.services || [];
+  if (!bidRequest || !rows.every(rowIsReviewGated)) return null;
+  const monthlyLines = rows.map((row) => ({ ...monthlyCommercialLine(row, { visits: row.visitsPerYear, gated: true, taxabilityMap }), site: row.site }));
+  const work = (bidRequest.oneTime || []).map(({ family, label }) => ({
+    family, label, amount: null, needsPrice: true, includes: [], taxable: commercialTaxableDefault(family, undefined, { taxabilityMap, oneTime: true }),
+  }));
+  return { programs: null, monthlyLines, correctiveWork: work.length ? work : null, warnings: [] };
+}
 
 // Engine recurring rows → draft programs. Only rows the engine actually
 // priced (perTreatment + visitsPerYear + annual) qualify — a row without a
@@ -1438,6 +1464,20 @@ function deriveResponsibilities(programs) {
   return lines.length ? lines.slice(0, 16) : null;
 }
 
+// A monetary draft is all-or-nothing across BOTH sides: installing
+// programs while the one-time side failed (or vice versa) would save an
+// itemization missing a priced charge and rewrite the authoritative
+// totals without it (pre-push codex P0).
+function monetaryLines(estimateData, estimate, taxabilityMap) {
+  const bidQuote = bidQuoteLines(estimateData, taxabilityMap);
+  if (bidQuote) return bidQuote;
+  const { programs, monthlyLines = [], warning } = derivePrograms(estimateData, estimate, taxabilityMap);
+  const { correctiveWork, warning: oneTimeWarning } = deriveCorrectiveWork(estimateData, estimate, taxabilityMap);
+  const warnings = [warning, oneTimeWarning].filter(Boolean);
+  if (warnings.length) return { programs: null, monthlyLines: [], correctiveWork: null, warnings };
+  return { programs, monthlyLines, correctiveWork, warnings };
+}
+
 /**
  * Draft structured-proposal sections derived from the estimate. Every key
  * is null when the estimate carries no data to derive it from; the builder
@@ -1488,16 +1528,9 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
     };
   }
   const taxabilityMap = await loadTaxabilityMap(database);
-  const { programs, monthlyLines = [], warning } = derivePrograms(estimateData, estimate, taxabilityMap);
-  const { correctiveWork, warning: oneTimeWarning } = deriveCorrectiveWork(estimateData, estimate, taxabilityMap);
-  // A monetary draft is all-or-nothing across BOTH sides: installing
-  // programs while the one-time side failed (or vice versa) would save an
-  // itemization missing a priced charge and rewrite the authoritative
-  // totals without it (pre-push codex P0).
-  const warnings = [warning, oneTimeWarning].filter(Boolean);
-  const monetaryOk = warnings.length === 0;
-  const out = monetaryOk ? { programs, monthlyLines, correctiveWork } : { programs: null, monthlyLines: [], correctiveWork: null };
-  const recurring = [...(out.programs || []), ...out.monthlyLines];
+  const out = monetaryLines(estimateData, estimate, taxabilityMap);
+  const recurring = [out.programs, out.monthlyLines].flat().filter(Boolean);
+  const oneTimeWork = [out.correctiveWork].flat().filter(Boolean);
   // Taxable generated items need a tax rate beside them — a synthesized
   // draft initializes the builder at 0%, and saving taxable programs at 0%
   // silently undercharges (codex 1A-ii r3). Resolution goes through the
@@ -1506,7 +1539,7 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
   // FL commercial default is its own documented pre-accept fallback) —
   // never a hardcoded authoritative rate (codex 1A-ii r3b). The operator
   // reviews/overrides it like every generated value.
-  const anyTaxable = [...recurring, ...(out.correctiveWork || [])].some((entry) => entry.taxable === true);
+  const anyTaxable = [...recurring, ...oneTimeWork].some((entry) => entry.taxable === true);
   const suggestedTaxRate = anyTaxable
     ? await resolveCommercialPrepayBaseRate(estimate.customer_id ?? estimate.customerId ?? null, {
       database, propertyId: estimate.property_id || estimate.propertyId || undefined,
@@ -1515,7 +1548,7 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
   return {
     propertyScope: derivePropertyScope(estimateData),
     programs: out.programs,
-    monthlyLines: out.monthlyLines.map(({ service, description, unitPrice, taxable, needsPrice }) => ({ family: service, description, unitPrice, taxable, needsPrice })),
+    monthlyLines: out.monthlyLines.map(({ service, description, unitPrice, taxable, needsPrice, site }) => ({ family: service, description, unitPrice, taxable, needsPrice, ...(site ? { site } : {}) })),
     correctiveWork: out.correctiveWork,
     customerResponsibilities: deriveResponsibilities(recurring),
     // Family → generated lines, so the builder can prune a deleted
@@ -1527,7 +1560,7 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
         .filter(([, lines]) => lines.length))
       : null,
     suggestedTaxRate,
-    warnings: [...warnings, ...out.monthlyLines.filter((line) => line.needsPrice).map(priceToType)],
+    warnings: [...out.warnings, ...pricesToType(out.monthlyLines, oneTimeWork)],
   };
 }
 

@@ -6,6 +6,7 @@ import { HoldUntilFresh, PhoneListLoading } from '../../hooks/usePhoneListReturn
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { CompactStatSummary } from './CompactStatSummary';
 import { formatETDateOnly } from '../../lib/timezone';
+import { requestReason } from '../../lib/requestReason';
 
 const GRASS_CHOICES = [
   { key: 'st_augustine', label: 'St. Augustine' },
@@ -152,7 +153,7 @@ async function readFieldAi(token) {
     fetch('/api/admin/field-ai/unconfirmed-grass-lawns', { headers: authHeaders(token) }),
   ]);
   const refused = answers.find((res) => !res.ok);
-  if (refused) throw Object.assign(new Error(`HTTP ${refused.status}`), { status: refused.status });
+  if (refused) throw Object.assign(new Error(requestReason("", refused.status)), { status: refused.status });
   const [board, grass] = await Promise.all(answers.map((res) => res.json()));
   return { board, grass };
 }
@@ -188,7 +189,7 @@ export default function FieldAiScoreboardTab({ token }) {
         setError(data.error || 'Customer address changed: the list was reloaded.');
         return;
       }
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, 'POST'));
       read.change((now) => ({ ...now, grass: { ...now.grass, unconfirmedCount: Math.max(0, now.grass.unconfirmedCount - 1), lawns: now.grass.lawns.filter((l) => l.customerId !== customerId) } }));
       // A read already under way still has this lawn: a newer one takes its place.
       if (!read.fresh) read.reread();

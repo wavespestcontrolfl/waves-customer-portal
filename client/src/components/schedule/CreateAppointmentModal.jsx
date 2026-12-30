@@ -73,6 +73,7 @@ import { askedTimeCreateFields } from './dayOnlyPromise';
 import { openEstimateLinkNotice } from './openEstimateLink';
 import { useLinkedEstimate } from './useLinkedEstimate';
 import { ReminderModalPanel } from './CalendarRemindersStrip';
+import { midSentence, requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // The booking form is portaled outside the admin shell. Use the dialog theme.
@@ -93,13 +94,13 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async r => {
     if (!r.ok) {
-      let message = `HTTP ${r.status}`;
+      let message = '';
       let parsedBody = null;
       try {
         parsedBody = await r.json();
         if (parsedBody?.error) message = parsedBody.error;
-      } catch { /* keep status fallback */ }
-      const err = new Error(message);
+      } catch { /* no reason in the answer */ }
+      const err = new Error(requestReason(message, r.status, options.method));
       // Structured payload for callers that adjudicate specific rejections
       // (e.g. the split-save duplicate-series recovery below).
       err.body = parsedBody;
@@ -1363,7 +1364,7 @@ export function submitFailureNotice({ firstError, created, total }) {
     return { toastText: created ? `${created} of ${total} appointment series saved. ${SAVE_FORM_MOVED_TEXT}.` : SAVE_FORM_MOVED_TEXT, alertText: null };
   }
   const lead = created > 0
-    ? `${created} of ${total} appointment series created. ${firstError.label} failed: ${firstError.message}.`
+    ? `${created} of ${total} appointment series created. ${firstError.label} failed: ${midSentence(firstError.message)}.`
     : `Failed: ${firstError.message}`;
   const tail = created > 0 ? ' Click Save to retry the rest.' : '';
   return { toastText: null, alertText: lead + tail };

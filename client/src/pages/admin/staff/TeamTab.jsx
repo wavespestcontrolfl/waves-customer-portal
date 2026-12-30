@@ -10,6 +10,7 @@ import { ANY_WIDTH, API_BASE, KeptReadFailed, adminFetch, errMessage, readStaffP
 import { CapabilitiesDialog, DeactivateStaffDialog, EarningsDialog, HireStaffDialog } from "./TeamDialogs";
 import { TechnicianFormDialog, visitWarningText } from "./TeamForm";
 import { TeamRoster } from "./TeamRoster";
+import { requestReason } from "../../../lib/requestReason";
 
 // ═══════════════════════════════════════════════════════════════════
 // TEAM TAB — Manage technicians
@@ -95,12 +96,12 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
         },
       );
       if (!res.ok) {
-        let detail = `HTTP ${res.status}`;
+        let detail = "";
         try {
           const body = await res.json();
           if (body?.error) detail = body.error;
         } catch { /* non-JSON error */ }
-        throw new Error(detail);
+        throw new Error(requestReason(detail, res.status, "POST"));
       }
       showToast("Photo uploaded");
       load();

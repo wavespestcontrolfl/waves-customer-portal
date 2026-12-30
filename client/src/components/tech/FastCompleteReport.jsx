@@ -8,6 +8,7 @@
 // FastCompleteSheet.jsx composes them with the products and the /complete
 // submit it shares with the re-service sheet.
 import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { thenTryAgain } from '../../lib/requestReason';
 import TapBar from './TapBar';
 import { BillLeftContext, Chip, ChoiceSection, PickedCard } from './FastCompleteParts';
 import { useBlogPostSearch } from '../schedule/BlogPostPicker';
@@ -1108,7 +1109,7 @@ export function FollowupBooking({ suggestion, base, request }) {
           : `Follow-up booked for ${day}. It stays pending until the office confirms it.`,
       });
     } catch (err) {
-      setState({ status: 'failed', message: `${err?.message || 'The follow-up could not be booked.'} Try again.` });
+      setState({ status: 'failed', message: thenTryAgain(err?.message || 'The follow-up could not be booked.') });
     }
   };
   return (

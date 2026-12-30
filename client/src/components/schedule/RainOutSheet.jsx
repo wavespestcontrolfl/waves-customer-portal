@@ -23,6 +23,7 @@ import AvailabilityStrip from './AvailabilityStrip';
 import ChoiceButtons, { TEXT_CHOICES } from './ChoiceButtons';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import RouteShiftNotice from './RouteShiftNotice';
+import { midSentence, requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -778,7 +779,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
         body: JSON.stringify({ reasonCode: reason }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, 'POST'));
       const result = summarizeCustomerPickResult(data, { first });
       if (result.needsAttention) {
         setCommitted(true);
@@ -816,7 +817,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(ERROR_COPY[data.error] || data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(ERROR_COPY[data.error] || data.error, res.status, 'POST'));
       // Shared reading of the commit result (lib/quickMoveResult.js): what moved,
       // who was texted, which stops need follow-up.
       const result = summarizeQuickMoveResult(data, { notify, display: selected.display });
@@ -924,7 +925,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
 
           {routeLoadError && (
             <div role="alert" className={ALERT_BOX}>
-              {`Could not refresh the rest of the route for this reason (${routeLoadError}). This stop alone still works.`}
+              {`Could not refresh the rest of the route for this reason (${midSentence(routeLoadError)}). This stop alone still works.`}
               <Button className="mt-2 w-full" onClick={() => setRouteRetry((n) => n + 1)}>Retry</Button>
             </div>
           )}

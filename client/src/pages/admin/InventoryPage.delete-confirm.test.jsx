@@ -91,7 +91,7 @@ describe('deleting a product', () => {
     deleteReply = response({ error: 'relation "products_catalog" does not exist' }, 500);
     const dialog = await askToDeleteProduct();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete product' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('HTTP 500');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The server had a problem. This may have gone through, so check first.');
     expect(dialog).not.toHaveTextContent('products_catalog');
   });
 });

@@ -59,6 +59,7 @@ import {
 } from "../../components/ui";
 import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
 import { lostCallRows, lostCallsHeadline } from "../../lib/teamHeadlines";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -75,7 +76,7 @@ function adminFetch(path, options = {}) {
       const unknown = data?.unknown_placeholders?.length
         ? `: ${data.unknown_placeholders.map((key) => `{${key}}`).join(", ")}`
         : "";
-      throw Object.assign(new Error(`${data?.error || `HTTP ${r.status}`}${unknown}`), { status: r.status });
+      throw Object.assign(new Error(`${requestReason(data?.error, r.status, options.method)}${unknown}`), { status: r.status });
     }
     return data;
   });

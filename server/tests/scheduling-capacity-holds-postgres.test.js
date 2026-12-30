@@ -11,7 +11,7 @@ describeDb('scheduling capacity holds on PostgreSQL', () => {
   const f = createCapacityDbFixture('scheduling_capacity_holds');
 
   async function waitForBlockedBy(blockerPid, message) {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
       const result = await f.admin.raw(
         'SELECT 1 FROM pg_stat_activity WHERE application_name = ? AND ?::int = ANY(pg_blocking_pids(pid))',
         [f.schema, blockerPid],

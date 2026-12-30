@@ -6,6 +6,7 @@
  */
 import { adminFetch } from "../../../lib/adminFetch";
 import { isGateOffAnswer, isSendComms } from "./offerLogic";
+import { requestReason } from "../../../lib/requestReason";
 
 // Every offer answer is JSON, and a call that uses its answer names what that answer must carry (`accepts`). A
 // success whose body cannot be read, or does not carry it, says nothing sure about what the server did, so it throws
@@ -21,7 +22,7 @@ async function offerRequest(path, options = {}, accepts = () => true) {
     read = false;
   }
   if (!r.ok || !read || !accepts(body)) {
-    const err = new Error(r.ok ? "The answer could not be read. Try again." : body?.error || body?.message || `HTTP ${r.status}`);
+    const err = new Error(r.ok ? "The answer could not be read. Try again." : requestReason(body?.error || body?.message, r.status, options?.method));
     err.status = r.status;
     err.body = body;
     throw err;

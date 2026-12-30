@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { READ_FAULT, SAVE_FAULT, requestReason } from './requestReason';
+import { READ_FAULT, SAVE_FAULT, midSentence, requestReason, thenTryAgain } from './requestReason';
 
 describe('requestReason', () => {
   it("keeps the server's own reason", () => {
@@ -12,5 +12,14 @@ describe('requestReason', () => {
   });
   it('a refusal with no reason says so, with the code', () => {
     expect(requestReason('', 422, 'PUT')).toBe('The server turned this down and gave no reason (422).');
+  });
+  it('an answer that arrived but could not be read says that, never that the server refused', () => {
+    expect(requestReason(undefined, 200)).toBe('The answer could not be read.');
+  });
+  it('fits inside a longer sentence, and never says both "check first" and "Try again."', () => {
+    expect(`Refresh failed: ${midSentence(READ_FAULT)}. Showing 24 hours.`).toBe('Refresh failed: The server had a problem. Try again. Showing 24 hours.');
+    expect(thenTryAgain('The visit is closed')).toBe('The visit is closed. Try again.');
+    expect(thenTryAgain(READ_FAULT)).toBe(READ_FAULT);
+    expect(thenTryAgain(SAVE_FAULT)).toBe(SAVE_FAULT);
   });
 });

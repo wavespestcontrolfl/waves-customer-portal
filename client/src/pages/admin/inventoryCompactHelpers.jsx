@@ -10,6 +10,7 @@ import { swipeHold } from "../../components/admin/PageSwipe";
 import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select, cn,
 } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 export function adminFetch(path, options = {}) {
@@ -25,7 +26,7 @@ export function adminFetch(path, options = {}) {
       // status. Callers branch on status, code and details, never on the message.
       return r.json().catch(() => null).then((body) => {
         const reason = r.status < 500 && typeof body?.error === "string" ? body.error : "";
-        throw Object.assign(new Error(reason || `HTTP ${r.status}`), { status: r.status, code: body?.code, details: body });
+        throw Object.assign(new Error(requestReason(reason, r.status, options.method)), { status: r.status, code: body?.code, details: body });
       });
     }
     return r.json();

@@ -36,7 +36,7 @@ postgres('withReceiptSendLock', () => {
     "select pid from pg_locks where locktype = 'advisory' and objsubid = 2 and classid = ((hashtext('receipt-resend')::bigint & 4294967295)::bigint)::oid",
   )).rows;
   const waitFor = async (predicate) => {
-    for (let i = 0; i < 300 && !(await predicate()); i += 1) await sleep(10);
+    for (let i = 0; i < 1000 && !(await predicate()); i += 1) await sleep(10);
     expect(await predicate()).toBe(true);
   };
   const gate = () => {

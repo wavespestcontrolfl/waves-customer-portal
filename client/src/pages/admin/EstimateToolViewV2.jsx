@@ -124,6 +124,7 @@ const SCOPE_STALE_NOTICE = "The business type changed. Run Property Lookup again
 import { computeProvisionalState, provisionalSummary } from "../../utils/estimateProvisional";
 import { footerJob } from "@estimate-termite-scope";
 import { leadServiceAddress } from "../../utils/format-address";
+import { requestReason } from "../../lib/requestReason";
 
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -3584,7 +3585,7 @@ function EstimateToolViewV2({
           },
         );
         const d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        if (!r.ok) throw new Error(requestReason(d.error, r.status));
         if (cancelled) return;
         if (refreshing && JSON.stringify(formRef.current) !== observedForm) {
           loadedEstimateRefresh.current = estimateRefresh;
@@ -3688,7 +3689,7 @@ function EstimateToolViewV2({
         const d = await r.json().catch(() => ({}));
         if (cancelled) return;
         if (!r.ok) {
-          setMoveSeed({ moveId, status: "error", data: null, droppedDiscountLabel: "", error: d.error || `HTTP ${r.status}`, estimateId: d.code === "estimate_exists" ? d.estimateId || null : null });
+          setMoveSeed({ moveId, status: "error", data: null, droppedDiscountLabel: "", error: requestReason(d.error, r.status), estimateId: d.code === "estimate_exists" ? d.estimateId || null : null });
           return;
         }
         const { form: seeded, droppedDiscountLabel } = moveEstimateForm(d, {

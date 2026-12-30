@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Bid drafting: reads a bid's PDFs once and returns what the agency asks for, each with its page. The model sees only the
+ * Bid drafting: reads a bid's files (draft-files.js) once and returns what the agency asks for, each with its page. The model sees only the
  * agency's documents, never the Bid kit or any company fact: draft-view.js fills the answers from the kit in code, so an
  * answer is a signed-off kit item or something a person typed, never the model's guess.
  */
@@ -10,7 +10,8 @@ const { PDFDocument } = require('pdf-lib');
 const MODELS = require('../../config/models');
 const { dispatchWithFallback } = require('../llm/call');
 const catalog = require('../../../shared/bid-kit-catalog.cjs');
-const { SERVICE_KEYS } = require('./draft-quote');
+const { SERVICE_KEYS, ONE_TIME_FAMILIES } = require('./draft-quote');
+const { toPdf, plainName } = require('./draft-files');
 
 const MAX_PAGES = 120; // about $2 for one read at the flagship's price (owner 2026-12-30: "$1 to $2 per bid")
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -51,9 +52,16 @@ const SCHEMA = object({
   },
   scope: object({
     client_name: text,
-    property_address: text,
-    ...Object.fromEntries(SIZES.map((key) => [key, number])),
-    services: { type: 'array', items: object({ service: { type: 'string', enum: SERVICE_KEYS }, visits_per_year: number }) },
+    sites: {
+      type: 'array',
+      items: object({
+        name: text,
+        address: text,
+        ...Object.fromEntries(SIZES.map((key) => [key, number])),
+        services: { type: 'array', items: object({ service: { type: 'string', enum: SERVICE_KEYS }, visits_per_year: number }) },
+      }),
+    },
+    one_time: { type: 'array', items: object({ family: { type: 'string', enum: ONE_TIME_FAMILIES }, work: text, site: text }) },
     other_work: { type: 'array', items: text },
     not_our_work: { type: 'array', items: text },
   }),
@@ -76,10 +84,13 @@ A later addendum replaces what an earlier document says: list only the rule that
 document is the file's number from the list you are given; page is the page's place in that PDF, counting its first page as 1, never the printed page number. quote is the exact words that show it, at most 25 words. Leave out anything you cannot quote.
 
 scope: the work asked for. A number that is not written is null: never estimate it or work it out from another one.
-- client_name: the community, business or agency the work is for, not the manager who wrote. property_address: the work site, with city, state and ZIP when written. Use "" when not written.
+- client_name: the community, business or agency the work is for, not the manager who wrote. Use "" when not written.
+- sites: one entry for each place that is priced or listed by itself, such as each address in a site list, in their order. A community, a campus or one address is one site. Never add up sites and never leave one out.
+- name: what they call the site. address: where it is, with city, state and ZIP when written. Use "" when not written. Every size is that site's own.
 - turf_sqft: the lawn area to be treated (1 acre is 43,560 square feet). building_sqft: floor area. lot_sqft: total land.
-- services: only repeating programs asked for. lawn is fertilizer, weed control and lawn insect treatment. visits_per_year only when stated.
-- other_work: pest, termite, rodent, lawn or tree treatment asked for that is not one of those programs, such as one-time work, termite pre-treatment or trenching, rodent trapping or sealing. Never list it in services.
+- services: only the repeating programs asked for at that site. lawn is fertilizer, weed control and lawn insect treatment. visits_per_year only when stated. A program asked for at two frequencies, such as monthly inside and quarterly outside, is two entries.
+- one_time: pest, termite, rodent, mosquito, lawn or tree treatment done once or for a set number of applications, such as termite pre-treatment for new construction, a mole cricket application, rodent trapping or sealing. work: a short plain name with its amount when written, at most 15 words, such as "Mole cricket treatment, 42 acres". site: the name of the site it is for when there is more than one, or "". Never list it in services.
+- other_work: pest, termite, rodent, lawn or tree treatment asked for that fits neither.
 - not_our_work: mowing, irrigation, mulch, trimming and other landscaping.`;
 
 // Files with the same bytes are read (and paid for) once; two files that only share a name and size are both read. A name
@@ -88,10 +99,18 @@ function distinct(files) {
   const byHash = new Map();
   for (const { name, data, attachment_id: id } of files) {
     const hash = createHash('sha256').update(data).digest('hex');
-    if (!byHash.has(hash)) byHash.set(hash, { name: catalog.detectTaxId(name, { fileName: true }) ? `File ${byHash.size + 1}.pdf` : name, data, attachment_ids: [] });
+    if (!byHash.has(hash)) byHash.set(hash, { name: catalog.detectTaxId(name, { fileName: true }) ? plainName(name, byHash.size + 1) : name, data, attachment_ids: [] });
     if (id) byHash.get(hash).attachment_ids.push(id);
   }
   return [...byHash.values()];
+}
+
+async function asPdf(file) {
+  try {
+    return await toPdf(file);
+  } catch {
+    throw new DraftReadError(`${file.name} could not be opened. Take it off, or save it as a PDF and add that.`);
+  }
 }
 
 async function pageCount(file) {
@@ -102,8 +121,10 @@ async function pageCount(file) {
   }
 }
 
-/** Each file with its page count; refuses a set that is too big to read for the price the owner agreed to. */
-async function countPages(files) {
+/** Each file as a PDF with its page count; refuses a set that is too big to read for the price the owner agreed to. */
+async function countPages(given) {
+  const files = [];
+  for (const file of given) files.push(await asPdf(file));
   if (files.reduce((sum, file) => sum + file.data.length, 0) > MAX_BYTES) throw new DraftReadError('These files are over 20 MB together. Take one off.');
   const counted = [];
   for (const file of files) counted.push({ ...file, pages: await pageCount(file) });
@@ -119,11 +140,12 @@ const clean = (value, max) => {
 const slug = (value) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
 const numbersIn = (value) => String(value).match(/\d[\d,.]*/g)?.map((n) => n.replace(/[,.]+$/, '').replace(/,/g, '')) || [];
 
-// The cited place, or nulls when it is not a page of these files (the page then shows no number instead of a wrong one).
+// The cited place, or nulls when it is not a page of these files (the page then shows no number instead of a wrong one). An
+// email, a Word or an Excel file has no pages of its own, so only the file is named.
 function placeOf(entry, documents) {
   const file = documents[entry.document - 1];
   const ok = file && Number.isInteger(entry.page) && entry.page >= 1 && entry.page <= file.pages;
-  return { document: ok ? entry.document : null, page: ok ? entry.page : null, quote: clean(entry.quote, 400) };
+  return { document: ok ? entry.document : null, page: ok && !file.words ? entry.page : null, quote: clean(entry.quote, 400) };
 }
 
 // A drafted answer may carry only numbers the documents were quoted on; anything else is dropped and a person writes it.
@@ -162,7 +184,9 @@ function scopeOf(scope) {
   if (!scope) return null;
   const list = (lines) => lines.map((line) => clean(line, 120)).filter(Boolean).slice(0, 12);
   return {
-    ...scope, client_name: clean(scope.client_name, 100), property_address: clean(scope.property_address, 200),
+    client_name: clean(scope.client_name, 100),
+    sites: scope.sites.map((site) => ({ ...site, name: clean(site.name, 100), address: clean(site.address, 200) })),
+    one_time: scope.one_time.map((line) => ({ ...line, work: clean(line.work, 120), site: clean(line.site, 100) })).filter((line) => line.work),
     other_work: list(scope.other_work), not_our_work: list(scope.not_our_work),
   };
 }
@@ -187,7 +211,7 @@ function normalize(reply, documents) {
   const rules = reply.rules
     .map((entry) => ({ kind: entry.kind, label: clean(entry.label, 120), value: clean(entry.value, 300), required: entry.required, ...placeOf(entry, documents) }))
     .filter((rule) => rule.label && rule.value);
-  return { documents: documents.map(({ name, pages, attachment_ids: ids }) => ({ name, pages, attachment_ids: ids || [] })), requirements: [...requirements.values()], rules, scope: scopeOf(reply.scope) };
+  return { documents: documents.map(({ name, pages, words, attachment_ids: ids }) => ({ name, pages, attachment_ids: ids || [], ...(words ? { words } : {}) })), requirements: [...requirements.values()], rules, scope: scopeOf(reply.scope) };
 }
 
 function rejectReply({ json }) {

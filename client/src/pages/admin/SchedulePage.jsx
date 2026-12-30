@@ -323,6 +323,7 @@ import { productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
 import { remapRestoredActionLabels } from "../../lib/protocol-action-renames";
 import { tankCoverageLines, tankFillLines } from "./protocolTankOptions";
+import { midSentence, requestReason } from "../../lib/requestReason";
 import { onceDrySide, reentryMoved, reentryProductsOf, reentryShown } from "../../lib/fast-complete-wrap-up";
 // The marker under "Time on site" on a completed visit (server timeOnSite.evidence).
 const TIME_ON_SITE_SOURCE_LABEL = {
@@ -900,7 +901,7 @@ function adminFetch(path, options = {}) {
       // "HTTP 409" string breaks that routing.
       let body = null;
       try { body = await r.json(); } catch { /* non-JSON error */ }
-      const err = new Error(body?.error || `HTTP ${r.status}`);
+      const err = new Error(requestReason(body?.error, r.status, options.method));
       err.status = r.status;
       if (body) {
         err.body = body;
@@ -945,7 +946,7 @@ async function generateAiReport(payload) {
     /* non-JSON body */
   }
   if (!r.ok) {
-    const detail = body?.error || `HTTP ${r.status}`;
+    const detail = requestReason(body?.error, r.status);
     const err = new Error(detail);
     err.status = r.status;
     throw err;
@@ -4007,7 +4008,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           }
         } catch (patchErr) {
           showScheduleSaveNotice(
-            `Appointment saved, but the time-on-site correction failed: ${patchErr.message}. Reopen the appointment to retry it.`,
+            `Appointment saved, but the time-on-site correction failed: ${midSentence(patchErr.message)}. Reopen the appointment to retry it.`,
           );
         }
       }
@@ -4034,7 +4035,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           });
         } catch (patchErr) {
           showScheduleSaveNotice(
-            `Appointment saved, but the re-entry correction failed: ${patchErr.message}. Reopen the appointment to retry it.`,
+            `Appointment saved, but the re-entry correction failed: ${midSentence(patchErr.message)}. Reopen the appointment to retry it.`,
           );
         }
       }

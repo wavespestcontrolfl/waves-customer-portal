@@ -9,6 +9,7 @@ import KeptRows from "../../components/admin/KeptRows";
 import useKeptRead from "../../hooks/useKeptRead";
 import { PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import PoolCustomers from "./PoolCustomers";
+import { requestReason } from "../../lib/requestReason";
 
 // Builders (admin only, read only). Which builders pull permits in unincorporated Manatee County, so the owner can pitch
 // pre-slab termite treatment. Pool builders come first. Nothing here is sent to anyone and no AI is used.
@@ -25,7 +26,7 @@ async function api(path) {
   const res = await adminFetch(`/admin/prospects${path}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw Object.assign(new Error(body.error || `HTTP ${res.status}`), { status: res.status });
+    throw Object.assign(new Error(requestReason(body.error, res.status)), { status: res.status });
   }
   return res.json().catch(() => { throw new Error("The answer could not be read."); });
 }

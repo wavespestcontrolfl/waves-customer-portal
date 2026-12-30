@@ -151,7 +151,7 @@ describe('Referrals: Overview and Settings', () => {
     open('settings');
     expect(await screen.findByLabelText('Referral link starts with')).toHaveValue('https://example.test/r/');
     expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'Program active' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Program active' })).toBeChecked();
     expect(page()).not.toHaveTextContent(/Cooldown days|Auto credit/);
     expect(screen.getByLabelText('Minimum payout ($)')).toHaveValue(10);
   });

@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render as renderPlain, screen, waitFor, within } fr
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../utils/admin-fetch';
-import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, LongDriveEvidence, NameSpellingEvidence, NewNumberEvidence, PhoneYesEvidence } from './TriageInboxTabV2';
+import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, LongDriveEvidence, NameSpellingEvidence, NewNumberEvidence, PhoneYesEvidence, visitWhenText } from './TriageInboxTabV2';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 
@@ -885,7 +885,7 @@ describe('ConfirmEvidence — dispute recovery task', () => {
       follow_up_plan: { scheduled_date: '2026-10-09', window_start: '10:00:00' },
     }} />);
     expect(screen.getByText('Promised follow-up:')).toBeInTheDocument();
-    expect(screen.getByText(/Visit 2 was promised for 2026-10-09 at 10:00/)).toBeInTheDocument();
+    expect(screen.getByText(/Visit 2 was promised for Fri, Oct 9, 10:00 AM/)).toBeInTheDocument();
   });
 });
 
@@ -1010,12 +1010,26 @@ describe('street-level address hold card', () => {
     visit_link: '/admin/dispatch?tab=schedule&date=2026-10-05&appointment=visit-1',
   };
 
-  it('ConfirmEvidence shows the form address, the visit, the instruction and an Open visit link', () => {
+  it('ConfirmEvidence shows the form address, the visit and an Open visit link', () => {
     render(<ConfirmEvidence payload={holdPayload} />);
     expect(screen.getByText('Form address:').parentElement).toHaveTextContent('1234 Sample Newbuild Trl, Parrish, FL, 34219');
-    expect(screen.getByText('Visit:').parentElement).toHaveTextContent('2026-10-05 13:00');
-    expect(screen.getByText(/Confirm, correct, or cancel the visit to close this\./)).toBeInTheDocument();
+    expect(screen.getByText('Visit:').parentElement).toHaveTextContent('Visit: Mon, Oct 5, 1:00 PM');
+    expect(screen.queryByText('To resolve:')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open visit' })).toHaveAttribute('href', holdPayload.visit_link);
+  });
+
+  it.each([['2027-01-13 13:00', 'Wed, Jan 13, 1:00 PM'], ['2026-07-04 00:30', 'Sat, Jul 4, 12:30 AM'], ['2027-01-13', 'Wed, Jan 13'], ['Mon Oct 5, 1 PM', 'Mon Oct 5, 1 PM'], [null, '']])('writes the visit slot %s as "%s"', (when, text) => {
+    expect(visitWhenText(when)).toBe(text);
+  });
+
+  it('names a held address apart from an ordinary AI booking, and leaves out a missing call summary', async () => {
+    const card = (id, payload) => ({ ...ordinary, id, first_name: id, last_name: 'Card', reason_code: 'outbound_booking_review', summary: null, payload: JSON.stringify(payload) });
+    adminFetch.mockImplementation(async () => ({ items: [card('Hold', holdPayload), card('Plain', { scheduled_service_id: 'visit-2' })], counts: { open: 2, resolved: 0, dismissed: 0 } }));
+    render(<TriageInboxTabV2 />);
+    const of = async (name) => within((await screen.findByText(name)).closest('.py-4'));
+    expect((await of('Hold Card')).getByText('Address not confirmed')).toBeInTheDocument();
+    expect((await of('Plain Card')).getByText('Booking not confirmed')).toBeInTheDocument();
+    expect(screen.queryByText(/No summary/)).not.toBeInTheDocument();
   });
 
   it('does not render a link that leaves the admin app', () => {
@@ -1154,7 +1168,7 @@ describe('street-level address hold: office confirm', () => {
     render(<TriageInboxTabV2 isAdmin />);
     const card = (await screen.findByText('Hold Card')).closest('.py-4');
     fireEvent.click(within(card).getByRole('button', { name: /confirm address/i }));
-    expect(await screen.findByText('Visit: 2026-10-12 14:00')).toBeInTheDocument();
+    expect(await screen.findByText('Visit: Mon, Oct 12, 2:00 PM')).toBeInTheDocument();
     expect(screen.queryByText(/Mon Oct 5, 1 PM/)).not.toBeInTheDocument();
   });
 

@@ -4,6 +4,7 @@ import { Button } from "../../../components/ui";
 import { getAdminUser } from "../../../lib/adminAuth";
 import { formatETDate, formatETDateOnly, formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays } from "../../../lib/staffTimeDate";
+import { requestReason } from "../../../lib/requestReason";
 
 export const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Fallback only when the API does not supply defaultLaborRate (company_financials / pricing_config).
@@ -38,7 +39,7 @@ export function adminFetch(path, opts = {}) {
     if (!r.ok) {
       // The message stays "HTTP <status>"; the status and the server's JSON
       // body ride along for callers that show the server's own reason.
-      const error = new Error(`HTTP ${r.status}`);
+      const error = new Error(requestReason("", r.status, opts.method));
       error.status = r.status;
       try {
         error.data = typeof r.json === "function" ? await r.json() : null;

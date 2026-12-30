@@ -1301,10 +1301,9 @@ async function recordCallCommitments({
 
 // On a call from a job applicant or a vendor, what
 // the office promised (an interview, a call back, "come by Monday") is not a
-// customer promise. Stored as kind 'other', which is in neither SLA_KINDS (the
-// pager) nor PROMPT_KINDS (the implicit deadline), and with no stated due_at
-// (the daily overdue watchdog judges any Waves row whose due_at passed, whatever
-// its kind). The stated time moves into the description, so staff still read it.
+// customer promise. Stored as kind 'other', which is not in SLA_KINDS (the
+// pager), and with no stated due_at. It still falls due on the Owed tab like any
+// 'other' promise, and quietCallSql keeps it out of the pagers. The stated time moves into the description, so staff still read it.
 // Customer-party rows and every other nature are returned untouched.
 function asThirdPartyPromise(item) {
   if (!item || item.party === 'customer') return item;
@@ -4011,16 +4010,18 @@ async function listLapsedAssociationCloses(conn) {
 // watcher's grace), a report or paperwork within 24 hours too (owner
 // 2026-12-28), a callback by the end of the call's ET day (the
 // end-of-day unworked digest), a confirmation within
-// OVERDUE_IMPLICIT_DAYS. Follow-up visits and
-// scheduling without a date are not judged this way — they wait for the
-// office to set a time. The clock starts at the call for an AI row and at
+// OVERDUE_IMPLICIT_DAYS. Every other promise has a date too (owner
+// 2026-12-30, "there needs to be a due date"): a technician follow-up within
+// 24 hours, a visit to schedule and anything else within OVERDUE_IMPLICIT_DAYS.
+// Only a promised reschedule link has none: its own worker sends it. The
+// clock starts at the call for an AI row and at
 // the moment it was recorded for a human one (a promise the office adds to
 // a weeks-old call is not overdue the instant it is typed).
 // `effectiveDueSql` is the same rule for the queue's SQL ordering.
 const OVERDUE_IMPLICIT_DAYS = 3;
 const OVERDUE_IMPLICIT_ESTIMATE_HOURS = 24;
-const DAY_KINDS = ['send_estimate', 'send_report', 'send_paperwork'];
-const PROMPT_KINDS = new Set(['send_estimate', 'send_appointment_confirmation', 'callback', 'send_report', 'send_paperwork']);
+const DAY_KINDS = ['send_estimate', 'send_report', 'send_paperwork', 'technician_follow_up'];
+const PROMPT_KINDS = new Set([...DAY_KINDS, 'send_appointment_confirmation', 'callback', 'schedule_visit', 'other']);
 
 // The first ET midnight after `date`.
 function endOfETDay(date) {
@@ -4210,7 +4211,7 @@ async function listOpenCommitments(conn, { party = null, kind = null, kinds = nu
       conn.raw(`${quietCallSql('cl')} as quiet_call`),
     );
   // Only whether the caller's number is the customer's own leaves here, never the number on file.
-  return rows.map(({ customer_phone: onFile, ...r }) => ({ ...normalizeRow(r), overdue: isOverdue(r, now),
+  return rows.map(({ customer_phone: onFile, ...r }) => ({ ...normalizeRow(r), overdue: isOverdue(r, now), effective_due_at: overdueAt(r),
     phone_on_file: Boolean(phoneDigits(onFile)) && phoneDigits(onFile) === phoneDigits(r.phone || contactPhoneOf(r)) }));
 }
 
@@ -4473,16 +4474,13 @@ const HUMAN_ACTIONS = new Set(['confirm', 'dismiss', 'fulfill', 'reopen', 'edit'
 // PATCH while the card gate is off, SMS actions — gets them recorded here,
 // so a card reopened after a gate rollback is not closed again by the
 // conversation that fulfilled it before.
-async function applyHumanUpdate(conn, id, { action, description, due_at, note, reviewedBy, renewalAudit = true, expectedAt = null } = {}) {
+async function applyHumanUpdate(conn, id, { action, description, due_at, note, reviewedBy, ending = null, dueType = 'floor', renewalAudit = true, expectedAt = null } = {}) {
   if (!HUMAN_ACTIONS.has(action)) throw Object.assign(new Error(`Unknown commitment action: ${action}`), { status: 400 });
   // The row update and its renewal boundary commit together: a refresh
   // running between them would close a reopened callback on the old
   // conversation, and a failed audit insert would leave the boundary
   // missing for good. Callers that pass the plain connection get one
   // transaction here; a caller's own transaction is reused as is.
-  if (renewalAudit && ['reopen', 'edit'].includes(action) && !conn.isTransaction && typeof conn.transaction === 'function') {
-    return conn.transaction((trx) => applyHumanUpdate(trx, id, { action, description, due_at, note, reviewedBy, renewalAudit, expectedAt }));
-  }
   // A dismiss or fulfill recorded straight on the ledger is an explicit
   // office verdict for a send_reschedule_link commitment (see the branch
   // below) — reconciling the promise's own outbox rows has to land in the
@@ -4490,25 +4488,20 @@ async function applyHumanUpdate(conn, id, { action, description, due_at, note, r
   // right after could read the commitment as open again before that
   // reconciliation ever ran (reschedule-link-promises.retireAttemptsOnLedgerVerdict's
   // own doc comment has the full reasoning). Gated on renewalAudit for the
-  // same reason as the reopen/edit wrap above, not because the flag means
+  // same reason as the reopen/edit case above, not because the flag means
   // anything for this kind: settleParkedPromiseCard already runs inside its
   // OWN transaction and passes renewalAudit: false specifically so this
   // never opens a second, nested one around a connection its caller already
   // committed to reusing as-is.
-  if (renewalAudit && ['dismiss', 'fulfill'].includes(action) && !conn.isTransaction && typeof conn.transaction === 'function') {
-    return conn.transaction((trx) => applyHumanUpdate(trx, id, { action, description, due_at, note, reviewedBy, renewalAudit, expectedAt }));
-  }
   // A Confirm recorded on the ledger can ALSO be the office verdict that
   // revives a send_reschedule_link commitment's generation (see the
   // linkPromiseConfirm branch below) — that write has to land in the SAME
-  // transaction as the human_state flip, for the identical reason the
-  // reopen/edit and dismiss/fulfill wraps above exist: a separate write
+  // transaction as the human_state flip, for the identical reason as
+  // the two above: a separate write
   // racing a concurrent sweep pass could act on a state this transaction is
-  // about to change out from under it. Its own condition, independent of
-  // the reopen/edit wrap, so an ordinary callback Confirm (which needs none
-  // of this) never pays for a transaction it doesn't use.
-  if (renewalAudit && action === 'confirm' && !conn.isTransaction && typeof conn.transaction === 'function') {
-    return conn.transaction((trx) => applyHumanUpdate(trx, id, { action, description, due_at, note, reviewedBy, renewalAudit, expectedAt }));
+  // about to change out from under it.
+  if (renewalAudit && !conn.isTransaction && typeof conn.transaction === 'function') {
+    return conn.transaction((trx) => applyHumanUpdate(trx, id, { action, description, due_at, note, reviewedBy, ending, dueType, renewalAudit, expectedAt }));
   }
   // Locked: the edit is classified (restated or not) against the row the
   // update will overwrite, never a snapshot another save has since changed.
@@ -4578,12 +4571,14 @@ async function applyHumanUpdate(conn, id, { action, description, due_at, note, r
     case 'dismiss':
       patch.human_state = 'dismissed';
       patch.status = 'dismissed';
+      // Why it was not needed (promise-endings.js), kept beside any proof it carried.
+      if (ending) patch.fulfillment = conn.raw("?::jsonb || CASE WHEN fulfillment IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('prior', fulfillment) END", [JSON.stringify({ kind: 'not_needed', basis: 'dismissed_by_office', reason: ending })]);
       break;
     case 'fulfill':
       patch.human_state = 'confirmed';
       patch.status = 'fulfilled';
       patch.fulfilled_at = new Date();
-      patch.fulfillment = JSON.stringify({ kind: 'manual', basis: 'marked_done_by_office', matched_at: new Date().toISOString(), note: note || null });
+      patch.fulfillment = JSON.stringify({ kind: 'manual', basis: 'marked_done_by_office', matched_at: new Date().toISOString(), note: note || null, ...(ending ? { how: ending } : {}) });
       break;
     case 'reopen':
       patch.human_state = 'confirmed';
@@ -4604,8 +4599,9 @@ async function applyHumanUpdate(conn, id, { action, description, due_at, note, r
         patch.due_at = parsed;
         patch.due_basis = parsed ? 'stated' : null;
         // An office-entered time does not carry the model's original
-        // deadline classification. Default it to the safe send floor.
-        patch.due_type = parsed ? 'floor' : null;
+        // deadline classification. Default it to the safe send floor; a move
+        // (promise-endings.js) names the day it is due by.
+        patch.due_type = parsed ? dueType : null;
         if (before?.kind === 'send_reschedule_link' && before.party === 'waves') {
           const subject = parseRescheduleSubject(before.subject);
           const marked = subject && typeof subject === 'object' ? { ...subject } : {};

@@ -7,6 +7,7 @@ import {
 } from "../../components/ui";
 import { MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
 import { CredentialList, TYPE_LABELS, customersSeeIt } from "./compliance/CredentialList";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -21,7 +22,7 @@ async function adminFetch(path, options = {}) {
     ...options,
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  if (!response.ok) throw new Error(requestReason(body.error, response.status, options.method));
   return body;
 }
 

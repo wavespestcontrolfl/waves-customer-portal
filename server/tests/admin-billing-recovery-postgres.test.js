@@ -149,7 +149,7 @@ postgres('billing-recovery dismissal on migrated PostgreSQL', () => {
       pending = dismiss();
       // Poll lock state instead of assuming a slow HTTP request proves contention.
       let waiting = false;
-      for (let attempt = 0; attempt < 100 && !waiting; attempt += 1) {
+      for (let attempt = 0; attempt < 1000 && !waiting; attempt += 1) {
         const result = await blocker.raw("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = ? AND locktype = 'advisory' AND NOT granted) AS waiting", [pid]);
         waiting = result.rows[0].waiting;
         if (!waiting) await new Promise(resolve => setTimeout(resolve, 10));

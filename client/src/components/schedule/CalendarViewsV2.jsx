@@ -20,6 +20,7 @@ import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './ser
 import useKeptRead from '../../hooks/useKeptRead';
 import KeptRoom from '../KeptRoom';
 import { blankMonth, GridHold } from './calendarWaiting';
+import { requestReason } from '../../lib/requestReason';
 
 function minutesToLabelMonth(min) {
   const h24 = Math.floor(min / 60);
@@ -47,7 +48,7 @@ function adminFetch(path, options = {}) {
     if (r.status === 401) { window.location.href = '/admin/login'; throw new Error('Session expired'); }
     if (!r.ok) {
       const text = await r.text().catch(() => '');
-      throw Object.assign(new Error(text || `HTTP ${r.status}`), { status: r.status });
+      throw Object.assign(new Error(requestReason(text, r.status, options.method)), { status: r.status });
     }
     return r.json();
   });

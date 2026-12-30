@@ -11,6 +11,7 @@ import {
   Select,
 } from "../../components/ui";
 import PricingRow from "../../components/admin/PricingRow";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -26,7 +27,7 @@ const af = (p, o = {}) =>
     // A 401/429/500 JSON body is not data — throw so the callers' catch
     // blocks render their error state instead of a blank table.
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(body.error, r.status, o.method));
     return body;
   });
 

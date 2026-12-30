@@ -55,6 +55,7 @@ import {
   buttonStyles,
   cn,
 } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const ANY_WIDTH = { anyWidth: true };
@@ -82,7 +83,7 @@ function adminFetch(path, options = {}) {
     // Reject on any non-2xx so save handlers hit their catch instead of showing
     // "saved" on a 403/500 (the body carries the server's error message).
     if (!r.ok) {
-      throw Object.assign(new Error(data?.error || `Request failed (${r.status})`), { status: r.status });
+      throw Object.assign(new Error(requestReason(data?.error, r.status, options.method)), { status: r.status });
     }
     return data;
   });

@@ -72,6 +72,18 @@ it("keeps an added file on the list when its read fails, and drops it when one s
   expect(screen.queryByText("scope.pdf")).not.toBeInTheDocument();
 });
 
+it("lists the email with the files, names what it cannot open, and cites a Word file by name", () => {
+  show({ status: "none", files: [{ id: "e1", name: "Email, Dec 21.txt" }, { id: "w1", name: "PWS.docx" }], unreadable: ["plans.zip"] });
+  expect(screen.getByRole("button", { name: "Remove Email, Dec 21" })).toBeInTheDocument();
+  expect(screen.getByText("Draft cannot open plans.zip. Add it as a PDF.")).toBeInTheDocument();
+  cleanup();
+  show({ status: "none", files: [], unreadable: ["plans.zip", "old.doc"] });
+  expect(screen.getByText("Draft cannot open plans.zip, old.doc. Add them as PDFs.")).toBeInTheDocument();
+  cleanup();
+  show(ready({ documents: [{ name: "PWS.docx", pages: 4, words: true, attachment_ids: ["a1"] }], missing: [{ id: "price:visit", name: "Price per visit", fact: "", step: "price", document: 1, page: null }] }));
+  expect(screen.getByText("PWS.docx")).toBeInTheDocument();
+});
+
 it("offers Draft again when a new file came in, and warns about a file that was added by hand", () => {
   show(ready({ files: [...FILES, { id: "a9", name: "addendum.pdf" }], documents: [{ name: "rfq.pdf", pages: 14, attachment_ids: ["a1"] }, { name: "scope.pdf", pages: 2, attachment_ids: [] }], rules: [{ label: "Turn in", value: "Online", document: 2, page: 1 }] }));
   expect(screen.getByRole("button", { name: "Draft" })).toBeInTheDocument();

@@ -73,7 +73,7 @@ describe('Manual Adjustment applies a draft once', () => {
     const showToast = await openAdjustment();
     enterAmount('5');
     apply();
-    await waitFor(() => expect(showToast).toHaveBeenCalledWith('Failed: HTTP 502'));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('Failed: The server had a problem. This may have gone through, so check first.'));
     expect(screen.getByLabelText(/^Amount/)).toHaveValue(5);
     apply();
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('Inventory adjusted'));

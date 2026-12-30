@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { apiErrorMessage } from './seriesMove';
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const MENU_EDGE_GAP = 8;
@@ -116,7 +117,7 @@ export default function InlineTechPicker({ serviceId, currentTechId, technicians
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ technicianId: techId || null }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason("", res.status, 'PUT'));
       onAssigned?.(techId);
       onClose();
     } catch (e) {

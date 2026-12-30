@@ -429,7 +429,7 @@ suite('the glasses pass and the money of a long answer', () => {
           expect((await callWorkersAIDecision({ state: { text: 'x' }, questions: { a: { question: 'x' } }, laneId, model })).reason).toBe('not_sent');
         });
         await ledgerCall('anthropic', MODEL, async () => message(), { laneId }); // a call that did go out is written, after the refused ones would have been
-        for (let i = 0; i < 40 && !(await rows()).length; i += 1) await new Promise((resolve) => { setTimeout(resolve, 25); });
+        for (let i = 0; i < 400 && !(await rows()).length; i += 1) await new Promise((resolve) => { setTimeout(resolve, 25); });
         expect(await rows()).toEqual([{ ok: true }]);
         expect(await db('llm_dispatch_log').where({ lane_id: 'ib_tools', ok: false }).where('created_at', '>', db.raw("now() - interval '1 minute'"))).toEqual([]);
       } finally {

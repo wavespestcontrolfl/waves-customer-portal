@@ -54,6 +54,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { bindStaffSocketTokenExpiry, subscribeAdminTokenRefresh } from '../lib/adminAuth';
+import { requestReason } from '../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const DISPATCH_LOCATION_FRESH_MS = 24 * 60 * 60 * 1000;
@@ -335,7 +336,7 @@ export function useDispatchBoard() {
       const res = await fetch(`${API_BASE}/admin/dispatch/board`, {
         headers: adminAuthHeaders(),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason("", res.status));
       const data = await res.json();
       // A newer load started while this one was pending: its response is
       // the fresher server reading, so this one applies nothing.

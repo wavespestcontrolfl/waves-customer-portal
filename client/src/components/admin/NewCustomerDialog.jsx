@@ -12,6 +12,7 @@ import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
   Field, Input, Select, Textarea, inputStyles, useConfirmDialog, useUiDensity,
 } from "../ui";
+import { requestReason } from "../../lib/requestReason";
 
 const EMPTY_FORM = {
   firstName: "", lastName: "", phone: "", email: "",
@@ -184,7 +185,7 @@ export default function NewCustomerDialog({ onClose, onCreated, initialValues = 
       const r = await adminFetch("/admin/customers", { method: "POST", body: { ...requestBody(form), ...flags } });
       const body = await r.json().catch(() => ({}));
       if (PHONE_MATCH_CODES.has(body.code)) return setPhoneMatch(body);
-      if (!r.ok) throw new Error(body.message || body.error || `HTTP ${r.status}`);
+      if (!r.ok) throw new Error(requestReason(body.message || body.error, r.status, "POST"));
       onCreated(body);
       onClose();
     } catch (err) {

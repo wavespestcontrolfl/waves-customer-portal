@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
 import useKeptRead from "../../../hooks/useKeptRead";
+import { requestReason } from "../../../lib/requestReason";
 
 export const API = "/api/admin/compliance-v2";
 export const fmtDay = (value) => formatETDateOnly(value) || value || "";
@@ -22,7 +23,7 @@ export function useFetch(url, token, deps = []) {
     setError(null);
     fetch(url, { headers: headers(token) })
       .then(async (response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (!response.ok) throw new Error(requestReason("", response.status));
         return response.json();
       })
       .then((body) => { if (isLatest()) setData(body); })
@@ -44,7 +45,7 @@ export function useKeptFetch(url, token) {
   const [retrying, setRetrying] = useState(false);
   const read = useKeptRead(`compliance:${url}`, async () => {
     const response = await fetch(url, { headers: headers(token) });
-    if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error(requestReason("", response.status)), { status: response.status });
     return response.json();
   }, { anyWidth: true });
   const { reread } = read;
@@ -101,7 +102,7 @@ export function useRecordSender(token, reload, onClose) {
       const response = await fetch(target, { headers: headers(token), ...init });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body?.error || `HTTP ${response.status}`);
+        throw new Error(requestReason(body?.error, response.status, init.method));
       }
       dirtyRef.current = true;
       reload();

@@ -35,6 +35,7 @@ import { ChartFigures } from "../../components/dashboard/chartPrimitives";
 import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
 import { campaignHeadline, quizHeadline, reactionsHeadline } from "../../lib/salesHeadlines";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
+import { requestReason } from "../../lib/requestReason";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function formatEtDateTime(value) {
   if (!value) return "";
@@ -107,7 +108,7 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(data?.error || `HTTP ${r.status}`), { status: r.status, code: data?.code, detail: data });
+    if (!r.ok) throw Object.assign(new Error(requestReason(data?.error, r.status, options.method)), { status: r.status, code: data?.code, detail: data });
     return data;
   });
 }

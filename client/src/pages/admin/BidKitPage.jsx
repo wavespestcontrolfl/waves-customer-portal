@@ -10,6 +10,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from "../../lib/timezone";
 import { ITEM_BY_KEY, STATUS_LABEL, SIGN_OFF_REFUSAL, LIMIT_DOLLAR_KEYS, WORKERS_COMP_VALUES, PUBLIC_OR_PRIVATE, REFERENCE_DETAIL_KEYS } from "@bid-kit-catalog";
+import { requestReason } from "../../lib/requestReason";
 
 // Bid kit (admin only). The papers and facts every government bid asks for. Nothing here is public and
 // nothing is sent to anyone. A status comes from the server; a sign-off belongs to the version of the item you looked at,
@@ -54,7 +55,7 @@ class ApiError extends Error {
 async function api(path, options = {}) {
   const res = await adminFetch(`/admin/bid-kit${path}`, options);
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(body.error || `HTTP ${res.status}`, res.status, Boolean(body.error) && (res.status < 500 || body.nothingSaved === true));
+  if (!res.ok) throw new ApiError(requestReason(body.error, res.status, options?.method), res.status, Boolean(body.error) && (res.status < 500 || body.nothingSaved === true));
   return body;
 }
 

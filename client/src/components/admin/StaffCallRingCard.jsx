@@ -4,10 +4,11 @@ import { ActionFeedback, Badge, Card, CardBody, Switch } from "../../components/
 import KeptRoom from "../KeptRoom";
 import useKeptRead from "../../hooks/useKeptRead";
 import KeptRows from "./KeptRows";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const staffRingHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`, "Content-Type": "application/json" });
-async function parseJsonOrThrow(r) { const body = await r.json().catch(() => null); if (!r.ok) throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { status: r.status }); return body; }
+async function parseJsonOrThrow(r, method) { const body = await r.json().catch(() => null); if (!r.ok) throw Object.assign(new Error(requestReason(body?.error, r.status, method)), { status: r.status }); return body; }
 function staffRingSummary(staffList) {
   if (staffList.length === 0) return "No staff forwarding numbers configured.";
   const active = staffList.filter((m) => m.enabled).map((m) => m.label);
@@ -37,7 +38,7 @@ function StaffCallRingRow({ member, busy, onToggle }) {
 }
 
 export default function StaffCallRingCard() {
-  const read = useKeptRead("settings:staff-ring", () => fetch(`${API_BASE}/admin/settings/call-routing/staff-ring`, { headers: staffRingHeaders() }).then(parseJsonOrThrow), { anyWidth: true });
+  const read = useKeptRead("settings:staff-ring", () => fetch(`${API_BASE}/admin/settings/call-routing/staff-ring`, { headers: staffRingHeaders() }).then((r) => parseJsonOrThrow(r)), { anyWidth: true });
   const staffRing = read.value;
   const [error, setError] = useState("");
   const [savingPhone, setSavingPhone] = useState(null);
@@ -51,7 +52,7 @@ export default function StaffCallRingCard() {
     try {
       const r = await fetch(`${API_BASE}/admin/settings/call-routing/staff-ring`, {
         method: "PUT", headers: staffRingHeaders(), body: JSON.stringify({ phone: member.phone, enabled: nextEnabled }),
-      }).then(parseJsonOrThrow);
+      }).then((answer) => parseJsonOrThrow(answer, "PUT"));
       read.change(() => r);
       notify(nextEnabled ? `${member.label} turned on for calls` : `${member.label} paused for calls`);
     } catch (e) { setError(e.message || "Couldn't update staff call ring."); } finally { setSavingPhone(null); }

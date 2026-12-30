@@ -23,6 +23,7 @@ import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import HeldLinesPanel, { HeldLinesChip, useHeldLines } from "./HeldLinesPanel";
 import { fmtMoney } from "../../lib/money";
 import { formatPhone } from "../../lib/formatPhone";
+import { etDatetimeLocalToISO, formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 
 const STATUS_TABS = [
   { key: "open", label: "Open" },
@@ -73,6 +74,7 @@ const REASON_LABELS = {
   name_email_mismatch: "Name / email mismatch",
   not_confirmed: "Time not confirmed",
   booking_long_drive: "Long drive",
+  outbound_booking_review: "Booking not confirmed",
   confirmed_without_start_time: "Confirmed, no start time",
   low_confidence: "Low confidence",
   address_recovered: "Address recovered — read back",
@@ -109,7 +111,7 @@ const occupancyLabel = (v) => OCCUPANCY_LABELS[v] || v || "unknown";
 const RENTER_CARD_START = "The renter agreed this time with staff";
 function cardSynopsis({ summary, lead_synopsis: lead, call_summary: call }) {
   if (summary?.startsWith(RENTER_CARD_START)) return summary;
-  return lead || call || summary || "No summary available.";
+  return lead || call || summary || "";
 }
 
 // Correction evidence the call processor attaches to address/email review
@@ -146,6 +148,15 @@ function textNumberRows(p, livePhone) {
     { label: "Account phone now", value: livePhone || "no primary phone" },
     atCall && { label: "Account phone at the call", value: atCall },
   ];
+}
+
+// The server sends a visit's slot as "2027-01-13 13:00" (Eastern), or the day alone when it has no time.
+const VISIT_DAY = { weekday: "short", month: "short", day: "numeric" };
+export function visitWhenText(when) {
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(when)) {
+    return formatETDateTime(etDatetimeLocalToISO(when.replace(" ", "T")), { ...VISIT_DAY, hour: "numeric", minute: "2-digit" });
+  }
+  return formatETDateOnly(when, VISIT_DAY) || when || "";
 }
 
 export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = null, livePhone }) {
@@ -288,14 +299,13 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     // booked with the primary — book both, not just the recovered primary.
     p.follow_up_plan && (p.follow_up_plan.scheduled_date || p.follow_up_plan.window_start) && {
       label: "Promised follow-up",
-      value: `Visit 2 was promised${p.follow_up_plan.scheduled_date ? ` for ${String(p.follow_up_plan.scheduled_date).slice(0, 10)}` : ""}${p.follow_up_plan.window_start ? ` at ${String(p.follow_up_plan.window_start).slice(0, 5)}` : ""} — book it with the primary appointment.`,
+      value: `Visit 2 was promised for ${visitWhenText([p.follow_up_plan.scheduled_date?.slice(0, 10), p.follow_up_plan.window_start?.slice(0, 5)].filter(Boolean).join(" "))} — book it with the primary appointment.`,
     },
     // Street-level address hold: the visit is booked pending on the address the
     // lead typed into their web form (Google matched only the street). It is
     // settled by the visit itself, so the card shows what to confirm and where.
     p.street_level_address && p.address_on_file && { label: "Form address", value: `${p.address_on_file} — Google matched the street only` },
-    p.street_level_address && p.visit_when && { label: "Visit", value: p.visit_when },
-    p.street_level_address && { label: "To resolve", value: "Confirm, correct, or cancel the visit to close this." },
+    p.street_level_address && p.visit_when && { label: "Visit", value: visitWhenText(p.visit_when) },
     // A same-call visit the dispute retained on the caller's number: the
     // work is to correct THAT appointment's address, not to book another.
     // …after a DENIED call the visit is to be cancelled or reviewed, never
@@ -695,8 +705,10 @@ const ADMIN_RESOLVE_REASONS = new Set(["missing_first_name", "family_account_can
 const conflictText = (err) => (err.code && err.code !== "STALE_CARD_VERSION"
   ? err.message : "This card changed since it loaded — review the refreshed card before marking it handled.");
 
-function reasonLabel(code) {
+function reasonLabel(code, payload) {
   if (!code) return "Needs review";
+  // A street-level address hold shares its code with every other booking the AI phone took.
+  if (code === "outbound_booking_review" && parsePayload(payload)?.street_level_address) return "Address not confirmed";
   return REASON_LABELS[code] || code.replace(/_/g, " ");
 }
 
@@ -1032,7 +1044,7 @@ export function holdReadBackView(item) {
     // Always show the LIVE address when there is one (it is what the confirm submits), labelled when
     // it differs from the one captured at booking.
     showCurrentLabel: !!live && normAddressLine(live) !== normAddressLine(captured),
-    visitWhen: payload.visit_when || "",
+    visitWhen: visitWhenText(payload.visit_when),
     addressLoaded: !!live,
   };
 }
@@ -1705,7 +1717,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-14 font-medium text-zinc-900 truncate">{callerName(item)}</span>
                           <Badge tone={item.severity === "blocking" ? "alert" : "neutral"}>
-                            {reasonLabel(item.reason_code)}
+                            {reasonLabel(item.reason_code, item.payload)}
                           </Badge>
                           {item.resolution_source === "auto" && (
                             <Badge tone="neutral">Auto-closed</Badge>
@@ -1825,7 +1837,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                       )}
                     </div>
 
-                    <p className="text-14 text-ink-secondary mt-2 whitespace-pre-wrap line-clamp-6">{synopsis}</p>
+                    <p className="text-14 text-ink-secondary mt-2 whitespace-pre-wrap line-clamp-6 empty:hidden">{synopsis}</p>
 
                     {React.createElement(EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence, { payload: item.payload, reasonCode: item.reason_code, openCustomerIds: item.owed_customer_open_ids, livePhone: item.customer_phone, isOpenView, isAdmin, canSave: item.can_save_contact_note === true, canAttach: item.can_attach_contact === true, canNewCustomer: item.can_new_customer === true, busy: actioning === busyKey, onSave: () => saveContactNote(item), onAttach: (customerId, role) => attachContact(item, customerId, role), onNewCustomer: () => newCustomerFromCard(item), onChanged: () => load(status), callPrepay: item.call_prepay || null, onAcceptPrepay: () => acceptCallPrepay(item), tapFor: item, onAcceptPhoneYes: (token) => acceptCallPhoneYes(item, token) })}
                     {<ClosedNoTextAction item={item} onLineCanText={() => setLineCanTextFor(item)} />}

@@ -36,6 +36,7 @@ import useOutreachPipeline from "./useOutreachPipeline";
 import { reviewSlides } from "./review-slides";
 import { formatETDateOnly } from "../../lib/timezone";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
+import { midSentence, requestReason } from "../../lib/requestReason";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -54,11 +55,11 @@ function adminFetch(path, options = {}) {
         throw new Error(
           r.ok
             ? "Unexpected non-JSON response from server"
-            : `HTTP ${r.status}`,
+            : requestReason("", r.status, options.method),
         );
       }
     }
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(data.error, r.status, options.method));
     return data;
   });
 }
@@ -1128,7 +1129,7 @@ function Dashboard({
           className="flex flex-wrap items-center justify-between gap-[8px] p-[12px] text-ui-body text-alert-fg"
         >
           <span>
-            Scans could not be loaded: {analyticsError}.
+            Scans could not be loaded: {midSentence(analyticsError)}.
             {analytics ? " Showing the last numbers loaded." : ""}
           </span>
           <Button onClick={onRetryAnalytics}>Retry</Button>

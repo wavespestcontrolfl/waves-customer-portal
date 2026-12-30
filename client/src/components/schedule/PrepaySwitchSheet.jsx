@@ -37,6 +37,7 @@ import { Button, CloseButton, useConfirmDialog } from '../ui';
 import MobilePaymentSheet from './MobilePaymentSheet';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { holdReloadWhileSending, registerReloadHold } from '../../lib/reloadHolds';
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -55,10 +56,10 @@ function adminFetch(path, options = {}) {
     },
   }).then(async (r) => {
     if (!r.ok) {
-      let msg = `HTTP ${r.status}`;
+      let msg = '';
       let body = null;
-      try { body = await r.json(); msg = body?.error || msg; } catch { /* keep status */ }
-      const err = new Error(msg);
+      try { body = await r.json(); msg = body?.error; } catch { /* no reason in the answer */ }
+      const err = new Error(requestReason(msg, r.status, options.method));
       // Structured refusals (the noticed renewal amount 409) ride along.
       if (body && typeof body === 'object') err.body = body;
       // A status means the SERVER answered — the request definitively did not

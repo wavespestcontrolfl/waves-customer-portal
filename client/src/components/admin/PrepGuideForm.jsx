@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { SearchInput } from "../ui/SearchInput";
 import { renderWithDidYouMean } from "./DidYouMean";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
 import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import MoreMatches from "./MoreMatches";
@@ -61,6 +61,7 @@ function customerName(customer) {
 // `guide` is a prep guide row (pestType) or a how-to guide row (steps). A
 // how-to guide goes by email only (owner 2026-11-20): it has no page a text
 // could link to, so `onInsertSteps` puts its steps in the draft instead.
+// The one customer who matches is picked (owner 2026-12-30). A sound-alike never is: that stays a question.
 export default function PrepGuideForm({ active, guide, initialSearch = "", initialChannel = "both", onSendingChange, onInsertSteps }) {
   const formId = useId();
   const howTo = Array.isArray(guide.steps);
@@ -74,6 +75,7 @@ export default function PrepGuideForm({ active, guide, initialSearch = "", initi
   const sendInFlight = useRef(false);
 
   const { results, loading: searching, failed: searchFailed, status, paging } = useCustomerSuggestions(search, active && !selected);
+  useEffect(() => { if (status === "done" && results.length === 1 && paging.total <= 1 && !results[0].approximate) setSelected(results[0]); }, [status, results, paging.total]);
 
   const handleSend = async (event) => {
     event.preventDefault();
@@ -85,8 +87,7 @@ export default function PrepGuideForm({ active, guide, initialSearch = "", initi
     try {
       const [path, body] = again
         ? [again.path, { customerId: selected.id }]
-        : howTo
-        ? ["send-howto", { customerId: selected.id, guideKey: guide.key.replace(/^howto:/, "") }]
+        : howTo ? ["send-howto", { customerId: selected.id, guideKey: guide.key.replace(/^howto:/, "") }]
         : ["send-prep", { customerId: selected.id, pestType: guide.pestType, channel }];
       const response = await adminFetch(`/admin/communications/${path}`, { method: "POST", body });
       const data = await response.json();

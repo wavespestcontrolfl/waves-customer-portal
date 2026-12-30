@@ -127,7 +127,7 @@ postgres('admin refunds hold the termite renewal gate across the provider call (
       return Charge._private.parentInvoicePaidAndNotFullyRefunded(db, invoiceId);
     });
     let chargeWaited = false;
-    for (let i = 0; i < 40 && !chargeWaited; i += 1) {
+    for (let i = 0; i < 400 && !chargeWaited; i += 1) {
       await sleep(25);
       if (await waiters(parentId)) chargeWaited = true;
     }

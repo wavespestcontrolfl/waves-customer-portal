@@ -9,6 +9,7 @@ import { readLastList, startLastList } from "../../../lib/adminReadCache";
 import { TimesheetTab } from "./TimesheetTab";
 import { ApprovalsWeekDetail } from "./ApprovalsWeekDetail";
 import { ANY_WIDTH, API_BASE, STATUS_TONE, StatList, adminFetch, errMessage, fmt, fmtPct, sentenceCase, weekWords } from "./staffShared";
+import { requestReason } from "../../../lib/requestReason";
 
 // Minutes from the server as hours; a missing value counts as none.
 const hours = (minutes) => (parseFloat(minutes) || 0) / 60;
@@ -291,7 +292,7 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
       });
       if (!r.ok) {
         const body = await r.json().catch(() => null);
-        throw new Error(body?.error || `HTTP ${r.status}`);
+        throw new Error(requestReason(body?.error, r.status));
       }
       const url = URL.createObjectURL(await r.blob());
       const a = document.createElement("a");

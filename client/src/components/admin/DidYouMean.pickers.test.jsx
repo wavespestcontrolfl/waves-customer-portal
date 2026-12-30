@@ -51,6 +51,23 @@ describe('PrepGuideForm customer picker', () => {
   });
 });
 
+describe('PrepGuideForm with one match', () => {
+  const guide = { pestType: 'flea', name: 'Flea treatment' };
+  const show = (customers) => { stubCustomers(customers); render(<PrepGuideForm active guide={guide} initialSearch="Orlan" onSendingChange={() => {}} />); };
+  it('picks the one customer who matches, and Change customer starts a new search', async () => {
+    show([exact]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change customer' }));
+    expect(screen.getByRole('searchbox', { name: 'Search customer' })).toHaveValue('');
+    expect(screen.queryByText('Orlan Stompf')).toBeNull();
+  });
+  it.each([['two match', [exact, { ...exact, id: 'e2', lastName: 'Stomp' }]], ['the one row only sounds alike', [sound]]])('waits for a tap when %s', async (_when, customers) => {
+    show(customers);
+    await screen.findByRole('button', { name: new RegExp(customers[0].lastName) });
+    expect(screen.queryByRole('button', { name: 'Change customer' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send email and text' })).toBeDisabled();
+  });
+});
+
 describe('PrepGuideForm how-to guide', () => {
   it('emails the guide with no channel choice, and offers the steps for the draft instead', async () => {
     const fetcher = stubCustomers([exact]);

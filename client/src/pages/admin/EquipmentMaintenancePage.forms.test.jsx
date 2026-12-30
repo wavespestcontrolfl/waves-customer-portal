@@ -27,7 +27,7 @@ describe('EquipmentMaintenancePage forms surface a failed save', () => {
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={onDone} />);
     fireEvent.change(screen.getByLabelText('Task *'), { target: { value: 'Oil change' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Save failed: HTTP 500/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Save failed: The server had a problem. This may have gone through, so check first./);
     expect(onDone).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Task *')).toHaveValue('Oil change');
     expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();

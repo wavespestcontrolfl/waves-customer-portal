@@ -70,7 +70,7 @@ export function evaluateTechRaiseDrafts(raisableLines, drafts) {
 function QuickReasonPicker({ row, reasonStr, onChange, disabled }) {
   return (
     <>
-      <div style={{ display: 'flex', overflowX: 'auto', gap: 6, marginBottom: 6, padding: 4 }}>
+      <div className="u-edge-fade" style={{ display: 'flex', overflowX: 'auto', gap: 6, marginBottom: 6, padding: 4 }}>
         {QUICK_REASONS.map((chip) => {
           const active = reasonStr.trim() === chip;
           return (

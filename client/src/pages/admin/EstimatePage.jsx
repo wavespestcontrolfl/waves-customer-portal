@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { createPortal } from "react-dom";
 import useIsMobile from "../../hooks/useIsMobile";
+import { requestReason } from "../../lib/requestReason";
 
 
 /* ── theme tokens ───────────────────────────────────────────── */
@@ -52,7 +53,7 @@ function adminFetch(path, options = {}) {
       ...(options.headers || {}),
     },
   }).then((r) => {
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason("", r.status, options.method));
     return r.json();
   });
 }

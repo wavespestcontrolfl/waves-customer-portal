@@ -123,7 +123,7 @@ function PestPhotoFigure({ photo, name, wide }) {
 export function PestPhotoStrip({ photos, name }) {
   if (!photos?.length) return null;
   return (
-    <div className="flex min-w-0 snap-x snap-proximity gap-3 overflow-x-auto">
+    <div className="u-edge-fade flex min-w-0 snap-x snap-proximity gap-3 overflow-x-auto">
       {photos.map((photo) => <PestPhotoFigure key={photo.id} photo={photo} name={name} wide={photos.length === 1} />)}
     </div>
   );

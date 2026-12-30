@@ -935,6 +935,8 @@ function productLimits(product) {
 
 // The dry hours a label asks for. dryWarnOnly is the same line for a warning only (auto-dispatch never reads it).
 const labelDry = (rule) => (rule?.dryBeforeRain || rule?.dryWarnOnly)?.hours;
+// The most dry hours a rule asks for, the label's or the 24 Waves asks of a sprayed weed killer (`wavesDry`).
+const mostDry = (rule) => Math.max(...[labelDry(rule), rule?.wavesDry?.hours].map((hours) => hours || 0));
 
 // The Waves rule gives a dry time to a tank spray whose label gives none (plan step 2: a label's "no spraying during
 // rain" line covers the start hour only), unless the label waters it in or the catalog states an interval. A dust, a
@@ -962,7 +964,7 @@ function longestDryNeed(products, { labelSources = {}, rainRules }) {
     const review = reviewedWeather(product, labelSources[product.id]);
     if (review && !review.verified) return longest;
     const limits = judgedLimits(product, review);
-    const hours = Math.max(labelDry(rule) || 0, limits.rainFreeHours || 0, wavesDryRule(product, rule, limits, rainRules)?.hours || 0);
+    const hours = Math.max(mostDry(rule), limits.rainFreeHours || 0, wavesDryRule(product, rule, limits, rainRules)?.hours || 0);
     return hours > (longest?.hours || 0) ? { hours, product: product.name } : longest;
   }, null);
 }
@@ -1034,6 +1036,15 @@ function dayHighRows(hourly, startRow) {
   const through = Math.max(parseETDateTime(`${day}T17:00`).getTime(), from);
   const needed = Math.floor((through - from) / 3600000) + 1;
   return { rows, complete: Array.from({ length: needed }, (_, i) => from + i * 3600000).every((t) => have.has(t)) };
+}
+// A rule's temperature lines: the label's heat line, the Waves one (atrazine and Dismiss under 85°F) and the label's cold line.
+function temperatureLines({ heat, wavesHeat, cold } = {}, hourly, startRow) {
+  const line = (source, value, breaks, text, rest) => ({ ...rest, key: 'temperatureF', kind: 'temperature', source, value, breaks, text: (v, at) => `${v}°F at ${at}. ${sentence(text)}` });
+  return [
+    heat && line('label', heat.aboveF, (v, l) => v > l, heat.text, { ...(heat.dayHigh ? dayHighRows(hourly, startRow) : {}), action: heat.action }),
+    wavesHeat && line('Waves rule', wavesHeat.underF, (v, l) => v >= l, `only under ${wavesHeat.underF}°F`),
+    cold && line('label', cold.belowF, (v, l) => v < l, cold.text, { low: true }),
+  ].filter(Boolean);
 }
 // Tech heat line (owner 2026-10-31): today's visits only, the same two hours. A warning beside the spray check; it
 // feeds no verdict, hold, readiness chip or dose.
@@ -1125,11 +1136,10 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
   // one kind of job (Cyper TC: on-grade termite sprays) needs a service on the visit that names it; a label with a line
   // for each use (LESCO Crosscheck Plus: 10 mph on-grade termite, 15 mph else) lists them stricter first.
   const siteLimitChecks = (limits, rule, productId) => {
-    const { heat } = rule || {};
     const services = rainRules.services?.[productId] || [];
     const wind = [].concat(rule?.wind || []).find((line) => !line.services || services.some((s) => line.services.test(s))) || null;
     return [
-      ...(heat ? [{ ...(heat.dayHigh ? dayHighRows(hourly, startRow) : {}), key: 'temperatureF', kind: 'temperature', source: 'label', action: heat.action, value: heat.aboveF, breaks: (v, l) => v > l, text: (v, at) => `${v}°F at ${at}. ${sentence(heat.text)}` }] : []),
+      ...temperatureLines(rule || {}, hourly, startRow),
       ...(wind ? [{ key: 'windMph', kind: 'wind', source: 'label', value: wind.mph, breaks: wind.orMore ? (v, l) => v >= l : (v, l) => v > l, text: (v, at, dir) => `${v} mph wind${windFrom(dir)} at ${at}. ${sentence(wind.text || `no spraying above ${wind.mph} mph`)}` }] : []),
       ...LIMIT_CHECKS.filter((c) => limits[c.limit] != null).map((c) => ({
         ...c, source: 'product limit', value: limits[c.limit], low: c.limit === 'minTempF', text: (v, at, dir) => SITE_TEXT[c.limit](v, at, limits[c.limit], dir),
@@ -1160,6 +1170,9 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
         rows: startRows, complete: true, gapIsUnknown: false, label: 'rain', source: 'label', at: startAt, action: 'Apply it after the storm passes, or on another day.',
         text: 'Do not apply before heavy rain.',
       }),
+      // The 24 hours Waves asks of a sprayed weed killer (owner 2026-10-09) come first, so they are the ones said. The shorter
+      // check below still says when the near hours have no forecast.
+      rule?.wavesDry && rainCheck({ hours: rule.wavesDry.hours, source: 'Waves rule', gapIsUnknown: false, text: needs(rule.wavesDry.hours) }),
       // A label's own dry time reaches the Warning level above 80%, like every other rain rule (owner page 2026-10-29;
       // label audit 2026-10-30: it was capped at a caution while the Waves rule could warn).
       dry && rainCheck({ hours: dry, source: 'label advice', gapIsUnknown: false, text: needs(dry) }),

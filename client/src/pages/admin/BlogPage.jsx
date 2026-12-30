@@ -16,6 +16,7 @@ import PostSuggestions from "./blog/PostSuggestions";
 import PostPending from "./blog/PostPending";
 import { PostBasics, PostContent } from "./blog/PostDetails";
 import { EditorActions, PublishPanel } from "./blog/PostPublish";
+import { requestReason } from "../../lib/requestReason";
 
 // Content Engine is folded into this page as the Autopilot tab rather than
 // living as its own Marketing nav item; rendered `embedded` so its own
@@ -29,7 +30,7 @@ const AutonomousContentReviewPage = lazyPanel(
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const HUB_BLOG_TARGET_SITES = ["wavespestcontrol.com"];
 
-async function parseAdminResponse(response) {
+async function parseAdminResponse(response, method) {
   const text = await response.text();
   let data = {};
   if (text) {
@@ -39,7 +40,7 @@ async function parseAdminResponse(response) {
       data = { error: text };
     }
   }
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  if (!response.ok) throw new Error(requestReason(data.error, response.status, method));
   return data;
 }
 
@@ -49,7 +50,7 @@ function adminFetch(path) {
       Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
       "Content-Type": "application/json",
     },
-  }).then(parseAdminResponse);
+  }).then((response) => parseAdminResponse(response));
 }
 function adminPost(path, body) {
   return fetch(`${API_BASE}${path}`, {
@@ -59,7 +60,7 @@ function adminPost(path, body) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
-  }).then(parseAdminResponse);
+  }).then((response) => parseAdminResponse(response, "POST"));
 }
 function adminPut(path, body) {
   return fetch(`${API_BASE}${path}`, {
@@ -69,7 +70,7 @@ function adminPut(path, body) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
-  }).then(parseAdminResponse);
+  }).then((response) => parseAdminResponse(response, "PUT"));
 }
 
 // Fields only the server changes: lifecycle status, Astro state and the hero

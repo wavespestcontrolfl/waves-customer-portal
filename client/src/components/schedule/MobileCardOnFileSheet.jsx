@@ -17,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -162,7 +163,7 @@ export default function MobileCardOnFileSheet({
       },
     })
       .then((r) =>
-        r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)),
+        r.ok ? r.json() : Promise.reject(new Error(requestReason("", r.status))),
       )
       .then((d) => {
         // A technician charges saved cards only (owner 2026-11-04, D4 A:

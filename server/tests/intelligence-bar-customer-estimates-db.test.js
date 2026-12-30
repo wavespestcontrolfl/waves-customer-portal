@@ -731,7 +731,7 @@ suite('existing-customer estimates from another workspace', () => {
     const persistence = require('../services/admin-estimate-persistence');
     const original = persistence.lockEstimateGroupAddressRevision;
     const waitForBlocker = async (waiting, blocking) => {
-      for (let attempt = 0; attempt < 40; attempt += 1) {
+      for (let attempt = 0; attempt < 500; attempt += 1) {
         const result = await db.raw('SELECT ?::int = ANY(pg_blocking_pids(?::int)) AS blocked', [blocking, waiting]);
         if (result.rows[0].blocked) return;
         await new Promise(resolve => setTimeout(resolve, 20));

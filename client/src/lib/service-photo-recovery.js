@@ -8,6 +8,7 @@ import {
   putServicePhotoDraftIfCurrent,
 } from './completion-resume-store';
 import { shrinkServicePhotoFile } from '../utils/imageCompression';
+import { midSentence, requestReason } from './requestReason';
 
 const API = import.meta.env.VITE_API_URL || '';
 const PHOTO_TYPES = ['before', 'after', 'progress', 'issue'];
@@ -127,7 +128,7 @@ async function postServicePhoto(photo, serviceId, token, deviceScope) {
     return data;
   }
   if (res.ok) throw new Error('Upload response did not include a photo receipt');
-  const failure = new Error(data.error || `HTTP ${res.status}`);
+  const failure = new Error(requestReason(data.error, res.status, 'POST'));
   failure.uploadStage = 'failed';
   failure.visitChanged = data.code === 'visit_identity_changed';
   throw failure;
@@ -171,7 +172,7 @@ async function getServicePhotos(serviceId, token) {
     headers: { Authorization: `Bearer ${token}` },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason(data.error, res.status));
   return data;
 }
 
@@ -183,7 +184,7 @@ async function deleteVisitPhoto(serviceId, photoId, token) {
   });
   if (res.ok) return;
   const data = await res.json().catch(() => ({}));
-  throw new Error(data.error || `HTTP ${res.status}`);
+  throw new Error(requestReason(data.error, res.status, 'DELETE'));
 }
 
 const sameVisitValue = (left, right) => String(left ?? '') === String(right ?? '');
@@ -228,12 +229,12 @@ function uploadFailureMessage(error, { saved = false } = {}) {
   if (error.uploadStage === 'reconciliation_handed_off') {
     return 'Photo attached. The office now owns the remaining report updates. Dismiss this saved notice when you are ready.';
   }
-  if (error.uploadStage === 'reconciliation_failed') return `${error.message}. Retry the saved photo to finish updating the completed visit.`;
+  if (error.uploadStage === 'reconciliation_failed') return `${midSentence(error.message)}. Retry the saved photo to finish updating the completed visit.`;
   if (error.uploadStage === 'receipt_unconfirmed') {
     return 'Photo attached, but this device could not save its upload receipt. Keep this screen open and Retry; the photo will not be uploaded again.';
   }
   if (error.uploadStage === 'failed') return error.message || 'Upload failed';
-  return `${error.message || 'Upload interrupted'}. Upload not confirmed — retry the saved photo or discard it.`;
+  return `${midSentence(error.message || 'Upload interrupted')}. Upload not confirmed — retry the saved photo or discard it.`;
 }
 
 async function retainFailedPhoto(photo, serviceId, deviceScope, error, message) {

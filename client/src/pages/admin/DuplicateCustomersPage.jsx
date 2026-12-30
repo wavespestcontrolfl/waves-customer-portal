@@ -8,11 +8,12 @@ import { TieToHome } from "../../components/admin/HomePeopleSection";
 import { Badge, Button, Card, CardBody, UiSurface, ActionFeedback, useConfirmDialog } from "../../components/ui";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { formatPhone } from "../../lib/formatPhone";
+import { requestReason } from "../../lib/requestReason";
 
 function api(path, options = {}) {
   return rawAdminFetch(path, options).then(async (res) => {
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || body.reason || `HTTP ${res.status}`);
+    if (!res.ok) throw new Error(requestReason(body.error || body.reason, res.status, options?.method));
     return body;
   });
 }

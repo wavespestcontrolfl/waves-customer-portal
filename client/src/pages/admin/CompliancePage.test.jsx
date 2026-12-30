@@ -506,7 +506,7 @@ describe('CompliancePage dashboard failure states', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderCompliance();
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/Couldn't load totals and warnings: HTTP 500/);
+    expect(alert).toHaveTextContent(/Couldn't load totals and warnings: The server had a problem. Try again./);
     expect(screen.queryByText('Loading totals and warnings…')).not.toBeInTheDocument();
     const before = fetchMock.mock.calls.filter(([u]) => String(u).includes('/dashboard')).length;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -636,7 +636,7 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     renderCompliance();
     expect(await screen.findByText('Nitrogen blackout status unknown')).toBeInTheDocument();
     expect(screen.queryByText('No active nitrogen blackout')).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: HTTP 503/);
+    expect(screen.getByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: The server had a problem. Try again./);
     nitrogenFails = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('No active nitrogen blackout')).toBeInTheDocument();
@@ -645,7 +645,7 @@ describe('CompliancePage nitrogen and limits failure states', () => {
   it('never reports "No lawn customers found" for a failed nitrogen read on Limits', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).includes('/nitrogen-status') ? fail(503) : ok({}))));
     renderCompliance('/admin/compliance?tab=limits');
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: HTTP 503/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: The server had a problem. Try again./);
     expect(screen.queryByText('No lawn customers found')).not.toBeInTheDocument();
   });
 

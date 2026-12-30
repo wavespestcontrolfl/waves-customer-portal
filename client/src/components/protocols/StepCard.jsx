@@ -13,6 +13,7 @@ import RoachCard from "./RoachCard";
 import TermiteBaitCard from "./TermiteBaitCard";
 import TermiteFoamCard from "./TermiteFoamCard";
 import TreeShrubCard from "./TreeShrubCard";
+import TrenchingCard from "./TrenchingCard";
 
 // The step-by-step cards, by the key each has on a procedure and on an SOP (server/services/step-cards.js).
 const CARDS = {
@@ -26,6 +27,7 @@ const CARDS = {
   bedBug: BedBugCard,
   roachCard: RoachCard,
   foam: TermiteFoamCard,
+  trenching: TrenchingCard,
   mosquito: MosquitoCard,
   beeWasp: BeeWaspCard,
   boraCare: BoraCareCard,

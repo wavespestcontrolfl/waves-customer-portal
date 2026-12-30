@@ -871,6 +871,9 @@ describe('ReportViewPage — legacy lawn fallback (historical tokens, reportV2 n
     const { container } = renderReport(withCopy);
     await screen.findByText('Visit Summary');
     const card = within(container.querySelector('#products-applied')).getByRole('heading', { name: 'Taurus SC' }).closest('.applied-product-card');
+    // Our own picture beside the name; a product we have no picture of keeps its name alone.
+    expect(card.querySelector('.applied-product-title img').getAttribute('src')).toContain('taurus-sc');
+    expect(container.querySelectorAll('#products-applied img')).toHaveLength(1);
     expect(within(card).getByText('How it works')).toBeInTheDocument();
     expect(within(card).getByText(/walk right through the treated band/)).toBeInTheDocument();
     expect(within(card).getByText('On the label')).toBeInTheDocument();

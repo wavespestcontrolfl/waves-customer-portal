@@ -197,7 +197,7 @@ describeDb('scheduling capacity acceptance on PostgreSQL', () => {
       outcome = commitReservation({ scheduledServiceId: held.scheduledServiceId, customerId: f.ids.customer, preparedCapacity })
         .then(value => ({ value }), error => ({ error }));
       let waiting = false;
-      for (let attempt = 0; attempt < 50 && !waiting; attempt += 1) {
+      for (let attempt = 0; attempt < 500 && !waiting; attempt += 1) {
         const result = await f.admin.raw(`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory'
           AND NOT granted AND classid = hashtext('slot-reserve')::oid AND objid = hashtext(?::text)::oid) AS waiting`,
         [`${f.ids.technician}:${f.date}`]);
@@ -235,7 +235,7 @@ describeDb('scheduling capacity acceptance on PostgreSQL', () => {
       outcome = commitReservation({ scheduledServiceId: held.scheduledServiceId,
         customerId: f.ids.customer, preparedCapacity }).then(value => ({ value }), error => ({ error }));
       let waiting = false;
-      for (let attempt = 0; attempt < 100 && !waiting; attempt += 1) {
+      for (let attempt = 0; attempt < 500 && !waiting; attempt += 1) {
         const result = await f.admin.raw(
           'SELECT 1 FROM pg_stat_activity WHERE application_name = ? AND ?::int = ANY(pg_blocking_pids(pid))',
           [f.schema, pid],

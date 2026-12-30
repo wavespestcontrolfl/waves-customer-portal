@@ -17,6 +17,7 @@ const multer = require('multer');
 const { loadDraft, startDraft, startSavedQuote, saveAnswer, draftPacket, approvePacket } = require('../services/bid-desk/draft');
 const { PacketError } = require('../services/bid-desk/packet');
 const { MAX_BYTES } = require('../services/bid-desk/draft-reader');
+const { looksRight } = require('../services/bid-desk/draft-files');
 const { bidDraftLive } = require('../config/feature-gates');
 const { applyListSearch } = require('../services/list-search-sql');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
@@ -523,7 +524,7 @@ router.delete('/:id/checklist/:itemId', async (req, res, next) => {
 // ---------- the draft (services/bid-desk/draft.js); every route is a 404 while GATE_BID_DRAFT is off ----------
 
 const draftGate = (req, res, next) => (bidDraftLive() && UUID.test(req.params.id) ? next() : notFound(res));
-// Every emailed PDF is chosen by default, copies too, so this is far above any real bid; the reader's own limits hold the cost.
+// Every file on the bid is chosen by default, copies too, so this is far above any real bid; the reader's own limits hold the cost.
 const startDraftSchema = Joi.object({ attachment_ids: Joi.array().items(Joi.string().uuid()).single().max(200).unique().default([]) }).unknown(false);
 const answerSchema = Joi.object({
   read_id: Joi.string().uuid().required(),
@@ -538,9 +539,9 @@ const draftUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize
 function receiveDraftFiles(req, res, next) {
   draftUpload(req, res, (err) => {
     if (err?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'That file is over 20 MB.' });
-    if (err instanceof multer.MulterError) return res.status(400).json({ error: 'Add up to 10 PDFs.' });
+    if (err instanceof multer.MulterError) return res.status(400).json({ error: 'Add up to 10 files.' });
     if (err) return next(err);
-    if ((req.files || []).some((file) => file.buffer.subarray(0, 5).toString('latin1') !== '%PDF-')) return res.status(400).json({ error: 'Add PDFs only.' });
+    if ((req.files || []).some((file) => !looksRight(file.originalname, file.buffer))) return res.status(400).json({ error: 'Add PDF, Word (.docx), Excel (.xlsx) or text files only.' });
     return next();
   });
 }

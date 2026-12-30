@@ -24,7 +24,7 @@ const SCOPE = Object.freeze({ role: 'admin', context: 'platform', fullAccess: tr
 const MAX_FOUND = 6;
 const WHY_MAX = 140;
 
-const areaOff = (actor, action) => areasFor(action).find((area) => actor.areasOff.includes(area));
+const areaOff = (actor, action, input) => areasFor(action, input).find((area) => actor.areasOff.includes(area));
 const canAsk = (action) => action?.approval === 'ui_confirm' && ActionRegistry.allowed(action, SCOPE);
 const wordsOf = (text) => String(text || '').toLowerCase().match(/[a-z0-9]{3,}/g) || [];
 
@@ -47,17 +47,17 @@ function findChanges(actor, { words }) {
   };
 }
 
-function refusalFor(actor, action) {
+function refusalFor(actor, action, input) {
   if (process.env.IB_WRITES_DISABLED === 'true') return { error: 'Changes are paused in the portal right now.', code: 'writes_disabled' };
   if (!canAsk(action)) return { error: 'There is no such change. Use find_changes for the names.', code: 'unknown_change' };
-  const off = areaOff(actor, action);
+  const off = areaOff(actor, action, input);
   return off ? { error: `${labelOf(off)} is off for Claude in Settings > Access.`, code: 'area_off' } : null;
 }
 
 /** The card, stored (and with `direct`, committed), or why not. `proof` is what let it skip the owner; the write checks it again. */
 async function prepare(actor, { change, input, why }, direct, proof) {
   if (typeof why !== 'string' || !why.trim()) return { error: 'Say in "why" what the owner asked for.', code: 'invalid_input' };
-  const refused = refusalFor(actor, ActionRegistry.actions.get(change)) || ActionRegistry.validateInput(change, input, SCOPE);
+  const refused = refusalFor(actor, ActionRegistry.actions.get(change), input) || ActionRegistry.validateInput(change, input, SCOPE);
   if (refused) return refused;
   // Who can sign in, and where a password reset goes, is the owner's to change (owner "Block it." 2026-12-30).
   if (change === 'staff_login' && Object.hasOwn(input, 'email')) return { error: 'Only the owner can set a staff email, on the Staff page. Nothing was changed.', code: 'owner_only' };

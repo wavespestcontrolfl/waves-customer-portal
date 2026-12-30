@@ -383,7 +383,9 @@ shadow-only until calibrated against Bouncie/time-tracking actuals.
 ### Lawn brackets — `LAWN_BRACKETS`
 **Where:** `constants.js`, separately for `st_augustine`, `bermuda`,
 `zoysia`, `bahia`. Each code-default track has 20 size rows and three source
-columns: Standard 6x/yr, Enhanced 9x/yr, and Premium 12x/yr. Basic 4x is
+columns: Standard 6x/yr, Enhanced 9x/yr, and Premium 12x/yr. New quotes price
+Bermuda and Zoysia on the St. Augustine rows (`LAWN_ONE_LANE`, since
+2026-11-26); their own rows price only older saved quotes. Basic 4x is
 retired. Standard 6x remains an internal pricing anchor but is hidden from new
 residential offers by default; new offers present Enhanced 9x and Premium 12x.
 

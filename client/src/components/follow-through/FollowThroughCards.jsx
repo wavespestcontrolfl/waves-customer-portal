@@ -25,7 +25,6 @@ const possiblyKept = (r) => r.fulfillment?.strength === 'association' ? r.fulfil
 
 const DEFAULT_POLL_MS = 30000;
 const SNOOZES = [['two_hours', 'Snooze 2 hours'], ['tomorrow', 'Snooze to next working morning']];
-const yes = async () => true;
 
 // One behavior layer; the admin and tech adapters supply their own native
 // style systems. Both read and settle the same server records: open callback
@@ -38,8 +37,8 @@ const yes = async () => true;
 //   more pages remain, so a host can fold them into its own summary.
 // `openCall` = the viewer may place a call and open the call behind a promise
 // (admin-only: the call bridge and call records are owner-only routes).
-// `confirm` asks before a Dismiss; the field page dismisses in one tap.
-export default function FollowThroughCards({ ui, onSummary, pollMs = DEFAULT_POLL_MS, openCall = true, refreshKey, confirm = yes }) {
+// `end` (usePromiseEnding) asks how the callback ended, or the new date.
+export default function FollowThroughCards({ ui, onSummary, pollMs = DEFAULT_POLL_MS, openCall = true, refreshKey, end }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -113,6 +112,7 @@ export default function FollowThroughCards({ ui, onSummary, pollMs = DEFAULT_POL
       if (mounted.current) setError(err.message || 'That action did not finish.');
     } finally { busyRef.current = false; if (mounted.current) setBusy(null); }
   };
+  const save = (r, change) => act(r.id, () => patch(`${API}/commitments/${r.id}`, { ...change, expected_at: r.updated_at }));
   const { Card, Button, Text, Link } = ui;
   const enabled = data?.callbacks_enabled === true;
   const callbacks = data?.commitments || [];
@@ -143,12 +143,11 @@ export default function FollowThroughCards({ ui, onSummary, pollMs = DEFAULT_POL
         {openCall && <Button disabled={!!busy || !phone(r)} onClick={() => act(r.id, () => adminFetch('/admin/communications/call', { method: 'POST', body: JSON.stringify({
           to: phone(r), customerId: r.customer_id || undefined, relatedCommitmentId: r.id, expected_at: r.updated_at,
         }) }), 'The staff phone is ringing. Press 1 to connect.')}>Call</Button>}
-        <Button secondary disabled={!!busy} onClick={() => act(r.id, () => patch(`${API}/commitments/${r.id}`, { action: 'fulfill', expected_at: r.updated_at }))}>Done</Button>
+        <Button secondary disabled={!!busy} onClick={() => end(r, 'fulfill', save)}>Done</Button>
         {openCall && <Link href={`/admin/communications#tab=calls&call=${r.call_log_id}`}>Open call</Link>}
         {SNOOZES.map(([snooze, label]) => <Button key={snooze} secondary disabled={!!busy} onClick={() => act(r.id, () => patch(`${API}/commitments/${r.id}`, { action: 'snooze', snooze, expected_at: r.updated_at }))}>{label}</Button>)}
-        <Button secondary quiet disabled={!!busy} onClick={async () => {
-          if (await confirm(`Dismiss the callback to ${who(r)}?`, { confirmLabel: 'Dismiss' })) act(r.id, () => patch(`${API}/commitments/${r.id}`, { action: 'dismiss', expected_at: r.updated_at }));
-        }}>Dismiss</Button>
+        <Button secondary disabled={!!busy} onClick={() => end(r, 'move', save)}>Move</Button>
+        <Button secondary quiet disabled={!!busy} onClick={() => end(r, 'dismiss', save)}>Dismiss</Button>
       </div>
     </Card>;
   };

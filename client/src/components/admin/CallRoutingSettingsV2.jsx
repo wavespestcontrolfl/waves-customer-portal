@@ -14,6 +14,7 @@ import { useSwipeHold } from "./PageSwipe";
 import { ActionFeedback, Badge, Button, Card, CardBody, Input, Switch } from "../../components/ui";
 import SettingsRead from "../../pages/admin/settings/SettingsRead";
 import StaffCallRingCard from "./StaffCallRingCard";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -26,7 +27,7 @@ function adminFetch(path, options = {}) {
     },
     ...options,
   }).then((r) => {
-    if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+    if (!r.ok) throw Object.assign(new Error(requestReason("", r.status, options.method)), { status: r.status });
     return r.json();
   });
 }

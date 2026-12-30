@@ -20,6 +20,11 @@ const { closed, ownerOnly } = require('../server/services/claude-screen-changes'
 
 const OUT_FILE = path.join(__dirname, '../server/services/intelligence-bar/claude-open-writes.json');
 const FIELD_LIST_RE = /field|allowed|editable|column|keys/i;
+// Names the scan cannot see: the service reads them through its own list (ENTRY_COLUMNS, equipment-maintenance.js).
+const BY_HAND = {
+  '/admin/equipment-maintenance/:id/records/:recordId PUT': ['taskName', 'performedAt', 'vendorName', 'vendorCost', 'partsCost', 'laborCost', 'milesAtService', 'hoursAtService',
+    'performedBy', 'description', 'maintenanceType', 'scheduleId', 'downtimeHours', 'followUpNeeded', 'followUpNotes', 'followUpDate', 'warrantyClaim'],
+};
 const NOT_A_FIELD = new Set(['hasOwnProperty', 'body', 'length', 'map', 'filter']);
 
 const stripDefault = (node) => (node?.type === 'LogicalExpression' || node?.type === 'AssignmentPattern' ? node.left : node);
@@ -81,9 +86,9 @@ function buildOpenWrites() {
     if (closed(endpoint) || takesFile(route)) continue;
     // One endpoint can have a checking route before its saving one.
     const taken = namesTaken(route);
-    const both = (kind) => [...new Set([...(listed.get(key)?.[kind] || []), ...taken[kind]])].sort();
+    const both = (kind, more = []) => [...new Set([...(listed.get(key)?.[kind] || []), ...taken[kind], ...more])].sort();
     const query = both('query');
-    const fields = both('fields');
+    const fields = both('fields', BY_HAND[key]);
     const kept = new Set(ownerOnly(endpoint, fields));
     listed.set(key, { method, endpoint, fields: fields.filter((name) => !kept.has(name)), ...(query.length ? { query } : {}) });
   }

@@ -40,6 +40,17 @@ test('equipment, vehicles and products are on it, with their field names', () =>
   expect(find({ ...actor, areasOff: ['equipment'] }, { words: 'equipment' }).changes.filter((row) => row.endpoint.includes('equipment'))).toEqual([]);
 });
 
+test('a service entry can be fixed and removed, by the names its save reads', () => {
+  const endpoint = '/admin/equipment-maintenance/:id/records/:recordId';
+  const row = (method) => listed.find((one) => one.method === method && one.endpoint === endpoint);
+  const service = require('fs').readFileSync(require.resolve('../services/equipment-maintenance'), 'utf8');
+  const read = [...service.match(/const ENTRY_COLUMNS = \{([^}]*)\}/)[1].matchAll(/(\w+):/g)].map((match) => match[1]);
+  expect(row('PUT').fields).toEqual([...read, 'performedAt'].sort());
+  expect(row('DELETE')).toBeDefined();
+  expect(buildOpenWrites().find((one) => one.method === 'PUT' && one.endpoint === endpoint)).toEqual(row('PUT'));
+  expect(find(actor, { words: 'equipment maintenance records' }).changes.filter((one) => one.endpoint === endpoint).map((one) => one.method).sort()).toEqual(['DELETE', 'PUT']);
+}, 60000);
+
 test('a save the server answered, a refusal and an answer that never came are three different things', async () => {
   expect(await add()).toEqual({ changed: true, answer: { equipment: { id: 'e1' } } });
   answers(409, { error: 'Taken. Bearer secret-session' });

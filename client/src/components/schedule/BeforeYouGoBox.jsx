@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { Button } from '../ui';
+import { requestReason } from '../../lib/requestReason';
 
 const C = {
   card: 'var(--tfx-card, var(--surface-primary))',
@@ -30,7 +31,7 @@ const S = {
 async function staffRequest(path, options) {
   const res = await adminFetch(path, options);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(requestReason(data.error, res.status, options?.method)), { status: res.status });
   return data;
 }
 

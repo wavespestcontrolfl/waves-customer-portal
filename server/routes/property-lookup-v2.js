@@ -4699,7 +4699,7 @@ function buildFieldVerifyFlags(rc, ai, addressAudit = null, { parcelTurfBoundApp
       : '';
     flags.push({
       field: 'address',
-      reason: `The ${addressAudit.county} county roll could not match house number ${addressAudit.houseNumber} on ${addressAudit.streetLabel}. Confirm the house number, street suffix, direction, and ZIP before pricing.${context}`,
+      reason: `The ${addressAudit.county} county roll could not match house number ${addressAudit.houseNumber} on ${addressAudit.streetLabel}. The home may be too new to be on the roll. Confirm the house number, street suffix, direction, and ZIP before pricing.${context}`,
       priority: 'HIGH',
     });
   } else if (addressAudit && !addressAudit.streetExists) {

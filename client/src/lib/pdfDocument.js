@@ -1,4 +1,5 @@
 import { adminFetch } from './adminFetch';
+import { requestReason } from './requestReason';
 
 // PDF.js loads only when a document opens. The older-browser build: crews' phones are not all on the newest system.
 async function reader() {
@@ -17,7 +18,7 @@ export async function openProductDocument(productId, type, url, signal) {
     adminFetch(`/tech/knowledge/products/${encodeURIComponent(productId)}/documents/${type}?${new URLSearchParams({ url })}`, { signal }),
     reader(),
   ]);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new Error(requestReason("", response.status));
   return read(pdfjs, await response.arrayBuffer());
 }
 

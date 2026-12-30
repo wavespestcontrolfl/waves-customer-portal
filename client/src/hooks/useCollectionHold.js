@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAdminAuthToken } from "../lib/adminAuth";
+import { requestReason } from "../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -36,7 +37,7 @@ async function holdFetch(path, options = {}) {
     } catch {
       /* not JSON */
     }
-    const err = new Error(message || `HTTP ${res.status}`);
+    const err = new Error(requestReason(message, res.status, options.method));
     err.status = res.status;
     throw err;
   }

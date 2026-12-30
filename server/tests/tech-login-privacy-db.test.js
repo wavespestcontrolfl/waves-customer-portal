@@ -300,7 +300,7 @@ maybeDescribe('technician login privacy (live Postgres)', () => {
         const untouched = await db('call_commitments').whereIn('id', [ctx.promiseB, ctx.promiseNone]).select('status', 'human_state');
         expect(untouched.map((r) => [r.status, r.human_state])).toEqual([['open', null], ['open', null]]);
 
-        const ok = await req(base, 'PATCH', `/commitments/${ctx.promiseA}`, { action: 'dismiss' });
+        const ok = await req(base, 'PATCH', `/commitments/${ctx.promiseA}`, { action: 'dismiss', ending: 'duplicate' });
         expect(ok.status).toBe(200);
         expect((await db('call_commitments').where({ id: ctx.promiseA }).first('human_state')).human_state).toBe('dismissed');
       });

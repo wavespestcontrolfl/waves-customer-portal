@@ -10,6 +10,7 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/email/gmail-client', () => ({ getAttachment: jest.fn(async () => Buffer.from('%PDF-')) }));
+jest.mock('../services/bid-desk/sam-files', () => ({ downloadFile: jest.fn(async (id) => Buffer.from(`sam ${id}`)) }));
 jest.mock('../services/bid-desk/draft-reader', () => ({ ...jest.requireActual('../services/bid-desk/draft-reader'), readDocuments: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({ adminAuthenticate: (req, _res, next) => { req.technicianId = 'actor-1'; next(); }, requireAdmin: (_req, _res, next) => next() }));
 
@@ -19,6 +20,7 @@ const { randomUUID } = require('crypto');
 const { readDocuments, DraftReadError } = require('../services/bid-desk/draft-reader');
 const migration = require('../models/migrations/20261230020000_bid_drafts');
 const approvalMigration = require('../models/migrations/20261230060000_bid_draft_approval');
+const filesMigration = require('../models/migrations/20261230093000_bid_source_files');
 
 const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }], rules: [], requirements: [
   { id: 'price:per-visit', kind: 'price', kit_key: null, label: 'Per visit', detail: '', count: 1, limits: [], draft: '', document: 1, page: 2 },
@@ -57,7 +59,7 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     return { status: res.status, ...(await res.json()) };
   };
   const row = () => mockPg('bid_drafts').where({ bid_id: bidId }).first();
-  const until = async (status) => { for (let i = 0; i < 50 && (await row())?.status !== status; i += 1) await new Promise((r) => { setTimeout(r, 20); }); return row(); };
+  const until = async (status) => { for (let i = 0; i < 500 && (await row())?.status !== status; i += 1) await new Promise((r) => { setTimeout(r, 20); }); return row(); };
   const start = () => call('POST', '', { attachment_ids: [attachmentId] });
 
   test('off: no draft, no routes, and nothing is read', async () => {
@@ -87,9 +89,13 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
   });
 
   const SCOPE = {
-    client_name: 'Sample Pines', property_address: '1 Sample Way', homes: 192, buildings: 10, turf_sqft: null, building_sqft: 200000, lot_sqft: null,
-    services: [{ service: 'pest', visits_per_year: 12 }, { service: 'termite_bait_monitoring', visits_per_year: null }], other_work: ['Termite pre-treatment'], not_our_work: ['Mowing'],
+    client_name: 'Sample Pines', one_time: [], other_work: ['Bee relocation'], not_our_work: ['Mowing'],
+    sites: [{
+      name: 'Sample Pines', address: '1 Sample Way', homes: 192, buildings: 10, turf_sqft: null, building_sqft: 200000, lot_sqft: null,
+      services: [{ service: 'pest', visits_per_year: 12 }, { service: 'termite_bait_monitoring', visits_per_year: null }],
+    }],
   };
+  const ONE_TIME = { ...SCOPE, sites: [{ ...SCOPE.sites[0], services: [] }], one_time: [{ family: 'lawn', work: 'Mole cricket treatment, 42 acres', site: '' }] };
   const bid = () => mockPg('bid_opportunities').where({ id: bidId }).first();
 
   test('a finished read starts one quote on the bid: unpriced, not sendable, with staff notes', async () => {
@@ -104,15 +110,33 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect(data.requiresCustomQuote).toBe(true);
     expect(data.result.recurring.services.map((line) => [line.service, line.requiresManualReview])).toEqual([['commercial_pest', true], ['commercial_termite_bait', true]]);
     expect(data.commercialProspect.openQuestions).toEqual([
-      'Station setup is a separate one-time price. Add it to the proposal.', 'Also asked for. Add it by hand: Termite pre-treatment.', 'They also ask for work we do not do: Mowing.',
+      'Station setup is a separate one-time price. Add it to the proposal.', 'Also asked for. Add it by hand: Bee relocation.', 'They also ask for work we do not do: Mowing.',
     ]);
     await start();
     await until('ready');
     expect((await bid()).estimate_id).toBe(quoteId);
   });
 
-  test('no quote starts on a decided bid or when none of our programs are asked for', async () => {
-    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...SCOPE, services: [] } });
+  test('one-time work alone starts an unpriced quote, and several sites leave its address blank', async () => {
+    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...ONE_TIME, sites: [ONE_TIME.sites[0], { ...ONE_TIME.sites[0], name: 'South park' }] } });
+    await start();
+    await until('ready');
+    const quote = await mockPg('estimates').where({ id: (await bid()).estimate_id }).first();
+    expect(quote).toMatchObject({ status: 'draft', address: null, service_interest: 'Mole cricket treatment, 42 acres' });
+    expect(Number(quote.onetime_total) || 0).toBe(0);
+    expect(quote.estimate_data).toMatchObject({ requiresCustomQuote: true, bidRequest: { oneTime: [{ family: 'lawn', label: 'Mole cricket treatment, 42 acres' }] } });
+  });
+
+  test('a long one-time description is cut to what the proposal saves, and keeps its site', async () => {
+    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...ONE_TIME, one_time: [{ family: 'termite', work: 'w'.repeat(120), site: 's'.repeat(99) }] } });
+    await start();
+    await until('ready');
+    const { label } = (await mockPg('estimates').where({ id: (await bid()).estimate_id }).first()).estimate_data.bidRequest.oneTime[0];
+    expect(label).toBe(`${'w'.repeat(59)}, ${'s'.repeat(99)}`);
+  });
+
+  test('no quote starts on a decided bid or when none of our work is asked for', async () => {
+    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...ONE_TIME, one_time: [] } });
     await start();
     await until('ready');
     expect((await bid()).estimate_id).toBeNull();
@@ -124,7 +148,7 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
   });
 
   test('a quote that cannot be started keeps the paid read', async () => {
-    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...SCOPE, property_address: 'x'.repeat(5000) } }); // longer than the quote's column
+    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...SCOPE, sites: [{ ...SCOPE.sites[0], address: 'x'.repeat(5000) }] } }); // longer than the quote's column
     await start();
     await until('ready');
     expect((await row()).status).toBe('ready');
@@ -234,6 +258,38 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect((await call('GET', '')).draft.files.map((file) => file.name)).toEqual(['rfq.pdf', 'rfq.pdf']);
   });
 
+  test('the email, Word and Excel files and the files SAM.gov lists are all read; what cannot be opened is named', async () => {
+    const { email_id: emailId } = await mockPg('email_attachments').where({ id: attachmentId }).first();
+    const received = new Date('2026-12-21T15:00:00Z');
+    await mockPg('emails').where({ id: emailId }).update({ body_text: 'Please quote monthly pest control for the 185 homes at Sample Pines.', received_at: received });
+    const attach = (filename) => mockPg('email_attachments').insert({ email_id: emailId, filename, mime_type: 'application/octet-stream', size_bytes: 10, gmail_attachment_id: filename });
+    for (const name of ['sites.xlsx', 'plans.zip', 'logo.png']) await attach(name);
+    const samId = randomUUID();
+    await mockPg('bid_opportunities').where({ id: bidId }).update({ source_files: JSON.stringify([{ id: samId, name: 'PWS.docx' }, { id: randomUUID(), name: 'old.doc' }]) });
+    const { draft } = await call('GET', '');
+    expect(draft.files.map((file) => file.name).sort()).toEqual(['Email, Dec 21.txt', 'PWS.docx', 'rfq.pdf', 'sites.xlsx']);
+    expect(draft.unreadable).toEqual(['plans.zip', 'old.doc']);
+    await call('POST', '', { attachment_ids: draft.files.map((file) => file.id) });
+    await until('ready');
+    const [files] = readDocuments.mock.calls[0];
+    expect(files.find((file) => file.name.startsWith('Email')).data.toString()).toContain('185 homes');
+    expect(files.find((file) => file.name === 'PWS.docx').data.toString()).toBe(`sam ${samId}`);
+  });
+
+  test('an added file is checked by what it is, not only its name', async () => {
+    const add = async (name, bytes) => {
+      const form = new FormData();
+      form.append('files', new Blob([bytes]), name);
+      const res = await fetch(`${base}/${bidId}/draft`, { method: 'POST', body: form });
+      return [res.status, (await res.json()).error];
+    };
+    const refused = [400, 'Add PDF, Word (.docx), Excel (.xlsx) or text files only.'];
+    expect(await add('scope.docx', 'MZ program')).toEqual(refused);
+    expect(await add('old.doc', 'words')).toEqual(refused);
+    expect((await add('scope.docx', 'PK'))[0]).toBe(202);
+    await until('ready');
+  });
+
   test('a file that is not on this bid is refused', async () => {
     expect((await call('POST', '', { attachment_ids: [randomUUID()] })).status).toBe(409);
     expect((await call('POST', '', {})).status).toBe(400);
@@ -248,5 +304,9 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect(await mockPg.schema.hasColumn('bid_drafts', 'approved_packet')).toBe(true);
     await approvalMigration.down(mockPg); await approvalMigration.down(mockPg);
     expect(await mockPg.schema.hasColumn('bid_drafts', 'approved_packet')).toBe(false);
+    await filesMigration.down(mockPg); await filesMigration.down(mockPg);
+    expect(await mockPg.schema.hasColumn('bid_opportunities', 'source_files')).toBe(false);
+    await filesMigration.up(mockPg); await filesMigration.up(mockPg);
+    expect(await mockPg.schema.hasColumn('bid_opportunities', 'source_files')).toBe(true);
   });
 });

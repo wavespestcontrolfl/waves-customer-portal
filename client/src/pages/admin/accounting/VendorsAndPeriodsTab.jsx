@@ -6,7 +6,6 @@ import {
   Button,
   Card,
   CardBody,
-  Checkbox,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -14,6 +13,7 @@ import {
   DialogFooter,
   Input,
   Select,
+  SwitchRow,
   useConfirmDialog,
 } from "../../../components/ui";
 import { etDateString, formatETDateOnly } from "../../../lib/timezone";
@@ -188,10 +188,7 @@ function VendorFields({ form, tinOnFile, set }) {
           <Input id="v-email" type="email" value={form.email} onChange={(e) => set("email", e.target.value)} />
         </div>
       </div>
-      <div className="flex items-center gap-2 pt-1">
-        <Checkbox id="v-1099" checked={form.is1099Eligible} onChange={(e) => set("is1099Eligible", e.target.checked)} />
-        <label htmlFor="v-1099" className="text-14 text-[var(--text-primary)]">Track for Form 1099-NEC reporting</label>
-      </div>
+      <SwitchRow label="Track for Form 1099-NEC reporting" checked={form.is1099Eligible} onChange={(on) => set("is1099Eligible", on)} />
     </>
   );
 }

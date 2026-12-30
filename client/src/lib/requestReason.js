@@ -11,5 +11,15 @@ export const hasReason = (text) => typeof text === 'string' && Boolean(text.trim
 export function requestReason(text, status, method = 'GET') {
   if (hasReason(text)) return text;
   if (status >= 500) return /^(GET|HEAD)$/i.test(method) ? READ_FAULT : SAVE_FAULT;
+  if (status < 400) return 'The answer could not be read.';
   return `The server turned this down and gave no reason (${status}).`;
+}
+
+/** The same text without its last period, for use inside a longer sentence. */
+export const midSentence = (text) => String(text ?? '').replace(/\.\s*$/, '');
+
+/** Adds "Try again." unless the text already says what to do next. */
+export function thenTryAgain(text) {
+  const said = `${midSentence(text)}.`;
+  return /(try again|check first)\.$/i.test(said) ? said : `${said} Try again.`;
 }

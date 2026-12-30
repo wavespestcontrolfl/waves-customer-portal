@@ -10,6 +10,7 @@ import { isWavesAdminApp } from "../../native/platform";
 import SpokenAlertsCard from "./SpokenAlertsCard";
 import GlassesCommandsCard from "./GlassesCommandsCard";
 import GlassesAlertsCard from "./GlassesAlertsCard";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const LEVEL_NAMES = { ring: "Ring", list: "List", off: "Off", all: "All", main: "Main" };
@@ -19,7 +20,7 @@ async function alertSettings(options) {
     ...options,
     headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`, "Content-Type": "application/json" },
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new Error(requestReason("", response.status, options.method));
   return response.json();
 }
 
