@@ -22,7 +22,7 @@ Read the whole failure with `gh api repos/wavespestcontrolfl/waves-customer-port
 | --- | --- |
 | A random ID, hash or time holds the digits the test says must not appear | `withoutIds()` in `server/tests/helpers/without-ids.js` |
 | A made-up phone number belongs to another test's customer | `testPhone()` in `server/tests/helpers/test-phone.js` (`test-phone.test.js` stops new random ones) |
-| The test passes by day and fails in the evening, at midnight or at a month's end | Hold the clock at a fixed time, or work out both sides from the same Eastern date |
+| The test passes by day and fails in the evening, at midnight, at a month's end, or from some date on | Hold the clock at a fixed time, or work out both sides from the same Eastern date |
 | A speed limit fails on a busy machine | `expectCpuUnder()` in `server/tests/helpers/cpu-cost.js` measures the work, not the wait |
 | A fixed sleep is too short | Wait for the thing itself, or stop the clock and move it |
 | A check runs one render too early | `findBy` or `waitFor`, and wait for a button to be enabled before the click |
