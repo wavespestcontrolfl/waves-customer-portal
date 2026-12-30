@@ -28,4 +28,5 @@ module.exports = {
   ...require('./estimates'),
   ...require('./quotes'),
   ...require('./plans'),
+  ...require('./tech-visits'),
 };

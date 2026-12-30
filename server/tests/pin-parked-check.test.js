@@ -714,8 +714,8 @@ describe('gate and wiring', () => {
     const scheduler = read('../services/scheduler.js');
     // The tick is NOT skipped when the gate is off: the run retires leftover suggestions (clean rollback).
     expect(scheduler).toMatch(/cron\.schedule\('35 6 \* \* \*', async \(\) => \{\s*try \{\s*const lockRes = await runExclusive\('pin-parked-check'/);
-    // A tick that never ran (no lock connection) is recorded as a failed run, as the geocode-review alert does; a held lease is normal.
-    expect(scheduler).toMatch(/lockRes\?\.skipped === true && lockRes\.reason !== 'lease_held'\) \{[\s\S]{0,400}?recordJobStart\('pin-parked-check'\)[\s\S]{0,200}?recordJobEnd\('pin-parked-check', startedAt, error\)[\s\S]{0,100}?throw error;/);
+    // A tick that never ran (no lock connection) is raised to the log (runExclusive records it), as the geocode-review alert does; a held lease is normal.
+    expect(scheduler).toMatch(/lockRes\?\.skipped === true && lockRes\.reason !== 'lease_held'\) \{[\s\S]{0,400}?throw error;/);
   });
 
   test('the job never calls the geocoder or writes a pin', () => {
