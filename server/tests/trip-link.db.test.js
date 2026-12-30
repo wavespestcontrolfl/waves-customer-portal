@@ -338,6 +338,19 @@ describeDb('trip link (PostgreSQL)', () => {
     expect(await counts()).toEqual({ legs: 3, links: 4 });
   });
 
+  test('closed days later but stamped complete at noon of the visit day: the nightly run finds the day by its missing row, and the afternoon stop matches', async () => {
+    const f = await fixture();
+    await mockPg('scheduled_services').where({ id: f.ids.b }).update({ status: 'on_site', completed_at: null });
+    await link();
+    expect(await legOf(f.ids.b)).toBeUndefined();
+    await mockPg('scheduled_services').where({ id: f.ids.b }).update({ status: 'completed', completed_at: new Date(iso('13:00')) }); // before the 15:32 arrival
+    const night = await tripLink.runTripLinkNightly({ now: new Date('2026-10-12T05:40:00Z'), conn: mockPg });
+    expect(night.relinked.map((r) => r.day)).toEqual(['2026-10-10', DAY]);
+    expect(await legOf(f.ids.b)).toMatchObject({ status: 'matched', gps_arrived_at: new Date(iso('15:30')) });
+    // Every visit of the day has its row now, so the next night leaves that day alone.
+    expect((await tripLink.runTripLinkNightly({ now: new Date('2026-10-13T05:40:00Z'), conn: mockPg })).relinked.map((r) => r.day)).toEqual(['2026-10-11']);
+  });
+
   test('a tracker cleared after a run: the re-run removes that day\'s trip links and the legs read no_vehicle', async () => {
     const f = await fixture();
     await link();
