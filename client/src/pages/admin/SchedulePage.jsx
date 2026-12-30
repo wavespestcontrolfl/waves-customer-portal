@@ -280,7 +280,7 @@ import MoveNotificationSection, {
 } from "../../components/schedule/TimePromiseChoice";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
-import { Check, X } from "lucide-react";
+import { ChevronDown, Check, X } from "lucide-react";
 import { MicGlyph } from "../../components/tech/DictationButton";
 import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
@@ -6844,11 +6844,9 @@ function JobCardCollapsible({ title, right, corner, cornerShut, aside, summary, 
           fontWeight: 500,
         }}
       >
-        <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-          <span style={{ color: D.muted, fontSize: 12, width: 10, flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
-          <span style={{ overflowWrap: "anywhere" }}>{title}</span>
-        </span>
+        <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{title}</span>
         {right && !cornered && <span style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 6, flexWrap: "wrap", flexShrink: 0, maxWidth: "50%", textAlign: "right" }}>{right}</span>}
+        <ChevronDown size={18} aria-hidden="true" style={{ flexShrink: 0, transform: open ? "rotate(180deg)" : undefined }} />
       </button>
   );
   return (
@@ -7536,7 +7534,7 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
   // By row id, so an open product shows the card's newest read.
   const [openSheet, setOpenSheet] = useState(null);
   if (loading) {
-    return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
+    return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading</div>;
   }
   if (error || !card) {
     return <div style={{ padding: 24, textAlign: "center", color: D.muted }}>Job card unavailable right now.</div>;
@@ -7999,7 +7997,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
           <h2 style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
             {jobCard?.strip?.name || service.customerName}
           </h2>{" "}
-          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>{jobCard.strip.program}</div>}
+          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>{jobCard.strip.program}</div>}
           {!jobCardEnabled && service && (
             <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
               {service.serviceType}
@@ -8016,7 +8014,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
       {/* One scroll for the whole panel: the ask box and its answer, then the sections. The section row stays in reach. */}
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
       {/* Ask bar — the dispatch IB context, scoped to this stop. Locked until the card it asks about is read. */}
-      {jobCardShown && <div style={{ padding: "12px 16px 0" }}><HoldUntilFresh held={!jobCardEnabled} noted>
+      {jobCardShown && <div style={{ padding: "12px 20px 0" }}><HoldUntilFresh held={!jobCardEnabled} noted>
           <IntelligenceBarShell
             key={service.id}
             context="dispatch"
