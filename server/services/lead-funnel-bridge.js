@@ -274,16 +274,18 @@ async function resolveStoredTouch(db, lead) {
       isPaid: !!channel.isPaid && meta.isPaidClick === true,
     };
   }
-  const source = lead.lead_source_id ? await db('lead_sources').where({ id: lead.lead_source_id }).first('source_type', 'name') : null;
+  if (!lead.lead_source_id) return null;
+  const source = await db('lead_sources').where({ id: lead.lead_source_id }).first('source_type', 'name');
   const channel = attributionForSourceType(source?.source_type);
+  if (!channel) return null;
   // A text has no click id. The number it was sent to is the evidence, as it is for a call.
   const texted = lead.lead_type === 'inbound_sms';
-  return channel && {
+  return {
     channel,
     detail: texted ? source.name : null,
     utmCampaign: null,
     utmTerm: null,
-    isPaid: !!channel.isPaid && (texted || PAID_CLICK_ID_COLUMNS.some((col) => !!lead[col])),
+    isPaid: channel.isPaid && (texted || PAID_CLICK_ID_COLUMNS.some((col) => !!lead[col])),
   };
 }
 
