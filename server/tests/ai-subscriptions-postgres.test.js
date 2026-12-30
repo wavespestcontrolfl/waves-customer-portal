@@ -1,0 +1,140 @@
+/**
+ * The owner's AI subscriptions (services/ai-subscriptions.js) against real PostgreSQL, in a disposable schema (skipped without
+ * APP_TEST_DATABASE_URL). Invariants: two plans at one price stay two; a charge booked twice counts once; a plan that stopped
+ * billing leaves the list; credit and API top-ups are never plans; a name stays through the next month's charge.
+ */
+const { randomUUID } = require('node:crypto');
+
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/agent-control/usage-read', () => ({ readUsage: jest.fn() }));
+
+const connection = process.env.APP_TEST_DATABASE_URL;
+const postgres = connection ? describe : describe.skip;
+const schema = `ai_subs_${randomUUID().replaceAll('-', '')}`;
+
+postgres('AI subscriptions (PostgreSQL)', () => {
+  const knex = require('knex');
+  const { readUsage } = require('../services/agent-control/usage-read');
+  const { label, list } = require('../services/ai-subscriptions');
+  const NOW = new Date('2035-06-20T15:00:00Z');
+  let admin;
+  let conn;
+
+  beforeAll(async () => {
+    const target = new URL(connection);
+    const privateQa = /^\/waves_qa_[a-f0-9]{32}$/.test(target.pathname);
+    const ci = process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(target.hostname) && target.pathname === '/waves_test';
+    if (!privateQa && !ci) throw new Error('Use a private QA or isolated CI database');
+    admin = knex({ client: 'pg', connection, pool: { min: 0, max: 1 } });
+    await admin.schema.createSchema(schema);
+    conn = knex({ client: 'pg', connection, searchPath: [schema], pool: { min: 0, max: 2 } });
+    await conn.schema.createTable('expenses', (t) => {
+      t.uuid('id').primary();
+      t.string('description', 300).notNullable();
+      t.decimal('amount', 12, 2).notNullable();
+      t.date('expense_date').notNullable();
+      t.string('vendor_name', 200);
+      t.string('payment_method', 30);
+      t.text('notes');
+      t.timestamp('created_at', { useTz: true }).defaultTo(conn.fn.now());
+    });
+    await require('../models/migrations/20261230090000_ai_subscription_labels').up(conn);
+  });
+  beforeEach(async () => {
+    await conn('expenses').del();
+    readUsage.mockReset().mockResolvedValue({ costed: false, rows: [] });
+  });
+  afterAll(async () => {
+    if (admin) await admin.raw(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    if (conn) await conn.destroy();
+    if (admin) await admin.destroy();
+  });
+
+  const book = async (expense_date, description, amount, more = {}) => {
+    const id = randomUUID();
+    await conn('expenses').insert({ id, expense_date, description, amount, payment_method: 'card', notes: '[Bank import capital-one-card-1234]', ...more });
+    return id;
+  };
+  const read = (now = NOW) => list({ now, conn });
+
+  test('two plans at one price stay two, each on its own day', async () => {
+    await book('2035-05-07', 'OPENAI *CHATGPT SUBSCR', 200);
+    await book('2035-05-09', 'OPENAI *CHATGPT SUBSCR', 200);
+    await book('2035-06-07', 'OPENAI *CHATGPT SUBSCR', 200);
+    await book('2035-06-08', 'OPENAI *CHATGPT SUBSCR', 200);
+    const { subscriptions } = await read();
+    expect(subscriptions.map(({ name, amount, due, state }) => [name, amount, due, state])).toEqual([
+      ['ChatGPT', 200, '2035-07-07', 'renews'], ['ChatGPT', 200, '2035-07-09', 'renews'],
+    ]);
+    expect(subscriptions[0].charges).toEqual([{ day: '2035-06-07', amount: 200, card: '1234' }, { day: '2035-05-07', amount: 200, card: '1234' }]);
+  });
+
+  test('a charge booked from its receipt and from the bank counts once; the bank never posts before the receipt', async () => {
+    await book('2035-06-01', 'ANTHROPIC* CLAUDE SUB', 200);
+    await book('2035-06-03', 'Anthropic Invoice #TEST-1', 200, { payment_method: 'invoice', notes: null });
+    await book('2035-06-04', 'ANTHROPIC* CLAUDE SUB', 200);
+    const { subscriptions } = await read();
+    expect(subscriptions.map((s) => s.last)).toEqual(['2035-06-01', '2035-06-03']);
+    expect(subscriptions[1].charges).toEqual([{ day: '2035-06-03', amount: 200, card: '1234' }]);
+  });
+
+  test('a plan on the 31st bills on the last day of a short month', async () => {
+    await book('2035-03-31', 'ANTHROPIC* CLAUDE SUB', 100);
+    await book('2035-04-30', 'ANTHROPIC* CLAUDE SUB', 100);
+    expect((await read(new Date('2035-05-10T15:00:00Z'))).subscriptions).toMatchObject([{ due: '2035-05-31', state: 'renews' }]);
+  });
+
+  test('a late charge is due, then the plan leaves the list', async () => {
+    await book('2035-05-18', 'GOOGLE*ONE 04M', 250);
+    expect((await read()).subscriptions).toMatchObject([{ company: 'gemini', due: '2035-06-18', state: 'due' }]);
+    const later = await read(new Date('2035-06-26T15:00:00Z'));
+    expect(later.subscriptions).toEqual([]);
+    expect(later.stopped).toMatchObject([{ last: '2035-05-18' }]);
+    expect((await read(new Date('2035-07-20T15:00:00Z'))).stopped).toEqual([]);
+  });
+
+  test('credit, API top-ups and storage are not plans, and are added up over 30 days', async () => {
+    await book('2035-06-10', 'OPENAI* CHATGPT CREDIT', 40);
+    await book('2035-06-11', 'Anthropic Invoice #TEST-2', 50.31, { payment_method: 'invoice' });
+    await book('2035-06-12', 'OPENAI', 5.02);
+    await book('2035-06-13', 'OPENAI', 5.03);
+    await book('2035-05-01', 'OPENAI', 900);
+    await book('2035-06-12', 'GOOGLE*ONE 01M', 9.99);
+    await book('2035-06-12', 'Office chairs', 200);
+    const { subscriptions, other } = await read();
+    expect(subscriptions).toEqual([]);
+    expect(other.map(({ name, amount, last }) => [name, amount, last])).toEqual([
+      ['Claude API', 50.31, '2035-06-11'], ['ChatGPT credits', 40, '2035-06-10'], ['OpenAI', 10.05, '2035-06-13'],
+    ]);
+  });
+
+  test('a name stays through the next charge, on its own plan only, and can be taken off', async () => {
+    const first = await book('2035-05-07', 'OPENAI *CHATGPT SUBSCR', 200);
+    await book('2035-05-19', 'OPENAI *CHATGPT SUBSCR', 200);
+    await label(first, { plan: ' Pro ', account: 'office@example.com' }, { now: new Date('2035-05-20T15:00:00Z'), conn });
+    const newest = await book('2035-06-07', 'OPENAI *CHATGPT SUBSCR', 200);
+    expect((await read()).subscriptions).toMatchObject([
+      { due: '2035-06-19', account: null }, { id: newest, plan: 'Pro', account: 'office@example.com' },
+    ]);
+    await label(newest, { plan: '', account: '' }, { now: NOW, conn });
+    expect(await conn('ai_subscription_labels')).toEqual([]);
+  });
+
+  test('refuses a charge that is not a plan, and names that are too long', async () => {
+    const chairs = await book('2035-06-12', 'Office chairs', 200);
+    await expect(label(chairs, { account: 'x' }, { now: NOW, conn })).rejects.toMatchObject({ status: 404 });
+    await expect(label('not-an-id', { account: 'x' }, { now: NOW, conn })).rejects.toMatchObject({ status: 404 });
+    await expect(label(chairs, { account: 'x'.repeat(121) }, { now: NOW, conn })).rejects.toMatchObject({ status: 400 });
+    await expect(label(chairs, { plan: 7 }, { now: NOW, conn })).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('API cost is added up by company, and is null when it cannot be priced', async () => {
+    expect((await read()).api).toBeNull();
+    readUsage.mockResolvedValue({ costed: true, rows: [
+      { provider: 'anthropic', usd: 3, creditUsd: 3, mainUsd: 0, unpricedCalls: 0 }, { provider: 'openai', usd: 5, creditUsd: 1, mainUsd: 2, unpricedCalls: 4 },
+      { provider: 'typesafe', usd: 1, creditUsd: 0, mainUsd: 0, unpricedCalls: 0 },
+    ] });
+    expect((await read()).api).toEqual({ days: 30, usd: 9, creditUsd: 4, mainUsd: 2, unpricedCalls: 4,
+      companies: [{ company: 'openai', usd: 5 }, { company: 'anthropic', usd: 3 }, { company: null, usd: 1 }] });
+  });
+});

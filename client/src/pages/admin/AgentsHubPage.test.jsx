@@ -22,6 +22,7 @@ vi.mock("./agents/AgentControlCenterTab", () => ({
 }));
 vi.mock("./ApprovalsPage", () => ({ default: () => <div>Waiting workspace</div> }));
 vi.mock("./agents/AgentChecks", () => ({ default: () => <div>Checking workspace</div> }));
+vi.mock("./agents/AgentSubscriptions", () => ({ default: () => <div>Subscriptions workspace</div> }));
 vi.mock("./AgentActivityTab", () => ({
   default: () => <div>Activity workspace</div>,
 }));
@@ -63,6 +64,17 @@ function renderHub(entry = "/admin/agents", ownerLogin = false) {
     </MemoryRouter>,
   );
 }
+
+describe("AgentsHubPage Subscriptions", () => {
+  it("opens for the owner's login only", async () => {
+    renderHub("/admin/agents?tab=subscriptions", true);
+    expect(await screen.findByText("Subscriptions workspace")).toBeInTheDocument();
+    cleanup();
+    renderHub("/admin/agents?tab=subscriptions");
+    expect(await screen.findByText("Areas overview")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Subscriptions" })).toBeNull();
+  });
+});
 
 describe("AgentsHubPage Overview views", () => {
   it("opens ?tab=models as the Models view of Overview, and Areas switches back", async () => {

@@ -101,3 +101,22 @@ export function perCallWords(usage, lane, area, all) {
   if (Math.abs(moved) < STEADY_PCT) return { say: `A call costs about the same as ${name}`, sub };
   return { say: `A call costs ${Math.abs(moved)}% ${moved > 0 ? "more" : "less"} than ${name}`, sub };
 }
+
+// What the subscriptions cost a month. `companies` is highest first: { name, amount }.
+export function subscriptionWords(companies) {
+  const all = companies.reduce((t, c) => t + c.amount, 0);
+  const most = companies.filter((c) => Math.round(c.amount) === Math.round(companies[0].amount)).map((c) => c.name);
+  const sub = `Cost a month by company, ${dollars(all)} total`;
+  if (companies.length === 1) return { say: `Every subscription is ${most[0]}`, sub };
+  if (most.length > 1) return { say: `${new Intl.ListFormat("en-US").format(most)} cost the most, ${dollars(companies[0].amount)} each`, sub };
+  return { say: `${shareText(companies[0].amount, all)} of the subscription cost goes to ${most[0]}`, sub };
+}
+
+// What the portal's own calls cost. `api` is the server's sum, its companies highest first: { company, usd }.
+export function apiCostWords(api, nameOf) {
+  const [top] = api.companies;
+  return {
+    say: `${shareText(top.usd, api.usd)} of the API cost goes to ${nameOf(top.company)}`,
+    sub: `API cost by company, last ${api.days} days, ${dollars(api.usd)} total${paidBy("usd", api)}${unpriced("usd", api)}`,
+  };
+}
