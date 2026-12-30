@@ -4207,8 +4207,8 @@ function initScheduledJobs() {
   // row's email_sent_at is the second guard).
   // =========================================================================
   cron.schedule('20 6 1-7 * *', async () => {
-    const { rateReviewLive } = require('../config/feature-gates');
-    if (!rateReviewLive()) return;
+    require('./price-study-monthly').priceStudyTick();
+    if (!require('../config/feature-gates').rateReviewLive()) return;
     logger.info('Running: rate review monthly batch');
     try {
       await runExclusive('rate-review-monthly', async () => {
