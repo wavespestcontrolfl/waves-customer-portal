@@ -1,6 +1,6 @@
 # Estimator pricing — field requirements per service
 
-Companion to `docs/estimator-pricing-audit.md` (evidence) and `docs/estimator-pricing-service-matrix.md` (one row per service). Audit baseline: `origin/main` @ `66ecc95dc`, production data read-only on 2026-09-02.
+Companion to `docs/archive/estimator-pricing-audit.md` (evidence) and `docs/archive/estimator-pricing-service-matrix.md` (one row per service). Audit baseline: `origin/main` @ `66ecc95dc`, production data read-only on 2026-09-02.
 
 For every priced service this page lists what the price actually needs, where that value comes from today, and what happens when it is missing. "Required" means the formula reads it; "collected" means an entry point supplies it. The gap between the two columns is the remediation backlog.
 
@@ -68,7 +68,7 @@ One-time lawn additionally needs `treatmentType` (fert/weed/pest/fungicide multi
 
 | Field | Required | Collected by | Validation today | Missing-data behaviour | Required behaviour |
 |---|---|---|---|---|---|
-| Ornamental bed sq ft | yes (material $0.055/sf; labor bed/500 min) | UI-A (`bedArea` → sent as `estimatedBedAreaSf`, stamped `bedAreaSource: estimated` even when hand-measured), UI-P/AI (lot × density %), lookup vision | no clamp (owner ruling 2026-08-10); ≥ 8,000 → review | lot-based estimate (`medium` confidence, not parked); no lot → 2,000 fallback + review | a typed bed area must be `explicit`; lot-based must carry a review reason |
+| Ornamental bed sq ft | yes (material $0.055/sf; labor bed/500 min) | UI-A (`bedArea` → sent as `estimatedBedAreaSf`, stamped `bedAreaSource: estimated` even when hand-measured), UI-P/AI (lot × density %), lookup vision | no clamp (owner ruling 2026-08-10); ≥ 8,000 → review | lot-based estimate (`medium` confidence, not parked); no lot → 1,200 fallback + review | a typed bed area must be `explicit`; lot-based must carry a review reason |
 | **Non-palm tree count** | yes (1.5 min/tree; $4/tree/yr) | UI-A (`treeCount`), UI-P, AI (`treeCount` 1–200), lookup vision | **Fixed in v4.8** (INP-002, `property-lookup-v2.js` `firstNonNegativeIntegerOrThrow`): a blank UI-A field now stays absent instead of a fabricated explicit 0; negative rejected | density fallback {light 2, moderate 4, heavy 6} ornamental trees only when truly absent (owner audit 2026-10-21; was 3/6/10) | blank must be absent, not 0; require ≥0 integer |
 | **Palm count** | yes when armed; today folds into per-tree terms **only when supplied on the service line** (`service-pricing.js:2745-2770`) | UI-P and AI send `services.treeShrub.palmCount` (priced); **Fixed in v4.8** (INP-001, `property-lookup-v2.js` `translateV2CallToV1Input`): UI-A now forwards palm count on the service line too, falling back to the property-level count only when the operator supplies none | UI-A guards 1–200 when a T&S line is selected | resolved — see Fixed in v4.8 note | translator passes `palmCount` on the service line; engine treats property palms as a source when no line value |
 | Palm size / height / method | not modeled in T&S (only in `palm_injection`) | — | — | — | owner decision: add palm size to the routine reserve when armed |

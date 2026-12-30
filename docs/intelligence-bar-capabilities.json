@@ -18465,12 +18465,12 @@
           "reason": "Editor only (PR #10888): the save asks staff first and names the old estimate. No Intelligence Bar tool passes replaceEstimateId, so its saves keep the refusal."
         }
       ],
-      "review": "docs/intelligence-bar-estimate-workflows.md",
+      "review": "docs/archive/intelligence-bar-estimate-workflows.md",
       "evidence": [
         "server/tests/intelligence-bar-customer-estimates-db.test.js",
         "client/src/pages/admin/EstimateToolViewV2.draft-lifecycle.test.jsx",
         "client/src/pages/admin/EstimatesPageV2.loading.test.jsx",
-        "docs/intelligence-bar-estimate-workflows.md"
+        "docs/archive/intelligence-bar-estimate-workflows.md"
       ],
       "operationReview": "Scanner leaves this dynamic URL/method unresolved (GET is its fallback); source doSave selects POST create or PUT revise. This mapping covers only the documented residential-lawn subset and retains the original census identity."
     },
@@ -29652,12 +29652,12 @@
           "reason": "Multi-service, commercial, technician, send/follow-up and conversion workflows need their own implementation and outcome verification."
         }
       ],
-      "review": "docs/intelligence-bar-estimate-workflows.md",
+      "review": "docs/archive/intelligence-bar-estimate-workflows.md",
       "evidence": [
         "server/tests/intelligence-bar-customer-estimates-db.test.js",
         "client/src/pages/admin/EstimateToolViewV2.draft-lifecycle.test.jsx",
         "client/src/pages/admin/EstimatesPageV2.loading.test.jsx",
-        "docs/intelligence-bar-estimate-workflows.md"
+        "docs/archive/intelligence-bar-estimate-workflows.md"
       ]
     },
     {

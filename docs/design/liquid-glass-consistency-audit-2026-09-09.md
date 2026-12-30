@@ -25,7 +25,7 @@ There is no `docs/design/WAVES-UI-STANDARD.md` in the repository. The approved s
 | `docs/design/DECISIONS.md` entries 2026-07-06, 07-17, 07-18, 07-21, 09-04 (two), 09-05 (batches A, B, C) | Glass unconditional on every customer surface; universal footer owned by `WavesShell`; the estimate is the template for all customer React; no status chips; one `SchedulePicker`; one scene; 14px floor / 16px prose / weights ≤700; sentence-case buttons; mobile keeps full glass but no lift; `/book` is glass | Approved owner rulings, append-only |
 | `docs/design/customer-doc-style-guide.md` | Written form of the sheet: type scale, controls, three tiers, spacing scale, 760px column, radii, colour roles, primitives | Approved (rewritten to the sheet 2026-09-05) |
 | `docs/design/waves-customer-facing-design-brief.md` + liquid-glass addendum | Tone and intent; the addendum points estimate surfaces at the glass plan | Approved direction, partly superseded (see 1.4) |
-| `docs/design/estimate-glass-plan.md` + `estimate-glass-blueprint.js` | Original estimate glass spec | Approved 2026-07-04, carries a "superseded by the sheet" note |
+| `docs/archive/estimate-glass-plan.md` + `estimate-glass-blueprint.js` | Original estimate glass spec | Approved 2026-07-04, carries a "superseded by the sheet" note |
 | `.claude/skills/waves-design/SKILL.md` "Customer surfaces are GLASS" | Canonical navy `#04395E`, system font stack under glass, 14px floor, iOS safe-area rule, no brand fonts inside `/admin` | Operating rule for agents |
 | `scripts/check-portal-brand.js` | Mechanical gate: emoji, hardcoded font strings, local palettes, `fontSize` < 14, `fontWeight` > 700 — on a listed subset of directories | Enforcement (partial coverage, by design) |
 
