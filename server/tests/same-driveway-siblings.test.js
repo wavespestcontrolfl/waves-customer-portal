@@ -137,6 +137,17 @@ describe('same-driveway-siblings (PR 1A)', () => {
       spy.mockRestore();
     });
 
+    it('with the on-site contacts unreadable, leaves a linked job to its own En route', async () => {
+      const markEnRoute = jest.fn(async () => ({ ok: true }));
+      const links = jest.spyOn(require('../services/linked-day-arrival'), 'linkedIdsToWatch').mockResolvedValue([base.id, 'near']);
+      const contacts = jest.spyOn(require('../services/call-visit-recipient'), 'visitsWithOwnOnSite').mockRejectedValue(new Error('down'));
+      const res = await syncSameDrivewaySiblings(base, 'en_route', {
+        db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute },
+      });
+      expect([res.siblingIds, markEnRoute.mock.calls]).toEqual([[], []]);
+      links.mockRestore(); contacts.mockRestore();
+    });
+
     it('never advances held siblings, non-transitive outside-bucket rows, or rows refused by canonical hold/stale guards', async () => {
       const prevGate = process.env.GATE_VISIT_HOLD;
       process.env.GATE_VISIT_HOLD = 'true';

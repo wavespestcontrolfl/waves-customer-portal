@@ -747,9 +747,10 @@ async function queueDeferred({ contact, kind, body, result, promiseMeta = {}, re
  */
 async function visitsWithOwnOnSite(scheduledServiceId, otherIds, conn = db) {
   if (!otherIds.length || !onsiteAutoTextsGateLive()) return [];
-  const rows = await conn(TABLE).whereIn('scheduled_service_id', [scheduledServiceId, ...otherIds]).select('scheduled_service_id', 'phone_key', 'source');
+  const rows = await conn(TABLE).where({ source: ADMIN_ONSITE_SOURCE }).whereIn('scheduled_service_id', [scheduledServiceId, ...otherIds])
+    .select('scheduled_service_id', 'phone_key');
   const told = new Set(rows.filter((row) => row.scheduled_service_id === scheduledServiceId).map((row) => row.phone_key));
-  return otherIds.filter((id) => rows.some((row) => row.scheduled_service_id === id && row.source === ADMIN_ONSITE_SOURCE && !told.has(row.phone_key)));
+  return otherIds.filter((id) => rows.some((row) => row.scheduled_service_id === id && !told.has(row.phone_key)));
 }
 
 /**

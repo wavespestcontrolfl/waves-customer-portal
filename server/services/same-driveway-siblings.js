@@ -126,7 +126,9 @@ async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, te
   try {
     const linkedIds = await require('./linked-day-arrival').linkedIdsToWatch(conn, primaryRow.technician_id, primaryRow.id);
     const linked = open.map((row) => row.id).filter((id) => linkedIds.includes(id));
-    const apart = statuses === EN_ROUTE_OPEN_STATUSES ? await require('./call-visit-recipient').visitsWithOwnOnSite(primaryRow.id, linked, conn) : [];
+    // Contacts unreadable: every linked job keeps its own En route.
+    const apart = statuses === EN_ROUTE_OPEN_STATUSES
+      ? await require('./call-visit-recipient').visitsWithOwnOnSite(primaryRow.id, linked, conn).catch(() => linked) : [];
     return open.filter((row) => (linked.includes(row.id) ? !textOpen && !apart.includes(row.id) : near.includes(row)));
   } catch (err) {
     logger.warn(`[same-driveway] linked jobs unreadable for ${primaryRow.id}: ${err.message}`);
