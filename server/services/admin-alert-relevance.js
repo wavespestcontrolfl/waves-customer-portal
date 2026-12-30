@@ -2022,6 +2022,11 @@ const CLASSES = [
     key: 'visit_text_blocked', categories: ['appointment'], prefix: 'property-prefs-unreadable:', doneWhen: 'customer_contacted',
     contact: 'customer', contactRule: customerQuoteFormAnswered,
   },
+  { // call-wide-net-slot-reply.js: a customer booked by answering 1 or 2 and our confirmation did not go out (one bell per
+    // visit). Closes once a person reached the customer.
+    key: 'slot_reply_unconfirmed', categories: ['appointment'], prefix: 'slot-reply-unconfirmed:', doneWhen: 'customer_contacted',
+    contact: 'customer', contactRule: customerQuoteFormAnswered,
+  },
   { // call-recording-processor.js keepComplaintCallAlert: a known customer's call got the final label complaint_escalated
     // (dedupeKey call-complaint:<call id>, one bell per call, never refreshed, so created_at is its boundary). Closes once a
     // person reached that customer after the bell (customerQuoteFormAnswered: personContactReason, the customer kind's

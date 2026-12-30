@@ -2380,6 +2380,8 @@ async function ringCustomerQuoteFormAlert(customer, { current, serviceInterest }
 
 module.exports = router;
 module.exports.flushPendingLeadFallbacks = flushPendingLeadFallbacks;
+// The email lane (services/email/email-actions.js) reads the same automation switch.
+module.exports.applyLeadEstimateAutomationGate = applyLeadEstimateAutomationGate;
 module.exports._test = {
   refreshLeadTriageDraftEstimate,
   leadCommercialSignalFromReadiness,
@@ -2415,7 +2417,6 @@ module.exports._test = {
   singleFlight,
   createLeadFallbackDeadline,
   LEAD_AGENT_FALLBACK_AFTER_MS,
-  applyLeadEstimateAutomationGate,
   determineLeadSource,
   resolveLeadSourceId,
   isHoneypotTripped,
