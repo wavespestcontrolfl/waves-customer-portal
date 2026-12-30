@@ -107,6 +107,11 @@ describe('a protocol', () => {
     const lawn = plan([{ month: 'Jan', primary: 'LESCO 24-0-11 — 2-3 lb/1,000 sq ft ($17.16)' }, { month: 'Feb', primary: 'Nothing' }]);
     expect(steps(lawn, 'lawn steps').say).toBe('Fixture Protocol, January. LESCO 24-0-11, 2 to 3 pounds per 1,000 square feet.');
     expect(steps(lawn, 'lawn in February').say).toBe('Fixture Protocol, February. Nothing.');
+    expect(steps(lawn, 'lawn steps for next month').say).toBe('Fixture Protocol, February. Nothing.');
+    for (const words of ['lawn steps in 2 months', 'the next lawn visit', 'last month', 'January and February steps']) expect(steps(lawn, words)).toBeNull();
+    jest.setSystemTime(new Date('2026-12-15T17:00:00Z'));
+    expect(steps(lawn, 'next month').say).toMatch(/^Fixture Protocol, January\./);
+    jest.setSystemTime(new Date('2027-02-01T02:00:00Z'));
     const may = plan([{ month: 'Jan', primary: 'Cold' }, { month: 'May', primary: 'Warm' }]);
     for (const words of ['tree shrub in may', 'may lawn steps', 'steps for May']) expect(steps(may, words).say).toBe('Fixture Protocol, May. Warm.');
     for (const words of ['May I hear the lawn steps', 'what may I spray']) expect(steps(may, words).say).toBe('Fixture Protocol, January. Cold.');

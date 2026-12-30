@@ -181,10 +181,14 @@ const monthOf = (visit) => MONTHS.findIndex((month) => month.startsWith(String(v
 const MAY = /\b(?:in|for|of|during|next|last)\s+may\b|\bmay\W*$|\bmay(?:'s)?\s+(?:visit|steps?|treatment|lawn|trees?|shrubs?|service|program|protocol|round)\b/i;
 const saysMonth = (month, words) => (month === 'May' ? MAY : new RegExp(`\\b${month}\\b`, 'i')).test(words);
 
-/** By month: the month he said, else this one. */
+/** By month: the one month he said, else next month or this one. "In 2 months", "the next visit" or two months: none is picked. */
 function visitByMonth(visits, words) {
-  const said = MONTHS.findIndex((month) => saysMonth(month, words));
-  const month = said >= 0 ? said : etParts(new Date()).month - 1;
+  const said = MONTHS.filter((month) => saysMonth(month, words));
+  const thisMonth = etParts(new Date()).month - 1;
+  const next = /\bnext month\b/i.test(words);
+  const unclear = said.length > 1 || (!said.length && /\d|\bnext\b/i.test(words.replace(/\bnext month\b/i, '')));
+  if (unclear) return null;
+  const month = said.length ? MONTHS.indexOf(said[0]) : (thisMonth + (next ? 1 : 0)) % 12;
   return visits.find((visit) => monthOf(visit) === month);
 }
 
