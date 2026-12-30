@@ -35,7 +35,14 @@ postgres('call address look-back (real route and queries)', () => {
     db = require('../models/db');
     await db('customers').insert({ id: customerId, first_name: 'Fixture', last_name: 'Reads', phone: '+19415550123', address_line1: '2610 Pelican Bay Ln', city: 'Sarasota', state: 'FL', zip: '34237' });
     await db('customer_properties').where({ customer_id: customerId }).del();
-    await db('customer_properties').insert({ customer_id: customerId, active: true, is_primary: true, address_line1: '2610 Pelican Bay Ln', address_line2: '1D', city: 'Sarasota', state: 'FL', zip: '34237', address_key: 'fixture2610pelican' });
+const home = (line1, created, updated, over = {}) => ({
+      customer_id: customerId, active: true, is_primary: false, address_line1: line1, city: 'Sarasota', state: 'FL', zip: '34237',
+      address_key: `fixture ${line1}`, created_at: new Date(calledAt.getTime() + created * HOUR), updated_at: new Date(calledAt.getTime() + updated * HOUR), ...over,
+    });
+    await db('customer_properties').insert([
+      home('2610 Pelican Bay Ln', -5, -5, { is_primary: true, address_line2: '1D' }),
+      home('26 Twin Pelican Bay Ln', 1, 1), home('9 Heron Ct', -5, 1, { active: false }),
+    ]);
     await db('scheduled_services').insert([
       { customer_id: customerId, service_type: 'Pest Control', scheduled_date: '2027-01-02', status: 'pending', created_at: new Date(calledAt.getTime() + HOUR) },
       { customer_id: customerId, service_type: 'Pest Control', scheduled_date: '2027-01-03', status: 'pending', created_at: new Date(calledAt.getTime() - HOUR) },
@@ -74,7 +81,10 @@ postgres('call address look-back (real route and queries)', () => {
     const read = reads.find((row) => row.call_id === cutOff);
     expect(read).toMatchObject({
       caller_words: '26 Twin Pelican Bay Lane, 1D', first_listen: ['Caller: It is 26 Twin Pelican Bay Lane, 1D.'], visit_status: 'confirmed', google: { status: 'missing_component' },
-      homes: [{ address_line1: '2610 Pelican Bay Ln', address_line2: '1D', zip: '34237' }],
+    });
+    // A home the call itself added is never proof of what was known, and a changed one is not taken for the old one.
+    expect(Object.fromEntries(read.homes_today.map((home) => [home.address_line1, home.known_at_call]))).toEqual({
+      '2610 Pelican Bay Ln': 'yes', '26 Twin Pelican Bay Ln': 'no', '9 Heron Ct': 'changed_since',
     });
     expect(read.visits).toHaveLength(1);
     expect(read.second_listen).toHaveLength(1);
@@ -86,7 +96,7 @@ postgres('call address look-back (real route and queries)', () => {
   test('an address Google rewrote keeps the words the caller used, and a short street name is still found', async () => {
     const { reads } = await (await fetch(base)).json();
     expect(reads.find((row) => row.call_id === corrected)).toMatchObject({
-      caller_words: '480 Oak', saved_address: { street_line_1: '418 Oak Drive' }, second_listen: ['Caller: 418 Oak.'], homes: [], visits: [],
+      caller_words: '480 Oak', saved_address: { street_line_1: '418 Oak Drive' }, second_listen: ['Caller: 418 Oak.'], homes_today: [], visits: [],
     });
   });
 

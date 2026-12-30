@@ -32,16 +32,23 @@ function wordsAround(text, streets) {
   return found;
 }
 
+// The homes are read as they stand today. A call can itself add or change one, so a home counts as known at the time
+// of the call only when nothing touched it since; one that was changed since cannot be read back.
+function knownAtCall(home, call) {
+  if (home.created_at >= call.created_at) return 'no';
+  return home.updated_at < call.created_at ? 'yes' : 'changed_since';
+}
+
 async function onFile(conn, call) {
-  if (!call.customer_id) return { homes: [], visits: [] };
+  if (!call.customer_id) return { homes_today: [], visits: [] };
   const [homes, visits] = await Promise.all([
-    conn('customer_properties').where({ customer_id: call.customer_id, active: true })
-      .select('id', 'address_line1', 'address_line2', 'city', 'zip', 'is_primary', 'created_at'),
+    conn('customer_properties').where({ customer_id: call.customer_id })
+      .select('id', 'address_line1', 'address_line2', 'city', 'zip', 'is_primary', 'active', 'created_at', 'updated_at'),
     conn('scheduled_services').where({ customer_id: call.customer_id }).where('created_at', '>=', call.created_at)
       .whereRaw(`created_at < ?::timestamptz + interval '${BOOKED_WITHIN}'`, [call.created_at])
       .select('property_id', 'service_address_line1', 'service_address_line2', 'status', 'created_at').orderBy('created_at'),
   ]);
-  return { homes, visits };
+  return { homes_today: homes.map((home) => ({ ...home, known_at_call: knownAtCall(home, call) })), visits };
 }
 
 async function readOne(conn, call) {
@@ -50,7 +57,7 @@ async function readOne(conn, call) {
   const google = call.ai_address_validation || {};
   const file = await onFile(conn, call);
   const address = property.service_address || {};
-  const streets = [address.street_line_1, ...file.homes.map((home) => home.address_line1)];
+  const streets = [address.street_line_1, ...file.homes_today.map((home) => home.address_line1)];
   return {
     call_id: call.id,
     at: call.created_at,
