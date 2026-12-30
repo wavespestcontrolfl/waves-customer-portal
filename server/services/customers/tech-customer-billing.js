@@ -29,7 +29,7 @@ const TERM_FIELDS = ['id', 'planLabel', 'status', 'termStart', 'termEnd', 'prepa
   'coverageVisitCount', 'lastScheduledServiceDate', 'renewalDecision'];
 const CARD_FIELDS = ['method_type', 'card_brand', 'last_four', 'exp_month', 'exp_year', 'is_default'];
 const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'created_at',
-  'monthly_total', 'annual_total', 'onetime_total', 'seeOneTimePrice', 'priceReferences'];
+  'monthly_total', 'annual_total', 'onetime_total', 'oneTimePriceHeld', 'priceReferences'];
 const CREDIT_FIELDS = ['id', 'delta', 'balance_after', 'source', 'created_at'];
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field] ?? null]));
 
@@ -73,7 +73,7 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
 // With one time offered in place of the plan, its price is not the stored total (tech-own-estimates.js) unless the customer
 // took it: accepting one time saves the price they took.
 const withoutOpenPrice = (estimate) => (estimate.show_one_time_option && estimate.accepted_service_mode !== 'one_time'
-  ? { ...estimate, onetime_total: null, seeOneTimePrice: true } : { ...estimate, seeOneTimePrice: false });
+  ? { ...estimate, onetime_total: null, oneTimePriceHeld: true } : { ...estimate, oneTimePriceHeld: false });
 
 // A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
 async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps) {

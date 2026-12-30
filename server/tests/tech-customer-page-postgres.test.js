@@ -303,7 +303,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       await add('Chose once', { status: 'accepted', monthly_total: 50, onetime_total: 210, show_one_time_option: true, accepted_service_mode: 'one_time' });
       await add('Chose the plan', { status: 'accepted', monthly_total: 50, onetime_total: 999, show_one_time_option: true, accepted_service_mode: 'recurring' });
       const { estimates } = (await call(`/${id}`)).body;
-      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.seeOneTimePrice]).sort()).toEqual([['Chose once', 210, false], ['Chose the plan', null, true], ['Mosquito', 180, false], ['Plan or once', null, true]]);
+      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.oneTimePriceHeld]).sort()).toEqual([['Chose once', 210, false], ['Chose the plan', null, true], ['Mosquito', 180, false], ['Plan or once', null, true]]);
       const history = (await call(`/${id}/timeline?type=estimate`)).body.timeline;
       expect(history.filter((row) => row.title === 'Estimate created')).toHaveLength(4);
     });

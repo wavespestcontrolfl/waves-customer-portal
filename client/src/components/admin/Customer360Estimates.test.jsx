@@ -33,9 +33,9 @@ it("opens an estimate on the technician's own screen, never in the office's list
   expect(screen.queryByRole("link")).not.toBeInTheDocument();
 });
 
-it("sends the reader to the estimate for a one-time price that is not the stored total", () => {
-  render(<Customer360Estimates estimates={[{ id: "estimate-a", monthly_total: "50.00", annual_total: "600.00", onetime_total: null, seeOneTimePrice: true }]} />);
-  expect(screen.getByText("Quoted one-time").closest("div")).toHaveTextContent("See the estimate");
+it("says so when the one-time price is held back", () => {
+  render(<Customer360Estimates estimates={[{ id: "estimate-a", monthly_total: "50.00", annual_total: "600.00", onetime_total: null, oneTimePriceHeld: true }]} />);
+  expect(screen.getByText("Quoted one-time").closest("div")).toHaveTextContent("Not shown here");
 });
 
 it("keeps mixed service units separate and preserves a fully discounted application", () => {
