@@ -12,9 +12,9 @@ const VISIT_COLUMNS = ['id', 'customer_id', 'technician_id', 'status', 'schedule
   'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip'].map((name) => `scheduled_services.${name}`);
 
 async function hasVisitWithCodes(conn, req, customerId, { lock = false } = {}) {
-  const query = scope.technicianCurrentVisitFilter(req, conn('scheduled_services').where({ customer_id: customerId })).select(VISIT_COLUMNS);
-  if (lock) query.forUpdate();
-  const visits = (await query).filter((visit) => scope.technicianMayReadVisitAccessCodes(req, visit));
+  const visitRows = scope.technicianCurrentVisitFilter(req, conn('scheduled_services').where({ customer_id: customerId })).select(VISIT_COLUMNS);
+  if (lock) visitRows.forUpdate();
+  const visits = (await visitRows).filter((visit) => scope.technicianMayReadVisitAccessCodes(req, visit));
   for (const visit of visits) {
     if (await scope.sameHomeForTechVisitPrefs(conn, req.technicianId, customerId, visit)) return true;
   }
