@@ -1312,9 +1312,7 @@ router.put('/:id', async (req, res, next) => {
     if (!existingLead) return res.status(404).json({ error: 'Lead not found' });
 
     const updates = {};
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) updates[key] = req.body[key];
-    }
+    for (const key of allowed) if (req.body[key] !== undefined) updates[key] = req.body[key];
     if (updates.status !== undefined && !LEAD_STATUS_SET.has(updates.status)) {
       return res.status(400).json({ error: 'Invalid lead status' });
     }
