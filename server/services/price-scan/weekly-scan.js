@@ -52,12 +52,15 @@ function scheduledRun(now = new Date()) {
   return { day, monday: etParts(day).dayOfWeek === 1, tellBrokenQuotes: require('./quote-alert').tellBrokenQuotes, searchShopping };
 }
 
-// Everything we bought from SiteOne and its approved generics, looked up on Google Shopping (shopping.js).
+// Everything we bought from SiteOne and its approved generics, looked up on Google Shopping (shopping.js). Last, so they only
+// take the searches that are left: products we do not carry with the same ingredients (new-products.js).
 async function searchShopping(db, generics) {
   const { runShopping, MAX_SEARCHES } = require('./shopping');
   const siteone = await vendorByName(db, 'SiteOne');
   const bought = await selectScanProducts(db, { limit: MAX_SEARCHES, siteoneId: siteone.id });
-  return runShopping([...generics, ...bought.map(({ product }) => product)], { conn: db });
+  const spend = await rankingSpendByProduct(db, await db('products_catalog').where('active', true).pluck('id'));
+  const newOnes = await require('./new-products').toLookUp(spend, { conn: db });
+  return runShopping([...generics, ...bought.map(({ product }) => product), ...newOnes], { conn: db });
 }
 
 // Every day checks the ten products we spend most on, and a share of the others: over four days, all of them, or

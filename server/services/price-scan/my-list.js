@@ -197,6 +197,10 @@ function genericText({ brand, generic, on, verdict, brandPrice, genericPrice, le
 }
 const isToTell = ({ bought, on, verdict }) => bought || (verdict !== 'no_price' && on !== (verdict === 'cheaper'));
 const possibleText = ({ product, possible, price, possiblePrice, lessPct }) => `${possible} could stand in for ${product}, ${percent(lessPct)} less: ${priceText(possiblePrice)}, against ${priceText(price)}. Not approved`;
+// A product we do not carry (new-products.js): what is the same, what EPA's record says of its label, and what nobody checked.
+const foundText = ({ product, found, registration, price, foundPrice, lessPct, same, form, pests, places }) => `${found} (EPA ${registration}), which we do not carry, could stand in for ${product}, ${percent(lessPct)} less an ounce: `
+  + `${priceText(foundPrice)}${foundPrice.estimated ? ', shipping is an estimate' : ''}, against ${priceText(price)}. Same ${same.toLowerCase()}, ${form}. `
+  + `Its label names ${pests[0]} of the ${pests[1]} pests and ${places[0]} of the ${places[1]} places on ours. The price is a lead, not proof. Florida registration not checked. Read its label rates first. Not approved`;
 
 /** The Monday note, as plain lines. Empty when there is nothing to say. */
 function noteLines(week, cleared = []) {
@@ -208,7 +212,7 @@ function noteLines(week, cleared = []) {
     ['On your list:', week.myList.filter((row) => !cleared.some(({ id }) => id === row.id)).map(listText)],
     ['Back to the price you wanted:', cleared.map((row) => row.name)],
     ['Generics:', (week.generics?.pairs || []).filter(isToTell).map(genericText)],
-    ['Possible new generics, for you to approve:', (week.generics?.possible || []).map(possibleText)],
+    ['Possible new generics, for you to approve:', [...(week.generics?.possible || []).map(possibleText), ...(week.generics?.found || []).map(foundText)]],
   ].filter(([, lines]) => lines.length);
   if (!sections.length) return [];
   const share = week.overpaidPct == null ? '' : ` (${(week.overpaidPct * 100).toFixed(1)}%)`;
