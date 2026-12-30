@@ -114,6 +114,22 @@ function safeDraft(entry, quoted) {
 
 const idOf = (entry, label) => (entry.kind === 'reference' ? 'reference' : [entry.kind, entry.kit_key === 'none' ? slug(label) : entry.kit_key].join(':'));
 
+// One entry for the same ask made twice: the most asked for, and the highest of each insurance limit with its own page.
+function merged(first, next) {
+  const limits = new Map();
+  for (const limit of [...first.limits, ...next.limits]) if (!(limits.get(limit.key)?.dollars >= limit.dollars)) limits.set(limit.key, limit);
+  return { ...first, count: Math.max(first.count, next.count), limits: [...limits.values()] };
+}
+
+// Two lines with one label that ask for different things (a price per visit at two sites) are two entries.
+function addTo(requirements, entry) {
+  const known = requirements.get(entry.id);
+  const apart = known && !entry.kit_key && entry.kind !== 'reference' && known.detail !== entry.detail;
+  const id = apart ? `${entry.id}-${slug(entry.detail) || 'more'}` : entry.id;
+  const same = requirements.get(id);
+  requirements.set(id, same ? merged(same, entry) : { ...entry, id });
+}
+
 /** The model's reply as the row stores it. Pure: bad pages, repeats, tax IDs and unquoted numbers are dropped here. */
 function normalize(reply, documents) {
   const quoted = new Set([...reply.requirements, ...reply.rules].flatMap((entry) => numbersIn(entry.quote)));
@@ -122,11 +138,12 @@ function normalize(reply, documents) {
     const label = clean(entry.label, 120);
     const kitKey = ['fact', 'document'].includes(entry.kind) && entry.kit_key !== 'none' ? entry.kit_key : null;
     const id = idOf({ ...entry, kit_key: kitKey || 'none' }, label);
-    if (!label || requirements.has(id)) continue;
-    requirements.set(id, {
+    if (!label) continue;
+    const place = placeOf(entry, documents);
+    addTo(requirements, {
       id, kind: entry.kind, kit_key: kitKey, label,
       detail: clean(entry.detail, 200), count: Math.min(Math.max(entry.count || 1, 1), 20),
-      limits: entry.limits.filter((limit) => limit.dollars > 0), draft: safeDraft(entry, quoted), ...placeOf(entry, documents),
+      limits: entry.limits.filter((limit) => limit.dollars > 0).map((limit) => ({ ...limit, document: place.document, page: place.page })), draft: safeDraft(entry, quoted), ...place,
     });
   }
   const rules = reply.rules

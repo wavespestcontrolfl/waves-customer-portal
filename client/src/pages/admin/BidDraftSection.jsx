@@ -128,7 +128,8 @@ function Rules({ rows, documents }) {
   );
 }
 
-function WriteDialog({ row, busy, onClose, onSave }) {
+// The field locks while it saves, so a change made meanwhile cannot be lost when the reply closes it.
+function WriteDialog({ row, busy, error, onClose, onSave }) {
   const [value, setValue] = useState("");
   const price = row.step === "price";
   const ready = price ? PRICE.test(value.trim()) : Boolean(value.trim());
@@ -138,9 +139,10 @@ function WriteDialog({ row, busy, onClose, onSave }) {
       <DialogBody>
         <Field id="bid-draft-write" label={price ? "Dollars" : "Answer"}>
           {price
-            ? <Input inputMode="decimal" value={value} onChange={(event) => setValue(event.target.value)} />
-            : <Textarea rows={5} maxLength={6000} value={value} onChange={(event) => setValue(event.target.value)} />}
+            ? <Input inputMode="decimal" disabled={busy} value={value} onChange={(event) => setValue(event.target.value)} />
+            : <Textarea rows={5} maxLength={6000} disabled={busy} value={value} onChange={(event) => setValue(event.target.value)} />}
         </Field>
+        {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
       </DialogBody>
       <DialogFooter><Button disabled={busy || !ready} onClick={() => onSave(row.id, price ? `$${value.trim().replace(/^\$/, "")}` : value.trim())}>Save</Button></DialogFooter>
     </Dialog>
@@ -216,7 +218,7 @@ function usePoll(bidId, reading, setDraft) {
   }, [bidId, reading, setDraft]);
 }
 
-export default function BidDraftSection({ bidId, initial, onDirtyChange }) {
+export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }) {
   const [draft, setDraft] = useState(initial);
   const [writing, setWriting] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -241,6 +243,13 @@ export default function BidDraftSection({ bidId, initial, onDirtyChange }) {
     });
     return queue.current;
   };
+  // A new due date can outlast a kit paper, so what counts as answered is worked out again.
+  const checkedFor = useRef(dueAt);
+  useEffect(() => {
+    if (checkedFor.current === dueAt) return;
+    checkedFor.current = dueAt;
+    run(async () => setDraft((await draftApi(bidId)).draft));
+  });
   const start = () => run(async () => {
     const form = new FormData();
     files.emailed.forEach((file) => form.append("attachment_ids", file.id));
@@ -258,9 +267,9 @@ export default function BidDraftSection({ bidId, initial, onDirtyChange }) {
   return (
     <section aria-label="Draft" className="mb-4 border-t-hairline border-zinc-200 pt-3">
       <DraftFiles files={files} reading={reading} busy={busy} onDraft={start} />
-      {problem && <ActionFeedback error className="mb-3">{problem}</ActionFeedback>}
-      {draft.missing && <div hidden={reading}><DraftTabs draft={draft} busy={busy} onWrite={setWriting} onSave={save} onDirty={onDirty} /></div>}
-      {writing && <WriteDialog row={writing} busy={busy} onClose={() => setWriting(null)} onSave={save} />}
+      {problem && !writing && <ActionFeedback error className="mb-3">{problem}</ActionFeedback>}
+      {draft.missing && <div hidden={reading}><DraftTabs draft={draft} busy={busy} onWrite={(row) => { setError(""); setWriting(row); }} onSave={save} onDirty={onDirty} /></div>}
+      {writing && <WriteDialog row={writing} busy={busy} error={error} onClose={() => setWriting(null)} onSave={save} />}
     </section>
   );
 }

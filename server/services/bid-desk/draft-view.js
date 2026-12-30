@@ -21,12 +21,12 @@ const place = ({ document, page }) => ({ document: document ?? null, page: page 
 const gap = (req, fact, step, over = {}) => ({ id: req.id, name: req.label, fact, step, alert: false, ...place(req), ...over });
 const filled = (req, value, source) => ({ id: req.id, name: req.label, value, source, long: req.kind === 'narrative', ...place(req) });
 
-// The first limit our certificate does not reach, in the words the row shows; null when every one is met.
+// The first limit our certificate does not reach, in the words the row shows and with that limit's page; null when every one is met.
 function shortLimit(req, row) {
   const short = (req.limits || []).find((limit) => !(Number(row.limits?.[limit.key]) >= limit.dollars));
   if (!short) return null;
   const ours = Number(row.limits?.[short.key]);
-  return `They ask for ${dollars(short.dollars)}. Ours says ${ours ? dollars(ours) : 'nothing'}.`;
+  return { fact: `They ask for ${dollars(short.dollars)}. Ours says ${ours ? dollars(ours) : 'nothing'}.`, ...place(short) };
 }
 
 function kitEntry(req, kit) {
@@ -36,7 +36,7 @@ function kitEntry(req, kit) {
   if (!state.ok) return { gap: gap(req, GAP_WORDS[state.status] || 'Not ready', 'kit', { kit_item: item }) };
   if (req.kind === 'fact') return { answer: filled(req, row.value, 'kit') };
   const short = shortLimit(req, row);
-  if (short) return { gap: gap(req, short, 'kit', { kit_item: item, alert: true }) };
+  if (short) return { gap: gap(req, short.fact, 'kit', { ...short, kit_item: item, alert: true }) };
   if (state.per_bid) return { gap: gap(req, state.notarized ? 'Sign and notarize a new one for this bid' : 'Get a new one for this bid', 'done') };
   return { answer: filled(req, 'In the kit', 'paper') };
 }

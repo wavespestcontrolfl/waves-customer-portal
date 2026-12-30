@@ -27,6 +27,19 @@ describe('what is kept from the reply', () => {
     expect(requirements).toHaveLength(1);
     expect(requirements[0].detail).toBe('');
   });
+  test('insurance asked for in two places keeps every limit, the highest of each, with its own page', () => {
+    const paper = { kind: 'document', kit_key: 'insurance_certificate', label: 'Insurance' };
+    const asked = reqs({ ...paper, page: 5, limits: [{ key: 'glAggregate', dollars: 1000000 }] }, { ...paper, page: 6, limits: [{ key: 'autoCombinedSingle', dollars: 2000000 }, { key: 'glAggregate', dollars: 500000 }] });
+    expect(asked.requirements).toHaveLength(1);
+    expect(asked.requirements[0].limits.map((limit) => [limit.key, limit.dollars, limit.page])).toEqual([['glAggregate', 1000000, 5], ['autoCombinedSingle', 2000000, 6]]);
+    const kitRows = [kitRow({ item_key: 'insurance_certificate', kind: 'document', has_file: true, expires_on: '2027-12-01', limits: { glAggregate: 1000000, autoCombinedSingle: 1000000 } })];
+    expect(view(asked, { kitRows }).missing[0]).toMatchObject({ alert: true, page: 6, fact: 'They ask for $2,000,000. Ours says $1,000,000.' });
+  });
+  test('two prices with one label but different terms are both listed; the most references asked for wins', () => {
+    const price = { kind: 'price', label: 'Per visit' };
+    expect(reqs({ ...price, detail: 'North park' }, { ...price, detail: 'South park' }, { ...price, detail: 'South park' }).requirements.map((req) => req.id)).toEqual(['price:per-visit', 'price:per-visit-south-park']);
+    expect(reqs({ kind: 'reference', count: 3 }, { kind: 'reference', count: 5 }).requirements).toMatchObject([{ count: 5 }]);
+  });
 });
 
 describe('how the kit answers', () => {

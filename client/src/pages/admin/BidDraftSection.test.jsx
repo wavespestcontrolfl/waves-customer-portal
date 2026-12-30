@@ -2,7 +2,7 @@
 // An open bid's draft: what Draft sends, what each tab shows, and what is saved. Synthetic data only.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -122,6 +122,33 @@ it("never replaces newer typing with the reply to an older save, and saves in or
   await waitFor(() => expect(screen.getByRole("button", { name: "Price: Price per visit" })).toBeEnabled());
   expect(field).toHaveValue("Third LLC");
   expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+});
+
+it("locks a price while it saves, and shows a failed save where it was typed", async () => {
+  show(ready());
+  fireEvent.click(screen.getByRole("button", { name: "Price: Price per visit" }));
+  fireEvent.change(screen.getByLabelText("Dollars"), { target: { value: "90" } });
+  let fail;
+  adminFetch.mockImplementation(() => new Promise((resolve) => { fail = () => resolve({ ok: false, json: async () => ({ error: "Not saved." }) }); }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.getByLabelText("Dollars")).toBeDisabled());
+  fail();
+  expect(await within(screen.getByRole("dialog")).findByText("Not saved.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Dollars")).toHaveValue("90");
+});
+
+it("checks the kit again when the due date moves, and keeps unsaved typing", async () => {
+  const page = (dueAt) => <MemoryRouter><BidDraftSection bidId="b1" dueAt={dueAt} initial={first} onDirtyChange={vi.fn()} /></MemoryRouter>;
+  const first = ready();
+  const { rerender } = render(page("2027-01-22T19:00:00Z"));
+  expect(adminFetch).not.toHaveBeenCalled();
+  tab("Answers");
+  fireEvent.change(screen.getByLabelText("Legal name · p. 8"), { target: { value: "Sample Two LLC" } });
+  adminFetch.mockImplementation(() => reply({ draft: ready({ missing: [...first.missing, { id: "document:lic", name: "License", fact: "Expires before the due date", step: "kit", kit_item: "row-2", document: 1, page: 4 }] }) }));
+  rerender(page("2027-03-22T19:00:00Z"));
+  expect(await screen.findByRole("tab", { name: "Missing 3" })).toBeInTheDocument();
+  expect(adminFetch).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("Legal name · p. 8")).toHaveValue("Sample Two LLC");
 });
 
 it("shows why a read failed and lets it be tried again", () => {
