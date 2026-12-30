@@ -4,8 +4,9 @@
  * One finished-visit text per stop (GATE_ONE_TEXT_PER_STOP, owner 2026-12-26).
  *
  * A stop often has two or more services, each its own visit. The first one finished sends its text (with
- * GATE_HOLD_STOP_TEXT it waits until the last one is done, stop-text-hold.js); the ones finished after it send none, and every report of the stop lists the others with a link to each. The visits stay separate:
- * each keeps its own completion, record, report, price and invoice.
+ * GATE_HOLD_STOP_TEXT it waits until the last one is done, stop-text-hold.js); the ones finished after it send none,
+ * and every report of the stop lists the others with a link to each. The visits stay separate: each keeps its own
+ * completion, record, report, price and invoice.
  *
  * A stop is one customer, saved address, ET day and technician (sameTextDay). A visit that sent no text of its own
  * keeps `stopTextOnServiceRecordId` in its record's notes: the record whose text told the customer. Reports read that
