@@ -11220,6 +11220,8 @@ function runDuplicatesEmailTick() {
 // even when GATE_CRON_JOBS is off — matching the behavior of the legacy
 // 15-min setInterval that previously lived in server/index.js.
 function initBankingSync() {
+  // Also ungated by GATE_CRON_JOBS: the one-time call move test has its own gate and does nothing without it.
+  require('./call-move-replay').startCallMoveReplay();
   cron.schedule('0 8,20 * * *', async () => {
     try {
       const StripeBanking = require('./stripe-banking');
