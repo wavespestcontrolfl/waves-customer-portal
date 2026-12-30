@@ -61,6 +61,7 @@ import ActivityCard from '../components/ActivityCard';
 import { WAVES_PRODUCTS_SAFETY_URL } from '../constants/business';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import { reportGreetingFirstName } from '../lib/reportGreeting';
+import { reportProductPicture } from '../lib/reportProductPictures';
 import { adminLoginUrl, PREVIEW_SIGN_IN_CODES } from '../utils/admin-fetch';
 import createPreloadablePanel from '../components/report/createPreloadablePanel';
 import SameStopCard from '../components/report/panels/SameStopCard';
@@ -3294,6 +3295,18 @@ function productWhyText(why, substitution) {
   return substitution ? `This approved seasonal equivalent was used for today's protocol window. ${why}` : why;
 }
 
+// Our own picture of the product beside its name. The name says what it is, so the alt stays empty.
+function ProductTitle({ name, children }) {
+  const picture = reportProductPicture(name);
+  if (!picture) return children;
+  return (
+    <div className="applied-product-title">
+      <img src={picture} alt="" width={72} height={72} />
+      <div>{children}</div>
+    </div>
+  );
+}
+
 // The lawn layout's presentation 'story' (lawn only): keep plain purpose, exact product name,
 // manufacturer, and treated area always visible on the card face; fold the long prose and label
 // explanation into the tap-open details row (which auto-opens on Print).
@@ -3301,9 +3314,11 @@ function TreatmentStoryFace({ facts }) {
   const { productName, purpose, usedIn, manufacturer } = facts;
   return (
     <>
-      <h3>{purpose.replace(/\s+application$/i, '')}</h3>
-      <div className="treatment-story-product">{productName}</div>
-      {manufacturer && <div className="applied-product-maker">by {manufacturer}</div>}
+      <ProductTitle name={productName}>
+        <h3>{purpose.replace(/\s+application$/i, '')}</h3>
+        <div className="treatment-story-product">{productName}</div>
+        {manufacturer && <div className="applied-product-maker">by {manufacturer}</div>}
+      </ProductTitle>
       {/* usedIn is null when the report hides treated areas. */}
       {usedIn && (
         <div className="treatment-story-area">{usedIn}</div>
@@ -3480,10 +3495,10 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
                   <TreatmentStoryFace facts={{ productName, purpose, usedIn, manufacturer }} />
                 ) : (
                   <>
-                    <h3>{productName}</h3>
-                    {isLawn && manufacturer && (
-                      <div className="applied-product-maker">by {manufacturer}</div>
-                    )}
+                    <ProductTitle name={productName}>
+                      <h3>{productName}</h3>
+                      {isLawn && manufacturer && <div className="applied-product-maker">by {manufacturer}</div>}
+                    </ProductTitle>
                     <div className="product-purpose-grid">
                       <div>
                         <div className="sr-cell-label">Purpose</div>
