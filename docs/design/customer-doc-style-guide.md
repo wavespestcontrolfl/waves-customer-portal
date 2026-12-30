@@ -9,6 +9,7 @@
 - Say a failure once, in one line with the way to fix it. Never show a failed or missing number as zero.
 - Use the homeowner's words, never a name from our code or systems.
 - Never cut prices, what is included, dates, deadlines, legal terms, permission wording for texts and calls, or product and safety information. Shorter words must still be true.
+- When you write or change words on a customer page, load the `better-microcopy` skill. New customer wording waits for Adam.
 
 ## Charts (McKinsey style, owner 2026-12-28)
 
