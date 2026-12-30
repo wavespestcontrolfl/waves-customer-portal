@@ -51,7 +51,8 @@ function questionWith(first, choices) {
 
 // ── What he asked about ──
 
-const stem = (word) => word.replace(/^cockroach/, 'roach').replace(/s$/, '').replace(/e$/, '').replace(/y$/, 'i');
+// "Rate" stays apart from "rat".
+const stem = (word) => word.replace(/^rates?$/, 'rating').replace(/^cockroach/, 'roach').replace(/s$/, '').replace(/e$/, '').replace(/y$/, 'i');
 const stems = (text) => (String(text).toLowerCase().match(/[a-z]+|\d+/g) || []).map(stem);
 const GEAR = /\b(?:wear|gloves?|goggles|glasses|respirator|mask|ppe|safety|gear|protect\w*)\b/i;
 // The same lookups answer other questions too: what is in stock, what it costs, what is in it. Those stay on the phone.
@@ -106,7 +107,7 @@ function fits(uses, words) {
 }
 
 // Words that ask for a rate and name no pest, place or grass.
-const ASKING = new Set(stems(`a an and are at can do does for from get give go have how i in into is it its like me mix mixing much my need of on
+const ASKING = new Set(stems(`a an and are at can do does for from get give go have hear how i in into is it its like me mix mixing much my need of on
   one please put rate read say should start tell tank that the them there this to today up use using want water we what whats when which will with would yard you your
   against kill killing treat treating some these those any about around by off inside outside indoor outdoor lawn
   amount dose label ounce fluid gram gallon pound square foot feet thousand hundred per yes yeah yep sure ok okay right product spray hey waves`));
@@ -204,14 +205,21 @@ function visitByName(visits, words) {
 }
 
 const byMonth = (visits) => visits.every((visit) => monthOf(visit) >= 0);
-function visitAsked(visits, words) {
-  if (byMonth(visits)) return visitByMonth(visits, words);
-  return visits.length === 1 ? visits[0] : visitByName(visits, words);
+const PROTOCOL_ASKING = new Set(stems(`${MONTHS.join(' ')} month now next step work job list walk through remind about lawn tree shrub
+  wear glove goggles glasses respirator mask ppe safety gear protect protection protective`));
+
+/** The visit he asked for, or null: also when he names something that visit is not about ("roof rats" is no "Roof-Entry Cover"). */
+function visitAsked({ name }, visits, words) {
+  const byName = visits.length === 1 ? visits[0] : visitByName(visits, words);
+  const visit = byMonth(visits) ? visitByMonth(visits, words) : byName;
+  if (!visit) return null;
+  const known = new Set(stems(`${name} ${byMonth(visits) ? '' : linesOf(visit)[0]}`));
+  return stems(words).every((word) => known.has(word) || word.length < 2 || [ASKING, GENERAL, PROTOCOL_ASKING].some((set) => set.has(word))) ? visit : null;
 }
 
 /** The gear of the visit he named, before the program's: one visit can need more than the rest (a respirator, thicker gloves). */
 function gearWords(plan, visits, words) {
-  const visit = visitAsked(visits, words);
+  const visit = visitAsked(plan, visits, words);
   if (!visit && visits.some(({ safety }) => safety?.length)) return saidWithin(`${plan.name}: the gear is not the same for every visit. Ask for the gear and name the visit`, [], { more: true });
   const rules = [...(visit?.safety || []), ...(plan.safety_rules || [])];
   const gear = rules.filter((rule) => GEAR.test(rule));
@@ -223,8 +231,8 @@ function protocol({ protocol: plan }, words) {
   const visits = (plan?.visits || []).filter((visit) => linesOf(visit).length);
   if (!visits.length || ANOTHER_SUBJECT.test(words)) return null;
   if (GEAR.test(words)) return gearWords(plan, visits, words);
-  const visit = visitAsked(visits, words);
-  if (!visit) return byMonth(visits) ? null : questionWith(`${plan.name} has ${visits.length} visits. Which one?`, visits.map((each) => linesOf(each)[0]));
+  const visit = visitAsked(plan, visits, words);
+  if (!visit) return byMonth(visits) || visits.length === 1 ? null : questionWith(`${plan.name} has ${visits.length} visits. Which one?`, visits.map((each) => linesOf(each)[0]));
   const [title, ...steps] = byMonth(visits) ? [`${plan.name}, ${MONTHS[monthOf(visit)]}`, ...linesOf(visit)] : linesOf(visit);
   return saidWithin(title, steps, { more: Boolean(visit.secondary || visit.safety?.length) });
 }

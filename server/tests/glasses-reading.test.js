@@ -30,7 +30,7 @@ describe('a rate', () => {
     expect(product({ uses: both }, 'fleas').say).toMatch(/^Fixture SC has 2 rates for that\. Which one\?/);
   });
   test.each([
-    ['how much for white grubs', 'Lawn caterpillars'], ['rate for bermuda grass', 'St. Augustine'], ['rate for brown recluse', 'Spiders (not brown recluse)'],
+    ['how much for white grubs', 'Lawn caterpillars'], ['how much for rats', 'Mice'], ['rate for bermuda grass', 'St. Augustine'], ['rate for brown recluse', 'Spiders (not brown recluse)'],
   ])('one rate on file is not said for something else: %s', (words, name) => {
     expect(product({ uses: [use(name)] }, words)).toEqual({ say: `Fixture SC has one rate here, for ${name}. Is that the one?`, ends: null, asksAloud: true });
   });
@@ -112,8 +112,14 @@ describe('a protocol', () => {
     for (const words of ['May I hear the lawn steps', 'what may I spray']) expect(steps(may, words).say).toBe('Fixture Protocol, January. Cold.');
     jest.useRealTimers();
   });
+  test('one shared word does not pick a visit, and a month is not read for something else', () => {
+    const rodent = plan([{ month: 'Any', primary: 'Roof-Entry Cover / Bird Box Installation\nSet the ladder' }, { month: 'Any', primary: 'Rodent Trapping Setup\nSet traps' }]);
+    expect(steps(rodent, 'steps for roof rats')).toMatchObject({ asksAloud: true, say: expect.stringMatching(/^Fixture Protocol has 2 visits\. Which one\?/) });
+    expect(steps(rodent, 'what are the steps for the roof entry cover').say).toBe('Roof-Entry Cover / Bird Box Installation. Set the ladder.');
+    expect(steps(plan([{ month: 'Jan', primary: 'Feed' }]), 'January lawn steps for chinch bugs')).toBeNull();
+  });
   test('a line with a cost is not said', () => {
-    expect(steps(plan([{ month: 'Any', primary: 'Spray\nCosts $12' }]), 'steps')).toEqual({ say: 'Spray. More is on your phone.', ends: 'phone' });
+    expect(steps(plan([{ month: 'Any', primary: 'Spray\nCosts $12' }]), 'spray steps')).toEqual({ say: 'Spray. More is on your phone.', ends: 'phone' });
   });
   test('the gear of the visit he named comes first; without a visit he is told it differs', () => {
     const termite = plan([{ month: 'Any', primary: 'Liquid Trench\nDig' }, { month: 'Any', primary: 'Bora-Care Wood Treatment\nSpray', safety: ['Sign first.', 'Wear 14 mil gloves and the respirator.'] }], { safety_rules: ['Wear gloves.'] });
