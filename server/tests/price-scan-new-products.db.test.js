@@ -48,7 +48,7 @@ describeDb('cheaper products we do not carry', () => {
     await knex.destroy();
   });
 
-  const lookUp = (now = DAY1, more = {}) => toLookUp(spend, { conn: knex, now, read, ...more });
+  const lookUp = (now = DAY1, more = {}) => toLookUp(async () => spend, { conn: knex, now, read, ...more });
   const names = async () => (await lookUp()).map((product) => product.name);
   const shop = (products, price, now, extra = {}) => runShopping(products, { conn: knex, now, client: {
     configured: true,
@@ -129,6 +129,12 @@ describeDb('cheaper products we do not carry', () => {
     await runShopping([...bought, { ...found, askToday: true }], { conn: knex, now: later(8), client: { configured: true, request: async (_path, body) => { sent.push(...(body || [])); return { tasks: [] }; } } });
     expect(sent.map((task) => task.tag).filter((tag) => tag.includes('epa:'))).toEqual([]);
     expect(sent).toHaveLength(240);
+  });
+
+  test('a list that cannot be read costs only itself: the rest of the check goes on', async () => {
+    expect(await toLookUp(async () => { throw new Error('down'); }, { conn: knex, now: DAY1, read })).toEqual([]);
+    await knex.schema.dropTable('epa_registrations');
+    expect(await finds(DAY1)).toEqual([]);
   });
 
   test('off, it reads and names nothing', async () => {

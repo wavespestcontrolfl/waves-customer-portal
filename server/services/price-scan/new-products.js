@@ -205,14 +205,17 @@ const idOf = (registration) => `epa:${registration}`;
 const isItsDay = (registration, now) => Number(registration.replace('-', '')) % 7 === etParts(now).dayOfWeek % 7;
 
 /** Reads today's share of EPA and returns what to look up on Google Shopping, for shopping.js. Never throws. */
-async function toLookUp(spend, { conn = dbModule, now = new Date(), read = readBounded, reads } = {}) {
+async function toLookUp(loadSpend, { conn = dbModule, now = new Date(), read = readBounded, reads } = {}) {
   if (!priceScanNewProductsLive()) return [];
+  let spend;
   try {
+    spend = await loadSpend();
     const count = await readEpa(spend, { conn, now, read, reads });
     logger.info(`[price-scan] new products: ${count} EPA records read`);
   } catch (err) {
-    logger.warn(`[price-scan] new products: EPA stopped answering, the rest waits for tomorrow: ${err.message}`);
+    logger.warn(`[price-scan] new products: today's EPA read stopped, the rest waits for tomorrow: ${err.message}`);
   }
+  if (!spend) return [];
   try {
     const like = (await likeOurs(spend, { conn, now })).flatMap((one) => one.like);
     return like.map(({ registration, saleName, facts }) => ({
@@ -242,8 +245,7 @@ async function keepNewPrices(results, { conn = dbModule, now = new Date() } = {}
  * The cheapest new product for each one we bought, where it costs less delivered per ounce than the best price we have. One
  * strength on both sides, so an ounce does the same work. `priceOf(productId)`: that best price; `isCheaper`: find-prices.js's.
  */
-async function findNewProducts(spend, { conn = dbModule, now = new Date(), priceOf, isCheaper }) {
-  if (!priceScanNewProductsLive()) return [];
+async function cheaperThanOurs(spend, { conn, now, priceOf, isCheaper }) {
   const finds = [];
   for (const { product, like } of await likeOurs(spend, { conn, now })) {
     const price = priceOf(product.id);
@@ -260,6 +262,17 @@ async function findNewProducts(spend, { conn = dbModule, now = new Date(), price
     });
   }
   return finds.sort((a, b) => b.yearly - a.yearly).slice(0, TOP_FINDS);
+}
+
+/** What the Monday note names. Never throws: the rest of the note goes on without it. */
+async function findNewProducts(spend, { conn = dbModule, now = new Date(), priceOf, isCheaper }) {
+  if (!priceScanNewProductsLive()) return [];
+  try {
+    return await cheaperThanOurs(spend, { conn, now, priceOf, isCheaper });
+  } catch (err) {
+    logger.error(`[price-scan] new products are not in the note: ${err.message}`);
+    return [];
+  }
 }
 
 module.exports = { toLookUp, keepNewPrices, findNewProducts, likeOurs, factsOf, isLike, saleNameOf };

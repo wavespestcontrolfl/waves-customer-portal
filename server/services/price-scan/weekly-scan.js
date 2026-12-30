@@ -58,8 +58,8 @@ async function searchShopping(db, generics) {
   const { runShopping, MAX_SEARCHES } = require('./shopping');
   const siteone = await vendorByName(db, 'SiteOne');
   const bought = await selectScanProducts(db, { limit: MAX_SEARCHES, siteoneId: siteone.id });
-  const spend = await rankingSpendByProduct(db, await db('products_catalog').where('active', true).pluck('id'));
-  const newOnes = await require('./new-products').toLookUp(spend, { conn: db });
+  const loadSpend = async () => rankingSpendByProduct(db, await db('products_catalog').where('active', true).pluck('id'));
+  const newOnes = await require('./new-products').toLookUp(loadSpend, { conn: db });
   return runShopping([...generics, ...bought.map(({ product }) => product), ...newOnes], { conn: db });
 }
 
