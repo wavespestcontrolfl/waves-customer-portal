@@ -264,6 +264,7 @@ function buildLoadedExtras(data, seq) {
     missing: data.checklist_missing ?? 0,
     estimate: data.estimate || null,
     documents: data.documents || [],
+    draft: data.draft || null,
   };
 }
 
@@ -349,7 +350,6 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
         emails: data.emails,
         extras: extrasSeq === reloadSeqRef.current ? nextExtras : (s.extras || nextExtras),
         readiness: readinessFresh ? (data.readiness || null) : s.readiness,
-        draft: data.draft || null,
       }));
       let dueConflictNote = "";
       if (preserveDueOnConflict && dueEditedAtNow.current) {
@@ -478,7 +478,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     <Card data-bid-detail className="scroll-mt-4 md:scroll-mt-40">
       <CardBody>
         <BidSummary bid={bid} headingRef={headingRef} onClose={onClose} />
-        {state.draft && <BidDraftSection bidId={bidId} initial={state.draft} onDirtyChange={setDraftDirty} />}
+        {extras?.draft && <BidDraftSection bidId={bidId} initial={extras.draft} onDirtyChange={setDraftDirty} />}
         <DueDateForm
           bid={bid} busy={busy} value={dueInput} editedAt={dueEditedAt} save={save}
           onType={(value) => { setDueInput(value); setDueEditedAt((at) => at || bid.updated_at); }}
@@ -490,9 +490,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
         <BidReadinessCard readiness={readiness} />
         <BidWorkflowBanners bid={bid} />
 
-        {extras && (
-          <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} onReadiness={applyReadiness} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />
-        )}
+        {extras && <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} onReadiness={applyReadiness} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />}
 
         <BidEmails emails={emails} />
       </CardBody>
