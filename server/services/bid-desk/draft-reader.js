@@ -112,6 +112,13 @@ function safeDraft(entry, quoted) {
   return numbersIn(draft).every((n) => quoted.has(n)) ? draft : '';
 }
 
+// Whether a kit item is a fact, a paper or a reference is the kit's to say, not the model's: "document, legal name" is a fact.
+function kitMatch({ kind, kit_key: key }) {
+  const item = ['fact', 'document'].includes(kind) ? catalog.catalogItem(key) : null;
+  if (!item) return { kind, kit_key: null };
+  return { kind: item.kind, kit_key: item.kind === 'reference' ? null : key };
+}
+
 // What a typed answer is saved under, so it must name one ask and nothing else, in any order and on any later read: a kit
 // item by its key, anything else by its label and its terms (a price per visit at two sites is two asks). Terms that change
 // make a new ask, so an old price is never carried onto different terms.
@@ -136,13 +143,13 @@ function normalize(reply, documents) {
   const requirements = new Map();
   for (const entry of reply.requirements) {
     const label = clean(entry.label, 120);
-    const kitKey = ['fact', 'document'].includes(entry.kind) && entry.kit_key !== 'none' ? entry.kit_key : null;
+    const { kind, kit_key: kitKey } = kitMatch(entry);
     if (!label) continue;
     const detail = clean(entry.detail, 200);
-    const id = idOf({ kind: entry.kind, kit_key: kitKey, label, detail });
+    const id = idOf({ kind, kit_key: kitKey, label, detail });
     const place = placeOf(entry, documents);
     const req = {
-      id, kind: entry.kind, kit_key: kitKey, label, detail, count: Math.min(Math.max(entry.count || 1, 1), 20),
+      id, kind, kit_key: kitKey, label, detail, count: Math.min(Math.max(entry.count || 1, 1), 20),
       limits: entry.limits.filter((limit) => limit.dollars > 0 || limit.key === 'workersComp').map((limit) => ({ ...limit, document: place.document, page: place.page })), draft: safeDraft(entry, quoted), ...place,
     };
     requirements.set(id, requirements.has(id) ? merged(requirements.get(id), req) : req);
