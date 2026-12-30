@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+// The pest sheet's products on a phone (owner 2026-12-30): tabs of cards, the visit's own first, then what is on the shelf.
+import React from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import PestProductLines from './PestProductLines';
+
+const product = (id, name, more = {}) => ({ id, name, category: 'insecticide', formulation: 'SC', inventory_on_hand: 5, service_lines: ['pest'], ...more });
+const TAURUS = product('t', 'Taurus SC');
+const CROSS = product('c', 'LESCO Crosscheck Plus');
+const SURF = product('s', 'LESCO 90/10 Nonionic Surfactant', { category: 'Adjuvant' });
+const GEL = product('g', 'Advion Ant Bait Gel', { formulation: 'gel bait' });
+const OUT = product('d', 'Demand CS', { inventory_on_hand: 0 });
+const spray = (item, amount, more = {}) => ({ productId: item.id, name: item.name, product: item, active: true, dimension: 'liquid', amountUnit: 'fl_oz', totalAmount: amount, plannedGallons: 1, methodInput: 'perimeter_spray', ...more });
+const ROWS = [spray(TAURUS, '0.4'), spray(CROSS, '0.63'), spray(SURF, '0.13')];
+
+const request = vi.fn(async () => ({ products: {} }));
+const spies = { onRow: vi.fn(), onScale: vi.fn(), onAdd: vi.fn() };
+const sheet = (props = {}) => (
+  <PestProductLines
+    rows={ROWS} dosageCtx={{ visitId: 'v', dosageHints: null }} editingId={null} locked={false} methodOf={() => 'perimeter_spray'} how={() => null} doseOf={() => null}
+    browse={{ catalog: [TAURUS, CROSS, SURF, GEL, OUT], request, onAdd: spies.onAdd }} onRow={spies.onRow} onScale={spies.onScale} {...props}
+  />
+);
+const cards = () => [...document.querySelectorAll('.tech-product-card .tech-visit-product-name')].map((el) => el.textContent);
+const width = window.innerWidth;
+beforeEach(() => { window.innerWidth = 390; });
+afterEach(() => { cleanup(); vi.clearAllMocks(); window.innerWidth = width; });
+
+test('each spray on the visit asks its gallons by name, and the surfactant is a box on the Crosscheck card', () => {
+  render(sheet());
+  expect(cards()).toEqual(['Taurus', 'Crosscheck', 'Demand CS']);
+  expect(screen.getByRole('group', { name: 'Gallons sprayed: Taurus' })).toBeTruthy();
+  const box = within(screen.getByRole('group', { name: CROSS.name })).getByRole('checkbox', { name: 'Surfactant' });
+  expect(box.checked).toBe(true);
+  expect(screen.getByText('0.13 fl oz')).toBeTruthy();
+  fireEvent.click(box);
+  expect(spies.onScale).toHaveBeenCalledWith({ s: { active: false, waiting: false } });
+});
+
+test('a tap on a product from the shelf adds it; only one that is out has Order', async () => {
+  request.mockResolvedValue({ products: { d: { sizeKey: 'x', quantity: 1, cents: 100, order: 'add' } } });
+  render(sheet());
+  fireEvent.click(screen.getByRole('button', { name: 'Demand CS — not used' }));
+  expect(spies.onAdd).toHaveBeenCalledWith(OUT);
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /^Add: / })).toHaveLength(1));
+  expect(spies.onScale).not.toHaveBeenCalled();
+});
+
+test('a tab counts what is picked in it, and a product just added opens its own tab', () => {
+  const { rerender } = render(sheet());
+  expect(screen.getByRole('tab', { name: 'Spray 2' }).getAttribute('aria-selected')).toBe('true');
+  const added = { productId: 'g', name: GEL.name, product: GEL, active: true, added: true, dimension: 'weight', amountUnit: 'g', totalAmount: '' };
+  rerender(sheet({ rows: [...ROWS, added], editingId: 'g' }));
+  expect(screen.getByRole('tab', { name: 'Bait 1' }).getAttribute('aria-selected')).toBe('true');
+  expect(cards()).toEqual(['Advion Ant Bait Gel']);
+  fireEvent.click(screen.getByRole('tab', { name: /^Spray/ }));
+  expect(cards()).toContain('Taurus');
+});
+
+test('Other opens the exact amount of a spray and of the surfactant in its tank', () => {
+  render(sheet({ rows: [ROWS[0], { ...ROWS[1], gallonsOther: true }, ROWS[2]] }));
+  expect(within(screen.getByRole('group', { name: CROSS.name })).getAllByLabelText('How much?')).toHaveLength(2);
+  expect(within(screen.getByRole('group', { name: TAURUS.name })).queryByLabelText('How much?')).toBeNull();
+});
+
+test('on a computer the visit’s products stay a list, with no tabs', () => {
+  window.innerWidth = 1440;
+  render(sheet());
+  expect(screen.queryByRole('tab')).toBeNull();
+  expect(screen.getByRole('group', { name: SURF.name })).toBeTruthy();
+});

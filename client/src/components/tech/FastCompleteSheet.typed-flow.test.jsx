@@ -848,7 +848,7 @@ describe('a typed visit already invoiced from the payment flow', () => {
     expect(await send(SERVICE)).not.toHaveProperty('invoiceAlreadySent');
   }, 30000);
 
-  test('Next stop hands the completion response to the page, so admin Dispatch can stage the payment prompt', async () => {
+  test('the payment screen opens by itself; Next stop hands the completion response to the page', async () => {
     const response = { success: true, invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 80, invoicePaymentActionRequired: true };
     const onCompleted = vi.fn();
     const request = makeRequest({ complete: response, typedFacts: { ...READ, values: { species: 'German', activity_level: 'Low' } } });
@@ -858,6 +858,8 @@ describe('a typed visit already invoiced from the payment flow', () => {
     await waitFor(() => expect(sendButton().disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
+    await screen.findByRole('button', { name: 'Tap to Pay on iPhone' });
+    fireEvent.keyDown(document, { key: 'Escape' }); // the payment screen that opened by itself
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalledWith(response);
   }, 20000);

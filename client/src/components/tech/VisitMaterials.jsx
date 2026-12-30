@@ -10,6 +10,7 @@ import { RateSlider } from '../admin/MixParts';
 import { BesideProductPhoto } from '../ProductPhoto';
 import AmountTile, { useAmountTap } from './AmountTile';
 import { Chip } from './FastCompleteParts';
+import { SlideName } from './ProductList';
 import { useDraftState } from '../../hooks/useSheetDraft';
 
 const MOST = 999;
@@ -82,10 +83,10 @@ function CountButtons({ item, amount, locked, onPick }) {
 
 const CountLine = (line) => <div className="tech-wrapup-stepper"><Name item={line.item} /><CountButtons {...line} /></div>;
 
-// A counted material as a product's line: the first tap counts one step and opens −/+, and a tap on the open one takes it off.
+// A counted material as a product's line: the first tap counts one step and brings −/+, and the next takes it off.
 function MaterialTile({ item, amount, locked, onPick }) {
   const [productId] = item.productIds;
-  const { groupRef, open } = useAmountTap(productId);
+  const { groupRef } = useAmountTap();
   const used = amount > 0;
   return (
     <div ref={groupRef} role="group" aria-label={item.label} className="tech-product-line">
@@ -93,8 +94,9 @@ function MaterialTile({ item, amount, locked, onPick }) {
         productId={productId} row={{ productId, name: item.label }} detail={used ? String(amount) : 'Not used'} off={!used} added={used} disabled={locked}
         ariaProps={{ 'aria-pressed': used, 'aria-label': used ? undefined : `${item.label} — not used` }} onClick={() => onPick(used ? 0 : item.step)}
       />
-      {used && open && (
+      {used && (
         <div className="tech-product-line-editor tech-material-lines">
+          <SlideName name={item.label} />
           <div className="tech-wrapup-stepper"><CountButtons item={{ ...item, least: item.step }} amount={amount} locked={locked} onPick={onPick} /></div>
         </div>
       )}

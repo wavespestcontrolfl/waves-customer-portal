@@ -46,18 +46,6 @@ export function mergePostPaymentService(freshService, paymentService) {
   };
 }
 
-// The completion response a pest or lawn re-service sheet hands to
-// applyCompletionResult. Those two sheets have always discarded it; only a visit
-// GATE_FAST_COMPLETE_INVOICED_VISITS admitted for its invoice passes it on, so
-// an unpaid invoice (a draft or sent one from checkout, whose marker is the
-// invoice id) still opens the mobile payment prompt the full form would. With the
-// gate off, or for a visit with no invoice marker, nothing changes.
-export function invoicedSheetResponse(service, response) {
-  return returningFromPayment(service) && service?.invoicedVisitFastCompleteEnabled === true
-    ? (response || null)
-    : null;
-}
-
 // Admin Dispatch opens the Tree & Shrub Fast Complete sheet for a visit the
 // shared rule makes eligible (same rule as the technician home page). A visit
 // returning from the payment flow keeps the full form, whose body marks the

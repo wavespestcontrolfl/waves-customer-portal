@@ -4,7 +4,7 @@
 // under it with nothing to open.
 import React from 'react';
 import AmountTile, { useAmountTap } from './AmountTile';
-import { ProductNote } from './ProductList';
+import { ProductNote, SlideName } from './ProductList';
 import ValueRow from './ValueRow';
 import { ProductWarning } from '../ProductWarnings';
 
@@ -14,7 +14,7 @@ import { ProductWarning } from '../ProductWarnings';
  */
 export default function LawnProductLine({ row, state, detail, locked, onTap, onAmountTap, notes = [], warning = null, children }) {
   const off = state === 'off';
-  const { groupRef, open, editing, tap, shut } = useAmountTap(row.productId);
+  const { groupRef, editing, tap, shut } = useAmountTap();
   return (
     <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
       <AmountTile
@@ -23,7 +23,7 @@ export default function LawnProductLine({ row, state, detail, locked, onTap, onA
         onClick={() => { shut(); onTap?.(); }}
         onAmount={state === 'on' ? () => { onAmountTap?.(); tap(); } : undefined}
       />
-      {!off && open && children && <div className="tech-product-line-editor">{typeof children === 'function' ? children(editing) : children}</div>}
+      {!off && children && <div className="tech-product-line-editor"><SlideName name={row.name} />{typeof children === 'function' ? children(editing) : children}</div>}
       {!off && notes.map((note) => <ProductNote key={note} name={row.name}>{note}</ProductNote>)}
       {warning && <ProductWarning><ProductNote name={row.name} warning>{warning}</ProductNote></ProductWarning>}
     </div>

@@ -106,8 +106,8 @@ const SERVICE = {
   reportFlow: true, traceEligible: true, lat: 27.4, lng: -82.5, technicianName: 'Adam',
 };
 
-async function openSheet(request, service = SERVICE) {
-  render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
+async function openSheet(request, service = SERVICE, { onCompleted = () => {} } = {}) {
+  render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={onCompleted} />);
   await screen.findByRole('button', { name: /^Taurus SC/ });
   sprayBothTanks();
   expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
@@ -876,6 +876,8 @@ describe('complete and send', () => {
     });
     expect(body.products[0]).not.toHaveProperty('areaValue');
     expect(body.products[0]).not.toHaveProperty('applicationArea');
+    await screen.findByRole('button', { name: 'Tap to Pay on iPhone' });
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByRole('heading', { name: 'Service complete' })).toBeTruthy();
     expect(screen.queryByText(/report went to the customer/)).toBeNull(); // only what needs someone is said
     expect(screen.getByText('Bill: $95.00 due.')).toBeTruthy();
@@ -948,17 +950,29 @@ describe('complete and send', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Take payment now ($95.00)' }));
-    expect(opened).not.toHaveBeenCalled();
     expect(await screen.findByRole('button', { name: 'Tap to Pay on iPhone' })).toBeTruthy();
+    expect(opened).not.toHaveBeenCalled();
     // Escape closes only the payment sheet while keeping the completion summary open.
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('button', { name: 'Tap to Pay on iPhone' })).toBeNull();
     expect(screen.getByTestId('fast-complete-sent')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Take payment now ($95.00)' })).toBeTruthy();
+  });
+
+  test('the payment screen opens with the pay link texted too, and closing it moves on', async () => {
+    const response = { success: true, invoiceId: 'inv-1', invoiceTotal: 95, invoicePaymentActionRequired: true, completionSmsStatus: 'sent', completionSmsType: 'service_report_v1_with_invoice', invoiceStatus: 'sent' };
+    const onCompleted = vi.fn();
+    await openSheet(makeRequest({ complete: [response] }), SERVICE, { onCompleted });
+    await generate();
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
+    expect(await screen.findByRole('button', { name: 'Tap to Pay on iPhone' })).toBeTruthy();
+    expect(onCompleted).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: 'Tap to Pay on iPhone' })).toBeNull();
   });
 
   test.each([
-    ['the pay link went with the report', { completionSmsStatus: 'sent', completionSmsType: 'service_report_v1_with_invoice', invoiceStatus: 'sent' }],
     ['the bill is paid', { completionSmsStatus: 'sent', invoiceStatus: 'paid', invoiceTotal: 0 }],
     ['nothing is owed now', { completionSmsStatus: 'sent', invoicePaymentActionRequired: false }],
   ])('no pay-now offer when %s', async (_label, extra) => {
@@ -1756,7 +1770,7 @@ describe('a visit already invoiced from the payment flow', () => {
     expect(body).not.toHaveProperty('invoiceAlreadySent');
   }, 20000);
 
-  test('Next stop hands the completion response to the page, so admin Dispatch can stage the payment prompt', async () => {
+  test('the payment screen opens by itself; Next stop hands the completion response to the page', async () => {
     const response = { success: true, invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 80, invoicePaymentActionRequired: true };
     const onCompleted = vi.fn();
     const request = makeRequest({ complete: [response] });
@@ -1767,6 +1781,8 @@ describe('a visit already invoiced from the payment flow', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
+    await screen.findByRole('button', { name: 'Tap to Pay on iPhone' });
+    fireEvent.keyDown(document, { key: 'Escape' }); // the payment screen that opened by itself
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalledWith(response);
   }, 20000);

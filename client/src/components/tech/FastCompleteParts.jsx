@@ -30,7 +30,7 @@ import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import TapBar, { TapTools } from './TapBar';
 import FastCompleteProductPicker from './FastCompleteProductPicker';
 import { Plus } from 'lucide-react';
-import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
+import { UiSurface, ActionFeedback, Button, CloseButton, Field, Input, Select, Textarea, cn } from '../ui';
 import { CaptureReadingContext, HeaderMetaLines, NOT_READING, SheetEditedContext, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
@@ -392,13 +392,13 @@ export function SheetHeader({ titleId, title, service, visit, contact, done, loc
   const contactLinks = contactLinksOf(resolveHeaderContact(contact, service), keepsClassicCompleteSheet(service));
   return (
     <header className={cn('tech-visit-header tech-visit-header--centered', compact && 'tech-visit-header--compact')}>
-      <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
-      <h2 id={titleId} className="tech-visit-title">{title || (done ? 'Service complete' : 'Complete service')}</h2>
       <div className="tech-visit-header-actions">
         {!done && fullFormOffered && (
           <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={locked || dictationPending}>Full form</Button>
         )}
       </div>
+      <h2 id={titleId} className="tech-visit-title">{title || (done ? 'Service complete' : 'Complete service')}</h2>
+      <CloseButton className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} />
       {service && (compact ? (
         done && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
       ) : (
@@ -463,13 +463,24 @@ function FinishedScreen({ service, notice, response, onCompleted, reviewCode = t
   );
 }
 
-// `stay`: opened on purpose, so it waits to be closed. `collects` and `followupBooking`: what this sheet offers here.
-export function SavedView({ stay = false, collects = true, followupBooking = false, ...view }) {
+// `left`: the payment screen was closed on a bill whose link the customer has. `leave` says so.
+export const BillLeftContext = React.createContext({ left: false, leave: () => {} });
+
+// `opened`: opened on purpose, so it waits for its bill. `stay`: something else is still running. `collects` and
+// `followupBooking`: what this sheet offers here.
+export function SavedView({ stay = false, opened = false, collects = true, followupBooking = false, ...view }) {
   usePaidByTap(view.service?.id); // a tap can land while this is open, and then the review code is left to do
-  const leaving = !stay && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects, followupBooking });
+  const [left, setLeft] = useState(false);
+  const bill = useMemo(() => ({ left, leave: () => setLeft(true) }), [left]);
+  const asks = collects && !left && view.service?.completionInvoiceAlreadySent !== true;
+  const waits = stay || (opened && !left);
+  const leaving = !waits && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects: asks, followupBooking });
   useStraightToNext(leaving, view);
-  if (leaving) return <div hidden data-testid="fast-complete-sent">{view.children}</div>;
-  return <FinishedScreen {...view} />;
+  return (
+    <BillLeftContext.Provider value={bill}>
+      {leaving ? <div hidden data-testid="fast-complete-sent">{view.children}</div> : <FinishedScreen {...view} />}
+    </BillLeftContext.Provider>
+  );
 }
 
 // "Time on-site", as the full form's Complete service page shows it: a small
@@ -495,7 +506,7 @@ export function TimeOnSite({ since }) {
 
 // One tile — a real button, aria-pressed, 44px min touch target via the
 // shared Button component's `touch` density.
-export function Chip({ label, pressed, onClick, className, disabled }) {
+export function Chip({ label, productId, pressed, onClick, className, disabled }) {
   return (
     <Button
       type="button"
@@ -505,6 +516,7 @@ export function Chip({ label, pressed, onClick, className, disabled }) {
       onClick={onClick}
       disabled={disabled}
     >
+      {productId && <ProductPhotoById productId={productId} size={40} />}
       {label}
     </Button>
   );

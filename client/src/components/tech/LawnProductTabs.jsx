@@ -1,7 +1,7 @@
 // client/src/components/tech/LawnProductTabs.jsx
 //
 // The lawn sheet's products (owner 2026-12-30): sections A to Z that slide, each a list with pictures and small photos of what a product
-// treats. This month's come first, then what is in stock (weed killers by the kind of weed), then what is not, folded. A tap on a row saves
+// treats. On a phone each heading's products are cards in a row that slides (the stylesheet alone does it). This month's come first, then what is in stock (weed killers by the kind of weed), then what is not, folded. A tap on a row saves
 // the product, a second takes it off, and it stays when the section changes: its amount is on its row and its section counts it. Under the
 // list, only what the section's own products ask: the square feet treated, the gallons each tank sprayed, the amount of what was spread, and
 // how one the plan did not bring went down. Every rule and number is the sheet's (FastCompleteLawnSheet.jsx); this file draws them.
@@ -35,10 +35,13 @@ function ProductRow({ product, entry, underOut = false, surfactant, locked, quic
       {stock === 'out' && <QuickOrderButton productId={product.id} name={name} quick={quick} />}
       <LawnTargetPhotos name={name} targets={product.treats} />
       {on && surfactant.id && takesSurfactant(product) && (
-        <label className="tech-product-row-box">
-          <Checkbox checked={surfactant.on} disabled={locked} onChange={onSurfactant} aria-label={`Surfactant with ${name}`} />
-          <span>Surfactant{surfactantBoxNote(product) && <small>{surfactantBoxNote(product)}</small>}</span>
-        </label>
+        <>
+          <label className="tech-product-row-box tech-product-card-box">
+            <Checkbox checked={surfactant.on} disabled={locked} onChange={onSurfactant} aria-label={`Surfactant with ${name}`} />
+            <span>Surfactant</span>
+          </label>
+          {surfactantBoxNote(product) && <p className="tech-product-row-note">{surfactantBoxNote(product)}</p>}
+        </>
       )}
     </div>
   );
@@ -64,7 +67,7 @@ function NotInStock({ products, isOn, draw }) {
         <span>Not in stock</span>
         <span className="u-nums">{products.length} <span aria-hidden="true" className="tech-product-fold-mark">›</span></span>
       </button>
-      {shown.map((product) => draw(product, true))}
+      {shown.length > 0 && <div className="tech-product-list-rows">{shown.map((product) => draw(product, true))}</div>}
     </div>
   );
 }

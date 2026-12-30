@@ -163,6 +163,31 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     expect(calls.some((c) => c.path === '/admin/schedule/generate-report')).toBe(false);
   });
 
+  test('with the saved card not charged, the report is previewed and the visit completes at once, with no hold', async () => {
+    const { request, calls } = mockRequest({
+      wrapUp: true,
+      undoSend: { enabled: true, acceptNew: true, holdSeconds: 60, directAllowed: true, oneTapSend: true, serviceLine: 'pest', pending: null },
+    });
+    render(
+      <FastCompleteSheet
+        service={{ id: 'svc-1', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', reportFlow: true, createInvoiceOnComplete: true, estimatedPrice: 117, billingLane: { canSkipCardCharge: true } }}
+        request={request}
+        operatorId="tech-adam"
+        onClose={vi.fn()}
+        onCompleted={vi.fn()}
+      />,
+    );
+    await screen.findByRole('button', { name: 'Send and finish' });
+    fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value: 'Sprayed the outside and swept the eaves.' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: "Don't charge saved card" }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Generate AI report' }));
+    const send = await screen.findByRole('button', { name: 'Send and finish' });
+    await waitFor(() => expect(send.disabled).toBe(false));
+    fireEvent.click(send);
+    await waitFor(() => expect(calls.find((c) => c.path.endsWith('/complete'))?.body).toMatchObject({ skipCardCharge: 'other', includePayLink: false }));
+    expect(calls.some((c) => c.path.endsWith('/stage-complete'))).toBe(false);
+  });
+
   test('Preview report link on Screen 1 still opens Screen 2 AI report preview when requested', async () => {
     const { request, calls } = mockRequest({
       undoSend: { enabled: true, acceptNew: true, holdSeconds: 60, directAllowed: true, oneTapSend: true, serviceLine: 'pest', pending: null },

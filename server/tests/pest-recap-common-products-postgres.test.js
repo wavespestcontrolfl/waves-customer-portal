@@ -74,7 +74,8 @@ describeOrSkip('recap context common products on PostgreSQL', () => {
       default_rate numeric, default_unit text, rate_unit text, default_rate_per_1000 numeric,
       max_label_rate_per_1000 numeric, application_method text,
       display_name varchar(80), inventory_unit varchar(20), inventory_on_hand numeric(12, 4),
-      formulation varchar(50), epa_reg_number varchar(50), unit_weight_oz numeric, active boolean DEFAULT true,
+      formulation varchar(50), epa_reg_number varchar(50), low_stock_threshold numeric(12, 4), service_lines jsonb,
+      unit_weight_oz numeric, active boolean DEFAULT true,
       tech_selectable boolean NOT NULL DEFAULT true
     )`);
     await db.raw(`CREATE TABLE service_records (
@@ -159,7 +160,7 @@ describeOrSkip('recap context common products on PostgreSQL', () => {
   }
 
   test('ranks the active products used on completed visits of the line within the ET window, with usual unit and median amount', async () => {
-    const alpine = await product('Alpine WSG', { display_name: 'Alpine', inventory_unit: 'g', inventory_on_hand: 12.5, formulation: 'WSG' });
+    const alpine = await product('Alpine WSG', { display_name: 'Alpine', inventory_unit: 'g', inventory_on_hand: 12.5, formulation: 'WSG', low_stock_threshold: 20, service_lines: JSON.stringify(['pest']) });
     const gentrol = await product('Gentrol IGR', { category: 'IGR' });
     const demand = await product('Demand CS', { inventory_unit: 'fl_oz', inventory_on_hand: 0 });
     const blocks = await product('Bait Station Block', { category: 'Bait' });
@@ -230,7 +231,8 @@ describeOrSkip('recap context common products on PostgreSQL', () => {
     // and numeric stock.
     const byId = new Map(pest.products.map((row) => [row.id, row]));
     expect(byId.has(retired)).toBe(false);
-    expect(byId.get(alpine)).toMatchObject({ display_name: 'Alpine', inventory_unit: 'g', inventory_on_hand: 12.5, formulation: 'WSG' });
+    expect(byId.get(alpine)).toMatchObject({ display_name: 'Alpine', inventory_unit: 'g', inventory_on_hand: 12.5, formulation: 'WSG', service_lines: ['pest'] });
+    expect(Number(byId.get(alpine).low_stock_threshold)).toBe(20);
     expect(byId.get(demand)).toMatchObject({ display_name: null, inventory_unit: 'fl_oz', inventory_on_hand: 0 });
     expect(byId.get(gentrol)).toMatchObject({ display_name: null, inventory_unit: null, inventory_on_hand: null });
   });
