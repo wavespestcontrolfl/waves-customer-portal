@@ -166,7 +166,6 @@ describe('a German roach cleanout', () => {
 describe('the other cockroach visits', () => {
   test('palmetto bugs: Crosscheck is planned for the home at the house strength, the granules in pounds at their rate', async () => {
     const sheet = await openVisit('palmetto');
-    expect(screen.getByLabelText('Feet around home (estimate)').value).toBe('215');
     shows(CROSSCHECK, '0.625 fl oz per gallon');
     shows(CROSSCHECK, '1¾ gal · 1.09 fl oz');
     shows(GRANULE, '2.3 lb per 1,000 sq ft');

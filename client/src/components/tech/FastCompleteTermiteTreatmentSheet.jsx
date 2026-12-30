@@ -26,7 +26,7 @@ import {
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
 } from '../../lib/termite-short-form';
 import AmountTile, { useAmountTap } from './AmountTile';
-import { ProductSlides } from './ProductList';
+import { ProductSlides, SlideName } from './ProductList';
 import { AmountEntry, Chip, OtherProductButton, useProductPicker } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
 import ProductsHead from './ProductsHead';
@@ -213,7 +213,7 @@ function TextBox({ label, placeholder, value, locked, onChange }) {
 
 /** A tap on the product takes it off or puts it back; a tap on its amount opens the box that changes it. */
 function ProductLine({ row, work, locked, onChange }) {
-  const { groupRef, open, editing, tap, shut } = useAmountTap(row.productId);
+  const { groupRef, editing, tap, shut } = useAmountTap();
   return (
     <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
       <AmountTile
@@ -222,8 +222,9 @@ function ProductLine({ row, work, locked, onChange }) {
         onClick={() => { shut(); onChange({ active: !row.active }); }}
         onAmount={row.active ? tap : undefined}
       />
-      {row.active && open && (
+      {row.active && (
         <div className="tech-product-line-editor">
+          <SlideName name={row.name} />
           {row.info.kind === 'mix' ? <MixAmount row={row} work={work} editing={editing} locked={locked} onChange={onChange} /> : <UsedAmount row={row} locked={locked} onChange={onChange} />}
           {!row.info.strength && <TextBox label="Strength" placeholder="e.g. 0.06%" value={row.strength} locked={locked} onChange={(strength) => onChange({ strength })} />}
           {!row.product?.epa_reg_number && <TextBox label="EPA number" placeholder="On the label" value={row.epa} locked={locked} onChange={(epa) => onChange({ epa })} />}

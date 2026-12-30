@@ -87,6 +87,3 @@ export const pickedFeetByStop = new Map();
 export const shownFeetByStop = new Map();
 export const isTested = (band) => band?.status === 'tested';
 
-// Feet someone saved for the home, or the county drew. The rest are the quote's, a roof outline or a guess from its square feet.
-const MEASURED_FEET = ['property', 'customer', 'county_walls'];
-export const feetEstimated = (hints) => pestHomeSize(hints).known && !(positive(hints.linearFtPerimeter) && MEASURED_FEET.includes(hints.linearFtSource));
