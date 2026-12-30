@@ -26,6 +26,11 @@ async function written(rules) {
   } finally { spy.mockRestore(); }
 }
 
+test('the sheet is headed with the lawn it is for: Bahia by name, every other sheet as before', () => {
+  expect(buildTankSheet({ ...plan, track: { key: 'st_augustine', lawnGrass: 'Bahia' } }).subtitle).toMatch(/^Bahia · Dec/);
+  expect(buildTankSheet(plan).subtitle).toMatch(/^St\. Augustine · Dec/);
+});
+
 test('every line, amount, label fact, warning, closed rule and link of the sheet is in the PDF', async () => {
   const rules = ['Fixture product rule', 'N blackout Jun 1 – Sep 30'];
   const { buffer, filename, calls } = await written(rules);

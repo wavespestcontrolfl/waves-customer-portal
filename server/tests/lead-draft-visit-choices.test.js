@@ -99,14 +99,15 @@ test('mosquito opens on its own monthly count, never the generic quarterly one',
   expect(page.services[0].defaultFrequencyKey).toBe('monthly12');
 });
 
-// A saved `result` would skip the check that a lawn quote still opens at the price that was sent (lead-lawn-draft-inputs.js).
-test.each(['Lawn Care', 'Lawn Care + Pest Control', 'Lawn Care + Mosquito'])('%s saves no choices of its own', async (interest) => {
+// Lawn alone reads its choices from the request; beside another service the saved choices carry the price they were made at
+// (lead-lawn-draft-inputs.js; what an edited one does is in estimate-accept-new-customer-billing-mode.postgres.test.js).
+test.each([['Lawn Care', false], ['Lawn Care + Pest Control', true], ['Lawn Care + Mosquito', true]])('%s: stamped choices saved %s', async (interest, saved) => {
   const draft = await buildAutomatedLeadDraftEstimate({
     intake: { serviceInterest: interest }, customer: {}, body: { propertyType: 'Single Family', stories: 1 },
     readiness: { ready: true, serviceInterest: interest }, leadSource: 'lead_webhook',
     measurements: { ...COUNTY, turf: { estimatedTurfSf: 4500, turfSource: 'satellite', turfCappedToParcel: false } },
   });
   expect(draft.automation.status).toBe('generated');
-  expect(draft.estimateData).not.toHaveProperty('result');
-  expect(draft.estimateData).not.toHaveProperty('engineInputs');
+  expect(['result', 'lawnChoices'].map((key) => key in draft.estimateData)).toEqual([saved, saved]);
+  expect(counts(await pageFor(draft)).lawn_care).toEqual([9, 12]);
 });

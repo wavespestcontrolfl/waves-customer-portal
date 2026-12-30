@@ -11,7 +11,7 @@ import { VisitRatesContext } from "../admin/useVisitRate";
 import { useShownYear, yearWords } from "../admin/YearUse";
 import { measureWith } from "../../lib/measure-with";
 import { mixingOnly } from "../../lib/quiet-notes";
-import { ProductWarning, useQuiet, useStepNote } from "../ProductWarnings";
+import { ProductWarning, useGrassLine, useStepNote } from "../ProductWarnings";
 import { keepVisitRates, visitRate } from "../../lib/visit-rates";
 import { ActionFeedback, Button, SearchInput, Select, cn } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
@@ -226,9 +226,9 @@ function forThisLawn(siteLabel, lawnGrass) {
 
 const Warn = ({ children, instead }) => <ProductWarning instead={instead}><div role="alert" className="text-14 text-alert-fg">{children}</div></ProductWarning>;
 
-// With product warnings off, only what the product may be mixed with.
-function GrassLine({ text }) {
-  const said = useQuiet(mixingOnly)(text);
+// With product warnings off, only what the product may be mixed with, and that Celsius and Blindside stay off this Bahia lawn.
+function GrassLine({ name, text, onBahia }) {
+  const said = useGrassLine(mixingOnly)(name, text, onBahia);
   return said ? <div role="alert" className="text-14 text-alert-fg">{said}</div> : null;
 }
 
@@ -272,7 +272,7 @@ function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
   };
   return <>
     {(uses.length > 1 || !use || picked) && <UsePicker uses={uses} use={use} onPick={setPicked} />}
-    {grassLines(product, lines, lawnGrass).map((text) => <GrassLine key={text} text={text} />)}
+    {grassLines(product, lines, lawnGrass).map((text) => <GrassLine key={text} name={product.name} text={text} onBahia={lawnGrass?.grassType === "bahia"} />)}
     {/* When and where this use may go down (stop at 90°F, spots only): how to use it, always shown. */}
     {use?.warn && <div role="alert" className="text-14 text-alert-fg">{use.warn}</div>}
     {mix()}

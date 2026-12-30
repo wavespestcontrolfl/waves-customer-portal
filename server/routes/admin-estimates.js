@@ -2,7 +2,7 @@ const { stripSmsUrlScheme } = require('../services/messaging/sms-link-policy');
 const express = require('express');
 const crypto = require('crypto');
 const { estimateOfferVersion, annualPlanOfferFingerprint } = require('../services/estimate-offer-version');
-const { estimateNeverIssued, estimateHasBahiaLawn } = require('../services/estimate-bahia-review');
+const { estimateNeverIssued } = require('../services/estimate-bahia-review');
 const { legacyAutofillPriceReasons, rowHeldForLegacyAutofillPrice } = require('../services/estimate-legacy-autofill-hold');
 const { satellitePalmCountToConfirm } = require('../services/estimator-engine/lookup-palm-review');
 const router = express.Router();
@@ -1064,17 +1064,6 @@ function assertEstimateSendable(estimate, { engineReviewAcknowledged = false, re
     err.statusCode = 400;
     throw err;
   }
-  // GATE_LAWN_V13 has no bahia program. A recurring bahia lawn plan that was never issued is
-  // reviewed before it goes out, even when the draft was saved before the gate went live (its
-  // stored flags are absent); an estimate already sent is honored. Staff clear it through the
-  // authored-proposal path like any other review flag.
-  if (!isAuthoredProposal && require('../config/feature-gates').lawnV13Live?.() === true && estimateNeverIssued(estimate)
-    && estimateHasBahiaLawn(parseEstimateData(estimate.estimate_data || estimate.estimateData))) {
-    const err = new Error('Bahia lawn plans need manual review before they can be sent to the customer (the lawn program has no bahia track).');
-    err.statusCode = 400;
-    err.code = 'LAWN_V13_BAHIA_REVIEW_REQUIRED';
-    throw err;
-  }
   // A barrel tile roof with no eave footage has no closure price yet. The engine stamps the quote-required flags on a
   // new or re-saved quote; a draft saved before that hold has none, so a draft never issued is read from its stored
   // roof pick here. An estimate already sent keeps the terms it was sent with.
@@ -1585,6 +1574,11 @@ async function reviewedEmailContentStale(reviewedMessages, estimateRow, { sendMe
   return typeof email.text === 'string' && /\$/.test(email.text);
 }
 
+// Saved in last_send_error when a scheduled send fails, so the next review knows to go without the PDF.
+const ESTIMATE_PDF_FAILED_MESSAGE = 'Could not make the estimate PDF. Nothing was sent.';
+const lastPdfWarning = (estimate) => (estimate.status === 'send_failed' && estimate.last_send_error === ESTIMATE_PDF_FAILED_MESSAGE
+  ? 'The estimate PDF could not be made last time. The email goes without it.' : null);
+
 const previewYardFindingFlag = (flag) => (flag ? { yardFinding: true } : {});
 async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   const firstName = await estimateGreetingFirstName(db, estimate);
@@ -1602,12 +1596,14 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
   let email = null;
   const delivery = await deliveryEmailLibrary(proposalMode, updated, yardFindingWant);
   const library = delivery.library;
-  // Standard first-send delivery defaults to link-only (attachPdf = false) so
-  // customers click through to see pricing. Operators can opt in via attachPdf.
-  const canAttachPdf = !proposalMode
+  // The Review and send window asks for the PDF on every email (owner 2026-12-30);
+  // a caller that does not ask gets the link only.
+  // A proposal carries its own PDF; canAttachDeliveryPdf answers false for one.
+  const pdfWarning = lastPdfWarning(estimate);
+  const canAttachPdf = !pdfWarning
     && !!String(estimate.customer_email || '').trim()
     && await emailPdfCopy().canAttachDeliveryPdf(estimate);
-  const pdfCopy = !proposalMode && await emailPdfCopy().deliveryPdfCopyDecision(estimate, db, { attachPdf: attachPdf === true });
+  const pdfCopy = canAttachPdf && await emailPdfCopy().deliveryPdfCopyDecision(estimate, db, { attachPdf: attachPdf === true });
   if (library?.activeVersion) {
     // The reviewer sees the PDF line the customer gets when the copy is attached.
     const pdfNote = pdfCopy ? require('../services/pdf/estimate-doc-pdf').ESTIMATE_EMAIL_PDF_NOTES.delivery : '';
@@ -1636,6 +1632,7 @@ async function buildEstimateSendPreview(estimate, { attachPdf = false } = {}) {
     uncertainAttempt: uncertain,
     proposalMode: !!proposalMode,
     canAttachPdf: !!canAttachPdf,
+    pdfWarning,
     attachPdf: !!(attachPdf && pdfCopy),
     availableServiceGuides,
     groupVersions: estimate.estimate_group_id ? Object.fromEntries((await db('estimates')
@@ -2476,7 +2473,7 @@ async function sendEstimateHandler(req, res, next) {
     }
     if (attachPdf && !String(estimate.customer_email || '').trim()) {
       return res.status(400).json({
-        error: 'Estimate PDF copy requires a customer email address. Add an email or uncheck "Attach estimate PDF copy".',
+        error: 'Estimate PDF copy requires a customer email address. Add an email, or send by text only.',
         code: 'PDF_REQUIRES_EMAIL',
       });
     }
@@ -2617,7 +2614,7 @@ async function sendEstimateHandler(req, res, next) {
       if (scheduleOutcome.pdfUnavailable) {
         return res.status(422).json({
           code: 'ESTIMATE_PDF_FAILED',
-          error: 'Could not attach the estimate PDF copy (this estimate may be in a multi-property group or PDF generation is disabled). Uncheck "Attach estimate PDF copy".',
+          error: 'Could not attach the estimate PDF. Nothing was sent.',
         });
       }
       if (scheduleOutcome.productDocsRequiresEmail) {
@@ -3872,7 +3869,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     if (!outboundEmail || !freshEmail) {
       await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
       throw Object.assign(
-        new Error('Estimate PDF copy requires a customer email address. Add an email or uncheck "Attach estimate PDF copy".'),
+        new Error('Estimate PDF copy requires a customer email address. Add an email, or send by text only.'),
         { statusCode: 400, code: 'PDF_REQUIRES_EMAIL' },
       );
     }
@@ -3888,7 +3885,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     if (preBuiltDeliveryPdf.requiredFailed) {
       await releaseGroupSiblingClaims(claimedGroupSiblings, { restoreUpdatedAt: true });
       throw Object.assign(
-        new Error('Could not generate the estimate PDF copy. Uncheck "Attach estimate PDF copy" or try again.'),
+        new Error(ESTIMATE_PDF_FAILED_MESSAGE),
         { statusCode: 422, code: 'ESTIMATE_PDF_FAILED' },
       );
     }

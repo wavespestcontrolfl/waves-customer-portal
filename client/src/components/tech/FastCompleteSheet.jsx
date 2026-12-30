@@ -316,7 +316,7 @@ function blockedReasonFor(context, service) {
 // Its measure and starting unit are fixed when it lands on the sheet
 // (lib/fast-complete-products.js), so a later How change never re-labels an
 // amount already typed. What the tech typed wins.
-function productRow(product, { serviceType, totalAmount = '', common = null, visitMethod = DEFAULT_METHOD, added = false, lane = null }) {
+export function productRow(product, { serviceType, totalAmount = '', common = null, visitMethod = DEFAULT_METHOD, added = false, lane = null }) {
   const row = {
     product,
     productId: product.id,
@@ -687,7 +687,7 @@ function ratingFromContract(ratingContract, typedType) {
   };
 }
 
-function buildFastCompleteContext(data, ratingContract, cardDefaults, {
+export function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   serviceType, reportFlow, laneKey, typedType, boraCareFlow, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey,
 }) {
   const visit = data?.service || {};
@@ -970,7 +970,7 @@ const withPatches = (rows, patches) => rows.map((row) => (patches[row.productId]
 // added from the picker. One product, one row (/complete keeps only the
 // first row per product); an added product's editor is open while the tech
 // sets how much and how.
-function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null, areaAddOnOwn = null } = {}) {
+export function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null, areaAddOnOwn = null } = {}) {
   const startRow = (product) => ({ ...productRow(product, { serviceType, added: true, lane }), ...mixFor(product, ctx) });
   const [rows, setRows] = useDraftRows('rows', () => hydrateProductRowsFromUndo(
     [...ctx.rows, ...seedAddOnRows(areaAddOnOwn, ctx.products, (product) => productRow(product, { serviceType, lane }))],
@@ -1029,7 +1029,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     setRows((prev) => prev.filter((row) => row.productId !== productId));
     setEditingId(null);
   }, []);
-  useVisitPicks(ctx.visit?.id, pickLineFor(serviceType), ctx.products, rows, addProduct, removeRow);
+  useVisitPicks(ctx.finished ? null : ctx.visit?.id, pickLineFor(serviceType), ctx.products, rows, addProduct, removeRow);
   // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.4 fl oz/gal Taurus).
   const followVisitMethod = useCallback((visitMethod) => {
     setRows((prev) => prev.map((row) => {
@@ -1268,7 +1268,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
 // agree; the trace only gives a perimeter spray its length. (The server
 // reads a spray sent with no method as a perimeter spray and refuses it
 // without linear feet.)
-const reportSprayMethod = (facts) => (facts?.spray === 'perimeter' ? 'perimeter_spray' : 'spot_treatment');
+export const reportSprayMethod = (facts) => (facts?.spray === 'perimeter' ? 'perimeter_spray' : 'spot_treatment');
 
 // What the record says about one product, heard from the note: how it went
 // down and the pests it was for; where only when the visit was in one place,
@@ -1418,6 +1418,20 @@ const adjustedTimeOnSiteField = (mins) => (
   canAdjustTimeOnSite() && Number.isInteger(mins) && mins >= 1 && mins <= 720 ? { timeOnSite: mins } : {}
 );
 
+// A product as the record gets it, here and on a visit already finished (LateProductsSheet.jsx).
+export function recordedProduct(row, heard, perimeterFeet = null) {
+  const application = recordedApplication(row, heard);
+  const { totalAmount, amountUnit } = submittedAmount(row.totalAmount, row.amountUnit);
+  return {
+    productId: row.productId,
+    ...application,
+    totalAmount,
+    amountUnit,
+    ...gallonsRecord(row, eachGallon(row, application.applicationMethod)),
+    ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
+  };
+}
+
 function reportCompletionBody({
   form, rows, draft, perimeterFeet, trace, visitIdentity, tipsAvailable, customerText, recordFields = null,
   traceOnReport = true, visitPhotos, adjustedMinutes,
@@ -1439,18 +1453,7 @@ function reportCompletionBody({
     // traceOnReport): the server still checks it did not change, but freezes
     // the record as judged against no trace, so it sets no outdoor wait.
     ...(trace.zone && traceOnReport === false ? { traceShown: false } : {}),
-    products: rows.filter((row) => row.active).map((row) => {
-      const application = recordedApplication(row, heard);
-      const { totalAmount, amountUnit } = submittedAmount(row.totalAmount, row.amountUnit);
-      return {
-        productId: row.productId,
-        ...application,
-        totalAmount,
-        amountUnit,
-        ...gallonsRecord(row, eachGallon(row, application.applicationMethod)),
-        ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
-      };
-    }),
+    products: rows.filter((row) => row.active).map((row) => recordedProduct(row, heard, perimeterFeet)),
     areasServiced: heard?.areas || [],
     ...completionExtras,
     ...rodentBaitNoPesticideExtra(completionExtras?.structuredFindings, rows),
@@ -2990,7 +2993,7 @@ const placedMaterials = (materials, { ctx, service, diagUi }) => (slidesProducts
   ? { materialTiles: materials.tiles, materialsCard: () => null } : { materialTiles: null, materialsCard: materials.card });
 
 // The products of a general pest visit or re-service, each with its gallons or its amount in sight.
-function HouseMixLines({ products, method, dosageCtx, stickyPicks, locked, quickAmounts, materials, request }) {
+export function HouseMixLines({ products, method, dosageCtx, stickyPicks, locked, quickAmounts, materials, request }) {
   const { rows, catalog, editingId, updateRow, addProduct, addProtocolPickerProduct, scaleRows } = products;
   const picks = dosageCtx?.pickerProducts || [];
   const onAdd = (product) => {

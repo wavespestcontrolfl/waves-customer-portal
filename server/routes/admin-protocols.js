@@ -73,7 +73,7 @@ const {
   protocolReferenceSyncIssues,
   lockDraftProtocol,
 } = require('../services/lawn-protocol-operating-layer');
-const { lawnProtocols, lawnV13AnyGrassTrack, isBahiaGrass, bahiaHasNoProgram } = require('../services/lawn-program');
+const { lawnProtocols, lawnV13AnyGrassTrack, isBahiaGrass, plannedLawnTrack } = require('../services/lawn-program');
 const { stripPriceTokensFromText, deepStripPriceTokens, stripOwnerOnlyProtocolCostFields } = require('../services/protocol-reader');
 const bermudaRemoval = require('../services/lawn-bermuda-removal');
 const roundsCatchUp = require('../services/lawn-rounds-catchup');
@@ -1229,8 +1229,22 @@ function rigNeutralItems(items, equipment) {
 // The sheet's warnings: a missing rig, unmatched priced lines, the required v13 gate notes of the
 // selected items (as in the plan), the city hold (or, with no city resolved on the reference tab,
 // the restriction on every gated row), then the cadence and limit warnings.
-function lawnMixWarnings({ calibration, backpack, bigTanks = [], items, selectedItems, municipality, cadenceWarnings, limitCheck }) {
-  const warnings = [];
+// A Bahia lawn plans from the shared program, so its sheet keeps the lawn's own grass and says which products stay off it and what to use
+// instead. A warning, never a block (owner 2026-12-30).
+// A sheet opened from a visit goes by that visit's own lawn, and claims nothing when that lawn has no grass on file (the track asked for
+// can be the customer's other property). Only a sheet with no visit goes by the track asked for.
+async function sheetGrass(track, visit) {
+  const grass = visit ? await require('../services/job-card-lawn-grass').visitGrassType(visit.id, db) : track;
+  // Its main grass: "St. Augustine with Bahia patches" is a St. Augustine lawn.
+  return require('../services/lawn-grass-context').normalizeGrassType(grass) === 'bahia' ? 'bahia' : null;
+}
+const notOnBahiaWarnings = (lawnGrass, items) => (lawnGrass !== 'bahia' ? [] : items.flatMap(({ product }) => {
+  const note = product && require('../config/grass-notes').grassNotes(product.name)?.bahia;
+  return note?.stop ? [{ code: 'not_on_bahia', message: `${product.name}: ${note.text}` }] : [];
+}));
+
+function lawnMixWarnings({ lawnGrass, calibration, backpack, bigTanks = [], items, selectedItems, municipality, cadenceWarnings, limitCheck }) {
+  const warnings = notOnBahiaWarnings(lawnGrass, items);
   if (!calibration) {
     warnings.push({
       code: 'missing_calibration',
@@ -1305,10 +1319,10 @@ async function sheetMixCheck(items) {
   }
 }
 
-function lawnMixResponse({ seesPricing, trackKey, track, month, visit, equipment, areaSqft, materialCostSummary, items, selectedItems, products, warnings, blocks, limitCheck, mixable = () => true, mixInput = null, bermudaOrder = {}, extraBlocks = [], mixCheck = null }) {
+function lawnMixResponse({ seesPricing, lawnGrass, trackKey, track, month, visit, equipment, areaSqft, materialCostSummary, items, selectedItems, products, warnings, blocks, limitCheck, mixable = () => true, mixInput = null, bermudaOrder = {}, extraBlocks = [], mixCheck = null }) {
   const view = seesPricing ? (list) => list : (list) => list.map(stripLawnMixItemPricing);
   const payload = {
-    track: { key: trackKey, name: track.name },
+    track: { key: trackKey, name: track.name, ...(lawnGrass === 'bahia' ? { lawnGrass: 'Bahia' } : {}) },
     month,
     viewerRole: seesPricing ? 'admin' : 'technician',
     visit: {
@@ -1382,7 +1396,7 @@ async function sendLawnMix(req, res, plan) {
 
 router.get('/lawn-mix', async (req, res, next) => {
   try {
-    const trackKey = TRACK_MAP[req.query.track] || req.query.track || 'st_augustine';
+    const trackKey = plannedLawnTrack(TRACK_MAP[req.query.track] || req.query.track || 'st_augustine');
     const track = lawnProtocols()?.[trackKey];
     if (!track) return res.status(404).json({ error: 'Lawn protocol track not found' });
 
@@ -1394,6 +1408,7 @@ router.get('/lawn-mix', async (req, res, next) => {
     // property and date decide the application limits. With no visit (the reference tab)
     // the sheet keeps the 12x step, warns, and checks no limits.
     const scheduled = await loadVisitForPlan(db, req.query.scheduledServiceId, (q) => technicianCurrentVisitFilter(req, q));
+    const lawnGrass = await sheetGrass(req.query.track, scheduled);
     // A visit on a 9x rounds series (scheduledServiceId) takes the step of its ROUND whatever month the client sent (the schedule page
     // sends the calendar month): the sheet reads the round's step and its rows, with the weed and spot rows of the real date.
     const rounds = roundRouting(scheduled, trackKey);
@@ -1574,11 +1589,10 @@ router.get('/lawn-mix', async (req, res, next) => {
       product: item.product,
       mix: item.jobMix,
     })));
-    const warnings = [...settled.warnings, ...catchUp.warnings, ...lawnMixWarnings({ calibration, backpack, bigTanks, items, selectedItems, municipality, cadenceWarnings, limitCheck })];
+    const warnings = [...settled.warnings, ...catchUp.warnings, ...lawnMixWarnings({ lawnGrass, calibration, backpack, bigTanks, items, selectedItems, municipality, cadenceWarnings, limitCheck })];
 
     await sendLawnMix(req, res, lawnMixResponse({
-      seesPricing: viewerSeesPricing(req),
-      trackKey, track, month, visit, equipment, areaSqft, materialCostSummary, items, selectedItems, products, warnings, blocks, limitCheck,
+      seesPricing: viewerSeesPricing(req), lawnGrass, trackKey, track, month, visit, equipment, areaSqft, materialCostSummary, items, selectedItems, products, warnings, blocks, limitCheck,
       // The bermuda step: its lines stay out of the base mixing order, its own order and its blocks ride beside.
       mixable: (item) => bermuda.mixable(item) && !heldIds.has(String(item.product?.id)), mixInput, bermudaOrder: bermuda.mixOrderField(items.map(mixInput), blocks.length > 0), extraBlocks: settled.blocks,
       mixCheck: await sheetMixCheck(items),
@@ -1634,15 +1648,9 @@ router.get('/completion-actions', async (req, res, next) => {
 
     if (await takesLawnApplications(req, serviceType)) {
       programKey = 'lawn';
-      // Celsius and Blindside are not labeled for bahiagrass, so under v13 a bahia lawn (any of its
-      // spellings, in any of the three inputs) gets no chips, never another grass's: decided on the raw
-      // inputs, before lawnTrackFromInput defaults an unknown value to St. Augustine.
       const lawnInputs = [req.query.lawnType, req.query.grassType, req.query.track];
-      if (lawnInputs.some(bahiaHasNoProgram)) {
-        return res.status(404).json({ error: 'Bahiagrass has no lawn program under v13', code: 'lawn_v13_bahia_no_program' });
-      }
       // With a booked visit the active turf profile's grass sets the track, not the request's.
-      track = await bermudaRemoval.trackForVisit(db, visitOnce, lawnTrackFromInput(lawnInputs.find(Boolean)));
+      track = plannedLawnTrack(await bermudaRemoval.trackForVisit(db, visitOnce, lawnTrackFromInput(lawnInputs.find(Boolean))));
       program = lawnProtocols()?.[track];
       month = monthAbbr(req.query.month);
       appointmentMonth = month;
@@ -2568,6 +2576,16 @@ router.get('/by-month/product', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// A program opened from a visit (`scheduledServiceId`) goes by that visit's own lawn, as its tank sheet does.
+const requestGrass = async (req, track) => sheetGrass(track, await loadVisitForPlan(db, req.query.scheduledServiceId, (q) => technicianCurrentVisitFilter(req, q)));
+
+// The shared program as a Bahia lawn reads it: under its own name, with what stays off it first in the notes.
+function programWithNote(grass, program) {
+  if (grass !== 'bahia') return program;
+  const bahia = require('../config/grass-notes').programForGrass(grass, program);
+  return { ...bahia, notes: [bahia.safety_rules[0], ...bahia.notes] };
+}
+
 // GET /api/admin/protocols/programs — WaveGuard lawn + service-line protocols
 router.get('/programs', async (req, res, next) => {
   try {
@@ -2585,10 +2603,10 @@ router.get('/programs', async (req, res, next) => {
 
     // Backward compat: map old track letters to new keys
     const TRACK_MAP = { A_St_Aug_Sun: 'st_augustine', B_St_Aug_Shade: 'st_augustine', C1_Bermuda: 'bermuda', C2_Zoysia: 'zoysia', D_Bahia: 'bahia' };
-    const resolvedTrack = TRACK_MAP[track] || track;
+    const resolvedTrack = plannedLawnTrack(TRACK_MAP[track] || track);
     const lawn = lawnProtocols();
     if (resolvedTrack && lawn[resolvedTrack]) {
-      return res.json(protocolCatalogForViewer(req, { track: lawn[resolvedTrack] }));
+      return res.json(protocolCatalogForViewer(req, { track: programWithNote(resolvedTrack !== 'bahia' && await requestGrass(req, track), lawn[resolvedTrack]) }));
     }
 
     // Return summary of all tracks
@@ -2627,9 +2645,10 @@ router.get('/programs/:track/visit/:num', async (req, res, next) => {
     }
 
     const VISIT_TRACK_MAP = { A_St_Aug_Sun: 'st_augustine', B_St_Aug_Shade: 'st_augustine', C1_Bermuda: 'bermuda', C2_Zoysia: 'zoysia', D_Bahia: 'bahia' };
-    const resolvedVisitTrack = VISIT_TRACK_MAP[track] || track;
-    const trackData = lawnProtocols()[resolvedVisitTrack];
-    if (!trackData) return res.status(404).json({ error: 'Track not found' });
+    const resolvedVisitTrack = plannedLawnTrack(VISIT_TRACK_MAP[track] || track);
+    const shared = lawnProtocols()[resolvedVisitTrack];
+    if (!shared) return res.status(404).json({ error: 'Track not found' });
+    const trackData = programWithNote(resolvedVisitTrack !== 'bahia' && require('../services/lawn-grass-context').normalizeGrassType(track), shared);
 
     const visit = trackData.visits.find(v => v.visit === parseInt(num));
     res.json(protocolCatalogForViewer(req, { visit, trackName: trackData.name, notes: trackData.notes }));

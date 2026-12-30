@@ -22,7 +22,8 @@ const sameId = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLow
 // A note says which product it is about, once.
 const noteText = ({ name }, note) => ([name, fieldName(name)].some((said) => note.toLowerCase().startsWith(said.toLowerCase())) ? note : `${fieldName(name)}: ${note}`);
 
-function ProductRow({ product, entry, underOut = false, surfactant, locked, quick, onTap, onSurfactant }) {
+// `stop`: why the product stays off this lawn, once it is on the visit. A warning: the tap still works.
+function ProductRow({ product, entry, stop, underOut = false, surfactant, locked, quick, onTap, onSurfactant }) {
   const stock = stockState(product);
   const name = fieldName(product.name);
   const on = !!entry;
@@ -44,6 +45,7 @@ function ProductRow({ product, entry, underOut = false, surfactant, locked, quic
           {surfactantBoxNote(product) && <p className="tech-product-row-note">{surfactantBoxNote(product)}</p>}
         </>
       )}
+      {on && stop && <p className="tech-product-row-note tech-product-row-stop" role="status">{stop}</p>}
     </div>
   );
 }
@@ -147,9 +149,10 @@ function TabAsks({ entries: all, isHere, boxed, onChange, ...asks }) {
  * `entries`: the rows on the visit, `{ row, shown, detail, rate, byGallons, gallons, most, sqft, how }` (`sqft`: sqftBox's answer, or null). `surfactant`: the product the boxes add, or null.
  * `heldIds`: what this lawn is held from, or for mapped take-all areas only. `lawnSize`: the lawn's own square feet, asked with the fertilizers only.
  * `notesOf(row)`: what must stay in sight while a product is on the visit, whichever tab is open.
+ * `stopOf(product)`: why a product stays off this lawn, said on its own card (`ProductRow`).
  * `onOwnMix(entry, on)`, `onToggle(product)`, `onSurfactant()`, `onArea(entry, text)`, `onGallons(entry, patch)`, `onAmount(entry, patch)`, `onChange(entry, patch)`.
  */
-export default function LawnProductTabs({ request, catalog, monthIds, heldIds, entries, surfactant, lawnSqft, lawnSize, notesOf, locked, onToggle, onSurfactant, onArea, onGallons, onAmount, onOwnMix, onChange }) {
+export default function LawnProductTabs({ request, catalog, monthIds, heldIds, entries, surfactant, lawnSqft, lawnSize, notesOf, stopOf, locked, onToggle, onSurfactant, onArea, onGallons, onAmount, onOwnMix, onChange }) {
   const [tab, setTab] = useState('Herbicide');
   // The boxes' surfactant, while a product on the visit has its box. One that no box shows has a row, to take it off by.
   const boxed = entries.some(({ row }) => takesSurfactant(row)) && entries.find(({ row }) => sameId(row.productId, surfactant?.id));
@@ -161,7 +164,7 @@ export default function LawnProductTabs({ request, catalog, monthIds, heldIds, e
   const entryFor = (product) => own.find(({ row }) => sameId(row.productId, product.id));
   const draw = (product, underOut) => (
     <ProductRow
-      key={product.id} product={product} entry={entryFor(product)} underOut={underOut} locked={locked} quick={quick} onTap={() => onToggle(product)}
+      key={product.id} product={product} entry={entryFor(product)} stop={stopOf(product)} underOut={underOut} locked={locked} quick={quick} onTap={() => onToggle(product)}
       surfactant={{ id: surfactant?.id, on: !!boxed }} onSurfactant={onSurfactant}
     />
   );

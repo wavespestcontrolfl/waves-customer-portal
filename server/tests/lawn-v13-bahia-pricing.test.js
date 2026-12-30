@@ -1,6 +1,4 @@
-// GATE_LAWN_V13 has no bahia program (Celsius and Blindside are not labeled for bahiagrass; owner
-// ruling 2026-09-30 dropped bahia from the lawn program). A NEW bahia lawn plan parks for review
-// instead of pricing as a normal plan; an estimate that was already sent is replayed as sold.
+// A bahia lawn is quoted like any other lawn (owner 2026-12-30): no review, and a new plan's price is the St. Augustine one.
 const { priceLawnCare, priceOneTimeLawn } = require('../services/pricing-engine/service-pricing');
 const { generateEstimate } = require('../services/pricing-engine');
 
@@ -13,14 +11,14 @@ afterEach(() => { delete process.env.GATE_LAWN_V13; });
 describe('priceLawnCare with GATE_LAWN_V13 on', () => {
   beforeEach(() => { process.env.GATE_LAWN_V13 = 'true'; });
 
-  test.each(['bahia', 'D', 'BAHIA'])('track %s parks for review and carries the enforced flag', (track) => {
+  test.each(['bahia', 'D', 'BAHIA'])('track %s prices with no review and no note about a program', (track) => {
     const result = priceLawnCare(property, { track });
     expect(result.track).toBe('bahia');
-    expect(result.requiresManualReview).toBe(true);
-    expect(result.manualReviewReasons).toContain('lawn_v13_bahia_no_program');
-    expect(result.requiresCustomQuote).toBe(true);
-    expect(result.customQuoteReason).toBe('lawn_v13_bahia_no_program');
-    expect(result.notes.join(' ')).toMatch(/Bahiagrass has no v13 lawn program/);
+    expect(result.requiresManualReview).toBe(false);
+    expect(result.manualReviewReasons).toEqual([]);
+    expect(result.requiresCustomQuote).toBeUndefined();
+    expect(result.customQuoteReason).toBeUndefined();
+    expect(result.notes.join(' ')).not.toMatch(/bahia|program/i);
   });
 
   test('the other tracks are not parked', () => {
@@ -30,20 +28,18 @@ describe('priceLawnCare with GATE_LAWN_V13 on', () => {
     }
   });
 
-  test('the replay and one-time anchors skip the review', () => {
-    expect(priceLawnCare(property, { track: 'bahia', skipBahiaNoProgramReview: true }).requiresManualReview).toBe(false);
+  test('one-time lawn work prices with no review', () => {
     expect(priceOneTimeLawn(property, { track: 'bahia' }).requiresManualReview).toBe(false);
   });
 
-  test('a new bahia estimate parks; the same stored inputs replayed as sold do not', () => {
-    const input = { ...BASE, services: { lawn: { track: 'bahia', tier: 'enhanced' } } };
-    const fresh = lawnLine(generateEstimate(input));
-    expect(fresh.requiresCustomQuote).toBe(true);
-    expect(fresh.manualReviewReasons).toContain('lawn_v13_bahia_no_program');
-    const replay = lawnLine(generateEstimate({ ...input, savedEstimateReplay: true }));
-    expect(replay.requiresManualReview).toBe(false);
-    expect(replay.requiresCustomQuote).toBeUndefined();
-    expect(replay.perApp).toBe(fresh.perApp);
+  test('a new bahia estimate is the St. Augustine price, and replayed as sold it is not reviewed', () => {
+    const input = (track) => ({ ...BASE, services: { lawn: { track, tier: 'enhanced' } } });
+    const fresh = lawnLine(generateEstimate(input('bahia')));
+    const plain = lawnLine(generateEstimate(input('st_augustine')));
+    expect(fresh.requiresCustomQuote).toBeUndefined();
+    expect(fresh.manualReviewReasons).toEqual([]);
+    expect({ perApp: fresh.perApp, annual: fresh.annual }).toEqual({ perApp: plain.perApp, annual: plain.annual });
+    expect(lawnLine(generateEstimate({ ...input('bahia'), savedEstimateReplay: true })).requiresManualReview).toBe(false);
   });
 });
 

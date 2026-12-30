@@ -15,6 +15,11 @@ const isMixing = (text) => /\bmix(?:ed|ing)? (?:it )?with|tank[- ]mix|pair with|
 export const mixingOnly = (note) => sentencesOf(note, isMixing);
 export const mixingOrUnread = (note) => sentencesOf(note, (sentence) => isMixing(sentence) || isUnread(sentence));
 
+// The one wrong-grass line that shows on a visit too (owner 2026-12-30): Celsius and Blindside on a lawn recorded as Bahia, with what to
+// use instead. The words are the server's (config/grass-notes.js). A patch of Bahia in another lawn is not this: Three-Way is not for St. Augustine.
+const NOT_ON_BAHIA = "Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.";
+export const bahiaStop = (name, onBahia) => (onBahia && /\b(?:celsius|blindside)\b/i.test(name || "") ? NOT_ON_BAHIA : "");
+
 // The lawn spot notes (server lawn-treatment-guide.js, lawn-weed-mix.js) open with where take-all goes or when the surfactant stays
 // out, or are a limit that could not be read. A yearly limit or its replacement is the rest.
 const LAWN_NOTE = /^(?:Take-all is treated .*|Take-all area on file: [^.]*\.|(?:Leave the surfactant|Surfactant left) out[^.]*\.|The (?:weed-spray )?limits could not be checked\..*)/;

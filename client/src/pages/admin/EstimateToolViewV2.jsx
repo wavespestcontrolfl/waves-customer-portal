@@ -4600,10 +4600,6 @@ function EstimateToolViewV2({
   const [exclusionWholeHomeAvailable, setExclusionWholeHomeAvailable] = useState(false);
   const [roofReadAvailable, setRoofReadAvailable] = useState(false);
   const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm); const [sealSpotPrice, setSealSpotPrice] = useState(); const spotPrice = spotRepairPrice(form, editMode, sealSpotPrice);
-  // Bahia as a NEW lawn plan (GATE_LAWN_V13 has no bahia program, so the server parks it for review).
-  // Only an explicit false hides the option; an older server or a failed read keeps it, and a
-  // reopened estimate that already carries bahia still shows it.
-  const [bahiaOffered, setBahiaOffered] = useState(true);
   const [lawnStandardSold, setLawnStandardSold] = useState(() => isLawnStandardSold());
   useEffect(() => {
     let active = true;
@@ -4628,7 +4624,6 @@ function EstimateToolViewV2({
           if (row?.palmPricingV2 === true) setPalmPricingV2Available(true);
           setBermudaSuppressionAvailable(row?.subFeaturesAvailable?.bermudaSuppression === true);
           setAreaAddOnCatalog(readAreaAddOnCatalog(row));
-          setBahiaOffered(row?.subFeaturesAvailable?.bahiaOffered !== false);
           // Same row carries tier sellability (6x hidden 2026-09-24); a DB
           // re-enable must reach this estimator on a direct load too.
           setLawnStandardSold(applyServerLawnTierConfig(row?.data));
@@ -7672,7 +7667,7 @@ function EstimateToolViewV2({
                           { value: "st_augustine", label: "St. Augustine" },
                           { value: "bermuda", label: "Bermuda" },
                           { value: "zoysia", label: "Zoysia" },
-                          ...(bahiaOffered || form.grassType === "bahia" ? [{ value: "bahia", label: "Bahia" }] : []),
+                          { value: "bahia", label: "Bahia" },
                         ]}
                       />
                     </Field>

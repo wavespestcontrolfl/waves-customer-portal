@@ -2339,11 +2339,6 @@ function generateEstimate(rawInput, opts) {
         bermudaSuppression: services.lawn.bermudaSuppression === true,
         // A quote priced before the one lawn price lane (or before bahia joined it) keeps its own grass's rows on replay.
         legacyLawnOneLane: legacyLawnOneLane(input), legacyBahiaLawnPrice: legacyBahiaLawnPrice(input),
-        // A stored estimate replayed as sold (extractEngineInputs, the persisted-replay recompute)
-        // keeps its price; only a fresh bahia quote is parked under GATE_LAWN_V13.
-        // A lawn line this replay's mutation adds (addedServiceKeys) was never sold: it is reviewed.
-        skipBahiaNoProgramReview: input.savedEstimateReplay === true
-          && !(Array.isArray(input.addedServiceKeys) && input.addedServiceKeys.includes('lawn_care')),
       });
       lineItems.push(result);
       activeServiceKeys.push('lawn_care');

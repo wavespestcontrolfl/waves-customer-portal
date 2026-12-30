@@ -13,7 +13,7 @@
  * so we do NOT synthesize legacy A/B/C1/C2/D codes here.
  */
 const db = require('./../models/db');
-const { isBahiaGrass, lawnV13NoBahiaProgram } = require('./lawn-program');
+const { isBahiaGrass, isPlainBahiaName } = require('./lawn-program');
 
 const GRASS_TYPE_LABELS = {
   st_augustine: 'St. Augustine',
@@ -67,6 +67,20 @@ function normalizeGrassType(raw) {
   return null;
 }
 
+// The one grass an older lawn text names, for a new quote. A text that names Bahia and something else too ("Bahia / Zoysia") is a mixed lawn:
+// no track prices it, so the office scopes it.
+const singleGrassType = (raw) => (isBahiaGrass(raw) && !isPlainBahiaName(raw) ? 'mixed' : normalizeGrassType(raw));
+
+// The same for a plan, where a grass with a program of its own is the lawn and Bahia its patches ("St. Augustine with Bahia patches").
+// "Bahia / Paspalum" stays a mixed lawn, and its weed killers wait.
+function plannedGrassType(raw) {
+  const grass = normalizeGrassType(raw);
+  return grass === 'bahia' ? singleGrassType(raw) : grass;
+}
+
+// A profile's track, except an old Bahia code ('D') beside a grass somebody recorded: the recorded grass outranks it, "unknown" included.
+const profileTrackKey = (profile) => (profile?.grass_type && isBahiaGrass(profile.track_key) ? null : profile?.track_key);
+
 // The turf-profile irrigation_type is a 4-value enum; some sinks (e.g.
 // treatment_outcomes.irrigation_system) are a boolean "has an automatic
 // irrigation system". Map the unambiguous cases; null for ambiguous/missing.
@@ -86,21 +100,21 @@ function irrigationTypeHasSystem(irrigationType) {
 // canonical grass type doubles as the track id (st_augustine / bermuda /
 // zoysia / bahia). 'mixed'/'unknown' have no track.
 //
-// This is identity, not availability: a bahia lawn keeps trackKey 'bahia'
-// when GATE_LAWN_V13 is on, so the historical readers (the service report
-// context, analytics, the wiki) still know which grass the lawn is. Whether
-// the LIVE program has anything for that track is a separate, planning-only
-// question: loadCustomerGrassContext's `noProgram` (and `bahiaHasNoProgram`),
-// which every planning consumer asks instead of relying on a null track.
+// This is identity: a bahia lawn keeps trackKey 'bahia' when GATE_LAWN_V13 is
+// on, so the warnings and the historical readers (the service report context,
+// analytics, the wiki) still know which grass the lawn is. The track it PLANS
+// from is lawn-program.js plannedLawnTrack.
 function resolveTrackKey(trackKey, grassType) {
+  // An older profile keeps Bahia as a letter code ('D', 'D_Bahia').
+  if (isBahiaGrass(trackKey)) return 'bahia';
   if (trackKey && KNOWN_TRACK_GRASS.has(trackKey)) return trackKey;
   if (grassType && KNOWN_TRACK_GRASS.has(grassType)) return grassType;
   return null;
 }
 
 // Whether a lawn record names bahia: the profile's grass type, its track key, or (only when no profile
-// grass or track is recorded) the legacy lawn text. The ONE rule the plan engine, the pre-visit brief
-// and every other planning reader share, so a conflicting record reads the same everywhere.
+// grass or track is recorded) the legacy lawn text. The rule behind the product warnings, so a
+// conflicting record warns the same everywhere.
 function recordedGrassNamesBahia(profile, legacyGrass) {
   const profileRecorded = [profile?.track_key, profile?.grass_type].some((value) => String(value || '').trim());
   return [profile?.grass_type, profile?.track_key, profileRecorded ? null : legacyGrass].some(isBahiaGrass);
@@ -108,7 +122,6 @@ function recordedGrassNamesBahia(profile, legacyGrass) {
 
 function emptyContext() {
   return {
-    noProgram: false,
     grassType: null,
     grassTypeLabel: null,
     grassTypeSource: null,
@@ -139,18 +152,17 @@ async function loadCustomerGrassContext(customerId, knex = db, { strict = false 
     soft(knex('customers').where({ id: customerId }).first()),
   ]);
 
-  const grassType = profile?.grass_type || normalizeGrassType(customer?.lawn_type) || null;
+  // A profile that names Bahia only by its track is a Bahia lawn, whatever the older customer text says.
+  const profileGrass = profile?.grass_type || (recordedGrassNamesBahia(profile, null) ? 'bahia' : null);
+  const grassType = profileGrass || normalizeGrassType(customer?.lawn_type);
 
   return {
-    // GATE_LAWN_V13 has no bahia program: planning readers show no window guidance for this lawn,
-    // even when the visit is assigned a protocol (historical readers do not read this).
-    noProgram: lawnV13NoBahiaProgram() && recordedGrassNamesBahia(profile, customer?.lawn_type),
     grassType,
     grassTypeLabel: grassTypeLabel(grassType),
     // Who set it (GRASS_SOURCE, or null when the profile predates the
     // column); 'customer_record' when the grass came from customers.lawn_type
     // because there is no profile grass.
-    grassTypeSource: profile?.grass_type ? (profile.grass_type_source || null) : (grassType ? 'customer_record' : null),
+    grassTypeSource: profileGrass ? (profile.grass_type_source || null) : (grassType ? 'customer_record' : null),
     trackKey: resolveTrackKey(profile?.track_key, grassType),
     sunExposure: profile?.sun_exposure || null,
     irrigationSystem: profile?.irrigation_type || null,
@@ -159,6 +171,9 @@ async function loadCustomerGrassContext(customerId, knex = db, { strict = false 
 }
 
 module.exports = {
+  singleGrassType,
+  plannedGrassType,
+  profileTrackKey,
   GRASS_TYPE_LABELS,
   GRASS_SOURCE,
   KNOWN_TRACK_GRASS,

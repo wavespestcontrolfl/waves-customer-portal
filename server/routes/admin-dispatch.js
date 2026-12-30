@@ -3851,7 +3851,9 @@ router.get('/:serviceId/default-products', async (req, res, next) => {
     if (!scheduled) return res.status(404).json({ error: 'Service not found' });
     const { resolveCompletionProductDefaults } = require('../services/completion-product-defaults');
     const defaults = await require('../services/pest-band-sprayer').withPestBand(await resolveCompletionProductDefaults({ db, serviceId: req.params.serviceId }), scheduled);
-    const result = { ...defaults, materials: await require('../services/visit-stock-usage').materialsForVisit(db, req.params.serviceId) };
+    // `grassType`: the visit's own lawn, for the full form's Bahia line on any product picked there, a one-time lawn visit's too.
+    const result = { ...defaults, materials: await require('../services/visit-stock-usage').materialsForVisit(db, req.params.serviceId),
+      grassType: await require('../services/job-card-lawn-grass').visitGrassType(req.params.serviceId, db) };
     // The resolution reads the visit's application history; a reassignment
     // during that read must not hand it to the former technician (same
     // before-and-after check as the Job Card route).
@@ -5450,8 +5452,8 @@ router.get('/:reserviceAsksServiceId/reservice-asks', async (req, res, next) => 
 // assertRecapOwnership reads req.params.serviceId, set here after validation). Returns
 // the id, or null after answering. Behind the router-level adminAuthenticate +
 // requireTechOrAdmin above, like every route in this file.
-async function lawnFastRequestId(req, res) {
-  if (!lawnFastCompleteLive()) { res.status(404).json({ enabled: false }); return null; }
+async function lawnFastRequestId(req, res, { gated = true } = {}) {
+  if (gated && !lawnFastCompleteLive()) { res.status(404).json({ enabled: false }); return null; }
   const id = req.params.lawnFastServiceId;
   if (!require('../services/lawn-fast-complete').isUuid(id)) {
     res.status(404).json({ error: 'Service not found', code: 'not_found' });
@@ -5491,12 +5493,15 @@ function confirmedChinchNymphsRequest(req) {
 // visit answers 200 `eligible: false` with a reason. See services/lawn-fast-complete.js.
 router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
   try {
-    const serviceId = await lawnFastRequestId(req, res);
+    // `finished=1`: the products of a visit already finished, so the gate, its status and the form it was finished on hold nothing back.
+    const asksFinished = req.query?.finished === '1';
+    const serviceId = await lawnFastRequestId(req, res, { gated: !asksFinished });
     if (!serviceId) return;
     const tetrinoScout = tetrinoScoutRequest(req);
     if (tetrinoScout === null) return res.status(400).json({ error: 'Check the May scouting fields and try again.', code: 'tetrino_scout_invalid' });
+    const finished = asksFinished && (await require('../services/visit-late-products').readLateProducts(serviceId)).line === 'lawn';
     // The new-sod holds go only to a sheet that sends `sodAware=1` (it understands `newSod`).
-    const ctx = await require('../services/lawn-fast-complete').buildLawnFastContext(serviceId, { technicianId: req.technicianId, ...(sodAwareRequest(req) ? { sodAware: true } : {}), ...(tetrinoScout ? { tetrinoScout } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
+    const ctx = await require('../services/lawn-fast-complete').buildLawnFastContext(serviceId, { technicianId: req.technicianId, ...(finished ? { finished } : {}), ...(sodAwareRequest(req) ? { sodAware: true } : {}), ...(tetrinoScout ? { tetrinoScout } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason, code: ctx.reason });
     const { ok, ...body } = ctx;
     // /complete takes a lawn visit's stock below zero instead of refusing (the same rule), so the sheet lets a

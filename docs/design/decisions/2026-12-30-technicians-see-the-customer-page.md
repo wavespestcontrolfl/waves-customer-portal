@@ -21,6 +21,8 @@ full and may change it. On other days its codes read "(shown from the day before
 **Another home on the account** shows only when the technician has a visit there. A technician reads the service addresses;
 adding and changing them stays with the office.
 
+**Auto Pay shows on, off or paused, with no charge date.** The stored date can be wrong after a billing change.
+
 **Cards, payers and credit are see only.** Changing them stays with the office. A technician is never sent a bank account,
 a Stripe id, an estimate's link, the note on a credit, or the log of charge attempts.
 

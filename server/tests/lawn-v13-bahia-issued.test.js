@@ -1,6 +1,5 @@
-// GATE_LAWN_V13 bahia review applies to estimates that were never issued. A draft saved before the
-// gate went live (stored flags absent) is reviewed on its send snapshot and at the send guard; a
-// sent estimate replayed as sold is honored; the add rail still reviews a newly added line.
+// A bahia lawn estimate sends and prices like any other (owner 2026-12-30), issued or not, in every stored shape. Also pins the
+// repo's "never issued" rule and which grasses a stored estimate records, which other readers use.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => next(),
@@ -76,9 +75,9 @@ describe.each(Object.entries(SHAPES))('shape: %s', (_name, make) => {
     expect(estimateHasBahiaLawn(make('bermuda'))).toBe(false);
   });
 
-  test('the send guard blocks a never-issued estimate and lets a sent one resend', () => {
+  test('the send guard lets a never-issued and a sent estimate go', () => {
     const send = (row, grass) => router._internals.assertEstimateSendable({ id: 'e1', token: 'tok', monthly_total: 80, onetime_total: 0, ...row, estimate_data: make(grass) });
-    expect(() => send(NEVER, 'bahia')).toThrow(/Bahia lawn plans need manual review/);
+    expect(() => send(NEVER, 'bahia')).not.toThrow();
     expect(() => send(SENT, 'bahia')).not.toThrow();
     expect(() => send(NEVER, 'bermuda')).not.toThrow();
   });
@@ -86,7 +85,7 @@ describe.each(Object.entries(SHAPES))('shape: %s', (_name, make) => {
 
 // Every accepted bahia spelling, on every key a lawn line may carry it under, must count as bahia:
 // detection uses the same normalizer the engine replay prices with (D -> bahia), plus the legacy
-// protocol aliases, so the guard, the quote requirement and the replay agree.
+// protocol aliases.
 const BAHIA_ALIASES = ['D', 'd', 'd_bahia', 'D_Bahia', 'bahia', 'BAHIA', 'Bahia', 'Argentine Bahia'];
 const OTHER_GRASS = ['bermuda', 'zoysia', 'st_augustine', 'C1', 'C2', 'A', 'mixed'];
 const LAWN_KEYS = ['track', 'grassType', 'grass_type', 'lawnTrack', 'turfType'];
@@ -95,9 +94,9 @@ describe.each(LAWN_KEYS)('services.lawn.%s', (key) => {
   const make = (value) => ({ engineInputs: { ...BASE, services: { lawn: { [key]: value, tier: 'enhanced' } } } });
   const send = (row, value) => router._internals.assertEstimateSendable({ id: 'e1', token: 'tok', monthly_total: 80, onetime_total: 0, ...row, estimate_data: make(value) });
 
-  test.each(BAHIA_ALIASES)('alias %s is a bahia lawn plan: detected, and the send guard blocks a never-issued estimate', (alias) => {
+  test.each(BAHIA_ALIASES)('alias %s is a bahia lawn plan: detected, and the send guard lets it go', (alias) => {
     expect(estimateHasBahiaLawn(make(alias))).toBe(true);
-    expect(() => send(NEVER, alias)).toThrow(/Bahia lawn plans need manual review/);
+    expect(() => send(NEVER, alias)).not.toThrow();
     expect(() => send(SENT, alias)).not.toThrow();
   });
 
@@ -117,24 +116,23 @@ describe('legacy alias shapes, flat and root level', () => {
   test.each(BAHIA_ALIASES)('a saved request with options.grassType %s', (alias) => {
     expect(estimateHasBahiaLawn({ engineRequest: { selectedServices: ['LAWN'], options: { grassType: alias } } })).toBe(true);
   });
-  test('the bundle holds a never-issued alias-only draft for review and honors a sent one', async () => {
+  test('the bundle prices a never-issued alias-only draft and a sent one', async () => {
     const data = { engineInputs: { ...BASE, services: { lawn: { grassType: 'D', tier: 'enhanced' } } } };
     const draft = await buildPricingBundle({ id: 'alias-draft', token: 't', ...NEVER, estimate_data: data });
-    expect(draft.quoteRequired).toBe(true);
-    expect(draft.quoteRequiredReason).toBe('lawn_v13_bahia_no_program');
+    expect(draft.quoteRequired).toBeFalsy();
     const sent = await buildPricingBundle({ id: 'alias-sent', token: 't', ...SENT, estimate_data: data });
     expect(sent.quoteRequired).toBeFalsy();
   });
 });
 
-describe('V1 blobs: the bundle is served from stored rows, so the review is the quote requirement', () => {
+describe('V1 blobs: the bundle is served from stored rows, with no quote requirement', () => {
   let bundleSeq = 0;
   const bundle = (row, grass) => buildPricingBundle({ id: `v1-${bundleSeq += 1}`, token: 't', ...row, estimate_data: SHAPES['V1 form inputs + result'](grass) });
 
-  test('a never-issued bahia V1 draft is quote-required with the bahia reason', async () => {
+  test('a never-issued bahia V1 draft is not quote-required', async () => {
     const out = await bundle(NEVER, 'bahia');
-    expect(out.quoteRequired).toBe(true);
-    expect(out.quoteRequiredReason).toBe('lawn_v13_bahia_no_program');
+    expect(out.quoteRequired).toBeFalsy();
+    expect(out.quoteRequiredReason).toBeFalsy();
   });
 
   test('a sent bahia V1 estimate is honored, and so is a never-issued bermuda one', async () => {
@@ -151,8 +149,10 @@ describe('V1 blobs: the bundle is served from stored rows, so the review is the 
 describe('the send snapshot bundle', () => {
   const bundleText = async (row) => JSON.stringify(await buildPricingBundle({ id: `e-${row.status}`, token: 't', ...row, estimate_data: inputs() }));
 
-  test('a pre-deploy draft with a bahia lawn is reviewed', async () => {
-    expect(await bundleText(NEVER)).toContain('lawn_v13_bahia_no_program');
+  test('a draft with a bahia lawn is priced, with no review', async () => {
+    const text = await bundleText(NEVER);
+    expect(text).toContain('"serviceCategory":"lawn_care"');
+    expect(text).not.toContain('lawn_v13_bahia_no_program');
   });
 
   test('an estimate that was sent is replayed as sold and honored', async () => {
@@ -176,37 +176,9 @@ describe('extractEngineInputs', () => {
     expect(extractEngineInputs(marked).savedEstimateReplay).toBe(false);
   });
 
-  test('add mode stays reviewed even on a sold replay', () => {
+  test('a bahia lawn added to a sold replay is priced, not reviewed', () => {
     const replay = extractEngineInputs(inputs('bermuda'));
     const added = generateEstimate({ ...replay, services: { lawn: { track: 'bahia', tier: 'enhanced' } }, addedServiceKeys: ['lawn_care'] });
-    expect(added.lineItems.find((l) => l.service === 'lawn_care').manualReviewReasons).toContain('lawn_v13_bahia_no_program');
-  });
-});
-
-describe('the send guard', () => {
-  const send = (row, data = inputs()) => router._internals.assertEstimateSendable({
-    id: 'e1', token: 'tok', monthly_total: 80, onetime_total: 0, ...row, estimate_data: data,
-  });
-
-  test('a pre-deploy draft with a bahia lawn is blocked for review', () => {
-    expect(() => send(NEVER)).toThrow(/Bahia lawn plans need manual review/);
-    try { send(NEVER); } catch (err) { expect(err.code).toBe('LAWN_V13_BAHIA_REVIEW_REQUIRED'); expect(err.statusCode).toBe(400); }
-  });
-
-  test('a scheduled draft and a first-send claim are blocked too', () => {
-    expect(() => send({ ...NEVER, status: 'scheduled' })).toThrow(/Bahia lawn plans/);
-    expect(() => send({ ...NEVER, status: 'sending' })).toThrow(/Bahia lawn plans/);
-  });
-
-  test('an estimate already sent can be resent', () => {
-    expect(() => send(SENT)).not.toThrow();
-    expect(() => send({ ...SENT, status: 'sending' })).not.toThrow();
-  });
-
-  test('other grass, an authored proposal and gate off are not blocked', () => {
-    expect(() => send(NEVER, inputs('bermuda'))).not.toThrow();
-    expect(() => send(NEVER, { ...inputs(), proposal: { enabled: true } })).not.toThrow(/Bahia lawn plans/);
-    delete process.env.GATE_LAWN_V13;
-    expect(() => send(NEVER)).not.toThrow();
+    expect(added.lineItems.find((l) => l.service === 'lawn_care').manualReviewReasons).toEqual([]);
   });
 });

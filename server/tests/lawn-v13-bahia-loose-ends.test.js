@@ -1,6 +1,5 @@
-// GATE_LAWN_V13 has no bahia program. Two read-only surfaces stop counting it: the public recurring
-// lawn price range (no bahia sweep) and the estimate AI context's protocol-product linkage (no
-// staged bahia rows). Gate off, both read exactly as before.
+// GATE_LAWN_V13 runs one program for every grass. The public recurring lawn price range counts bahia like any
+// other lawn, and the estimate AI context's protocol-product linkage leaves out the unserved staged bahia rows.
 const sp = require('../services/pricing-engine/service-pricing');
 const { computePublicPricingRanges } = require('../services/pricing-engine/public-ranges');
 const { loadProtocolProductFamilies } = require('../services/estimate-ai-context');
@@ -17,13 +16,9 @@ describe('public recurring lawn range', () => {
 
   // One lawn price lane (2026-11-26): a new bermuda or zoysia plan reads the St. Augustine market rows but keeps its own cost, so
   // an armed cost floor can still lift it; every plan grass stays in the sweep.
-  test('gate off: bahia is swept with the other tracks', () => {
+  test.each([undefined, 'true'])('GATE_LAWN_V13 %s: every grass is swept, bahia included', (gate) => {
+    if (gate) process.env.GATE_LAWN_V13 = gate;
     expect([...recurringTracks()].sort()).toEqual(['bahia', 'bermuda', 'st_augustine', 'zoysia']);
-  });
-
-  test('gate on: bahia is not swept; the other tracks are', () => {
-    process.env.GATE_LAWN_V13 = 'true';
-    expect([...recurringTracks()].sort()).toEqual(['bermuda', 'st_augustine', 'zoysia']);
   });
 
   test('flipping the gate invalidates the cached range', () => {

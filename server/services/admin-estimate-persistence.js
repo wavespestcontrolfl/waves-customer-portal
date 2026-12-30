@@ -1272,7 +1272,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   v1Input = { ...sanitizeClientIdentityFields({ ...v1Input }), ...operatorTermiteTermsReplay(estimateData) };
   applyStoredYear1PrepaySignal(v1Input, deps.storedEstimateData, deps.replaySavedPricingKnobs, deps.storedEstimateRow);
   require('./commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, deps.storedEstimateData);
-  // The replay exemption of the lawn pricer's v13 bahia review and saved new-services V1 keys is
+  // The replay marker, the added-service list and the saved new-services V1 keys are
   // server-declared (the replay branch below): a browser-posted copy is never honored.
   delete v1Input.savedEstimateReplay;
   delete v1Input.addedServiceKeys;
@@ -1329,10 +1329,9 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // above, and every other save prices off freshly synced live config and
   // stamps the resulting server values afterward.
   if (deps.replaySavedPricingKnobs === true) {
-    // A persisted estimate re-priced as it was sold: the lawn pricer's v13 bahia review (new
-    // quotes only) must not park an estimate that was already issued. A service this very
-    // mutation ADDS (the customer add-service rail) was never sold, so it keeps the review:
-    // the caller names it in addedServiceKeys.
+    // A persisted estimate re-priced as it was sold keeps the rules it was sold under. A service this
+    // very mutation ADDS (the customer add-service rail) was never sold: the caller names it in
+    // addedServiceKeys.
     v1Input.savedEstimateReplay = true;
     v1Input.addedServiceKeys = Array.isArray(deps.addedServiceKeys) ? deps.addedServiceKeys : [];
     // Lawn cost floor, lawn program minimum and pest program floor. The public

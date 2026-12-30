@@ -1046,9 +1046,9 @@ async function loadProtocolProductFamilies(db) {
   try {
     // The bermuda removal rows are not part of any lawn's program by default: left out.
     const query = require('./lawn-bermuda-removal').withoutBermudaRemovalRows(db('lawn_protocol_products').select('product_name'));
-    // GATE_LAWN_V13 has no bahia program: the staged bahia rows are not a product linkage for it.
-    const { lawnV13NoBahiaProgram, BAHIA_TRACK, LAWN_V13_VERSION } = require('./lawn-program');
-    if (lawnV13NoBahiaProgram()) {
+    // GATE_LAWN_V13: every grass runs the one program, so the staged bahia rows are not a product linkage.
+    const { lawnV13AnyGrassTrack, BAHIA_TRACK, LAWN_V13_VERSION } = require('./lawn-program');
+    if (lawnV13AnyGrassTrack()) {
       query.whereNotIn('lawn_protocol_window_id', db('lawn_protocol_windows as lpw')
         .join('lawn_protocols as lp', 'lp.id', 'lpw.lawn_protocol_id')
         .where({ 'lp.grass_track': BAHIA_TRACK, 'lp.version': LAWN_V13_VERSION })

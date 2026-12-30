@@ -43,7 +43,7 @@ export default function Customer360Estimates({ estimates, hrefFor = officeHref }
         <dl className="c360-estimate-totals">
           <div><dt>Quoted monthly</dt><dd>{quotedAmount(estimate.monthly_total)}</dd></div>
           <div><dt>Quoted annual recurring</dt><dd>{quotedAmount(estimate.annual_total)}</dd></div>
-          <div><dt>Quoted one-time</dt><dd>{quotedAmount(estimate.onetime_total)}</dd></div>
+          <div><dt>Quoted one-time</dt><dd>{estimate.oneTimePriceHeld ? "Not shown here" : quotedAmount(estimate.onetime_total)}</dd></div>
         </dl>
         <div className="c360-estimate-applications">
           <h3 className="text-16 font-semibold mb-2">Per application</h3>

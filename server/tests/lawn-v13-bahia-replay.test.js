@@ -1,6 +1,5 @@
-// GATE_LAWN_V13: a stored estimate replayed as sold keeps its bahia lawn price, but a lawn line the
-// customer add-service rail ADDS in the same recompute was never sold and is parked for review. A
-// browser-posted replay marker is never honored.
+// GATE_LAWN_V13: a bahia lawn line is honored on a replay as sold and priced like any other lawn when the
+// customer add-service rail ADDS it. A browser-posted replay marker is never honored.
 const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
 const { generateEstimate } = require('../services/pricing-engine');
 const { addedLineReviewOnly } = require('../routes/estimate-public');
@@ -21,11 +20,10 @@ describe('engine, GATE_LAWN_V13 on', () => {
     expect(addedLineReviewOnly(result, 'lawn_care')).toBe(false);
   });
 
-  test('the same replay with the lawn line ADDED by the mutation is reviewed, and the add rail sees it', () => {
+  test('the same replay with the lawn line ADDED by the mutation is priced, and the add rail takes it', () => {
     const result = replay({ addedServiceKeys: ['lawn_care'] });
-    expect(lawnLine(result).manualReviewReasons).toContain('lawn_v13_bahia_no_program');
-    expect(lawnLine(result).requiresCustomQuote).toBe(true);
-    expect(addedLineReviewOnly(result, 'lawn_care')).toBe(true);
+    expect(lawnLine(result).manualReviewReasons).toEqual([]);
+    expect(addedLineReviewOnly(result, 'lawn_care')).toBe(false);
   });
 
   test('adding some other service leaves a sold bahia lawn honored', () => {
@@ -65,13 +63,13 @@ describe('serverRecomputeFromEstimateData', () => {
     expect(payload.engineInputs.savedEstimateReplay).toBe(true);
   });
 
-  test('a real browser save of a new bahia lawn is reviewed even when it claims to be a replay', async () => {
+  test('a real browser save of a new bahia lawn is priced with no review', async () => {
     process.env.GATE_LAWN_V13 = 'true';
     const out = await serverRecomputeFromEstimateData(stored({ savedEstimateReplay: true }), {
       needsSync: () => false, syncConstantsFromDB: jest.fn(), translateV2CallToV1Input: null,
     });
     expect(out.recomputed).toBe(true);
-    expect(lawnLine(out.rawEngineResult).manualReviewReasons).toContain('lawn_v13_bahia_no_program');
+    expect(lawnLine(out.rawEngineResult)).toMatchObject({ track: 'bahia', requiresManualReview: false, manualReviewReasons: [] });
   });
 });
 
