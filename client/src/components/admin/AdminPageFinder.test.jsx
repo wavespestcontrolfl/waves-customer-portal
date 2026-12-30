@@ -77,6 +77,16 @@ describe('AdminPageFinder customer lookup', () => {
     expect(screen.queryByText(/^Showing/)).toBeNull();
   });
 
+  it('shows every name that only sounds like the typed one', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ok({
+      customers: Array.from({ length: 8 }, (_, i) => ({ id: `c${i}`, firstName: 'Fixcher', lastName: `Alpha${i}`, approximate: true })), total: 0,
+    })));
+    renderFinder();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search pages' }), { target: { value: 'Fixture' } });
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(screen.getAllByRole('link', { name: /Alpha/ })).toHaveLength(8);
+  });
+
   it('debounces 2+ trimmed chars, renders phone/matched home/matched contact/same names, narrows, and navigates without PII', async () => {
     const fetchMock = vi.fn(async () => ok({
       customers: [

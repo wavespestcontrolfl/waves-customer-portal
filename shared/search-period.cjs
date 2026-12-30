@@ -30,27 +30,28 @@ function calendarDay(year, month, date) {
 
 // With no year typed: the last time it came round, or with `ahead` (a calendar) the nearest time, past or coming. In a
 // range, `after` is the start its end follows, and `before` the end its start comes before.
-function yearMeant(startIn, { today, ahead, after, before }) {
+function yearMeant(month, date, { today, ahead, after, before }) {
+  const dayIn = (year) => calendarDay(year, month, date);
   if (after || before) {
     const near = Number((after || before).slice(0, 4));
-    const fits = after ? startIn(near) >= after : startIn(near) && startIn(near) <= before;
+    const fits = after ? dayIn(near) >= after : dayIn(near) && dayIn(near) <= before;
     return fits ? near : near + (after ? 1 : -1);
   }
   const thisYear = Number(today.slice(0, 4));
-  const years = [thisYear, thisYear - 1, ...(ahead ? [thisYear + 1] : [])].filter((year) => startIn(year) && (ahead || startIn(year) <= today));
-  const away = (year) => Math.abs(ms(startIn(year)) - ms(today));
+  const years = [thisYear, thisYear - 1, ...(ahead ? [thisYear + 1] : [])].filter((year) => dayIn(year) && (ahead || dayIn(year) <= today));
+  const away = (year) => Math.abs(ms(dayIn(year)) - ms(today));
   if (ahead) years.sort((a, b) => away(a) - away(b));
   return years[0] ?? thisYear;
 }
 
 function dated(month, date, typedYear, when) {
   if (typedYear) return calendarDay(Number(typedYear) + (Number(typedYear) < 100 ? 2000 : 0), month, date);
-  return calendarDay(yearMeant((year) => calendarDay(year, month, date), when), month, date);
+  return calendarDay(yearMeant(month, date, when), month, date);
 }
 
 function monthTyped(word, typedYear, when) {
   const index = monthIndex(word);
-  return monthRun(Number(typedYear) || yearMeant((year) => monthRun(year, index).from, when), index);
+  return monthRun(Number(typedYear) || yearMeant(index + 1, 1, when), index);
 }
 
 function unitRun(which, unit, today) {
@@ -63,8 +64,9 @@ function unitRun(which, unit, today) {
 }
 
 // "last friday" is the latest one before today, "next friday" the first one after it. "This friday" is the latest, or
-// with `ahead` the coming one, today counted.
-function weekdayRun(which, name, { today, ahead }) {
+// with `ahead` the coming one, today counted; in a range it is the first on or after the start.
+function weekdayRun(which, name, { today: now, ahead, after }) {
+  const today = after || now;
   const back = (new Date(ms(today)).getUTCDay() - WEEKDAYS.indexOf(name) + 7) % 7;
   if (which === 'next' || (which === 'this' && ahead)) return oneDay(shift(today, back || which === 'next' ? 7 - back : 0));
   return oneDay(shift(today, -(which === 'last' && back === 0 ? 7 : back)));

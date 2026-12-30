@@ -105,7 +105,8 @@ function useCustomerSearch(trimmed, retryNonce, scope, recent) {
       try {
         const { rows, total } = await readPage(scope, trimmed, { size: scope === 'estimates' ? FIRST + 1 : FIRST }, controller.signal);
         if (controller.signal.aborted) return;
-        const items = rows.slice(0, FIRST);
+        // Sound-alikes come after every match, so all of them stay: Load counts matches only.
+        const items = rows.filter((row, index) => row.approximate || index < FIRST);
         const result = { status: 'ready', items, total: total ?? (rows.length > FIRST ? null : items.length), page: 0 };
         if (items.length) recent?.set(scope, { query: trimmed, until: Date.now() + REUSE_MS, result });
         setState(result);
