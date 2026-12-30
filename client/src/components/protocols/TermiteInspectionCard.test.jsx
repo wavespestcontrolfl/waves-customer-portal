@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import StepCard from "./StepCard";
 
 afterEach(cleanup);
-const NAMES = { flashlight: "Flashlight", headlamp: "Milwaukee light", screwdriver: "6-in-1 screwdriver", ladder: "Ladder", tape_measure: "Tape measure", gloves: "Gloves", safety_glasses: "Safety glasses", wdo_notice: "Termite protection notice" };
+const NAMES = { flashlight: "Flashlight", headlamp: "Milwaukee light", screwdriver: "6-in-1 screwdriver", ladder: "Ladder", gloves: "Gloves", wdo_notice: "Termite protection notice" };
 const gear = Object.fromEntries(Object.entries(NAMES).map(([key, name]) => [key, { name, photo: null }]));
 const tab = (name) => fireEvent.click(screen.getByRole("tab", { name }));
 const part = (title) => within(screen.getByRole("region", { name: title }));

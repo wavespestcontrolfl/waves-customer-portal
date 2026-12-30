@@ -6,15 +6,10 @@
 import React, { useState } from "react";
 import { Button, Tab, TabList, Tabs } from "../ui";
 import SheetRows, { OpenRow, RowCard } from "./SheetRows";
-import { Inspect, Light, Names, Piece } from "./WoodInspection";
+import { Equipment, Inspect, Names, Piece } from "./WoodInspection";
 
 const Bring = ({ gear }) => <>
-  <RowCard title="Inspect">
-    <Light gear={gear} />
-    <Piece of={gear.screwdriver} note="To probe" />
-    <Piece of={gear.ladder} note="Attic" />
-    <Piece of={gear.gloves} />
-  </RowCard>
+  <Equipment gear={gear} />
   <RowCard title="Paper">
     <Piece of={gear.wdo_notice} note="The sticker with the WDO inspection date on it" />
     <OpenRow name="Your pest control ID card" note="The report needs its number" />

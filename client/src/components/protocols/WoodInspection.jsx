@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// What the WDO card and the termite inspection card share: the walk through the home, the light, and how a piece of equipment is drawn.
+// What the WDO card and the termite inspection card share: the equipment, the walk through the home, and how a piece of equipment is drawn.
 // How far to go, and the sizes, are from the industry's "Baseline practices for performing 13645 WDO inspections" (2006).
 import React from "react";
 import { Package } from "lucide-react";
@@ -11,8 +11,15 @@ const Picture = ({ url, name }) => (url ? <ProductPhoto url={url} size={56} enla
 export const Piece = ({ of: { name, photo }, note }) => <OpenRow name={name} note={note} picture={<Picture url={photo} name={name} />} />;
 export const Names = ({ title, names }) => <RowCard title={title}>{names.map((name) => <OpenRow key={name} name={name} />)}</RowCard>;
 
-/** The flashlight or the Milwaukee light: either one does (owner 2026-12-30). */
-export const Light = ({ gear }) => <EitherRow title="Light" tools={["flashlight", "headlamp"].map((key) => ({ key, ...gear[key] }))} />;
+/** What both inspections bring. The flashlight or the Milwaukee light: either one does. No tape measure or safety glasses (owner 2026-12-30). */
+export const Equipment = ({ gear }) => (
+  <RowCard title="Inspect">
+    <EitherRow title="Light" tools={["flashlight", "headlamp"].map((key) => ({ key, ...gear[key] }))} />
+    <Piece of={gear.screwdriver} note="To probe" />
+    <Piece of={gear.ladder} note="Attic" />
+    <Piece of={gear.gloves} />
+  </RowCard>
+);
 
 export const Inspect = () => <>
   <SheetRows title="How" lines={["Look first. Probe or tap only where you see signs", "Open access panels. Do not move furniture or damage anything", "Blocked, locked, too hot or not safe: photo, place and reason. Then do the rest"]} />

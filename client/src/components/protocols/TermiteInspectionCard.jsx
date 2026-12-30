@@ -6,17 +6,10 @@
 import React, { useState } from "react";
 import { Button, Tab, TabList, Tabs } from "../ui";
 import SheetRows, { OpenRow, RowCard } from "./SheetRows";
-import { Inspect, Light, Names, Piece } from "./WoodInspection";
+import { Equipment, Inspect, Names, Piece } from "./WoodInspection";
 
 const Bring = ({ gear }) => <>
-  <RowCard title="Inspect">
-    <Light gear={gear} />
-    <Piece of={gear.screwdriver} note="To probe" />
-    <Piece of={gear.ladder} note="Attic" />
-    <Piece of={gear.tape_measure} note="Shows size in close-up photos" />
-    <Piece of={gear.gloves} />
-    <Piece of={gear.safety_glasses} note="Attic, crawlspace" />
-  </RowCard>
+  <Equipment gear={gear} />
   <RowCard title="Paper"><Piece of={gear.wdo_notice} /></RowCard>
 </>;
 
@@ -46,7 +39,7 @@ const Identify = () => <>
 </>;
 
 const Finish = ({ gear }) => <>
-  <SheetRows title="Photos" lines={["Outside: the slab edge or a wall", "Inside: garage wall, plumbing or attic", "Each sign: the room, then close up with the tape measure", "Each blocked area"]} />
+  <SheetRows title="Photos" lines={["Outside: the slab edge or a wall", "Inside: garage wall, plumbing or attic", "Each sign: the room, then close up", "Each blocked area"]} />
   <RowCard title="Notice">
     <Piece of={gear.wdo_notice} note="On the electrical panel" />
     <OpenRow name="Fill in" note="WDO inspection date and the address. Leave the treatment lines blank" />
