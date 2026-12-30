@@ -2332,10 +2332,11 @@ router.get('/:serviceId/reentry-defaults', async (req, res, next) => {
     // `products` = the picked products with their methods: their labels set the time, never under the line default.
     const { parseReentryProducts, reentryLabelSeed } = require('../services/reentry-label-seed');
     const lineExterior = Number(lineAdvisoryDefaults?.exterior_reentry_min) || 0;
-    const label = await reentryLabelSeed(parseReentryProducts(req.query.products), lineExterior, db, detectServiceLine(svc.service_type));
+    const interiorMinutes = Number(lineAdvisoryDefaults?.interior_reentry_min) || 0;
+    const label = await reentryLabelSeed(parseReentryProducts(req.query.products), lineExterior, db, { serviceLine: detectServiceLine(svc.service_type), inside: interiorMinutes > 0 });
     res.json({
       exteriorMinutes: label?.minutes ?? lineExterior,
-      interiorMinutes: Number(lineAdvisoryDefaults?.interior_reentry_min) || 0,
+      interiorMinutes,
       ...(label ? { labelTime: label.time } : {}),
     });
   } catch (err) { next(err); }
