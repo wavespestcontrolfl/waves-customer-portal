@@ -270,6 +270,7 @@ const GATED_ACTIONS = {
   list_field_dev_notes: () => gateEnvValue('GATE_IB_PLATFORM'),
   read_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
   draft_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
+  issue_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
   // Per person (the dashboard-ai-charts feature), so the route says it for each question (chart-tools.js request()).
   make_chart: scope => scope.charts === true,
 };

@@ -397,6 +397,62 @@ suite('a change Claude asks for', () => {
       await confirm(item.card);
       expect(await versions()).toHaveLength(2);
     });
+
+    describe('issuing the draft', () => {
+      const day = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+      const ready = { owner_role: 'Owner', review_on: day(60), citations: [], fields: [] };
+      const issue = (tool = 'suggest_change') => use(tool, { change: 'issue_staff_document', input: { document: title }, why: 'Issue the new score wording' });
+      const save = async (metadata = ready, body = '## Score {#score}\n\nTruck care is 15%.\n\n## Phones {#phones}\n\nHands free. Hands free.') => {
+        const [{ last }] = await db('document_template_versions').where({ template_id: paper }).max('version_number as last');
+        await db('document_template_versions').insert({ template_id: paper, version_number: last + 1, title, body, staff_metadata: JSON.stringify(metadata) });
+      };
+      const inForce = async () => (await versions()).filter((row) => row.published_at).map((row) => row.version_number);
+      // An issued version refuses to be deleted, so the made-up ones go with its guard off, in this transaction only.
+      afterEach(() => db.transaction(async (trx) => {
+        await trx.raw("SET LOCAL session_replication_role = 'replica'");
+        await trx('document_template_versions').where({ template_id: paper }).del();
+      }));
+
+      test('the card shows the words that change, and the owner\'s tap puts them in force', async () => {
+        await save();
+        expect((await issue()).data).toMatchObject({ waiting_for_owner: true });
+        expect(await inForce()).toEqual([1]);
+        const [item] = await waiting();
+        const card = JSON.stringify(item.card.contract.plain);
+        expect(card).toEqual(expect.stringMatching(/The limit is 79\..*Truck care is 15%\..*has not signed this one.*cannot be taken back/));
+        expect(card).not.toContain('Hands free');
+        expect((await confirm(item.card)).status).toBe(200);
+        expect(await inForce()).toEqual([1, 2]);
+        expect((await use('read_staff_document', { document: title })).data).toMatchObject({ version: 2, waiting_draft: false });
+      });
+
+      test('a draft saved after the card was made is not issued by it', async () => {
+        await save();
+        await issue();
+        const [item] = await waiting();
+        await save(ready, '## Score {#score}\n\nSomething nobody read.');
+        await confirm(item.card);
+        expect(await inForce()).toEqual([1]);
+      });
+
+      test('with no draft, or one that is not ready, there is no card', async () => {
+        expect(JSON.stringify(await issue())).toContain('No draft of that document is waiting');
+        await save({ owner_role: null, review_on: null, citations: [], fields: [] });
+        expect(JSON.stringify(await issue())).toContain('next-review date');
+        expect(await waiting()).toEqual([]);
+        expect(await inForce()).toEqual([1]);
+      });
+
+      test('with "Ask me first" off it is issued at once, unless Staff is off', async () => {
+        await save();
+        await access({ asksFirst: false, areasOff: ['staff'] });
+        expect(JSON.stringify(await issue('make_change'))).toContain('area_off');
+        expect(await inForce()).toEqual([1]);
+        await access({ areasOff: [] });
+        expect((await issue('make_change')).data).toMatchObject({ changed: true });
+        expect(await inForce()).toEqual([1, 2]);
+      });
+    });
   });
 
   describe('with "Ask me first" off', () => {
