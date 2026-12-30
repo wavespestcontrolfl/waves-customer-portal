@@ -1,6 +1,7 @@
 'use strict';
 // The Program tab: what goes down, by service and month, read from the same program lines as the step cards.
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../models/db', () => jest.fn());
 const { programByMonth } = require('../services/program-by-month');
 
 const saved = process.env.GATE_LAWN_V13;
@@ -73,4 +74,41 @@ test('without the v13 lawn program there is no lawn, never another program\'s am
 test('it carries no price', () => {
   const { services } = programByMonth();
   expect(JSON.stringify(services)).not.toMatch(/\$|cost|price/i);
+});
+
+describe('a product of the program, opened', () => {
+  const db = require('../models/db');
+  const { programProduct } = require('../services/program-by-month');
+  const catalog = [
+    { id: '00000000-0000-4000-8000-000000000001', name: 'LESCO Crosscheck Plus', category: 'insecticide', epa_reg_number: '10404-120', active_ingredient: 'Bifenthrin', target_pests: ['Fire ants', 'Ticks'] },
+    { id: '00000000-0000-4000-8000-000000000002', name: 'Tekko Pro IGR', category: 'IGR', epa_reg_number: '53883-335', active_ingredient: 'Pyriproxyfen', target_pests: null },
+    { id: '00000000-0000-4000-8000-000000000003', name: 'Floramite SC/LS 8 oz', category: 'insecticide', epa_reg_number: '70506-537', active_ingredient: 'Bifenazate', target_pests: [] },
+    { id: '00000000-0000-4000-8000-000000000004', name: 'Merit 2F', category: 'insecticide', epa_reg_number: '432-1312', active_ingredient: 'Imidacloprid', target_pests: null },
+  ];
+  beforeEach(() => {
+    db.mockImplementation((table) => {
+      const query = { where: () => query, whereIn: () => query, andWhere: () => query, select: () => query, then: (done, failed) => Promise.resolve(table === 'products_catalog' ? catalog : []).then(done, failed) };
+      return query;
+    });
+  });
+
+  test('says what it works on, from the catalog, and what of its visit may share the tank', async () => {
+    const { id, worksOn, pairs } = await programProduct({ service: 'pest', visit: 'Ticks', name: 'LESCO Crosscheck Plus' });
+    expect([id, worksOn]).toEqual([catalog[0].id, ['Fire ants', 'Ticks']]);
+    expect(pairs.map(({ productBName, verdict, jarTestRequired }) => [productBName, verdict, jarTestRequired])).toEqual([['Tekko Pro IGR', 'ok', true]]);
+  });
+
+  test('an empty list falls back to the label, and a name that differs is found by its EPA number', async () => {
+    const floramite = programByMonth().services.find(({ key }) => key === 'trees').visits.find(({ sections }) => sections.some(({ rows: all }) => all.some(({ name }) => name === 'Floramite SC')));
+    const { id, worksOn } = await programProduct({ service: 'trees', visit: floramite.key, name: 'Floramite SC' });
+    expect(id).toBe(catalog[2].id);
+    expect(worksOn).toContain('Twospotted spider mites');
+  });
+
+  test('a soil drench on a tree has no tank, and a product not on the visit is refused', async () => {
+    const month = programByMonth().services.find(({ key }) => key === 'trees').visits.find(({ sections }) => sections.some(({ rows: all }) => all.some(({ name }) => name === 'Merit 2F')));
+    expect((await programProduct({ service: 'trees', visit: month.key, name: 'Merit 2F' })).pairs).toEqual([]);
+    expect(await programProduct({ service: 'pest', visit: 'Regular', name: 'Velista' })).toBeNull();
+    expect(await programProduct({ service: 'nope', visit: 'Regular', name: 'Velista' })).toBeNull();
+  });
 });

@@ -3,6 +3,8 @@
 // What goes down, by service and month (owner 2026-12-29): the Program tab of Schedule, to answer a customer's or a technician's "what are
 // we putting down?". READ ONLY and the same for everyone: no home, no price. Every product, rate and limit is read from the same program
 // lines as the step cards (lawn-card.js, tree-shrub-card.js, protocols.json), so it cannot differ from an SOP.
+const db = require('../models/db');
+const mixRules = require('./product-mix-rules');
 const { productThumb } = require('./product-thumbs');
 const { monthProducts } = require('./lawn-card');
 const { monthPlan } = require('./tree-shrub-card');
@@ -10,6 +12,7 @@ const { lawnProtocols } = require('./lawn-program');
 const { northPortNpBanMonth } = require('./waveguard-plan-engine');
 const { lawnV13Live } = require('../config/feature-gates');
 const { FAMILY, PRODUCT_CLASS_ENTRIES } = require('../config/lawn-expectations');
+const { labelFacts, labelByName, labelNumber } = require('../config/product-label-facts');
 const protocols = require('../config/protocols.json');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -133,4 +136,36 @@ function programByMonth() {
   return { services, pictures };
 }
 
-module.exports = { programByMonth };
+// What a product of the program works on, and what else of that visit may share its tank (owner 2026-12-30). Read when it is opened.
+const CATALOG_NAMES = { 'LESCO 8-0-12 #511542': 'LESCO 8-0-12', 'LESCO 0-0-16 #510513': 'LESCO 0-0-16 Palm' };
+// The program's name, else the one product whose name starts with it, else the one with its EPA number.
+function inCatalog(name, products) {
+  const start = (CATALOG_NAMES[name] || name).toLowerCase();
+  const [epaNumber] = labelByName(name);
+  const tries = [(product) => product.name === name, (product) => product.name.toLowerCase().startsWith(start),
+    (product) => epaNumber && labelNumber(product.epa_reg_number) === epaNumber];
+  return tries.map((test) => products.filter(test)).find(({ length }) => length === 1)?.[0] || null;
+}
+const worksOn = (name, product) => {
+  if (product?.target_pests?.length) return product.target_pests;
+  return [labelFacts(product?.epa_reg_number), labelByName(name)[1]].map((facts) => facts?.worksOn).find(Boolean) || [];
+};
+
+/** null: not a product of that visit. `pairs` are checkMix's, the opened product first. A bait or a granule has none. */
+async function programProduct({ service, visit, name }) {
+  const sections = programByMonth().services.find(({ key }) => key === service)?.visits.find(({ key }) => key === visit)?.sections || [];
+  const namesIn = (some) => [...new Set(some.flatMap(({ rows }) => rows.map((row) => row.name)))];
+  if (!namesIn(sections).includes(name)) return null;
+  // On trees, only what is mixed by the gallon is a spray: the rest goes on the soil or the trunk.
+  const names = namesIn(sections.filter(({ title }) => service !== 'trees' || /per gallon/.test(title)));
+  const products = await db('products_catalog').where({ active: true }).select(...mixRules.PRODUCT_COLUMNS, 'target_pests');
+  const product = inCatalog(name, products);
+  const answer = { id: product?.id || null, worksOn: worksOn(name, product), pairs: [] };
+  if (!product || !names.includes(name) || !mixRules.isSprayed(product)) return answer;
+  const others = names.map((other) => inCatalog(other, products)).filter((other) => other && other.id !== product.id && mixRules.isSprayed(other));
+  if (!others.length) return answer;
+  const { pairs } = await mixRules.checkMix([product.id, ...others.map(({ id }) => id)], { max: others.length + 1 });
+  return { ...answer, pairs: pairs.slice(0, others.length) };
+}
+
+module.exports = { programByMonth, programProduct };

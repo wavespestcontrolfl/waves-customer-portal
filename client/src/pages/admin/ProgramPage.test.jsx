@@ -19,6 +19,13 @@ const PROGRAM = {
     { key: 'pest', visits: [{ key: 'Regular', sections: [{ title: 'Per gallon', rows: [row('Taurus SC', 'Foundation', '0.4 fl oz')] }] }] },
   ],
 };
+const pair = (productBId, productBName, verdict, reason, more) => ({ productAId: 'velista', productBId, productBName, verdict, reason, jarTestRequired: verdict === 'ok', entries: [{ verdict, reason }], ...more });
+const ABOUT = { id: 'velista', worksOn: ['Large patch', 'Dollar spot'], pairs: [
+  pair('gravex', 'Gravex 20 EW', 'ok', 'Both labels allow it.'),
+  pair('arena', 'Arena 50 WDG', 'unknown', 'No rule on file. Read both labels; jar test first.'),
+  pair('suprado', 'Suprado Insecticide', 'caution', 'Watering clash: water in Suprado Insecticide, but keep Velista off the water until it dries.', { jarTestRequired: true, entries: [{ verdict: 'caution', reason: 'Watering clash: water in Suprado Insecticide, but keep Velista off the water until it dries.' }, { verdict: 'ok', reason: 'Both labels allow it.' }] }),
+  pair('tetrino', 'Tetrino Insecticide', 'never', 'Apply Tetrino alone.', { jarTestRequired: true }),
+] };
 const Header = ({ secondarySections, onSecondaryChange }) => <nav>{secondarySections.map(({ key, label }) => <button key={key} type="button" onClick={() => onSecondaryChange(key)}>{label}</button>)}</nav>;
 const Address = () => <output>{useLocation().search}</output>;
 const show = (search = '') => render(<MemoryRouter initialEntries={[`/admin/dispatch?tab=program${search}`]}><ProgramPage renderHubHeader={(own) => <Header {...own} />} /><Address /></MemoryRouter>);
@@ -28,7 +35,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-29T17:00:00Z'), toFake: ['Date'] });
   _resetAdminReadCacheForTests();
-  adminFetch.mockReset().mockResolvedValue({ ok: true, json: async () => PROGRAM });
+  adminFetch.mockReset().mockImplementation(async (path) => ({ ok: true, json: async () => (path.includes('/by-month/product') ? ABOUT : PROGRAM) }));
 });
 
 it('opens on this month, and a tap on another month shows it and keeps it in the address', async () => {
@@ -47,7 +54,8 @@ it('a service with no months opens on its first visit, with the cheaper generic 
   await screen.findByText('Dimension 2EW');
   fireEvent.click(screen.getByRole('button', { name: 'Pest' }));
   expect(screen.getByRole('tab', { name: 'Regular' })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByText('Navigator SC (or Taurus)')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Navigator SC (or Taurus)'));
+  expect(await screen.findByText('0.4 fl oz per gallon')).toBeInTheDocument();
 });
 
 it('a product opens with its rules and closes with the X', async () => {
@@ -85,4 +93,30 @@ it('a failed read says so, keeps the service names and can be tried again', asyn
   fireEvent.click(screen.getByRole('button', { name: /retry/i }));
   expect(await screen.findByText('Velista')).toBeInTheDocument();
   expect(screen.queryByText('Could not load Program.')).toBeNull();
+});
+
+it('a product says what it works on and what of its visit may share the tank, the strictest first', async () => {
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: /Velista/ }));
+  const sheet = within(await screen.findByRole('dialog', { name: 'Velista' }));
+  expect(within(await sheet.findByRole('region', { name: 'Works on' })).getByText('Large patch, Dollar spot')).toBeInTheDocument();
+  const mix = within(sheet.getByRole('region', { name: 'Mix with' }));
+  expect(mix.getAllByRole('listitem').slice(1).map((line) => line.textContent)).toEqual([
+    'TetrinoNeverApply Tetrino alone.',
+    'SupradoCautionWatering clash: water in Suprado Insecticide, but keep Velista off the water until it dries.Jar test first.',
+    'ArenaNo rule', 'Gravex 20 EWYes, jar test',
+  ]);
+  expect(adminFetch).toHaveBeenCalledWith('/admin/protocols/by-month/product?service=lawn&visit=Dec&name=Velista', expect.anything());
+});
+
+it('a bait has no tank, and a failed answer never reads as fine to mix', async () => {
+  adminFetch.mockImplementation(async (path) => (path.includes('/by-month/product') ? { ok: false, status: 500 } : { ok: true, json: async () => PROGRAM }));
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: /Velista/ }));
+  expect(await screen.findByText('Could not load what it works on and mixes with.')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Mix with' })).toBeNull();
+  adminFetch.mockImplementation(async () => ({ ok: true, json: async () => ({ id: 'bait', worksOn: ['Mole crickets'], pairs: [] }) }));
+  fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+  expect(await screen.findByText('Mole crickets')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Mix with' })).toBeNull();
 });

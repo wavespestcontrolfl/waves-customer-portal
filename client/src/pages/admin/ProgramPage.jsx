@@ -5,14 +5,18 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import KeptRoom from '../../components/KeptRoom';
 import ProductPhoto from '../../components/ProductPhoto';
+import MixWith from '../../components/protocols/MixWith';
 import SheetRows, { InfoSheet, OpenRow, RowCard } from '../../components/protocols/SheetRows';
 import { ActionFeedback, Card, CardBody, Tab, TabList, Tabs, UiSurface } from '../../components/ui';
+import useProducts from '../../components/protocols/useProducts';
+import useAnswer from '../../hooks/useAnswer';
 import useKeptRead from '../../hooks/useKeptRead';
 import { adminFetch } from '../../lib/adminFetch';
 import { useLargePhoto } from '../../lib/productPhotos';
 import { staffProductName } from '../../lib/staff-product-name';
 import { etDateString } from '../../lib/timezone';
 
+const LINES = { lawn: ['lawn'], trees: ['tree_shrub'], pest: ['pest'], mosquito: ['mosquito'] };
 const SERVICES = [{ key: 'lawn', label: 'Lawn' }, { key: 'trees', label: 'Trees' }, { key: 'pest', label: 'Pest' }, { key: 'mosquito', label: 'Mosquito' }];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const readProgram = () => adminFetch('/admin/protocols/by-month').then((res) => {
@@ -28,16 +32,26 @@ function amountLines({ value, amount = [], per }) {
   return amount.length ? amount : [value];
 }
 
+// Any other product can be added to the tank once the list of them is there.
+function TankMates({ product, pairs, lines }) {
+  const { data } = useProducts();
+  return <MixWith product={product} products={(data || []).filter(({ notUsed }) => !notUsed)} lines={lines} pairs={pairs} />;
+}
+
 function Product({ row, picture, onClose }) {
+  const { data, error, retry } = useAnswer(`/admin/protocols/by-month/product?${new URLSearchParams({ service: row.service, visit: row.visit, name: row.name })}`);
   return (
     <InfoSheet title={staffProductName(row.name).both} note={row.note} onClose={onClose}>
       {picture && <LargePicture url={picture} />}
+      {error && <ActionFeedback error onRetry={retry}>Could not load what it works on and mixes with.</ActionFeedback>}
+      {data && <SheetRows title="Works on" lines={[data.worksOn.join(', ')]} />}
       <SheetRows title="When" lines={[row.when]} />
       <SheetRows title="Amount" lines={amountLines(row)} />
       <SheetRows title="How" lines={row.how || []} />
       <SheetRows title="Do not use" lines={row.stop || []} />
       <SheetRows title="Limits" lines={row.limits || []} />
       <SheetRows title="Tell the customer" lines={row.tell || []} />
+      {data?.pairs.length > 0 && <TankMates product={{ id: data.id, name: row.name }} pairs={data.pairs} lines={LINES[row.service]} />}
     </InfoSheet>
   );
 }
@@ -47,7 +61,7 @@ function Visit({ visit, pictures, onOpen }) {
     <RowCard key={title} title={title}>
       {rows.map((row) => (
         <OpenRow key={`${row.name} ${row.note}`} picture={<span className="block h-14 w-14 shrink-0"><ProductPhoto url={pictures[row.name]} size={56} /></span>}
-          name={staffProductName(row.name).both} note={row.note} value={row.value} onOpen={() => onOpen({ ...row, per: title.match(/per .*/)?.[0] })} />
+          name={staffProductName(row.name).both} note={row.note} value={row.value} onOpen={() => onOpen({ ...row, per: title.toLowerCase().match(/per .*/)?.[0] })} />
       ))}
     </RowCard>
   ));
@@ -80,7 +94,7 @@ export default function ProgramPage({ renderHubHeader }) {
             <Tabs value={visit.key} onValueChange={go('month')} variant="section">
               <TabList scrollable aria-label={MONTHS.includes(visit.key) ? 'Month' : 'Visit'}>{visits.map(({ key }) => <Tab key={key} value={key}>{key}</Tab>)}</TabList>
             </Tabs>
-            <Visit visit={visit} pictures={value.pictures} onOpen={setOpen} />
+            <Visit visit={visit} pictures={value.pictures} onOpen={(row) => setOpen({ ...row, service: view, visit: visit.key })} />
           </>}
         </div>
       </KeptRoom>
