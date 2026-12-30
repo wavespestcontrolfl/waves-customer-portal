@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { CallChoice, CardChoice, CollectPrepayment, PropertySwitch, TextConfirmation } from './AppointmentChoices';
 import MoreMatches from '../admin/MoreMatches';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import { byName } from '../../lib/by-name';
@@ -2819,6 +2820,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [inPersonLive, setInPersonAvailable] = useState(false); const inPersonAvailable = bookingPayer.asks(inPersonLive); const [onsiteAutoTextsEnabled, setOnsiteAutoTextsEnabled] = useState(false);
   const [cardHere, setCardHere] = useState(false);
   const cardByText = !cardHere && (cardRequired || sendCardLink);
+  const pickCard = (value) => { setCardHere(value === 'here'); setSendCardLink(value === 'text'); };
   // The services this form books as appointments of their own (GATE_BOOK_EACH_SERVICE, GATE_FINISH_PEST_AND_TERMITE / _BAIT).
   const [ownVisits, setOwnVisits] = useState(() => ownVisitKinds());
   // Set after a "here, now" booking saves: the Booked sheet replaces the form.
@@ -6294,15 +6296,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                       ) : newCallerCalls.length === 0 ? (
                         <div style={{ color: D.muted }}>No live call found. The visit books without a call, and the office gets a reminder to link the customer.</div>
                       ) : (
-                        <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <legend style={{ fontSize: 14, fontWeight: 500, marginBottom: 4 }}>{newCallerCalls.length > 1 ? 'Pick the call this visit is for' : 'This call'}</legend>
-                          {newCallerCalls.map((call) => (
-                            <label key={call.id} style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44, cursor: 'pointer' }}>
-                              <input type="radio" name="new-caller-call" value={call.id} checked={newCallerCallId === call.id} onChange={() => setNewCallerCallId(call.id)} style={{ width: 18, height: 18 }} />
-                              <span>{newCallerCallLabel(call)}</span>
-                            </label>
-                          ))}
-                        </fieldset>
+                        <CallChoice calls={newCallerCalls} labelFor={newCallerCallLabel} pickedId={newCallerCallId} onPick={setNewCallerCallId} />
                       )}
                       {newCallerBlockReason && <div role="status">{newCallerBlockReason}</div>}
                       {newCallerError && <div role="alert" style={{ color: D.red }}>{newCallerError}</div>}
@@ -6350,7 +6344,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             </div>
           )}
           {selectedCustomer && propertyPickerActive && (
-            <div role="radiogroup" aria-label="Service address" style={{ margin: '14px 0 0' }} data-testid="booking-property-picker">
+            <div role="group" aria-label="Service address" style={{ margin: '14px 0 0' }} data-testid="booking-property-picker">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
                 <span style={{ ...labelStyle, fontSize: 14, marginBottom: 0 }}>Service address</span>
                 <span style={{ fontSize: 14, color: D.muted }}>{bookingProperties.length} saved</span>
@@ -6371,16 +6365,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         opacity: bookable ? 1 : 0.6,
                       }}
                     >
-                      <input
-                        type="radio"
-                        name="booking-property"
-                        value={String(property.id)}
-                        checked={selected}
-                        disabled={!bookable || partialCommitLocked}
-                        onChange={() => chooseBookingProperty(property.id)}
-                        aria-label={`Service address ${address.street}`}
-                        style={{ width: 18, height: 18, margin: 0, accentColor: D.text, flexShrink: 0 }}
-                      />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 14, color: D.text, fontWeight: 500 }}>{address.street}</div>
                         <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
@@ -6391,6 +6375,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         {chip && <span style={{ fontSize: 14, padding: '2px 8px', borderRadius: 6, background: 'var(--surface-hover)', color: D.muted, fontWeight: 500 }}>{chip}</span>}
                         {property.label && property.label !== 'Primary' && <span style={{ fontSize: 14, color: D.muted }}>{property.label}</span>}
                       </div>
+                      <PropertySwitch street={address.street} on={selected} disabled={!bookable || partialCommitLocked} onPick={() => chooseBookingProperty(property.id)} />
                     </label>
                   );
                 })}
@@ -7432,10 +7417,12 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           const total = perVisit * finiteCount;
           return (
             <div style={{ ...sectionStyle, background: collectPrepay ? 'var(--waves-tint-success-bg)' : undefined, border: collectPrepay ? '1px solid var(--waves-tint-success-border)' : undefined, borderRadius: 8, padding: collectPrepay ? 14 : undefined }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <input type="checkbox" checked={collectPrepay} disabled={[partialCommitLocked, bookingPayer.refusesPrepay].some(Boolean)} onChange={(e) => { setCollectPrepay(e.target.checked); if (e.target.checked) { setBillAsAnnualPrepay(false); setBillAsManualPrepay(false); } }} />
-                <span style={{ fontSize: 14, fontWeight: 500, color: D.text }}>Collect prepayment{billAsAnnualPrepay ? ' in person (turns off the annual-prepay invoice)' : ''}</span>
-              </label>
+              <CollectPrepayment
+                on={collectPrepay}
+                replacesAnnual={billAsAnnualPrepay}
+                disabled={[partialCommitLocked, bookingPayer.refusesPrepay].some(Boolean)}
+                onChange={(on) => { setCollectPrepay(on); if (on) { setBillAsAnnualPrepay(false); setBillAsManualPrepay(false); } }}
+              />
               {collectPrepay && (
                 <div style={{ marginTop: 10 }}>
                   <div style={{ fontSize: 14, color: D.muted, marginBottom: 8 }}>
@@ -7525,37 +7512,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           {/* Book sends nothing to the caller: the confirmation goes out once the customer is linked. */}
           {!newCallerBookMode && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 14 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
-              <input type="checkbox" checked={sendSms} onChange={e => setSendSms(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
-              <span style={{ fontSize: 14, color: D.text }}>Text confirmation</span>
-            </label>
-            <BookingPayer value={bookingPayer} disabled={[saving, partialCommitLocked].some(Boolean)} /> {cardLinkAvailable && (inPersonAvailable ? (
-              <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <legend style={{ ...labelStyle, fontSize: 14, padding: 0, marginBottom: 2 }}>Card for Auto Pay</legend>
-                {[
-                  { value: 'text', label: 'Text the link' },
-                  { value: 'here', label: 'Show the code' },
-                  { value: 'none', label: "Don't ask" },
-                ].filter((option) => option.value !== 'none' || !cardRequired).map((option) => (
-                  <label key={option.value} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
-                    <input
-                      type="radio"
-                      name="new-appt-card-choice"
-                      value={option.value}
-                      checked={(cardHere ? 'here' : (cardByText ? 'text' : 'none')) === option.value}
-                      onChange={() => { setCardHere(option.value === 'here'); setSendCardLink(option.value === 'text'); }}
-                      style={{ width: 18, height: 18, accentColor: D.teal }}
-                    />
-                    <span style={{ fontSize: 14, color: D.text }}>{option.label}</span>
-                  </label>
-                ))}
-              </fieldset>
-            ) : (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
-                <input type="checkbox" checked={cardByText} disabled={cardRequired} onChange={e => setSendCardLink(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
-                <span style={{ fontSize: 14, color: D.text }}>Text card link</span>
-              </label>
-            ))}
+            <TextConfirmation on={sendSms} onChange={setSendSms} />
+            <BookingPayer value={bookingPayer} disabled={[saving, partialCommitLocked].some(Boolean)} /> {cardLinkAvailable && <CardChoice value={cardHere ? 'here' : (cardByText ? 'text' : 'none')} inPerson={inPersonAvailable} required={cardRequired} onChange={pickCard} />}
           </div>
           )}
           {!isMobile && (

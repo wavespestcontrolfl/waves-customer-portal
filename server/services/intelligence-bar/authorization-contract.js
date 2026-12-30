@@ -81,6 +81,7 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   // round-1 P2) — the status flip alone is editable, but this tool's money
   // effects are not, so the card must say so.
   'cancel_appointment',
+  'cancel_my_visit',
   // The outside-write tools (Sentry/Cloudflare/Railway/GitHub/GSC, owner
   // ruling 2026-09-28) act on services the portal doesn't own state for —
   // there is no portal-side undo for any of them (codex r2 P2 on #5275):
@@ -116,6 +117,7 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   'refund_payment',
   // A charge can only be undone by a refund, a separate act the customer sees.
   'charge_saved_card',
+  'take_visit_payment',
   // An invoice sent to the customer cannot be unsent.
   'send_invoice',
   // A recorded payment closes the invoice and stops its reminders; only a refund or void (closed to the bar) undoes it.
@@ -233,6 +235,9 @@ CURATED_PREVIEW_TOOL_NAMES.add('add_customer');
 CURATED_PREVIEW_TOOL_NAMES.add('book_visit');
 CURATED_PREVIEW_TOOL_NAMES.add('change_my_cart');
 CURATED_PREVIEW_TOOL_NAMES.add('order_my_cart');
+CURATED_PREVIEW_TOOL_NAMES.add('cancel_my_visit');
+CURATED_PREVIEW_TOOL_NAMES.add('change_visit_price');
+CURATED_PREVIEW_TOOL_NAMES.add('take_visit_payment');
 CURATED_PREVIEW_TOOL_NAMES.add('remember_customer_decision');
 CURATED_PREVIEW_TOOL_NAMES.add('set_learned_price');
 CURATED_PREVIEW_TOOL_NAMES.add('draft_staff_document');
@@ -309,6 +314,8 @@ const BILLING_TOOL_NAMES = new Set([
   'cancel_payment_plan',
   'refund_payment',
   'charge_saved_card',
+  'take_visit_payment',
+  'change_visit_price',
   'apply_account_credit',
   'change_invoice_amounts',
   'send_payout',
@@ -331,6 +338,9 @@ const ACTION_LABELS = {
   book_visit: 'Book a visit',
   change_my_cart: 'Change my cart',
   order_my_cart: 'Order my cart',
+  cancel_my_visit: 'Cancel or skip my visit',
+  change_visit_price: 'Change a visit price',
+  take_visit_payment: 'Take a payment',
   remember_customer_decision: 'Remember a decision about a customer',
   set_learned_price: 'Change what AI drafts start at',
   draft_staff_document: 'Save a draft of a staff document',
@@ -515,6 +525,9 @@ const OWN_CARD_LINES = {
   book_visit: (p) => require('./tech-action-tools').cardLines(p),
   change_my_cart: (p) => require('./tech-action-tools').cardLines(p),
   order_my_cart: (p) => require('./tech-action-tools').cardLines(p),
+  cancel_my_visit: (p) => require('./tech-action-tools').cardLines(p),
+  change_visit_price: (p) => require('./tech-action-tools').cardLines(p),
+  take_visit_payment: (p) => require('./tech-action-tools').cardLines(p),
   // The decision, what it is about, and that nothing else changes.
   remember_customer_decision: (p) => require('./customer-decision-tools').cardLines(p),
   // The words that change, before and after, and that nothing is issued.
@@ -530,6 +543,8 @@ const PREVIEW_CONTACT_LABELS = {
   // The first visit's booking confirmation, unless the card says no texts (its own comms lines say which).
   book_plan_visits: 'Customer will get the first visit\'s booking confirmation (see the Message lines)',
   book_visit: 'Customer will get the usual visit reminders',
+  cancel_my_visit: 'Customer will be texted that the visit is canceled',
+  take_visit_payment: 'Customer will get a receipt',
   // Only when the operator asked (the card quotes the text).
   quick_move: 'Customer will be texted that the visit moved',
 };

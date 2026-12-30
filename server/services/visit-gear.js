@@ -151,6 +151,8 @@ const BAIT_NOTES = { auger: '2½ in wide', tape_measure: TO_INSTALL, marking_fla
 
 // What the WDO inspection card's Bring step lists (wdo-card.js).
 const WDO_CARD_GEAR = ['flashlight', 'screwdriver', 'headlamp', 'ladder', 'gloves', 'wdo_notice'];
+// What the termite inspection card's Bring step lists (termite-inspection-card.js). No moisture meter: we do not own one (owner 2026-12-30).
+const TERMITE_INSPECTION_CARD_GEAR = ['flashlight', 'screwdriver', 'headlamp', 'ladder', 'tape_measure', 'gloves', 'safety_glasses', 'wdo_notice'];
 
 // What the mosquito card's Bring step lists (mosquito-card.js), by its visit: a barrier spray, a callback that may not spray, water
 // only (2 and 8), and the stations.
@@ -187,7 +189,7 @@ const VISIT_GEAR = {
   'termite/2': { keys: [...new Set([...BAIT_CARD_GEAR.Check, ...BAIT_CARD_GEAR.Install])], notes: BAIT_NOTES, skip: ['moisture_meter'] },
   'termite/1': { keys: WDO_CARD_GEAR }, 'termite/3': { keys: ['trenching_spade', 'tape_measure', 'marking_flags', 'treatment_sticker', 'nitrile_gloves_14', 'safety_glasses', 'spill_kit'] },
   'termite/4': { keys: ['foam_drill_kit', 'foam_drill', 'milwaukee_batteries', 'hole_fillers', 'vacuum', ...INSPECT, 'gloves', 'safety_glasses', 'treatment_sticker'] },
-  'termite/5': { keys: [...INSPECT, 'headlamp', 'respirator', 'safety_glasses', 'ladder', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: INSPECT },
+  'termite/5': { keys: [...INSPECT, 'headlamp', 'respirator', 'safety_glasses', 'ladder', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: TERMITE_INSPECTION_CARD_GEAR, skip: ['moisture_meter'] },
   'field_nonchemical/1': { keys: ['scraper', 'gloves', 'safety_glasses'] },
 };
 const SPRAYER_GEAR = { bg_1_gal: 'bg_sprayer', flowzone_4_gal: 'backpack_sprayer', mist_blower_3_7_gal: 'mist_blower' };
@@ -323,4 +325,4 @@ async function gearForCard({ facts, procedure, products, conn = db }) {
   return shown.filter(({ key, steps }) => ((roach && !onCard.length) || steps || pictured.has(key)) && !onCard.includes(key));
 }
 
-module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR, FLEA_CARD_GEAR, BEE_WASP_CARD_GEAR, WDO_CARD_GEAR, MOSQUITO_CARD_GEAR, BED_BUG_CARD_GEAR, ROACH_CARD_GEAR, LAWN_CARD_GEAR, BAIT_CARD_GEAR };
+module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR, FLEA_CARD_GEAR, BEE_WASP_CARD_GEAR, WDO_CARD_GEAR, TERMITE_INSPECTION_CARD_GEAR, MOSQUITO_CARD_GEAR, BED_BUG_CARD_GEAR, ROACH_CARD_GEAR, LAWN_CARD_GEAR, BAIT_CARD_GEAR };

@@ -24,5 +24,5 @@ test('a member termite inspection, which has no state form, and any other progra
 test('the SOP of a WDO inspection shows the card, and any other SOP stays as it is', async () => {
   const sop = { available: true, service: { programKey: 'termite', visitNumber: 1 } };
   expect((await withStepCard(sop, null)).wdo.parts).toHaveLength(5);
-  for (const other of [{ ...sop, service: { programKey: 'termite', visitNumber: 8 } }, { available: false }]) expect(await withStepCard(other, null)).toBe(other);
+  for (const other of [{ ...sop, service: { programKey: 'termite', visitNumber: 6 } }, { available: false }]) expect(await withStepCard(other, null)).toBe(other);
 });

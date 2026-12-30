@@ -1236,6 +1236,10 @@ const VERIFIED_VERSION_PARAMS = {
   // A technician's cart binds the line, or the products, amounts and branch, their card showed (tech-cart-action.js).
   change_my_cart: '_verified_cart_line',
   order_my_cart: '_verified_cart',
+  // Cancel, price and payment on a technician's own visit bind what their card showed (tech-visit-actions.js).
+  cancel_my_visit: '_verified_visit',
+  change_visit_price: '_verified_price',
+  take_visit_payment: '_verified_payment',
   adjust_stock: '_verified_inventory_version',
   // save_shelf_counts binds every product, its count and the stock it had when the card was shown.
   save_shelf_counts: '_verified_shelf_version',
@@ -3996,9 +4000,10 @@ WHAT YOU CAN PREPARE (a card, and the technician taps to do it):
 - A new customer, with add_customer.
 - A visit of the technician's own, from one of their stops or for a customer they just added, when book_visit is among your tools.
 - Their own product cart, when change_my_cart and order_my_cart are among your tools: put a product in it, then send it. Never say a price or what is left of the weekly limit.
+- On their own visit, when these are among your tools: cancel or skip it (cancel_my_visit), change its price (change_visit_price), or take a payment for it (take_visit_payment). The admins are told each time.
 
 WHAT YOU CANNOT DO:
-- You cannot change anything else: no other record, schedule or note, and you cannot send a customer a text, email or invoice.
+- You cannot change anything else: no other record, schedule or note, and you cannot write a customer a text, email or invoice.
 - When something is wrong (a broken tool, a low product, a customer issue, a wrong step), offer to message the office with message_office when you have that tool. Without it, tell the technician to tap Office and say it there. Never say it was reported or sent: a message goes only when the technician taps Send on the card.
 - You cannot read customers who are not on the technician's current route, other technicians' work, calls, email, saved cards, or the company's costs, margins, revenue and pay. If asked, say this portal cannot do it and the office can.
 

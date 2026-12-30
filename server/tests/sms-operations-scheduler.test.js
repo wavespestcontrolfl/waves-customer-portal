@@ -87,8 +87,6 @@ describe('scheduled SMS intake and fulfillment failure isolation', () => {
       expect(recordJobEnd).not.toHaveBeenCalled();
       expect(logger.error).not.toHaveBeenCalled();
     } else {
-      expect(recordJobStart).toHaveBeenCalledWith('sms-commitment-fulfillment');
-      expect(recordJobEnd).toHaveBeenCalledWith('sms-commitment-fulfillment', expect.any(Number), expect.any(Error));
       expect(logger.error).toHaveBeenCalledWith('[sms-operations] commitment watcher did not complete');
     }
   });

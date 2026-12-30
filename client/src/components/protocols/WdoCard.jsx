@@ -4,19 +4,13 @@
 // and Form FDACS-13645 (Rev. 05/21). How far to go, and the sizes, are from the industry's "Baseline practices for performing 13645 WDO
 // inspections" (2006), written with the state.
 import React, { useState } from "react";
-import { Package } from "lucide-react";
-import ProductPhoto from "../ProductPhoto";
 import { Button, Tab, TabList, Tabs } from "../ui";
-import SheetRows, { EitherRow, OpenRow, RowCard } from "./SheetRows";
-
-const Picture = ({ url, name }) => (url ? <ProductPhoto url={url} size={56} enlarge={name} />
-  : <span className="flex h-14 w-14 shrink-0 items-center justify-center text-ink-secondary"><Package size={28} aria-hidden /></span>);
-const Piece = ({ of: { name, photo }, note }) => <OpenRow name={name} note={note} picture={<Picture url={photo} name={name} />} />;
-const Names = ({ title, names }) => <RowCard title={title}>{names.map((name) => <OpenRow key={name} name={name} />)}</RowCard>;
+import SheetRows, { OpenRow, RowCard } from "./SheetRows";
+import { Inspect, Light, Names, Piece } from "./WoodInspection";
 
 const Bring = ({ gear }) => <>
   <RowCard title="Inspect">
-    <EitherRow title="Light" tools={["flashlight", "headlamp"].map((key) => ({ key, ...gear[key] }))} />
+    <Light gear={gear} />
     <Piece of={gear.screwdriver} note="To probe" />
     <Piece of={gear.ladder} note="Attic" />
     <Piece of={gear.gloves} />
@@ -31,22 +25,6 @@ const Check = () => <>
   <SheetRows title="Before you start" lines={["Which buildings: the home, with attached decks. Ask about sheds", "Who asked for it, and who else gets the report"]} />
   <SheetRows title="Ask" lines={["Any termite treatment, bond or bait stations?", "Any roof or plumbing leaks?", "Can we get into the attic?", "Anything added since the home was built?"]} />
   <Names title="Call the office before you inspect" names={["You or Waves have a stake in the home or the sale"]} />
-</>;
-
-const Inspect = () => <>
-  <SheetRows title="How" lines={["Look first. Probe or tap only where you see signs", "Open access panels. Do not move furniture or damage anything", "Blocked, locked, too hot or not safe: photo, place and reason. Then do the rest"]} />
-  <RowCard title="Big enough to go in">
-    <OpenRow name="Attic opening" note="20 by 20 in, no more than 8 ft up, nothing in the way" />
-    <OpenRow name="Through the trusses" note="48 in high, 22 in wide" />
-    <OpenRow name="Crawlspace opening" note="16 in high, 24 in wide" />
-    <OpenRow name="Under the joists" note="24 in" />
-    <OpenRow name="Smaller, or not safe" note="Look in with the light, and write down what you could not see" />
-  </RowCard>
-  <SheetRows title="Outside, clockwise, up to 10 ft" lines={["Foundation, slab edge and cracks", "Where an addition, patio, pool deck or lanai meets the home", "Stucco, mulch or wood touching soil", "Windows, doors, fascia and soffits", "Attached decks, and fences where they touch the home", "Pipes and wires through the wall", "Old drill holes and bait stations"]} />
-  <SheetRows title="Garage" lines={["Bottom of the door frames", "Slab edge and shared walls", "Around the water heater", "Electrical panel: old treatment stickers"]} />
-  <SheetRows title="Inside, every room and closet" lines={["Window tracks and spider webs: wings", "Under sinks, around tubs and toilets", "Baseboards, floors and door frames", "Ceilings: stains and small holes"]} />
-  <SheetRows title="Attic" lines={["Trusses and roof wood", "Around roof pipes and old repairs", "AC platform and drain line", "Top of the insulation: pellets and wings"]} />
-  <SheetRows title="Crawlspace" lines={["Piers and posts: mud tubes", "Beams, joists and subfloor", "Under the kitchen and bathrooms"]} />
 </>;
 
 // The state counts termites, powderpost beetles, old house borers and wood-decaying fungi (Form FDACS-13645, Section 2).

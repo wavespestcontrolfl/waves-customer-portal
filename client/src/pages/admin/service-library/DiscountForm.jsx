@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { AdvancedFields, Checkbox, Field, FormGrid, FormSection, FormWide, Input, Select, SwitchRow } from "../../../components/ui";
+import { AdvancedFields, Field, FormGrid, FormSection, FormWide, Input, Select, SwitchRow } from "../../../components/ui";
 
 const ONLY_FOR = [
   ["requires_military", "Military"],
@@ -58,9 +58,9 @@ function Basics({ form, update }) {
 function OnlyFor({ form, update }) {
   return (
     <FormSection title="Only for">
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+      <div>
         {ONLY_FOR.map(([key, label]) => (
-          <Checkbox key={key} label={label} checked={Boolean(form[key])} onChange={(event) => update(key, event.target.checked)} />
+          <SwitchRow key={key} label={label} checked={form[key]} onChange={(on) => update(key, on)} />
         ))}
       </div>
       <FormGrid>

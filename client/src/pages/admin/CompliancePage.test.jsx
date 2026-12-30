@@ -441,6 +441,39 @@ describe('CompliancePage Staff authentication', () => {
       ));
     });
 
+    it('corrects a logged training day in the same form', async () => {
+      localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+      const days = [{ id: 'd1', trainingDate: '2026-10-02', hours: 8, category: 'L&O', topics: 'Label reading', trainerName: 'Fixture operator', materials: 'SDS' }];
+      const fetchMock = stubFetch((url, init) => {
+        if (!url.endsWith('/training-days') && !url.includes('/training-days/')) return null;
+        if (init.method === 'PUT') return { ok: true, json: async () => ({ success: true }) };
+        return { ok: true, json: async () => ({ days, summary: { days: 1, hours: 8, categories: ['L&O'], fiveDaysDone: false, fortyHoursDone: false } }) };
+      });
+      renderCompliance('/admin/compliance?tab=licenses');
+      await screen.findByText('Fixture employee');
+      fireEvent.click(screen.getByRole('button', { name: 'Training log' }));
+      await screen.findByText('Label reading (materials: SDS)');
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      expect(screen.getByLabelText(/^Date/)).toHaveFocus();
+      expect(screen.getByLabelText(/^Date/)).toHaveValue('2026-10-02');
+      expect(screen.getByRole('button', { name: 'Remove' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(screen.getByRole('button', { name: 'Add day' })).toBeInTheDocument();
+      expect(screen.getByLabelText(/^Topics covered/)).toHaveValue('');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      fireEvent.change(screen.getByLabelText(/^Hours/), { target: { value: '6.5' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+        `/api/admin/compliance-v2/licenses/${ID}/training-days/d1`,
+        expect.objectContaining({
+          method: 'PUT',
+          body: JSON.stringify({ training_date: '2026-10-02', hours: 6.5, category: 'L&O', topics: 'Label reading', trainer_name: 'Fixture operator', materials: 'SDS' }),
+        }),
+      ));
+      expect(await screen.findByRole('button', { name: 'Add day' })).toBeInTheDocument();
+    });
+
     it('shows the printable record heading and prints it with the typed syllabus note, escaped', async () => {
       localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
       const record = {

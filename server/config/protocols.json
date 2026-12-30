@@ -5160,10 +5160,10 @@
       {
         "visit": 8,
         "month": "Any",
-        "visit_type": "Annual Member Termite Inspection (Non-WDO)",
+        "visit_type": "Termite Inspection (Not a WDO)",
         "stepsOnly": true,
-        "primary": "Annual Member Termite Inspection (Non-WDO, on-request WaveGuard check)\nWalk exterior perimeter clockwise: inspect foundation, stucco grade, mulch against walls, AC condensate lines, downspouts, and wood-to-soil contact\nInspect interior plumbing penetrations, bath traps, garage slab edges, window frames, baseboards, and accessible attic hatch with flashlight and probe\nDocument conducive conditions, moisture zones, mud tubes, swarm wings, frass, or wood damage with wide and close-up photos\nIf active activity or structural risk is found, prepare a termite bait, liquid, or foam estimate and review options with the homeowner",
-        "secondary": "Do not issue Florida real-estate Form FDACS-13645 on a member annual termite inspection; book a paid WDO Inspection for real-estate transactions\nTell the customer: this visual review covers accessible areas for your annual member check and is not a real-estate WDO report or structural warranty",
+        "primary": "Termite Inspection (Not a WDO)\nWalk exterior perimeter clockwise: inspect foundation, stucco grade, mulch against walls, AC condensate lines, downspouts, and wood-to-soil contact\nInspect interior plumbing penetrations, bath traps, garage slab edges, window frames, baseboards, and accessible attic hatch with flashlight and probe\nDocument conducive conditions, moisture zones, mud tubes, swarm wings, frass, or wood damage with wide and close-up photos\nIf active activity or structural risk is found, prepare a bait station, trenching, foam, or Bora-Care estimate and review options with the homeowner",
+        "secondary": "Do not issue Florida real-estate Form FDACS-13645 on this inspection; book a paid WDO Inspection for real-estate transactions\nTell the customer: this visual review covers accessible areas and is not a real-estate WDO report or structural warranty",
         "material_cost": "0.00",
         "labor_cost": "inspection",
         "tiers": {
@@ -5172,7 +5172,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "On-request WaveGuard member annual termite check (non-WDO). Inspection only — no products; never confuse with a paid real-estate WDO inspection."
+        "notes": "The paid termite inspection and the WaveGuard yearly check: same steps. Inspection only — no products; never confuse with a paid real-estate WDO inspection."
       }
     ]
   },

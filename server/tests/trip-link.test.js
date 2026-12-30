@@ -422,13 +422,13 @@ describe('the summary route', () => {
 describe('wiring and the shadow-only promise', () => {
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
-  test('the scheduler runs the nightly job at 01:40 ET through runExclusive (job health) and records a skipped tick', () => {
+  test('the scheduler runs the nightly job at 01:40 ET through runExclusive (job health) and raises a skipped tick', () => {
     const source = read('services/scheduler.js');
     const block = source.slice(source.indexOf("cron.schedule('40 1 * * *'"), source.indexOf("DAILY 07:20 — agreement renewal"));
     expect(block).toMatch(/runExclusive\('trip-link'/);
     expect(block).toMatch(/runTripLinkNightly\(\)/);
     expect(block).toMatch(/timezone: 'America\/New_York'/);
-    expect(block).toMatch(/recordJobStart\('trip-link'\)[\s\S]*recordJobEnd\('trip-link'/);
+    expect(block).toMatch(/reason !== 'lease_held'[\s\S]*throw error;/);
   });
 
   test('the service writes only visit_gps_legs and trip_links; mileage_log and scheduled_services are read, never written', () => {

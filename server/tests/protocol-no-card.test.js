@@ -307,7 +307,7 @@ describe('protocol gaps fix (2026-12-03): unblocked inspections, split Member Te
     dbh: () => ({}),
   });
 
-  test('Paid WDO Inspection, on-request Member Termite Inspection, and Rodent Inspection unblock under category=inspection with zero products', async () => {
+  test('Paid WDO Inspection, Termite Inspection, and Rodent Inspection unblock under category=inspection with zero products', async () => {
     const wdo = await resolveCard({ serviceType: 'WDO Inspection Service', serviceCategory: 'inspection', serviceKey: 'wdo_inspection' });
     expect([wdo.visit.visit, wdo.lines]).toEqual([1, []]);
     expect(wdo.procedure.title).toMatch(/FDACS-13645/);
@@ -315,7 +315,7 @@ describe('protocol gaps fix (2026-12-03): unblocked inspections, split Member Te
 
     const member = await resolveCard({ serviceType: 'Termite Inspection Service', serviceCategory: 'inspection', serviceKey: 'termite_inspection' });
     expect([member.visit.visit, member.lines]).toEqual([8, []]);
-    expect(member.procedure.title).toMatch(/Annual Member Termite Inspection/i);
+    expect(member.procedure.title).toBe('Termite Inspection (Not a WDO)');
     expect(member.procedure.visitNotes.join(' ')).not.toMatch(/once complete and paid/i);
     expect(member.procedure.safety.length).toBeGreaterThan(0);
 

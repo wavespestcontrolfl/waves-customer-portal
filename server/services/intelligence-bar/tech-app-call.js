@@ -24,14 +24,16 @@ async function callApp(method, path, { staffAuthorization } = {}, body) {
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
   } catch (err) {
-    logger.warn(`[tech-app-call] ${method} did not answer: ${err?.name}`);
+    logger.warn(`[tech-app-call] ${method} did not answer: ${err.name}`);
     return unclear;
   }
-  const answer = await response.json().catch(() => null);
-  if (response.ok && answer) return { answer };
+  const answer = await response.json().then((body) => body || { unreadable: true }, () => ({ unreadable: true }));
+  if (response.ok && !answer.unreadable) return { answer };
   // Only a plain refusal proves that nothing was saved.
   if (response.status < 400 || response.status >= 500) return unclear;
-  return refusal(typeof answer?.error === 'string' ? answer.error.slice(0, 300) : 'The app refused this. Nothing was saved.', 'not_saved');
+  // A card charge says in its own answer that the money may have moved (POST /admin/invoices/:id/charge-card).
+  if (['orphan', 'ambiguous', 'in_progress'].some((key) => answer[key])) return { ...UNKNOWN, error: answer.error };
+  return refusal(String(answer.error || 'The app refused this. Nothing was saved.').slice(0, 300), 'not_saved');
 }
 
 module.exports = { refusal, callApp };

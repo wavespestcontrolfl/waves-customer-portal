@@ -57,7 +57,6 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | The lawn Complete sheets show no fertilizer ban warning. The plan still blocks a banned product. | 2026-12-29 | `docs/design/decisions/2026-12-29-no-fertilizer-ban-warning-on-the-lawn-sheet.md` |
 | Technicians see prices on their own visits, the plan rate included. That is not a leak. | 2026-12-23 | `docs/design/decisions/2026-12-23-technicians-see-visit-prices.md` |
 | Splitting technicians by service line is built but not used. | 2026-12-04 | `docs/visit-hold-and-tech-split-states.md` |
-| A WDO inspection posts the termite protection notice sticker we stock, on the electrical panel. There is no separate inspection notice. | 2026-12-30 | `docs/design/decisions/2026-12-30-wdo-posts-the-termite-protection-notice.md` |
 
 ## Reports and reviews
 
@@ -88,6 +87,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | Quotes is one list of people. There is no separate Leads and Estimates work list to rebuild. | 2026-12-25 | `docs/design/decisions/2026-12-25-quotes-are-one-list-of-people.md` |
 | No explaining sentences on admin screens, and no Refresh buttons. | 2026-12-28 | `docs/design/decisions/2026-12-24-no-explanatory-text.md`, `docs/design/decisions/2026-12-28-screens-reload-instead-of-refresh.md` |
 | Technicians have the same Intelligence Bar as the office, limited to what the app lets them do. "Field Coach" is gone. | 2026-12-28 | `docs/design/decisions/2026-12-28-one-intelligence-bar-for-technicians.md` |
+| A technician can cancel or skip their own visit, change its price and take a payment from the Intelligence Bar. The admins are told each time. | 2026-12-30 | `docs/design/decisions/2026-12-30-technicians-change-their-visit-from-the-bar.md` |
 | Approvals is a tab of Agents, Waiting (owner only). A lead status its quote proves no longer asks. | 2026-12-30 | `docs/design/decisions/2026-12-30-approvals-moves-into-agents.md` |
 | A staff document's draft can be issued from a card in Agents, Waiting, not only on its page. | 2026-12-30 | `docs/design/decisions/2026-12-30-issue-a-staff-document-from-a-card.md` |
 | A chat that says "I'll check later" saves the check and its answer in the portal; Adam does not reopen finished chats. | 2026-12-30 | `docs/claude-portal-access.md` |

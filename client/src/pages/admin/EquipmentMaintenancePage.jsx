@@ -653,14 +653,18 @@ const MAINTENANCE_FIELDS = [
   ["downtimeHours", "Hours out of use", { type: "number", step: "0.5" }],
 ];
 const NEW_ENTRY = {
-  scheduleId: "", maintenanceType: "scheduled", taskName: "", description: "", performedBy: "", vendorName: "", milesAtService: "", hoursAtService: "",
+  scheduleId: undefined, maintenanceType: "scheduled", taskName: "", description: "", performedBy: "", vendorName: "", milesAtService: "", hoursAtService: "",
   partsCost: "0", laborCost: "0", vendorCost: "0", downtimeHours: "0", followUpNeeded: false, followUpNotes: "", followUpDate: "", warrantyClaim: false,
 };
+// Entries logged before this day were never matched to a schedule by name. In one logged since, no
+// schedule means a person picked None, so it opens as None.
+const MATCHED_SINCE = "2026-12-31";
 // The form's fields for a saved entry, or for a new one.
 const entryForm = record => {
   if (!record) return { ...NEW_ENTRY, performedAt: etDateString() };
   const saved = Object.keys(NEW_ENTRY).map(key => [key, record[key.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`)] ?? NEW_ENTRY[key]]);
   const form = Object.fromEntries(saved);
+  if (record.created_at && etDateString(new Date(record.created_at)) >= MATCHED_SINCE) form.scheduleId ??= "";
   return { ...form, performedAt: etDateString(new Date(record.performed_at)), followUpDate: String(form.followUpDate).slice(0, 10) };
 };
 // What a save sends: a blank text or reading is nothing, a blank cost is zero.
@@ -673,6 +677,17 @@ const entryBody = form => ({
   milesAtService: parseInt(form.milesAtService) || null,
   hoursAtService: parseFloat(form.hoursAtService) || null,
 });
+// The schedule a task's own words name, so its next due point moves without anyone picking it
+// (owner 2026-12-30). "Oil change" is "Engine Oil & Filter Change". "Air filter" could be two, so it is neither.
+const wordsOf = text => String(text || "").toLowerCase().match(/[a-z0-9]+/g) || [];
+function scheduleNamed(schedules, taskName) {
+  const typed = wordsOf(taskName);
+  const same = schedules.filter(s => wordsOf(s.task_name).join(" ") === typed.join(" "));
+  if (same.length) return same.length === 1 ? same[0].id : "";
+  // The first word says what was worked on: it has to point at one schedule.
+  const about = schedules.filter(s => wordsOf(s.task_name).includes(typed[0]));
+  return typed.length > 1 && about.length === 1 && typed.every(word => wordsOf(about[0].task_name).includes(word)) ? about[0].id : "";
+}
 export function MaintenanceForm({
   record,
   equipmentId,
@@ -692,8 +707,10 @@ export function MaintenanceForm({
     if (s) set("taskName", s.task_name);
     set("scheduleId", id);
   };
+  // Until a person picks, None included, the task's words do.
+  const scheduleId = form.scheduleId ?? scheduleNamed(schedules, form.taskName);
   const path = `/admin/equipment-maintenance/${equipmentId}/records${record ? `/${record.id}` : ""}`;
-  const submit = () => form.taskName.trim() && send(record ? "PUT" : "POST", path, entryBody(form), record ? "Entry saved" : "Maintenance recorded");
+  const submit = () => form.taskName.trim() && send(record ? "PUT" : "POST", path, entryBody({ ...form, scheduleId }), record ? "Entry saved" : "Maintenance recorded");
   const remove = async () => {
     if (await confirm(`Delete “${record.task_name}” from ${formatETDate(record.performed_at)}?`, { confirmLabel: "Delete" })) send("DELETE", path, undefined, "Entry deleted");
   };
@@ -703,7 +720,7 @@ export function MaintenanceForm({
       {!record && <h2 className="mb-3 text-18 font-medium text-ink-primary">Record maintenance</h2>}
       <div className="grid grid-cols-2 gap-x-3 gap-y-4">
         <Field label="Schedule (optional)" className="col-span-2 min-w-0">
-          <Select value={form.scheduleId} onChange={e => selectSchedule(e.target.value)} disabled={saving}>
+          <Select value={scheduleId} onChange={e => selectSchedule(e.target.value)} disabled={saving}>
             <option value="">None</option>
             {schedules.map(s => <option key={s.id} value={s.id}>{s.is_overdue ? `${s.task_name}, overdue` : s.task_name}</option>)}
           </Select>

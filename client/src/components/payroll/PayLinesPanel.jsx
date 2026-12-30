@@ -2,6 +2,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { ActionFeedback } from '../ui/ActionFeedback';
+import { useConfirmDialog } from '../ui/ConfirmDialog';
+import { Dialog, DialogBody, DialogHeader, DialogTitle } from '../ui/Dialog';
 import { Field } from '../ui/Field';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
@@ -45,7 +48,7 @@ function spanWord(line) {
   return line.coversFrom ? `${dayLabel(line.coversFrom)} to ${dayLabel(line.coversTo)}` : 'Earned week only';
 }
 
-function LinesTable({ title, lines, onRemove, busy }) {
+function LinesTable({ title, lines, onEdit, onRemove, busy }) {
   // A card for each pay line up to 1100px (payroll-records.css), the same table on wider screens.
   return <Table aria-label={title} layout="records" containerClassName="payroll-list-records">
     <THead><TR>
@@ -61,11 +64,78 @@ function LinesTable({ title, lines, onRemove, busy }) {
         <TD data-label="Covers">{spanWord(line)}</TD>
         <TD data-label="Note">{line.note || null}</TD>
         {onRemove && <TD>
+          {line.editable && <Button variant="ghost" disabled={busy} onClick={() => onEdit(line)} aria-label={`Edit ${kindWord(line.kind)} for ${line.name}`}>Edit</Button>}
           {!SYNCED_LABELS[line.kind] && <Button variant="ghost" disabled={busy} onClick={() => onRemove(line)} aria-label={`Remove ${kindWord(line.kind)} for ${line.name}`}>Remove</Button>}
         </TD>}
       </TR>)}
     </TBody>
   </Table>;
+}
+
+const formOf = line => ({
+  technicianId: line.technicianId, kind: line.kind, amount: (line.amountCents / 100).toFixed(2), earnedWeekStart: line.earnedWeekStart,
+  coversFrom: line.coversFrom || '', coversTo: line.coversTo || '', note: line.note || '',
+});
+
+// The fields of one pay line, for a new one and for a correction. A correction keeps its employee.
+function PayLineForm({ line, technicians, weekStart, busy, onSubmit }) {
+  const [form, setForm] = useState(() => (line ? formOf(line) : blankForm()));
+  // The week the pay run is looking at and the weeks before it.
+  // Pay that covers dates is earned in the week that holds the last of them, until the person picks one.
+  const earned = form.earnedWeekStart || (form.coversTo ? etStartOfWeek(form.coversTo) : weekStart);
+  const recent = Array.from({ length: WEEK_CHOICES }, (_, n) => addStaffCalendarDays(weekStart, -7 * n));
+  const weeks = recent.includes(earned) ? recent : [earned, ...recent].sort().reverse();
+  const set = key => event => setForm(prev => ({ ...prev, [key]: event.target.value }));
+  const cents = dollarsToCents(form.amount);
+  const spanStarted = Boolean(form.coversFrom || form.coversTo);
+  const ready = form.technicianId && cents && cents > 0 && (!spanStarted || (form.coversFrom && form.coversTo));
+
+  async function submit(event) {
+    event.preventDefault();
+    const saved = await onSubmit({
+      kind: form.kind,
+      ...(line ? {} : { technicianId: form.technicianId }),
+      amountCents: cents,
+      earnedWeekStart: earned,
+      ...(spanStarted ? { coversFrom: form.coversFrom, coversTo: form.coversTo } : {}),
+      ...(form.note.trim() ? { note: form.note.trim() } : {}),
+    });
+    if (saved && !line) setForm(blankForm());
+  }
+
+  return <form onSubmit={submit} className="grid gap-3 sm:grid-cols-3 sm:items-end" aria-label={line ? 'Edit pay line' : 'Add pay line'}>
+    {!line && <Field label="Employee" required>
+      <Select value={form.technicianId} onChange={set('technicianId')}>
+        <option value="">Pick an employee</option>
+        {technicians.map(tech => <option key={tech.id} value={tech.id}>
+          {tech.employmentStatus === 'inactive' ? `${tech.name} (former employee)` : tech.name}
+        </option>)}
+      </Select>
+    </Field>}
+    <Field label="Kind" required>
+      <Select value={form.kind} onChange={set('kind')}>
+        {KINDS.map(kind => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
+      </Select>
+    </Field>
+    <Field label="Amount ($)" required>
+      <Input inputMode="decimal" autoComplete="off" placeholder="30.00" value={form.amount} onChange={set('amount')} />
+    </Field>
+    <Field label="Earned in the week of" required>
+      <Select value={earned} onChange={set('earnedWeekStart')}>
+        {weeks.map(start => <option key={start} value={start}>{weekLabel(start)}</option>)}
+      </Select>
+    </Field>
+    <Field label="Covers from">
+      <Input type="date" value={form.coversFrom} onChange={set('coversFrom')} />
+    </Field>
+    <Field label="Covers to">
+      <Input type="date" min={form.coversFrom || undefined} value={form.coversTo} onChange={set('coversTo')} />
+    </Field>
+    <Field label="Note" className="sm:col-span-2">
+      <Input maxLength={500} autoComplete="off" value={form.note} onChange={set('note')} />
+    </Field>
+    <div><Button type="submit" disabled={busy || !ready}>{line ? 'Save' : 'Add pay line'}</Button></div>
+  </form>;
 }
 
 export default function PayLinesPanel({ call, weekStart, refreshKey, onChanged }) {
@@ -74,7 +144,8 @@ export default function PayLinesPanel({ call, weekStart, refreshKey, onChanged }
   const [technicians, setTechnicians] = useState([]);
   const [open, setOpen] = useState([]);
   const [paid, setPaid] = useState([]);
-  const [form, setForm] = useState(blankForm);
+  const [editing, setEditing] = useState(null);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -116,98 +187,54 @@ export default function PayLinesPanel({ call, weekStart, refreshKey, onChanged }
     </div>;
   }
 
-  // The week the pay run is looking at and the weeks before it.
-  // Pay that covers dates is earned in the week that holds the last of them, until the person picks one.
-  const earned = form.earnedWeekStart || (form.coversTo ? etStartOfWeek(form.coversTo) : weekStart);
-  const recent = Array.from({ length: WEEK_CHOICES }, (_, n) => addStaffCalendarDays(weekStart, -7 * n));
-  const weeks = recent.includes(earned) ? recent : [earned, ...recent].sort().reverse();
-  const set = key => event => setForm(prev => ({ ...prev, [key]: event.target.value }));
-  const cents = dollarsToCents(form.amount);
-  const spanStarted = Boolean(form.coversFrom || form.coversTo);
-  const ready = form.technicianId && cents && cents > 0 && (!spanStarted || (form.coversFrom && form.coversTo));
-
-  async function submit(event) {
-    event.preventDefault();
+  // One write, then the lists as they are now. A refusal shows and answers false.
+  async function write(path, options, done) {
     setBusy(true); setError(''); setMessage('');
+    let saved = false;
     try {
-      await call('/pay-lines', {
-        method: 'POST',
-        body: {
-          kind: form.kind,
-          technicianId: form.technicianId,
-          amountCents: cents,
-          earnedWeekStart: earned,
-          ...(spanStarted ? { coversFrom: form.coversFrom, coversTo: form.coversTo } : {}),
-          ...(form.note.trim() ? { note: form.note.trim() } : {}),
-        },
-      });
-      setMessage('Pay line added. The next pay run that reaches the week pays it.');
-      setForm(blankForm());
+      await call(path, options);
+      saved = true;
+      setMessage(done);
+      setEditing(null);
       await load();
       if (onChanged) onChanged();
     } catch (failure) { setError(failure.message); }
     setBusy(false);
+    return saved;
   }
 
+  const startEdit = line => { setError(''); setEditing(line); };
+  const stopEdit = () => { if (!busy) { setError(''); setEditing(null); } };
   async function remove(line) {
-    setBusy(true); setError(''); setMessage('');
-    try {
-      await call(`/pay-lines/${line.id}`, { method: 'DELETE' });
-      setMessage('Pay line removed.');
-      await load();
-      if (onChanged) onChanged();
-    } catch (failure) { setError(failure.message); }
-    setBusy(false);
+    const question = `Remove the ${centsToDollars(line.amountCents)} ${kindWord(line.kind).toLowerCase()} for ${line.name}?`;
+    if (await confirm(question, { title: 'Remove pay line', confirmLabel: 'Remove' })) write(`/pay-lines/${line.id}`, { method: 'DELETE' }, 'Pay line removed.');
   }
 
   return <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Pay lines">
     <h3 className="m-0 text-ui-body font-medium">Pay lines</h3>
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
-    {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
+    {error && !editing && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
 
     <Card className="p-4">
-      <form onSubmit={submit} className="grid gap-3 sm:grid-cols-3 sm:items-end" aria-label="Add pay line">
-        <Field label="Employee" required>
-          <Select value={form.technicianId} onChange={set('technicianId')}>
-            <option value="">Pick an employee</option>
-            {technicians.map(tech => <option key={tech.id} value={tech.id}>
-              {tech.employmentStatus === 'inactive' ? `${tech.name} (former employee)` : tech.name}
-            </option>)}
-          </Select>
-        </Field>
-        <Field label="Kind" required>
-          <Select value={form.kind} onChange={set('kind')}>
-            {KINDS.map(kind => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
-          </Select>
-        </Field>
-        <Field label="Amount ($)" required>
-          <Input inputMode="decimal" autoComplete="off" placeholder="30.00" value={form.amount} onChange={set('amount')} />
-        </Field>
-        <Field label="Earned in the week of" required>
-          <Select value={earned} onChange={set('earnedWeekStart')}>
-            {weeks.map(start => <option key={start} value={start}>{weekLabel(start)}</option>)}
-          </Select>
-        </Field>
-        <Field label="Covers from">
-          <Input type="date" value={form.coversFrom} onChange={set('coversFrom')} />
-        </Field>
-        <Field label="Covers to">
-          <Input type="date" min={form.coversFrom || undefined} value={form.coversTo} onChange={set('coversTo')} />
-        </Field>
-        <Field label="Note" className="sm:col-span-2">
-          <Input maxLength={500} autoComplete="off" value={form.note} onChange={set('note')} />
-        </Field>
-        <div><Button type="submit" disabled={busy || !ready}>Add pay line</Button></div>
-      </form>
+      <PayLineForm technicians={technicians} weekStart={weekStart} busy={busy} onSubmit={body => write('/pay-lines', { method: 'POST', body }, 'Pay line added. The next pay run that reaches the week pays it.')} />
     </Card>
 
     {open.length > 0 && <div className="grid gap-1">
       <h4 className="m-0 text-ui-body font-medium">Waiting for a pay run</h4>
-      <LinesTable title="Pay lines waiting" lines={open} busy={busy} onRemove={remove} />
+      <LinesTable title="Pay lines waiting" lines={open} busy={busy} onEdit={startEdit} onRemove={remove} />
     </div>}
     {paid.length > 0 && <div className="grid gap-1">
       <h4 className="m-0 text-ui-body font-medium">Paid</h4>
       <LinesTable title="Pay lines paid" lines={paid} busy={busy} />
     </div>}
+    {editing && <Dialog open onClose={stopEdit} size="md">
+      <DialogHeader onClose={stopEdit} closeDisabled={busy}><DialogTitle>Edit pay line</DialogTitle></DialogHeader>
+      <DialogBody className="grid gap-3">
+        <p className="m-0 text-ui-body font-medium">{editing.name}</p>
+        {error && <ActionFeedback error>{error}</ActionFeedback>}
+        <PayLineForm line={editing} technicians={technicians} weekStart={weekStart} busy={busy} onSubmit={body => write(`/pay-lines/${editing.id}`, { method: 'PUT', body }, 'Pay line saved.')} />
+      </DialogBody>
+    </Dialog>}
+    {confirmDialog}
   </section>;
 }

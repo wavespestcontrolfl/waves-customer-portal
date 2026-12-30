@@ -142,6 +142,8 @@ const createSchema = Joi.object({
     .messages({ 'string.max': `Note must be at most ${MAX_NOTE} characters`, 'string.base': 'Note must be text' }),
 });
 
+const updateSchema = createSchema.fork('technicianId', (field) => field.forbidden());
+
 const listSchema = Joi.object({
   technicianId: Joi.string().trim().allow('', null).optional(),
   status: Joi.string().valid(...STATUSES).allow('', null).optional()
@@ -151,7 +153,7 @@ const listSchema = Joi.object({
 // ---- Reading
 
 const lineColumns = (conn) => [
-  'l.id', 'l.technician_id', 'l.kind', 'l.amount_cents', 'l.note', 'l.status', 'l.check_id', 'l.created_at', 't.name',
+  'l.id', 'l.technician_id', 'l.kind', 'l.amount_cents', 'l.note', 'l.status', 'l.check_id', 'l.created_at', 'l.source_type', 't.name',
   conn.raw("to_char(l.earned_week_start, 'YYYY-MM-DD') as earned_week_start"),
   conn.raw("to_char(l.covers_from, 'YYYY-MM-DD') as covers_from"),
   conn.raw("to_char(l.covers_to, 'YYYY-MM-DD') as covers_to"),
@@ -171,6 +173,8 @@ function serializeLine(row) {
     note: row.note || null,
     status: row.status,
     checkId: row.check_id || null,
+    // Typed by hand and not paid yet. A line the portal wrote follows its source, so its amount is never typed over.
+    editable: row.status === 'open' && !row.source_type,
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
   };
 }
@@ -218,15 +222,28 @@ function checkSpan(v) {
   return { coversFrom: v.coversFrom, coversTo: v.coversTo };
 }
 
-async function createPayLine(input, actor, conn = db) {
-  const v = validate(createSchema, input);
-  requireUuid(v.technicianId, 'Technician');
+// The columns an admin types, checked the same way for a new line and a correction.
+function lineValues(v) {
   if (staffWeekStartForWorkDate(v.earnedWeekStart) !== v.earnedWeekStart) throw new PayrollError(400, 'The week must start on a Monday');
   const today = etDateString();
   if (v.earnedWeekStart < '2020-01-01' || v.earnedWeekStart > addStaffWorkDays(today, 400)) {
     throw new PayrollError(400, 'Week must be 2020 or later and within the next 400 days');
   }
   const span = checkSpan(v);
+  return {
+    kind: v.kind,
+    amount_cents: v.amountCents,
+    earned_week_start: v.earnedWeekStart,
+    covers_from: span.coversFrom,
+    covers_to: span.coversTo,
+    note: v.note || null,
+  };
+}
+
+async function createPayLine(input, actor, conn = db) {
+  const v = validate(createSchema, input);
+  requireUuid(v.technicianId, 'Technician');
+  const values = lineValues(v);
   const actorId = actorOf(actor);
   return conn.transaction(async (trx) => {
     const tech = await trx('technicians').where({ id: v.technicianId }).forUpdate().first('id', 'employment_type');
@@ -234,12 +251,7 @@ async function createPayLine(input, actor, conn = db) {
     if (tech.employment_type !== 'w2') throw new PayrollError(409, 'Pay lines are for W-2 employees.');
     const [inserted] = await trx('payroll_pay_lines').insert({
       technician_id: v.technicianId,
-      kind: v.kind,
-      amount_cents: v.amountCents,
-      earned_week_start: v.earnedWeekStart,
-      covers_from: span.coversFrom,
-      covers_to: span.coversTo,
-      note: v.note || null,
+      ...values,
       created_by: actorId,
     }).returning('id');
     const id = inserted && inserted.id ? inserted.id : inserted;
@@ -250,6 +262,26 @@ async function createPayLine(input, actor, conn = db) {
     });
     const row = await trx('payroll_pay_lines as l').join('technicians as t', 't.id', 'l.technician_id').where('l.id', id).first(lineColumns(trx));
     return serializeLine(row);
+  });
+}
+
+// Corrects a line that is not paid yet. The employee stays: a line for someone else is a new line.
+async function updatePayLine(id, input, actor, conn = db) {
+  requireUuid(id, 'Pay line');
+  const values = lineValues(validate(updateSchema, input));
+  const actorId = actorOf(actor);
+  return conn.transaction(async (trx) => {
+    const line = await trx('payroll_pay_lines').where({ id }).forUpdate().first('status', 'technician_id', 'source_type');
+    if (!line) throw new PayrollError(404, 'Pay line not found.');
+    if (line.source_type) throw new PayrollError(409, 'The portal wrote this line from another record. Correct it there.');
+    if (line.status !== 'open') throw new PayrollError(409, 'Only a pay line that is not paid yet can be changed. Void its pay run first.');
+    await trx('payroll_pay_lines').where({ id }).update({ ...values, updated_at: trx.fn.now() });
+    await recordAuditEvent({
+      trx, critical: true, actor_type: 'admin', actor_id: actorId,
+      action: 'payroll.pay_line_edited', resource_type: 'payroll_pay_lines', resource_id: id,
+      metadata: { pay_line_id: id, technician_id: line.technician_id, kind: values.kind },
+    });
+    return serializeLine(await trx('payroll_pay_lines as l').join('technicians as t', 't.id', 'l.technician_id').where('l.id', id).first(lineColumns(trx)));
   });
 }
 
@@ -554,6 +586,7 @@ module.exports = {
   listPayLines,
   listPayLineTechnicians,
   createPayLine,
+  updatePayLine,
   deletePayLine,
   setFlsaCoverage,
   openLinesFor,

@@ -8,6 +8,7 @@
  *   add_customer     New customer on their Customers page (POST /admin/customers, services/tech-add-customer.js)
  *   book_visit       Book on a stop, or on a customer they just added (tech-book-action.js)
  *   change_my_cart, order_my_cart   their own cart on Schedule (tech-cart-action.js)
+ *   cancel_my_visit, change_visit_price, take_visit_payment   the same buttons on a visit (tech-visit-actions.js)
  */
 const db = require('../../models/db');
 const { detailsIn } = require('../tech-add-customer');
@@ -15,7 +16,8 @@ const { nanpPhoneProblem } = require('../../utils/phone');
 const { refusal, callApp } = require('./tech-app-call');
 const { booking } = require('./tech-book-action');
 const { cartActions } = require('./tech-cart-action');
-const { officeChatLive, techBookVisitLive, techCartOrdersLive } = require('../../config/feature-gates');
+const { visitActions } = require('./tech-visit-actions');
+const { officeChatLive, techBookVisitLive, techCartOrdersLive, techCancelVisitsLive, techPriceChangesLive, techBillingLive, techCardOnFileLive } = require('../../config/feature-gates');
 const { technicianCurrentVisitFilter } = require('../technician-visit-scope');
 
 const MESSAGE_MAX = 2000;
@@ -51,8 +53,11 @@ Use for: "add a new customer, Nia Sample, 941 555 0142, 12 Test Way, Bradenton 3
     },
     required: ['first_name', 'phone', 'address', 'city', 'zip'],
   },
-}, booking.tool, ...cartActions.tools];
-const AVAILABLE = { message_office: officeChatLive, add_customer: () => true, book_visit: techBookVisitLive, change_my_cart: techCartOrdersLive, order_my_cart: techCartOrdersLive };
+}, booking.tool, ...cartActions.tools, ...visitActions.tools];
+const AVAILABLE = {
+  message_office: officeChatLive, add_customer: () => true, book_visit: techBookVisitLive, change_my_cart: techCartOrdersLive, order_my_cart: techCartOrdersLive,
+  cancel_my_visit: techCancelVisitsLive, change_visit_price: techPriceChangesLive, take_visit_payment: () => techBillingLive() || techCardOnFileLive(),
+};
 
 /** The actions a technician login is offered now; the office is offered none. */
 const techActionsFor = ({ isAdmin }) => (isAdmin === false ? TECH_ACTION_TOOLS.filter((tool) => AVAILABLE[tool.name]()) : []);
@@ -91,7 +96,7 @@ async function addCustomer(input, _who, actionContext) {
 const nameOf = (customer) => [customer.firstName, customer.lastName].filter(Boolean).join(' ');
 const addressOf = (customer) => [customer.addressLine1, customer.addressLine2, `${customer.city} ${customer.zip}`].filter(Boolean).join(', ');
 
-const HANDLERS = { message_office: messageOffice, add_customer: addCustomer, book_visit: booking.run, ...cartActions.handlers };
+const HANDLERS = { message_office: messageOffice, add_customer: addCustomer, book_visit: booking.run, ...cartActions.handlers, ...visitActions.handlers };
 
 async function executeTechActionTool(toolName, input = {}, techContext = {}, actionContext = {}) {
   if (!Object.hasOwn(HANDLERS, toolName)) return { error: `Unknown tool: ${toolName}` };
@@ -117,6 +122,7 @@ const LINES = {
   ],
   book_visit: booking.lines,
   ...cartActions.lines,
+  ...visitActions.lines,
 };
 const cardLines = (preview) => (LINES[preview?.tool]?.(preview) || []).filter(Boolean).map((text) => ({ kind: 'operational', text }));
 

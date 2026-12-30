@@ -273,6 +273,24 @@ describe('Newsletter subscriber dialogs', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('reader@example.com was already unsubscribed.'));
   });
 
+  it('saves a corrected name for the address the row showed, and never the address', async () => {
+    const fetchMock = vi.fn((url, options = {}) => Promise.resolve(options.method === 'PATCH' ? response({ success: true }) : subscriberList()));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<SubscribersView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit subscriber' });
+    expect(within(dialog).queryByLabelText(/email/i)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /close/i })).toBeEnabled();
+    fireEvent.change(within(dialog).getByLabelText('First name'), { target: { value: 'Jordan' } });
+    fireEvent.change(within(dialog).getByLabelText('Last name'), { target: { value: 'Sample' } });
+    fireEvent.submit(within(dialog).getByRole('button', { name: 'Save' }).closest('form'));
+    expect(await screen.findByRole('status')).toHaveTextContent('reader@example.com is saved.');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const [url, options] = fetchMock.mock.calls.find(([, o = {}]) => o.method === 'PATCH');
+    expect(url).toBe('/api/admin/newsletter/subscribers/subscriber-1');
+    expect(JSON.parse(options.body)).toEqual({ email: 'reader@example.com', firstName: 'Jordan', lastName: 'Sample' });
+  });
+
   it('does nothing and reads the list again when the row changed since it was shown', async () => {
     const fetchMock = vi.fn((url, options = {}) => {
       if (options.method === 'DELETE') {
@@ -372,7 +390,7 @@ describe('Newsletter subscriber list reads', () => {
     expect(screen.queryByText(/630|582/)).not.toBeInTheDocument();
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^(Active|Pending|Unsubscribed|Bounced|All)/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Subscriber', 'Import', 'Export', 'Unsubscribe']);
+    expect(screen.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Subscriber', 'Import', 'Export', 'Edit', 'Unsubscribe']);
     expect(screen.getByRole('searchbox')).toHaveAttribute('placeholder', 'Search');
   });
 
@@ -397,13 +415,13 @@ describe('Newsletter subscriber list reads', () => {
     const blake = await row('blake@example.invalid');
     expect(blake).toHaveTextContent('Unsubscribed');
     expect(blake).toHaveTextContent('Beehiiv · Jan 2, 2030');
-    expect(within(blake).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(blake).getAllByRole('button').map((b) => b.textContent)).toEqual(['Edit']);
 
     const casey = await row('casey@example.invalid');
     ['Pending', '2 bounces', 'New source word · Jan 2, 2030'].forEach((text) => expect(casey).toHaveTextContent(text));
     // Most active subscribers are customers: that is not a mark.
     expect(casey).not.toHaveTextContent('Customer');
-    expect(within(casey).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(casey).getAllByRole('button').map((b) => b.textContent)).toEqual(['Edit']);
     // The stored words and the old labels are not printed.
     expect(document.body).not.toHaveTextContent(/astro-website|beehiiv_migration|new_source_word|Source:|Joined/);
   });
