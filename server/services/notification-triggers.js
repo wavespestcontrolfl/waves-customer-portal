@@ -1395,7 +1395,7 @@ const TRIGGER_REGISTRY = {
     build: (p) => ({
       title: p.alertTitle || 'System — fix a broken job',
       body: p.alertBody || 'Something that touches customers, money or the schedule stopped working.',
-      link: p.alertLink || '/admin/agents?tab=queue',
+      link: p.alertLink || '/admin/agents',
     }),
   },
   // The phone banner for a phone-yes card (owner 2026-11-18 "ok go", phone-yes step 1; under GATE_CALL_PHONE_YES_ACCEPT):

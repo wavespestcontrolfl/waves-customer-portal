@@ -65,7 +65,7 @@ function compose(items) {
     why: one ? first.what : `${items.length} things that touch customers, money or the schedule stopped working.`,
     severity: 'needs-you',
     who: 'either',
-    link: '/admin/agents?tab=queue',
+    link: '/admin/agents',
     subject: { type: 'check', id: DEDUPE_KEY },
     doneWhen: 'count_zero',
   });

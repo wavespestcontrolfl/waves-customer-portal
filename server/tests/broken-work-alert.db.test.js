@@ -18,7 +18,8 @@ const { runBrokenLookupsCheck, STATE_KEY } = require('../services/broken-lookups
 const { checkBrokenLookups } = require('../services/morning-ops-audit-checks')._private;
 const { getRegisteredCronJobs } = require('../utils/registered-cron-jobs');
 
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(60000);
 
 const NOW = new Date('2026-12-30T15:05:00Z');

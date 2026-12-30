@@ -1166,7 +1166,7 @@ failed twice is one engineering `broken` row for Claude (`ops-digest`, key `brok
 what broke touches customers, money or the schedule: `server/services/broken-work-alert.js`, hourly from 7:05 AM to 10:05 PM ET on the external
 heartbeat cron, reads failing jobs (two failures in a row, or a run that never ended) against its `RING_JOBS` and last night's look-ups against
 `RINGS`. One standing row: category `system` with `bell: true`, banner kind `broken_work` (no banner from 9 PM to 7 AM, then one at 8 AM), dedupeKey
-`broken-work`, who `either`, done-when `count_zero`, link `/admin/agents?tab=queue`. It rings when something new breaks and closes itself. Names
+`broken-work`, who `either`, done-when `count_zero`, link `/admin/agents`. It rings when something new breaks and closes itself. Names
 only, never error text.
 
 **Stripe webhook health** (owner 2026-11-26, "shouldn't these all be admin notifications now"; `server/services/stripe-webhook-health.js`,
