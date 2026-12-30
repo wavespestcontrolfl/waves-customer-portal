@@ -91,6 +91,7 @@ import { Textarea,
   useConfirmDialog,
   SearchInput,
 } from "../ui";
+import { FieldSwitch, FieldSwitchRow } from "../tech/FieldSwitch";
 
 // Invoice status tone, shared by the Overview list and the Billing table.
 // alert-fg is reserved for overdue (header contract); paid/prepaid read
@@ -7953,7 +7954,7 @@ const CONTACT_CHOICE_CHANNELS = [
   { value: "sms", label: "Text" },
   { value: "email", label: "Email" },
 ];
-function CustomerContactNotificationChoices({ customerId, refreshKey }) {
+function CustomerContactNotificationChoices({ customerId, refreshKey, Toggle }) {
   const [state, setState] = useState({ loading: true, error: "", data: null });
   const [openSlot, setOpenSlot] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -8037,7 +8038,7 @@ function CustomerContactNotificationChoices({ customerId, refreshKey }) {
             {contact.tenantPerson && (
               <div className="flex items-center justify-between gap-2 py-1">
                 <span className="text-14 text-ink-secondary min-w-0">Customer said yes to service reports</span>
-                <Switch aria-label={`Customer said yes to service reports for contact ${contact.slot}`} checked={!contact.reportsWithheld} disabled={saving}
+                <Toggle aria-label={`Customer said yes to service reports for contact ${contact.slot}`} checked={!contact.reportsWithheld} disabled={saving}
                   onChange={(next) => save(`contacts/${contact.slot}/tenant-reports`, { ok: !!next, expectedPerson: contact.tenantPerson })} />
               </div>
             )}
@@ -8046,7 +8047,7 @@ function CustomerContactNotificationChoices({ customerId, refreshKey }) {
                 {[["Text messages", "smsEnabled"], ["Email messages", "emailEnabled"]].filter(([, key]) => key === "smsEnabled" || contact.emailAvailable).map(([label, key]) => (
                   <div key={key} className="flex items-center justify-between py-1">
                     <span className="text-14 text-ink-secondary">{label}</span>
-                    <Switch aria-label={`${label} for ${who}`} checked={contact.preferences?.[key] !== false} disabled={saving} onChange={(next) => choose({ [key]: !!next })} />
+                    <Toggle aria-label={`${label} for ${who}`} checked={contact.preferences?.[key] !== false} disabled={saving} onChange={(next) => choose({ [key]: !!next })} />
                   </div>
                 ))}
                 {CONTACT_CHOICE_ROWS.filter((row) => row.key !== "serviceCompleted" || !contact.reportsWithheld).map((row) => {
@@ -8065,7 +8066,7 @@ function CustomerContactNotificationChoices({ customerId, refreshKey }) {
                           onChange={(e) => choose({ [row.channelKey]: e.target.value })}>
                           {channels.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </Select>
-                        <Switch aria-label={`${row.label} for ${who}`} checked={on} disabled={saving || holderOff}
+                        <Toggle aria-label={`${row.label} for ${who}`} checked={on} disabled={saving || holderOff}
                           onChange={(next) => choose({ [row.key]: !!next })} />
                       </div>
                     </div>
@@ -8171,6 +8172,7 @@ function CustomerRecipientDetails({
   notificationPrefs,
   updateNotificationPrefs,
 }) {
+  const Row = isAdmin ? SwitchRow : FieldSwitchRow;
   return (
     <div>
       <SectionTitle>Contacts &amp; Recipients</SectionTitle>
@@ -8221,7 +8223,7 @@ function CustomerRecipientDetails({
             </div>
           ))}
         </div>
-        <CustomerContactNotificationChoices customerId={c.id} refreshKey={profileVersion} />
+        <CustomerContactNotificationChoices customerId={c.id} refreshKey={profileVersion} Toggle={isAdmin ? Switch : FieldSwitch} />
         <Customer360ContactAccessCard customerId={c.id} isAdmin={isAdmin} refreshKey={profileVersion} />
         <CustomerReminderContacts customerId={c.id} refreshKey={profileVersion} />
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-3">
@@ -8296,12 +8298,14 @@ function CustomerRecipientDetails({
               key: "service_report_notify_billing",
               defaultOn: false,
               title: "Also email service reports to the billing recipient",
+              unsaved: recipientPrefsDirty,
             },
           ].map((field) => (
-            <SwitchRow
+            <Row
               key={field.key}
               label={field.title}
-              disabled={recipientPrefsSaving}
+              // Reports go to the saved address, so a typed one is saved before its switch is offered.
+              disabled={recipientPrefsSaving || field.unsaved}
               checked={
                   field.defaultOn
                     ? notificationPrefs[field.key] !== false
