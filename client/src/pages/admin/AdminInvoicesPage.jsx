@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import { byName } from "../../lib/by-name";
+import { NO_ANSWER } from "../../lib/portalVersion";
+import { hasReason, requestReason } from "../../lib/requestReason";
 import {
   ActionFeedback,
   Badge,
@@ -181,21 +183,20 @@ async function adminFetch(path, options = {}) {
     ...options,
   });
   if (!r.ok) {
-    let message = `HTTP ${r.status}`;
+    let message = "";
     let code = null;
     let body = null;
     let serverError = null;
     try {
       const data = await r.clone().json();
-      message = data.error || data.message || message;
+      message = data.error || data.message;
       code = data.code || null;
       body = data;
-      if (typeof data.error === "string" && data.error) serverError = data.error;
+      if (hasReason(data.error)) serverError = data.error;
     } catch {
-      const text = await r.text().catch(() => "");
-      if (text) message = text;
+      message = await r.text().catch(() => "");
     }
-    const err = new Error(message);
+    const err = new Error(requestReason(message, r.status, options.method));
     err.status = r.status;
     if (code) err.code = code;
     // Structured refusals (the noticed renewal amount 409) ride along.
@@ -215,15 +216,14 @@ async function adminUpload(path, formData) {
     body: formData,
   });
   if (!r.ok) {
-    let message = `HTTP ${r.status}`;
+    let message = "";
     try {
       const data = await r.clone().json();
-      message = data.error || data.message || message;
+      message = data.error || data.message;
     } catch {
-      const text = await r.text().catch(() => "");
-      if (text) message = text;
+      message = await r.text().catch(() => "");
     }
-    const err = new Error(message);
+    const err = new Error(requestReason(message, r.status, "POST"));
     err.status = r.status;
     throw err;
   }
@@ -3430,7 +3430,7 @@ export function receiptDeliveryOutcome(res, requested) {
   if (!complete && settled.length) {
     message = `Receipt not fully sent. ${[...said.sent, problems].join(" ")}${retry}`;
   } else if (!complete) {
-    message = `Receipt send failed: ${errors || "Send failed"}`;
+    message = errors ? `Receipt send failed: ${errors}` : "The receipt was not sent.";
   }
   return { ...byKind, settled, complete, message, problems };
 }
@@ -7977,7 +7977,7 @@ export function followupSendNowPlan(data) {
 // A follow-up action the server refused: its own message (in flight, not
 // sent, paused, confirm required) when it sent one. Exported for tests.
 export function followupActionErrorMessage(err) {
-  return err?.serverError || "Action failed";
+  return err?.serverError || err?.message || NO_ANSWER;
 }
 
 // The staff controls for a customer on combined reminders (POST

@@ -250,11 +250,11 @@ describe('termite annual plan renewal card', () => {
       available: true,
       terms: [{ id: 'term-1', termEnd: '2027-05-20', prepayAmount: 450, declined: false, canDecline: true }],
     });
-    api.declineTermiteAnnualPlanRenewal.mockRejectedValue(new Error('nope'));
+    api.declineTermiteAnnualPlanRenewal.mockRejectedValue(new Error('Unable to reach the server.'));
     render(<MyPlanTab customer={customer} refreshCustomer={refreshCustomer} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Don’t renew my plan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('nope');
+    expect(await screen.findByRole('alert')).toHaveTextContent("We couldn't confirm that. Check your plan before you try again.");
     expect(refreshCustomer).not.toHaveBeenCalled();
   });
 
@@ -319,7 +319,7 @@ describe('termite annual plan renewal card', () => {
       available: true,
       terms: [{ id: 'term-1', termEnd: '2027-05-20', prepayAmount: 450, declined: false, canDecline: true }],
     });
-    api.declineTermiteAnnualPlanRenewal.mockRejectedValue(new Error('This plan’s renewal window has already passed.'));
+    api.declineTermiteAnnualPlanRenewal.mockRejectedValue(Object.assign(new Error('This plan’s renewal window has already passed.'), { status: 409 }));
     render(<MyPlanTab customer={customer} />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Don’t renew my plan' }));

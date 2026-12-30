@@ -6,10 +6,6 @@ import {
   Card,
   CardHeader,
   CardTitle,
-  Checkbox,
-  Field,
-  Input,
-  Select,
   Tab,
   TabList,
   TabPanel,
@@ -27,6 +23,7 @@ import { discountsHeadline } from "../../lib/salesHeadlines";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { changedFields } from "../../lib/formChanges";
 import { OpenRecord } from "./service-library/CatalogTab";
+import DiscountForm from "./service-library/DiscountForm";
 import DiscountList from "./service-library/DiscountList";
 import SaveActions from "./service-library/SaveActions";
 import { NEW } from "./service-library/useOpenService";
@@ -108,6 +105,8 @@ function discountFormValues(discount) {
   return values;
 }
 
+const PROMO_FIELDS = ["promo_code", "promo_code_expiry", "promo_code_max_uses"];
+
 const NULL_WHEN_BLANK = [
   "promo_code",
   "max_discount_dollars",
@@ -143,14 +142,6 @@ function useFeedback() {
     <ActionFeedback error={message.error}>{message.text}</ActionFeedback>
   );
   return { feedback, show, showError, clear };
-}
-
-function SectionLabel({ children }) {
-  return (
-    <h3 className="col-span-full border-t border-hairline border-zinc-200 pt-4 text-ui-body font-medium text-zinc-900">
-      {children}
-    </h3>
-  );
 }
 
 const fetchDiscounts = () =>
@@ -257,6 +248,7 @@ function DiscountsSection({ opened, saving, setSaving, onNotice }) {
   const [editing, setEditing] = useState(null);
   const [saved, setSaved] = useState({});
   const [form, setForm] = useState({ ...EMPTY });
+  const [promoOn, setPromoOn] = useState(false);
   const [outdated, setOutdated] = useState(false);
   // "latest" while the newer copy loads.
   const [pending, setPending] = useState(null);
@@ -278,6 +270,7 @@ function DiscountsSection({ opened, saving, setSaving, onNotice }) {
   }, [openId, formOpen, loading, loadError]);
 
   const save = async () => {
+    if (promoOn && !String(form.promo_code).trim()) return showError(new Error("type the promo code, or switch Promo code off"));
     setSaving(true);
     try {
       const payload = withBlanksCleared(editing ? changedFields(saved, form) : form);
@@ -328,6 +321,7 @@ function DiscountsSection({ opened, saving, setSaving, onNotice }) {
     setEditing(discount);
     setSaved(values);
     setForm(values);
+    setPromoOn(Boolean(values.promo_code));
     setOutdated(false);
     clear();
   };
@@ -339,13 +333,11 @@ function DiscountsSection({ opened, saving, setSaving, onNotice }) {
 
   const update = (key, value) =>
     setForm((current) => ({ ...current, [key]: value }));
-  const choice = (key, label) => (
-    <Checkbox
-      label={label}
-      checked={!!form[key]}
-      onChange={(event) => update(key, event.target.checked)}
-    />
-  );
+  // Off takes the code away on save; on again brings back the saved one.
+  const setPromo = (on) => {
+    setPromoOn(on);
+    for (const key of PROMO_FIELDS) update(key, on ? saved[key] : "");
+  };
   // On a phone the last row and the last button scroll clear of the lowest 140 px (tab bar, Safari).
   return (
     <fieldset disabled={saving} className="m-0 grid min-w-0 gap-4 border-0 p-0 pb-36 md:pb-0">
@@ -379,178 +371,14 @@ function DiscountsSection({ opened, saving, setSaving, onNotice }) {
             </CardHeader>
             {/* Nothing can be typed while a save or a reload runs: both replace what is here. */}
             <fieldset disabled={pending !== null} className="m-0 min-w-0 space-y-5 border-0 p-4">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <Field label="Key">
-                  <Input
-                    value={form.discount_key}
-                    onChange={(event) =>
-                      update("discount_key", event.target.value)
-                    }
-                    disabled={!!editing}
-                    title={
-                      editing
-                        ? "Discount keys are locked after creation"
-                        : undefined
-                    }
-                  />
-                </Field>
-                <Field label="Name">
-                  <Input
-                    value={form.name}
-                    onChange={(event) => update("name", event.target.value)}
-                  />
-                </Field>
-                <Field label="Description" className="md:col-span-2">
-                  <Input
-                    value={form.description}
-                    onChange={(event) =>
-                      update("description", event.target.value)
-                    }
-                  />
-                </Field>
-                <Field label="Type">
-                  <Select
-                    value={form.discount_type}
-                    onChange={(event) =>
-                      update("discount_type", event.target.value)
-                    }
-                  >
-                    <option value="fixed_amount">Amount ($)</option>
-                    <option value="percentage">Percentage (%)</option>
-                    <option value="variable_amount">Variable Amount ($)</option>
-                    <option value="variable_percentage">
-                      Variable Percentage (%)
-                    </option>
-                    <option value="free_service">Free Service</option>
-                  </Select>
-                </Field>
-                <Field
-                  label={`Amount ${form.discount_type.includes("percentage") ? "(%)" : "($)"}${form.discount_type.startsWith("variable") ? " — base/default" : ""}`}
-                >
-                  <Input
-                    type="number"
-                    inputMode="decimal"
-                    value={form.amount}
-                    onChange={(event) => update("amount", event.target.value)}
-                    disabled={form.discount_type === "free_service"}
-                  />
-                </Field>
-                <Field label="Max Discount ($)">
-                  <Input
-                    type="number"
-                    inputMode="decimal"
-                    value={form.max_discount_dollars}
-                    onChange={(event) =>
-                      update("max_discount_dollars", event.target.value)
-                    }
-                  />
-                </Field>
-                <Field label="Priority (lower = first)">
-                  <Input
-                    type="number"
-                    value={form.priority}
-                    onChange={(event) => update("priority", event.target.value)}
-                  />
-                </Field>
-                <SectionLabel>Eligibility rules</SectionLabel>
-                <div className="col-span-full flex flex-wrap gap-x-5 gap-y-3">
-                  {choice("requires_military", "Military")}
-                  {choice("requires_senior", "Senior")}
-                  {choice("requires_multi_home", "Multi-Home")}
-                  {choice("requires_new_customer", "New Customer")}
-                  {choice("requires_referral", "Referral")}
-                  {choice("requires_prepayment", "Prepayment")}
-                  {choice("is_waveguard_tier_discount", "Tier Discount")}
-                </div>
-                <Field label="Requires WaveGuard Tier">
-                  <Select
-                    value={form.requires_waveguard_tier}
-                    onChange={(event) =>
-                      update("requires_waveguard_tier", event.target.value)
-                    }
-                  >
-                    <option value="">Any / None</option>
-                    <option>Platinum</option>
-                    <option>Gold</option>
-                    <option>Silver</option>
-                    <option>Bronze</option>
-                    <option>One-Time</option>
-                  </Select>
-                </Field>
-                <Field label="Min Subtotal ($)">
-                  <Input
-                    type="number"
-                    inputMode="decimal"
-                    value={form.min_subtotal}
-                    onChange={(event) =>
-                      update("min_subtotal", event.target.value)
-                    }
-                  />
-                </Field>
-                <Field label="Min Service Count">
-                  <Input
-                    type="number"
-                    value={form.min_service_count}
-                    onChange={(event) =>
-                      update("min_service_count", event.target.value)
-                    }
-                  />
-                </Field>
-                <Field label="Service Key Filter">
-                  <Input
-                    value={form.service_key_filter}
-                    onChange={(event) =>
-                      update("service_key_filter", event.target.value)
-                    }
-                  />
-                </Field>
-                <SectionLabel>Stacking & visibility</SectionLabel>
-                <Field label="Stack Group">
-                  <Input
-                    value={form.stack_group}
-                    onChange={(event) =>
-                      update("stack_group", event.target.value)
-                    }
-                  />
-                </Field>
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-                  {choice("is_stackable", "Stackable")}
-                  {choice("is_auto_apply", "Auto-Apply")}
-                  {choice("is_active", "Active")}
-                </div>
-                <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-3">
-                  {choice("show_in_estimates", "Show in Estimates")}
-                  {choice("show_in_invoices", "Show in Invoices")}
-                </div>
-                <SectionLabel>Promo code</SectionLabel>
-                <Field label="Code">
-                  <Input
-                    value={form.promo_code}
-                    onChange={(event) =>
-                      update("promo_code", event.target.value)
-                    }
-                    placeholder="e.g. SUMMER25"
-                  />
-                </Field>
-                <Field label="Expiry">
-                  <Input
-                    type="datetime-local"
-                    value={form.promo_code_expiry}
-                    onChange={(event) =>
-                      update("promo_code_expiry", event.target.value)
-                    }
-                  />
-                </Field>
-                <Field label="Max Uses">
-                  <Input
-                    type="number"
-                    value={form.promo_code_max_uses}
-                    onChange={(event) =>
-                      update("promo_code_max_uses", event.target.value)
-                    }
-                  />
-                </Field>
-              </div>
+              <DiscountForm
+                key={openId}
+                form={form}
+                saved={saved}
+                update={update}
+                promo={{ on: promoOn, set: setPromo }}
+                isNew={!editing}
+              />
               {feedback}
             </fieldset>
             {/* A reload can be left, a save cannot. */}

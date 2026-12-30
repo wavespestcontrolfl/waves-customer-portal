@@ -39,6 +39,8 @@
  * of a current add-on row of the estimate, and invoices are searched by the add-on rows' host visits too, so an invoice
  * billed before a row was replaced and paid after is still found. A sold visit's lines are its primary line and its
  * scheduled price top-up (scheduled_price_topup_<visit>, invoice.js), which brings a stale primary price up to the fee.
+ * The $75 same-day fee is part of the sale and earns like the rest of it (owner 2026-12-30). Its line has no line id, so it
+ * is the estimate's when the invoice bills a visit of the estimate that holds the fee.
  *
  * Discounts: an invoice line's value is its amount less its discounts as the invoice writer allocates them. The saved
  * discount lines are replayed through the writer's own engine (discount-stack.js stackDocumentDiscounts) the way
@@ -82,6 +84,7 @@ const { loadMilestonePlanEvents, syncMilestoneAutoRefunds, buildMilestoneEntries
 const { SOLD_RECURRING_SQL, readFollowUps, readJobDoneDays } = require('./commission-visits');
 const { recordAuditEvent } = require('./audit-log');
 const { stackDocumentDiscounts } = require('./discount-stack');
+const { isSameDayFeeLine } = require('./same-day-fee');
 const { roundDiv } = require('./payroll-calc');
 const { payrollPayLinesLive, payrollCommissionLedgerLive } = require('../config/feature-gates');
 const { payrollUnits } = require('../utils/payroll-units');
@@ -251,12 +254,13 @@ async function lineageOf(trx, sale) {
   // The second visit of a one-time job can carry its own bill and no estimate: completion-followup-booking.js links it to the first.
   const followUps = sale.one_time && booked.length ? await readFollowUps(trx, booked) : [];
   const visits = await trx('scheduled_services').whereIn('id', [...booked, ...followUps])
-    .select('id', 'customer_id', 'first_application_invoice_id');
+    .select('id', 'customer_id', 'first_application_invoice_id', 'same_day_fee');
   const addons = await trx('scheduled_service_addons')
     .whereRaw("area_addon_scope->>'sourceEstimateId' = ?", [estimateId])
     .select('id', 'scheduled_service_id', 'service_key_snapshot');
   return {
     visitIds: new Set(visits.map((v) => v.id)),
+    sameDayFeeLineIds: new Set(visits.filter((v) => Number(v.same_day_fee) > 0).map((v) => `scheduled_${v.id}_primary`)),
     addonIds: new Set(addons.map((a) => a.id)),
     // Update Details deletes and re-inserts a visit's add-on rows with new ids, keeping the scope, the host visit and the
     // service key, while an invoice keeps the old row id in its line's client_id: the (host visit, service key) pair
@@ -320,7 +324,8 @@ function lineBelongs(net, lineage) {
  *    the estimate's when lineBelongs. A line with no line id is the estimate's when no line of the invoice has an id and
  *    the invoice is the estimate's own (proof.own: its prepay term or first application invoice) or bills only its
  *    visits; or when it is a setup fee or first application line (net.named) and the invoice carries the estimate's
- *    setup fee claim or names the estimate in its notes (proof.named). A completion invoice that carries a setup fee
+ *    setup fee claim or names the estimate in its notes (proof.named); or when it is the same-day fee of a sold visit the
+ *    invoice bills. A completion invoice that carries a setup fee
  *    can also carry another estimate's add-on, so it is never counted whole.
  */
 function shareOf(invoice, proof, lineage, linkedVisitIds) {
@@ -330,7 +335,9 @@ function shareOf(invoice, proof, lineage, linkedVisitIds) {
   const unnamedMine = proof.own || (linkedVisitIds.length > 0 && linkedVisitIds.every((id) => lineage.visitIds.has(id)));
   if (!nets.length) return unnamedMine ? { own: 1n, all: 1n } : { own: 0n, all: 1n };
   const identified = nets.some((net) => net.clientId);
-  const mine = (net) => (net.clientId ? lineBelongs(net, lineage) : (!identified && unnamedMine) || (proof.named && net.named));
+  const billsFeeVisit = lines.some((line) => lineage.sameDayFeeLineIds.has(line.client_id));
+  const mine = (net) => (net.clientId ? lineBelongs(net, lineage)
+    : (!identified && unnamedMine) || (proof.named && net.named) || (net.sameDayFee && billsFeeVisit));
   const sum = (list) => list.reduce((total, net) => total + net.net, 0n);
   return { own: sum(nets.filter(mine)), all: sum(nets) };
 }
@@ -372,6 +379,7 @@ function lineNets(lines) {
   const positives = lines.filter((line) => Number(line.amount) > 0);
   const indexById = new Map();
   positives.forEach((line, i) => { if (line.client_id) indexById.set(String(line.client_id), i); });
+  const feeAt = new Set(positives.map((line, i) => (isSameDayFeeLine(line) ? i : -1)).filter((i) => i >= 0));
   const lineTerms = positives.map(() => []);
   const documentTerms = [];
   for (const item of lines) {
@@ -382,7 +390,9 @@ function lineNets(lines) {
       if (at !== undefined) lineTerms[at].push(term);
       continue;
     }
-    const eligibleLines = scopedLines(item, positives);
+    // The same-day fee takes no discount (invoice.js), so a document-wide one leaves it out.
+    const reached = scopedLines(item, positives) || (feeAt.size ? positives.map((_line, i) => i) : null);
+    const eligibleLines = reached && reached.filter((i) => !feeAt.has(i));
     documentTerms.push({ ...term, ...(eligibleLines ? { eligibleLines } : {}), id: item.discount_id });
   }
   const stacked = stackDocumentDiscounts({
@@ -395,6 +405,7 @@ function lineNets(lines) {
     return {
       clientId,
       serviceKey: line.service_key || null,
+      sameDayFee: !clientId && isSameDayFeeLine(line),
       named: !clientId && (line.category === 'Setup fee' || SETUP_FEE_RE.test(description) || FIRST_APPLICATION_RE.test(description)),
       net: payrollUnits(stacked.lines[i].net),
     };
