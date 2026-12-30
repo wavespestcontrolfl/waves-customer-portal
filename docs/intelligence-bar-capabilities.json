@@ -42098,7 +42098,7 @@
       "module": "SchedulePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/SchedulePage.jsx",
-        "line": 4763,
+        "line": 7825,
         "handler": "ProtocolPanel"
       },
       "operation": {
@@ -42106,8 +42106,12 @@
         "endpoint": "/admin/protocols/programs",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "_R-BTBu33vCqd8mSFDgzZ-ss5aCshHj5KylOKFrYXOY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RW1hfNrr0rgEdqFF--PLCKpK5cxDt--XTXGIPk4gfks",
+      "exception": {
+        "review": "client/src/pages/admin/SchedulePage.lawn-mix-no-ml.test.jsx; server/tests/admin-protocols-programs-swaps.test.js",
+        "reason": "Read only: the lawn program for the Protocol tab, now asked for with the visit so it is named for that visit's own lawn. No Intelligence Bar capability is claimed."
+      }
     },
     {
       "id": "7e29b69a09d60efecfc4a77f",

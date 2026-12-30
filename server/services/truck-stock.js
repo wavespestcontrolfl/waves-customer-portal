@@ -118,14 +118,17 @@ async function amountsSinceStart({ technicianIds, products, startedAt }, conn = 
   return amountRows(counts, moves);
 }
 
+// A corrected product line (visit-late-products.js) puts back just what it took: a count between the two has only the first of them.
+const NOT_LATE = "metadata->>'source' IS DISTINCT FROM 'late_products'";
+
 // Rows since the oldest of those counts. One that was undone, and the row that undid it, never happened to the truck.
 function movesSince(conn, counts) {
   return conn('product_inventory_movements as m')
     .leftJoin('scheduled_services as ss', 'ss.id', 'm.scheduled_service_id').leftJoin('service_records as sr', 'sr.id', 'm.service_record_id')
     .whereIn('m.product_id', [...new Set(counts.map((count) => count.product_id))]).whereIn('m.movement_type', MOVES)
     .where('m.created_at', '>=', new Date(Math.min(...counts.map((count) => count.created_at.getTime()))))
-    .whereRaw("m.metadata->>'undoOfMovementId' IS NULL")
-    .whereRaw("NOT EXISTS (SELECT 1 FROM product_inventory_movements u WHERE u.product_id = m.product_id AND u.metadata->>'undoOfMovementId' = m.id::text)")
+    .whereRaw(`NOT (m.metadata->>'undoOfMovementId' IS NOT NULL AND m.${NOT_LATE})`)
+    .whereRaw("NOT EXISTS (SELECT 1 FROM product_inventory_movements u WHERE u.product_id = m.product_id AND u.metadata->>'undoOfMovementId' = m.id::text AND u." + NOT_LATE + ')')
     .select('m.product_id', 'm.technician_id', 'm.movement_type', 'm.quantity', 'm.unit', 'm.metadata', 'm.created_at', at(conn), 'm.scheduled_service_id',
       'ss.arrived_at', 'ss.check_in_time', 'ss.actual_start_time', 'ss.scheduled_date', 'sr.started_at', 'sr.service_date');
 }

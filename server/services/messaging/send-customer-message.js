@@ -612,6 +612,8 @@ async function sendCustomerMessage(input) {
 const REPORT_HOLD_SMS_HANDOFFS = [
   { purpose: 'support_resolution', entryPoint: 'project_report_hold_release', messageType: 'project_report', heldMark: false },
   { purpose: 'payment_link', entryPoint: 'admin_project_report_with_invoice', messageType: 'invoice', heldMark: true },
+  // "Email and text payer": the visit, the customer and the payer are held while the payer's number is re-read.
+  { purpose: 'payer_visit_notice', entryPoint: 'payer_visit_notice', messageType: 'payer_visit_notice', heldMark: false },
 ];
 function reportHoldSmsHandoffAllowed(input) {
   return input.audience === 'customer' && REPORT_HOLD_SMS_HANDOFFS.some((row) => row.purpose === input.purpose

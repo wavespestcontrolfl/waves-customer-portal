@@ -1,7 +1,6 @@
-// GET /api/admin/protocols/completion-actions, /lawn/active and /lawn/window with GATE_LAWN_V13 on: Celsius and Blindside are not
-// labeled for bahiagrass, so v13 has no bahia track (owner 2026-10-06). An explicit bahia lawn gets the
-// same no-program answer here as in the plan, never the St. Augustine chips; mixed and unknown lawns
-// keep the one-program fallback; with the gate off the old bahia track still answers.
+// GET /api/admin/protocols/completion-actions, /lawn/active and /lawn/window with GATE_LAWN_V13 on: a bahia lawn, in any spelling
+// and any input, gets the one v13 program (owner 2026-12-30), and the staged bahia rows are never read. The Celsius and Blindside
+// warnings for bahiagrass are pinned in lawn-bahia-warnings.test.js. Gate off, the old bahia track still answers.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: jest.fn(), requireAdmin: jest.fn(), requireTechOrAdmin: jest.fn(),
@@ -39,14 +38,11 @@ beforeEach(() => {
 });
 afterEach(() => { delete process.env.GATE_LAWN_V13; });
 
-test('gate on: an explicit bahia lawn gets a 404 no-program answer, never St. Augustine chips', async () => {
-  process.env.GATE_LAWN_V13 = 'true';
-  for (const key of ['lawnType', 'grassType', 'track']) {
-    const res = await completionActions({ [key]: 'Argentine Bahia' });
-    expect(res.status).toHaveBeenCalledWith(404);
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'lawn_v13_bahia_no_program' }));
-  }
-});
+const bodyOf = async (query) => {
+  const res = await completionActions(query);
+  expect(res.status).not.toHaveBeenCalled();
+  return JSON.parse(JSON.stringify(res.json.mock.calls[0][0]));
+};
 
 test('gate on: mixed, unknown and unnamed lawns keep the one v13 program', async () => {
   process.env.GATE_LAWN_V13 = 'true';
@@ -71,53 +67,33 @@ test('gate off: the old bahia track still answers', async () => {
   expect(res.json.mock.calls[0][0]).toMatchObject({ track: 'bahia' });
 });
 
-// The structured readers never serve the staged bahia protocol (swfl_bahia_10_10) for planning.
+// The structured readers never serve the staged bahia protocol (swfl_bahia_10_10) for planning: they read the shared track.
 describe.each([['/lawn/active'], ['/lawn/window']])('GET %s with GATE_LAWN_V13 on', (path) => {
   const route = adminProtocolsRouter.stack.find((layer) => layer.route?.path === path && layer.route.methods.get).route.stack[0].handle;
 
-  test.each([['grassTrack'], ['grass_track']])('?%s=bahia is the same no-program 404, with no database read', async (param) => {
+  test.each([['grassTrack'], ['grass_track']])('?%s=bahia reads the shared track, never the bahia rows', async (param) => {
     process.env.GATE_LAWN_V13 = 'true';
-    db.mockImplementation(() => { throw new Error('the staged bahia rows must not be read'); });
+    const reads = [];
+    db.mockImplementation(() => { const query = readQuery([]); query.whereNot = jest.fn(() => query); reads.push(query); return query; });
     const res = { json: jest.fn(), status: jest.fn() };
     res.status.mockReturnValue(res);
-    const next = jest.fn();
-    await route({ query: { [param]: 'bahia' } }, res, next);
-    expect(next).not.toHaveBeenCalled();
-    expect(res.status).toHaveBeenCalledWith(404);
+    await route({ query: { [param]: 'bahia' } }, res, jest.fn());
+    const asked = reads.flatMap((query) => query.where.mock.calls).map(([arg]) => arg?.grass_track).filter(Boolean);
+    expect(asked).toEqual(['st_augustine']);
   });
 });
 
-// Every bahia spelling, in any of the three inputs, is the same no-program answer: decided on the raw
-// inputs before an unknown value defaults to St. Augustine.
 describe('completion-actions: every bahia spelling', () => {
   const BAHIA = ['D', 'd', 'd_bahia', 'D_Bahia', 'bahia', 'BAHIA', 'bahiagrass', 'Argentine Bahia', 'Pensacola'];
 
-  test.each(BAHIA)('gate on: %s is a 404 no-program answer, in each input', async (value) => {
+  test.each(BAHIA)('gate on: %s gets the same chips as a St. Augustine lawn, in each input', async (value) => {
     process.env.GATE_LAWN_V13 = 'true';
-    for (const key of ['lawnType', 'grassType', 'track']) {
-      const res = await completionActions({ [key]: value });
-      expect({ key, status: res.status.mock.calls[0]?.[0] }).toEqual({ key, status: 404 });
-      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'lawn_v13_bahia_no_program' }));
-    }
-  });
-
-  test('gate on: bahia in ANY input wins over another input that names a track', async () => {
-    process.env.GATE_LAWN_V13 = 'true';
-    const res = await completionActions({ lawnType: 'zoysia', grassType: 'D' });
-    expect(res.status).toHaveBeenCalledWith(404);
+    const plain = await bodyOf({ grassType: 'st_augustine' });
+    expect(plain.actions.length).toBeGreaterThan(0);
+    for (const key of ['lawnType', 'grassType', 'track']) expect({ ...(await bodyOf({ [key]: value })), key }).toEqual({ ...plain, key });
   });
 
   test.each(['D', 'd_bahia'])('gate off: %s is the old bahia track, not St. Augustine', async (value) => {
-    const res = await completionActions({ grassType: value });
-    expect(res.status).not.toHaveBeenCalled();
-    expect(res.json.mock.calls[0][0]).toMatchObject({ track: 'bahia' });
-  });
-
-  test('gate on: other grass is untouched', async () => {
-    process.env.GATE_LAWN_V13 = 'true';
-    for (const value of ['C1', 'zoysia', 'mixed', 'A']) {
-      const res = await completionActions({ grassType: value });
-      expect({ value, status: res.status.mock.calls[0]?.[0] }).toEqual({ value, status: undefined });
-    }
+    expect(await bodyOf({ grassType: value })).toMatchObject({ track: 'bahia' });
   });
 });

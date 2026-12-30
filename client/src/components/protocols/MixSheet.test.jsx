@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "../../lib/adminFetch";
 import { VisitRatesContext } from "../admin/useVisitRate";
 import { visitRate } from "../../lib/visit-rates";
+import { ProductWarningsProvider } from "../ProductWarnings";
+import { grassNotes } from "../../../../server/config/grass-notes";
 import MixSheet from "./MixSheet";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
@@ -420,4 +422,12 @@ it("says what to measure a tank amount with", async () => {
   await open(["pest"]);
   choose("Product", "Taurus SC");
   expect(rows("Add to tank")[0]).toBe("Taurus SCMeasure with: Tip-to-pour bottle1.6 fl oz");
+});
+
+it.each([["Celsius WG", "bahia", true], ["Blindside Herbicide", "bahia", true], ["Atrazine 4L", "bahia", false], ["Celsius WG", "st_augustine", false]])("with product warnings off, %s on a %s lawn says to stay off Bahia: %s", async (name, grassType, says) => {
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [{ ...PRODUCTS[0], name, grassNotes: grassNotes(name) }] });
+  render(<ProductWarningsProvider value={false}>{onVisit({ lawnGrass: { grassType, lawnSqft: 5000 } })}</ProductWarningsProvider>);
+  await screen.findByRole("searchbox", { name: "Product" });
+  choose("Product", name);
+  expect(!!screen.queryByText("Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.")).toBe(says);
 });

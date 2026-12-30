@@ -1,4 +1,5 @@
 const db = require('../../models/db');
+const { lateLinesOut } = require('../lawn-weed-mix');
 const logger = require('../logger');
 const { buildWavesAiSummaryContext, loadAiSummaryRows } = require('./ai-summary');
 const { buildPremiumExperienceContext, loadPremiumRows } = require('./premium-experience');
@@ -408,7 +409,8 @@ async function withCatchUpIfApplied(summary, { record, knex, catchUp }) {
   if (!rows.length) return summary;
   const ids = rows.map((product) => product.productId).filter(Boolean);
   const applied = record?.id && ids.length
-    ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', ids).select('product_id').catch(() => [])
+    ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', ids).select('product_id', 'area_addon_key')
+      .then(lateLinesOut(knex, record)).catch(() => [])
     : [];
   const appliedIds = new Set(applied.map((row) => String(row.product_id)));
   return {
@@ -434,7 +436,8 @@ async function withoutUnappliedSwapRows(summary, { record, knex }) {
   if (record?.id && swapRows.some((entry) => featureGates[entry.rule.gate]?.() === true)) {
     const ids = [...new Set(swapRows.map((entry) => entry.product.productId).filter(Boolean))];
     const rows = ids.length
-      ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', ids).select('product_id').catch(() => [])
+      ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', ids).select('product_id', 'area_addon_key')
+      .then(lateLinesOut(knex, record)).catch(() => [])
       : [];
     for (const row of rows) applied.add(String(row.product_id));
   }
@@ -450,7 +453,8 @@ async function withoutUnappliedPotassium(summary, { record, knex }) {
   const bag = summary?.products?.find((product) => product.role === 'potassium_nutrition');
   if (!bag) return summary;
   const row = record?.id && bag.productId
-    ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', [bag.productId]).first('product_id').catch(() => null)
+    ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', [bag.productId]).select('product_id', 'area_addon_key')
+      .then(lateLinesOut(knex, record)).then((rows) => rows[0]).catch(() => null)
     : null;
   if (row) return summary;
   return { ...summary, window: { ...summary.window, productionMode: null }, products: summary.products.filter((product) => product !== bag) };
@@ -472,7 +476,7 @@ async function buildServiceReportDynamicContext({
     : Promise.resolve(undefined);
 
   const aiSummaryRowsPromise = record?.id && typeof loadAiSummaryRows === 'function'
-    ? loadAiSummaryRows(record.id, knex).catch(() => null)
+    ? loadAiSummaryRows(record.id, knex, record.structured_notes).catch(() => null)
     : Promise.resolve(null);
   const premiumRowsPromise = record?.id && typeof loadPremiumRows === 'function'
     ? loadPremiumRows(record, knex).catch(() => null)

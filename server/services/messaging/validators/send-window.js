@@ -198,8 +198,11 @@ function isExemptSendOrigin(input, contactState) {
   return resolveTrustLevel(input, contactState) === 'admin_operator';
 }
 
+// Held outside the window whatever GATE_SMS_SEND_WINDOW says ("Email and text payer").
+const ALWAYS_IN_WINDOW = new Set(['payer_visit_notice']);
+
 function checkSendWindow(input, policy, contactState, now = new Date()) {
-  if (!isEnabled('smsSendWindow')) return { ok: true };
+  if (!isEnabled('smsSendWindow') && !ALWAYS_IN_WINDOW.has(input.purpose)) return { ok: true };
   if (!['sms', 'push'].includes(input.channel)) return { ok: true };
   // Applicants are a customer-facing audience too (recruiting comms) — the
   // 8am–8pm ET guard applies to their automated texts as well.

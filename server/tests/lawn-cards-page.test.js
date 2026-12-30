@@ -94,7 +94,7 @@ test('a stored action the sod holds stop is not printed, whatever the report say
 
 test('a grass our program does not treat gets no weed date, and only what this lawn was offered is promised', () => {
   const findings = [{ ...FINDINGS[1], action_ids: ['check_blades', 'treat_weeds', 'treat_disease', 'feed'] }];
-  const page = pageOf({ cards: { grass: 'bahia', findings, allowed_action_ids: ['check_blades', 'check_roots'] } });
+  const page = pageOf({ cards: { grass: 'mixed', findings, allowed_action_ids: ['check_blades', 'check_roots'] } });
   expect(pageOf({ cards: { findings, allowed_action_ids: undefined } }).findings[0].visit).toBeNull();
   expect(page.plan).toBeNull();
   expect(page.findings[0].visit).toBe('We check the blades up close for disease and torn tips.');

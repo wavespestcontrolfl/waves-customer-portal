@@ -9,8 +9,7 @@ const pricingEngine = require('./pricing-engine');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
 const { deriveTotals, stampPestCurveVersion } = require('./estimator-engine/draft-builder');
 const { computeMembershipContext } = require('./estimate-membership-context');
-const { normalizeGrassType, resolveTrackKey, recordedGrassNamesBahia } = require('./lawn-grass-context');
-const { isBahiaGrass, lawnV13NoBahiaProgram } = require('./lawn-program');
+const { profileTrackKey, singleGrassType, resolveTrackKey } = require('./lawn-grass-context');
 const { resolveCustomerQualifyingEvidence, loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
 const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
@@ -79,10 +78,9 @@ async function loadPriorDims(trx, { customerId, scope, address, cachedLookup }) 
   return prior;
 }
 function resolveLawnTrack(prop, pTurf, pCust, isPrimary) {
-  if (prop?.lawn_type) return isBahiaGrass(prop.lawn_type) && lawnV13NoBahiaProgram() ? null : resolveTrackKey(null, normalizeGrassType(prop.lawn_type));
+  if (prop?.lawn_type) return resolveTrackKey(null, singleGrassType(prop.lawn_type));
   if (!isPrimary) return null;
-  if (recordedGrassNamesBahia(pTurf, pCust?.lawn_type) && lawnV13NoBahiaProgram()) return null;
-  return resolveTrackKey(pTurf?.track_key, normalizeGrassType(pTurf?.grass_type || pCust?.lawn_type));
+  return resolveTrackKey(profileTrackKey(pTurf), singleGrassType(pTurf?.grass_type || pCust?.lawn_type));
 }
 async function resolveDims(trx, { customer, property, scope, address, isPrimary, cachedLookup }) {
   const [prior, turf] = await Promise.all([loadPriorDims(trx, { customerId: customer.id, scope, address, cachedLookup }), isPrimary ? trx('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft', 'grass_type', 'track_key').catch(() => null) : Promise.resolve(null)]);
@@ -90,7 +88,7 @@ async function resolveDims(trx, { customer, property, scope, address, isPrimary,
   return { zeroTurf: lawnVal === 0, measuredTurfSf: lawnVal, lotSqFt: firstPos(prop.lot_sqft, pCust.lot_sqft, prior.lotSqFt), homeSqFt: prior.homeSqFt || null, footprintSqFt: prior.footprintSqFt || null, bedArea: firstPos(prop.bed_sqft, pCust.bed_sqft, prior.bedArea), palmCount: firstPos(prop.palm_count, pCust.palm_count), stories: prior.stories || 1, storiesKnown: Boolean(prior.stories), features: prior.features || null, grassType: resolveLawnTrack(prop, pTurf, pCust, isPrimary), propertyType: prop.property_type || prior.propertyType || (isPrimary ? pCust.property_type || 'single_family' : null) };
 }
 const SERVICE_FLAG_SELECTORS = Object.freeze({
-  // Never guess Lawn sqft from raw lotSqFt (owner 2026-12-18): require verified measuredTurfSf + non-Bahia grass.
+  // Never guess Lawn sqft from raw lotSqFt (owner 2026-12-18): require verified measuredTurfSf + a known grass.
   lawn_care: (dims) => (!dims.zeroTurf && dims.grassType && dims.measuredTurfSf > 0 ? { lawn: { track: dims.grassType, tier: 'enhanced' } } : null),
   mosquito: (dims, isCommercial) => (!isCommercial && dims.lotSqFt ? { mosquito: {} } : null),
   pest_control: (dims, isCommercial) => ((isCommercial ? dims.footprintSqFt && dims.footprintSqFt <= 10000 : dims.homeSqFt) ? { pest: { frequency: 'quarterly', roachType: 'none' } } : null),

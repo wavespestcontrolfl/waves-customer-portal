@@ -7092,7 +7092,7 @@ function CustomerProfileProperty({
             onSaved={handlePropertyChanged}
           />
           {/* Outside the Access & Preferences read/edit switch, so opening or closing that editor keeps a note draft. */}
-          {isAdmin && <HomeNoteSection request={adminFetch} path={`/admin/customers/${customerId}/home-note`} />}
+          <HomeNoteSection request={adminFetch} path={`/admin/customers/${customerId}/home-note`} />
         </div>{" "}
       </div>{" "}
       {/* GET /admin/customers/:id/moves is requireAdmin: the card renders nothing until that read succeeds. */}
@@ -7103,24 +7103,20 @@ function CustomerProfileProperty({
           <AdminPropertyTools customerId={customerId} />
         </details>
       )}
-      {/* Admin-only: GET /admin/customers/:id/properties is requireAdmin
-                  (it lists every address on the account), so a technician
-                  token would only ever see a 403 card here. */}
-      {isAdmin && (
-        <CustomerPropertiesPanelV2
-          key={customerId}
-          customerId={customerId}
-          primaryAddress={c.address}
-          contactRole={c.contactRole}
-          // Every profile reload (any Edit save, address changed or
-          // not) re-syncs the primary customer_properties row server-side
-          // — refetch on the reload counter, never on the address tuple.
-          refreshToken={profileVersion}
-          onChanged={handlePropertyChanged}
-          onPropertiesLoaded={setLoadedProperties}
-          canEdit
-        />
-      )}
+      {/* A technician reads the homes on their route; the server leaves the others out. */}
+      <CustomerPropertiesPanelV2
+        key={customerId}
+        customerId={customerId}
+        primaryAddress={c.address}
+        contactRole={c.contactRole}
+        // Every profile reload (any Edit save, address changed or
+        // not) re-syncs the primary customer_properties row server-side
+        // — refetch on the reload counter, never on the address tuple.
+        refreshToken={profileVersion}
+        onChanged={handlePropertyChanged}
+        onPropertiesLoaded={setLoadedProperties}
+        canEdit={isAdmin}
+      />
     </div>
   );
 }
@@ -8541,10 +8537,10 @@ function CustomerRecordLayout({
           {activeTab === "comms" && (
             <>
               {sections.services}
-              {/* Staff-wide, like the commitments API and its bells; only the history timeline stays admin-only. */}
+              {/* Staff-wide, like the commitments API and its bells. The server leaves the office's part out of a technician's history. */}
               <OwedCommitmentsSummary customerId={customerId} source="sms" />
               {sections.engagement}
-              {isAdmin && sections.activity}
+              {sections.activity}
             </>
           )}
           {activeTab === "property" && (
@@ -9752,7 +9748,7 @@ export default function Customer360ProfileV2({
     setHistorySearch("");
   }, [customerId, setTimelineFilter, setTimelineSearch]);
   const history = useCustomerHistory({
-    customerId, kind: "timeline", enabled: [isAdmin, !loading, String(profileCustomerId) === String(customerId)].every(Boolean),
+    customerId, kind: "timeline", enabled: [!loading, String(profileCustomerId) === String(customerId)].every(Boolean),
     query: new URLSearchParams({ type: timelineFilter === "notes" ? "interaction" : timelineFilter, search: historySearch }).toString(),
     revision: profileVersion,
   });
@@ -10009,7 +10005,7 @@ export default function Customer360ProfileV2({
     ),
     activity: (
       <Customer360Activity
-        missingSources={timelineMissingSources}
+        technician={!isAdmin} missingSources={timelineMissingSources}
         timeline={historySearch === timelineSearch.trim() ? timeline : []}
         filter={timelineFilter}
         onFilter={setTimelineFilter}

@@ -2830,7 +2830,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     adminFetch(`/admin/schedule/card-request-availability?customerId=${encodeURIComponent(cardCustomerId || '')}`)
       .then(r => {
         if (cancelled) return;
-        setCardLinkAvailable(!!r?.enabled); setCardAnswer({ customerId: cardCustomerId, required: r?.cardRequired === true, payer: r?.payer });
+        setCardLinkAvailable(!!r?.enabled); setCardAnswer({ customerId: cardCustomerId, required: r?.cardRequired === true, payer: r?.payer, payerNotice: r?.payerNotice });
         setInPersonAvailable(!!r?.enabled && r?.inPerson === true); setOnsiteAutoTextsEnabled(r?.onsiteContactAutoTextsEnabled === true);
         setOwnVisits(ownVisitKinds(r));
       })
@@ -5063,7 +5063,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               wdoExpectedPrice: wdoExpectedPriceFor(group.lines),
             }),
             // The office ticked "Customer asked for this time" (a set time). Absent unless true.
-            ...askedTimeCreateFields(customerAskedTime), ...bookingPayer.bodyFields,
+            ...askedTimeCreateFields(customerAskedTime), ...bookingPayer.bodyFields, ...bookingPayer.notice.ask(createdGroupKeysRef.current.size),
             // Staff-saved "Customer's words": rides only the first group whose
             // primary line is a pest/lawn re-service (the server stamps the
             // primary row and decides the source itself).
@@ -5944,7 +5944,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     setQuickAddSaveNotice('');
     const totalAtSave = Math.round(displayedTotal * 100);
     const created = await submitQuickAdd();
-    if (created) setPendingQuickAddSave({ customerId: String(created.id), totalAtSave });
+    if (created) setPendingQuickAddSave({ customerId: String(created.id), totalAtSave, payerAtSave: saveForm.payer });
   };
   const handleSave = (arg) => {
     if (newCallerSubmitting) return undefined;
@@ -5981,21 +5981,17 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       // again for it, so leave the booking waiting.
       if (!latest.canSubmit) return;
       setPendingQuickAddSave(null);
-      // The price staff saw must be the price booked: a customer-based price
-      // (a lot-size mosquito quote, a tier discount) waits for a second Save.
-      if (latest.hasAutoMosquitoLine) {
-        setQuickAddSaveNotice('Customer added. Check the mosquito price for this property, then press Schedule appointment.');
-        return;
-      }
-      if (latest.hasBlankWdoLine) {
-        setQuickAddSaveNotice('Customer added. Check the WDO price for this home, then press Schedule appointment.');
-        return;
-      }
-      if (Math.round(latest.displayedTotal * 100) !== pendingQuickAddSave.totalAtSave) {
-        setQuickAddSaveNotice(`Customer added. The total for this customer is now $${latest.displayedTotal.toFixed(2)}. Check it, then press Schedule appointment.`);
-        return;
-      }
-      latest.handleSubmit();
+      // What staff saw at Save must be what is booked. A customer-based price (a lot-size mosquito quote, a tier discount), or
+      // a payer switch that was not on screen yet, waits for a second Save.
+      const [, check] = [
+        [latest.hasAutoMosquitoLine, 'Check the mosquito price for this property, then press Schedule appointment.'],
+        [latest.hasBlankWdoLine, 'Check the WDO price for this home, then press Schedule appointment.'],
+        [Math.round(latest.displayedTotal * 100) !== pendingQuickAddSave.totalAtSave,
+          `The total for this customer is now $${latest.displayedTotal.toFixed(2)}. Check it, then press Schedule appointment.`],
+        [latest.saveForm.payer !== pendingQuickAddSave.payerAtSave, 'Check who the bill goes to and who is told, then press Schedule appointment.'],
+      ].find(([changed]) => changed) || [];
+      if (check) setQuickAddSaveNotice(`Customer added. ${check}`);
+      else latest.handleSubmit();
     }, QUICK_ADD_SAVE_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [pendingQuickAddSave, canSubmit, displayedTotal, hasAutoMosquitoLine, hasBlankWdoLine, services, selectedCustomer?.id]);

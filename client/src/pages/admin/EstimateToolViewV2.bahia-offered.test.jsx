@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// GATE_LAWN_V13 has no bahia lawn program, so the estimator stops offering Bahia as a NEW lawn
-// plan (the server reports subFeaturesAvailable.bahiaOffered = false). An older server, or a
-// failed read, keeps the option; the server still parks any bahia quote for review either way.
+// A bahia lawn is quoted like any other (owner 2026-12-30): the grass picker always lists it, whatever the server's settings answer says.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -74,16 +72,7 @@ afterEach(() => {
 });
 
 describe("Bahia as a new lawn plan", () => {
-  it("is not offered when the server says GATE_LAWN_V13 has no bahia program", async () => {
-    const options = await lawnGrassOptions({ subFeaturesAvailable: { bahiaOffered: false } }, false);
-    expect(options).toEqual(["st_augustine", "bermuda", "zoysia"]);
-  });
-
-  it("is offered while the old program is live", async () => {
-    await lawnGrassOptions({ subFeaturesAvailable: { bahiaOffered: true } }, true);
-  });
-
-  it("stays offered when the server does not say (older server or failed read)", async () => {
-    await lawnGrassOptions({}, true);
+  it.each([[{}], [{ subFeaturesAvailable: {} }], [{ subFeaturesAvailable: { bahiaOffered: false } }]])("is always offered (%j)", async (config) => {
+    expect(await lawnGrassOptions(config, true)).toEqual(["st_augustine", "bermuda", "zoysia", "bahia"]);
   });
 });

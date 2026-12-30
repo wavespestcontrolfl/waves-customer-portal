@@ -472,6 +472,6 @@ describe('recordedStrength: the rate a product line goes on the record with', ()
   });
   test('the completion writes it', () => {
     const src = require('fs').readFileSync(require('path').join(__dirname, '../services/complete-scheduled-service.js'), 'utf8');
-    expect(src).toMatch(/recordedStrength\(p, \{ amount: appliedAmount, unit: appliedAmountUnit, overCeiling \}\)/);
+    expect(src).toMatch(/recordedStrength\(p, \{ amount, unit, overCeiling \}\)/);
   });
 });

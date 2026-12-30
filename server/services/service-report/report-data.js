@@ -60,7 +60,7 @@ const { reportProductCopyGateOn, allowsReportProductCopy, reportProductCopyForAp
 const { validatePhotoChainRows } = require('./photo-chain');
 const { buildSatelliteTreatmentMapContext } = require('./satellite-treatment-map');
 const { computeLinearFt, computeOnSiteMin } = require('./metrics-band');
-const { withoutEstimatedAreas } = require('../lawn-weed-mix');
+const { withoutEstimatedAreas, withoutLateLines } = require('../lawn-weed-mix');
 const { loadActivityCustomerView, buildTypedVisitTimeline } = require('./activity-scores-store');
 const {
   loadServiceCoverageConfig,
@@ -2852,10 +2852,11 @@ async function lawnWateringRuleStamp(service, knex) {
   if (!service?.id) return ':wr=1';
   try {
     const row = await knex('service_records').where({ id: service.id }).first('structured_notes', 'service_data');
+    const notes = row?.structured_notes;
     // A frozen visit's payload never changes by the clock (owner ruling
     // 2026-09-30: the report is a record), so its stamp is constant.
-    if (readFrozenWateringInstruction(parseJsonObject(row?.structured_notes))) return ':wr=1';
-    const rawProducts = await knex('service_products').where({ service_record_id: service.id }).orderBy('created_at');
+    if (readFrozenWateringInstruction(parseJsonObject(notes))) return ':wr=1';
+    const rawProducts = withoutLateLines(await knex('service_products').where({ service_record_id: service.id }).orderBy('created_at'), notes);
     const products = await attachApprovedReportProductFacts(knex, rawProducts, {
       frozenFacts: readReportIdentitySnapshot(row || {})?.productFacts || null,
     });
@@ -3999,7 +4000,7 @@ async function lawnWaterInRainStamp(service, knex) {
       );
     const instruction = readFrozenWateringInstruction(parseJsonObject(row?.structured_notes));
     if (!lawnWaterInRain.appliesTo(instruction)) return '';
-    const rawProducts = await knex('service_products').where({ service_record_id: service.id }).orderBy('created_at');
+    const rawProducts = withoutLateLines(await knex('service_products').where({ service_record_id: service.id }).orderBy('created_at'), row?.structured_notes);
     const products = await attachApprovedReportProductFacts(knex, rawProducts, {
       frozenFacts: readReportIdentitySnapshot(row || {})?.productFacts || null,
     });
@@ -4829,7 +4830,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   let coverageReadFailed = false;
   const coreReadsPromise = startSafe(() => Promise.all([
     // Square feet the sheet worked out are left out: a customer reads only an area somebody measured.
-    knex('service_products').where(joined.productRows).orderBy('created_at').then((rows) => withoutEstimatedAreas(rows, service.structured_notes)).catch(() => { productsLoadFailed = true; return []; }),
+    knex('service_products').where(joined.productRows).orderBy('created_at').then(joined.withoutLateLines).then((rows) => withoutEstimatedAreas(rows, service.structured_notes)).catch(() => { productsLoadFailed = true; return []; }),
     knex('property_geometries').where({ customer_id: service.customer_id }).orderBy('version', 'desc').first().catch(() => { coverageReadFailed = true; return null; }),
     knex('property_zones').where({ customer_id: service.customer_id, is_active: true }).orderBy('letter').catch(() => { coverageReadFailed = true; return []; }),
     knex('service_findings').where({ service_record_id: service.id }).orderBy('created_at').catch(() => []),
@@ -4880,7 +4881,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
         };
       }),
   ));
-  const linearFtPromise = startSafe(() => computeLinearFt(service.id, knex).catch(() => null));
+  const linearFtPromise = startSafe(() => computeLinearFt(service.id, knex, service.structured_notes).catch(() => null));
   const photoMarksByKeyPromise = startSafe(() => loadMarksByS3Key({
     scheduledServiceId: service.scheduled_service_id,
     knex,

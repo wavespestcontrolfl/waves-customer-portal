@@ -66,6 +66,7 @@ import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import { VisitAddressAsk } from './AddressAskBox';
 import { useUiDensity } from '../ui';
 import { requestReason } from '../../lib/requestReason';
+import LateProducts from './LateProducts';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -1005,7 +1006,7 @@ export default function MobileAppointmentDetailSheet({
               <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>{visitInvoiceStatusNote(visitInvoice)}</div>
             </div>
           )}
-        </section>
+        </section><LateProducts service={service} />
 
         <SameDayJobs visitId={service.id} onChanged={() => onAccessChanged?.()} onLinkedJobs={setLinkedJobs} />
         <ReserviceFor visit={service} office={adminActions} />

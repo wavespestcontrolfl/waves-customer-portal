@@ -560,9 +560,9 @@ async function canAttachDeliveryPdf(estimateRow, database = db) {
   return !(await module.exports.estimateInMultiPropertyGroup(estimateRow, database));
 }
 
-// First-send / manual delivery defaults to link-only (no PDF) so customers click
-// `View estimate` to see pricing (owner ruling 2026-12-03). Operators can still
-// explicitly opt in with `attachPdf: true`. Automated follow-ups keep automatic PDFs.
+// A delivery email carries the PDF only when its caller asks with `attachPdf: true`.
+// The Review and send window always asks (owner 2026-12-30, replacing the 2026-12-03
+// link-only default). Automated follow-ups keep automatic PDFs.
 async function deliveryPdfCopyDecision(estimateRow, database = db, { attachPdf = false } = {}) {
   if (attachPdf !== true) return false;
   return canAttachDeliveryPdf(estimateRow, database);

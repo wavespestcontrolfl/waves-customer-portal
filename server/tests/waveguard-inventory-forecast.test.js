@@ -460,7 +460,7 @@ describe('visits whose plan gives no usable amounts (the weekly buy list warns i
   test('every kind of block that leaves no amount is reported; a block that still gave an amount, and a plain empty visit, are not', async () => {
     const result = await run({
       'v-a': blocked('missing_lawn_area', [item('short', null, 'fl_oz', stock)]), // sqft missing: amounts are null
-      'v-b': blocked('lawn_v13_bahia_no_program', []), // no program for the grass: no lines at all
+      'v-b': blocked('missing_protocol_visit', []), // no visit in the program: no lines at all
       'v-c': blocked('missing_nutrient_rate', [item('short', 64, 'fl_oz', stock)]), // blocked, but the amount is there
       'v-d': { propertyGate: { serviceTier: 'Silver', billingMode: 'per_visit', blocks: [] }, appointmentAssignment: {}, mixCalculator: { items: [] } }, // nothing planned, nothing wrong
     });

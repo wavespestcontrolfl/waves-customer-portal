@@ -45,7 +45,6 @@ const OFFICE_REQUESTS = [
   // A technician's Edit is the price sheet in the same file, with its own route.
   'schedule/MobileServiceEditModal.jsx: PUT /api/admin/schedule/X/update-details',
   // Pictures on a note: only New Appointment asks for them.
-  'schedule/NoteBox.jsx: POST /api/admin/customers/X/home-note/photos',
   'schedule/ScheduleListView.jsx: POST /api/admin/schedule/bulk-action',
   // A technician's own cart goes through /tech-cart instead.
   'schedule/StockOrders.jsx: POST /api/admin/inventory/restock-requests/X/action',

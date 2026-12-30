@@ -2152,6 +2152,122 @@ async function deductProductInventory(trx, {
   };
 }
 
+// ── One product line of a visit ─────────────────────────────────────────────
+// The completion's products loop and the products added or corrected after a visit is finished (visit-late-products.js) write a
+// line through these, so a late line lands in the same columns, the same stock movement and the same nutrient row.
+// `ctx`: { catalogById, cols, serviceLine, isIncompleteVisit, addOnTags, placesOn, record, svc, applicationDate, targetsOf, turfProfileFor, onFinding }.
+function productLineError(message, code = null) {
+  const err = new Error(message);
+  err.isOperational = true;
+  err.statusCode = 400;
+  if (code) err.code = code;
+  return err;
+}
+
+// The treated area of a line. Linear feet are optional on a perimeter spray (owner 2026-10-22, "make feet optional"): a spray with no
+// trace and no typed feet is recorded with no length (area_value null). A length that is sent must still be a positive number of feet.
+function productLineArea(ctx, p, product, applicationMethod) {
+  const areaValue = [null, undefined, ''].includes(p.areaValue) ? null : Number(p.areaValue);
+  const areaUnit = p.areaUnit || null;
+  if (ctx.isIncompleteVisit) return { areaValue, areaUnit };
+  const measured = Number.isFinite(areaValue) && areaValue > 0;
+  if (requiresLinearFtForReportApplication(applicationMethod) && areaValue != null && !(measured && areaUnit === 'linear_ft')) {
+    throw productLineError(`Linear feet must be a positive number for ${product.name}`, 'linear_ft_invalid');
+  }
+  const isAddOnRow = Boolean(ctx.addOnTags?.get?.(areaAddOnGovernedRate.productRowKey(p)));
+  if (!isAddOnRow && requiresSqftForReportApplication(applicationMethod, ctx.serviceLine) && !(measured && areaUnit === 'sqft')) {
+    // Owner ruling 2026-11-26 (warn, never block): allow completion when broadcast/lawn sqft is omitted and alert tech & office.
+    logger.warn(`[dispatch] non-blocking missing treated sqft on ${ctx.svc.id}: ${product.name}`);
+    ctx.onFinding(missingAreaSqftFinding(product));
+  }
+  return { areaValue, areaUnit };
+}
+
+// The amount was parsed once, strictly, before the first write (normalizeProductAmounts); NaN here is a line that never went through it.
+// A "/gal" unit is a mix concentration: a total recorded against it is the amount of concentrate, so store the base quantity unit —
+// inventory deduction and the FDACS ledger can't use a dilution as a quantity unit.
+function productLineAmount(p, product) {
+  // Shared closeout allowlist — the pest recap validates against the same vocabulary (codex P1 r11).
+  const { isValidRateUnit } = require('../services/inventory-units');
+  const amount = p.totalAmount != null && p.totalAmount !== '' ? Number(p.totalAmount) : null;
+  const unit = baseQuantityUnit(p.amountUnit || p.rateUnit || null);
+  if (amount != null && (!Number.isFinite(amount) || amount <= 0)) throw productLineError(`Invalid product total amount for ${product.name}`);
+  if (unit && !isValidRateUnit(unit)) throw productLineError(`Invalid product amount unit for ${product.name}`);
+  return { amount, unit };
+}
+
+function selectableLineProduct(ctx, p) {
+  const { isValidRateUnit } = require('../services/inventory-units');
+  if (p.rateUnit && !isValidRateUnit(p.rateUnit)) throw productLineError(`Invalid product unit for ${p.name || p.productId}`);
+  const product = ctx.catalogById.get(canonicalProductId(p.productId));
+  if (!product) throw productLineError(`Product not found: ${p.productId}`);
+  assertSelectableProductForCompletion(product);
+  if (product.active === false) {
+    // Owner ruling 2026-11-26 (warn, never block): record applied products even if deactivated in the catalog; warn tech & office.
+    logger.warn(`[dispatch] non-blocking inactive product recorded on ${ctx.svc.id}: ${product.name}`);
+    ctx.onFinding(inactiveProductFinding(product));
+  }
+  return product;
+}
+
+// The columns a line is saved with, and the ONE decision for it (owner 2026-11-26): a line over its product's ceiling is recorded in
+// service_products and the FDACS ledger as entered, and skipped by every derived sink: stock, movement, job cost and nutrient ledger.
+function productLineRow(ctx, p, product = selectableLineProduct(ctx, p)) {
+  const applicationMethod = inferServiceReportApplicationMethod(product, p, ctx.serviceLine);
+  const { areaValue, areaUnit } = productLineArea(ctx, p, product, applicationMethod);
+  const { amount, unit } = productLineAmount(p, product);
+  const overCeiling = isOverVisitLimit(p, { amount, amountUnit: unit, product });
+  const optional = {
+    product_id: product.id,
+    application_method: applicationMethod,
+    application_area: p.applicationArea || p.area || null,
+    epa_reg_number: product.epa_reg_number || product.epa_registration_number || null,
+    zone_ids: Array.isArray(p.zoneIds) ? p.zoneIds : [],
+    targets: ctx.targetsOf(p),
+    area_value: Number.isFinite(areaValue) && areaValue > 0 ? areaValue : null,
+    area_unit: areaUnit,
+  };
+  const row = {
+    product_name: product.name,
+    product_category: product.category || p.category || null,
+    active_ingredient: product.active_ingredient || null,
+    moa_group: product.moa_group || null,
+    ...require('./lawn-weed-mix').recordedStrength(p, { amount, unit, overCeiling }),
+    total_amount: amount,
+    amount_unit: unit,
+    ...Object.fromEntries(Object.entries(optional).filter(([column]) => ctx.cols[column])),
+    ...areaAddOnGovernedRate.addOnProductColumns(ctx.cols, ctx.addOnTags, p),
+    // GATE_LAWN_TROUBLE_AREAS: the place a spot treatment went, beside the product record (nothing is added while the gate is off).
+    ...require('../services/lawn-trouble-areas').placeFields({ cols: ctx.cols, applicationMethod, input: p, enabled: ctx.placesOn }),
+  };
+  return { row, product, overCeiling };
+}
+
+// What a saved line takes: its nutrient row and its stock. Returns the deduction the visit's notes keep, or null with `moveStock` false
+// (a correction that left the amount alone).
+async function applyProductLine(trx, ctx, p, { serviceProduct, product, overCeiling, moveStock = true }) {
+  if (!overCeiling) {
+    await recordServiceProductNutrients(trx, {
+      customerId: ctx.svc.customer_id,
+      turfProfile: ctx.turfProfileFor(p),
+      serviceRecord: ctx.record,
+      serviceProduct,
+      product,
+      applicationDate: ctx.applicationDate,
+      blackoutStatus: p.blackoutStatus || null,
+    });
+  }
+  if (!moveStock) return null;
+  return deductProductInventory(trx, { product, productInput: p, serviceProduct, serviceRecord: ctx.record, scheduledService: ctx.svc, overCeiling });
+}
+
+// `extra`: columns only a late line sets (its applied_at is the visit's day).
+async function recordProductLine(trx, ctx, p, extra = {}) {
+  const line = productLineRow(ctx, p);
+  const [serviceProduct] = await trx('service_products').insert({ service_record_id: ctx.record.id, ...line.row, ...extra }).returning('*');
+  return { serviceProduct, deduction: await applyProductLine(trx, ctx, p, { ...line, serviceProduct }) };
+}
+
 function normalizeOfficeApproval(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const reasonCode = String(input.reasonCode || input.reason_code || '').trim().slice(0, 80);
@@ -9431,130 +9547,27 @@ async function completeScheduledService(completionInput, packetContext = null, l
         const insertedServiceProducts = [];
         if (products?.length) {
           const seenProductIds = new Set();
-          // Shared closeout allowlist (inventory-units.js) — the pest
-          // recap validates against the same vocabulary (codex P1 r11).
-          const { isValidRateUnit } = require('../services/inventory-units');
           // GATE_LAWN_TROUBLE_AREAS: a visit whose property cannot be resolved records no place (the gate acts as off for that visit).
           const placesOn = !!(await savepointRead(trx, (k) => require('../services/lawn-trouble-areas').propertyOf(k, svc)).catch(() => null));
+          const lineContext = {
+            // Same read set the report identity snapshot froze from.
+            catalogById: completionCatalogRowsById, cols: serviceProductCols, serviceLine: reportServiceLine, isIncompleteVisit, addOnTags, placesOn,
+            record, svc, applicationDate: svc.scheduled_date, targetsOf: spotTargets.of,
+            onFinding: (finding) => pushUniqueLawnFinding(lawnWarningFindings, finding),
+            turfProfileFor: (p) => (lawnDefaultsEnabled ? {
+              ...turfProfile,
+              lawn_sqft: nutrientTreatedSqft(p.areaValue, p.areaUnit || null, lawnCompletionArea === undefined ? turfProfile?.lawn_sqft : lawnCompletionArea),
+            } : turfProfile),
+          };
           for (const p of products) {
             if (!p.productId) continue;
             // One row per product AND add-on: a host row and an add-on row of the same product are two applications.
             const rowIdentity = areaAddOnGovernedRate.productRowIdentity(addOnTags, p);
             if (seenProductIds.has(rowIdentity)) continue;
             seenProductIds.add(rowIdentity);
-            const isResolvedAreaAddOnRow = Boolean(addOnTags?.get?.(areaAddOnGovernedRate.productRowKey(p)));
-            if (p.rateUnit && !isValidRateUnit(p.rateUnit)) {
-              const err = new Error(`Invalid product unit for ${p.name || p.productId}`);
-              err.isOperational = true; err.statusCode = 400;
-              throw err;
-            }
-            // Same read set the report identity snapshot froze from.
-            const product = completionCatalogRowsById.get(canonicalProductId(p.productId));
-            if (!product) {
-              const err = new Error(`Product not found: ${p.productId}`);
-              err.isOperational = true; err.statusCode = 400;
-              throw err;
-            }
-            assertSelectableProductForCompletion(product);
-            if (product.active === false) {
-              // Owner ruling 2026-11-26 (warn, never block): record applied
-              // products even if deactivated in the catalog; warn tech & office.
-              logger.warn(`[dispatch] non-blocking inactive product recorded on ${svc.id}: ${product.name}`);
-              pushUniqueLawnFinding(lawnWarningFindings, inactiveProductFinding(product));
-            }
-            const applicationMethod = inferServiceReportApplicationMethod(product, p, reportServiceLine);
-            const areaValue = p.areaValue != null && p.areaValue !== '' ? Number(p.areaValue) : null;
-            const areaUnit = p.areaUnit || null;
-            // Linear feet are optional on a perimeter spray (owner 2026-10-22, "make feet optional"): a spray
-            // with no trace and no typed feet is recorded with no length (area_value null). A length that is
-            // sent must still be a positive number of linear feet.
-            if (
-              !isIncompleteVisit
-              && requiresLinearFtForReportApplication(applicationMethod)
-              && areaValue != null
-              && (!Number.isFinite(areaValue) || areaValue <= 0 || areaUnit !== 'linear_ft')
-            ) {
-              const err = new Error(`Linear feet must be a positive number for ${product.name}`);
-              err.isOperational = true; err.statusCode = 400;
-              err.code = 'linear_ft_invalid';
-              throw err;
-            }
-            if (
-              !isIncompleteVisit
-              && !isResolvedAreaAddOnRow
-              && requiresSqftForReportApplication(applicationMethod, reportServiceLine)
-              && (!Number.isFinite(areaValue) || areaValue <= 0 || areaUnit !== 'sqft')
-            ) {
-              // Owner ruling 2026-11-26 (warn, never block): allow completion
-              // when broadcast/lawn sqft is omitted and alert tech & office.
-              logger.warn(`[dispatch] non-blocking missing treated sqft on ${svc.id}: ${product.name}`);
-              pushUniqueLawnFinding(lawnWarningFindings, missingAreaSqftFinding(product));
-            }
-            // The amount was parsed once, strictly, before the first write (normalizeProductAmounts); NaN here is a line
-            // that never went through it, and is refused below.
-            const appliedAmount = p.totalAmount != null && p.totalAmount !== ''
-              ? Number(p.totalAmount)
-              : null;
-            // A "/gal" unit is a mix concentration: a total recorded against
-            // it is the amount of concentrate, so store the base quantity
-            // unit — inventory deduction and the FDACS ledger can't use a
-            // dilution as a quantity unit.
-            const appliedAmountUnit = baseQuantityUnit(p.amountUnit || p.rateUnit || null);
-            if (appliedAmount != null && (!Number.isFinite(appliedAmount) || appliedAmount <= 0)) {
-              const err = new Error(`Invalid product total amount for ${product.name}`);
-              err.isOperational = true; err.statusCode = 400;
-              throw err;
-            }
-            if (appliedAmountUnit && !isValidRateUnit(appliedAmountUnit)) {
-              const err = new Error(`Invalid product amount unit for ${product.name}`);
-              err.isOperational = true; err.statusCode = 400;
-              throw err;
-            }
-            // The ONE decision for this line (owner 2026-11-26): a line over its product's ceiling is recorded in service_products
-            // and the FDACS ledger as entered, and skipped by every derived sink: stock, movement, job cost and the nutrient ledger.
-            const overCeiling = isOverVisitLimit(p, { amount: appliedAmount, amountUnit: appliedAmountUnit, product });
-            const serviceProductInsert = {
-              service_record_id: record.id,
-              product_name: product.name,
-              product_category: product.category || p.category || null,
-              active_ingredient: product.active_ingredient || null,
-              moa_group: product.moa_group || null,
-              ...require('./lawn-weed-mix').recordedStrength(p, { amount: appliedAmount, unit: appliedAmountUnit, overCeiling }),
-              total_amount: appliedAmount,
-              amount_unit: appliedAmountUnit,
-            };
-            if (serviceProductCols.product_id) serviceProductInsert.product_id = product.id;
-            if (serviceProductCols.application_method) serviceProductInsert.application_method = applicationMethod;
-            if (serviceProductCols.application_area) serviceProductInsert.application_area = p.applicationArea || p.area || null;
-            if (serviceProductCols.epa_reg_number) serviceProductInsert.epa_reg_number = product.epa_reg_number || product.epa_registration_number || null;
-            if (serviceProductCols.zone_ids) serviceProductInsert.zone_ids = Array.isArray(p.zoneIds) ? p.zoneIds : [];
-            if (serviceProductCols.targets) serviceProductInsert.targets = spotTargets.of(p);
-            if (serviceProductCols.area_value) {
-              serviceProductInsert.area_value = Number.isFinite(areaValue) && areaValue > 0 ? areaValue : null;
-            }
-            if (serviceProductCols.area_unit) serviceProductInsert.area_unit = areaUnit;
-            Object.assign(serviceProductInsert, areaAddOnGovernedRate.addOnProductColumns(serviceProductCols, addOnTags, p));
-            // GATE_LAWN_TROUBLE_AREAS: the place a spot treatment went, beside the product record (nothing is added while the gate is off).
-            Object.assign(serviceProductInsert, require('../services/lawn-trouble-areas').placeFields({ cols: serviceProductCols, applicationMethod, input: p, enabled: placesOn }));
-            const [serviceProduct] = await trx('service_products').insert(serviceProductInsert).returning('*');
+            const { serviceProduct, deduction } = await recordProductLine(trx, lineContext, p);
             insertedServiceProducts.push(serviceProduct);
-
-            if (!overCeiling) await recordServiceProductNutrients(trx, {
-              customerId: svc.customer_id,
-              turfProfile: lawnDefaultsEnabled ? {
-                ...turfProfile,
-                lawn_sqft: nutrientTreatedSqft(p.areaValue, areaUnit, lawnCompletionArea === undefined ? turfProfile?.lawn_sqft : lawnCompletionArea),
-              } : turfProfile,
-              serviceRecord: record,
-              serviceProduct,
-              product,
-              applicationDate: svc.scheduled_date,
-              blackoutStatus: p.blackoutStatus || null,
-            });
-
-            inventoryDeductions.push(await deductProductInventory(trx, {
-              product, productInput: p, serviceProduct, serviceRecord: record, scheduledService: svc, overCeiling,
-            }));
+            inventoryDeductions.push(deduction);
           }
         }
 
@@ -17907,6 +17920,11 @@ module.exports.isPestStockAdvisoryCompletion = isPestStockAdvisoryCompletion;
 module.exports.isLawnTsStockAdvisoryCompletion = isLawnTsStockAdvisoryCompletion;
 module.exports.isStockAdvisoryCompletion = isStockAdvisoryCompletion;
 module.exports.vetProductAmounts = vetProductAmounts;
+module.exports.recordProductLine = recordProductLine;
+module.exports.productLineRow = productLineRow;
+module.exports.applyProductLine = applyProductLine;
+module.exports.notifyOfficeOfRuleFindings = notifyOfficeOfRuleFindings;
+module.exports.closeoutLimitOpts = closeoutLimitOpts;
 module.exports.canonicalizeProductLines = canonicalizeProductLines;
 module.exports.exceedsVisitLimit = exceedsVisitLimit;
 module.exports.deductionAdvisoryMessages = deductionAdvisoryMessages;

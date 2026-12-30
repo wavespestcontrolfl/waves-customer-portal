@@ -4,7 +4,7 @@
 // Synthetic inputs: no database.
 //
 // Pins: GATE_LAWN_V13 off keeps the old outline; the outline reads the grass the estimate recorded
-// (never the bermudaSuppression flag or a note); bahia is blocked; every other lawn gets the
+// (never the bermudaSuppression flag or a note); every lawn, bahia included, gets the
 // same customer page, with no grass on it (owner 2026-10-24: "i dont think we make this for
 // specific lawn types"); every section is drawn and keeps its text lines; the month text is
 // the lawn report's own; the year chart and the month chips are drawn from the recipe; every
@@ -199,12 +199,32 @@ describe('the grass is the one the estimate recorded', () => {
     ['form inputs, Argentine bahia', formLawn('Argentine bahia')],
     ['engine inputs, bahia', engineLawn('bahia')],
     ['engine inputs St. Augustine, stored result bahia', { ...engineLawn('st_augustine'), result: { results: { lawnMeta: { grassType: 'bahia' } } } }],
-  ])('bahia (%s) is blocked: v13 has no bahia program', async (_label, estimateData) => {
+  ])('bahia (%s) gets the same customer page as a St. Augustine lawn, less the two products kept off Bahia, with no grass on it', async (_label, estimateData) => {
     await withGates(V13_ON, async () => {
       const result = await build(estimateWith(estimateData), { month: 10 });
       expect(result.meta.turf.turfType).toBe('bahia');
-      expect(result.validation.status).toBe('blocked');
-      expect(result.validation.errors.join(' ')).toMatch(/no lawn program/i);
+      expect(result.validation.status).toBe('passed');
+      const plain = await build(ST_AUG_ESTIMATE, { month: 10 });
+      const others = ({ content }) => content.sections.filter(({ key }) => key !== 'products');
+      expect(others(result)).toEqual(others(plain));
+      expect(JSON.stringify(section(plain, 'products'))).toMatch(/Celsius WG.*Blindside/);
+      expect(JSON.stringify(section(result, 'products'))).toMatch(/Certainty/);
+      expect(JSON.stringify(result.content)).not.toMatch(/Celsius|Blindside/);
+      expect(JSON.stringify(result.content.sections)).not.toMatch(/bahia|no lawn program/i);
+    });
+  });
+
+  test.each([['bahia', ['Certainty Turf Herbicide']], ['st_augustine', ['Celsius WG', 'Certainty Turf Herbicide']]])('the optional product cards for %s leave out only what stays off Bahia', async (grass, names) => {
+    await withGates(V13_ON, async () => {
+      const base = makeDb();
+      const cards = ['Celsius WG', 'Certainty Turf Herbicide'].map((name) => ({ id: name, name, category: 'herbicide', epa_reg_number: '1-1', public_summary: 'Fixture summary.' }));
+      const withCards = (table) => {
+        const chain = base(table);
+        if (table === 'products_catalog') chain.then = (resolve, reject) => Promise.resolve(cards).then(resolve, reject);
+        return chain;
+      };
+      const result = await outline.buildOutline({ db: Object.assign(withCards, base), estimate: estimateWith(formLawn(grass)), input: { month: 10, includeProductCards: true }, now: new Date('2026-10-24T12:00:00Z') });
+      expect(result.content.productCards.map(({ name }) => name)).toEqual(names);
     });
   });
 
@@ -335,16 +355,9 @@ describe('the sections', () => {
     });
   });
 
-  test('a lawn with no program (bahia) draws an empty year', async () => {
-    await withGates(V13_ON, async () => {
-      const result = await build(estimateWith(formLawn('bahia')), { month: 10 });
-      expect(section(result, 'program_year').visual.months.every((m) => !m.main.length && !m.asNeeded.length)).toBe(true);
-    });
-  });
-
   test('every outline the program covers passes validation and the customer-copy checks', async () => {
     await withGates(V13_ON, async () => {
-      for (const grass of ['st_augustine', 'bermuda', 'zoysia', 'mixed', 'unknown']) {
+      for (const grass of ['st_augustine', 'bermuda', 'zoysia', 'bahia', 'mixed', 'unknown']) {
         for (const month of MONTHS) {
           const result = await build(estimateWith(formLawn(grass)), { month });
           expect(result.validation).toEqual({ status: 'passed', errors: [], warnings: [] });

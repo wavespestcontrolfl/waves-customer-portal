@@ -14,7 +14,7 @@
 > the month chips are drawn from the recipe lines; the rest is `V13_COPY` and `V13_TREATMENT_CATEGORIES`
 > in `lawn-service-outline.js`. Every section carries a `visual` object the customer page renders
 > (`ServiceOutlinePage.jsx`: tiles, chips, year, categories, steps, tags) and keeps text bullets as the
-> fallback. A bahia lawn is blocked (no v13 program).
+> fallback. A bahia lawn runs the same program (owner 2026-12-30).
 > Per-grass sections and the per-grass turf summaries below describe the outline built with `GATE_LAWN_V13` off only.
 
 ## Executive Summary

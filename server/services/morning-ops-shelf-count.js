@@ -36,6 +36,7 @@ async function mostUsed(conn, monday) {
       SELECT m.product_id, COALESCE(m.scheduled_service_id, sr.scheduled_service_id, m.service_record_id, m.id) AS visit
       FROM product_inventory_movements m LEFT JOIN service_records sr ON sr.id = m.service_record_id
       WHERE m.movement_type = 'usage' AND m.created_at >= ? AND m.created_at < ?
+        AND ${require('./inventory-operations').notUndoneSql('m')}
       UNION
       SELECT sp.product_id, COALESCE(sr.scheduled_service_id, sr.id)
       FROM service_products sp JOIN service_records sr ON sr.id = sp.service_record_id

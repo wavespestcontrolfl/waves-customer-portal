@@ -6,6 +6,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProductWarningsProvider, VisitScreens, isPlanProblem, useProductWarnings, useRateWarning, useStepNote } from "./ProductWarnings";
 import protocols from "../../../server/config/protocols.json";
+import { lawnGrassNote } from "../../../server/config/grass-notes";
 import LawnMixSheet from "./admin/LawnMixSheet";
 import PestMixSheet from "./admin/PestMixSheet";
 import ProtocolMixTable from "./admin/ProtocolMixTable";
@@ -18,6 +19,7 @@ import { AddOnFacts } from "./admin/AreaAddOnFields";
 import { isUnread, mixingOnly, withoutLimit } from "../lib/quiet-notes";
 import AreaAddOnAmounts from "./tech/AreaAddOnAmounts";
 import { CardNote } from "./tech/FastCompleteLawnSheet";
+import { AppliedProductName } from "./tech/FullFormVisitParts";
 import { TopchoiceLimitNotice } from "./tech/FastCompleteProductSizing";
 import VisitProtocol from "./admin/VisitProtocol";
 import { tankWarningsForRow } from "../lib/lawn-tank-warnings";
@@ -48,8 +50,10 @@ const palm = { beds: { sqft: 1200, confirmed: true }, palms: { small: 1 }, palms
 const shrub = <TreeShrubMixSheet colors={{}} card={{ serviceId: "v", products: [{ id: "palm", name: "LESCO 8-0-12", verdict: "ok" }], protocol: { procedure: { fieldGuide: { products: {}, mixRates: [] } }, addons: [] }, treeShrubPlan: palm }}><p /></TreeShrubMixSheet>;
 const planWith = (blocks) => ({ status: "approved", propertyGate: { blocks, warnings: [{ code: "rotation_repeat", message: "Same group as last time." }] }, protocol: { base: [], conditional: [] } });
 
+const NOT_ON_BAHIA = "Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.";
 // [what, the screen, the warning, what stays]
 it.each([
+  ["another product's wrong grass on a Bahia lawn", lawn(micros({ grassNote: NOT_ON_BAHIA })), NOT_ON_BAHIA, "Micros"],
   ["wrong grass on the lawn mix", lawn(micros({ grassNote: "Not for Bahia." })), "Not for Bahia.", "Micros"],
   ["an amount note on the lawn mix", lawn(micros({ amountNote: "Off the plan this month." })), "Off the plan this month.", "Micros"],
   ["how the label says to use it stays", lawn(micros({ grassNote: "Not for Bahia." }, { required: ["Water in today."] })), "Not for Bahia.", "Water in today."],
@@ -69,6 +73,20 @@ it.each([
   expect(off).not.toContain(warning);
   expect(on).toContain(stays);
   expect(off).toContain(stays);
+});
+
+// The one wrong-grass line a visit shows (owner 2026-12-30). The note is the server's own, so its words cannot drift from the screen's.
+it.each(["Celsius WG", "Blindside Herbicide"])("on a lawn recorded as Bahia, %s says so beside its amount with product warnings off", (name) => {
+  const card = (grass) => lawn(micros({ name, grassNote: lawnGrassNote(name, grass) }));
+  const off = textWith(false, card({ grassType: "bahia" }));
+  expect(off).toContain(NOT_ON_BAHIA);
+  expect(off).toMatch(/Add [\d.]+ /);
+  expect(textWith(true, card({ grassType: "bahia" })).split(NOT_ON_BAHIA)).toHaveLength(2);
+  expect(textWith(false, card({ grassType: "st_augustine", otherGrasses: ["bahiagrass"] }))).not.toMatch(/Bahia/);
+});
+
+it.each([[true, "Celsius WG", true], [true, "Atrazine 4L", false], [false, "Celsius WG", false]])("the full form, Bahia %s: %s says so: %s", (onBahia, name, says) => {
+  expect(textWith(false, <AppliedProductName service={{}} product={{ productId: "p", name }} onBahia={onBahia} />).includes(NOT_ON_BAHIA)).toBe(says);
 });
 
 it("the lawn plan's own checks go, and a plan that is missing or another home's is still said", () => {

@@ -8,6 +8,7 @@
 - Plan prices and what is picked first are unchanged.
 - It covers open quotes whose page is built live. A quote whose page was saved when it was sent keeps the choices it was sent with.
 - Two earlier rulings stand: a tree and shrub quote already sent with one plan keeps it (December 29), and a lawn plan whose price sits at the minimum stays hidden (July 10).
+- A quote made automatically from the website or an email shows them too: pest alone, mosquito alone, and any mix of pest, lawn, shrubs, mosquito and termite. A quote with lawn that was edited after it was made stays with the office. A request priced on monthly or every-2-months pest still shows that one count, because the page always opens on quarterly.
 - Commercial jobs have their own schedule and are not part of this.
 - Tree and shrub in the customer portal and on the phone: `2026-12-30-portal-and-phone-offer-4-and-6-shrub-visits.md`.
 

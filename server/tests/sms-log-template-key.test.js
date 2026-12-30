@@ -104,6 +104,14 @@ describe('sms_log.metadata carries the rendering template key', () => {
     expect(metadata).not.toHaveProperty('template_variant_id');
   });
 
+  test('a payer notice never pulls the payer\'s own earlier thread into the customer\'s; other texts still may', async () => {
+    const { recordTouchpoint } = require('../services/conversations');
+    recordTouchpoint.mockClear();
+    await TwilioService.sendSMS(TO, 'Booked', { messageType: 'payer_visit_notice', fromNumber: FROM });
+    await TwilioService.sendSMS(TO, 'Hello', { messageType: 'manual', fromNumber: FROM });
+    expect(recordTouchpoint.mock.calls.map(([touch]) => touch.preserveUnknownThread)).toEqual([true, undefined]);
+  });
+
   test('never infers template_key from messageType — a guessed key is worse than none', async () => {
     await TwilioService.sendSMS(TO, 'Your appointment is tomorrow', {
       // messageType looks template-shaped, but no templateKey was passed —

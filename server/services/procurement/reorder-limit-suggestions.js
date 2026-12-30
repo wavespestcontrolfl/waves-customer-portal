@@ -401,6 +401,7 @@ async function buildReorderLimitSuggestions({ knex, options = {}, forecast } = {
       .whereIn('pim.product_id', ids)
       .where('pim.movement_type', 'usage')
       .where('pim.created_at', '>=', since)
+      .whereRaw(require('../inventory-operations').notUndoneSql('pim'))
       .select('pim.product_id', 'pim.quantity', 'pim.unit', 'pim.created_at', 'ss.scheduled_date as visit_date', 'sr.service_date')
     : [];
   const pricing = ids.length

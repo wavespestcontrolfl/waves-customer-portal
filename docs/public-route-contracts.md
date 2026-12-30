@@ -180,6 +180,14 @@ opens "Here is what to expect after this visit:"). Tips frozen before this
 change carry no key and render as before. Auth, headers and routes are
 unchanged.
 
+Products added after the report existed (owner 2026-12-30): a product staff add to
+a finished pest or lawn visit that already has a report
+(`structured_notes.lateProductIds`, product ids) is left off that report: the
+`/api/reports/:token/data` payload, `GET /api/reports/:token`, and the PDFs under
+`/api/documents`. The signed-in portal's visit detail lists it. A corrected or
+removed product that was on the report changes on both, and its stored PDF is made
+again. No key, auth, header or route changes.
+
 Tips with facts, citations (owner 2026-10-24): on the same payload
 (`/api/reports/:token/data` and the renders that share `buildReportV1Data`),
 an entry of `techNote.tips` may carry the optional key
@@ -6930,8 +6938,7 @@ only add the site-collected options `mergeKeyedRequestOptions` allows
 a bermuda or zoysia lawn plan prices from the St. Augustine rows of the market
 table, and the one-time lawn treatment and the lawn pest knockdown price at
 1.8 x the St. Augustine 6-visit anchor for every grass, +20% for insect or
-fungus work; the posted track still picks the program, the bahia review and
-the grass the line reports; a draft stored before that keeps its own grass
+fungus work; the posted track still picks the grass the line reports; a draft stored before that keeps its own grass
 rows and the old one-time multiple, estimate stamp `legacyLawnOneLane` (kept
 on the wizard's stored draft, not in the response); since 2026-12-30, new
 quotes only, a bahia lawn plan prices from the St. Augustine rows too: a draft
@@ -6992,23 +6999,10 @@ recurring program joined this contract then, so a direct-API caller that
 posts an unconfirmed `lotSqFt` with `mosquito` now receives a manual
 quote where it previously received a price)).
 
-Bahia lawn under `GATE_LAWN_V13` (owner 2026-10-06; the v13 program has no
-bahia track, because the Celsius label says do not use it on bahiagrass and
-Blindside is not labeled for bahia): a recurring `lawn` request whose grass
-type is bahia (`grassType` / track `bahia`, `D`) is no longer priced as a
-plan. The engine line carries the manual-review reason
-`lawn_v13_bahia_no_program` (`requiresManualReview` + the enforced
-`requiresCustomQuote`; `priceLawnCare`), and `/calculate` answers `202
-{ quote_required: true, service, reason: 'lawn_v13_bahia_no_program',
-service_interest, message }` with `message` "Your grass type needs a quick look
-from our team before we finalize lawn pricing — we'll send your exact price
-shortly." (the same copy as `unknown_grass_type_priced_st_augustine`; both
-reasons are in `RESIDENTIAL_VERIFICATION_REASONS`, so the lead is a residential
-verification, not a commercial one). The lead is captured with zero totals and
-no self-book handoff. One-time lawn requests are unchanged (not the recurring
-program), and with the gate off a new bahia lawn prices from the St. Augustine
-rows like every lawn (since 2026-12-30). Already sent estimates are not
-affected: a stored estimate replayed as sold keeps its price.
+Bahia lawn (owner 2026-12-30, "It's all the same"): a recurring `lawn` request
+whose grass type is bahia (`grassType` / track `bahia`, `D`) is priced and
+answered like any other lawn, with no review of its own. An estimate priced
+earlier keeps its price.
 
 Keyed quote-on-request (a catalog `serviceKey`/`service_key` whose row is
 `public_quote_selectable=true` but carries NO `PUBLIC_QUOTE_REQUESTS` entry,
@@ -11850,7 +11844,7 @@ No scores on lawn and tree & shrub reports (owner 2026-12-22, "reports without s
 
 Estimate email pricing removal, Scope row, Pre-Slab naming & opt-in PDF (`2026-12-03` owner `"no remove price from all"` + `"ok do all"`, `server/routes/admin-estimates.js`, `server/services/estimate-email-pdf.js`, `server/services/estimate-email-scope.js`, `server/services/estimate-follow-up.js`, `server/services/estimate-service-lines.js`, migration `20261204033000`):
 - Open-estimate delivery/follow-up/notice emails omit `price_summary`, `estimate_average_note`, and `$` amounts so customers click through to the public estimate page (which retains the full pricing breakdown and monthly average alongside the PDF); `estimate.deposit_abandoned` is untouched.
-- Standard first/manual estimate delivery defaults to link-only (`attachPdf: false`); commercial proposals (`proposalMode: true`) and automated follow-ups retain PDFs. Opt-in `POST /api/admin/estimates/:id/send` with `attachPdf: true` rejects missing `customer_email` with `400 { error, code: 'PDF_REQUIRES_EMAIL' }` before scheduling/SMS and pre-renders the delivery PDF before `startedAt` and before SMS, failing closed with `422 { error, code: 'ESTIMATE_PDF_FAILED' }` if generation fails without altering `editVersion`. No new public routes or gates.
+- The staff Review and send window sends `attachPdf: true` on every email whose preview answers `canAttachPdf: true` (false for a multi-property group, a missing email or the estimate document gate off), unless a service guide is chosen or the PDF just failed (owner 2026-12-30, replacing the link-only default); a caller that omits `attachPdf` still gets link-only; after a scheduled send failed on the PDF, `GET /api/admin/estimates/:id/send-preview` answers `canAttachPdf: false` and `pdfWarning`; commercial proposals (`proposalMode: true`) and automated follow-ups retain PDFs. `POST /api/admin/estimates/:id/send` with `attachPdf: true` rejects missing `customer_email` with `400 { error, code: 'PDF_REQUIRES_EMAIL' }` before scheduling/SMS and pre-renders the delivery PDF before `startedAt` and before SMS, failing closed with `422 { error, code: 'ESTIMATE_PDF_FAILED' }` if generation fails without altering `editVersion`. No new public routes or gates.
 
 Estimate Product Label & SDS Email Attachments (`GATE_ESTIMATE_PRODUCT_DOCS`, `2026-12-03` owner `"also is there a way to attach labels from estimantes?"` + `"ok do all"`, `server/config/feature-gates.js`, `server/services/estimate-product-docs.js`, `server/routes/admin-estimates.js`, `client/src/components/admin/ProductDocsPicker.jsx`, `client/src/components/admin/EstimateSendDialog.jsx`):
 - Instant kill switch `GATE_ESTIMATE_PRODUCT_DOCS` (`estimateProductDocsLive()` in `server/config/feature-gates.js`, live by default via `!== 'false'`): setting `'false'` disables the feature immediately with zero redeploy (`GET` returns `{ enabled: false, maxDocs: 4, products: [] }`, UI hides, and non-empty `productDocs` refuses `403 { error, code: 'PRODUCT_DOCS_DISABLED' }`).
@@ -12140,3 +12134,11 @@ Learned prices on AI drafts (`GATE_ESTIMATE_LEARNED_PRICES`, owner 2026-12-30, d
 **Cheaper products we do not carry (`GATE_PRICE_SCAN_NEW_PRODUCTS`, owner 2026-12-30): no public route changes.** The daily price check keeps EPA records and shop prices in `epa_registrations` for the owner's Monday note. No public or token route reads the table or the gate.
 
 **Corrections of saved vendor prices (`GATE_PRICE_CORRECTIONS`, owner 2026-12-30): no public route changes.** With the gate on, the daily price check corrects a saved vendor price when the store shows the same item, size and unit at another price. A product whose catalog price sets customer quotes is never corrected, only listed for the owner. No public or token route reads the gate. The gate is read only by `price-scan/saved-prices.js`.
+
+**Technicians open the office's customer page (owner 2026-12-30): staff routes only, no public route changes.** `GET /api/admin/customers/:id/timeline`, `/properties` and `/home-note`, `PUT /home-note`, and `POST` / `DELETE /home-note/photos` now also answer a technician for a customer on their route (`ownCustomerOnly` in `server/services/technician-visit-scope.js`); any other customer is 404. A note write outside the technician's visit is 403 `home_note_read_only`. An admin's answers are as before. No token, body or status code of a public or `/:token` route changes, no migration, no gate.
+
+**Automatic quotes show every visit count (owner 2026-12-30): no route, status code, token or key changes, no migration.** A new quote made automatically from the website or an email (`lead-estimate-automation.js` `visitChoiceFields`) now saves the same `result` a staff quote saves, so `GET /api/estimates/:token/data` returns every visit count for pest (4, 6, 12), tree and shrub (4, 6) and mosquito (9, 12), with `serviceCadenceCombos` for a mix of them. It opens on the price it was made at. Website quarterly pest alone still saves only its request. A quote with lawn care, one held for the office, a commercial or bedroom-priced one, or one priced on pest other than quarterly is saved as before. Quotes already saved do not change.
+
+**The payer is told when a visit is booked (`GATE_PAYER_VISIT_NOTICE`, owner 2026-12-30): no public route changes.** With the gate on, a booking made by the office emails and texts the third-party payer once. The messages carry no link, and no public or token route reads the gate. Only the staff routes in `admin-schedule.js` and `payer-visit-notice.js` read it.
+
+**Lawn beside another service shows both lawn counts on automatic quotes (owner 2026-12-30): no route, status code, token or key changes, no migration.** A new automatic quote for lawn with quarterly pest, mosquito, shrubs or termite saves its choices like the ones above, so `GET /api/estimates/:token/data` offers lawn at 9 and 12 with `serviceCadenceCombos`, and `PUT /accept` takes any of them. It also saves `estimate_data.lawnChoices`, what was sold when it was made (never in a public answer). While those saved choices are still the automatic ones, a changed line, schedule or total, or a hold for the office, answers as before: `quoteRequired` with `legacy_lawn_pricing_requote` on the page and a 409 on accept (`lead-lawn-draft-inputs.js` `holdStaleLawnChoices`). Lawn alone, and quotes already saved, do not change.

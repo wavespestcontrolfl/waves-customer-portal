@@ -178,6 +178,9 @@ async function clearStockShortfallAlert(trx, productId, stockAfter, unit, opts =
   await checkUnverifiedArrivalAfterMovement(trx, productId, stockAfter, unit, opts);
 }
 
+// A movement that a later one reversed (metadata.undoOfMovementId) never happened. `alias`: the movement table's name in the query.
+const notUndoneSql = (alias) => `NOT EXISTS (SELECT 1 FROM product_inventory_movements undo WHERE undo.product_id = ${alias}.product_id AND undo.metadata->>'undoOfMovementId' = ${alias}.id::text)`;
+
 const optionalText = Joi.string().allow('', null);
 // The portal's receive composer sends numeric text. Joi converts that text
 // while rejecting booleans, arrays, blanks and non-finite/malformed amounts.
@@ -855,7 +858,7 @@ async function receiptStockAddedSince(conn, request, order) {
     .where({ [`${movements}.product_id`]: request.product_id, [`${movements}.movement_type`]: 'restock' })
     .whereIn(conn.raw(`${movements}.metadata->>'source'`), Object.values(SOURCES))
     .where(`${movements}.created_at`, '>=', since)
-    .whereRaw(`NOT EXISTS (SELECT 1 FROM ${movements} u WHERE u.product_id = ${movements}.product_id AND u.metadata->>'undoOfMovementId' = ${movements}.id::text)`)
+    .whereRaw(notUndoneSql(movements))
     .orderBy(`${movements}.created_at`, 'asc').select('id', 'quantity', 'unit', 'created_at', conn.raw(`${movements}.metadata->>'purchasedOn' as purchased_on`));
 }
 
@@ -1053,5 +1056,5 @@ module.exports = { previewStockAdjustment, checkAdjustment, adjustStock, idempot
   previewRestockRequest, createRestockRequest,
   previewRestockAction, updateRestockRequest, changeRestockCount, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
-  clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey,
+  clearStockShortfallAlert, notUndoneSql, notifyUnverifiedStockArrival, unverifiedArrivalKey,
   cleanAlertWord, firstNameOf, techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };

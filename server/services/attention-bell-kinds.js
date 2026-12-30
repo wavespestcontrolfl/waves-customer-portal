@@ -25,6 +25,7 @@ const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
 const { TRUCK_KINDS, loadLowTrucks } = require('./truck-bell-kinds');
 const { STUCK_MESSAGE_KINDS } = require('./stuck-message-bell-kinds');
 const { PAYER_UNCONFIRMED_KIND } = require('./booking-payer');
+const { PAYER_NOT_TOLD_KIND } = require('./payer-visit-notice');
 const { FAILING_CODE_KIND } = require('./gate-code-results');
 const { SITEONE_READY_KIND } = require('./procurement/siteone-ready');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
@@ -378,6 +379,7 @@ const KINDS = [
   FAILING_CODE_KIND,
   SITEONE_READY_KIND,
   PAYER_UNCONFIRMED_KIND,
+  PAYER_NOT_TOLD_KIND,
   ...DISPATCH_ALERT_KINDS,
   ...DUPLICATE_KINDS,
   ...TRUCK_KINDS,

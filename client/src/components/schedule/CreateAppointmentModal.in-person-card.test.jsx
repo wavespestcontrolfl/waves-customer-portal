@@ -147,11 +147,11 @@ describe("card choice in the booking window", () => {
     const fetcher = installFetch({ availability: { enabled: true, inPerson: true, cardRequired: true } });
     await mountWithService(handlers());
     expect(await screen.findByText("Card for Auto Pay")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "new" } });
+    fireEvent.change(screen.getByLabelText("Bill to"), { target: { value: "new" } });
     expect(screen.queryByText("Card for Auto Pay")).toBeNull();
     expect(screen.getByRole("button", { name: "Schedule appointment" })).toBeDisabled();
     await screen.findByRole("option", { name: "Oak Management" });
-    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("Bill to"), { target: { value: "7" } });
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
@@ -176,8 +176,8 @@ describe("card choice in the booking window", () => {
   it("a read that fails locks no card ask, and the booking goes once the office says who pays", async () => {
     const fetcher = installFetch({ availability: () => Promise.reject(new Error("down")) });
     await mountWithService(handlers());
-    await waitFor(() => expect(screen.getByLabelText("Who pays?")).toHaveValue(""));
-    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "customer" } });
+    await waitFor(() => expect(screen.getByLabelText("Bill to")).toHaveValue(""));
+    fireEvent.change(screen.getByLabelText("Bill to"), { target: { value: "customer" } });
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     const body = JSON.parse(schedulePosts(fetcher)[0][1].body);
@@ -272,7 +272,7 @@ describe("card choice in the booking window", () => {
     fireEvent.click(prepay());
     expect(prepay()).toBeChecked();
     await screen.findByRole("option", { name: "Oak Management" });
-    fireEvent.change(screen.getByLabelText("Who pays?"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("Bill to"), { target: { value: "7" } });
     expect(prepay()).not.toBeChecked();
     expect(prepay()).toBeDisabled();
     await submit();
@@ -310,7 +310,7 @@ describe("card choice in the booking window", () => {
     await submit();
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(2));
     expect(screen.queryByText("Scan to save a card")).toBeNull();
-    expect(screen.getByLabelText("Who pays?")).toBeDisabled(); // half is booked: the rest bills the same
+    expect(screen.getByLabelText("Bill to")).toBeDisabled(); // half is booked: the rest bills the same
 
     await submit();
     expect(await screen.findByText("Scan to save a card")).toBeInTheDocument();

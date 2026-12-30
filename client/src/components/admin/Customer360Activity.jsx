@@ -18,7 +18,18 @@ const ACTIVITY_TYPES = {
   activity: { label: "Account activity", Icon: History },
 };
 
-export default function Customer360Activity({ timeline, filter, onFilter, search = "", onSearch, error, retrying, onRetry, missingSources = [], loading = false, hasMore = false, onLoadOlder }) {
+// A technician's history holds no office notes and no account log (server: tech-customer-history.js).
+const TECHNICIAN_LABELS = { interaction: "Emails" };
+
+// Where an entry opens. A technician has no Invoices page, and opens an estimate on their own estimate page.
+function recordLink(meta, { technician, canOpenCall }) {
+  if (meta.callId) return canOpenCall ? `/admin/communications#tab=calls&call=${encodeURIComponent(meta.callId)}` : null;
+  if (technician) return meta.estimateId ? `/admin/walkup-estimate/estimate-${encodeURIComponent(meta.estimateId)}` : null;
+  if (meta.invoiceId) return `/admin/invoices?invoice=${encodeURIComponent(meta.invoiceId)}`;
+  return meta.estimateId ? `/admin/estimates?estimateId=${encodeURIComponent(meta.estimateId)}` : null;
+}
+
+export default function Customer360Activity({ technician, timeline, filter, onFilter, search = "", onSearch, error, retrying, onRetry, missingSources = [], loading = false, hasMore = false, onLoadOlder }) {
   const id = useId();
   // The call behind a history entry is admin-only (no calls for technicians).
   const canOpenCall = useCanAccessCalls();
@@ -36,8 +47,8 @@ export default function Customer360Activity({ timeline, filter, onFilter, search
       <div className="c360-activity-toolbar">
         <SearchInput className="c360-activity-search" value={search} onChange={(event) => onSearch(event.target.value)} maxLength={200} aria-label="Search activity" />
         <div role="group" aria-label="Show" className="u-scroll-strip flex w-full gap-2">
-          {[["all", { label: "All" }], ...Object.entries(ACTIVITY_TYPES)].map(([type, item]) => (
-            <Button key={type} aria-pressed={filter === type} className="shrink-0" onClick={() => onFilter(type)}>{item.label}</Button>
+          {[["all", { label: "All" }], ...Object.entries(ACTIVITY_TYPES)].filter(([type]) => !technician || type !== "activity").map(([type, item]) => (
+            <Button key={type} aria-pressed={filter === type} className="shrink-0" onClick={() => onFilter(type)}>{(technician && TECHNICIAN_LABELS[type]) || item.label}</Button>
           ))}
         </div>
       </div>
@@ -48,7 +59,7 @@ export default function Customer360Activity({ timeline, filter, onFilter, search
           const { Icon } = ACTIVITY_TYPES[item.type] || ACTIVITY_TYPES.activity;
           const formatDate = ["service", "scheduled_service"].includes(item.type) || /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? formatETDateOnly : formatETDate;
           const meta = item.metadata || {};
-          const href = meta.callId ? (canOpenCall ? `/admin/communications#tab=calls&call=${encodeURIComponent(meta.callId)}` : null) : meta.invoiceId ? `/admin/invoices?invoice=${encodeURIComponent(meta.invoiceId)}` : meta.estimateId ? `/admin/estimates?estimateId=${encodeURIComponent(meta.estimateId)}` : null;
+          const href = recordLink(meta, { technician, canOpenCall });
           return <details className="c360-activity-event" key={item.id || `${item.type}-${item.date}-${index}`}>
             <summary>
               <span className="c360-activity-icon"><Icon size={17} /></span>

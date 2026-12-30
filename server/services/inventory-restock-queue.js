@@ -297,9 +297,9 @@ async function decorateOrderProducts(products, viewer) {
 // The products people usually need, most bought first: bought at least twice in 120 days, or low and used on a visit
 // in the last 60. Buying history leads because the stock count can be wrong; a low product nobody uses stays out.
 async function listUsualForOrder({ isAdmin = false, actorId = null } = {}) {
-  const recent = db('product_inventory_movements').whereRaw("created_at > now() - interval '120 days'").groupBy('product_id')
+  const recent = db('product_inventory_movements as m').whereRaw("created_at > now() - interval '120 days'").groupBy('product_id')
     .select('product_id', db.raw("count(*) filter (where movement_type = 'restock') as buys"),
-      db.raw("count(*) filter (where movement_type = 'usage' and created_at > now() - interval '60 days') as uses"))
+      db.raw(`count(*) filter (where movement_type = 'usage' and created_at > now() - interval '60 days' and ${require('./inventory-operations').notUndoneSql('m')}) as uses`))
     .as('recent');
   const own = isAdmin ? null : await require('./truck-limits').ownTruckIds(actorId);
   const isLow = own ? 'pc.id = any(?::uuid[])' : 'pc.inventory_on_hand <= pc.low_stock_threshold';

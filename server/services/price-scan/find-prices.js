@@ -73,13 +73,18 @@ function isSameCount(quantity, title) {
   return saved?.per !== 'each' || saved.amount === (packAmount(extractCountToken(title))?.amount ?? 1);
 }
 
+// Whether a listing is the row's product: it begins like the row's own link, or names the product when the row has no link.
+function isSameListing(row, title, lookup) {
+  const link = listingKey(row.vendor_product_url);
+  return link ? link.slice(0, SAME_START) === itemKey(title).slice(0, SAME_START) : productOf(title, lookup)?.id === row.product_id;
+}
+
 // A saved number can be another item's, or cover two sizes: the listing we read must be one container of the row's size,
-// and begin like the row's own link, or name its product when the row has no link.
+// and the row's product.
 function isSameItem(row, { title, uom }, lookup) {
   const [ounces, link] = [ouncesIn(title), listingKey(row.vendor_product_url)];
   if (ounces == null) return Boolean(link) && link === itemKey(title) && (!uom || uom === 'EA') && isSameCount(row.quantity, title); // sold by the piece: only the very same listing
-  return isSameSize(ounces, quantityToOz(row.quantity)) && isOneContainer({ title, uom, ounces })
-    && (link ? link.slice(0, SAME_START) === itemKey(title).slice(0, SAME_START) : productOf(title, lookup)?.id === row.product_id);
+  return isSameSize(ounces, quantityToOz(row.quantity)) && isOneContainer({ title, uom, ounces }) && isSameListing(row, title, lookup);
 }
 
 // SiteOne's price as we last read it signed in, when that is newer than the saved one. One it no longer sells to us is sold out.
@@ -294,4 +299,4 @@ async function findPrices({ q = '', id = null }, { conn = dbModule, now = new Da
   };
 }
 
-module.exports = { findPrices, loadAllPrices, loadListedPrices, siteOneReader, siteOneReadings, isSameItem, isSameSize, otherSeller, rankOffers, brandPriceOf, isProven, isComparable, isCheaper }; // generic-check.js asks the same of every pair
+module.exports = { findPrices, loadAllPrices, loadListedPrices, siteOneReader, siteOneReadings, isSameItem, isSameListing, isSameSize, otherSeller, rankOffers, brandPriceOf, isProven, isComparable, isCheaper }; // generic-check.js asks the same of every pair

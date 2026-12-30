@@ -296,16 +296,6 @@ describe('office routes', () => {
     });
   });
 
-  test('a technician is 403 on both office routes and the service is never called', async () => {
-    stubDb();
-    await withServer(async (base) => {
-      expect((await call(base, `/admin/customers/${CUSTOMER}/home-note`, { role: 'technician' })).status).toBe(403);
-      expect((await call(base, `/admin/customers/${CUSTOMER}/home-note`, { method: 'PUT', role: 'technician', body: { body: 'x' } })).status).toBe(403);
-      expect(mockRead).not.toHaveBeenCalled();
-      expect(mockSave).not.toHaveBeenCalled();
-    });
-  });
-
   test('an unknown customer is 404', async () => {
     stubDb({ customerExists: false });
     await withServer(async (base) => {
@@ -335,16 +325,15 @@ describe('photos beside the note', () => {
     });
   });
 
-  test('a technician without the visit, or on the office routes, is 403', async () => {
+  // A technician on the office routes: tech-customer-page-postgres.test.js.
+  test('a technician without the visit is 403', async () => {
     stubDb({ ownsVisit: false });
     await withServer(async (base) => {
       const answers = await Promise.all([
         call(base, `/admin/schedule/${VISIT}${PHOTO}`, { method: 'POST', role: 'technician', body: { data: 'AAAA' } }),
         call(base, `/admin/schedule/${VISIT}${PHOTO}/photo-a`, { method: 'DELETE', role: 'technician' }),
-        call(base, `/admin/customers/${CUSTOMER}${PHOTO}`, { method: 'POST', role: 'technician', body: { data: 'AAAA' } }),
-        call(base, `/admin/customers/${CUSTOMER}${PHOTO}/photo-a`, { method: 'DELETE', role: 'technician' }),
       ]);
-      expect(answers.map((r) => r.status)).toEqual([403, 403, 403, 403]);
+      expect(answers.map((r) => r.status)).toEqual([403, 403]);
     });
   });
 

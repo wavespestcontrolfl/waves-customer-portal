@@ -1,12 +1,6 @@
 /**
- * GATE_LAWN_V13 bahia review: which estimates it applies to.
- *
- * The v13 program has no bahia track, so a NEW recurring bahia lawn plan parks for review
- * (priceLawnCare, reason lawn_v13_bahia_no_program). An estimate that was already issued keeps
- * its price when it is replayed as sold (savedEstimateReplay). An estimate that was never
- * issued (a draft, a scheduled send, a send in its first attempt) is not sold: it gets the
- * review on the send snapshot and at the send guard, even when it was saved before the gate
- * went live.
+ * Two questions about a stored estimate: was it ever issued, and which grasses does its recurring
+ * lawn plan record. (A bahia lawn is quoted like any other since 2026-12-30: nothing here parks it.)
  *
  * "Issued" is the repo's own proof of publication: sent_at or viewed_at (status alone is not
  * proof, the expiry sweep flips drafts to expired too).
@@ -68,7 +62,7 @@ function resultLawnGrasses(result) {
 
 // Every grass value the stored estimate data records for its recurring lawn plan, in the order of
 // the shapes above (input carriers, then the saved request, then stored results). The lawn service
-// outline reads its grass from this list; the bahia review below asks whether any value is bahia.
+// outline reads its grass from this list.
 function estimateLawnGrassValues(estData) {
   if (!isObject(estData)) return [];
   const request = estData.engineRequest;
