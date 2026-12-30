@@ -100,6 +100,19 @@ describe('detectBidEmail', () => {
     expect(detectBidEmail(email({ from_address: 'noreply@opengov.com', subject: 'Your weekly digest' })).bid).toBe(false);
   });
 
+  test('a portal that names only the work files the bid when the work is our trade', () => {
+    for (const from of ['info@demandstar.com', 'support@eunasolutions.com', 'noreply@sample.bonfirehub.com', 'noreply@ionwave.net', 'noreply@bidnetdirect.com']) {
+      expect(detectBidEmail(email({ from_address: from, subject: 'New Opportunity: Pest Control Services' })))
+        .toMatchObject({ bid: true, source: 'gov_email', kind: 'invite' });
+      expect(detectBidEmail(email({ from_address: from, subject: 'New Opportunity: Road Paving' })).bid).toBe(false);
+    }
+    // The portals' own account and sales mail (real subjects, 2026-10 to 2026-12), and the same words from anyone else.
+    expect(detectBidEmail(email({ from_address: 'info@demandstar.com', subject: 'Finish your DemandStar registration' })).bid).toBe(false);
+    expect(detectBidEmail(email({ from_address: 'support@internationaleprocurement.com', subject: 'The bid you miss goes to someone else' })).bid).toBe(false);
+    expect(detectBidEmail(email({ from_address: 'ads@sample.example', subject: 'New Opportunity: Pest Control Services' })).bid).toBe(false);
+    expect(detectBidEmail(email({ from_address: 'ads@notdemandstar.com', subject: 'New Opportunity: Pest Control Services' })).bid).toBe(false);
+  });
+
   test('"bid request" and "request for bid" count from any sender, but OpenGov is still judged by trade', () => {
     for (const subject of ['Bid Request - Sample Diner Remodel - Termite / Pest Control', 'Request for Bids 27-10', 'request for bid: lawn treatment']) {
       expect(detectBidEmail(email({ from_address: 'bids@sample-builder.example', subject }))).toMatchObject({ bid: true, source: 'email_subject' });
