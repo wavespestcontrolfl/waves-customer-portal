@@ -46,6 +46,7 @@ const SERVICES = [
   ['pest', 'Pest', /pest/i],
   ['other', 'Other', /./],
 ];
+const FREE = ['returns', 'assessments'];
 const serviceName = (key) => SERVICES.find(([own]) => own === key)?.[1] || (key === 'returns' ? 'Free return visits' : 'Free assessments');
 const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate|trap.*(check|follow[- ]?up)|additional.*trap/i;
 // In SQL: a visit closed as no treatment, or as done without a product. Its products are $0 because nothing was applied.
@@ -379,10 +380,10 @@ async function readMargins(db, months, now) {
     return { key, name, ...figures(own, buyerRate), months: byMonth, productLines: productLines(own, catalog) };
   };
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
-  const free = ['returns', 'assessments'].map((key) => rowOf(key, serviceName(key)));
+  const free = FREE.map((key) => rowOf(key, serviceName(key)));
   const total = figures(visits, buyerRate);
   const named = new Map();
-  for (const visit of visits) named.set(visit.serviceType, [...(named.get(visit.serviceType) || []), visit]);
+  for (const visit of visits.filter(({ key }) => !FREE.includes(key))) named.set(visit.serviceType, [...(named.get(visit.serviceType) || []), visit]);
   return {
     from,
     to,
@@ -390,7 +391,7 @@ async function readMargins(db, months, now) {
     plannedDriveMinutes: PLANNED_DRIVE_MINUTES,
     services,
     free,
-    // The visits of each service by its name today: one row of planned-margins.js.
+    // The visits of each service by its name today: one row of planned-margins.js. Free returns and looks have rows of their own.
     byName: Object.fromEntries([...named].map(([name, own]) => [name, { ...figures(own, buyerRate), unbilled: own.filter((visit) => !(visit.billed > 0)).length }])),
     total,
     office: await officeLine(db, visits, from, buyerRate),

@@ -122,8 +122,8 @@ postgres('planned margins (live Postgres)', () => {
       { service_type: 'Cockroach Treatment', product_id: each, usage_amount: 2, usage_unit: 'fl_oz' },
     ]);
     const { items, should } = await plan('cockroach');
-    expect(new Map(items.map(({ id, amount }) => [id, amount]))).toEqual(new Map([[once, 2], [each, 4]]));
-    expect(should).toMatchObject({ minutes: 75, driveMinutes: 20 });
+    expect(new Map(items.map(({ id, amount }) => [id, amount]))).toEqual(new Map([[once, 1], [each, 2]]));
+    expect(should).toMatchObject({ price: 175, minutes: 37.5, driveMinutes: 10 }); // a visit's share of the job
   });
 
   it('counts bait blocks for every station of the quote, by the weight of a block', async () => {
@@ -174,5 +174,7 @@ postgres('planned margins (live Postgres)', () => {
     expect(made.kept).toBeCloseTo(75 - labor - drive - 9, 1);
     expect(made.marginPct).toBeCloseTo((made.kept / 75) * 100, 1);
     expect((await row('flea')).made).toBeNull();
+    await trx('scheduled_services').update({ is_callback: true });
+    expect((await row('pest_quarterly')).made.visits).toBe(9); // a free return has a row of its own
   });
 });

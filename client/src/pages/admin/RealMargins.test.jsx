@@ -29,6 +29,29 @@ it("shows what each service should keep beside what it made, red under the targe
   expect(list.getByRole("button", { name: /^Flea/ })).toHaveTextContent("81%No visits");
 });
 
+it("ranks no service that a third of its visits have no products or time for", async () => {
+  const lose = (part) => fixture.planned.map((service) => (service.key === "lawn_12" ? { ...service, made: { ...service.made, [part]: 7 } } : service));
+  for (const [part, what] of [["noProducts", "products"], ["noTime", "time"]]) {
+    adminFetch.mockImplementation(() => answer({ ...fixture, planned: lose(part) }));
+    const { unmount } = show();
+    fireEvent.click(await screen.findByRole("button", { name: /^12-visit lawn/ }));
+    expect(screen.getByText(`7 of 20 without ${what}`)).toHaveClass("text-alert-fg");
+    expect(screen.getByText("Quarterly pest keeps 63% and should keep 78%")).toBeInTheDocument();
+    unmount();
+  }
+});
+
+it("shows a two-visit job by the job, and opens it by the visit", async () => {
+  const [pest] = fixture.planned;
+  adminFetch.mockImplementation(() => answer({ ...fixture, planned: [{ ...pest, trips: 2 }] }));
+  show();
+  const row = await screen.findByRole("button", { name: /^Quarterly pest/ });
+  expect(row).toHaveTextContent("$220, 60 min");
+  fireEvent.click(row);
+  expect(row.parentElement).toHaveTextContent("Price a visit$110.00$100.00");
+  expect(screen.getByText("5 of 40 visits billed $0")).not.toHaveClass("text-alert-fg");
+});
+
 it("names the missing fact of a service with no figure, which does not open", async () => {
   show();
   expect(await screen.findByText("No price for Wasp-Freeze")).toHaveClass("text-alert-fg");

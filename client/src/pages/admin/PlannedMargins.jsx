@@ -22,19 +22,19 @@ const Line = ({ name, should, made, strong }) => (
   </div>
 );
 
-/** How many of the visits lack something the line above it needs. Red for money, and from a third of them. */
+/** How many of the visits lack something the line above it needs. Red from a third of them, or as told: a second visit is in the price of the first. */
 function Count({ of, part, what, alert }) {
   if (!of?.[part]) return null;
-  return <p className={cn("u-nums m-0 px-4 pb-1 text-14", alert || of[part] * 3 >= of.visits ? "text-alert-fg" : "text-ink-secondary")}>{`${of[part]} of ${of.visits} ${what}`}</p>;
+  return <p className={cn("u-nums m-0 px-4 pb-1 text-14", (alert ?? of[part] * 3 >= of.visits) ? "text-alert-fg" : "text-ink-secondary")}>{`${of[part]} of ${of.visits} ${what}`}</p>;
 }
 
-function Costs({ should, made }) {
+function Costs({ should, made, trips }) {
   const real = enough(made) ? made : null;
   const both = (part, show) => ({ should: show(should[part]), made: real && show(real[part]) });
   return (
     <div>
-      <Line name="Price" {...both("price", cents)} />
-      <Count of={made} part="unbilled" what="visits billed $0" alert />
+      <Line name={trips > 1 ? "Price a visit" : "Price"} {...both("price", cents)} />
+      <Count of={made} part="unbilled" what="visits billed $0" alert={!(trips > 1)} />
       <Line name="Time on site" {...both("minutes", minutes)} />
       <Count of={made} part="noTime" what="without time" />
       <Line name="Labor cost" {...both("labor", cents)} />
@@ -96,7 +96,7 @@ function Made({ made, target }) {
   return <span className="text-14 font-normal text-ink-secondary">{made?.visits ? "Few visits" : "No visits"}</span>;
 }
 
-function Service({ service: { name, should, made, months, items }, target }) {
+function Service({ service: { name, should, made, months, items, trips = 1 }, target }) {
   const [open, setOpen] = useState(false);
   const figure = (
     <span className="grid shrink-0 grid-cols-[64px_64px] items-baseline gap-x-1 text-right text-16 font-semibold text-ink-primary">
@@ -104,9 +104,9 @@ function Service({ service: { name, should, made, months, items }, target }) {
     </span>
   );
   return (
-    <PricingRow name={name} facts={`${money(should.price)}, ${minutes(should.minutes)}`} open={open} onToggle={() => setOpen(!open)} figure={figure}>
+    <PricingRow name={name} facts={`${money(should.price * trips)}, ${minutes(should.minutes * trips)}`} open={open} onToggle={() => setOpen(!open)} figure={figure}>
       <div className="space-y-3 pb-4">
-        <Costs should={should} made={made} />
+        <Costs should={should} made={made} trips={trips} />
         {months && <Months months={months} target={target} />}
         {items?.length > 0 && <div>{items.map((product) => <Product key={product.id} product={product} />)}</div>}
       </div>

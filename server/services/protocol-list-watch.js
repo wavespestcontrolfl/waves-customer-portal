@@ -56,15 +56,15 @@ function spotDifference() {
 
 const whyOf = ({ missing, extra }) => (missing ? `The protocol uses ${missing}${extra ? `, the list has ${extra}` : ', which is not on the list'}.` : `The list has ${extra}, which is not in the protocol.`);
 
-/** Every watched service with its difference, or null. A list with no rows is reported by the Margins screen itself. */
+/** Every watched service with its difference: null when they match, undefined when a list has no rows to compare (Margins shows that itself). */
 async function protocolListDifferences(db) {
   const usage = await readUsageRows(db);
   const listed = (list) => usage.filter((row) => row.service_type === list).map((row) => row.product_name);
   return [
     ...WATCHED.map(({ key, name, cards, lists, all, except = {} }) => {
       const used = protocols[key].visits.filter(({ visit }) => cards.includes(visit));
-      return { key, name, difference: lists.map((list) => [listed(list), except[list]]).filter(([names]) => names.length)
-        .map(([names, left]) => differenceOf(used, names, { all, except: left })).find(Boolean) || null };
+      const found = lists.map((list) => (listed(list).length ? differenceOf(used, listed(list), { all, except: except[list] }) : undefined));
+      return { key, name, difference: found.find(Boolean) || (found.includes(undefined) ? undefined : null) };
     }),
     { key: 'lawn_spots', name: 'lawn spot spray', difference: spotDifference() },
   ];
@@ -84,9 +84,9 @@ const raise = (key, name, difference) => require('./admin-alert-compose').raiseA
 async function watchProtocolLists({ db = require('../models/db') } = {}) {
   const services = await protocolListDifferences(db);
   for (const { key, name, difference } of services) if (difference) await raise(key, name, difference);
-  const same = services.filter(({ difference }) => !difference).map(({ key }) => `protocol-list:${key}`);
+  const same = services.filter(({ difference }) => difference === null).map(({ key }) => `protocol-list:${key}`);
   await require('./admin-alert-episodes').closeAdminAlertKeys(db, same, 'product_list_matches_protocol', { resolution: 'The product list and the protocol name the same products' });
-  logger.info(`[protocol-list-watch] ${services.length - same.length} of ${services.length} product lists differ from the protocol`);
+  logger.info(`[protocol-list-watch] ${same.length} of ${services.length} product lists match the protocol`);
   return services;
 }
 

@@ -15,8 +15,10 @@ const list = (service_type, ...names) => names.map((product_name) => ({ service_
 const ROACH = ['Atticus Antapex WSG', 'Gentrol IGR', 'Advion Evolution Cockroach Gel Bait', 'JT Eaton Double Jeopardy Glue Board (72-pack)'];
 const SAME = [
   ...list('Quarterly Pest Control', 'LESCO Crosscheck Plus', 'Atticus Antapex WSG', 'LESCO 90/10 Nonionic Surfactant', 'Taurus SC'),
-  ...list('Mosquito Treatment - Monthly Plan', 'Suspend Polyzone', 'Tekko Pro IGR', 'LESCO Crosscheck Plus'),
+  ...['Bi-Monthly', 'Monthly'].flatMap((plan) => list(`${plan} Pest Control`, 'LESCO Crosscheck Plus', 'Atticus Antapex WSG', 'LESCO 90/10 Nonionic Surfactant')),
+  ...['Monthly', 'Seasonal'].flatMap((plan) => list(`Mosquito Treatment - ${plan} Plan`, 'Suspend Polyzone', 'Tekko Pro IGR', 'LESCO Crosscheck Plus')),
   ...list('Cockroach Treatment', ...ROACH),
+  ...list('German Roach Cleanout', ...ROACH),
   ...list('Flea Treatment', 'Atticus Antapex WSG', 'Tekko Pro IGR'),
   ...list('Rodent Bait', 'Tomcat Bait Chunx with Bromethalin'),
 ];
@@ -43,7 +45,7 @@ it('wants every mix of the pest visit on its list, Taurus on the quarterly one o
   expect(await differing()).toEqual({ pest: { missing: 'LESCO 90/10 Nonionic Surfactant', extra: undefined } });
   mockUsage = without('Taurus SC');
   expect(await differing()).toEqual({ pest: { missing: 'Taurus SC', extra: undefined } });
-  mockUsage = [...SAME, ...list('Monthly Pest Control', 'LESCO Crosscheck Plus', 'Atticus Antapex WSG', 'LESCO 90/10 Nonionic Surfactant')];
+  mockUsage = [...SAME.filter((row) => row.service_type !== 'Monthly Pest Control'), ...list('Monthly Pest Control', 'LESCO Crosscheck Plus', 'Atticus Antapex WSG', 'LESCO 90/10 Nonionic Surfactant')];
   expect(await differing()).toEqual({});
 });
 
@@ -61,4 +63,11 @@ it('raises one alert for each service that differs, within the notification rule
   expect(composeAdminAlert(spec)).toMatchObject({ headline: 'Inventory — match the rodent bait products to the protocol', why: 'The protocol uses Tomcat Bait Chunx with Bromethalin, the list has Contrac Blox.' });
   expect(options).toMatchObject({ dedupeKey: 'protocol-list:rodent', dedupeOpenOnly: true });
   expect(mockClose.mock.calls[0][1]).toEqual(['protocol-list:pest', 'protocol-list:mosquito', 'protocol-list:cockroach', 'protocol-list:flea', 'protocol-list:lawn_spots']);
+});
+
+it('neither raises nor closes an alert for a list that lost its rows', async () => {
+  mockUsage = SAME.filter((row) => row.service_type !== 'Rodent Bait');
+  await watchProtocolLists({ db: {} });
+  expect(mockRaise).not.toHaveBeenCalled();
+  expect(mockClose.mock.calls[0][1]).not.toContain('protocol-list:rodent');
 });

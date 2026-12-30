@@ -40,7 +40,7 @@ const lawnQuote = (visits, tier) => ({ lawnFreq: visits, services: { lawn: { tra
 
 /**
  * The rows, in the order of the screen. `booked` is the service's name on a visit: it picks the target minutes and the visits of Made.
- * `list` names its stored amounts and `area` the part of the home they are for. `trips` are the visits one price pays for.
+ * `list` names its stored amounts and `area` the part of the home they are for. `trips` are the visits one price pays for: every figure is a visit's share of it, as Made is.
  */
 const SERVICES = [
   { key: 'pest_quarterly', name: 'Quarterly pest', booked: 'Quarterly Pest Control Service', services: { pest: { frequency: 'quarterly' } }, list: 'Quarterly Pest Control', area: 'home' },
@@ -51,7 +51,7 @@ const SERVICES = [
   { key: 'tree_shrub', name: 'Tree and shrub, 6 visits', booked: 'Bi-Monthly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true } }, products: treeShrubProducts },
   { key: 'mosquito', name: 'Monthly mosquito', booked: 'Monthly Mosquito Control Service', services: { mosquito: { tier: 'monthly12' } }, list: 'Mosquito Treatment - Monthly Plan', area: 'lot' },
   { key: 'rodent_bait', name: 'Rodent bait stations', booked: 'Quarterly Rodent Bait Station Service', services: { rodentBait: {} }, list: 'Rodent Bait', area: 'home' },
-  { key: 'termite_bait', name: 'Termite bait stations, yearly', booked: 'Termite Bait Station Service', services: { termiteBait: NEW_TERMITE_BAIT_OFFER }, products: termiteBaitProducts },
+  { key: 'termite_bait', name: 'Termite bait stations, yearly', booked: 'Annual Termite Active Bait Station Service', services: { termiteBait: NEW_TERMITE_BAIT_OFFER }, products: termiteBaitProducts },
   { key: 'cockroach', name: 'Cockroach, 2 visits', booked: 'Cockroach Treatment Service', services: { germanRoach: {} }, list: 'Cockroach Treatment', area: 'home', trips: 2 },
   { key: 'flea', name: 'Flea, 2 visits', booked: 'Flea Control Service', services: { flea: {} }, list: 'Flea Treatment', area: 'home', trips: 2 },
   { key: 'wdo', name: 'WDO inspection', booked: 'WDO Inspection Service', services: { wdo: {} }, products: () => [] },
@@ -86,7 +86,7 @@ const named = (catalog, amounts) => amounts.map(([name, amount, unit]) => {
 });
 
 /** Bait counted in blocks is for one station; an amount in grams is for the house (its note says so). */
-const timesOf = (row, trips, stations = 1) => (usageOncePerPackage(row) ? 1 : trips) * (/^blocks?$/.test(row.usage_unit || '') ? stations : 1);
+const timesOf = (row, trips, stations = 1) => (usageOncePerPackage(row) ? 1 / trips : 1) * (/^blocks?$/.test(row.usage_unit || '') ? stations : 1);
 
 function listedProducts({ list, area, trips = 1 }, { usage, line }) {
   return usage.filter((row) => row.service_type === list).map((row) => priced(row, HOME[area], timesOf(row, trips, line.stations)));
@@ -143,10 +143,10 @@ function quoted({ services, lawnFreq }) {
   return { line, price: Number(line?.perVisit ?? line?.perApp ?? line?.price ?? line?.total) };
 }
 
-const basis = ({ price, minutes, trips = 1, products }, rate) => {
-  const [labor, drive] = [minutes, PLANNED_DRIVE_MINUTES * trips].map((spent) => (spent / 60) * rate);
+const basis = ({ price, minutes, products }, rate) => {
+  const [labor, drive] = [minutes, PLANNED_DRIVE_MINUTES].map((spent) => (spent / 60) * rate);
   const kept = price - labor - drive - products;
-  return { price: round(price), minutes: round(minutes, 1), labor: round(labor), driveMinutes: PLANNED_DRIVE_MINUTES * trips, drive: round(drive), products: round(products), kept: round(kept), marginPct: round((kept / price) * 100) };
+  return { price: round(price), minutes: round(minutes, 1), labor: round(labor), driveMinutes: PLANNED_DRIVE_MINUTES, drive: round(drive), products: round(products), kept: round(kept), marginPct: round((kept / price) * 100) };
 };
 
 /** What keeps a row from having a figure, or null. An unknown is never counted as $0. */
@@ -174,7 +174,8 @@ function plannedJob(service, { line, price }, context) {
   const minutes = minutesOfTrips(service);
   const waiting = missingFrom({ minutes, products: items });
   if (waiting) return { waiting };
-  return { items, should: basis({ price, trips: service.trips, minutes: sum(minutes, (value) => value), products: sum(items, ({ cost }) => cost) }, context.rate) };
+  const { trips = 1 } = service;
+  return { items, trips, should: basis({ price: price / trips, minutes: sum(minutes, (value) => value) / trips, products: sum(items, ({ cost }) => cost) }, context.rate) };
 }
 
 async function plannedService(service, context) {

@@ -6,10 +6,13 @@ import { CHART_BAR, CHART_BAR_SOFT } from "../../components/dashboard/chartPrimi
 export const money = (n) => `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`;
 export const plural = (n, noun) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
 
+/** A service whose margin can be judged: enough visits, and under a third of them with no product cost or no time. */
+const sure = ({ visits, noProducts, noTime }) => visits >= ENOUGH && Math.max(noProducts, noTime) * 3 < visits;
+
 /** The services that keep the most points less than they should, largest gap first. One with few visits is not judged. */
 export function underPlan(services) {
   const points = (basis) => Math.round(basis.marginPct);
-  const short = services.filter(({ should, made }) => should && made?.visits >= ENOUGH && made.marginPct != null)
+  const short = services.filter(({ should, made }) => should && made?.marginPct != null && sure(made))
     .map((service) => ({ ...service, gap: points(service.should) - points(service.made) })).filter(({ gap }) => gap > 0).sort((a, b) => b.gap - a.gap).slice(0, 4);
   if (!short.length) return null;
   const [{ name, should, made }] = short;
