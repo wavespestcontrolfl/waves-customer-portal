@@ -22,6 +22,7 @@ const logger = require('../logger');
 const { lsaGapFillMode } = require('../../config/feature-gates');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
+const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { classifyServiceCategory } = require('../auto-dispatch/service-category');
 const { areaLabel } = require('../../config/territory-areas');
 const { errorText } = require('./google-ads-config');
@@ -56,9 +57,10 @@ function dayGap(input, areaOfZip, date) {
   const limit = { 0: input.limits.sunday_limit, 6: input.limits.saturday_limit }[day] ?? input.limits.weekday_limit;
   const places = Math.max(0, Number(limit) - 1);
   const mattDay = date >= MATT_SOLO && day >= 1 && day <= 4;
-  // Until Matt has his own row that takes field work, his solo days still count as his.
   const working = input.techIds.filter((id) => !input.absent.has(`${id}:${date}`)).length;
-  const crew = mattDay && input.techIds.length < 2 ? 2 : working;
+  // Until Matt has his own row that takes field work, his solo days still count as his.
+  const mattHasNoRow = mattDay && input.techIds.length < 2;
+  const crew = working + (mattHasNoRow ? 1 : 0);
   const closed = input.blackout.has(date) || places === 0;
   const areas = {};
   for (const { zip } of stops) {
@@ -68,7 +70,7 @@ function dayGap(input, areaOfZip, date) {
   return {
     date,
     open: closed ? 0 : Math.max(0, crew * places - stops.length),
-    mattOpen: !closed && mattDay && crew >= 2 ? Math.max(0, places - stops.length) : 0,
+    mattOpen: !closed && mattDay && (mattHasNoRow || working >= 2) ? Math.max(0, places - stops.length) : 0,
     areas,
   };
 }
@@ -110,15 +112,20 @@ function planFor(input, linesByDate) {
   };
 }
 
-async function loadPlan(conn, now) {
-  const dates = Array.from({ length: WINDOW_DAYS }, (_, i) => etDateString(addETDays(now, i + 1)));
-  const input = await routeAreas.loadRouteAreasInput(conn, now, { dates, today: etDateString(now) });
+/** The kinds of work on each date: { date: [line] }. The same rows as the stops: a hold past its time is no work. */
+async function workByDate(conn, dates) {
   const work = await conn('scheduled_services').whereBetween('scheduled_date', [dates[0], dates.at(-1)])
-    .whereNotIn('status', NOT_A_ROUTE_STOP_STATUSES)
+    .whereNotIn('status', NOT_A_ROUTE_STOP_STATUSES).where(bookedVisitOrLiveHold)
     .distinct(conn.raw("to_char(scheduled_date, 'YYYY-MM-DD') AS date"), 'service_type');
   const linesByDate = {};
   for (const row of work) (linesByDate[row.date] ||= []).push(lineOf(row.service_type));
-  return planFor(input, linesByDate);
+  return linesByDate;
+}
+
+async function loadPlan(conn, now) {
+  const dates = Array.from({ length: WINDOW_DAYS }, (_, i) => etDateString(addETDays(now, i + 1)));
+  const input = await routeAreas.loadRouteAreasInput(conn, now, { dates, today: etDateString(now) });
+  return planFor(input, await workByDate(conn, dates));
 }
 
 // ── What to do about it ──
@@ -133,14 +140,15 @@ const sameSettings = (a, b) => sameList(a.geoIds, b.geoIds) && sameList(a.servic
  */
 function remember(state, now, today) {
   const { owner, applied } = state;
-  if (!applied) return { owner: now, applied: null, heldUntil: null };
+  const handHold = etDateString(addETDays(new Date(`${today}T12:00:00Z`), HAND_HOLD_DAYS));
+  if (!applied) return { owner: now, applied: null, heldUntil: owner && !sameSettings(owner, now) ? handHold : state.heldUntil || null };
   if (sameSettings(applied, now)) return { owner, applied: { ...now, at: applied.at }, heldUntil: state.heldUntil || null };
   if (applied.before) return remember(applied.before, now, today); // it never reached Google
   const services = [...owner.services.filter((id) => now.services.includes(id) || !applied.services.includes(id)), ...now.services];
   return {
     owner: { geoIds: now.geoIds, services: [...new Set(services)].sort() },
     applied: { ...now, at: applied.at },
-    heldUntil: etDateString(addETDays(new Date(`${today}T12:00:00Z`), HAND_HOLD_DAYS)),
+    heldUntil: handHold,
   };
 }
 
@@ -215,8 +223,9 @@ async function runLsaGapFill({ now = new Date(), conn = db, mode = lsaGapFillMod
     if (!current.places.length) throw new Error('Google shows no place for the ad');
     const shown = { places: current.places.map((p) => current.names[p.geoId] || p.geoId), services: current.services.map((s) => s.id) };
     logger.info(`[lsa-gap-fill] now at Google: ${JSON.stringify({ ...shown, excluded: current.excluded.map((id) => current.names[id] || id) })}`);
-    const memory = remember(state, settingsOf(current), today);
-    state = { ...state, plan, shown };
+    // Another account or campaign is another ad: nothing remembered about the old one counts for it.
+    const memory = remember(state.campaign === current.campaign ? state : {}, settingsOf(current), today);
+    state = { ...state, campaign: current.campaign, plan, shown };
     const wanted = await settingsWanted(mode, plan, current, memory);
     state.wantedServices = wanted?.services || null;
     const done = await carryOut({ mode, today, current, memory, wanted, save });
@@ -255,4 +264,4 @@ async function loadGapFillLines({ conn = db, now = new Date() } = {}) {
   return line ? [line] : [];
 }
 
-module.exports = { STATE_KEY, ACT_FROM, planFor, remember, wantedSettings, waitReason, runLsaGapFill, gapFillLine, loadGapFillLines };
+module.exports = { STATE_KEY, ACT_FROM, planFor, workByDate, remember, wantedSettings, waitReason, runLsaGapFill, gapFillLine, loadGapFillLines };

@@ -18,7 +18,7 @@ jest.mock('../services/ads/google-lsa-targets', () => ({
   sendChange: jest.fn(async () => {}),
 }));
 
-const { runLsaGapFill, loadGapFillLines } = require('../services/ads/lsa-gap-fill');
+const { runLsaGapFill, loadGapFillLines, workByDate } = require('../services/ads/lsa-gap-fill');
 const { sendChange } = require('../services/ads/google-lsa-targets');
 
 jest.setTimeout(120000);
@@ -39,9 +39,12 @@ postgres('the Local Services agent on real tables', () => {
       const id = randomUUID();
       await trx('customers').insert({ id, first_name: 'Pat', last_name: 'Synthetic', phone: '+12025550147', email: `${id}@example.invalid`, property_type: 'residential', zip: '34219' });
       await trx('scheduled_services').insert({ customer_id: id, scheduled_date: '2031-03-10', window_start: '09:00', window_end: '10:00', service_type: 'Quarterly Pest Control', status: 'confirmed' });
+      // A hold nobody confirmed, past its time: no work on the route.
+      await trx('scheduled_services').insert({ scheduled_date: '2031-03-11', window_start: '09:00', window_end: '10:00', service_type: 'Termite Inspection', status: 'pending', reservation_expires_at: new Date(Date.now() - 3600000) });
       const now = new Date('2031-03-05T10:10:00Z');
       const state = await runLsaGapFill({ conn: trx, now, mode: 'shadow' });
       expect(state.plan.mattOpen).toBe(8 * 11 - 1); // eight Mondays to Thursdays, one stop
+      expect(await workByDate(trx, ['2031-03-10', '2031-03-11'])).toEqual({ '2031-03-10': ['general'] });
       expect(state.plan.areas).toContain('north_river');
       expect(state.plan.zips).toContain('34219');
       expect(sendChange).toHaveBeenCalledWith(expect.any(Array), { checkOnly: true });

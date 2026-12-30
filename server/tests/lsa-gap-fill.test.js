@@ -42,6 +42,11 @@ describe('the gap and what fills it', () => {
     expect(plan.lines).toBeNull(); // 28 places are open: no service goes off because his part is small
   });
 
+  test('Adam off on a day of Matt, who has no row yet: only Matt\'s places are open', () => {
+    const plan = planFor(input({ dates: [MATT_MON], absent: new Set([`adam:${MATT_MON}`]) }), {});
+    expect([plan.open, plan.mattOpen]).toEqual([11, 11]);
+  });
+
   test('few places open in all: general pest and the work of the open day', () => {
     expect(planFor(input({ stops: stops(MON, '34219', 5) }), { [MON]: ['lawn'], '2027-02-05': ['termite'] }).lines).toEqual(['general', 'lawn']);
   });
@@ -61,7 +66,7 @@ describe('the gap and what fills it', () => {
 });
 
 // A fake of the one Google account: criteria by resource name, changed all at once, as Google does.
-function google({ places = ['777'], services = ['ants', 'termite', 'lawn_care'], excluded = [] } = {}) {
+function google({ places = ['777'], services = ['ants', 'termite', 'lawn_care'], excluded = [], campaign = 'customers/1/campaigns/5' } = {}) {
   let next = 1;
   const criteria = new Map();
   const add = (c) => criteria.set(`customers/1/campaignCriteria/5~${next}`, { resource_name: `customers/1/campaignCriteria/5~${next++}`, negative: false, ...c });
@@ -79,7 +84,7 @@ function google({ places = ['777'], services = ['ants', 'termite', 'lawn_care'],
       query: async (sql) => {
         if (sql.includes('FROM campaign_criterion')) return [...criteria.values()].map((c) => ({ campaign_criterion: c }));
         if (sql.includes('geo_target_constant')) return [];
-        return [{ campaign: { id: 5, resource_name: 'customers/1/campaigns/5', status: 2 } }];
+        return [{ campaign: { id: 5, resource_name: campaign, status: 2 } }];
       },
       mutateResources: async (operations, options) => {
         if (g.refuse) throw { errors: [{ message: 'not allowed' }] };
@@ -101,7 +106,7 @@ function google({ places = ['777'], services = ['ants', 'termite', 'lawn_care'],
 describe('the daily run', () => {
   let store;
   const conn = (table) => {
-    if (table === 'scheduled_services') return { whereBetween: () => ({ whereNotIn: () => ({ distinct: async () => [{ date: '2027-01-12', service_type: 'Quarterly Pest Control' }] }) }) };
+    if (table === 'scheduled_services') return { whereBetween: () => ({ whereNotIn: () => ({ where: () => ({ distinct: async () => [{ date: '2027-01-12', service_type: 'Quarterly Pest Control' }] }) }) }) };
     return {
       where: ({ key }) => ({ first: async () => store.get(key) }),
       insert: ({ key, value }) => ({ onConflict: () => ({ merge: async () => { store.set(key, { value }); } }) }),
@@ -165,6 +170,25 @@ describe('the daily run', () => {
     await run('2027-02-03');
     expect(g.places()).not.toContain('888');
     expect(g.services()).toEqual(['ants', 'mosquito']);
+  });
+
+  test('a change by hand while the agent only watched holds it back too, for the full two weeks', async () => {
+    const g = google();
+    await run('2027-01-08', 'shadow');
+    g.set(7, (id) => ({ type: 7, location: { geo_target_constant: `geoTargetConstants/${id}` } }), ['888']);
+    await run('2027-01-09', 'shadow');
+    await run('2027-01-22');
+    expect([g.writes, state().outcome]).toEqual([0, 'by_hand']);
+    await run('2027-01-23');
+    expect(g.writes).toBe(1);
+  });
+
+  test('another Google account starts fresh: nothing of the old one comes along, not even with restore', async () => {
+    google();
+    await run('2027-01-11');
+    const other = google({ places: ['999'], services: ['ants'], campaign: 'customers/2/campaigns/6' });
+    await run('2027-01-12', 'restore');
+    expect([other.writes, other.places(), state().owner.services]).toEqual([0, ['999'], ['ants']]);
   });
 
   test('Google refuses: the run fails, the ad is as before, and the next run tries again', async () => {
