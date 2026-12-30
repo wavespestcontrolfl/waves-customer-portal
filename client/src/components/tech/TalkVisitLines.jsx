@@ -53,7 +53,7 @@ function TalkLine({ label, value, locked, children }) {
 export function VisitCustomer({ value, locked, onChange, required = false, ...section }) {
   if (required) return <CustomerHomeSection {...section} value={value} locked={locked} onChange={onChange} />;
   return (
-    <TalkLine label="Customer" value={customerHomeLineText(value) || 'Not said'} locked={locked}>
+    <TalkLine label="Customer home?" value={customerHomeLineText(value) || 'Not answered'} locked={locked}>
       {(close) => <CustomerHomeSection value={value} locked={locked} onChange={(next) => { onChange(next); close(); }} />}
     </TalkLine>
   );
@@ -66,7 +66,7 @@ export function TipAndBlogLines({ library, form, locked, tip, blog }) {
   return (
     <>
       {tip && <TalkLine label="Tip" value={form.customTip || tipOf(library, form.tipId)?.label || ''} locked={locked}>{tip}</TalkLine>}
-      {blog && <TalkLine label="Blog post" value={form.blogPost?.title || ''} locked={locked}>{blog}</TalkLine>}
+      {blog && <TalkLine label="Blog" value={form.blogPost?.title || ''} locked={locked}>{blog}</TalkLine>}
     </>
   );
 }

@@ -62,8 +62,8 @@ function alertSpec(invoice, record) {
   let why = `${tech || 'The visit'} closed ${day} with no pay link, and the ${amount} bill is still open.`;
   if (cardSkip.skipped) {
     const label = formatSkipReasonLabel(cardSkip.reason);
-    const via = cardSkip.reason === 'zelle' ? `for ${label}` : `with ${label}`;
-    why = `${tech || 'The visit'} closed ${via} (saved card skipped) ${day}, and the ${amount} bill is still open.`;
+    const via = { other: 'without charging the saved card', zelle: `for ${label} (saved card skipped)` }[cardSkip.reason] || `with ${label} (saved card skipped)`;
+    why = `${tech || 'The visit'} closed ${via} ${day}, and the ${amount} bill is still open.`;
   }
   return {
     area: 'Billing',

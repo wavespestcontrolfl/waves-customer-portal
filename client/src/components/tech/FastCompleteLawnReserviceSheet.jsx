@@ -636,7 +636,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
           <VoiceFillReview voice={voice} locked={locked} />
           <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} />
           <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} clip={{ service, request, locked }} />
+          <CloseoutExtras wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
@@ -644,7 +644,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
+        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         label={SEND_LABEL}
         onSubmit={submit}
         coverProps={picker.coverProps}

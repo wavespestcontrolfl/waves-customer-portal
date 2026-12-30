@@ -156,6 +156,8 @@ describe('closeout-card-skip rules, role enforcement, and contract registration'
 
   test('techs get check and zelle only; cash is refused 403 for non-admin (Nov 4 ruling + Fable)', () => {
     expect(parseSkipCardChargeReason(null, { isAdmin: false })).toEqual({ ok: true, reason: null });
+    // What the sheet's one checkbox sends (owner 2026-12-30); the others are closeouts already saved on a phone.
+    expect(parseSkipCardChargeReason('other', { isAdmin: false })).toEqual({ ok: true, reason: 'other' });
     expect(parseSkipCardChargeReason('check', { isAdmin: false })).toEqual({ ok: true, reason: 'check' });
     expect(parseSkipCardChargeReason('Zelle', { isAdmin: false })).toEqual({ ok: true, reason: 'zelle' });
     expect(parseSkipCardChargeReason('cash', { isAdmin: false })).toMatchObject({ ok: false, status: 403, code: 'cash_skip_admin_only' });
@@ -163,7 +165,8 @@ describe('closeout-card-skip rules, role enforcement, and contract registration'
     expect(parseSkipCardChargeReason('venmo', { isAdmin: true })).toMatchObject({ ok: false, status: 400, code: 'invalid_skip_card_charge_reason' });
   });
 
-  test('pay-link posture derives strictly from reason (check/cash -> false, zelle -> true, null -> unchanged)', () => {
+  test('pay-link posture derives strictly from reason (other/check/cash -> false, zelle -> true, null -> unchanged)', () => {
+    expect(includePayLinkForSkipReason('other', true)).toBe(false);
     expect(includePayLinkForSkipReason('check', true)).toBe(false);
     expect(includePayLinkForSkipReason('cash', true)).toBe(false);
     expect(includePayLinkForSkipReason('zelle', false)).toBe(true);
@@ -242,6 +245,9 @@ describe('closeout-card-skip rules, role enforcement, and contract registration'
       structured_notes: { cardChargeSkippedAtCloseout: { reason: 'zelle' } },
     });
     expect(zelleSpec.why).toContain('closed for Zelle (saved card skipped)');
+    expect(alertSpec(inv, {
+      technician_name: 'Tech One', created_at: '2026-12-18T16:00:00Z', structured_notes: { cardChargeSkippedAtCloseout: { reason: 'other' } },
+    }).why).toBe('Tech One closed without charging the saved card Dec 18, and the $117.00 bill is still open.');
   });
 });
 
@@ -416,6 +422,7 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
       reason: 'payment_needed',
       billingHold: false,
     });
+    expect(classifyVisitPaymentError({ code: 'CARD_CHARGE_SKIPPED_AT_CLOSEOUT', skipReason: 'other' })).toMatchObject({ reason: 'office_required', billingHold: true });
     expect(classifyVisitPaymentError({ code: 'CARD_CHARGE_SKIPPED_AT_CLOSEOUT', skipReason: 'check' })).toEqual({
       outcome: undefined,
       reason: 'office_required',
@@ -585,7 +592,7 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
     const fs = require('fs');
     const draftSrc = fs.readFileSync(require.resolve('../services/draft-invoice-auto-send'), 'utf8');
     expect(draftSrc).toContain("readCardChargeSkippedAtCloseout(notes)");
-    expect(draftSrc).toContain("['check', 'cash', 'invoice_already_sent'].includes(cardSkip.reason)");
+    expect(draftSrc).toContain("isPaidAtVisitReason(cardSkip.reason) || cardSkip.reason === 'invoice_already_sent'");
     const alertSrc = fs.readFileSync(require.resolve('../services/report-only-payment-alert'), 'utf8');
     expect(alertSrc).toContain("visit_completion_packet_items");
     const routeSrc = fs.readFileSync(require.resolve('../routes/admin-invoices'), 'utf8');

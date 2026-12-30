@@ -32,7 +32,7 @@ import { perimeterFeetOf, reportParts } from './FastCompleteReport';
 import { getFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { keepExtrasOpen } from './openExtrasInTests';
 
-const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer home?' })).getAllByRole('button')[0]);
 const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
 
 keepExtrasOpen();
@@ -613,7 +613,7 @@ describe('generate and read', () => {
 
     // 4th customer option: Home — didn't speak with them.
     pickCustomer("Home — didn't speak with them");
-    expect(screen.getByRole('group', { name: 'Customer' }).textContent).toBe("CustomerHome, didn't speak with them");
+    expect(screen.getByRole('group', { name: 'Customer home?' }).textContent).toBe("Customer home?Home, didn't speak with them");
 
     // Search-only Tips shows zero quick-pick chips before typing; search pick shows full copy and auto-pairs linked Waves blog post.
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();

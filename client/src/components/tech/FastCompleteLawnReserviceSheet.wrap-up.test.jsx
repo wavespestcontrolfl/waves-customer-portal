@@ -110,8 +110,6 @@ describe('wrapUp key in the context', () => {
     expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
     expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
     expect(screen.getAllByRole('heading', { name: 'Time on-site' })).toHaveLength(1);
-    // A free callback invoices nothing: no pay-link row, and the pay link stays at today's true.
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
     tapRequired();
     const body = await complete(request);
     expect(body).toMatchObject({ ...TODAY, requestReview: true, wrapUpReviewAsk: true });
@@ -119,15 +117,12 @@ describe('wrapUp key in the context', () => {
     for (const key of WRAP_UP_KEYS) expect(body).not.toHaveProperty(key);
   });
 
-  test('a visit that invoices shows the pay-link row, on, and the choice rides the body', async () => {
+  test('a visit that invoices texts the pay link, with nothing to tick', async () => {
     const request = makeRequest();
     await openSheet(request, BILLED_SERVICE);
-    const row = await screen.findByRole('checkbox', { name: /Include payment link/ });
-    expect(row.checked).toBe(true);
-    fireEvent.click(row);
     tapRequired();
-    const body = await complete(request);
-    expect(body).toMatchObject({ sendCompletionSms: true, requestReview: true, wrapUpReviewAsk: true, includePayLink: false });
+    expect(screen.queryByRole('checkbox', { name: /payment link/ })).toBeNull();
+    expect(await complete(request)).toMatchObject({ sendCompletionSms: true, requestReview: true, wrapUpReviewAsk: true, includePayLink: true });
   });
 
   test('each change rides the body', async () => {

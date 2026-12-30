@@ -121,7 +121,7 @@ describe('wrapUp key in the context', () => {
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Tree & Shrub' } });
     await openSheet(request);
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '40' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Increase Exterior (dry-down) by 5 minutes' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Increase Outside by 5 minutes' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
     const body = await complete(request);
     expect(body).toMatchObject({

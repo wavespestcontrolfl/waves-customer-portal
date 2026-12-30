@@ -310,8 +310,7 @@ import {
 } from "../../components/schedule/cardLinkStatus";
 import { shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
 import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
-import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-next-visit-note";
-import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
+import { derivePanelSkipCardState } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
 import { AppliedProductName, FullFormContact } from "../../components/tech/FullFormVisitParts";
 import { FullFormStock, NO_STOCK_USED, SpotGallons, anyStockUsed, restoredStockUsed, stockLinesOf, stockUsedFields } from "../../components/tech/FullFormStock";
@@ -1278,8 +1277,7 @@ export function pestRatingScaleCaptionText(labels) {
 
 export function completionPreferencesNeedDraft({
   sendSms = true,
-  includePayLink = true,
-  skipCardCharge = null,
+  skipCardCharge = false,
   requestReview = true,
   clientPestRating = null,
   // First visits start the picker at 5 (owner ruling 2026-09-24): the
@@ -1295,8 +1293,7 @@ export function completionPreferencesNeedDraft({
 } = {}) {
   return [
     sendSms !== true,
-    includePayLink !== true,
-    Boolean(skipCardCharge),
+    skipCardCharge,
     requestReview !== true,
     (clientPestRating ?? null) !== (clientPestRatingDefault ?? null),
     offerInspectionCredit !== true,
@@ -12108,8 +12105,7 @@ export function CompletionPanel({
   const { pesticideProductPresent } = typedPesticideComplianceScope;
   const [productSearch, setProductSearch] = useState("");
   const [sendSms, setSendSms] = useState(true);
-  const [includePayLink, setIncludePayLink] = useState(true);
-  const [skipCardCharge, setSkipCardCharge] = useState(null);
+  const [skipCardCharge, setSkipCardCharge] = useState(false);
   // Re-entry countdown steppers (owner rule 2026-08-11): tech-adjustable at
   // completion. Seeds come from the tech-accessible /reentry-defaults
   // endpoint (what a hands-off completion would persist for this service
@@ -12916,11 +12912,8 @@ export function CompletionPanel({
       cancelled = true;
     };
   }, [service && service.id]);
-  const [nextVisit, setNextVisit] = useState(null);
-  const [nextVisitNote, setNextVisitNote] = useState("");
   // What the visit used that is not a product on its report (components/tech/FullFormStock.jsx).
   const [stockUsed, setStockUsed] = useState(NO_STOCK_USED);
-  const [showNextVisitNote, setShowNextVisitNote] = useState(false);
   const [treatmentPlanBlocks, setTreatmentPlanBlocks] = useState([]);
   // Calibration state of the plan's auto-selected rig — advisory-only since
   // the closeout no longer has an equipment step (missing/expired/unverified
@@ -13935,8 +13928,8 @@ export function CompletionPanel({
   // toggle is hidden and the preview drops the marker. Keyed on the
   // CONFIRMED-active payer (payerBanner), matching server resolution — an
   // inactive/stale link resolves self-pay and keeps the normal pay-link UI.
-  const skipCard = derivePanelSkipCardState({ service, skipCardCharge, setSkipCardCharge, isAdmin: panelIsAdmin, payerBanner, backfillQuietCloseout, oneTimeRecapOnly, visitOutcome, includePayLink });
-  const willSendPayLink = willInvoice && skipCard.effectiveIncludePayLink && !payerBanner;
+  const skipCard = derivePanelSkipCardState({ service, skipCardCharge, setSkipCardCharge, payerBanner, backfillQuietCloseout, oneTimeRecapOnly, visitOutcome });
+  const willSendPayLink = willInvoice && skipCard.includePayLink && !payerBanner;
   const completionSmsTemplateName = willSendPayLink
     ? "Service Complete + Invoice"
     : "Service Complete";
@@ -14479,17 +14472,6 @@ export function CompletionPanel({
     };
   }, []);
 
-  useEffect(() => {
-    if (!service.customerId) return undefined;
-    let cancelled = false;
-    adminFetch(`/admin/schedule/next-visit?customerId=${service.customerId}`)
-      .then((d) => {
-        if (!cancelled && d.nextVisit) setNextVisit(d.nextVisit);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [service.customerId]);
-
   // A restored draft can carry a tip id the library has since retired; the
   // freeze would drop it silently, so prune to the loaded library (and let
   // the count follow) as soon as it lands.
@@ -14982,7 +14964,6 @@ export function CompletionPanel({
       blogPost ||
       parkedFound.trim() ||
       parkedNext.trim() ||
-      nextVisitNote.trim() ||
       anyStockUsed(stockUsed) ||
       oneTimeRecapOnly ||
       reviewTiming !== REVIEW_TIMING_DEFAULT ||
@@ -15001,7 +14982,7 @@ export function CompletionPanel({
           entry?.score != null,
       ) ||
       completionPreferencesNeedDraft({
-        sendSms, includePayLink, skipCardCharge, requestReview,
+        sendSms, skipCardCharge, requestReview,
         clientPestRating,
         clientPestRatingDefault,
         backfillCloseout,
@@ -15063,7 +15044,7 @@ export function CompletionPanel({
         lawnRemovedDefaultNames: lawnDefaultsEnabled || lawnRemovedDefaultIds.length > 0 ? lawnRemovedDefaultNamesRef.current : undefined,
         protocolCompletionDefaultsRemovedIds: protocolCompletionDefaultsRemovedIds.length > 0 ? protocolCompletionDefaultsRemovedIds : undefined,
         lawnDefaultsSeedSuppressed,
-        sendSms, includePayLink, skipCardCharge, requestReview,
+        sendSms, skipCardCharge, requestReview,
         // The confirmed "Complaint on site" reason: without it a restored
         // draft's box re-arms on.
         reviewOptOutReason,
@@ -15172,9 +15153,7 @@ export function CompletionPanel({
         // registry's post-reload load re-derives the SAME counts against an
         // empty baseline and clears a valid draft (codex r28).
         stationAutoCounts: stationAutoCountsRef.current,
-        nextVisitNote,
         stockUsed,
-        showNextVisitNote,
         treeShrubCloseout,
         // Typed specialty findings — must survive the billing-409 checkout
         // detour (the panel closes while the tech collects payment).
@@ -15210,7 +15189,7 @@ export function CompletionPanel({
     success,
     servicePhotos,
     notes,
-    selectedProducts, sendSms, includePayLink, skipCardCharge, requestReview,
+    selectedProducts, sendSms, skipCardCharge, requestReview,
     reviewOptOutReason,
     clientPestRating,
     clientPestRatingDefault,
@@ -15270,9 +15249,7 @@ export function CompletionPanel({
     parkedNext,
     chipLinesDetached,
     aiReportUsed,
-    nextVisitNote,
     stockUsed,
-    showNextVisitNote,
     treeShrubCloseout,
     findingsValues,
     typedActivityScore,
@@ -15378,7 +15355,7 @@ export function CompletionPanel({
         : [],
     ));
     setSendSms(savedDraft.sendSms !== false);
-    setIncludePayLink(savedDraft.includePayLink !== false); setSkipCardCharge(normalizeSkipCardCharge(savedDraft.skipCardCharge, { isAdmin: panelIsAdmin }));
+    setSkipCardCharge(Boolean(savedDraft.skipCardCharge));
     setRequestReview(savedDraft.requestReview !== false);
     setReviewOptOutReason(FIRST_ASK_OPT_OUT_REASONS.includes(savedDraft.reviewOptOutReason) ? savedDraft.reviewOptOutReason : null);
     // An untouched picker (legacy drafts stored null for it) keeps whatever
@@ -15607,8 +15584,7 @@ export function CompletionPanel({
     // Restoring sets the watched generation inputs — reset the watcher
     // baseline so the restore itself never invalidates the restored draft.
     generationInputsRef.current = null;
-    setNextVisitNote(savedDraft.nextVisitNote || "");
-    setStockUsed(restoredStockUsed(savedDraft.stockUsed)); setShowNextVisitNote(!!savedDraft.showNextVisitNote);
+    setStockUsed(restoredStockUsed(savedDraft.stockUsed));
     setTreeShrubCloseout(
       normalizeTreeShrubCloseoutDraft(savedDraft.treeShrubCloseout),
     );
@@ -18173,7 +18149,7 @@ export function CompletionPanel({
         // Only meaningful when an invoice/pay link would be texted; mirror the
         // sub-toggle's visibility (invoice + SMS being sent) so a stale false
         // never posts when the completion SMS is off. false = report-only SMS.
-        ...skipCard.submitFields(willInvoice, effectiveSendSms),
+        ...skipCard.submitFields,
         // Only meaningful on an inspection closeout; mirror the toggle's
         // visibility so a stale cleared box can't suppress the credit on a
         // non-inspection visit (where the server ignores it anyway).
@@ -18412,7 +18388,7 @@ export function CompletionPanel({
       }
       // The note is stored on the NEXT visit's staff note by the server; the
       // card's visit id rides with it so the note lands on the visit shown.
-      Object.assign(body, nextVisitNoteFields({ nextVisitNote, nextVisit }), stockUsedFields(stockUsed, stockLines));
+      Object.assign(body, stockUsedFields(stockUsed, stockLines));
       // The invoice fields of the body: the Fast Complete sheets build theirs
       // with the same helper (lib/completion-invoice-fields.js).
       Object.assign(body, completionInvoiceFields(service));
@@ -20079,7 +20055,7 @@ export function CompletionPanel({
               </Field>
             )}
             {blogPostShown && (
-              <Field label="Blog post for the customer">
+              <Field label="Blog">
                 <BlogPostPicker
                   search={searchBlogPosts}
                   suggest={suggestBlogPost}
@@ -21248,7 +21224,7 @@ export function CompletionPanel({
                       color: M.ink,
                     }}
                   >
-                    Re-entry countdown
+                    Re-entry
                   </span>{" "}
                   <span
                     style={{
@@ -21266,14 +21242,14 @@ export function CompletionPanel({
                   {[
                     reentrySeeds.exteriorMinutes > 0 && {
                       key: "exterior",
-                      label: "Exterior (dry-down)",
+                      label: "Outside",
                       value: reentryExtMinutes ?? reentrySeeds.exteriorMinutes,
                       step: 5,
                       onStep: stepReentryExt,
                     },
                     reentrySeeds.interiorMinutes > 0 && {
                       key: "interior",
-                      label: "Interior re-entry",
+                      label: "Inside",
                       value: reentryIntMinutes ?? reentrySeeds.interiorMinutes,
                       step: 15,
                       onStep: stepReentryInt,
@@ -21385,49 +21361,6 @@ export function CompletionPanel({
                 </span>{" "}
               </label>{" "}
               <SkipCardChargeSlot {...skipCard.slotProps} noticeStyle={{ fontFamily: font, fontSize: 14, color: M.ink3, margin: "0 0 8px 4px" }} blockStyle={{ margin: "0 0 8px" }} />
-              {skipCard.showPayLinkToggle(willInvoice, effectiveSendSms) && (
-                <label
-                  style={{
-                    display: "flex",
-                    alignItems: "flex-start",
-                    gap: 12,
-                    padding: "12px 16px",
-                    margin: "0 0 8px 30px",
-                    background: M.card,
-                    border: `0.5px solid ${M.hairline}`,
-                    borderRadius: 12,
-                    cursor: "pointer",
-                  }}
-                >
-                  {" "}
-                  <input
-                    type="checkbox"
-                    checked={includePayLink}
-                    onChange={(e) => setIncludePayLink(e.target.checked)}
-                    style={{
-                      width: 18,
-                      height: 18,
-                      accentColor: M.ink,
-                      marginTop: 1,
-                    }}
-                  />{" "}
-                  <span style={{ fontFamily: font, fontSize: 14, color: M.ink }}>
-                    Include payment link in the text
-                    <span
-                      style={{
-                        display: "block",
-                        fontSize: 14,
-                        color: M.ink3,
-                        marginTop: 2,
-                      }}
-                    >
-                      {includePayLink
-                        ? "Texts the service report and the pay link."
-                        : "Report only — no pay link (e.g. paid in person)."}
-                    </span>
-                  </span>{" "}
-                </label>
-              )}{" "}
               <label
                 style={{
                   display: "flex",
@@ -21461,71 +21394,6 @@ export function CompletionPanel({
                 margin="0 0 8px 30px" maxCustomAt={`${etDateString(new Date(Date.now() + MAX_REVIEW_DELAY_MS))}T23:59`} request={adminFetch}
               />
             </Field>
-            {/* Next visit */}
-            {nextVisit && (
-              <div
-                style={{
-                  background: M.card,
-                  border: `0.5px solid ${M.hairline}`,
-                  borderRadius: 12,
-                  padding: 16,
-                  marginBottom: 24,
-                }}
-              >
-                {" "}
-                <div style={eyebrowStyle}>Next scheduled visit</div>{" "}
-                <div
-                  style={{
-                    fontFamily: font,
-                    fontSize: 15,
-                    fontWeight: 500,
-                    color: M.ink,
-                  }}
-                >
-                  {nextVisit.date
-                    ? new Date(nextVisit.date + "T00:00:00").toLocaleDateString(
-                        "en-US",
-                        { weekday: "short", month: "short", day: "numeric" },
-                      )
-                    : "N/A"}
-                </div>{" "}
-                <div
-                  style={{
-                    fontFamily: font,
-                    fontSize: 14,
-                    color: M.ink3,
-                    marginTop: 2,
-                  }}
-                >
-                  {nextVisit.serviceType || "Standard service"}
-                </div>
-                {!showNextVisitNote ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowNextVisitNote(true)}
-                    style={{
-                      ...tertiaryPill,
-                      padding: "0 14px",
-                      marginTop: 10,
-                      width: "auto",
-                      border: `1px solid ${M.hairline}`,
-                      fontSize: 14,
-                    }}
-                  >
-                    Needs adjustment?
-                  </button>
-                ) : (
-                  <input
-                    type="text"
-                    value={nextVisitNote}
-                    onChange={(e) => setNextVisitNote(e.target.value)}
-                    maxLength={NEXT_VISIT_NOTE_MAX}
-                    placeholder="Note about next visit adjustment…"
-                    style={{ ...mInput, marginTop: 10 }}
-                  />
-                )}
-              </div>
-            )}
           </div>
           {/* Sticky footer */}
           <div
@@ -22390,7 +22258,7 @@ export function CompletionPanel({
             )}
             {blogPostShown && (
               <div style={{ marginBottom: 12 }}>
-                <label style={labelStyle}>Blog post for the customer</label>{" "}
+                <label style={labelStyle}>Blog</label>{" "}
                 <BlogPostPicker
                   search={searchBlogPosts}
                   suggest={suggestBlogPost}
@@ -23416,7 +23284,7 @@ export function CompletionPanel({
             <div style={{ marginBottom: 8 }}>
               {" "}
               <div style={{ fontSize: 14, color: D.text, marginBottom: 2 }}>
-                Re-entry countdown
+                Re-entry
               </div>{" "}
               <div style={{ fontSize: 14, color: D.muted, marginBottom: 8 }}>
                 What the customer's report counts down before treated areas
@@ -23425,14 +23293,14 @@ export function CompletionPanel({
               {[
                 reentrySeeds.exteriorMinutes > 0 && {
                   key: "exterior",
-                  label: "Exterior (dry-down)",
+                  label: "Outside",
                   value: reentryExtMinutes ?? reentrySeeds.exteriorMinutes,
                   step: 5,
                   onStep: stepReentryExt,
                 },
                 reentrySeeds.interiorMinutes > 0 && {
                   key: "interior",
-                  label: "Interior re-entry",
+                  label: "Inside",
                   value: reentryIntMinutes ?? reentrySeeds.interiorMinutes,
                   step: 15,
                   onStep: stepReentryInt,
@@ -23513,21 +23381,6 @@ export function CompletionPanel({
             </span>{" "}
           </label>{" "}
           <SkipCardChargeSlot {...skipCard.slotProps} noticeStyle={{ fontSize: 14, color: D.muted, margin: "4px 0 8px" }} blockStyle={{ margin: "8px 0" }} />
-          {skipCard.showPayLinkToggle(willInvoice, effectiveSendSms) && (
-            <label style={{ ...checkboxRow, marginLeft: 24 }}>
-              {" "}
-              <input
-                type="checkbox"
-                checked={includePayLink}
-                onChange={(e) => setIncludePayLink(e.target.checked)}
-              />{" "}
-              <span>
-                {includePayLink
-                  ? "Include payment link in the text"
-                  : "Report only — no pay link (paid in person)"}
-              </span>{" "}
-            </label>
-          )}{" "}
           <label style={checkboxRow}>
             {" "}
             <input
@@ -23546,74 +23399,6 @@ export function CompletionPanel({
             inputStyle={inputStyle} hintStyle={{ gridColumn: "1 / -1", fontSize: 14, color: D.muted }}
             margin="-4px 0 12px 30px" request={adminFetch}
           />
-          {/* Next Visit Prompt */}
-          {nextVisit && (
-            <div
-              style={{
-                marginTop: 16,
-                padding: "12px 16px",
-                borderRadius: 10,
-                background: D.card,
-                border: `1px solid ${D.border}`,
-              }}
-            >
-              {" "}
-              <div
-                style={{
-                  fontSize: 12,
-                  fontWeight: 500,
-                  color: D.muted,
-                  marginBottom: 6,
-                }}
-              >
-                Next Scheduled Visit
-              </div>{" "}
-              <div style={{ fontSize: 14, color: D.heading, fontWeight: 500 }}>
-                {nextVisit.date
-                  ? new Date(nextVisit.date + "T00:00:00").toLocaleDateString(
-                      "en-US",
-                      { weekday: "short", month: "short", day: "numeric" },
-                    )
-                  : "N/A"}
-                <span
-                  style={{
-                    fontSize: 12,
-                    color: D.muted,
-                    fontWeight: 400,
-                    marginLeft: 8,
-                  }}
-                >
-                  ({nextVisit.serviceType || "Standard service"})
-                </span>{" "}
-              </div>
-              {!showNextVisitNote ? (
-                <button
-                  onClick={() => setShowNextVisitNote(true)}
-                  style={{
-                    background: "none",
-                    border: "none",
-                    color: D.amber,
-                    fontSize: 12,
-                    cursor: "pointer",
-                    padding: 0,
-                    marginTop: 6,
-                    textDecoration: "underline",
-                  }}
-                >
-                  Needs adjustment?
-                </button>
-              ) : (
-                <input
-                  type="text"
-                  value={nextVisitNote}
-                  onChange={(e) => setNextVisitNote(e.target.value)}
-                  maxLength={NEXT_VISIT_NOTE_MAX}
-                  placeholder="Note about next visit adjustment..."
-                  style={{ ...inputStyle, marginTop: 8, marginBottom: 0 }}
-                />
-              )}
-            </div>
-          )}
           <Visit1TrappingExclusionPrompt service={service} />
         </div>
         {/* Footer */}

@@ -112,8 +112,6 @@ describe('wrapUp key in the context', () => {
     expect(await screen.findByRole('heading', { name: 'Wrap-up' })).toBeTruthy();
     expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
     expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
-    // The fixed text carries no pay link: no row, even on a visit that invoices.
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
     tapRequired();
     const body = await complete(request);
     expect(body).toMatchObject({ ...TODAY, requestReview: true, wrapUpReviewAsk: true });
@@ -131,7 +129,7 @@ describe('wrapUp key in the context', () => {
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Pest Control' } });
     await openSheet(request);
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '35' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Decrease Exterior (dry-down) by 5 minutes' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Decrease Outside by 5 minutes' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'tomorrow_8' } });
     tapRequired();
     const body = await complete(request);

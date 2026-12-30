@@ -505,8 +505,8 @@ describe('the /complete body', () => {
   test('Customer is one line, as on every other service, and the answer tapped is the one sent', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    const line = screen.getByRole('group', { name: 'Customer' });
-    expect(line.textContent).toBe('CustomerHome, spoke with them');
+    const line = screen.getByRole('group', { name: 'Customer home?' });
+    expect(line.textContent).toBe('Customer home?Home, spoke with them');
     fireEvent.click(within(line).getByRole('button'));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
     expect((await completeBody(request)).customerInteraction).toBe('not_home_full_access');

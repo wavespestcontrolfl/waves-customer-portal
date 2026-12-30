@@ -13,7 +13,6 @@ import {
   reviewScheduledForOf,
 } from './completion-review-timing';
 import { completionInvoicePrediction } from './completion-invoice-prediction';
-import { nextVisitNoteFields } from './completion-next-visit-note';
 import { composerHasCustomReviewDays, visitComposerBodyFields, visitComposerProblem } from './visit-followup-composer';
 import {
   GRASS_KEY_SET,
@@ -26,11 +25,6 @@ import {
 
 export { SPOT_FLAG_CHOICES, SPOT_FLAG_NOTE_MAX };
 export const REENTRY_MAX = 1440;
-export const SKIP_CARD_CHARGE_CHOICES = [
-  { key: 'check', label: 'Check' },
-  { key: 'cash', label: 'Cash', adminOnly: true },
-  { key: 'zelle', label: 'Zelle later' },
-];
 export const NON_CHARGEABLE_SKIP_OUTCOMES = Object.freeze(['incomplete', 'inspection_only', 'customer_declined']);
 export const ACTIVE_CARD_HOLD_NOTICE = 'Card hold on this visit — office must release before skipping the saved card.';
 
@@ -38,70 +32,29 @@ export function isChargeableSkipOutcome(visitOutcome) {
   return !NON_CHARGEABLE_SKIP_OUTCOMES.includes(visitOutcome);
 }
 
-export function skipCardChargeChoicesForRole(isAdmin) {
-  return SKIP_CARD_CHARGE_CHOICES.filter((option) => isAdmin || !option.adminOnly);
-}
-
-export function normalizeSkipCardCharge(value, { isAdmin = false } = {}) {
-  const key = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  if (!key) return null;
-  return skipCardChargeChoicesForRole(isAdmin).some((option) => option.key === key) ? key : null;
-}
-
-export function skipCardChargeHelperText(reason) {
-  if (reason === 'zelle') {
-    return 'Sends report + invoice pay link (with Zelle). Skips today\'s saved-card charge only; future visits stay on AutoPay.';
-  }
-  if (reason === 'check' || reason === 'cash') {
-    return `Report only (no pay link) — skips today's saved-card charge and alerts the office to record ${reason}. Future visits stay on AutoPay.`;
-  }
-  return 'Skips today\'s saved-card charge only; future visits stay on AutoPay.';
-}
-
-export function wrapUpShowPayLink({ billing, noPayLink, choice, isAdmin }) {
-  if (!billing.willInvoice || noPayLink || !choice.sendSms || billing.payerBanner) return false;
-  return !(billing.canSkipCardCharge && normalizeSkipCardCharge(choice.skipCardCharge, { isAdmin }));
-}
-
-export function skipCardChargeFields({ canSkipCardCharge, skipCardCharge, isAdmin }) {
-  if (!canSkipCardCharge) return {};
-  const reason = normalizeSkipCardCharge(skipCardCharge, { isAdmin });
-  return reason ? { skipCardCharge: reason } : {};
-}
+// The customer pays another way: the server charges no saved card and texts no pay link.
+export const skipCardChargeFields = ({ canSkipCardCharge, skipCardCharge }) => (canSkipCardCharge && skipCardCharge ? { skipCardCharge: 'other' } : {});
 
 export function derivePanelSkipCardState({
-  service, skipCardCharge, setSkipCardCharge, isAdmin, payerBanner, backfillQuietCloseout, oneTimeRecapOnly, visitOutcome, includePayLink,
+  service, skipCardCharge, setSkipCardCharge, payerBanner, backfillQuietCloseout, oneTimeRecapOnly, visitOutcome,
 }) {
   const activeCardHold = service?.billingLane?.activeCardHold === true;
   const canSkipCardCharge = service?.billingLane?.canSkipCardCharge === true
     && !activeCardHold && !payerBanner && !backfillQuietCloseout && !oneTimeRecapOnly
     && isChargeableSkipOutcome(visitOutcome);
-  const activeSkipCardCharge = canSkipCardCharge ? normalizeSkipCardCharge(skipCardCharge, { isAdmin }) : null;
-  let effectiveIncludePayLink = includePayLink;
-  if (activeSkipCardCharge === 'check' || activeSkipCardCharge === 'cash') effectiveIncludePayLink = false;
-  else if (activeSkipCardCharge === 'zelle') effectiveIncludePayLink = true;
+  const includePayLink = !(canSkipCardCharge && skipCardCharge);
   return {
-    activeCardHold,
-    canSkipCardCharge,
-    activeSkipCardCharge,
-    effectiveIncludePayLink,
-    showPayLinkToggle: (willInvoice, effectiveSendSms) => (
-      Boolean(willInvoice && effectiveSendSms && !oneTimeRecapOnly && !payerBanner && !activeSkipCardCharge)
-    ),
+    includePayLink,
     slotProps: {
       activeCardHold,
       canSkipCardCharge,
       payerBanner,
       showHoldNotice: !oneTimeRecapOnly && visitOutcome === 'completed',
-      value: skipCardCharge,
-      isAdmin,
+      checked: skipCardCharge,
       onChange: setSkipCardCharge,
       noticeClassName: '',
     },
-    submitFields: (willInvoice, effectiveSendSms) => ({
-      includePayLink: activeSkipCardCharge ? effectiveIncludePayLink : (willInvoice && effectiveSendSms ? includePayLink : true),
-      ...skipCardChargeFields({ canSkipCardCharge, skipCardCharge, isAdmin }),
-    }),
+    submitFields: { includePayLink, ...skipCardChargeFields({ canSkipCardCharge, skipCardCharge }) },
   };
 }
 const PHOTO_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -109,7 +62,7 @@ export const ADJUSTED_RANGE_MESSAGE = 'Adjusted time on site must be 1–720 min
 export const REVIEW_TIME_MISSING_MESSAGE = 'Choose a review request time.';
 
 // Will the completion invoice, and who pays: the schedule row's own facts. A confirmed third-party
-// payer gets the banner and no pay-link row.
+// payer gets the banner.
 // `notBilled`: a bait station inspection only, for which the server mints no invoice and charges no card.
 // `backdated`: a backdated closeout charges no card, so there is no card choice to make.
 export function wrapUpBilling(service, notBilled, visitOutcome = 'completed', backdated = false) {
@@ -169,16 +122,6 @@ function reentryFields({ ext, int, seeds }) {
   };
 }
 
-// The pay link a sheet posts. A sheet whose text carries no pay link (`noPayLink`: the pest re-service's
-// fixed text and its report-flow text) posts false whatever the tech does; any other posts the tech's
-// choice only while the visit invoices and the text is on, else true.
-const payLinkPosted = ({ noPayLink, willInvoice, sendSms, includePayLink, skipCardChargeReason }) => {
-  if (noPayLink) return false;
-  if (skipCardChargeReason === 'check' || skipCardChargeReason === 'cash') return false;
-  if (skipCardChargeReason === 'zelle') return true;
-  return willInvoice && sendSms ? includePayLink : true;
-};
-
 // The mark a re-service sheet's Wrap-up puts on a review ask (owner 2026-10-10, "show on"). Only beside
 // requestReview:true, and only where the sheet asks `reviewMarker`.
 const reviewMarkerFields = ({ reviewMarker, willReview }) => (reviewMarker && willReview ? { wrapUpReviewAsk: true } : {});
@@ -205,17 +148,17 @@ export function spotFlagFields(spotFlag) {
 }
 
 // The body fragment. Untouched it is the four customer-text flags the sheets always posted; every
-// other key appears only when the tech changed it (the next-visit note: lib/completion-next-visit-note.js). `adjusted` is the admin's typed minutes ('' for
+// other key appears only when the tech changed it. `adjusted` is the admin's typed minutes ('' for
 // anyone else): blank sends nothing (the server measures check-in to Complete), a number overrides.
 // `backdated` (hooks/useBackdate.js): the caller has the text off already; a blank time is then unknown, and no follow-up text rides.
-export function wrapUpFields({ backdated, sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit, spotFlag, composerMeta, reviewCustomNote, reviewDelayDays, reviewFollowupCount, followups, canSkipCardCharge = false, skipCardCharge = null, isAdmin = false }) {
+export function wrapUpFields({ backdated, sendSms, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, spotFlag, composerMeta, reviewCustomNote, reviewDelayDays, reviewFollowupCount, followups, canSkipCardCharge = false, skipCardCharge = false }) {
   const timing = { willReview, reviewTiming, reviewCustomAt };
-  const skipFields = skipCardChargeFields({ canSkipCardCharge, skipCardCharge, isAdmin });
-  const skipCardChargeReason = skipFields.skipCardCharge || null;
+  const skipFields = skipCardChargeFields({ canSkipCardCharge, skipCardCharge });
   return {
     ...(backdated ? { backfill: true } : {}),
     sendCompletionSms: sendSms,
-    includePayLink: payLinkPosted({ noPayLink, willInvoice, sendSms, includePayLink, skipCardChargeReason }),
+    // The link goes with every bill, except where the sheet's text carries none or the customer pays another way.
+    includePayLink: !noPayLink && !skipFields.skipCardCharge,
     requestReview: willReview,
     ...skipFields,
     ...reviewOptOutFields({ firstAsk, willReview, reviewOptOutReason }),
@@ -223,7 +166,6 @@ export function wrapUpFields({ backdated, sendSms, includePayLink, willInvoice, 
     ...timingFields(timing, omitAutoTiming),
     ...completionTimeOnSiteBody({ backfill: backdated === true, typedMinutes: adjusted, adjustedMinutes: adjusted, elapsed: '', preparing: true }),
     ...reentryFields({ ext, int, seeds }),
-    ...nextVisitNoteFields({ nextVisitNote, nextVisit }),
     ...spotFlagFields(spotFlag),
     ...visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly: false, allowFollowups: !backdated, reviewCustomNote, reviewDelayDays, reviewFollowupCount, followups }),
   };
@@ -294,11 +236,10 @@ export function exclusionQuoteHref(service) {
   return `/admin/pipeline?${params.toString()}`;
 }
 
-function footerWarningsOf({ choice = {}, willReview, suppression, willInvoice, payerBanner }) {
+function footerWarningsOf({ choice = {}, willReview, suppression }) {
   const warnings = [];
   if (choice.sendSms === false) warnings.push('Completion text is OFF');
   if (!willReview && !suppression) warnings.push('Review ask is OFF');
-  if (willInvoice && choice.sendSms && !payerBanner && choice.includePayLink === false) warnings.push('Pay link is OFF');
   return warnings;
 }
 

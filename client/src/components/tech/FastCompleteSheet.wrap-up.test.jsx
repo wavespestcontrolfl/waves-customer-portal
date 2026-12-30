@@ -186,16 +186,12 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Quarterly Pest Control' } });
     await openSheet(request);
     await expandWrapUp();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Include payment link' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Needs adjustment?' }));
-    fireEvent.change(screen.getByLabelText('Next visit adjustment note'), { target: { value: 'Gate code changed' } });
     await generate();
     expect(wrapUpHeading()).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: 'Include payment link' })).toBeNull();
     const body = await send(request);
     expect(body).toMatchObject({
-      includePayLink: false, requestReview: true, reviewTiming: 'customer_requested', nextVisitAdjustmentNote: 'Gate code changed', nextVisitId: 'svc-2',
+      includePayLink: true, requestReview: true, reviewTiming: 'customer_requested',
     });
   });
 
@@ -205,29 +201,14 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     await openSheet(request);
     await expandWrapUp();
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '40' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Increase Exterior (dry-down) by 5 minutes' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Include payment link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Increase Outside by 5 minutes' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
-    expect(await screen.findByText('Thu, Nov 5')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Needs adjustment?' })).toBeTruthy();
     await generate();
     const body = await send(request);
     expect(body).toMatchObject({
-      sendCompletionSms: true, includePayLink: false, requestReview: true, reviewTiming: 'customer_requested', reviewDelayMinutes: 0, reviewScheduledFor: null,
+      sendCompletionSms: true, includePayLink: true, requestReview: true, reviewTiming: 'customer_requested', reviewDelayMinutes: 0, reviewScheduledFor: null,
       timeOnSite: 40, reentryExteriorMinutes: 35,
     });
-    expect(body).not.toHaveProperty('nextVisitAdjustmentNote');
-  });
-
-  test('a note typed under the next visit rides the body with the id of the visit shown', async () => {
-    const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Quarterly Pest Control' } });
-    await openSheet(request);
-    await expandWrapUp();
-    fireEvent.click(await screen.findByRole('button', { name: 'Needs adjustment?' }));
-    fireEvent.change(screen.getByLabelText('Next visit adjustment note'), { target: { value: 'Gate code changed' } });
-    await generate();
-    const body = await send(request);
-    expect(body).toMatchObject({ nextVisitAdjustmentNote: 'Gate code changed', nextVisitId: 'svc-2' });
   });
 
   test('picking another timing and back to Automatic posts no reviewTiming, as before', async () => {
@@ -280,7 +261,6 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     await openSheet(request, { ...RESERVICE_SERVICE, estimatedPrice: 95, createInvoiceOnComplete: true });
     expect(wrapUpHeading()).toBeTruthy();
     expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
     await generate();
     const body = await send(request);
     expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: false, requestReview: true, wrapUpReviewAsk: true });
