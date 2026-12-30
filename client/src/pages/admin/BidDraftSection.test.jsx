@@ -46,6 +46,26 @@ it("reads only the files left on the list, and shows the draft when the read is 
   expect(screen.queryByRole("button", { name: "Draft" })).not.toBeInTheDocument();
 });
 
+it("keeps an added file on the list when its read fails, and drops it when one succeeds", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  show({ status: "none", files: FILES });
+  fireEvent.change(screen.getByLabelText("Bid files"), { target: { files: [new File(["%PDF-"], "scope.pdf", { type: "application/pdf" })] } });
+  let next = { status: "failed", files: FILES, error: "The files could not be read. Try again." };
+  adminFetch.mockImplementation((_path, { method } = {}) => reply(method === "POST" ? { ok: true } : { draft: next }));
+  const names = () => adminFetch.mock.calls.filter(([, o]) => o?.method === "POST").at(-1)[1].body.getAll("files").map((file) => file.name);
+  fireEvent.click(screen.getByRole("button", { name: "Draft" }));
+  await screen.findByRole("status");
+  await vi.advanceTimersByTimeAsync(4100);
+  expect(await screen.findByText("scope.pdf")).toBeInTheDocument();
+  next = ready();
+  fireEvent.click(screen.getByRole("button", { name: "Draft" }));
+  await screen.findByRole("status");
+  expect(names()).toEqual(["scope.pdf"]);
+  await vi.advanceTimersByTimeAsync(4100);
+  expect(await screen.findByRole("tab", { name: "Missing 2" })).toBeInTheDocument();
+  expect(screen.queryByText("scope.pdf")).not.toBeInTheDocument();
+});
+
 it("offers Draft again when a new file came in, and warns about a file that was added by hand", () => {
   show(ready({ files: [...FILES, { id: "a9", name: "addendum.pdf" }], documents: [{ name: "rfq.pdf", pages: 14, attachment_ids: ["a1"] }, { name: "scope.pdf", pages: 2, attachment_ids: [] }], rules: [{ label: "Turn in", value: "Online", document: 2, page: 1 }] }));
   expect(screen.getByRole("button", { name: "Draft" })).toBeInTheDocument();
@@ -124,17 +144,23 @@ it("never replaces newer typing with the reply to an older save, and saves in or
   expect(onDirtyChange).toHaveBeenLastCalledWith(true);
 });
 
-it("locks a price while it saves, and shows a failed save where it was typed", async () => {
-  show(ready());
+it("locks a price and its dialog while it saves, and shows a failed save where it was typed", async () => {
+  const onDirtyChange = show(ready());
   fireEvent.click(screen.getByRole("button", { name: "Price: Price per visit" }));
   fireEvent.change(screen.getByLabelText("Dollars"), { target: { value: "90" } });
   let fail;
   adminFetch.mockImplementation(() => new Promise((resolve) => { fail = () => resolve({ ok: false, json: async () => ({ error: "Not saved." }) }); }));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.getByLabelText("Dollars")).toBeDisabled());
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /close/i }));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   fail();
   expect(await within(screen.getByRole("dialog")).findByText("Not saved.")).toBeInTheDocument();
   expect(screen.getByLabelText("Dollars")).toHaveValue("90");
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /close/i }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false);
 });
 
 it("checks the kit again when the due date moves, and keeps unsaved typing", async () => {

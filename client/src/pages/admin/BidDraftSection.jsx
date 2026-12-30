@@ -128,14 +128,17 @@ function Rules({ rows, documents }) {
   );
 }
 
-// The field locks while it saves, so a change made meanwhile cannot be lost when the reply closes it.
-function WriteDialog({ row, busy, error, onClose, onSave }) {
+// The field locks and the dialog stays open while it saves, so neither a change made meanwhile nor a failed save loses the text.
+function WriteDialog({ row, busy, error, onClose, onSave, onDirty }) {
   const [value, setValue] = useState("");
+  const typed = Boolean(value.trim());
+  useEffect(() => { onDirty("write", typed); return () => onDirty("write", false); }, [onDirty, typed]);
+  const close = () => { if (!busy) onClose(); };
   const price = row.step === "price";
-  const ready = price ? PRICE.test(value.trim()) : Boolean(value.trim());
+  const ready = price ? PRICE.test(value.trim()) : typed;
   return (
-    <Dialog open onClose={onClose} size="sm">
-      <DialogHeader onClose={onClose}><DialogTitle>{row.name}</DialogTitle></DialogHeader>
+    <Dialog open onClose={close} size="sm">
+      <DialogHeader onClose={close}><DialogTitle>{row.name}</DialogTitle></DialogHeader>
       <DialogBody>
         <Field id="bid-draft-write" label={price ? "Dollars" : "Answer"}>
           {price
@@ -228,6 +231,12 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
   const reading = draft.status === "reading";
   useEffect(() => { setDraft(initial); }, [initial]);
   usePoll(bidId, reading, setDraft);
+  // Added files stay on the list until a read of them succeeds, so trying again after a failure reads them too.
+  const wasReading = useRef(reading);
+  useEffect(() => {
+    if (wasReading.current && draft.status === "ready") files.clear();
+    wasReading.current = reading;
+  }, [reading]);
   const onDirty = useCallback((id, dirty) => {
     if (dirty) dirtyIds.current.add(id); else dirtyIds.current.delete(id);
     onDirtyChange(dirtyIds.current.size > 0);
@@ -255,7 +264,6 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
     files.emailed.forEach((file) => form.append("attachment_ids", file.id));
     files.added.forEach((file) => form.append("files", file));
     await draftApi(bidId, "", { method: "POST", body: form });
-    files.clear();
     setDraft((cur) => ({ ...cur, status: "reading", error: null }));
   });
   const save = (id, value) => run(async () => {
@@ -269,7 +277,7 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
       <DraftFiles files={files} reading={reading} busy={busy} onDraft={start} />
       {problem && !writing && <ActionFeedback error className="mb-3">{problem}</ActionFeedback>}
       {draft.missing && <div hidden={reading}><DraftTabs draft={draft} busy={busy} onWrite={(row) => { setError(""); setWriting(row); }} onSave={save} onDirty={onDirty} /></div>}
-      {writing && <WriteDialog row={writing} busy={busy} error={error} onClose={() => setWriting(null)} onSave={save} />}
+      {writing && <WriteDialog row={writing} busy={busy} error={error} onClose={() => setWriting(null)} onSave={save} onDirty={onDirty} />}
     </section>
   );
 }
