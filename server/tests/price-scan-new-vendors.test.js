@@ -320,6 +320,58 @@ describe('shopify fetchCandidate link sources and weight', () => {
     expect(page.urls.some((u) => /suggest\.json/.test(u))).toBe(false);
   });
 
+  test('links from the page menu only -> the predictive search is asked too', async () => {
+    const suggest = { resources: { results: { products: [{ handle: 'acelepryn-g-insecticide-grub-and-armyworm-control' }] } } };
+    const page = pageWith({ dom: ['/products/shop-shipping-saver'], suggest });
+    expect(await shopify.fetchCandidate(page, vendor, product)).toMatchObject({ price: 155.99, quantity: '25 lb' });
+    expect(page.urls.some((u) => /suggest\.json/.test(u))).toBe(true);
+  });
+
+  test('a real listing under another handle still counts when the search data fails', async () => {
+    const page = { ...pageWith({ dom: ['/products/syngenta-grub-control'] }), goto: async (u) => ({ status: () => (/suggest\.json/.test(u) ? 503 : 200) }) };
+    expect(await shopify.fetchCandidate(page, vendor, product)).toMatchObject({ price: 155.99, quantity: '25 lb' });
+  });
+
+  test('a human check at any step ends the store: no other page is opened', async () => {
+    const blocked = Object.assign(new Error('showed a human check'), { code: 'VENDOR_BLOCKED' });
+    for (const [where, last] of [[/suggest\.json/, 2], [/\/products\//, 2]]) {
+      const page = pageWith({ dom: where.test('/products/') ? ['/products/acelepryn-g-a', '/products/acelepryn-g-b'] : ['/products/syngenta-grub-control'] });
+      const open = page.goto;
+      page.goto = async (u) => { await open(u); if (where.test(u)) throw blocked; };
+      await expect(shopify.fetchCandidate(page, vendor, product)).rejects.toBe(blocked);
+      expect(page.urls).toHaveLength(last);
+    }
+  });
+
+  test.each([['answers 403', 403, null], ['answers 429', 429, null], ['shows a human check', 200, { botCheckTitle: 'Just a moment...' }]])('a store that %s is left alone for the rest of the run', async (_name, status, check) => {
+    const run = {}; // the browser context the pages of one run share
+    const page = pageWith({ dom: ['/products/syngenta-grub-control'] });
+    const { goto, evaluate } = page;
+    const atSearch = () => /suggest\.json/.test(page.urls[page.urls.length - 1]);
+    Object.assign(page, { context: () => run, goto: async (u) => { await goto(u); return { status: () => (atSearch() ? status : 200) }; }, evaluate: async () => (check && atSearch() ? check : evaluate()) });
+    await expect(shopify.fetchCandidate(page, vendor, product)).rejects.toMatchObject({ code: 'VENDOR_BLOCKED' });
+    expect(page.urls).toHaveLength(2);
+    await expect(shopify.fetchCandidate(page, vendor, product)).rejects.toMatchObject({ code: 'VENDOR_BLOCKED' });
+    expect(page.urls).toHaveLength(2); // the next product opened nothing
+  });
+
+  test('our product in another size is kept when the search data fails', async () => {
+    const page = { ...pageWith({ dom: ['/products/syngenta-grub-control'] }), goto: async (u) => ({ status: () => (/suggest\.json/.test(u) ? 503 : 200) }) };
+    const found = await shopify.fetchCandidate(page, vendor, { ...product, quantity: '50 lb', packSizeValue: null });
+    expect(found.other_packs).toEqual([expect.objectContaining({ price: 155.99, quantity: '25 lb' })]);
+  });
+
+  test('a listing priced $0 is no price', async () => {
+    const free = { ...data(), variants: data().variants.map((v) => ({ ...v, price: 0 })) };
+    const page = { ...pageWith({ dom: ['/products/acelepryn-g-insecticide-grub-and-armyworm-control'] }), evaluate: async () => JSON.stringify(free) };
+    expect(await shopify.fetchCandidate(page, vendor, product)).toBeNull();
+  });
+
+  test('menu links do not hide a search that failed: it is a failed read, not "no match"', async () => {
+    const page = { ...pageWith({ dom: ['/products/shop-shipping-saver'] }), evaluate: async () => 'not a product', goto: async (u) => ({ status: () => (/suggest\.json/.test(u) ? 503 : 200) }) };
+    await expect(shopify.fetchCandidate(page, vendor, product)).rejects.toThrow('503');
+  });
+
   test('no DOM links -> falls back to the predictive-search handles', async () => {
     const suggest = { resources: { results: { products: [{ handle: 'acelepryn-g-insecticide-grub-and-armyworm-control' }] } } };
     const page = pageWith({ dom: [], suggest });
