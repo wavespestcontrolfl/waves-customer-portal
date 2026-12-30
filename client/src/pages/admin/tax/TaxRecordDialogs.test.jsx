@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { EquipmentTab, MileageTab } from '../TaxPage.jsx';
-import { RuleDialog } from './TaxRecordDialogs.jsx';
+import { EditRule } from './TaxRecordDialogs.jsx';
 
 let sent;
 const equipment = [{ id: 'e1', name: 'Sprayer', makeModel: 'S-100', assetCategory: 'equipment', purchaseDate: '2026-08-29', purchaseCost: 1000, currentBookValue: 0, accumulatedDepreciation: 1000, depreciationMethod: 'section_179', usefulLifeYears: 7, businessUsePct: 100, businessUseConfirmed: true, active: true }];
@@ -61,7 +61,10 @@ it('only a trip typed in by hand opens, and Delete asks first', async () => {
 
 const kinds = [{ value: 'expense', label: 'Business' }, { value: 'personal', label: 'Personal' }];
 const rule = { id: 'r1', pattern: 'wawa', kind: 'expense', category_id: 'c1', priority: 10, note: null, source: 'owner' };
-const openRule = (over) => render(<RuleDialog rule={{ ...rule, ...over }} kinds={kinds} categories={[{ id: 'c1', name: 'Fuel' }]} onClose={() => {}} onSaved={() => {}} />);
+const openRule = (over) => {
+  render(<EditRule rule={{ ...rule, ...over }} kinds={kinds} categories={[{ id: 'c1', name: 'Fuel' }]} onSaved={() => {}} />);
+  press('Edit rule wawa');
+};
 
 it('a rule that stops being a business one drops its category', async () => {
   openRule();

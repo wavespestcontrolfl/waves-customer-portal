@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useState } from "react";
+import { Button } from "../../../components/ui";
 import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
 import { adminFetch } from "../../../lib/adminFetch";
 import { formatETDateOnly } from "../../../lib/timezone";
@@ -30,7 +31,7 @@ const EQUIPMENT_FIELDS = [
 const LIFE = { key: "usefulLifeYears", label: "Recovery life", required: true, options: options([["3", "3-year"], ["5", "5-year"], ["7", "7-year"]]) };
 const BUSINESS_USE = { key: "businessUsePct", label: "Business use (%)", type: "number", required: true };
 
-export function EquipmentDialog({ item, onClose, onSaved }) {
+function EquipmentDialog({ item, onClose, onSaved }) {
   const [initial] = useState(() => ({
     ...Object.fromEntries([...EQUIPMENT_FIELDS, LIFE, BUSINESS_USE].map(({ key }) => [key, text(item[key])])),
     purchaseDate: text(item.purchaseDate).slice(0, 10),
@@ -55,7 +56,7 @@ const TRIP_FIELDS = [
   { key: "purpose", label: "Trip purpose", required: true, options: options([["business", "Business"], ["personal", "Personal"], ["commute", "Commute"]]) },
 ];
 
-export function TripDialog({ trip, onClose, onSaved }) {
+function TripDialog({ trip, onClose, onSaved }) {
   const { ask, dialog } = useAdminDialogs(trip);
   const [initial] = useState(() => ({
     ...Object.fromEntries(TRIP_FIELDS.map(({ key }) => [key, text(trip[key])])),
@@ -73,7 +74,7 @@ export function TripDialog({ trip, onClose, onSaved }) {
 }
 
 // `kinds`: the words of the Add rule form.
-export function RuleDialog({ rule, kinds, categories, onClose, onSaved }) {
+function RuleDialog({ rule, kinds, categories, onClose, onSaved }) {
   const { ask, dialog } = useAdminDialogs(rule);
   const builtIn = rule.source === "seed";
   const [initial] = useState(() => ({
@@ -99,3 +100,24 @@ export function RuleDialog({ rule, kinds, categories, onClose, onSaved }) {
       save={save} remove={builtIn ? undefined : remove} onClose={onClose} onSaved={onSaved}>{dialog}</SourceDialog>
   );
 }
+
+// The Edit button of a row, with the form it opens.
+function EditButton({ name, disabled, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button type="button" variant="ghost" className="min-w-11" aria-label={`Edit ${name}`} disabled={disabled} onClick={() => setOpen(true)}>Edit</Button>
+      {open && children(() => setOpen(false))}
+    </>
+  );
+}
+export const EditEquipment = ({ item, disabled, onSaved }) => (
+  <EditButton name={item.name} disabled={disabled}>{(close) => <EquipmentDialog item={item} onClose={close} onSaved={onSaved} />}</EditButton>
+);
+// The tracker would bring its own trip back, so only one typed in by hand opens.
+export const EditTrip = ({ trip, disabled, onSaved }) => trip.source === "manual" && (
+  <EditButton name={`trip on ${formatETDateOnly(trip.tripDate)}`} disabled={disabled}>{(close) => <TripDialog trip={trip} onClose={close} onSaved={onSaved} />}</EditButton>
+);
+export const EditRule = ({ rule, disabled, ...form }) => (
+  <EditButton name={`rule ${rule.pattern}`} disabled={disabled}>{(close) => <RuleDialog rule={rule} onClose={close} {...form} />}</EditButton>
+);

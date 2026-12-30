@@ -45,7 +45,7 @@ import { taxSlides } from "./tax-slides";
 import ReturnTab from "./tax/ReturnTab";
 import SalesTaxTab from "./tax/SalesTaxTab";
 import Form1099Tab from "./tax/Form1099Tab";
-import { EquipmentDialog, TripDialog } from "./tax/TaxRecordDialogs";
+import { EditEquipment, EditTrip } from "./tax/TaxRecordDialogs";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 import KeptRows from "../../components/admin/KeptRows";
 import KeptRoom from "../../components/KeptRoom";
@@ -490,7 +490,6 @@ const blankEquipment = () => ({
 
 export function EquipmentTab() {
   const [vehicle, setVehicle] = useState(null);
-  const [editing, setEditing] = useState(null);
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
@@ -576,7 +575,6 @@ export function EquipmentTab() {
     .reduce((s, e) => s + e.accumulatedDepreciation, 0);
   return (
     <div>
-      {editing && <EquipmentDialog item={editing} onClose={() => setEditing(null)} onSaved={reload} />}
       {vehicle && (
         <VehicleUseDialog vehicle={vehicle} onCancel={() => setVehicle(null)} onSave={confirmVehicleUse} />
       )}
@@ -848,7 +846,7 @@ export function EquipmentTab() {
                 e.assetCategory === "vehicle" && e.businessUseConfirmed && e.luxuryAutoExempt
                   && `${e.businessUsePct}% business · §280F-exempt`,
               ]}
-              right={<RowValue>{fmtM(e.currentBookValue)}</RowValue>}
+              right={<div className="text-right"><RowValue>{fmtM(e.currentBookValue)}</RowValue><div><EditEquipment item={e} disabled={!!pendingAction} onSaved={reload} /></div></div>}
             >
               {e.assetCategory === "vehicle" && !(e.businessUseConfirmed && e.luxuryAutoExempt) && (
                 <Button
@@ -861,7 +859,6 @@ export function EquipmentTab() {
                   Confirm for depreciation
                 </Button>
               )}
-              <Button type="button" variant="ghost" className="mt-2 min-w-11" aria-label={`Edit ${e.name}`} disabled={!!pendingAction} onClick={() => setEditing(e)}>Edit</Button>
             </ListRow>
           ))}
         </MoneySectionCard>
@@ -2129,7 +2126,6 @@ export function MileageTab() {
   const [selected, setSelected] = useState(() => new Set());
   const { ask, dialog, inform } = useAdminDialogs(selected);
   const [classifying, setClassifying] = useState(false);
-  const [editing, setEditing] = useState(null);
   // Field names are POST /admin/tax/mileage's own: the form is the body.
   const [form, setForm] = useState({
     tripDate: etDateString(),
@@ -2241,7 +2237,6 @@ export function MileageTab() {
   return (
     <div>
       {dialog}
-      {editing && <TripDialog trip={editing} onClose={() => setEditing(null)} onSaved={load} />}
       <MileageTotals read={totals} />
       {/* Classification review bar */}
       <div
@@ -2519,11 +2514,7 @@ export function MileageTab() {
                     {fmtM(e.deductionAmount ?? e.deduction_amount)}
                   </TD>
                   <TD data-label="Source" className="max-[1100px]:col-span-2">
-                    <Badge tone="neutral">{humanize(e.source || "manual")}</Badge>
-                    {/* the tracker would bring its own trip back, so only a typed one opens */}
-                    {e.source === "manual" && (
-                      <Button type="button" variant="ghost" className="ml-2 min-w-11" aria-label={`Edit trip on ${fmtD(e.tripDate)}`} disabled={!!pendingAction} onClick={() => setEditing(e)}>Edit</Button>
-                    )}
+                    <Badge tone="neutral">{humanize(e.source || "manual")}</Badge> <EditTrip trip={e} disabled={!!pendingAction} onSaved={load} />
                   </TD>
                 </TR>
               ))}
@@ -3083,7 +3074,6 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState(null);
-  const [editing, setEditing] = useState(null);
   const busyRef = useRef(false);
 
   const load = useCallback(() => {
