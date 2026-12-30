@@ -3,8 +3,9 @@ const { randomUUID } = require('node:crypto');
 const migration = require('../models/migrations/20261230020000_count_texted_and_misfiled_ad_leads');
 const numbers = require('../config/twilio-numbers');
 
+const SKIP = !process.env.DATABASE_URL;
 const LEAD = '28be8979-8a10-40ac-8d73-1c63fa89e530';
-(process.env.DATABASE_URL ? describe : describe.skip)('the ad leads the report missed', () => {
+(SKIP ? describe.skip : describe)('the ad leads the report missed', () => {
   let knex;
   let trx;
   beforeAll(() => { knex = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } }); });
