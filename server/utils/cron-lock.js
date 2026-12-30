@@ -187,6 +187,21 @@ async function recordJobEnd(jobName, startedAtMs, error, conn) {
   }
 }
 
+// Runs a lease-free job and records how it ended. The error still reaches the
+// caller, which logs it.
+async function runWithHealth(jobName, task) {
+  const startedAtMs = Date.now();
+  let result;
+  try {
+    result = await task();
+  } catch (err) {
+    await recordLeaseFreeJobEnd(jobName, startedAtMs, err);
+    throw err;
+  }
+  await recordLeaseFreeJobEnd(jobName, startedAtMs, null);
+  return result;
+}
+
 // Health for a lease-free job (an atomically claimed queue that runs on every
 // replica: cron-lock does not wrap those). There is no 'running' write, and
 // the end write is fenced: a failure always records, and a success never
@@ -757,4 +772,4 @@ async function settleDeadRunningJobs() {
   return settled;
 }
 
-module.exports = { runExclusive, holdLockSlot, isLocked, lockHeldByAnySession, recordJobStart, recordJobEnd, recordLeaseFreeJobEnd, recordMissedTick, settleDeadRunningJobs, interruptCountFromError, DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS, wasLockSkipped, sanitizeJobError, getHeldConnection };
+module.exports = { runExclusive, holdLockSlot, isLocked, lockHeldByAnySession, recordJobStart, recordJobEnd, recordLeaseFreeJobEnd, runWithHealth, recordMissedTick, settleDeadRunningJobs, interruptCountFromError, DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS, wasLockSkipped, sanitizeJobError, getHeldConnection };
