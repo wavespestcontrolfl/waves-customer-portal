@@ -250,6 +250,7 @@ Every migrated page must deliberately render:
 Use the [admin QA commands and evidence paths](../development.md#admin-ui-checks) for the shell, shared controls and catalog.
 
 - Add `// admin-ui-standard: v1` within the first 15 lines of each converted JS or JSX file. `client/src/__tests__/admin-ui-standard-guard.test.js` checks marked files for retired variants, red fills, native popups and search patterns.
+- `scripts/check-static-ratchets.js` compares each changed staff screen with main, before a push and in CI. It blocks a new em dash, emoji, inline text under 14px, yellow or amber box, `secondary` or `danger` button, browser pop-up, or sentence under a label. Old ones may stay until their screen is cleaned up. To keep a sentence these rules allow, write `admin-ui-keep: safety` (or `error`, `warning`, `money`, `confirm`) in a comment on the line above.
 - Add migrated files to `MIGRATED_ADMIN_FILES` in `client/src/__tests__/admin-waves-theme-guard.test.js` for color, SVG, text size and dark-mode checks. These tests cover their listed files and patterns. Verify rendered behavior separately.
 - Run `node scripts/qa/admin-header-actions.cjs` for shared header or slider changes. Check short and overflowing rows, selection at both ends, one/two/many actions and both themes. Inspect the affected page as well.
 

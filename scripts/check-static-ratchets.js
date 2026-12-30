@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Fast plain-Node pre-push static ratchet check (~0.1s incremental, zero external deps).
- * Enforces the 2 pure-static shared source-scan ratchets against committed git blobs
- * at `--head` using the exact same pure matchers as their CI Jest suites:
- *   1. internal-compat-shim (scripts/lib/compat-shim-scan.js)
- *   2. admin-alert-raw-callsite (scripts/lib/admin-alert-scan.js)
+ * Fast plain-Node static ratchet check (~0.1s incremental) of committed git blobs at `--head`.
+ * Runs before each push and in the CI `gates` job:
+ *   1. internal-compat-shim (scripts/lib/compat-shim-scan.js), against its baseline file
+ *   2. admin-alert-raw-callsite (scripts/lib/admin-alert-scan.js), against its baseline file
+ *   3. admin-ui (scripts/lib/admin-ui-scan.js), against the same file on main. It has no baseline file: a cleanup lowers
+ *      the count by itself, and a change is never blamed for what main already has. Needs @babel/parser (npm ci).
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,13 +14,14 @@ const { execFileSync } = require('node:child_process');
 const { isExcludedSource, scanSource, compareAgainstBaseline } = require('./lib/compat-shim-scan');
 const { reportOutcome } = require('./lib/check-outcome');
 const { ADMIN_ALERT_SKIP_DIRS, ADMIN_ALERT_EXCLUDED, countRawNotifyCalls } = require('./lib/admin-alert-scan');
+const { RULES: ADMIN_UI_RULES, isAdminUiFile, addedAdminUi } = require('./lib/admin-ui-scan');
 
 const COMPAT_BASELINE = 'scripts/compat-shim-baseline.json';
 const ADMIN_ALERT_BASELINE = 'server/tests/fixtures/admin-alert-raw-callsites.json';
 const ALL_BASELINES = new Set([COMPAT_BASELINE, ADMIN_ALERT_BASELINE]);
 
 const normalizeLf = (text) => text.replace(/\r\n/g, '\n');
-const MATCHER_FILES = ['scripts/lib/compat-shim-scan.js', 'scripts/lib/admin-alert-scan.js'];
+const MATCHER_FILES = ['scripts/lib/compat-shim-scan.js', 'scripts/lib/admin-alert-scan.js', 'scripts/lib/admin-ui-scan.js'];
 const LOADED_MATCHER_TEXT = new Map(
   MATCHER_FILES.map((rel) => [rel, normalizeLf(fs.readFileSync(path.resolve(__dirname, '..', rel), 'utf8'))]),
 );
@@ -148,6 +150,23 @@ function checkAdminAlerts(blobs, files) {
   return out;
 }
 
+function checkAdminUi(cwd, mergeBase, head, entries) {
+  const pairs = entries.map(({ status, oldPath, newPath }) => ({
+    before: isAdminUiFile(oldPath) && !/^[AC]/.test(status) ? oldPath : null,
+    after: isAdminUiFile(newPath) && status !== 'D' ? newPath : null,
+  })).filter(({ before, after }) => before || after);
+  if (pairs.length === 0) return [];
+  const was = batchReadBlobs(cwd, mergeBase, pairs.map((pair) => pair.before));
+  const now = batchReadBlobs(cwd, head, pairs.map((pair) => pair.after));
+  try {
+    return addedAdminUi(pairs.map(({ before, after }) => ({
+      file: after || before, before: was.get(before) ?? null, after: now.get(after) ?? null,
+    }))).map(({ file, rule, was: old, lines }) => `[admin-ui] ${file}: ${ADMIN_UI_RULES[rule]}. ${lines.length} now, ${old} on main (lines ${lines.join(', ')})`);
+  } catch (err) {
+    return [`[admin-ui] could not check the staff screens (${err.message.split('\n')[0]}). Fix the file, or run npm ci if a package is missing`];
+  }
+}
+
 function classifyDiffEntries(entries) {
   const changedFiles = [];
   const deletedFiles = [];
@@ -189,14 +208,16 @@ function runStaticRatchets({ cwd, base, head }) {
   if (entries.length === 0) return { ok: true, skipped: true, failures: [] };
   const { changedFiles, deletedFiles, needFullScan } = classifyDiffEntries(entries);
   const rawTargets = needFullScan ? gitStrict(cwd, ['ls-tree', '-r', '-z', '--name-only', head, '--', 'server', 'client/src']).split('\0').filter(Boolean) : changedFiles;
+  const adminUi = checkAdminUi(cwd, mergeBase, head, entries);
   const targetFiles = rawTargets.filter((rel) => isCompatSource(rel) || isServerJs(rel, ADMIN_ALERT_SKIP_DIRS));
-  if (!needFullScan && deletedFiles.length === 0 && targetFiles.length === 0) return { ok: true, skipped: true, failures: [] };
+  if (!needFullScan && deletedFiles.length === 0 && targetFiles.length === 0) return { ok: adminUi.length === 0, skipped: adminUi.length === 0, failures: adminUi };
   const blobs = batchReadBlobs(cwd, head, [...MATCHER_FILES, ...ALL_BASELINES, ...targetFiles]);
   const matcherErrors = checkMatcherParity(blobs, deletedFiles, head);
   if (matcherErrors.length > 0) return { ok: false, skipped: false, failures: matcherErrors };
   const failures = [
     ...checkCompatShims(blobs, targetFiles),
     ...checkAdminAlerts(blobs, targetFiles),
+    ...adminUi,
   ];
   return { ok: failures.length === 0, skipped: false, failures };
 }
