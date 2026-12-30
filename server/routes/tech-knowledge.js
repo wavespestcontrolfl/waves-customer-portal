@@ -21,6 +21,7 @@ const { approvedPhotos, approvedPhotosOf } = require('../services/pest-id-photos
 const { productDocumentUrl, readDocument } = require('../services/product-document-cache');
 const { GUIDE_PATHS, loadLawnGuides } = require('../services/lawn-guides');
 const { palmTypesGuide } = require('../services/tree-shrub-field-guide');
+const { filmVisitGuide } = require('../services/film-visit-guide');
 
 const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
 const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
@@ -52,7 +53,7 @@ async function loadReferenceArticles() {
       tags: typeof row.tags === 'string' ? safeJsonArray(row.tags) : (Array.isArray(row.tags) ? row.tags : []),
       updatedAt: row.updated_at || null,
     }))
-    .concat(palmTypesGuide());
+    .concat(palmTypesGuide(), filmVisitGuide());
 }
 
 function safeJsonArray(raw) {

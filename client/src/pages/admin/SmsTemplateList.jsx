@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Badge, Button, Card, SearchInput, Switch, cn } from "../../components/ui";
+import { byName } from "../../lib/by-name";
 import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 
 const plain = (value) => String(value || "").toLowerCase().replace(/[-_]+/g, " ");
@@ -17,14 +18,14 @@ export function matchesSearch(search, fields) {
   return plain(search).split(/\s+/).every((word) => text.includes(word));
 }
 
-// The groups in the order a customer meets them. A category not listed here still shows, after these.
+// The groups in the order a customer meets them, A to Z inside each. A category not listed here still shows, after these.
 const GROUP_ORDER = ["leads", "estimates", "appointments", "visits", "billing", "plans", "marketing", "hiring"];
 const SWITCHED_OFF = "Switched off";
 
 function byGroup(templates, groupOf) {
   const others = [...new Set(templates.map(groupOf))].filter((name) => name !== SWITCHED_OFF).sort();
   return [...new Set([...GROUP_ORDER.map(categoryLabel), ...others, SWITCHED_OFF])]
-    .map((name) => [name, templates.filter((t) => groupOf(t) === name)])
+    .map((name) => [name, templates.filter((t) => groupOf(t) === name).sort(byName)])
     .filter(([, rows]) => rows.length);
 }
 

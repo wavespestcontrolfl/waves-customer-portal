@@ -776,6 +776,7 @@ describe('CareersOfferPage — open state', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Accept and sign' }));
     } else {
       fireEvent.click(await screen.findByRole('button', { name: 'Decline' }));
+      expect(screen.getByText('Decline this offer? This also withdraws your application.')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Yes, decline' }));
     }
     expect(await screen.findByText(text)).toBeInTheDocument();

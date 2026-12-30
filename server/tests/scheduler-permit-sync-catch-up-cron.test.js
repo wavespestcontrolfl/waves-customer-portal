@@ -34,6 +34,7 @@ jest.mock('../services/intelligence-bar/threads', () => ({ purgeExpiredThreads: 
 jest.mock('../services/intelligence-bar/tasks', () => ({ purgeExpiredTasks: jest.fn().mockResolvedValue(1) }));
 jest.mock('../services/recurring-series-topup', () => ({ runRecurringSeriesTopUpSweep: jest.fn() }));
 
+jest.mock('../services/county-photo-check', () => ({ weeklyTick: jest.fn(async () => {}) }));
 jest.mock('../services/property-lookup/permit-sync-run', () => ({
   reportCatchUpDue: jest.fn(), runPermitReportCatchUp: jest.fn(), runPermitSyncSteps: jest.fn(),
 }));
@@ -107,4 +108,5 @@ test('Monday keeps its own tick: the full run (report, then detail) under the sa
   expect(runExclusive).toHaveBeenCalledWith('permit-sync', expect.any(Function));
   expect(permitRun.runPermitSyncSteps).toHaveBeenCalledWith({ afterKill: false });
   expect(permitRun.reportCatchUpDue).not.toHaveBeenCalled();
+  expect(require('../services/county-photo-check').weeklyTick).toHaveBeenCalledTimes(1);
 });

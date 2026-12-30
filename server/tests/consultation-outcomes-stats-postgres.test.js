@@ -20,6 +20,7 @@
  * failed) when unset, so it never blocks a machine without a local PG.
  */
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('node:crypto');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -58,7 +59,7 @@ postgres('consultationStats — real query against real migrated Postgres', () =
     };
     await db('technicians').insert({ id: ids.technician, name: 'Consultation Stats Fixture Tech' });
     await db('customers').insert({
-      id: ids.customer, first_name: 'Consult Stats', last_name: 'Fixture', phone: `+1941555${Math.floor(1000 + Math.random() * 9000)}`,
+      id: ids.customer, first_name: 'Consult Stats', last_name: 'Fixture', phone: testPhone(),
       email: `${ids.customer}@example.invalid`, address_line1: '1 Fixture Ln', city: 'Test City', zip: '00000',
     });
     await db('lead_sources').insert({ id: ids.leadSource, name: 'Consult Stats Fixture Source', source_type: 'paid' });

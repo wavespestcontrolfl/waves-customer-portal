@@ -368,9 +368,12 @@ describe('drive clock park minutes on Google legs', () => {
   };
 
   beforeEach(() => {
+    // The real travel source reads the clock itself. Only Date is held; timers are real.
+    jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] });
     process.env.GOOGLE_MAPS_API_KEY = 'synthetic-test-key';
   });
   afterEach(() => {
+    jest.useRealTimers();
     _test.roadCache.clear();
     _test.plainCache.clear();
     delete process.env.GOOGLE_MAPS_API_KEY;

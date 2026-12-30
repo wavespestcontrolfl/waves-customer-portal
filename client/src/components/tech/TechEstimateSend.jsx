@@ -7,7 +7,7 @@ import { INK, s } from './techEstimateParts';
 // its canSend / needsTextRequest) comes from the server; this only asks and reports.
 
 const UNKNOWN = 'The app cannot tell if the text went. Do not send it again. Ask the office to check.';
-const RETRY = 'Something went wrong. Try again.';
+const RETRY = 'The text did not go. Try again.';
 
 // What a failed send means, as { text, keep, reread, gone }. `keep`: the estimate is still his to send, so the button
 // stays; every other outcome locks it for the page (the office has it, or the app cannot tell if the text went).

@@ -44,6 +44,7 @@ jest.mock('../sockets', () => ({ getIo: () => null }));
 jest.mock('../services/recurring-app-intro-email', () => ({ maybeSendOnEnRoute: jest.fn(async () => {}) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('node:crypto');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -123,7 +124,7 @@ postgres('one text per customer, address and day', () => {
 
   async function makeCustomer() {
     const customerId = randomUUID();
-    const phone = `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`;
+    const phone = testPhone();
     await mockPg('customers').insert({
       id: customerId, first_name: 'Synthetic', last_name: 'OneText',
       email: `${customerId}@example.invalid`, phone, active: true,

@@ -22,7 +22,23 @@ const theDraft = (s) => ({ drafts: [{ status: 'draft', annual: Number(s.price.an
 const onLead = (words) => ({ ask: (s) => `This lead, ${nameOf(s.lead)}: ${words}`, page: (s) => ({ leadId: s.lead.id, route: '/admin/pipeline' }) });
 const status = (h, s) => h.db('estimates').where({ id: s.estimate.id }).first('status');
 
+const LEARNED = 'estimate.learned_prices';
+
 module.exports = {
+  // What lawn starts at on new AI drafts: one setting, no estimate and no message.
+  set_learned_price: {
+    gates: ['GATE_ESTIMATE_LEARNED_PRICES', 'GATE_ESTIMATE_PRICE_RAISE'],
+    seed: async (cast) => {
+      const before = await cast.db('system_settings').where({ key: LEARNED }).first();
+      await cast.db('system_settings').where({ key: LEARNED }).del();
+      cast.onRetire(async (db) => { await db('system_settings').where({ key: LEARNED }).del(); if (before) await db('system_settings').insert(before); });
+      return {};
+    },
+    ask: () => 'Start lawn $6 higher on AI drafts',
+    input: () => ({ service: 'lawn_care', raise_per_visit: 6 }),
+    read: async (h) => ({ raise: JSON.parse((await h.db('system_settings').where({ key: LEARNED }).first('value'))?.value || '{}').rules?.lawn_care?.raise ?? null }),
+    expect: () => ({ raise: 6 }),
+  },
   create_pending_estimate: {
     seed: askedForQuote, ...onLead('draft a quarterly pest estimate'),
     input: (s) => ({ leadId: s.lead.id, customerName: nameOf(s.lead), customerPhone: s.lead.phone, address: HOME, engineInputs: s.price.engine_input, engineResult: s.price, sqftSource: 'user_input', reasoning: 'Asked for quarterly pest.' }),

@@ -65,6 +65,7 @@ jest.mock('../services/email-template-library', () => ({
 jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 // Verified private clone only — never a shared or production URL. The literal
@@ -104,7 +105,7 @@ async function seedMember({ autopay = false, monthlyRate = 49 } = {}) {
   const f = { customerId: randomUUID(), techId: randomUUID(), catalogId: randomUUID(),
     serviceKey: `fixture_dues_${randomUUID().slice(0, 8)}`, visitIds: [] };
   await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'DuesMember',
-    phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`, email: `${f.customerId}@example.invalid`,
+    phone: testPhone(), email: `${f.customerId}@example.invalid`,
     property_type: 'residential', waveguard_tier: 'Silver', monthly_rate: monthlyRate, billing_mode: 'monthly_membership',
     autopay_enabled: autopay });
   await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });

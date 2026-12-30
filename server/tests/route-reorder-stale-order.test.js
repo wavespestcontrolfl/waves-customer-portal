@@ -1,5 +1,4 @@
-// Stale-order canonicalization (GATE_ROUTE_REORDER_STALE_ORDER /
-// opts.canonicalizeStale, owner-approved 2026-09-26: "kill the stale June
+// Stale-order canonicalization (opts.canonicalizeStale, owner-approved 2026-09-26: "kill the stale June
 // numbers", "a driveable order beats a stale one"). Covered: gate/option OFF
 // is byte-for-byte today's behavior; a stale day with no improvement over the
 // promised-window baseline gets the baseline written (source
@@ -152,7 +151,7 @@ describe('mode OFF — byte-for-byte the pre-existing behavior', () => {
   });
 });
 
-describe('opts.repairOnly excludes canonicalization entirely, even with the gate on', () => {
+describe('opts.repairOnly excludes canonicalization entirely, even when a caller asks for both', () => {
   // codex pre-push P1: a coordless/over-cap stale day reached the
   // canonicalize-only write attempt BEFORE the `opts.repairOnly && !repair`
   // skip even ran, so a change-triggered repair pass could canonicalize a
@@ -162,11 +161,9 @@ describe('opts.repairOnly excludes canonicalization entirely, even with the gate
   const repairGateEnv = ['GATE_ROUTE_REORDER_REPAIR', 'GATE_ROUTE_REORDER'];
   beforeEach(() => {
     for (const g of repairGateEnv) process.env[g] = 'true';
-    process.env.GATE_ROUTE_REORDER_STALE_ORDER = 'true';
   });
   afterEach(() => {
     for (const g of repairGateEnv) delete process.env[g];
-    delete process.env.GATE_ROUTE_REORDER_STALE_ORDER;
   });
 
   test('a coordless stale day under repairOnly skips COORDLESS_STOPS — no canonicalize write, Google never called', async () => {
@@ -175,7 +172,7 @@ describe('opts.repairOnly excludes canonicalization entirely, even with the gate
       stop('b', { window_start: '11:00', route_order: 2 }),
       stop('c', { window_start: '13:00', route_order: 3, lat: null, lng: null }), // coordless
     ];
-    const res = await runRouteReorder({ now: NOW, repairOnly: true, dates: [DAY] });
+    const res = await runRouteReorder({ now: NOW, repairOnly: true, canonicalizeStale: true, dates: [DAY] });
     expect(res.applied).toBe(0);
     expect(trxUpdates).toEqual([]);
     expect(RouteOptimizer.optimizeRoute).not.toHaveBeenCalled();
@@ -184,16 +181,16 @@ describe('opts.repairOnly excludes canonicalization entirely, even with the gate
     expect(skip.canonicalized).toBeUndefined();
   });
 
-  test('a certifiable Google-cannot-run stale day DOES canonicalize without repairOnly (nightly band) but not under it — proving the gate genuinely works outside repairOnly', async () => {
+  test('a certifiable Google-cannot-run stale day DOES canonicalize without repairOnly but not under it', async () => {
     // One geocoded stop numbered 4 (a leading gap): TOO_FEW_GEOCODED_STOPS
     // for Google, but the shared guard certifies the baseline. (A coordless
     // day never canonicalizes at all since PRRT_kwDOR3YQi86mQTCw.)
     stopsByDate[DAY] = [stop('a', { window_start: '09:00', route_order: 4 })];
-    const repairRun = await runRouteReorder({ now: NOW, repairOnly: true, dates: [DAY] });
+    const repairRun = await runRouteReorder({ now: NOW, repairOnly: true, canonicalizeStale: true, dates: [DAY] });
     expect(repairRun.applied).toBe(0);
     expect(trxUpdates).toEqual([]);
     ledgerInserts = [];
-    const res = await runRouteReorder({ now: NOW });
+    const res = await runRouteReorder({ now: NOW, canonicalizeStale: true });
     expect(res.applied).toBe(1);
     expect(RouteOptimizer.optimizeRoute).not.toHaveBeenCalled();
     expect(trxUpdates).toEqual([{ id: 'a', route_order: 1 }]);
@@ -453,15 +450,15 @@ describe('mode ON — canonicalization', () => {
     expect(ledger().skips.find((s) => s.date === DAY)).toMatchObject({ reason: 'LOCKED_STOP' });
   });
 
-  test('the GATE_ROUTE_REORDER_STALE_ORDER env gate is equivalent to opts.canonicalizeStale', async () => {
+  test('the retired GATE_ROUTE_REORDER_STALE_ORDER, still set in production, turns nothing on', async () => {
     process.env.GATE_ROUTE_REORDER_STALE_ORDER = 'true';
     stopsByDate[DAY] = [
       stop('a', { window_start: '09:00', route_order: null }),
       stop('b', { window_start: '11:00', route_order: 2 }),
     ];
     const res = await runRouteReorder({ now: NOW });
-    expect(res.applied).toBe(1);
     delete process.env.GATE_ROUTE_REORDER_STALE_ORDER;
+    expect(res.applied).toBe(0);
   });
 
   test('opts.dates reaches D+7..D+30 only with this mode enabled, mirroring repairOnly\'s bound', async () => {
@@ -702,14 +699,9 @@ describe('schedule-quality alert reconciliation is the nightly band\'s alone (co
     expect(refreshScheduleQualityAlerts).not.toHaveBeenCalled();
   });
 
-  test('the ordinary nightly pass (canonicalize gate on or off) still refreshes its own D+1..D+6 band', async () => {
+  test('a plain band run still refreshes its own D+1..D+6 band', async () => {
     const BAND = ['2026-08-14', '2026-08-15', '2026-08-16', '2026-08-17', '2026-08-18', '2026-08-19'];
     await runRouteReorder({ now: NOW });
-    expect(refreshScheduleQualityAlerts).toHaveBeenCalledWith({ dates: BAND, now: NOW }, db);
-    refreshScheduleQualityAlerts.mockClear();
-    process.env.GATE_ROUTE_REORDER_STALE_ORDER = 'true';
-    await runRouteReorder({ now: NOW });
-    delete process.env.GATE_ROUTE_REORDER_STALE_ORDER;
     expect(refreshScheduleQualityAlerts).toHaveBeenCalledWith({ dates: BAND, now: NOW }, db);
   });
 });

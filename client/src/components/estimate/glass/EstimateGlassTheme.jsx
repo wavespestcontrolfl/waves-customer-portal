@@ -1,6 +1,6 @@
 /**
  * EstimateGlassTheme — dark-launched liquid-glass theme for the customer
- * estimate page (PR A of docs/design/estimate-glass-plan.md; visual only,
+ * estimate page (PR A of docs/archive/estimate-glass-plan.md; visual only,
  * strict 1:1 on data/behavior/copy).
  *
  * The estimate page is inline-styled throughout, so a class-based restyle

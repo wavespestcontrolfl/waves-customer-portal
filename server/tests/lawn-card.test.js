@@ -81,10 +81,10 @@ test('chinch bugs are Arena, then Tetrino, in every month from April to October,
     for (const month of ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct']) {
       const chinch = uses(await card(month, grass), 'Chinch bugs');
       expect([grass, month, chinch.map(({ product }) => product)]).toEqual([grass, month, ['Arena 50 WDG', 'Tetrino Insecticide', 'Suprado Insecticide']]);
-      expect(chinch[1].how).toContain('By itself in FlowZone #2 or #3');
+      expect(chinch[1].how).toContain('FlowZone #2 or #3');
     }
   }
-  expect(uses(await card('May'), 'Grubs')[0].how).toContain('By itself in FlowZone #2 or #3');
+  expect(uses(await card('May'), 'Grubs')[0].how).toContain('FlowZone #2 or #3');
 });
 
 test('Velista for dollar spot always says its lowest rate needs a second fungicide, as every line of that use does', async () => {

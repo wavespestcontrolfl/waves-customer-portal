@@ -151,7 +151,7 @@ describe("Unified Knowledge interactions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     // The question names the article, and the yellow button names the action.
     const deletion = await screen.findByRole("dialog", { name: "Confirmation" });
-    expect(within(deletion).getByText('Delete "Rodent exclusion protocol"?')).toBeInTheDocument();
+    expect(within(deletion).getByText('Delete "Rodent exclusion protocol"? This cannot be undone.')).toBeInTheDocument();
     fireEvent.click(within(deletion).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(adminFetch.mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);

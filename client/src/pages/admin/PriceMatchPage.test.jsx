@@ -34,13 +34,16 @@ vi.mock("../../components/admin/PriceMatchHistory", () => ({
 
 import PriceMatchPage from "./PriceMatchPage";
 
+// The page leaves the year out of a date only while it is the current one.
+const THIS_YEAR = new Date().toLocaleDateString("en-US", { timeZone: "America/New_York", year: "numeric" });
+
 function draft(id, subject) {
   return {
     id,
     subject,
     status: "pending",
     included_count: 1,
-    created_at: "2026-09-24T12:00:00.000Z",
+    created_at: `${THIS_YEAR}-09-24T12:00:00.000Z`,
     recipient: "rep@example.test",
     matches: [],
     html: `<p>${subject}</p>`,

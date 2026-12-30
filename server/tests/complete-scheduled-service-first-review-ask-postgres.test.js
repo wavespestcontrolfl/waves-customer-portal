@@ -58,6 +58,7 @@ jest.mock('../services/review-request', () => ({ ...jest.requireActual('../servi
 
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString } = require('../utils/datetime-et');
 const { randomUUID } = require('crypto');
 const ReviewService = require('../services/review-request');
@@ -83,7 +84,7 @@ const PEST_TYPE = 'General Pest Control';
 
 async function seedVisit({ callback = false, asked = false, reviewed = false, serviceType = PEST_TYPE } = {}) {
   const f = { customerId: randomUUID(), techId: randomUUID(), serviceId: randomUUID(), catalogId: randomUUID(), serviceKey: `fixture_pest_${randomUUID().slice(0, 8)}` };
-  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'FirstAsk', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'FirstAsk', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false, has_left_google_review: reviewed });
   const [property] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('*');
   await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });

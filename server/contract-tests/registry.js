@@ -5,6 +5,8 @@
  *   - Lead Response exec (server/services/lead-response-tools.js)
  *   - Manual overrides  (server/contract-tests/overrides/manual-contracts.js)
  *
+ * A file that does not load fails the run: skipping it would drop its tools' checks and stay green.
+ *
  * Returns an array of records:
  *   { name, surface, module, sourcePath, schema, execute, manualContract, sideEffects, sonnetBacked }
  */
@@ -21,20 +23,13 @@ const ROOT = path.resolve(__dirname, '..', 'services');
 // tool registered in write-gates.js can never be smoke-executed by omission.
 // (Two-step writes stay smokable on purpose: unconfirmed they are
 // contract-tested pure previews, so smoke exercises real coverage.)
-const WRITE_GATES = (() => {
-  try { return require(path.join(ROOT, 'intelligence-bar', 'write-gates.js')); }
-  catch { return null; }
-})();
+const WRITE_GATES = require(path.join(ROOT, 'intelligence-bar', 'write-gates.js'));
 
 function isGatedBareWrite(name) {
-  return !!(WRITE_GATES
-    && (WRITE_GATES.LEGACY_BARE_WRITE_TOOL_NAMES?.has(name)
-      || WRITE_GATES.CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES?.has(name)));
+  return WRITE_GATES.LEGACY_BARE_WRITE_TOOL_NAMES.has(name)
+    || WRITE_GATES.CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES.has(name);
 }
-const OVERRIDES = (() => {
-  try { return require('./overrides/manual-contracts'); }
-  catch { return {}; }
-})();
+const OVERRIDES = require('./overrides/manual-contracts');
 
 const SONNET_BACKED = new Set([
   'run_price_lookup',
@@ -43,10 +38,6 @@ const SONNET_BACKED = new Set([
   'triage_lead', // spawns the lead-triage LLM call (ROUTES) — smoke must not spend model calls
 ]);
 
-function safeRequire(p) {
-  try { return require(p); } catch (e) { return { __error: e }; }
-}
-
 function collectIntelligenceBar() {
   const dir = path.join(ROOT, 'intelligence-bar');
   if (!fs.existsSync(dir)) return [];
@@ -54,8 +45,7 @@ function collectIntelligenceBar() {
   const out = [];
   for (const file of files) {
     const full = path.join(dir, file);
-    const mod = safeRequire(full);
-    if (mod.__error) { console.warn(`[registry] ${file} failed to load: ${mod.__error.message}`); continue; }
+    const mod = require(full);
     const toolsArr = mod.TOOLS || mod.DASHBOARD_TOOLS || mod.SEO_TOOLS || mod.SCHEDULE_TOOLS ||
                      mod.PROCUREMENT_TOOLS || mod.REVENUE_TOOLS || mod.REVIEW_TOOLS ||
                      mod.COMMS_TOOLS || mod.TAX_TOOLS || mod.LEADS_TOOLS || mod.TECH_TOOLS ||
@@ -89,8 +79,7 @@ function collectManagedAgents() {
   for (const c of configs) {
     const full = path.join(ROOT, c.file);
     if (!fs.existsSync(full)) continue;
-    const mod = safeRequire(full);
-    if (mod.__error) { console.warn(`[registry] ${c.file} failed: ${mod.__error.message}`); continue; }
+    const mod = require(full);
     const cfg = Object.values(mod).find(v => v && typeof v === 'object' && Array.isArray(v.tools));
     if (!cfg) continue;
     for (const t of cfg.tools) {
@@ -109,10 +98,9 @@ function collectManagedAgents() {
 function collectLeadResponseTools() {
   const file = path.join(ROOT, 'lead-response-tools.js');
   if (!fs.existsSync(file)) return [];
-  const mod = safeRequire(file);
-  if (mod.__error) return [];
+  const mod = require(file);
   const cfgFile = path.join(ROOT, 'lead-response-agent-config.js');
-  const cfgMod = safeRequire(cfgFile);
+  const cfgMod = require(cfgFile);
   const cfg = cfgMod && Object.values(cfgMod).find(v => v && Array.isArray(v.tools));
   if (!cfg || !mod.executeLeadTool) return [];
   // Point existing managed-agent entries at the local executor so execute-smoke can run them.

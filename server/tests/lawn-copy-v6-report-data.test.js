@@ -166,6 +166,18 @@ const WEEK = { assessmentId: 'la-cur', serviceDate: '2026-09-30', rainInches: 1,
 const NARRATIVE_LANE = 'lawn_visit_narratives';
 const narrativeCalls = () => dispatchWithFallback.mock.calls.filter(([, payload]) => payload && payload.laneId === NARRATIVE_LANE);
 
+// The builder only takes scheduled dates after today's ET date: pin today (Date only; timers stay real) so the 2027
+// fixtures always qualify.
+function pinToday() {
+  beforeEach(() => {
+    jest.useFakeTimers({
+      now: new Date('2026-10-02T16:00:00Z'),
+      doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'hrtime', 'performance'],
+    });
+  });
+  afterEach(() => { jest.useRealTimers(); });
+}
+
 describe('the lawn v6 copy on the report payload', () => {
   const ENV = ['LAWN_REPORT_V2_NARRATIVE'];
   const saved = {};
@@ -266,15 +278,7 @@ describe('the lawn v6 copy on the report payload', () => {
   });
 
   describe('the next-visit gap counts only for this visit\'s property', () => {
-    // The builder only takes scheduled dates after today's ET date: pin today
-    // (Date only; timers stay real) so the 2027 fixture always qualifies.
-    beforeEach(() => {
-      jest.useFakeTimers({
-        now: new Date('2026-10-02T16:00:00Z'),
-        doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'hrtime', 'performance'],
-      });
-    });
-    afterEach(() => { jest.useRealTimers(); });
+    pinToday();
     const HOME_A = { service_address_line1: '100 Test Palm Way', service_address_city: 'Bradenton', service_address_zip: '34201' };
     const HOME_B = { service_address_line1: '200 Sample Oak Ln', service_address_city: 'Sarasota', service_address_zip: '34232' };
     const gapFor = async (nextStamp, extraRows = [], patch = {}) => {
@@ -773,6 +777,7 @@ describe('the Visit Summary PDF key follows the loaded row, whatever the gate sa
 // Codex r5: the Visit Summary's "At the next visit" sentence needs a booking at THIS property, so the
 // build hands the gate the property-scoped answer (programVisitOut.nextVisitBooked).
 describe('programVisitOut.nextVisitBooked is property-scoped', () => {
+  pinToday();
   const ENV = [];
   const saved = {};
   const HOME_A = { service_address_line1: '100 Test Palm Way', service_address_city: 'Bradenton', service_address_zip: '34201' };

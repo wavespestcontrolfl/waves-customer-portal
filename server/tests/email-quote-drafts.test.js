@@ -478,3 +478,8 @@ describe('maybeDraftEstimateFromEmailLead', () => {
     expect(mockState.archived).toEqual([{ id: 'estimates-row-1', reason: 'lead_closed_before_link' }]);
   });
 });
+
+// The mock above supplies the gate whatever the route exports, so these tests passed while the real draft always failed.
+test('the real lead route exports the gate that a draft goes through', () => {
+  expect(jest.requireActual('../routes/lead-webhook').applyLeadEstimateAutomationGate({ ready: true })).toHaveProperty('ready');
+});

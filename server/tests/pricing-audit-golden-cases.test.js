@@ -2,7 +2,7 @@
  * pricing-audit-golden-cases.test.js
  *
  * Golden and boundary cases from the 2026-09-02 estimator pricing audit
- * (docs/estimator-pricing-audit.md). Every expected number below is
+ * (docs/archive/estimator-pricing-audit.md). Every expected number below is
  * reconstructed INDEPENDENTLY of the engine by scripts/audit-estimator-pricing.js
  * (constants + documented formula), so a test failure means the engine and the
  * documented formula have diverged — not that a baseline JSON was regenerated.

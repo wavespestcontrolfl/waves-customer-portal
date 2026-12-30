@@ -50,6 +50,8 @@
 const fs = require('fs');
 const path = require('path');
 const logger = require('../logger');
+const { ledgerFetchJson } = require('../llm/ledger-fetch');
+const { ledgerCallRejected } = require('../llm-dispatch-metrics');
 const { GEMINI_IMAGE_PRO, GEMINI_IMAGE_BEST, GEMINI_IMAGE_STABLE } = require('../../config/models');
 
 // ── Waves uniform logo reference ─────────────────────────────────────
@@ -207,14 +209,6 @@ function parseChain(envValue, { allowPixelWatermark = pixelWatermarkAllowed() } 
     logger.warn(`[image-generator] dropped pixel-watermarked provider(s) from the chain: ${dropped.join(', ')} (owner directive 2026-09-24 — set ${PIXEL_WATERMARK_OVERRIDE_ENV}=true only for a deliberate run)`);
   }
   return known.filter((s) => !MODEL_MAP[s].pixelWatermark);
-}
-
-function isFatalOpenAIError(status) {
-  // 4xx other than retryable rate-limit / timeout / abort = move on
-  // to next provider. 404 / model_not_found / 400 invalid_request /
-  // 401 unauthorized — none recoverable for the current provider.
-  if (status === 404 || status === 400 || status === 401 || status === 403) return true;
-  return false;
 }
 
 function sizeFor(mode, api) {
@@ -687,28 +681,22 @@ async function callOpenAI({ model, quality, prompt, size, referenceImages = [] }
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify({ model, prompt, size, quality, n: 1 });
     }
-    const res = await fetchFn(url, {
+    const data = await ledgerFetchJson('openai', model, () => fetchFn(url, {
       method: 'POST',
       headers,
       body,
       signal: imageRequestSignal(timeoutMs),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      if (isFatalOpenAIError(res.status)) {
-        return { fatal: true, status: res.status, body: body.slice(0, 240) };
-      }
-      if (RETRYABLE_OPENAI_STATUSES.has(res.status)) {
-        return { retryable: true, status: res.status, body: body.slice(0, 240) };
-      }
-      return { fatal: true, status: res.status, body: body.slice(0, 240) };
-    }
-    const data = await res.json();
+    }), { laneId: 'image_gen' });
     const b64 = data?.data?.[0]?.b64_json;
-    if (!b64) return { fatal: true, status: 'no_b64_in_response' };
+    if (!b64) {
+      ledgerCallRejected(data, 'invalid_output');
+      return { fatal: true, status: 'no_b64_in_response' };
+    }
     return { dataUrl: `data:image/png;base64,${b64}`, mimeType: 'image/png', model };
   } catch (err) {
-    return { retryable: true, error: err.message };
+    if (!err.status) return { retryable: true, error: err.message };
+    const outcome = RETRYABLE_OPENAI_STATUSES.has(err.status) ? 'retryable' : 'fatal';
+    return { [outcome]: true, status: err.status, body: err.detail };
   }
 }
 
@@ -721,7 +709,7 @@ async function callGemini({ model, prompt, aspectRatio }, { fetchFn = fetch, tim
     // Only image-native models accept imageConfig (callers gate on cfg.imageAspect);
     // sending it to the legacy text-model slug would 400 the whole attempt.
     if (aspectRatio) generationConfig.imageConfig = { aspectRatio };
-    const res = await fetchFn(
+    const data = await ledgerFetchJson('gemini', model, () => fetchFn(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
@@ -732,14 +720,10 @@ async function callGemini({ model, prompt, aspectRatio }, { fetchFn = fetch, tim
         }),
         signal: imageRequestSignal(timeoutMs),
       }
-    );
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      return { fatal: true, status: res.status, body: body.slice(0, 240) };
-    }
-    const data = await res.json();
+    ), { laneId: 'image_gen' });
     const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
     if (!part) {
+      ledgerCallRejected(data, 'invalid_output');
       const text = data?.candidates?.[0]?.content?.parts?.find((p) => p.text)?.text || '';
       return { fatal: true, status: 'no_image_in_response', body: text.slice(0, 200) };
     }
@@ -749,6 +733,7 @@ async function callGemini({ model, prompt, aspectRatio }, { fetchFn = fetch, tim
       model,
     };
   } catch (err) {
+    if (err.status) return { fatal: true, status: err.status, body: err.detail };
     return { retryable: true, error: err.message };
   }
 }
@@ -1029,7 +1014,6 @@ module.exports._internals = {
   pixelWatermarkAllowed,
   PIXEL_WATERMARK_OVERRIDE_ENV,
   WATERMARK_ALLOWED_DEFAULT_CHAIN,
-  isFatalOpenAIError,
   REFERENCE_REJECT_STATUSES,
   sizeFor,
   buildPrompt,

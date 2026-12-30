@@ -32,7 +32,7 @@ function waterText(gallons) {
 
 // The two tanks for this home, at the strength slid to on the visit's mix sheet. In the library there is no home: the rates alone.
 function tanksOf({ visitId, sizing, mixRates }) {
-  const rows = (tank) => mixRates.filter((row) => /antapex/i.test(row.product) === false && (pictureKey(row) === "taurus") === (tank === "Taurus"));
+  const rows = (tank) => mixRates.filter((row) => !/antapex|gentrol/i.test(row.product) && (pictureKey(row) === "taurus") === (tank === "Taurus"));
   if (!visitId) return { tanks: ["Taurus", "Crosscheck"].map((name) => ({ name, products: rows(name) })), skip: [] };
   const plan = pestTankPlan({ serviceLine: "pest", protocol: { procedure: { mixRates } }, pestSizing: sizing }, pickedFeetByStop.get(visitId) ?? null);
   const atStrength = (tank) => (row) => {
@@ -60,6 +60,7 @@ function Bring({ card, plan, layer, labels }) {
       {plan.tanks.flatMap(({ products, gallons }) => products.map((row) => (
         <Item key={row.product} url={pictures[pictureKey(row)]} name={nameOf(row)} note={pictureKey(row) === "surfactant" && "Surf-AC 910 or LESCO 90/10"} value={totalOf(row, gallons)} />)))}
       <Item url={pictures.antapex} name="Antapex" note="Only if ants are inside" />
+      <Item url={pictures.gentrol} name="Gentrol" note="Optional" />
       <Item url={pictures.cup} name="Antapex cup" />
     </RowCard>
     <RowCard title="Sweep and look">
@@ -139,13 +140,14 @@ const Part = ({ title, rows, lines, ordered }) => (rows
   ? <RowCard title={title}>{rows.map(({ name, picture, note, value }) => (picture ? <Item key={name} url={picture} name={name} note={note} value={value} /> : <OpenRow key={name} name={name} note={note} value={value} />))}</RowCard>
   : <SheetRows title={title} lines={lines} ordered={ordered} />);
 
-const Inside = ({ card, onStep, onFind }) => (
+const Inside = ({ card, onStep, onFind }) => <>
   <RowCard title="What do you see?">
     <OpenRow name="Nothing" note="No spray inside" onOpen={() => onStep("Finish")} />
     {card.finds.map(({ see, note, picture }) => (picture ? <Item key={see} url={picture} name={see} note={note} onOpen={() => onFind(see)} /> : <OpenRow key={see} name={see} note={note} onOpen={() => onFind(see)} />))}
     <OpenRow name="Something else" note="Photo and call the office" />
   </RowCard>
-);
+  <Part title="Inside tank" rows={card.insideTank} />
+</>;
 
 const Finish = () => <>
   <SheetRows title="Tell the customer" lines={["Keep people and pets off until it is dry", "Allow 1 to 2 weeks for it to settle", "Ants: do not spray over or wipe the bait"]} />

@@ -5,6 +5,8 @@ const llmCost = require('../services/llm-cost');
 const { readDashboard, writtenHeadlines, headlineFault, CAP_USD } = require('../services/dashboard-reader');
 
 const NOW = new Date('2026-12-28T10:30:00Z'); // 5:30 AM ET
+// From here on, not only inside a test: `describe` reads the facts too, and they ask which month is still running.
+jest.useFakeTimers({ now: NOW });
 const months = [{ month: '2026-10-01', total: 5000 }, { month: '2026-11-01', total: 9000 }, { month: '2026-12-01', total: 775 }];
 const FEEDS = {
   revenueByMonth: { months },
@@ -26,7 +28,6 @@ const idOf = (prompt, words) => prompt.split('\n').find((line) => line.includes(
 const answering = (write) => jest.fn(async (_route, { text }) => ({ ok: true, json: write(text), usage: { input_tokens: 3000, output_tokens: 2000 } }));
 const run = (send, { conn = memoryDb(), checks = CHECKS } = {}) => readDashboard(conn, NOW, checks, { send, feeds: async () => FEEDS });
 
-beforeAll(() => jest.useFakeTimers({ now: NOW }));
 afterAll(() => jest.useRealTimers());
 beforeEach(() => {
   process.env.GATE_DASHBOARD_READER = 'true';

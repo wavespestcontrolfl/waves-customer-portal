@@ -846,7 +846,12 @@ let _routeFillStatus;
 function getRouteFillStatus() { return _routeFillStatus || (_routeFillStatus = require('../services/ads/route-fill-status')); }
 router.get('/route-fill', async (req, res, next) => {
   try {
-    return res.json(await getRouteFillStatus().buildRouteFillStatus());
+    // The Local Services agent comes with it, so the screen asks no fourth time. When it cannot be read, the rest still shows.
+    const [status, lsaAgent] = await Promise.all([
+      getRouteFillStatus().buildRouteFillStatus(),
+      require('../services/ads/lsa-gap-fill').loadAgentPanel().catch((err) => { logger.error(`[ads] Local Services agent panel: ${err.message}`); return { failed: true }; }),
+    ]);
+    return res.json({ ...status, lsaAgent });
   } catch (err) { return next(err); }
 });
 

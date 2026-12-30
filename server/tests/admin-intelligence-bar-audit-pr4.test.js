@@ -336,13 +336,15 @@ describe('P2-7: POST /query rate limit and per-actor concurrency cap', () => {
     const { IB_QUERY_MAX_CONCURRENT_TECH, IB_QUERY_MAX_CONCURRENT_ADMIN } = intelligenceRouter._ibQueryLimits;
     const resolvers = [];
     mockMessagesCreate.mockImplementation(() => new Promise((resolve, reject) => resolvers.push({ resolve, reject })));
+    // Every slot is taken once each question has reached the model. A fixed wait let the overflow question in first.
+    const allAsking = async (n) => { while (resolvers.length < n) await new Promise((r) => setTimeout(r, 5)); };
 
     await withServer(async (baseUrl) => {
       // Fill tech concurrency cap (2), 3rd returns 429 immediately.
       const techInFlight = Array.from({ length: IB_QUERY_MAX_CONCURRENT_TECH }, (_, i) => (
         postQuery(baseUrl, { prompt: `tech-c-${i}`, context: 'tech' }, 'tech')
       ));
-      await new Promise((r) => setTimeout(r, 40));
+      await allAsking(IB_QUERY_MAX_CONCURRENT_TECH);
       const techOver = await postQuery(baseUrl, { prompt: 'tech-overflow', context: 'tech' }, 'tech');
       expect(techOver.status).toBe(429);
       expect(techOver.body.code).toBe('ib_concurrency_limit');
@@ -363,7 +365,7 @@ describe('P2-7: POST /query rate limit and per-actor concurrency cap', () => {
       const adminInFlight = Array.from({ length: IB_QUERY_MAX_CONCURRENT_ADMIN }, (_, i) => (
         postQuery(baseUrl, { prompt: `admin-c-${i}`, context: 'dashboard' }, 'admin')
       ));
-      await new Promise((r) => setTimeout(r, 40));
+      await allAsking(IB_QUERY_MAX_CONCURRENT_ADMIN);
       const adminOver = await postQuery(baseUrl, { prompt: 'admin-overflow', context: 'dashboard' }, 'admin');
       expect(adminOver.status).toBe(429);
       expect(adminOver.body.code).toBe('ib_concurrency_limit');

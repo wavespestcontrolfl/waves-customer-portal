@@ -10,6 +10,7 @@ const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -63,7 +64,7 @@ postgres('staff series move carries grouped visit partners (GATE_SERIES_MOVE_CAR
       first_name: 'Carryzq',
       last_name: 'Seriesfixturezq',
       email: `${customerId}@example.invalid`,
-      phone: `+1941555${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`,
+      phone: testPhone(),
       address_line1: '100 Test Lane',
       city: 'Test City',
       zip: '00000',
@@ -418,7 +419,7 @@ postgres('staff series move carries grouped visit partners (GATE_SERIES_MOVE_CAR
     process.env.GATE_SERIES_MOVE_CARRIES_VISIT = 'true';
     const f = await build();
     const otherCustomer = randomUUID();
-    await db('customers').insert({ id: otherCustomer, first_name: 'Otherzq', last_name: 'Miswiredzq', email: `${otherCustomer}@example.invalid`, phone: `+1941555${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`, address_line1: '1 Elsewhere', city: 'Test City', zip: '00000', active: true, pipeline_stage: 'active_customer' });
+    await db('customers').insert({ id: otherCustomer, first_name: 'Otherzq', last_name: 'Miswiredzq', email: `${otherCustomer}@example.invalid`, phone: testPhone(), address_line1: '1 Elsewhere', city: 'Test City', zip: '00000', active: true, pipeline_stage: 'active_customer' });
     await db('scheduled_services').where({ id: f.pest[0].id }).update({ customer_id: otherCustomer });
     const before = await rowsOf([...f.lawn.map((r) => r.id), ...f.pest.map((r) => r.id)]);
     await expect(moveLawnSeries(f)).rejects.toMatchObject({ statusCode: 409, code: 'VISIT_MEMBER_DETACHED', memberId: f.pest[0].id });
@@ -430,7 +431,7 @@ postgres('staff series move carries grouped visit partners (GATE_SERIES_MOVE_CAR
     process.env.GATE_SERIES_MOVE_CARRIES_VISIT = 'true';
     const f = await build();
     const otherCustomer = randomUUID();
-    await db('customers').insert({ id: otherCustomer, first_name: 'Otherzq', last_name: 'Visitholderzq', email: `${otherCustomer}@example.invalid`, phone: `+1941555${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`, address_line1: '2 Elsewhere', city: 'Test City', zip: '00000', active: true, pipeline_stage: 'active_customer' });
+    await db('customers').insert({ id: otherCustomer, first_name: 'Otherzq', last_name: 'Visitholderzq', email: `${otherCustomer}@example.invalid`, phone: testPhone(), address_line1: '2 Elsewhere', city: 'Test City', zip: '00000', active: true, pipeline_stage: 'active_customer' });
     // The visit and its pest partner belong to another customer; the lawn row points at it.
     await db('service_visits').where({ id: f.visits[0].id }).update({ customer_id: otherCustomer });
     await db('scheduled_services').where({ id: f.pest[0].id }).update({ customer_id: otherCustomer });

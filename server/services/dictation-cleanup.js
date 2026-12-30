@@ -9,6 +9,8 @@
  * returns the raw transcript unchanged. Never logs transcript words.
  */
 const logger = require('./logger');
+const { ledgerFetchJson } = require('./llm/ledger-fetch');
+const { ledgerCallRejected } = require('./llm-dispatch-metrics');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
 const modelsConfig = require('../config/models');
 const { normalizeSmsPunctuation, validateProtectedFacts } = require('../utils/dictation-format');
@@ -111,6 +113,7 @@ function acceptCleanupCandidate(data, raw, channel, context = null) {
   const rawCandidate = extractOutputText(data);
   const candidate = channel === 'sms' ? normalizeSmsPunctuation(rawCandidate) : rawCandidate;
   if (!isPlausibleCleanup(raw, candidate, context)) {
+    ledgerCallRejected(data, candidate ? 'invalid_output' : 'empty_text');
     logger.warn(`[dictation-cleanup] rejected output rawChars=${raw.length} outChars=${candidate.length}`);
     return { text: raw, cleaned: false };
   }
@@ -131,7 +134,7 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch, context 
   timer.unref?.();
   const payload = buildCleanupPayload(raw, cleanupModel(), { context, channel });
   try {
-    const resp = await fetchImpl(OPENAI_RESPONSES_API, {
+    const data = await ledgerFetchJson('openai', payload.model, () => fetchImpl(OPENAI_RESPONSES_API, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -139,15 +142,10 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch, context 
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
-    });
-    if (!resp.ok) {
-      logger.warn(`[dictation-cleanup] upstream status=${resp.status} rawChars=${raw.length}`);
-      recordDictationFailure('cleanup', `http_${resp.status}`);
-      return { text: raw, cleaned: false };
-    }
-    return acceptCleanupCandidate(await resp.json(), raw, channel, context);
+    }), { laneId: 'dictation_cleanup' });
+    return acceptCleanupCandidate(data, raw, channel, context);
   } catch (err) {
-    const errName = String(err?.name || 'Error').slice(0, 40);
+    const errName = err?.status ? `http_${err.status}` : String(err?.name || 'Error').slice(0, 40);
     logger.warn(`[dictation-cleanup] failed name=${errName} rawChars=${raw.length}`);
     recordDictationFailure('cleanup', errName);
     return { text: raw, cleaned: false };

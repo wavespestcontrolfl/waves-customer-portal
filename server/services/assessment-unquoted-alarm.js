@@ -4,7 +4,7 @@
  * 6:05 PM ET Unquoted Waves Assessment alarm ($0/mo, zero customer messages).
  *
  * Scans completed free Waves Assessments over a rolling window (yesterday + today,
- * plus any older open EOD assessment keys) and raises one deduped internal office
+ * any older date with an assessment closed out in that window, and any older open EOD assessment keys) and raises one deduped internal office
  * alert per date when completed assessments still have no delivered sent estimate
  * on file. Auto-closes any open date once every assessment from that date has a
  * delivered quote.
@@ -17,11 +17,13 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAssessmentVisit } = require('./assessment-booking');
 const { isUndeliveredSelfServe, firstDeliveryEvidenceMs } = require('./self-serve-estimates');
 const { raiseAdminAlert } = require('./admin-alert-compose');
+const { completedSince } = require('./visit-completed-since');
 const { closeAdminAlertKeys, openAdminAlertKeys } = require('./admin-alert-episodes');
 
 const DEDUPE_PREFIX = 'assessment-unquoted-eod:';
 const ALERT_CATEGORY = 'lead';
 const ALERT_DONE_WHEN = 'assessment_quoted';
+const CLOSED_LATE_DAYS = 60;
 const DEAD_ASSESSMENT_STATUSES = Object.freeze(['cancelled', 'canceled', 'no_show', 'rescheduled', 'skipped']);
 
 function dedupeKeyForDate(dateEt) {
@@ -49,7 +51,7 @@ function linkedVisitIdOf(row) {
   return data && data.scheduled_service_id ? String(data.scheduled_service_id) : null;
 }
 
-async function loadAssessmentsInRange(database, fromDateEt, toDateEt) {
+async function loadAssessmentsInRange(database, fromDateEt, toDateEt, narrow = () => {}) {
   const deadList = DEAD_ASSESSMENT_STATUSES.map((s) => `'${s}'`).join(', ');
   const rows = await database('scheduled_services as s')
     .leftJoin('customers as c', 'c.id', 's.customer_id')
@@ -58,6 +60,7 @@ async function loadAssessmentsInRange(database, fromDateEt, toDateEt) {
     .where('s.scheduled_date', '<=', toDateEt)
     .whereRaw(`COALESCE(LOWER(s.status), '') NOT IN (${deadList})`)
     .whereNotNull('s.customer_id')
+    .modify(narrow)
     .select(
       's.id',
       's.customer_id',
@@ -300,12 +303,14 @@ async function runAssessmentUnquotedAlarm({ now = new Date(), database = default
   const openKeys = await openAdminAlertKeys(database, DEDUPE_PREFIX);
   const openKeySet = new Set(openKeys || []);
 
-  const datesSet = new Set([yesterdayEt, todayEt]);
-  for (const k of openKeySet) {
-    const parsed = dateFromKey(k);
-    if (parsed && parsed <= todayEt) datesSet.add(parsed);
-  }
-  const dates = [...datesSet].sort();
+  const closedLate = await loadAssessmentsInRange(database, etDateString(addETDays(now, -CLOSED_LATE_DAYS)), yesterdayEt,
+    (q) => q.where('s.status', 'completed').where(completedSince(yesterdayEt)));
+  const dates = [...new Set([
+    yesterdayEt,
+    todayEt,
+    ...[...openKeySet].map(dateFromKey).filter((d) => d && d <= todayEt),
+    ...closedLate.map((row) => normalizeDateEt(row.scheduled_date)),
+  ])].sort();
 
   const assessments = await loadAssessmentsInRange(database, dates[0], todayEt);
   const customerIds = [...new Set(assessments.map((r) => String(r.customer_id)))];

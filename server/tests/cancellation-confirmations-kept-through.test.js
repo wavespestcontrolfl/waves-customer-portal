@@ -11,6 +11,7 @@ const mockRender = jest.fn().mockResolvedValue('rendered body');
 jest.mock('../services/sms-template-renderer', () => ({ renderRequiredSmsTemplate: (...a) => mockRender(...a) }));
 const mockEmail = jest.fn().mockResolvedValue({ ok: true });
 jest.mock('../services/account-membership-email', () => ({ sendCancellationReceived: (...a) => mockEmail(...a) }));
+jest.mock('../services/continuing-service-line', () => ({ continuingService: async (_, result) => ({ remaining: result?.remaining || [], line: null }) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 // Send-once probe (messaging_audit_log): default = no prior accepted send.
 // The probe's raw predicates are recorded so a test can assert whether the

@@ -4099,6 +4099,7 @@ router.put('/reorder/bulk', async (req, res, next) => {
 // avoids the trap with an explicit agronomic select list.
 const { dialRatesFor } = require('../services/spreader-settings');
 const { spotWater } = require('../config/label-rate-steps');
+const { lawnTargets } = require('../services/lawn-target-photos');
 const CATALOG_OWNER_ONLY_FIELDS = [
   'best_price', 'best_vendor', 'best_vendor_pricing_id',
   'best_price_amount_cached', 'best_price_vendor_id_cached',
@@ -4121,7 +4122,7 @@ router.get('/products/catalog', async (req, res, next) => {
       .orderBy('name');
     const isAdminRequest = req.techRole === 'admin';
     const shown = isAdminRequest ? products : products.map(stripCatalogOwnerPricing);
-    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name) })) });
+    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) })) });
   } catch (err) { next(err); }
 });
 

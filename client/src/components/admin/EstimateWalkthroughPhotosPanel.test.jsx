@@ -150,6 +150,23 @@ describe('EstimateWalkthroughPhotosPanel', () => {
     expect(screen.getByText('AI draft — check before sending')).toBeTruthy();
   });
 
+  test.each([
+    ['a photo the customer may be seeing', { publishedCount: 1, visibleToCustomer: true }, true],
+    ['a hidden photo', { publishedCount: 1, visibleToCustomer: false }, false],
+    ['a photo on an estimate with nothing published', { publishedCount: 0, visibleToCustomer: true }, false],
+  ])('the delete question names the customer estimate only when it matters: %s', async (_name, { publishedCount, visibleToCustomer }, warns) => {
+    global.fetch.mockResolvedValueOnce(jsonResponse({
+      enabled: true, aiEnabled: false, maxPhotos: 6, publishedCount, canPublish: true,
+      photos: [{ id: 'p1', serviceKey: 'lawn_care', sortOrder: 0, title: 'Lawn A', finding: '', protocolNote: '', aiGenerated: false, reviewedAt: null, visibleToCustomer, url: 'https://signed.example/1.jpg' }],
+    }));
+    render(<EstimateWalkthroughPhotosPanel estimateId={EST_ID} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Delete this photo?')).toBeTruthy();
+    expect(screen.getByText(/It cannot be brought back\./)).toBeTruthy();
+    expect(Boolean(screen.queryByText(/comes off there too/))).toBe(warns);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
   test('preserves unsaved captions on sibling photo when another photo is saved', async () => {
     const p1 = { id: 'p1', serviceKey: 'lawn_care', sortOrder: 0, title: 'Lawn A', finding: '', protocolNote: '', aiGenerated: false, reviewedAt: '2026-12-18T14:00:00Z', visibleToCustomer: true, url: 'https://signed.example/1.jpg' };
     const p2 = { id: 'p2', serviceKey: 'tree_shrub', sortOrder: 1, title: 'Shrub B', finding: '', protocolNote: '', aiGenerated: false, reviewedAt: '2026-12-18T14:00:00Z', visibleToCustomer: true, url: 'https://signed.example/2.jpg' };

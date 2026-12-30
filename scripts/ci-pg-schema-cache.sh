@@ -27,8 +27,24 @@ START_SEC=$SECONDS
 
 write_output() { [ -n "${GITHUB_OUTPUT:-}" ] && printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT" || true; }
 
+# Runs one SQL text on every server, in turn: sql_on_ports <database> <sql>.
+sql_on_ports() {
+  node -e '
+    const { Client } = require("pg");
+    const [database, sql, ...ports] = process.argv.slice(1);
+    (async () => {
+      for (const port of ports) {
+        const c = new Client({ connectionString: `postgresql://waves:waves@127.0.0.1:${port}/${database}` });
+        await c.connect();
+        try { for (const statement of sql.split(";")) await c.query(statement); } finally { await c.end(); }
+      }
+    })().catch((err) => { console.error(err); process.exit(1); });
+  ' "$1" "$2" "${PORTS[@]}"
+}
+
 finish() {
   local mode="$1" should_save="$2" save_key="${3:-}"
+  sql_on_ports waves_test "ANALYZE"
   echo "pg-schema-cache: mode=${mode} save_key=${save_key:-none} should_save=${should_save} ports=${PG_PORTS} elapsed=$((SECONDS - START_SEC))s"
   write_output "mode" "$mode"
   write_output "should_save" "$should_save"
@@ -129,6 +145,10 @@ restore_ports() {
       exit "$fail"
     ' _ "$@"
 }
+
+# PostgreSQL's own cleaner (autovacuum) locks a table at a moment nobody picks. A test whose code takes a lock without
+# waiting is refused then, and fails with nothing wrong. So it stays off, and `finish` gathers the planner's facts once.
+sql_on_ports postgres "ALTER SYSTEM SET autovacuum = off; SELECT pg_reload_conf()"
 
 if [ "$FROM_EMPTY" != "true" ] && [ "$CACHE_ALLOWED" = "true" ] && [ -n "$CACHE_MATCHED_KEY" ]; then
   if verify_cache_archive; then

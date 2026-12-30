@@ -1,5 +1,6 @@
 /** Synthetic fixtures on isolated PostgreSQL; no live providers. */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { databaseUrl, propertyDbFixture } = require('./helpers/property-db');
 const suite = databaseUrl ? describe : describe.skip;
 suite('saved-property operations against isolated Postgres', () => {
@@ -77,8 +78,8 @@ suite('saved-property operations against isolated Postgres', () => {
     const service = require('../services/customer-properties');
     const customerId = crypto.randomUUID(), emptyCustomer = crypto.randomUUID(), propertyId = crypto.randomUUID(), visitId = crypto.randomUUID();
     await db('customers').insert([
-      { id: customerId, first_name: 'Synthetic', last_name: 'Unregistered', phone: `+15551${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}`, address_line1: '700 Example Grove', city: 'Sarasota', state: 'FL', zip: '34201' },
-      { id: emptyCustomer, first_name: 'Synthetic', last_name: 'Firstproperty', phone: `+15552${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}` },
+      { id: customerId, first_name: 'Synthetic', last_name: 'Unregistered', phone: testPhone(), address_line1: '700 Example Grove', city: 'Sarasota', state: 'FL', zip: '34201' },
+      { id: emptyCustomer, first_name: 'Synthetic', last_name: 'Firstproperty', phone: testPhone() },
     ]);
     await db('customer_properties').insert({ id: propertyId, customer_id: customerId, ...address(800), active: true, is_primary: false, address_key: service.addressKey(address(800)) });
     const completedId = crypto.randomUUID();
@@ -106,7 +107,7 @@ suite('saved-property operations against isolated Postgres', () => {
   test('a rental, family-home or client-managed relationship is ineligible for primary even while occupancy is unknown', async () => {
     const service = require('../services/customer-properties');
     const customerId = crypto.randomUUID(), rentalId = crypto.randomUUID(), managedId = crypto.randomUUID(), familyId = crypto.randomUUID();
-    await db('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Relationshipfixture', phone: `+15553${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}`, address_line1: '1000 Example Grove', city: 'Sarasota', state: 'FL', zip: '34201' });
+    await db('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Relationshipfixture', phone: testPhone(), address_line1: '1000 Example Grove', city: 'Sarasota', state: 'FL', zip: '34201' });
     await db('customer_properties').insert([
       { id: rentalId, customer_id: customerId, ...address(1100), relationship: 'rental_owned', active: true, is_primary: false, address_key: service.addressKey(address(1100)) },
       { id: managedId, customer_id: customerId, ...address(1200), relationship: 'managed_for_client', active: true, is_primary: false, address_key: service.addressKey(address(1200)) },
@@ -151,7 +152,7 @@ suite('saved-property operations against isolated Postgres', () => {
   test.each([['itself', true], ['another property', false]])('a legacy account row saved as non-primary supports selecting %s', async (_choice, selectAccountRow) => {
     const service = require('../services/customer-properties');
     const customerId = crypto.randomUUID(), savedAccountRow = crypto.randomUUID(), targetId = crypto.randomUUID();
-    await db('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Legacyrowfixture', phone: `+15554${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}`, address_line1: '1300 Example Grove', city: 'Sarasota', state: 'FL', zip: '34201' });
+    await db('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Legacyrowfixture', phone: testPhone(), address_line1: '1300 Example Grove', city: 'Sarasota', state: 'FL', zip: '34201' });
     await db('customer_properties').insert([
       { id: savedAccountRow, customer_id: customerId, ...address(1300, 'Home'), active: true, is_primary: false, address_key: service.addressKey(address(1300)) },
       { id: targetId, customer_id: customerId, ...address(1400), active: true, is_primary: false, address_key: service.addressKey(address(1400)) },
@@ -171,7 +172,7 @@ suite('saved-property operations against isolated Postgres', () => {
     const service = require('../services/customer-properties');
     const customerId = crypto.randomUUID();
     await db('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Linkedreportfixture',
-      phone: `+15555${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}`,
+      phone: testPhone(),
       address_line1: '1500 Example Grove', city: 'Sarasota', state: 'FL', zip: '34201' });
     await service.ensurePrimaryProperty(customerId);
     const oldPrimary = await db('customer_properties').where({ customer_id: customerId, is_primary: true }).first();
@@ -212,7 +213,7 @@ suite('saved-property operations against isolated Postgres', () => {
     const customerC = crypto.randomUUID(), primaryC = crypto.randomUUID();
     // Legacy data: the account and its primary carry the street but no city or ZIP.
     await db('customers').insert({ id: customerC, first_name: 'Fixture', last_name: `Cedar${customerC.slice(0, 8)}`, address_line1: '700 Example Grove',
-      city: '', state: 'FL', zip: '', phone: `+15550${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}` });
+      city: '', state: 'FL', zip: '', phone: testPhone() });
     const properties = require('../services/customer-properties');
     await db('customer_properties').insert({ id: primaryC, customer_id: customerC, address_line1: '700 Example Grove', city: '', state: 'FL', zip: '',
       is_primary: true, active: true, occupancy_type: 'unknown', source: 'manual', address_key: properties.addressKey({ address_line1: '700 Example Grove' }) });
@@ -228,7 +229,7 @@ suite('saved-property operations against isolated Postgres', () => {
     const service = require('../services/customer-properties');
     const customerId = crypto.randomUUID();
     await db('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Partialstampfixture',
-      phone: `+15556${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}`,
+      phone: testPhone(),
       address_line1: '2100 Example Court', address_line2: line2, city: 'Sarasota', state: 'FL', zip: '34201' });
     await service.ensurePrimaryProperty(customerId);
     const oldPrimary = await db('customer_properties').where({ customer_id: customerId, is_primary: true }).first();

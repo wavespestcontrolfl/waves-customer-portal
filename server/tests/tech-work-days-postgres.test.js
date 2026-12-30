@@ -63,6 +63,10 @@ postgres('technician work days (real Postgres)', () => {
     return row;
   }
 
+  // The shortest service: a long one, picked by chance, would not fit after a 2 PM start.
+  const shortService = () => db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name')
+    .orderByRaw('default_duration_minutes NULLS LAST, service_key').first('id');
+
   beforeAll(async () => {
     db = require('../models/db');
     eligibility = require('../services/technician-eligibility');
@@ -196,7 +200,7 @@ postgres('technician work days (real Postgres)', () => {
     let serviceRow;
     beforeAll(async () => {
       service = require('../services/booking/new-caller-visit');
-      serviceRow = await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+      serviceRow = await shortService();
     });
     const input = (scheduledDate) => ({
       scheduledDate, windowStart: '10:00', serviceId: serviceRow.id, address: ADDRESS, technicianId: monThu.id,
@@ -228,7 +232,7 @@ postgres('technician work days (real Postgres)', () => {
     let serviceRow;
     beforeAll(async () => {
       service = require('../services/booking/new-caller-visit');
-      serviceRow = await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+      serviceRow = await shortService();
     });
     async function unassignedVisit(scheduledDate) {
       const booked = await service.bookNewCallerVisit({
@@ -304,7 +308,7 @@ postgres('technician work days (real Postgres)', () => {
     const shiftLines = (warnings) => (warnings || []).filter((w) => /shift is/.test(w));
     beforeAll(async () => {
       service = require('../services/booking/new-caller-visit');
-      serviceRow = await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+      serviceRow = await shortService();
       // On shift 08:00 to 12:00, Monday to Thursday.
       morning = await makeTech('Synthetic Morning', MON_THU);
       await db('technicians').where({ id: morning.id }).update({ shift_start: '08:00', shift_end: '12:00' });

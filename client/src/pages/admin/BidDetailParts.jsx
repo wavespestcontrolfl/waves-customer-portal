@@ -45,7 +45,8 @@ function DateWarning({ bid }) {
         : "A later email may have changed the date. Check the emails below, then type or confirm the date."}</div>
     );
   }
-  return bid.due_confirmed ? null : <div className="text-warn-fg">No reminders until the due date is confirmed.</div>;
+  const reminds = bid.due_confirmed || (bid.status === "bid" && bid.due_at);
+  return reminds ? null : <div className="text-warn-fg">No reminders until the due date is confirmed.</div>;
 }
 
 export function BidSummary({ bid, headingRef, onClose }) {
@@ -65,6 +66,7 @@ export function BidSummary({ bid, headingRef, onClose }) {
         <div className="flex flex-wrap items-center gap-x-2">
           <span><span className="text-ink-secondary">Due: </span>{dueText(bid.due_at)}</span>
           {bid.due_at && <Badge tone={bid.due_confirmed ? "strong" : "warn"}>{bid.due_confirmed ? "Confirmed" : "Unconfirmed"}</Badge>}
+          {bid.status === "submitted" && <Badge tone="strong">Submitted</Badge>}
         </div>
         <SourceLines bid={bid} />
         <DateWarning bid={bid} />

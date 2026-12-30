@@ -17,6 +17,7 @@ const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 jest.setTimeout(60000);
 
@@ -70,7 +71,7 @@ postgres('the stops a rest-of-route move would land outside the shift (real Post
     laterDay = etDateString(addETDays(new Date(), 21));
     await db('customers').insert({
       id: made.customerId, first_name: 'Synthetic', last_name: 'Route', active: true,
-      email: `synthetic-route-${made.customerId}@example.invalid`, phone: `+1941555${String(1000 + Math.floor(Math.random() * 9000))}`,
+      email: `synthetic-route-${made.customerId}@example.invalid`, phone: testPhone(),
     });
   });
 

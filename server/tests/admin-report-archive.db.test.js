@@ -15,6 +15,7 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const { randomBytes } = require('crypto');
 
@@ -28,7 +29,7 @@ const MARK = 'Zzarchive';
 
 async function addCustomer(first, last, address, city) {
   const [row] = await mockPg('customers').insert({
-    first_name: first, last_name: `${MARK}${last}`, phone: `+1941555${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}`,
+    first_name: first, last_name: `${MARK}${last}`, phone: testPhone(),
     address_line1: address, city, state: 'FL', zip: '34285',
   }).returning('id');
   return row.id;

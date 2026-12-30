@@ -70,6 +70,34 @@ const money = (n) =>
 const emptyLine = (tax = {}) => ({
   id: crypto.randomUUID(), description: '', quantity: 1, unit: '', unitPrice: 0, frequency: 'monthly', taxable: false, ...tax,
 });
+// A generated program as a builder row. genInclusions and genExclusions record what generation wrote.
+const generatedProgramRow = (program, tax) => ({
+  id: program.id || crypto.randomUUID(),
+  service: program.service,
+  label: program.label,
+  frequencyPerYear: program.frequencyPerYear,
+  pricePerApplication: program.pricePerApplication,
+  ...tax,
+  note: '',
+  inclusionsText: (program.inclusions || []).join('\n'),
+  exclusionsText: (program.exclusions || []).join('\n'),
+  coversText: '',
+  genInclusions: program.inclusions || [],
+  genExclusions: program.exclusions || [],
+});
+// A commercial plan bills monthly, so it comes back as a monthly building line. One marked needsPrice has only a rough
+// price: it installs blank and Save waits for a typed one.
+const generatedMonthlyRow = ({ family, description, unitPrice, needsPrice }, tax) => ({
+  ...emptyLine(tax), family, description, unitPrice: unitPrice ?? '', needsPrice,
+});
+const generatedWorkRow = (w, tax) => ({
+  id: w.id || crypto.randomUUID(),
+  ...(w.service ? { service: w.service } : {}),
+  label: w.label,
+  amount: w.amount,
+  ...tax,
+  includesText: (w.includes || []).join('\n'),
+});
 const emptyBuilding = (i, tax) => ({ name: `Building ${i + 1}`, note: '', lineItems: [emptyLine(tax)] });
 
 // Building use decides Florida sales tax on pest work (Rule 12A-1.009): homes, apartments, condos and their common
@@ -86,6 +114,25 @@ const BUILDING_USE_REQUIRED = 'Pick the building use before saving: homes or res
 function serviceTaxRule(registry, service) {
   const entry = registry?.[service || 'other'];
   return entry ? entry.taxable === true : undefined;
+}
+// A generated monthly line names its service family; every other row names its own service.
+const taxServiceOf = (row) => row.service || row.family;
+// Removing a program or a generated line also prunes ITS family's GENERATED responsibility
+// lines — a pest+lawn draft that loses the lawn program must not save
+// mowing/watering/re-entry obligations for a service the agreement no
+// longer carries (codex 1A-ii r12). Exact-line matching against the
+// generated registry only: lines shared by a remaining program family
+// stay, and hand-authored/edited lines are never in the registry so
+// pruning cannot touch them.
+// Persisted provenance follows the agreement: the last row of a family leaving drops its entry (codex 1A-ii r15).
+function responsibilitiesToDrop(byFamily, removed, remaining) {
+  const stays = new Set(remaining.map(taxServiceOf));
+  const gone = new Set(removed.map(taxServiceOf).filter((family) => !stays.has(family)));
+  const entries = Object.entries(byFamily);
+  const shared = new Set(entries.filter(([family]) => stays.has(family)).flatMap(([, lines]) => lines));
+  const lines = new Set(entries.filter(([family]) => gone.has(family)).flatMap(([, own]) => own).filter((line) => !shared.has(line)));
+  const kept = entries.filter(([family]) => !gone.has(family));
+  return { lines, kept: kept.length ? Object.fromEntries(kept) : null };
 }
 
 // Visit bills follow the customer's building use and the service, never a row's Taxable box (a proposal win makes no
@@ -117,7 +164,8 @@ function billedTaxableFor(buildingUse, row, registry, savedRules, {
   if (buildingUse === 'residential') return buildingUseTaxLive ? false : undefined;
   if (buildingUse !== 'nonresidential') return undefined;
   const saved = row.id ? savedRules?.[row.id] : null;
-  const rule = saved && saved.service === row.service ? saved.rule : serviceTaxRule(registry, row.service);
+  const service = taxServiceOf(row);
+  const rule = saved && saved.service === service ? saved.rule : serviceTaxRule(registry, service);
   return rule;
 }
 const ROW_TAX_NOTICES = {
@@ -172,7 +220,8 @@ function rowTaxNotice(buildingUse, row, registry, savedRules, taxBasis) {
 function savedBusinessRules(proposal, businessRules) {
   const out = {};
   const add = (row) => {
-    if (row?.id && row.service && typeof businessRules[row.id] === 'boolean') out[row.id] = { service: row.service, rule: businessRules[row.id] };
+    const service = row && taxServiceOf(row);
+    if (row?.id && service && typeof businessRules[row.id] === 'boolean') out[row.id] = { service, rule: businessRules[row.id] };
   };
   (proposal.correctiveWork || []).forEach(add);
   (proposal.buildings || []).forEach((b) => (b.lineItems || []).forEach(add));
@@ -239,6 +288,14 @@ const PROGRAM_FAMILY_OPTIONS = [
 // priced — same predicate everywhere so the sidebar shows what will save.
 const programRowIsPriced = (p) => String(p.label || '').trim()
   && Number(p.frequencyPerYear) >= 1 && Number(p.pricePerApplication) > 0;
+// Why the form cannot save yet: a program row without its price, or a generated line whose price was only a rough number
+// and came in blank ($0 must never save in its place).
+function unpricedRowProblem({ programsState, buildings }) {
+  const program = programsState.find((row) => !programRowIsPriced(row));
+  if (program) return `Program “${program.label?.trim() || '(unnamed)'}” needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52) — fix or remove it.`;
+  const line = buildings.flatMap((b) => b.lineItems).find((l) => l.needsPrice && !(Number(l.unitPrice) > 0));
+  return line ? `Type the monthly price for “${line.description.split(':')[0]}”.` : null;
+}
 
 // The common program cadences as one pick (owner 2026-10-28 builder scope); Custom shows the 1–52 visits-per-year box.
 const PROGRAM_FREQUENCY_PRESETS = [
@@ -544,7 +601,7 @@ function CommercialProposalEditor() {
     const businessRules = data.businessTaxRules || {};
     savedBizRulesRef.current = savedBusinessRules(p, businessRules);
     const keptRule = (row) => (loadedUse === 'residential'
-      ? { bizTaxable: (row.id && typeof businessRules[row.id] === 'boolean') ? businessRules[row.id] : serviceTaxRule(registry, row.service) }
+      ? { bizTaxable: (row.id && typeof businessRules[row.id] === 'boolean') ? businessRules[row.id] : serviceTaxRule(registry, taxServiceOf(row)) }
       : {});
     // The empty starter line follows the pick like any new row.
     const starterTax = loadedUse === 'nonresidential'
@@ -591,6 +648,7 @@ function CommercialProposalEditor() {
               ...keptRule(li),
               // Server-owned identity of the mosquito misting system: kept through the editor so a save cannot drop it.
               ...(li.service ? { service: li.service } : {}),
+              family: li.family,
               ...(li.originalRequestedService ? { originalRequestedService: li.originalRequestedService } : {}),
               ...(li.quoteRequired === true ? { quoteRequired: true } : {}),
             })),
@@ -826,7 +884,9 @@ function CommercialProposalEditor() {
       // Monetary fills (programs/corrective) tracked separately — only they
       // justify clearing the synthesized building pricing (codex 1A-ii r2h).
       let monetaryFilled = 0;
-      let programsInstalled = false;
+      let recurringInstalled = false;
+      const monthlyLines = [draft?.monthlyLines].flat().filter(Boolean);
+      const recurringRows = [draft?.programs, monthlyLines].flat().filter(Boolean);
       // ANY existing row in a section blocks its fill — rows exist only
       // because the operator added or loaded them, and content predicates
       // can't see field edits that leave no text (family/frequency/tax —
@@ -855,44 +915,31 @@ function CommercialProposalEditor() {
       // row then saves as nothing and the PUT recomputes the missing total
       // to ZERO.
       const monetaryInstallBlocked = hasAuthoredBuildingLines
-        || (draft?.programs?.length && live.programsState.length !== 0)
+        || (recurringRows.length && live.programsState.length !== 0)
         || (draft?.correctiveWork?.length && live.correctiveWork.length !== 0);
       if (draft?.programs?.length && !monetaryInstallBlocked) {
-        setProgramsState(draft.programs.map((program) => ({
-          id: program.id || crypto.randomUUID(),
-          service: program.service,
-          label: program.label,
-          frequencyPerYear: program.frequencyPerYear,
-          pricePerApplication: program.pricePerApplication,
-          ...taxUnderUse(program.taxable === true),
-          note: '',
-          inclusionsText: (program.inclusions || []).join('\n'),
-          exclusionsText: (program.exclusions || []).join('\n'),
-          coversText: '',
-          genInclusions: program.inclusions || [],
-          genExclusions: program.exclusions || [],
-        })));
+        setProgramsState(draft.programs.map((program) => generatedProgramRow(program, taxUnderUse(program.taxable === true))));
         filled += 1;
         monetaryFilled += 1;
-        programsInstalled = true;
+        recurringInstalled = true;
+      }
+      if (monthlyLines.length && !monetaryInstallBlocked) {
+        setBuildings([{ ...emptyBuilding(0), lineItems: monthlyLines.map((line) => generatedMonthlyRow(line, taxUnderUse(line.taxable === true))) }]);
+        buildingsEditedRef.current = true;
+        recurringInstalled = true;
+        filled += 1;
+        monetaryFilled += 1;
       }
       if (draft?.correctiveWork?.length && !monetaryInstallBlocked) {
-        setCorrectiveWork(draft.correctiveWork.map((w) => ({
-          id: w.id || crypto.randomUUID(),
-          ...(w.service ? { service: w.service } : {}),
-          label: w.label,
-          amount: w.amount,
-          ...taxUnderUse(w.taxable === true),
-          includesText: (w.includes || []).join('\n'),
-        })));
+        setCorrectiveWork(draft.correctiveWork.map((w) => generatedWorkRow(w, taxUnderUse(w.taxable === true))));
         filled += 1;
         monetaryFilled += 1;
       }
       // Responsibilities derive from the generated programs' families —
       // installing them when programs were BLOCKED would describe scope the
-      // proposal doesn't carry (codex 1A-ii r3d). programsInstalled is set
-      // by the programs branch above.
-      if (draft?.customerResponsibilities?.length && !live.responsibilitiesText.trim() && programsInstalled) {
+      // proposal doesn't carry (codex 1A-ii r3d). recurringInstalled is set
+      // by the two branches above.
+      if (draft?.customerResponsibilities?.length && !live.responsibilitiesText.trim() && recurringInstalled) {
         setResponsibilitiesText(draft.customerResponsibilities.join('\n'));
         // MERGE over any persisted provenance, never replace (pre-push
         // codex r14b) — this map is the proposal's own record of what
@@ -915,7 +962,7 @@ function CommercialProposalEditor() {
         // building lines describe the same charges and would double-count
         // on save (codex 1A-ii r2g). Authored/edited/persisted lines never
         // reach here (the guards above), so clearing is safe.
-        if (monetaryFilled > 0
+        if (monetaryFilled > 0 && !monthlyLines.length
           && !(live.loadedAuthored || buildingsEditedRef.current || persistedBuildingsRef.current)) {
           setBuildings([emptyBuilding(0, taxUnderUse(familyRule('other')))]);
         }
@@ -923,9 +970,9 @@ function CommercialProposalEditor() {
         // Partial generation still surfaces the programs warning.
         if (draft?.warnings?.length) setError(draft.warnings.join(' '));
       } else if (draft?.warnings?.length) setError(draft.warnings.join(' '));
-      else if (draft?.programs?.length && hasAuthoredBuildingLines) {
-        setError('Programs were not generated: this proposal already has building line items. Clear them first to switch to generated programs.');
-      } else if ((draft?.programs?.length || draft?.correctiveWork?.length) && monetaryInstallBlocked) {
+      else if (recurringRows.length && hasAuthoredBuildingLines) {
+        setError('Nothing was generated: this proposal already has line items. Clear them first.');
+      } else if ((recurringRows.length || draft?.correctiveWork?.length) && monetaryInstallBlocked) {
         setError('Programs and corrective work were not generated: those sections already have rows. Generation replaces both monetary sections together — remove the started rows first.');
       } else setError('Nothing to generate — the estimate has no derivable sections this proposal is missing.');
     } catch (e) {
@@ -949,8 +996,10 @@ function CommercialProposalEditor() {
     }));
 
   const addLine = (bi) => mutateBuilding(bi, (b) => ({ ...b, lineItems: [...b.lineItems, emptyLine(taxUnderUse(familyRule('other')))] }));
-  const removeLine = (bi, li) =>
+  const removeLine = (bi, li) => {
     mutateBuilding(bi, (b) => ({ ...b, lineItems: b.lineItems.filter((_, i) => i !== li) }));
+    pruneResponsibilities([buildings[bi].lineItems[li]]);
+  };
   const addBuilding = () => { markBuildingsEdit(); setBuildings((prev) => [...prev, emptyBuilding(prev.length, taxUnderUse(familyRule('other')))]); };
   const duplicateBuilding = (bi) => {
     markBuildingsEdit();
@@ -969,35 +1018,22 @@ function CommercialProposalEditor() {
       return [...prev.slice(0, bi + 1), copy, ...prev.slice(bi + 1)];
     });
   };
-  const removeBuilding = (bi) => { markBuildingsEdit(); setBuildings((prev) => prev.filter((_, i) => i !== bi)); };
-  // Removing a program also prunes ITS family's GENERATED responsibility
-  // lines — a pest+lawn draft that loses the lawn program must not save
-  // mowing/watering/re-entry obligations for a service the agreement no
-  // longer carries (codex 1A-ii r12). Exact-line matching against the
-  // generated registry only: lines shared by a remaining program family
-  // stay, and hand-authored/edited lines are never in the registry so
-  // pruning cannot touch them.
+  const removeBuilding = (bi) => {
+    markBuildingsEdit();
+    setBuildings((prev) => prev.filter((_, i) => i !== bi));
+    pruneResponsibilities(buildings[bi].lineItems);
+  };
+  const pruneResponsibilities = (removed) => {
+    const remaining = [...programsState, ...buildings.flatMap((b) => b.lineItems)].filter((row) => !removed.includes(row));
+    const byFamily = generatedRespByFamilyRef.current || {};
+    const { lines, kept } = responsibilitiesToDrop(byFamily, removed, remaining);
+    setResponsibilitiesText((text) => text.split('\n').filter((line) => !lines.has(line.trim())).join('\n'));
+    generatedRespByFamilyRef.current = kept;
+  };
   const removeProgram = (idx) => {
     markEdit();
-    const removed = programsState[idx];
-    const next = programsState.filter((_, i) => i !== idx);
-    setProgramsState(next);
-    const byFamily = generatedRespByFamilyRef.current;
-    const removedLines = (byFamily && removed && byFamily[removed.service]) || [];
-    if (!removedLines.length) return;
-    const remainingFamilies = new Set(next.map((p) => p.service));
-    const keep = new Set(Object.entries(byFamily)
-      .filter(([family]) => remainingFamilies.has(family))
-      .flatMap(([, lines]) => lines));
-    setResponsibilitiesText((text) => text.split('\n')
-      .filter((line) => !(removedLines.includes(line.trim()) && !keep.has(line.trim())))
-      .join('\n'));
-    // Persisted provenance follows the agreement: the last program of a
-    // family leaving drops its provenance entry (codex 1A-ii r15).
-    if (!remainingFamilies.has(removed.service)) {
-      const { [removed.service]: _gone, ...rest } = byFamily;
-      generatedRespByFamilyRef.current = Object.keys(rest).length ? rest : null;
-    }
+    setProgramsState((prev) => prev.filter((_, i) => i !== idx));
+    pruneResponsibilities([programsState[idx]]);
   };
 
   // Changing a program's FAMILY must not keep the old family's generated
@@ -1067,9 +1103,10 @@ function CommercialProposalEditor() {
     const byFamily = generatedRespByFamilyRef.current;
     if (!byFamily) return;
     const removedLines = byFamily[prev.service] || [];
-    const remainingFamilies = new Set(
-      programsState.map((p, i) => (i === idx ? nextFamily : p.service)),
-    );
+    const remainingFamilies = new Set([
+      ...programsState.map((p, i) => (i === idx ? nextFamily : p.service)),
+      ...buildings.flatMap((b) => b.lineItems).map(taxServiceOf),
+    ]);
     const keep = new Set(Object.entries(byFamily)
       .filter(([family]) => remainingFamilies.has(family))
       .flatMap(([, lines]) => lines));
@@ -1308,6 +1345,7 @@ function CommercialProposalEditor() {
             frequency: l.frequency,
             taxable: l.taxable === true,
             ...(l.service ? { service: l.service } : {}),
+            family: l.family,
             ...(l.originalRequestedService ? { originalRequestedService: l.originalRequestedService } : {}),
             ...(l.quoteRequired === true ? { quoteRequired: true } : {}),
           })),
@@ -1373,9 +1411,9 @@ function CommercialProposalEditor() {
         // Unpriced rows would be FILTERED from the payload and silently
         // deleted by the reload — surface the server's minimum-price rule
         // instead (codex 1A-ii r3).
-        const incompleteProgram = formRef.current.programsState.find((row) => !programRowIsPriced(row));
-        if (incompleteProgram) {
-          setError(`Program “${incompleteProgram.label?.trim() || '(unnamed)'}” needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52) — fix or remove it.`);
+        const problem = unpricedRowProblem(formRef.current);
+        if (problem) {
+          setError(problem);
           return false;
         }
         const payload = buildPayload();

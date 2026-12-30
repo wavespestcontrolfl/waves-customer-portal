@@ -9,6 +9,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const db = require('../models/db');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const auditor = require('../services/seo/citation-auditor');
 const { WAVES_LOCATIONS } = require('../config/locations');
 
@@ -89,10 +90,10 @@ describe('classifyListing', () => {
     expect(r.status).toBe('mismatched'); // the stated phone is still evidence
     let chain = { '@type': 'WebPage', name: 'leaf' };
     for (let i = 0; i < 2000; i += 1) chain = { '@type': 'WebPage', name: `p${i}`, mainEntity: chain };
-    const started = Date.now();
-    classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(chain)}`), expected);
-    // Allow headroom for GC pauses on shared 3-worker Jest CI runners while still catching quadratic stalls.
-    expect(Date.now() - started).toBeLessThan(1500);
+    expectCpuUnder(1500, () => {
+      classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(chain)}`), expected);
+      // Allow headroom for GC pauses on shared 3-worker Jest CI runners while still catching quadratic stalls.
+    });
   });
 
   test('many Waves entities after a large address node are scored in linear time', () => {
@@ -100,35 +101,27 @@ describe('classifyListing', () => {
     for (let i = 0; i < 6000; i += 1) addr[`p${i}`] = 'x';
     const nodes = [{ '@type': 'LocalBusiness', name: 'Waves Pest Control', telephone: BRAND.phone, address: addr }];
     for (let i = 0; i < 3000; i += 1) nodes.push({ '@type': 'LocalBusiness', name: 'Waves Pest Control' });
-    const started = Date.now();
-    classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(nodes)}`), expected);
-    expect(Date.now() - started).toBeLessThan(500);
+    expectCpuUnder(500, () => { classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(nodes)}`), expected); });
   });
 
   test('many Waves nodes sharing one long @id address parse it once', () => {
     const addr = { '@id': '_:a', streetAddress: `${'9'.repeat(5)} ${'Palm '.repeat(20000)}Terrace`, addressLocality: 'Tampa' };
     const nodes = [addr];
     for (let i = 0; i < 3000; i += 1) nodes.push({ '@type': 'LocalBusiness', name: 'Waves Pest Control', address: { '@id': '_:a' } });
-    const started = Date.now();
-    classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(nodes)}`), expected);
-    expect(Date.now() - started).toBeLessThan(1000);
+    expectCpuUnder(1000, () => { classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(nodes)}`), expected); });
   });
 
   test('a shared address inside many two-entry address arrays is parsed once', () => {
     const addr = { '@id': '_:a', streetAddress: `99 ${'Palm '.repeat(20000)}Terrace`, addressLocality: 'Tampa' };
     const nodes = [addr];
     for (let i = 0; i < 3000; i += 1) nodes.push({ '@type': 'LocalBusiness', name: 'Waves Pest Control', address: [{ '@id': '_:a' }, { streetAddress: `${i} Elm St` }] });
-    const started = Date.now();
-    classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(nodes)}`), expected);
-    expect(Date.now() - started).toBeLessThan(1000);
+    expectCpuUnder(1000, () => { classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(nodes)}`), expected); });
   });
 
   test('many blocks repeating one @id merge in linear time', () => {
     const blocks = [];
     for (let i = 0; i < 3000; i += 1) blocks.push({ '@id': '_:a', [`p${i}`]: 'x' });
-    const started = Date.now();
-    classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(blocks)}`), expected);
-    expect(Date.now() - started).toBeLessThan(500);
+    expectCpuUnder(500, () => { classifyListing(page(`<h1>Waves Pest Control</h1><p>${BRAND.phone}</p>${ld(blocks)}`), expected); });
   });
 
   test('mismatched structured address reports the address seen', () => {
@@ -649,9 +642,7 @@ describe('classifyListing', () => {
     });
 
     test('a unit designator followed by a long whitespace run normalizes in linear time', () => {
-      const started = Date.now();
-      expect(normalizeStreet(`13649 Luxe Ave Suite${' '.repeat(200000)}`)).toBe('13649 luxe avenue suite');
-      expect(Date.now() - started).toBeLessThan(500);
+      expectCpuUnder(500, () => { expect(normalizeStreet(`13649 Luxe Ave Suite${' '.repeat(200000)}`)).toBe('13649 luxe avenue suite'); });
     });
   });
 

@@ -30391,7 +30391,7 @@ router.get('/services-dropdown', async (req, res, next) => {
   try {
     let groups = [];
     try {
-      const services = await db('services').where({ is_active: true }).orderBy('sort_order');
+      const services = await db('services').where({ is_active: true }).orderBy(['category', 'name']);
       if (services.length > 0) {
         const byCategory = {};
         // NULL catalog prices must stay null — emitting 0 here reads as a
@@ -31686,6 +31686,32 @@ router.post('/blackout-dates', requireAdmin, async (req, res, next) => {
     await refreshQualityForBlackoutChange([date]);
     res.json({ success: true, blackout: { id: row.id, date, reason: row.reason || null } });
   } catch (err) { next(err); }
+});
+
+// Fixes a closed day's date or reason in place.
+router.put('/blackout-dates/:id([0-9a-fA-F-]{36})', requireAdmin, async (req, res, next) => {
+  try {
+    const date = typeof req.body?.date === 'string' ? req.body.date.trim() : '';
+    const reason = (typeof req.body?.reason === 'string' && req.body.reason.trim().slice(0, 200)) || null;
+    if (!validDateOnly(date)) return res.status(400).json({ error: 'date must be a calendar date (YYYY-MM-DD)' });
+    const { lockClosureState } = require('../services/scheduling/blackout-dates');
+    // The same closure-state lock as a create and a delete.
+    const { before, row } = await db.transaction(async (trx) => {
+      await lockClosureState(trx, { exclusive: true });
+      const existing = await trx('schedule_blackout_dates').where({ id: req.params.id }).first('date');
+      if (!existing) return {};
+      const [saved] = await trx('schedule_blackout_dates').where({ id: req.params.id }).update({ date, reason }).returning(['id', 'reason']);
+      return { before: blackoutDateString(existing.date), row: saved };
+    });
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    await auditScheduleSettings(req, 'scheduling.blackout_dates.update', 'schedule_blackout_date', row.id, { beforeDate: before, date, hasReason: Boolean(reason) });
+    flushEstimateSlotCaches();
+    if (before !== date) await refreshQualityForBlackoutChange([before, date]);
+    res.json({ success: true, blackout: { id: row.id, date, reason: row.reason || null } });
+  } catch (err) {
+    if (err.code === '23505') return res.status(409).json({ error: 'That day is already blocked.' });
+    next(err);
+  }
 });
 
 router.delete('/blackout-dates/:id', requireAdmin, async (req, res, next) => {

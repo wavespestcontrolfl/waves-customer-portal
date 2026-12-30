@@ -62,8 +62,23 @@ function fixtureIdentity(runId = crypto.randomUUID()) {
     selfServeLockedAppointmentId: id('self-serve-locked-appointment'),
     rescheduleLockedToken: crypto.randomBytes(32).toString('hex'),
     cancelSeriesAppointmentId: id('cancel-series-appointment'),
+    // Inbound-text and plan-change journeys: one customer billed per visit, one billed monthly dues.
+    planCustomerId: id('plan-customer'), planEmail: `qa-plan-${suffix}@example.invalid`,
+    planPhone: `+194155501${String((phoneTail + 75) % 100).padStart(2, '0')}`,
+    planPestAppointmentId: id('plan-pest-appointment'), planLaterPestAppointmentId: id('plan-later-pest-appointment'),
+    planLawnAppointmentId: id('plan-lawn-appointment'),
+    duesCustomerId: id('dues-customer'), duesEmail: `qa-dues-${suffix}@example.invalid`,
+    duesPhone: `+194155501${String((phoneTail + 60) % 100).padStart(2, '0')}`,
+    duesPestAppointmentId: id('dues-pest-appointment'), duesLawnAppointmentId: id('dues-lawn-appointment'),
     // Refund journey: its signed Stripe events (a2 is a second event about the first refund).
     refundEventIds: ['a', 'a2', 'b'].map((part) => `evt_qa_refund_${part}_${suffix}`) };
+}
+
+// The two plan customers, each their own account. Their plans and visits are set up by the plan journey.
+function planCustomers(f) {
+  return [[f.planCustomerId, 'Plan', f.planEmail, f.planPhone, '500 Example Court'], [f.duesCustomerId, 'Dues', f.duesEmail, f.duesPhone, '600 Example Court']]
+    .map(([id, lastName, email, phone, address]) => ({ id, account_id: id, first_name: 'QA', last_name: lastName, email, phone, active: true,
+      is_primary_profile: true, onboarding_complete: true, pipeline_stage: 'active_customer', address_line1: address, city: 'Parrish', state: 'FL', zip: '34219', property_type: 'residential' }));
 }
 
 async function seed(db, f) {
@@ -75,12 +90,12 @@ async function seed(db, f) {
   Object.assign(f, fixtureDates(new Date(), daysOff, new Set(blackouts.map((row) => row.date))));
   const passwordHash = await bcrypt.hash(f.password, 12);
   await db.transaction(async (trx) => {
-    const existing = await trx('customers').whereIn('phone', [f.phone, f.cancelPhone]).first('id');
-    if (existing && ![f.customerId, f.cancelCustomerId].includes(existing.id)) throw new Error('Fixture phone already in use; use a fresh run or clean up the previous fixtures.');
+    const existing = await trx('customers').whereIn('phone', [f.phone, f.cancelPhone, f.planPhone, f.duesPhone]).first('id');
+    if (existing && ![f.customerId, f.cancelCustomerId, f.planCustomerId, f.duesCustomerId].includes(existing.id)) throw new Error('Fixture phone already in use; use a fresh run or clean up the previous fixtures.');
     await trx('customer_accounts').insert([
       { id: f.customerId, first_name: 'QA', email: f.customerEmail, phone: f.phone },
       { id: f.foreignCustomerId, first_name: 'QA', email: f.foreignEmail },
-      { id: f.cancelCustomerId, first_name: 'QA', email: f.cancelEmail, phone: f.cancelPhone },
+      { id: f.cancelCustomerId, first_name: 'QA', email: f.cancelEmail, phone: f.cancelPhone }, ...planCustomers(f).map(({ id, first_name, email, phone }) => ({ id, first_name, email, phone })),
     ]).onConflict('id').ignore();
     await trx('technicians').insert([
       { id: f.otherTechnicianId, name: 'QA Other Technician', email: f.otherTechEmail, role: 'technician', active: true, employment_status: 'active', field_dispatchable: true, password_hash: passwordHash, auth_token_version: 1, must_change_password: false },
@@ -116,7 +131,7 @@ async function seed(db, f) {
     await trx('customers').insert([
       { id: f.siblingCustomerId, account_id: f.customerId, first_name: 'QA', last_name: 'Sibling', email: f.siblingEmail, phone: f.phone, active: true, is_primary_profile: false, onboarding_complete: true, pipeline_stage: 'active_customer', address_line1: '200 Example Court', city: 'Parrish', state: 'FL', zip: '34219', latitude: 27.5890, longitude: -82.4260, monthly_rate: 55 },
       { id: f.foreignCustomerId, account_id: f.foreignCustomerId, first_name: 'QA', last_name: 'Unrelated', email: f.foreignEmail, phone: f.foreignPhone, active: true, is_primary_profile: true, onboarding_complete: true, pipeline_stage: 'active_customer', address_line1: '300 Example Court', city: 'Parrish', state: 'FL', zip: '34219', latitude: 27.5900, longitude: -82.4270 },
-      { id: f.cancelCustomerId, account_id: f.cancelCustomerId, first_name: 'QA', last_name: 'Cancel', email: f.cancelEmail, phone: f.cancelPhone, active: true, is_primary_profile: true, onboarding_complete: true, pipeline_stage: 'active_customer', address_line1: '250 Example Court', city: 'Parrish', state: 'FL', zip: '34219', latitude: 27.5885, longitude: -82.4255, monthly_rate: 49, waveguard_tier: 'Bronze', autopay_enabled: false },
+      { id: f.cancelCustomerId, account_id: f.cancelCustomerId, first_name: 'QA', last_name: 'Cancel', email: f.cancelEmail, phone: f.cancelPhone, active: true, is_primary_profile: true, onboarding_complete: true, pipeline_stage: 'active_customer', address_line1: '250 Example Court', city: 'Parrish', state: 'FL', zip: '34219', latitude: 27.5885, longitude: -82.4255, monthly_rate: 49, waveguard_tier: 'Bronze', autopay_enabled: false }, ...planCustomers(f),
     ]).onConflict('id').ignore();
     const service = await trx('services').where({ service_key: 'pest_general_quarterly', is_active: true }).first();
     if (!service) throw new Error('Migrated general pest catalog row is required for the report journey.');
@@ -188,11 +203,13 @@ async function insertVisit(db, f, { id, scheduledDate, windowStart, status = 'co
 }
 
 async function cleanup(db, f) {
-  const customerIds = [f.customerId, f.siblingCustomerId, f.foreignCustomerId, f.cancelCustomerId].filter(Boolean);
+  const customerIds = [f.customerId, f.siblingCustomerId, f.foreignCustomerId, f.cancelCustomerId, f.planCustomerId, f.duesCustomerId].filter(Boolean);
   for (const [id, email] of [
     [f.siblingCustomerId, f.siblingEmail],
     [f.foreignCustomerId, f.foreignEmail],
     [f.cancelCustomerId, f.cancelEmail],
+    [f.planCustomerId, f.planEmail],
+    [f.duesCustomerId, f.duesEmail],
   ]) {
     if (!id) continue;
     const owned = await db('customers').where({ id }).first('email');
@@ -216,6 +233,7 @@ async function cleanup(db, f) {
       .orWhereIn(trx.raw("metadata->'payload'->>'invoiceId'"), ownInvoiceIds)
       .orWhereIn(trx.raw("metadata->>'invoiceId'"), ownInvoiceIds)
       .orWhereIn(trx.raw("metadata->>'customerId'"), customerIds)
+      .orWhereIn(trx.raw("metadata->'payload'->>'threadId'"), customerIds)
       .orWhereIn(trx.raw("metadata->>'estimateId'"), [f.estimateId, f.prepayEstimateId].filter(Boolean)).del();
     await trx('activity_log').whereIn('customer_id', customerIds).del();
     await trx('customer_page_views').whereIn('customer_id', customerIds).del();
@@ -250,7 +268,7 @@ async function cleanup(db, f) {
     await trx('customers').whereIn('id', customerIds).del();
     if (f.productId) await trx('products_catalog').where({ id: f.productId, name: f.productName }).del();
     // OTP login adopts an account-less customer as their own account.
-    await trx('customer_accounts').whereIn('id', [f.customerId, f.foreignCustomerId, f.cancelCustomerId].filter(Boolean)).del();
+    await trx('customer_accounts').whereIn('id', [f.customerId, f.foreignCustomerId, f.cancelCustomerId, f.planCustomerId, f.duesCustomerId].filter(Boolean)).del();
     await trx('admin_usage_events').whereIn('technician_id', [f.adminId, f.technicianId, f.otherTechnicianId].filter(Boolean)).del();
     await trx('technician_capabilities').whereIn('technician_id', [f.adminId, f.technicianId, f.otherTechnicianId].filter(Boolean)).del();
     await trx('technicians').whereIn('id', [f.adminId, f.technicianId, f.otherTechnicianId].filter(Boolean)).del();

@@ -2,6 +2,7 @@
  * Intelligence Bar. Only the model and Apple's push are scripted. Run with IB_TEST_DATABASE_URL naming an isolated
  * waves_ib_platform_* database (CI: waves_test). Made-up people only. */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const mockModel = jest.fn();
 const mockPush = jest.fn(async () => ({ ok: true }));
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
@@ -48,7 +49,7 @@ suite('commands from the glasses', () => {
   async function visitFor(first, days = 3) {
     const id = uuid(); const visitId = uuid();
     made.customers.push(id); made.visits.push(visitId);
-    await db('customers').insert({ id, first_name: first, last_name: name, phone: `+155505${String(Math.floor(Math.random() * 1e5)).padStart(5, '0')}`, address_line1: `${100 + made.customers.length} Example Street`, city: 'Bradenton', state: 'FL', zip: '34202', active: true });
+    await db('customers').insert({ id, first_name: first, last_name: name, phone: testPhone(), address_line1: `${100 + made.customers.length} Example Street`, city: 'Bradenton', state: 'FL', zip: '34202', active: true });
     await db('scheduled_services').insert({ id: visitId, customer_id: id, scheduled_date: addDays(days), window_start: '09:00', window_end: '10:00', service_type: 'Quarterly Pest Control Service', status: 'confirmed', is_recurring: false });
     return { id, visitId };
   }

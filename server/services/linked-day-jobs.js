@@ -96,12 +96,14 @@ async function carriesOwnMoney(conn, job) {
   // The office asked for an invoice on a visit that is free by its kind (a callback): its own close-out bills it.
   if (job.create_invoice_on_complete && Number(job.estimated_price) > 0 && (job.is_callback || isAlwaysFreeServiceType(job.service_type))) return true;
   const { rows: [found] } = await conn.raw(`
-    select exists (select 1 from scheduled_services where id = :parent and coalesce(pending_setup_fee, 0) <> 0)
+    select exists (select 1 from scheduled_services where id = coalesce(:parent::uuid, :id::uuid) and coalesce(pending_setup_fee, 0) <> 0)
       or exists (select 1 from estimate_card_holds where scheduled_service_id = :id and status not in ('released', 'cancelled', 'failed'))
       or (:oneTime::boolean and exists (select 1 from appointment_card_requests where scheduled_service_id = :id and status not in ('released', 'cancelled', 'waived')))
       or exists (select 1 from retention_offers where customer_id = :customer and status = 'granted') as held`,
-  { id: job.id, parent: job.recurring_parent_id || job.id, customer: job.customer_id, oneTime: !(job.is_recurring || job.recurring_parent_id) });
+  { id: job.id, parent: job.recurring_parent_id, customer: job.customer_id, oneTime: !(job.is_recurring || job.recurring_parent_id) });
   if (found.held) return true;
+  // A yearly termite plan's station setup is stamped only while its own close-out runs, so nothing above sees it yet.
+  if (await require('./termite-station-setup').setupOwedAtVisit(conn, job)) return true;
   if (!job.source_estimate_id) return false;
   if (await require('./estimate-deposits').pendingDepositCredit(job.source_estimate_id, conn)) return true;
   const estimate = await conn('estimates').where({ id: job.source_estimate_id }).first('id', 'status', 'bill_by_invoice', 'estimate_data');

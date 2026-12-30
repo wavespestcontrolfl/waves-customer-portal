@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { neighborhoodFinder } from "../../lib/neighborhoodFinder";
+import { requestReason } from "../../lib/requestReason";
 import MoreMatches from "./MoreMatches";
 import usePagedSearch from "../../hooks/usePagedSearch";
 import { onStationPhoto, photoOf, stationsOnPhotos } from "../../lib/station-checks";
@@ -129,6 +130,7 @@ import RemovePaymentMethodDialog from "./RemovePaymentMethodDialog";
 import AutopayDetails from "./AutopayDetails";
 import { CONTACT_ROLE_OPTIONS, contactRoleLabel, contactRoleTitle } from "../../lib/contact-roles";
 const ZoneMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.ZoneMarkingStep })));
+import HomePublicRecord from "./HomePublicRecord";
 import Customer360OutlinesSection from "./Customer360OutlinesSection";
 const StationMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.StationMarkingStep })));
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
@@ -173,7 +175,7 @@ function adminFetch(path, options = {}) {
           /* ignore */
         }
       }
-      const err = new Error(serverMsg || `HTTP ${r.status}`);
+      const err = new Error(requestReason(serverMsg, r.status, options.method));
       err.status = r.status;
       // Structured refusals (e.g. the annual-prepay mint's 409 naming an
       // owed setup + anchor) ride along so a caller can act on them.
@@ -2967,7 +2969,7 @@ function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onS
       });
       if (!r.ok) {
         const d = await r.json().catch(() => ({}));
-        throw new Error(d.error || `HTTP ${r.status}`);
+        throw new Error(requestReason(d.error, r.status, "PUT"));
       }
       setMode(next);
       setMsg("Saved");
@@ -4066,8 +4068,7 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
 
 // Exported so the completion screen can reuse the exact same annual-prepay
 // invoice flow (correct commercial-tax preview, full cadence set, term dates,
-// amount inference) instead of maintaining a parallel modal. See
-// schedule/AnnualPrepayLauncher.
+// amount inference) instead of maintaining a parallel modal.
 function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCredit, onToggleCredit, amount, estTaxInclusiveTotal }) {
   return (
     <>
@@ -7079,12 +7080,12 @@ function CustomerProfileProperty({
     onCustomerMutation?.({ customerId, action: "update" });
     await reloadCustomer();
   };
-  const sqft = (value) => value && `${parseInt(value).toLocaleString()} sqft`;
+  const sqft = (value) => value && `${parseInt(value).toLocaleString()} sq ft`;
   const propertyFacts = [
     ["Type", c.property?.type],
     ["Lawn Type", c.property?.lawnType],
-    ["Property Sqft", sqft(c.property?.sqft)],
-    ["Lot Sqft", sqft(c.property?.lotSqft)],
+    ["Lawn size", sqft(c.property?.sqft)],
+    ["Lot size", sqft(c.property?.lotSqft)],
     ["Palm Count", c.property?.palmCount],
     ["Pool", prefs.has_pool && "Yes"],
     ["Irrigation", prefs.has_irrigation && "Yes"],
@@ -7092,9 +7093,7 @@ function CustomerProfileProperty({
   return (
     <div className="c360-details-content">
       <div className="c360-property-grid grid grid-cols-2 gap-5">
-        {" "}
         <div>
-          {" "}
           {propertyFacts.length > 0 && <SectionTitle>Property Details</SectionTitle>}
           {propertyFacts.map(([label, val]) => (
             <div key={label} className="flex justify-between py-1 text-14 border-b border-hairline border-zinc-200">
@@ -7102,6 +7101,7 @@ function CustomerProfileProperty({
               <span className="text-zinc-900 u-nums">{val}</span>
             </div>
           ))}
+          <HomePublicRecord homes={c.property?.countyHomes} onFile={{ lot: c.property?.lotSqft, pool: prefs.has_pool }} SectionTitle={SectionTitle} />
         </div>{" "}
         <div>
           {" "}

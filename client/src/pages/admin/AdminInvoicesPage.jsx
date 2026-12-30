@@ -1,5 +1,8 @@
 // admin-ui-standard: v1
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
+import { byName } from "../../lib/by-name";
+import { NO_ANSWER } from "../../lib/portalVersion";
+import { hasReason, requestReason } from "../../lib/requestReason";
 import {
   ActionFeedback,
   Badge,
@@ -180,21 +183,20 @@ async function adminFetch(path, options = {}) {
     ...options,
   });
   if (!r.ok) {
-    let message = `HTTP ${r.status}`;
+    let message = "";
     let code = null;
     let body = null;
     let serverError = null;
     try {
       const data = await r.clone().json();
-      message = data.error || data.message || message;
+      message = data.error || data.message;
       code = data.code || null;
       body = data;
-      if (typeof data.error === "string" && data.error) serverError = data.error;
+      if (hasReason(data.error)) serverError = data.error;
     } catch {
-      const text = await r.text().catch(() => "");
-      if (text) message = text;
+      message = await r.text().catch(() => "");
     }
-    const err = new Error(message);
+    const err = new Error(requestReason(message, r.status, options.method));
     err.status = r.status;
     if (code) err.code = code;
     // Structured refusals (the noticed renewal amount 409) ride along.
@@ -214,15 +216,14 @@ async function adminUpload(path, formData) {
     body: formData,
   });
   if (!r.ok) {
-    let message = `HTTP ${r.status}`;
+    let message = "";
     try {
       const data = await r.clone().json();
-      message = data.error || data.message || message;
+      message = data.error || data.message;
     } catch {
-      const text = await r.text().catch(() => "");
-      if (text) message = text;
+      message = await r.text().catch(() => "");
     }
-    const err = new Error(message);
+    const err = new Error(requestReason(message, r.status, "POST"));
     err.status = r.status;
     throw err;
   }
@@ -1104,6 +1105,8 @@ export function buildInvoiceListParams({
 }
 // One wording for every way out of a create/edit form with unsaved work.
 const DISCARD_WORK = "Discard your unsaved invoice changes?";
+// What voidInvoice does beside the status (server/services/invoice.js).
+const VOID_EFFECTS = "Its reminders stop, and a payment plan on it is cancelled. Any account credit or deposit used on it can be used again.";
 
 function invoiceHeaderActions({ tab, builderPending, builderDirty, confirm, setEditInvoice, setTab, openCheckModal }) {
   if (tab === "create") {
@@ -1991,7 +1994,7 @@ function InvoiceList({
   const [rowActionBusy, setRowActionBusy] = useState(null);
   const handleVoid = async (id) => {
     if (rowActionBusyRef.current) return;
-    if (!(await confirm("Void this invoice?", { confirmLabel: "Void" }))) return;
+    if (!(await confirm(VOID_EFFECTS, { title: "Void this invoice?", confirmLabel: "Void" }))) return;
     rowActionBusyRef.current = true;
     setRowActionBusy(id);
     try {
@@ -3427,7 +3430,7 @@ export function receiptDeliveryOutcome(res, requested) {
   if (!complete && settled.length) {
     message = `Receipt not fully sent. ${[...said.sent, problems].join(" ")}${retry}`;
   } else if (!complete) {
-    message = `Receipt send failed: ${errors || "Send failed"}`;
+    message = errors ? `Receipt send failed: ${errors}` : "The receipt was not sent.";
   }
   return { ...byKind, settled, complete, message, problems };
 }
@@ -5200,7 +5203,7 @@ function CreateInvoice({
         if (!alive) return;
         const rows = Array.isArray(data) ? data : data.discounts || [];
         setAvailableDiscounts(
-          rows.filter((discount) => discount.is_active && discount.show_in_invoices),
+          rows.filter((discount) => discount.is_active && discount.show_in_invoices).sort(byName),
         );
         setAllDiscountRowById(new Map(rows.map((d) => [String(d.id), d])));
       })
@@ -7974,7 +7977,7 @@ export function followupSendNowPlan(data) {
 // A follow-up action the server refused: its own message (in flight, not
 // sent, paused, confirm required) when it sent one. Exported for tests.
 export function followupActionErrorMessage(err) {
-  return err?.serverError || "Action failed";
+  return err?.serverError || err?.message || NO_ANSWER;
 }
 
 // The staff controls for a customer on combined reminders (POST

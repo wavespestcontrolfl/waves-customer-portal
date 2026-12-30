@@ -184,6 +184,8 @@ function loadSharedCustomer360Sources({ db, c, req, isTechnician, currentYear, f
   const ledger = loadNutrientLedger(db, c.id, currentYear, limitDb, { summarizeLedgerRows, logger });
 
   return {
+    countyHomesPromise: limitDb(() => require('../property-county-facts').customerHomeFacts(c.id, db))
+      .catch((e) => { logger.warn(`[customers:${c.id}] county_facts: ${e.code || e.name}`); return []; }),
     prefsPromise: limitDb(() => Promise.resolve(db('property_preferences').where({ customer_id: c.id }).first())),
     servicesPromise: limitDb(() => Promise.resolve(
       db('service_records')
@@ -393,6 +395,7 @@ async function loadCustomer360Sources({
     };
 
   const keys = [
+    ['countyHomes', shared.countyHomesPromise],
     ['prefs', shared.prefsPromise],
     ['services', shared.servicesPromise],
     ['scheduled', shared.scheduledPromise],

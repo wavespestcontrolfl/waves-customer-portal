@@ -44,6 +44,14 @@ it("a roach tank says how long the mix keeps, and no wait of Complete EC3 (owner
   expect(screen.queryByText(/21 days/)).toBeNull();
 });
 
+it("a gallon with Gentrol in it covers 1,500 sq ft; without it, 1,000 (owner 2026-12-30)", () => {
+  show("cockroach", 1);
+  expect(screen.getByText("1 gal treats 1,500 sq ft of sprayed area.")).toBeInTheDocument();
+  cleanup();
+  show("cockroach", 4);
+  expect(screen.getAllByText("1 gal treats 1,000 sq ft of sprayed area.").length).toBeGreaterThan(0);
+});
+
 it("at a nest only the surfactant goes in the Crosscheck tank, and never one tank for a roach job's inside and outside sprays", () => {
   show("bee_wasp", 1);
   expect(mixes().map((mix) => mix.length).sort()).toEqual([1, 1, 2]);

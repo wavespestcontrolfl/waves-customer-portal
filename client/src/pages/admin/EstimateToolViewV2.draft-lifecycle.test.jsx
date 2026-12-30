@@ -273,6 +273,20 @@ describe('automated draft service prefill (null inputs)', () => {
     expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).not.toBeChecked();
   });
 
+  it('starts from the price the AI draft raised, so the first save keeps it', async () => {
+    currentSource = { ...structuredClone(source), inputs: null, result: null, engineRequest: null, draftRequestedServices: { svcLawn: true },
+      draftPriceRaises: { lawn_care: { raiseAmount: 6, reason: 'Learned from your edits' } } };
+    renderEditor({ editEstimateId: source.id });
+    await screen.findByDisplayValue('QA Contact');
+    fireEvent.change(screen.getByLabelText('Home Sq Ft'), { target: { value: '2000' } });
+    fireEvent.change(screen.getByLabelText('Lot Sq Ft'), { target: { value: '9000' } });
+    fireEvent.click(screen.getByRole('button', { name: /Generate Estimate/i }));
+    await waitFor(() => {
+      const call = fetcher.mock.calls.find(([url]) => String(url).includes('calculate-estimate'));
+      expect(JSON.parse(call[1].body).options.linePriceOverrides).toEqual({ lawn_care: { raiseAmount: 6, reason: 'Learned from your edits' } });
+    });
+  });
+
   it('hydrates otLawnType when reopening a one-time lawn pest automated draft', async () => {
     currentSource = {
       ...structuredClone(source),

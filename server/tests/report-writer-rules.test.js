@@ -3,6 +3,7 @@
 // separate lane owns them); every other writer gets the rules block, and
 // every older line the rules contradict is rewritten out of its prompt.
 const fs = require('fs');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const path = require('path');
 const { selectReportCopyPrompt, writerRulesInScope, specialtyVoiceServes } = require('../services/service-report/lawn-report-copy-prompt');
 const { selectRemainingServicePrompt, REMAINING_SERVICE_PROMPT_VERSION } = require('../services/service-report/remaining-service-copy-prompts');
@@ -404,14 +405,14 @@ describe('writerRulesRejection', () => {
   });
 
   test('a long unclosed quote is screened in linear time (no backtracking stall)', () => {
-    const started = Date.now();
-    expect(writerRulesRejection(`"${'ants are back '.repeat(6000)}`)).toBeNull();
-    // Many unclosed curly quotes: each span ends at the next opener.
-    writerRulesRejection('“ants '.repeat(20000));
-    writerRulesRejection(`'${'ants are back '.repeat(6000)}`);
-    // Many apostrophes inside words never open a quote.
-    writerRulesRejection("a'a".repeat(16000));
-    expect(Date.now() - started).toBeLessThan(1000);
+    expectCpuUnder(1000, () => {
+      expect(writerRulesRejection(`"${'ants are back '.repeat(6000)}`)).toBeNull();
+      // Many unclosed curly quotes: each span ends at the next opener.
+      writerRulesRejection('“ants '.repeat(20000));
+      writerRulesRejection(`'${'ants are back '.repeat(6000)}`);
+      // Many apostrophes inside words never open a quote.
+      writerRulesRejection("a'a".repeat(16000));
+    });
   });
 
   test("the catalog's taxonomic Bti name still screens the Bti alias", () => {

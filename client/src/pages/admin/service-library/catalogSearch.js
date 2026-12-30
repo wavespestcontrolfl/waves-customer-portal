@@ -2,6 +2,7 @@
 // buttons, so a word that used to be a filter has to filter: "monthly" never finds bi-monthly work.
 import { cleanSearchInput, normalizeSearchText, stripAccents } from "@search-query";
 import { filterAndRankServices, scoreServiceMatch } from "@service-search";
+import { cleanName } from "./catalogLabels";
 import { SERVICE_CATEGORIES, SERVICE_CATEGORY_LABELS } from "../../../constants/serviceCategories";
 
 const STATUSES = ["active", "inactive", "archived"];
@@ -93,14 +94,16 @@ export function searchCatalog(services, query) {
   );
 }
 
-// Category sections in menu order, then what is switched off, then what is archived.
+const byShownName = (a, b) => cleanName(a).localeCompare(cleanName(b));
+
+// Category sections in menu order, then what is switched off, then what is archived. A to Z inside each.
 export function groupCatalog(services) {
   const groups = [
     ...SERVICE_CATEGORIES.map(({ value, label }) => ({ key: value, label, services: [] })),
     { key: "inactive", label: "Inactive", services: [] },
     { key: "archived", label: "Archived", services: [] },
   ];
-  for (const service of services) {
+  for (const service of [...services].sort(byShownName)) {
     const status = serviceStatus(service);
     const key = status === "active" ? categoryOf(service) : status;
     groups.find((group) => group.key === key).services.push(service);

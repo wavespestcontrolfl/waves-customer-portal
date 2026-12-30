@@ -9,6 +9,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'portal-inbox-postgres-only';
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -37,7 +38,7 @@ maybeDescribe('portal inbox (live Postgres)', () => {
   let server;
   let base;
 
-  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  const phone = testPhone;
 
   async function chat({ daysOld, status = 'pending', channel = 'portal_chat', alerts = [], message }) {
     const [session] = await db('agent_sessions').insert({ customer_id: customerId, channel, channel_identifier: `t-${RUN}-${randomUUID()}`, status: 'escalated' }).returning('id');

@@ -29,6 +29,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -91,7 +92,7 @@ postgres('PR D: free Waves Assessment is never conversion evidence', () => {
       id,
       first_name: 'Synthetic',
       last_name: `Assess${tag}`,
-      phone: `+1941555${String(parseInt(tag, 16)).slice(-4).padStart(4, '0')}`,
+      phone: testPhone(),
       email: `qa-${tag}@example.test`,
       pipeline_stage: 'lead',
       ...overrides,

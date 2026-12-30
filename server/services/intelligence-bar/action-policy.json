@@ -2386,6 +2386,14 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "set_learned_price": {
+    "module": "learned-price-tools.js",
+    "domain": "estimate",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
   "add_house_note": {
     "module": "house-note-tools.js",
     "domain": "customers",
@@ -2662,6 +2670,14 @@
     "scope": "broad"
   },
   "draft_staff_document": {
+    "module": "staff-document-draft-tools.js",
+    "domain": "staff",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "issue_staff_document": {
     "module": "staff-document-draft-tools.js",
     "domain": "staff",
     "kind": "internal_write",

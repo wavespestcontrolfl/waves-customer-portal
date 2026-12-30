@@ -229,6 +229,7 @@ const SCOPE_NONE_PII_TOOL_NAMES = new Set([
   // Free-form owner field dev note writes can reference a customer name or address.
   'save_field_dev_note',
   'draft_staff_document',
+  'issue_staff_document',
   // A refusal repeats the operator's words, which can hold a customer's name or address.
   'save_shelf_counts',
   // The request is the operator's own words.

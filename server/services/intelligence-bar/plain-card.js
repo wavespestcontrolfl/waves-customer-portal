@@ -71,6 +71,7 @@ const COVERED = {
   quick_move: /^Visit \d{4}|^Technician: .*\(unchanged\)|: .+ → /,
   create_appointment: /^(When:|Booked for:|Service:|Technician:|Driving:|Closer:)/,
   update_customer: /^Customer:/,
+  update_lead_status: /^(Lead .*: status |If the lead has a linked)/,
   cancel_appointment: /^(Cancel .* on |Runs the Dispatch cancel|Also cancels the linked)/,
   create_invoice: /^(It is not linked|Creates? a draft invoice|Line: |Subtotal |Due: |No card is charged|The Invoices page)/i,
   send_invoice: /^(Invoice |No |Not |Amount due: |Line \d|All \d+ invoice lines)/,
@@ -80,6 +81,8 @@ const COVERED = {
   complete_visit: /^Completes |\. Comes out of stock$/,
   remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
   draft_staff_document: /^(Saves a draft of|Now: |Draft: |Takes the place of the draft|Nobody works from it)/,
+  issue_staff_document: /^(Issues version|Old title: |Taken out of |New in |It has never been|Its sections are|Only the spacing|Its review date|Anyone who signed|It is in force)/,
+  set_learned_price: /^(New AI drafts, |Now: |Your edits: |Drafts with a learned)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
   message_office: /^(Sends the office|About the stop|Only the office)/,
   add_customer: /^(Adds |Phone |Email |Address |Note: |The office is told)/,
@@ -364,11 +367,36 @@ WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && 
   lines: ['Agents read it before they tell you what to do. No charge, reminder, text or visit changes.'],
   button: preview.prior_words ? 'Forget it' : 'Remember it', done: preview.prior_words ? 'Forgotten.' : 'Remembered.', not_done: 'Nothing was saved.', says: [],
 };
+WORDS.set_learned_price = ({ preview }) => preview.preview === true && {
+  title: preview.raise_new > 0 ? `Start ${preview.service_name} ${require('../learned-prices').dollars(preview.raise_new)} higher on AI drafts?` : `Stop raising ${preview.service_name} on AI drafts?`,
+  rows: [{ label: 'Your edits', value: preview.edits }, { label: 'Now', value: preview.now }, { label: 'New', value: preview.new }],
+  lines: ['Drafts with a learned price wait for you. Estimates already made stay the same.'],
+  button: preview.raise_new > 0 ? 'Start there' : 'Stop', done: 'New AI drafts use this.', not_done: 'Nothing changed.', says: ['price'],
+};
 WORDS.draft_staff_document = ({ preview }) => preview.preview === true && {
   title: `Save a draft of ${preview.document}?`,
   rows: preview.edits.flatMap(({ old_text: before, new_text: after }) => [{ label: 'Now', value: before }, { label: 'Draft', value: after || 'Takes those words out' }]),
   lines: [preview.replaces_draft && 'Takes the place of the draft that is waiting.', 'Nobody works from it until you issue it.'],
   button: 'Save draft', done: 'Draft saved.', not_done: 'No draft was saved.', says: [],
+};
+// One row for each changed line, as someone reads it: the label once, no list or heading marks.
+const lineRows = ({ label, lines }) => lines.map((line, i) => ({ label: i ? '' : label, value: line.replace(/^(?:[-*]|#+)\s+/, '') }));
+WORDS.issue_staff_document = ({ preview }) => preview.preview === true && {
+  title: `Issue ${preview.document}?`,
+  rows: [{ label: 'Old title', value: preview.old_title }, ...require('./staff-document-draft-tools').changeRows(preview).flatMap(lineRows)],
+  lines: require('./staff-document-draft-tools').issueNotes(preview),
+  button: 'Issue', done: 'It is in force now.', not_done: 'Nothing was issued.', says: [],
+};
+// The stages in the words the Quotes page uses.
+const LEAD_STAGE = { new: 'New', contacted: 'Contacted', estimate_sent: 'Quote sent', estimate_viewed: 'Quote opened', won: 'Won', lost: 'Lost',
+  unresponsive: 'No response', disqualified: 'Not a fit', duplicate: 'Duplicate', handled: 'Handled' };
+WORDS.update_lead_status = ({ params, preview: { pinned_lead: lead } }) => {
+  const [from, to] = [LEAD_STAGE[lead?.current_status], LEAD_STAGE[params.new_status]];
+  return from && to && {
+    title: `Change ${lead.name || 'this lead'}'s lead status?`, from, to,
+    rows: [{ label: 'Reason', value: params.lost_reason || null }, { label: 'Note', value: params.notes || null }],
+    button: 'Change', done: `The status is now ${to}.`, not_done: 'The status did not change.', says: [],
+  };
 };
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,

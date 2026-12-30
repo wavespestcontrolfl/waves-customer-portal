@@ -94,6 +94,8 @@ test('the banner kinds: two reminders and the stuck-booking alert keep the night
     lead_callback_reminder: { nightQuiet: true },
     // Bids with no decision, one a day (bid-desk/undecided-alert.js).
     bids_undecided: { nightQuiet: true },
+    // A job or look-up that touches customers, money or the schedule broke (broken-work-alert.js, owner 2026-12-30).
+    broken_work: { nightQuiet: true, nextMorning: true },
   });
   expect(Object.isFrozen(BELL_BANNER_KINDS)).toBe(true);
 });

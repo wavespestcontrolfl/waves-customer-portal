@@ -3,6 +3,7 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { addETDays, etDateString } = require('../utils/datetime-et');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -43,7 +44,7 @@ suite('visitContextFacts on the real schema', () => {
     customers.push(id);
     await db('customers').insert({
       id, first_name: 'Brief', last_name: 'Fixture', address_line1: '100 Example Ave', city: 'Bradenton', zip: '34205',
-      phone: `+1555${String(parseInt(id.slice(0, 6), 16) % 10000000).padStart(7, '0')}`,
+      phone: testPhone(),
     });
     return { id: randomUUID(), customer_id: id, scheduled_date: etDateString(new Date()), service_type: 'Waves Assessment', ...over };
   }

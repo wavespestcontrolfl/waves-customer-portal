@@ -42,6 +42,7 @@ const savedReviewGate = process.env.GATE_REVIEW_SEQUENCES;
 process.env.GATE_REVIEW_SEQUENCES = 'true';
 
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { formatDateOnly } = require('../utils/date-only');
 
@@ -119,7 +120,7 @@ postgres('one-time job to plan offer, shadow step (live Postgres)', () => {
     const tag = hex(4);
     const [row] = await trx('customers').insert({
       first_name: 'Jordan', last_name: 'Example', email: `jordan.${tag}@example.test`,
-      phone: `+1941${String(parseInt(tag, 16) % 10000000).padStart(7, '0')}`,
+      phone: testPhone(),
       address_line1: `${(parseInt(tag, 16) % 9000) + 100} Example Test Ln`, city: 'Parrish', state: 'FL', zip: '34219',
       active: true, pipeline_stage: 'won', ...overrides,
     }).returning('*');

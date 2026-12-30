@@ -155,7 +155,7 @@
 }
 @media (max-width: 767px) {
   @supports (animation-timeline: scroll(self inline)) {
-    .u-mobile-slider {
+    .u-mobile-slider, .money-stats-slide {
       -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--slider-fade-start), #000 calc(100% - var(--slider-fade-end)), transparent);
       mask-image: linear-gradient(to right, transparent, #000 var(--slider-fade-start), #000 calc(100% - var(--slider-fade-end)), transparent);
       animation: slider-fade linear both;

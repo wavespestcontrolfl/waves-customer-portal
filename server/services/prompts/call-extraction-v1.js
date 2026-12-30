@@ -224,7 +224,10 @@ const modelOutputSchema = require('../../schemas/call-extraction.model-output.sc
 // v39: VISIT NOTES wording for property.access_notes and pets_on_property.species_notes (owner
 // 2026-12-22: the next-visit card must read in two seconds). One "Label: short action" per fact,
 // " | " between facts; same facts, shorter words. New instructions: a new cohort.
-const PROMPT_VERSION = 'v39';
+// v40: customer_history.referral_source gets a schema description (who sent the caller, not who
+// they mentioned). A caller on the Google Ads line said they had asked a neighbor who treats
+// their own house, and the lead was credited to a referral. Schema text: a new cohort.
+const PROMPT_VERSION = 'v40';
 
 // How access_notes and species_notes are worded for the technician's next-visit card.
 const VISIT_NOTES_WORDING_RULE = `- VISIT NOTES wording (access_notes and pets_on_property.species_notes): the technician reads these on a phone at the door. Write each fact as "Label: what to do", with a label of 1 to 3 words and then about 8 words at most, starting with the action when the call gives one. Separate facts with " | ". No full sentences, no repeats, nothing that does not help the technician get in or work safely. Examples: species_notes "Dog: Ask tenant to kennel before treating"; access_notes "Unit B: In back, take left walkway | Access: Tenant John". Shorter words, same facts: keep every name, unit, side and safety detail, keep "may" or "not sure" when the caller was unsure, and never add a step nobody said (if no action was given, just state the fact: "Dog: Large, in back yard"). Write codes in full under these exact labels: "Gate code: 4545", "Community gate code: 1234", "Garage code: 8899", "Lockbox code: 6214".

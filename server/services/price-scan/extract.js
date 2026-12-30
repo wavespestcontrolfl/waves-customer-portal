@@ -335,10 +335,10 @@ const SIZE_UNITS = 'fl\\.?\\s*oz|ounce|oz|gallon|gal|quart|qt|pint|pt|pound|lb|l
 // Numeric tokens allow a thousands comma ("1,000 mL") — stripped on the way out
 // so parsePackSize sees "1000 mL", not a regex match starting at "000 mL".
 const MULTIPACK_RE = new RegExp(`(\\d[\\d,]*)\\s*x\\s*(\\d[\\d,]*(?:\\.\\d+)?(?:\\s*\\/\\s*\\d+)?)\\s*(${SIZE_UNITS}|gram|g|l)s?\\b`, 'i');
-// Container multipack: "4 tubes / 30 grams", "2 bottles / 1 gal" -> count x size.
+// Container multipack: "4 tubes / 30 grams", "4 tubes x 30 grams", "2 bottles / 1 gal" -> count x size.
 // parsePackSize already reads this "N <container> / M unit" form; the token must
 // keep the container word so the count survives (else it collapses to "30 g").
-const CONTAINER_MULTIPACK_RE = new RegExp(`(\\d+)\\s+[a-z]+\\s*\\/\\s*(\\d[\\d,]*(?:\\.\\d+)?(?:\\s*\\/\\s*\\d+)?)\\s*(${SIZE_UNITS}|gram|g|l)s?\\b`, 'i');
+const CONTAINER_MULTIPACK_RE = new RegExp(`(\\d+)\\s+[a-z]+\\s*(?:\\/|\\bx\\b)\\s*(\\d[\\d,]*(?:\\.\\d+)?(?:\\s*\\/\\s*\\d+)?)\\s*(${SIZE_UNITS}|gram|g|l)s?\\b`, 'i');
 // Parse "30", "2.5", or a fraction "1/2" into a number (or null).
 const numericAmount = (s) => {
   const t = String(s).replace(/[\s,]/g, '');
@@ -603,7 +603,7 @@ function sharedDistinctiveCount(scrapedName, expectedName) {
 const UNIT_ABBREVS = new Set(['oz', 'ml', 'lb', 'pt', 'qt', 'fl', 'cc', 'kg', 'gm', 'gr', 'gal']);
 const GENERIC_WORDS = new Set([
   'pro', 'max', 'plus', 'the', 'and', 'for', 'with', 'kit', 'new', 'bug', 'pest',
-  'lawn', 'turf', 'use', 'gel', 'dry', 'wet', 'oil',
+  'lawn', 'turf', 'use', 'gel', 'dry', 'wet', 'oil', 'igr', // igr: a kind of product (Tekko Pro IGR is Tekko Pro)
   // packaging descriptors — not a formulation ('cs' is intentionally NOT here;
   // it's the CS formulation code, e.g. Taurus CS)
   'jug', 'can', 'bag', 'box', 'pak', 'tub', 'jar', 'ea',
@@ -688,8 +688,66 @@ function namesConflict(scrapedName, expectedNames) {
   return scrKeys.size > 0 && expKeys.size > 0 && ![...expKeys].some((t) => scrKeys.has(t));
 }
 
+// Who makes or sells it, not which product it is: stores leave it off ("Talak 7.9% F" is our "Atticus Talak 7.9 F").
+const MAKER_WORDS = new Set([
+  'atticus', 'basf', 'bayer', 'envu', 'syngenta', 'fmc', 'nufarm', 'corteva', 'quali', 'pro', 'prime', 'source', 'control', 'solutions',
+  'nisus', 'mgk', 'zoecon', 'rockwell', 'labs', 'bell', 'laboratories', 'pbi', 'gordon', 'amvac', 'albaugh', 'sipcam',
+]);
+// Right after the brand these make another product (SedgeHammer / SedgeHammer Plus, Tekko Pro / Tekko Trio).
+const BRAND_SUFFIXES = ['pro', 'plus', 'max', 'maxx', 'xtra', 'ultra'];
+function suffixOf(name, brand) {
+  const words = wordsOf(name);
+  const after = words[words.indexOf(brand) + 1];
+  return BRAND_SUFFIXES.includes(after) ? after : null;
+}
+// Words that make another product of the same brand anywhere in the name (Hydretain Liquid / Granular).
+const SIBLING_WORDS = ['plus', 'max', 'pro', 'extra', 'xtra', 'ultra', 'granular', 'granules', 'dust', 'spray'];
+// A name that is only a chemical (Imidacloprid 2F) is sold by many makers, so there the maker counts.
+const CHEMICAL_NAME = /(?:prid|oxam|mine|tin|rin|zole|strobin|onil|nil|uron|zone|quat|pyr|ate|xam|oxanil)$/;
+const wordsOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+const makersIn = (name) => wordsOf(name).filter((w) => MAKER_WORDS.has(w));
+
+// Our product's own words: no maker, no note in brackets, no kind-of-product word. In name order, brand first.
+function ownWords(expName) {
+  return [...brandKeyTokens(String(expName || '').replace(/\([^)]*\)/g, ' '))].filter((t) => !MAKER_WORDS.has(t));
+}
+
+// "Podium (Generic Primo Maxx)": the product it names as its brand-name twin is not the one for sale.
+const saleName = (scr) => String(scr || '').replace(/\([^)]*\b(?:generic|alternative|compare|equivalent)\b[^)]*\)/gi, ' ');
+
+// Two products of one brand: right after the brand the listing has a word of its own, and one of ours is missing
+// ("Advion Trio Cockroach Gel" is not "Advion Evolution Cockroach Gel"). A kit is never the product alone.
+function isSibling(scr, expName) {
+  if (wordsOf(scr).includes('kit') && !wordsOf(expName).includes('kit')) return true;
+  const own = ownWords(expName);
+  const theirs = ownWords(scr);
+  const next = theirs[theirs.indexOf(own[0]) + 1];
+  if (theirs.includes(own[0]) && suffixOf(scr, own[0]) !== suffixOf(expName, own[0])) return true;
+  return theirs.includes(own[0]) && !!next && !own.includes(next) && own[1] !== undefined && !theirs.includes(own[1]);
+}
+
+// The scraped name says something ours does not: another maker, another product of the brand, another number or code.
+function saysMore(scr, expName) {
+  const ours = new Set(wordsOf(expName));
+  const theirs = new Set(wordsOf(scr));
+  const codes = formulationCodes(expName);
+  return makersIn(scr).some((w) => !ours.has(w))
+    || SIBLING_WORDS.some((w) => theirs.has(w) && !ours.has(w))
+    || [...ours].some((w) => /^\d{3,}$/.test(w) && !theirs.has(w))
+    || [...formulationCodes(scr)].some((c) => !codes.has(c));
+}
+
+// The scraped name leaves out only words that do not tell products apart: it has our brand and most of our own words.
+function coversOwnWords(scr, expName) {
+  const own = ownWords(expName);
+  const have = nameTokens(scr);
+  if (!own.length || own[0] === 'lesco' || !have.has(own[0]) || saysMore(scr, expName)) return false;
+  if (CHEMICAL_NAME.test(own[0]) && makersIn(expName).some((w) => !have.has(w))) return false;
+  return own.filter((t) => have.has(t)).length / own.length > 0.5;
+}
+
 // The name signal is the AND of these named checks, each `(scrapedName, ctx) => bool`
-// where ctx = { expName, expNames, nameThreshold }. Erring toward a miss (no savings
+// where ctx = { expName, expNames, nameThreshold, scraped, epaReg }. Erring toward a miss (no savings
 // alert) is the safe direction vs. trusting a wrong price.
 const NAME_CHECKS = [
   // Coverage of the EXPECTED name (not the smaller token set), AND at least 2 shared
@@ -697,7 +755,12 @@ const NAME_CHECKS = [
   // satisfy the name signal on its own. Single-token brands still match on that token.
   ['coverage', (scr, { expName, nameThreshold }) => {
     const { inter, expectedSize } = sharedTokenStats(scr, expName);
-    return (expectedSize ? inter / expectedSize : 0) >= nameThreshold && inter >= Math.min(2, expectedSize);
+    return ((expectedSize ? inter / expectedSize : 0) >= nameThreshold && inter >= Math.min(2, expectedSize)) || coversOwnWords(scr, expName);
+  }],
+  // Our brand itself must be there: "Mouse IQ Trap" shares two words with "Victor Mouse Snap Trap" and is another product.
+  ['brand', (scr, { expName }) => {
+    const [brand] = ownWords(expName);
+    return !brand || wordsOf(scr).join('').includes(brand);
   }],
   // The shared tokens must include one OUTSIDE the generic category/application
   // vocabulary — an actual brand/active token. Else two products that only share "post
@@ -709,6 +772,9 @@ const NAME_CHECKS = [
     const scrCodes = formulationCodes(scr);
     return [...formulationCodes(expName)].every((c) => scrCodes.has(c));
   }],
+  // The listing states another registration: another product, whatever its name.
+  ['registration', (_scr, { scraped, epaReg }) => !epaConflict(scraped, epaReg)],
+  ['sibling', (scr, { expName }) => !isSibling(scr, expName)],
   // A different fertilizer analysis, or no brand / product-line token in common, is a
   // different product that merely shares generic words.
   ['identity', (scr, { expNames }) => !namesConflict(scr, expNames)],
@@ -734,6 +800,18 @@ function epaInText(text, expectedReg) {
   return tokens.some((tok) => epaKey(tok) === want);
 }
 
+// Every registration the text states as one ("EPA Reg. No. 499-496"), by company-product key.
+function statedEpaKeys(text) {
+  return [...String(text || '').matchAll(/\bEPA\b[^0-9]{0,40}?(\d{2,7}-\d{1,4})(?!\d)/gi)].map((m) => epaKey(m[1])).filter(Boolean);
+}
+
+// True when the listing states a registration and it is never ours: another product, whatever its name.
+function epaConflict(scraped, expectedReg) {
+  const want = epaKey(expectedReg);
+  const stated = statedEpaKeys(`${scraped.name || ''} ${scraped.text || ''}`);
+  return !!want && stated.length > 0 && !stated.includes(want);
+}
+
 // The trust gate before believing any scraped price for a product.
 // scraped:  { name, text?, quantity }
 // expected: { productName, vendorProductName?, epaReg?, packSizeValue?, packSizeUnit?, quantity? }
@@ -751,9 +829,9 @@ function verifyMatch(scraped = {}, expected = {}, opts = {}) {
   signals.packSize = sizeKnown && Math.abs(scrapedOz - expectedOz) / expectedOz <= sizeTolerance;
 
   const expName = expected.vendorProductName || expected.productName || expected.name;
-  const nameCtx = { expName, expNames: [expName, expected.productName, expected.name], nameThreshold };
+  const nameCtx = { expName, expNames: [expName, expected.productName, expected.name], nameThreshold, scraped, epaReg: expected.epaReg };
   // (a missing name on either side fails the 'distinctive' check: no shared token.)
-  signals.name = NAME_CHECKS.every(([, ok]) => ok(scraped.name, nameCtx));
+  signals.name = NAME_CHECKS.every(([, ok]) => ok(saleName(scraped.name), nameCtx));
 
   // EPA evidence: distinguish the offer's OWN name (strongly tied to the selected
   // offer) from the page body (which on a multi-product page may belong to a

@@ -135,6 +135,12 @@ async function signedUrl({ key, fileName, contentType }) {
 }
 
 // Best effort: a failed delete leaves a private object that nothing points at; the row is already right.
+// The file itself, for a page the portal builds (the bid packet). It is never written anywhere else.
+async function readFile(key) {
+  const { Body } = await s3().send(new GetObjectCommand({ Bucket: config.s3.bucket, Key: key }));
+  return Buffer.from(await Body.transformToByteArray());
+}
+
 async function deleteFile(key) {
   if (!key || !config.s3?.bucket) return;
   try {
@@ -146,5 +152,5 @@ async function deleteFile(key) {
 
 module.exports = {
   FileError, MAX_FILE_BYTES, SIGNED_URL_SECONDS, KEY_PREFIX, SUPPORTED_MESSAGE, DOCX_TYPE,
-  validateFile, detectType, safeFileName, putFile, signedUrl, deleteFile,
+  validateFile, detectType, safeFileName, putFile, signedUrl, readFile, deleteFile,
 };

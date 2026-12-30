@@ -255,6 +255,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/projects/wdo-history` | admin-projects |
 | POST | `/api/admin/projects/wdo-intelligence` | admin-projects |
 | POST | `/api/admin/projects/wdo-treatment-photo` | admin-projects |
+| GET | `/api/admin/protocols/by-month` | admin-protocols |
+| GET | `/api/admin/protocols/by-month/product` | admin-protocols |
 | GET | `/api/admin/protocols/completion-actions` | admin-protocols |
 | GET | `/api/admin/protocols/diagnose-answers` | admin-protocols |
 | GET | `/api/admin/protocols/diagnose-reads` | admin-protocols |
@@ -607,11 +609,9 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | GET | `/api/admin/email/thread/:threadId` | admin-email |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/downtime` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/records` | admin-equipment-maintenance |
-| POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/schedules` | admin-equipment-maintenance |
 | PUT | `/api/admin/equipment-maintenance/alerts/:id` | admin-equipment-maintenance |
 | PUT | `/api/admin/equipment-maintenance/downtime/:id/resolve` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment-maintenance/issue` | admin-equipment-maintenance |
-| PUT | `/api/admin/equipment-maintenance/schedules/:scheduleId` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment/equipment/:id/calibration` | admin-equipment |
 | POST | `/api/admin/equipment/equipment/:id/maintenance` | admin-equipment |
 | POST | `/api/admin/equipment/tank-mixes/:id/recalculate` | admin-equipment |

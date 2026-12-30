@@ -119,7 +119,7 @@ function CallRoutingSettingsV2({ initial, keep }) {
   };
 
   const reset = async () => {
-    if (!(await ask("Reset call routing to defaults?", { confirmLabel: "Reset routing" }))) return;
+    if (!(await ask("The AI phone number is cleared. Ring time, AI answering and the Spanish menu go back to their defaults.", { title: "Reset call routing?", confirmLabel: "Reset routing" }))) return;
     setSaving(true);
     try {
       const r = await adminFetch("/admin/settings/call-routing/reset", { method: "POST" });

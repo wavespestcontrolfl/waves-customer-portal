@@ -2201,7 +2201,8 @@ router.get('/:id/edit-source', async (req, res, next) => {
       satelliteUrl: estimate.satellite_url,
       propertyId: estimate.property_id || null,
       estimateGroupId: estimate.estimate_group_id || null,
-      inputs,
+      // draftPriceRaises: a price the draft itself raised (learned-prices.js). A draft with no inputs starts the builder from it, or the first save would drop it.
+      inputs, draftPriceRaises: require('../services/pricing-engine/line-price-raises').storedLinePriceOverridesOf(estData),
       draftRequestedServices: require('../services/estimate-draft-requested-services').draftRequestedServicesFromEstimate(estimate, estData, inputs),
       result: inputs ? estData.result || null : null,
       engineRequest: inputs ? estData.engineRequest || null : null, exclusionStudio: await require('../services/exclusion-studio-snapshot').exclusionStudioForEditSource(estData, estimate.id), fieldFinding: await require('../services/field-finding-photo').fieldFindingForEditSource(estData),

@@ -62,6 +62,10 @@ value, else the result is `outcome_unknown` (`edit_not_verified`). The handlers 
 expected version, so the one remaining window is the milliseconds between the
 Confirm's re-read and the handler's own write.
 
+The owner login also opens the screens in `claude-open-reads.json` (owner "Yes." 2026-12-30): plain reads the scan
+passed, not reviewed by a person, with card, bank and Social Security numbers taken out (`money-number-redaction.js`).
+The office login never does. What follows is about the reviewed list.
+
 Reads have one exception (owner ruling 2026-10-12: "The Intelligence Bar may read
 what any admin screen reads, on the owner login, behind a gate"). `find_admin_reads`
 and `read_admin_data` (`admin-read-tools.js`, `GATE_IB_GENERAL_READ`, which needs `GATE_IB_PLATFORM`; owner login

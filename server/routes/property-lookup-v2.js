@@ -93,6 +93,7 @@ const { normalizePropertyType: normalizePricingPropertyType } = require('../serv
 const { hasStructuredCommercialAiSignal } = require('../services/property-lookup/commercial-ai-signal');
 const { lookupPalmCountIsTrustworthy, structuralFactIsRecordBacked, structuralTrustVerdicts } = require('../services/lookup-confidence');
 const { normalizeRoachType } = require('../services/pricing-engine/service-pricing');
+const { countyPhotos } = require('../services/roof-imagery-geometry');
 const { calculatePropertyProfile } = require('../services/pricing-engine/property-calculator');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -972,18 +973,13 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
 
     // Generate satellite image URLs (not fetched — frontend displays them,
     // but we also fetch as base64 for Claude analysis)
-    // URLs generated below with validated key
 
     // Fetch satellite images as base64 for Claude
     const mapsKey = process.env.GOOGLE_MAPS_API_KEY || process.env.GOOGLE_API_KEY;
     if (!mapsKey) {
       result.errors.push({ source: 'satellite', message: 'No GOOGLE_MAPS_API_KEY or GOOGLE_API_KEY configured' });
     } else {
-      const microCloseUrl = `${GOOGLE_STATIC_MAP}?center=${lat},${lng}&zoom=22&size=640x640&maptype=satellite&format=png&key=${mapsKey}`;
-      const ultraCloseUrl = `${GOOGLE_STATIC_MAP}?center=${lat},${lng}&zoom=21&size=640x640&maptype=satellite&format=png&key=${mapsKey}`;
-      const superCloseUrl = `${GOOGLE_STATIC_MAP}?center=${lat},${lng}&zoom=20&size=640x640&maptype=satellite&format=png&key=${mapsKey}`;
-      const closeUrlWithKey = `${GOOGLE_STATIC_MAP}?center=${lat},${lng}&zoom=19&size=640x640&maptype=satellite&format=png&key=${mapsKey}`;
-      const wideUrlWithKey = `${GOOGLE_STATIC_MAP}?center=${lat},${lng}&zoom=18&size=640x640&maptype=satellite&format=png&key=${mapsKey}`;
+      const urls = buildSatelliteUrlSet(lat, lng, { county: geo.county });
 
       // Vision-only parcel overlay: the base64 images the models analyze get
       // the parcel boundary drawn on them; the client-facing URLs above stay
@@ -998,24 +994,19 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
         return overlaid.length <= STATIC_MAP_MAX_URL_LENGTH ? overlaid : url;
       };
       const overlayApplied = Boolean(overlayParam)
-        && `${microCloseUrl}&${overlayParam}`.length <= STATIC_MAP_MAX_URL_LENGTH;
+        && `${urls.microCloseUrl}&${overlayParam}`.length <= STATIC_MAP_MAX_URL_LENGTH;
 
       const [microCloseB64, ultraCloseB64, superCloseB64, closeB64, wideB64] = await Promise.all([
-        fetchImageAsBase64(withOverlay(microCloseUrl), timing.imageTimeoutMs).catch(() => null),
-        fetchImageAsBase64(withOverlay(ultraCloseUrl), timing.imageTimeoutMs).catch(() => null),
-        fetchImageAsBase64(withOverlay(superCloseUrl), timing.imageTimeoutMs).catch(() => null),
-        fetchImageAsBase64(withOverlay(closeUrlWithKey), timing.imageTimeoutMs).catch(() => null),
-        fetchImageAsBase64(withOverlay(wideUrlWithKey), timing.imageTimeoutMs).catch(() => null),
+        fetchImageAsBase64(withOverlay(urls.microCloseUrl), timing.imageTimeoutMs).catch(() => null),
+        fetchImageAsBase64(withOverlay(urls.ultraCloseUrl), timing.imageTimeoutMs).catch(() => null),
+        fetchImageAsBase64(withOverlay(urls.superCloseUrl), timing.imageTimeoutMs).catch(() => null),
+        fetchImageAsBase64(withOverlay(urls.closeUrl), timing.imageTimeoutMs).catch(() => null),
+        fetchImageAsBase64(withOverlay(urls.wideUrl), timing.imageTimeoutMs).catch(() => null),
       ]);
       console.log(`[property-lookup] Satellite images: micro=${!!microCloseB64}, ultra=${!!ultraCloseB64}, super=${!!superCloseB64}, close=${!!closeB64}, wide=${!!wideB64}, parcelOverlay=${overlayApplied}`);
 
       result.satellite = {
-        lat, lng,
-        microCloseUrl,
-        ultraCloseUrl,
-        superCloseUrl,
-        closeUrl: closeUrlWithKey,
-        wideUrl: wideUrlWithKey,
+        ...urls,
         // The box AND no excluded place: DeSoto, Punta Gorda and any place held until a second technician is
         // hired (services/excluded-localities.js) sit inside served counties, so the coordinate alone cannot say no.
         inServiceArea: serviceAreaVerdict(isInServiceAreaBox(lat, lng, { county: geo.county, zip: geo.zip }), {
@@ -1433,6 +1424,7 @@ function buildSatelliteUrlSet(lat, lng, areaEvidence = {}) {
     superCloseUrl: urlAtZoom(20),
     closeUrl: urlAtZoom(19),
     wideUrl: urlAtZoom(18),
+    countyPhotos: countyPhotos(lat, lng, areaEvidence.county),
     inServiceArea: serviceAreaVerdict(isInServiceAreaBox(lat, lng, areaEvidence), areaEvidence),
   };
 }

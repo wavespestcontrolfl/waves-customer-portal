@@ -679,6 +679,16 @@ it("on a phone lists the name, the trade, the buyer and the due date, and names 
   expect(await screen.findByLabelText("Due date (Eastern time)")).toBeInTheDocument();
 });
 
+it.each([["bid", "2026-10-21T03:59:00.000Z", false], ["bid", null, true], ["new", "2026-10-21T03:59:00.000Z", true]])("a %s bid with an unconfirmed due date of %s: the no-reminders line shows is %s", async (status, due_at, shown) => {
+  route({
+    "GET /admin/bid-desk/": () => reply({ bids: [bid({ status, due_at })] }),
+    "GET /admin/bid-desk/b1": () => reply({ bid: bid({ status, due_at }), emails: [] }),
+  });
+  renderPage("/?bid=b1");
+  await screen.findByLabelText("Due date (Eastern time)");
+  expect(Boolean(screen.queryByText("No reminders until the due date is confirmed."))).toBe(shown);
+});
+
 it("prompts before closing a bid when submission confirmation has unsaved edits", async () => {
   route({
     "GET /admin/bid-desk/": () => reply({ bids: LIST }),

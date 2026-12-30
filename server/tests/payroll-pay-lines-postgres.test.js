@@ -33,6 +33,7 @@ jest.mock('@aws-sdk/client-s3', () => ({
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { withoutIds } = require('./helpers/without-ids');
 const express = require('express');
 const router = require('../routes/admin-payroll');
 const timeTracking = require('../services/time-tracking');
@@ -199,7 +200,7 @@ postgres('payroll pay lines', () => {
       });
       const audit = await trx('audit_log').where({ action: 'payroll.pay_line_created', resource_id: line.id }).first();
       expect(audit.metadata).toEqual({ pay_line_id: line.id, technician_id: id, kind: 'commission' });
-      expect(JSON.stringify(audit.metadata)).not.toContain('12345');
+      expect(withoutIds(audit.metadata)).not.toContain('12345');
 
       const listed = await api('GET', `/pay-lines?technicianId=${id}&status=open`);
       expect(listed.body.payLines.map((l) => l.id)).toEqual([line.id]);

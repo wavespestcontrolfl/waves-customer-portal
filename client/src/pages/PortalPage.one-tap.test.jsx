@@ -416,7 +416,7 @@ describe('My Plan "Add a service"', () => {
   });
   const TREE = offer({
     serviceKey: 'tree_shrub', label: 'Tree & Shrub Care', fingerprint: 'fp-tree',
-    option: { id: 'tree-standard', label: 'Standard tree & shrub care', cadence: '6 visits/year', perVisit: 96, waveguardTier: 'Silver' },
+    option: { id: 'tree-standard', label: 'Tree & shrub care, 6 visits a year', cadence: '6 visits/year', perVisit: 96, waveguardTier: 'Silver' },
   });
 
   // The rodent line's cadence has no "/year" to rewrite; it reads as written.
@@ -442,6 +442,30 @@ describe('My Plan "Add a service"', () => {
     // drift-checks the family named here.
     expect(api.oneTapInit).toHaveBeenCalledWith({
       fingerprint: 'fp-tree', serviceKey: 'tree_shrub', optionId: 'tree-standard', perApplication: 96,
+    });
+  });
+
+  it('tree and shrub shows 6 and 4 visits, 6 picked first, and buys the one picked', async () => {
+    const four = {
+      option: { id: 'tree-four', label: 'Tree & shrub care, 4 visits a year', cadence: '4 visits/year', perVisit: 120, waveguardTier: 'Silver' },
+      fingerprint: 'fp-tree-four',
+    };
+    api.oneTapOffers.mockResolvedValue({ offers: [
+      { ...TREE, choices: [{ option: TREE.option, fingerprint: TREE.fingerprint }, four] },
+    ] });
+    render(<MyPlanTab customer={customer} />);
+
+    const six = await screen.findByRole('radio', { name: '6 visits a year $96.00 per application' });
+    const fourRadio = screen.getByRole('radio', { name: '4 visits a year $120.00 per application' });
+    expect(six).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByText('Add now, $96.00 per application')).toBeInTheDocument();
+
+    fireEvent.click(fourRadio);
+    expect(fourRadio).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByText('Add now, $120.00 per application'));
+    await screen.findByRole('dialog', { name: /Add Tree & Shrub Care/ });
+    expect(api.oneTapInit).toHaveBeenCalledWith({
+      fingerprint: 'fp-tree-four', serviceKey: 'tree_shrub', optionId: 'tree-four', perApplication: 120,
     });
   });
 

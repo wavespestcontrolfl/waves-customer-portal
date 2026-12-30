@@ -49,6 +49,7 @@ jest.mock('../services/messaging/send-window', () => ({
 }));
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const run = connection ? describe : describe.skip;
 const DISPUTE_REASON = 'dispute on call: synthetic billing question';
@@ -63,7 +64,7 @@ run('collections dispute hold: the scheduled-invoice sender is the chokepoint (p
   const packetFixtures = { packets: [], visits: [], services: [], payers: [] };
 
   async function newCustomer() {
-    const [row] = await db('customers').insert({ first_name: 'Synthetic', last_name: 'Holdtest', phone: `+1555${Math.floor(1000000 + Math.random() * 8999999)}` }).returning('id');
+    const [row] = await db('customers').insert({ first_name: 'Synthetic', last_name: 'Holdtest', phone: testPhone() }).returning('id');
     customers.push(row.id);
     return row.id;
   }

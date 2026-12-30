@@ -14,6 +14,7 @@
  */
 jest.setTimeout(30000);
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const knexFactory = require('knex');
 const { lockCustomerComms, lockCustomerEmail } = require('../utils/customer-comms-lock');
 
@@ -145,7 +146,7 @@ postgres('newsletter-list-reconcile — real Postgres', () => {
       first_name: 'Synthetic',
       last_name: 'Reconcile',
       email: `synth-${randomUUID().slice(0, 8)}@example.invalid`,
-      phone: `+1555${String(Math.floor(1000000 + Math.random() * 8999999))}`,
+      phone: testPhone(),
       city: 'Venice',
       active: true,
       pipeline_stage: 'active_customer',
@@ -736,9 +737,8 @@ postgres('newsletter-list-reconcile — real Postgres', () => {
       // The subscriber row is NOT yet locked — a separate connection can
       // take FOR UPDATE on it immediately, no wait.
       const otherTrx = await other.transaction();
-      const before = Date.now();
-      await otherTrx('newsletter_subscribers').where({ id: subRow.id }).forUpdate().first('id');
-      expect(Date.now() - before).toBeLessThan(200); // uncontended — proves ns wasn't locked yet
+      // NOWAIT fails at once on a locked row, so this proves ns wasn't locked yet.
+      expect(await otherTrx('newsletter_subscribers').where({ id: subRow.id }).forUpdate().noWait().first('id')).toEqual({ id: subRow.id });
       await otherTrx.commit();
 
       release();

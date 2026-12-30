@@ -7,7 +7,8 @@
  * The change is the screen's own save, sent to this server as the owner, so the screen's sign-in, checks and locks apply.
  * It must be on the list (claude-open-writes.json, scripts/build-claude-open-writes.js) and closed() refuses, whatever the
  * list says: sign-in, passwords and credentials, gates, the bar's own confirm routes, files, and Claude's own access, so
- * the key can never widen what the owner gave it. Each one is an audit_log row before it is sent and another with its answer.
+ * the key can never widen what the owner gave it. ownerOnly() does the same for one field on a screen that is otherwise
+ * open: a staff email, a permission switch, a vendor password (owner "Block it." 2026-12-30). Each one is an audit_log row before it is sent and another with its answer.
  */
 const crypto = require('crypto');
 const logger = require('./logger');
@@ -24,15 +25,25 @@ const MAX_FOUND = 12;
 // Who may reach the portal, and with what.
 const OWN_ACCESS = new Set(['claude-access', 'glasses']);
 
+// A staff member's Google sign-in, voice line PIN and hiring (which sets how they sign in).
+const STAFF_SIGN_IN = /^\/admin\/timetracking\/technicians\/[^/]+\/(google-signin|voice-pin|hire)(\/|$)/i;
+const STAFF_SCREEN = /^\/admin\/timetracking\/technicians(\/|$)/i;
+// "canManageBilling" and every switch like it, one added later included; any saved password.
+const OWNER_FIELD = /^can[A-Z]|[Pp]assword|^googleEmail$/;
+
 const BY_KEY = new Map(listed.map((row) => [`${row.method} ${row.endpoint}`, row]));
 
 /** Why this path is never open to Claude, or null. Checked on the pattern and again on the filled path. */
 function closed(path) {
   if (OWN_ACCESS.has(String(rules.splitPath(path)[1]).toLowerCase())) return 'own_access';
+  if (STAFF_SIGN_IN.test(path)) return 'staff_sign_in';
   const reason = rules.denyReason(path);
   // The last rule checked: a screen that runs something ("/sync") is no look-up, but it is a change.
   return reason === 'action_verb_path' ? null : reason;
 }
+
+/** The names among `fields` that only the owner may save on this screen. */
+const ownerOnly = (endpoint, fields) => fields.filter((name) => OWNER_FIELD.test(name) || (name === 'email' && STAFF_SCREEN.test(endpoint)));
 
 const areaOff = (actor, endpoint) => areasForScreenChange(endpoint).find((area) => actor.areasOff.includes(area));
 
@@ -53,12 +64,14 @@ function findScreenChanges(actor, { words }) {
   };
 }
 
-function plan(actor, { method, endpoint, params, query }) {
+function plan(actor, { method, endpoint, params, query, body }) {
   if (process.env.IB_WRITES_DISABLED === 'true') return { error: 'Changes are paused in the portal right now.', code: 'writes_disabled' };
   const row = BY_KEY.get(`${method} ${endpoint}`);
   if (!row || closed(row.endpoint)) return { error: 'There is no such screen change. Use find_screen_changes for the exact method and endpoint.', code: 'unknown_change' };
   const off = areaOff(actor, row.endpoint);
   if (off) return { error: `${labelOf(off)} is off for Claude in Settings > Access.`, code: 'area_off' };
+  const kept = ownerOnly(row.endpoint, Object.keys(body || {}));
+  if (kept.length) return { error: `Only the owner can change ${kept.join(', ')}, on the screen itself. Nothing was changed. Tell the owner, or send the change without it.`, code: 'owner_only' };
   const filled = rules.fillPattern(row.endpoint, params || {});
   if (filled.error) return { error: filled.error, code: 'invalid_input' };
   if (closed(filled.path)) return { error: 'That value points at a screen Claude cannot change.', code: 'invalid_input' };
@@ -100,7 +113,7 @@ async function send(actor, { row, path }, body) {
 async function makeScreenChange(actor, { method, endpoint, params, query, body, why }) {
   if (typeof why !== 'string' || !why.trim()) return { error: 'Say in "why" what the owner asked for.', code: 'invalid_input' };
   if (body !== undefined && (!body || typeof body !== 'object' || Array.isArray(body))) return { error: 'body must be an object.', code: 'invalid_input' };
-  const planned = plan(actor, { method, endpoint, params, query });
+  const planned = plan(actor, { method, endpoint, params, query, body });
   if (planned.error) return planned;
   const changeId = crypto.randomUUID();
   const row = { actor_type: 'technician', actor_id: actor.id, resource_type: 'claude_screen_change', resource_id: changeId };
@@ -140,4 +153,4 @@ const TOOLS = [
   },
 ];
 
-module.exports = { TOOLS, closed };
+module.exports = { TOOLS, closed, ownerOnly };
