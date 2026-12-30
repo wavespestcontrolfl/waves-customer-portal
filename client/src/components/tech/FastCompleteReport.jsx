@@ -1156,7 +1156,7 @@ function paymentSummary(receipt) {
 // 2026-11-04: technicians take cards only — Tap to Pay / Card on File — never
 // the public /pay/:token page which offers bank ACH transfer).
 // It opens by itself (owner 2026-12-30). `opens` false: a second bill on the same screen waits for its button.
-export function CollectPayment({ result, service = null, onCollected = null, onPaymentOpen = null, opens = true }) {
+export function CollectPayment({ result, service, onCollected, onPaymentOpen, opens = true }) {
   const { left, leave } = useContext(BillLeftContext);
   const settled = (opens && left) || service?.completionInvoiceAlreadySent === true;
   const bill = useMemo(() => (settled ? null : collectibleBill(result)), [result, settled]);
