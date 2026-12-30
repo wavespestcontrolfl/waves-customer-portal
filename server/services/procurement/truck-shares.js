@@ -2,7 +2,8 @@
  * Who gets the stock there is, for the weekly buy list (weekly-buy-list.js planGroups). `needs`: one { key, pid, product, need }
  * per list and product, the list served first being first. Each answer goes on its need as
  * { take, onHand, truck, move }: what it covers, what to call "on hand", whose truck that is, and what another truck could give.
- * With two trucks also { onOrder, noTruck }: its own part of what is on order, and of the stock no truck was named for.
+ * With two trucks also { onOrder, noTruck, companyNeed }: its own part of what is on order and of the
+ * stock no truck was named for, and what every list needs of the product.
  */
 const exact = (n) => Number(Number(n).toPrecision(12));
 
@@ -37,9 +38,11 @@ function shareTrucks(needs, splits) {
     return taken;
   };
   const ownOf = (need) => stock.get(need.pid).trucks.filter(({ technicianId }) => technicianId === need.key);
+  const companyNeed = new Map();
+  for (const { pid, need } of needs) companyNeed.set(pid, exact((companyNeed.get(pid) || 0) + need));
   for (const need of needs) {
     const [own = { left: 0 }] = ownOf(need);
-    Object.assign(need, { take: 0, onHand: own.left, truck: own.name ?? null });
+    Object.assign(need, { take: 0, onHand: own.left, truck: own.name ?? null, companyNeed: companyNeed.get(need.pid) });
     draw(need, own);
   }
   for (const need of needs) for (const part of ['noTruck', 'onOrder']) need[part] = draw(need, stock.get(need.pid)[part]);

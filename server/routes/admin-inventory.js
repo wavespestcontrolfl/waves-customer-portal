@@ -10,6 +10,7 @@ const { largeProductPicture, productThumb } = require('../services/product-thumb
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
 const truckSplit = require('../services/truck-split');
+const { TECH_DEAD_ASSIGNMENT_STATUSES } = require('../services/technician-visit-scope');
 const truckLimits = require('../services/truck-limits');
 const truckSplitChanges = require('../services/truck-split-changes');
 const { countActiveRestockRequests, restockMeta, whereActiveRestock } = require('../services/inventory-restock-queue');
@@ -2863,7 +2864,7 @@ router.get('/waveguard-forecast', async (req, res, next) => {
       days: req.query.days || DEFAULT_FORECAST_DAYS,
       limit: req.query.limit || 150,
       // With two trucks a technician's forecast is their own visits, so the limit counts those alone.
-      ...(req.techRole !== 'admin' && await truckSplit.splitTrucks() && { narrow: { technicianId: req.technicianId } }),
+      ...(req.techRole !== 'admin' && await truckSplit.splitTrucks() && { narrow: { technicianId: req.technicianId, excludeStatuses: TECH_DEAD_ASSIGNMENT_STATUSES } }),
     });
     // Product totals for everyone; customer names only on the technician's own visits.
     res.json({ forecast: req.techRole === 'admin' ? forecast : await forecastForTechnician(forecast, { technicianId: req.technicianId }) });

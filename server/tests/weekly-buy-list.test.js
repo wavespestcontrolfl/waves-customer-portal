@@ -233,6 +233,16 @@ describe('demand per technician', () => {
     expect(short.items).toMatchObject([{ needQty: 50, shortQty: 50, onOrder: 0 }]);
   });
 
+  test('two trucks: the cart, short on two lists, says all there is and all that is needed', () => {
+    const { suggestedItems, noteOf } = require('../services/procurement/order-cart');
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 100 }, { technicianId: 'b', name: 'Blake', amount: 0 }] }]]);
+    const built = planGroups({ groups: new Map([['a', group([['p1', demand(100)]])], ['b', group([['p1', demand(20)]])], ['', group([['p1', demand(10)]])]]), products: new Map([['p1', plan({ onHand: 100 })]]), techs, trucks });
+    const [item, ...more] = suggestedItems([...built.values()]);
+    expect(more).toEqual([]);
+    expect(item.shortQty).toBe(30);
+    expect(noteOf(item)).toMatch(/^100 .* left, booked visits need 130 /);
+  });
+
   test('two trucks: a move that would use up the spare pack is only until the order comes', () => {
     const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 130 }, { technicianId: 'b', name: 'Blake', amount: 18 }] }]]);
     const move = (over) => planGroups({ groups: new Map([['b', group([['p1', demand(50)]])]]), products: new Map([['p1', plan({ onHand: 148, ...over })]]), techs, trucks }).get('b').items[0].move;

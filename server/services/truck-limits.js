@@ -21,7 +21,7 @@ async function typedMarks(conn, products) {
 function withMark(truck, product, typed, booked) {
   const typedLowAt = typed ? inStockUnit(typed.low_at, typed.unit, product) : null;
   const need = booked ? inStockUnit(booked.need, booked.unit, product) : null;
-  const suggestedLowAt = need > 0 ? Math.ceil(need * 100) / 100 : null;
+  const suggestedLowAt = need > 0 ? Number(need.toFixed(4)) : null; // as the stock is kept
   const lowAt = typedLowAt ?? suggestedLowAt;
   const held = booked?.held == null ? 0 : inStockUnit(booked.held, booked.unit, product) ?? 0;
   const has = typedLowAt == null ? Math.max(truck.amount, held) : truck.amount;
@@ -51,8 +51,9 @@ async function splitWithMarks(products, conn = db) {
 async function ownTruck(technicianId, products, conn = db) {
   const splits = await splitWithMarks(products, conn);
   if (!splits.size) return null;
-  // One that has to be counted has no amount to go by: "Not counted", never "0 left".
-  const own = (product) => splits.get(product.id).trucks.find((truck) => truck.technicianId === technicianId && !truck.countIt);
+  // One that has to be counted, or that the company keeps no count of, has no amount to go by: "Not counted", never "0 left".
+  const kept = ({ inventory_unit: unit, inventory_on_hand: onHand }) => Boolean(unit) && onHand != null;
+  const own = (product) => splits.get(product.id).trucks.find((truck) => truck.technicianId === technicianId && !truck.countIt && (truck.amount > 0 || kept(product)));
   return new Map(products.map((product) => [product.id, own(product) || { amount: null, low: false }]));
 }
 

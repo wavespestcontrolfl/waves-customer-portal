@@ -419,7 +419,7 @@ const WARNING_TEXT = [
 function itemOf(l, cents) {
   return {
     productId: l.pid, name: l.product.name, needQty: l.need, unit: l.product.unit,
-    onHand: l.onHand, companyOnHand: Math.max(0, l.product.onHand ?? 0), truck: l.truck, move: l.move, noTruck: l.noTruck, onOrder: l.onOrder, shortQty: l.short,
+    onHand: l.onHand, companyOnHand: Math.max(0, l.product.onHand ?? 0), companyNeed: l.companyNeed, truck: l.truck, move: l.move, noTruck: l.noTruck, onOrder: l.onOrder, shortQty: l.short,
     packs: l.packs, packLabel: l.label,
     // What those packs hold, in the stock unit: a spare container, or `least` of a thing counted by the piece, is bought
     // with nothing short.

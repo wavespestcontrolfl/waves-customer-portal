@@ -118,15 +118,17 @@ const stockNote = (item) => {
 const moveNote = ({ move, unit, shortQty }) => move && (move.untilOrder || move.quantity < shortQty ? `${move.from} has ${amount(move.spare, unit)} to spare` : `or move ${amount(move.quantity, unit)} from ${move.from}`);
 const noteOf = (item) => [stockNote(item), moveNote(item), waitText(item.waitFor)].filter(Boolean).join(', ');
 
-// Two lists short of one product, one of them a truck's: the row is about all there is.
-const bothTrucks = (had, item) => (had.truck !== item.truck ? { truck: null, onHand: item.companyOnHand, move: had.move || item.move } : {});
+// Two lists short of one product. With two trucks the row is then about all there is and all that is needed, a list with enough too.
+const bothLists = (had, item) => (had.perTruck
+  ? { truck: null, onHand: had.companyOnHand, needQty: had.companyNeed, move: had.move || item.move }
+  : { needQty: had.needQty + item.needQty });
 
 // The week's lists are per technician; the cart buys once, so what each list buys of a product adds up.
 function suggestedItems(groups) {
   const merged = new Map();
   for (const item of groups.flatMap((group) => group.items).filter((i) => i.packs !== 0 && i.buyQty > 0).map((i) => ({ ...i, perTruck: i.truck !== undefined, visitShort: visitGap(i) }))) {
     const had = merged.get(String(item.productId));
-    merged.set(String(item.productId), had ? { ...had, ...bothTrucks(had, item), perTruck: had.perTruck || item.perTruck, shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, needQty: had.needQty + item.needQty, visitShort: had.visitShort + item.visitShort } : item);
+    merged.set(String(item.productId), had ? { ...had, ...bothLists(had, item), shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, visitShort: had.visitShort + item.visitShort } : item);
   }
   return [...merged.values()];
 }

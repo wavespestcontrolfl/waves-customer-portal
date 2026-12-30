@@ -117,7 +117,7 @@ export function TruckLimits({ product, form, set, amountLabel }) {
   return trucksOf(product).map(({ technicianId, name, suggestedLowAt }) => (
     <Field key={technicianId} label={amountLabel(`${name} low at`)}>
       <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form[limitKey(technicianId)]} onChange={set(limitKey(technicianId))}
-        placeholder={suggestedLowAt == null ? "" : `Auto: ${shownStock(product, suggestedLowAt).amount}`} />
+        placeholder={suggestedLowAt == null ? "" : `Auto: ${Number(Number(shownStock(product, suggestedLowAt).amount).toPrecision(4))}`} />
     </Field>
   ));
 }

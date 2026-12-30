@@ -80,6 +80,24 @@ postgres('each truck on its own', () => {
     expect((await marks()).map(({ name, low, lowAt }) => [name, low, lowAt])).toEqual([['Sam', false, 60], ['Alex', true, 48]]);
   });
 
+  test('a small need is not rounded up into a low truck', async () => {
+    await start();
+    booked({ [sam]: { need: 1.1, held: 130 }, [alex]: { need: 17.9991, held: 18 } });
+    expect((await marks()).map(({ low, lowAt }) => [low, lowAt])).toEqual([[false, 1.1], [false, 17.9991]]);
+  });
+
+  test('a product the company keeps no count of is not counted on a truck either, never out', async () => {
+    await start(0);
+    const { withOwnStock } = require('../services/truck-limits');
+    const uncounted = [{ inventory_unit: null, inventory_on_hand: null }, { inventory_unit: 'fl_oz', inventory_on_hand: null }];
+    for (const over of uncounted) {
+      const id = await insert('products_catalog', { name: `Sample ${randomUUID()}`, active: true, ...over });
+      const [mine] = await withOwnStock(alex, [await trx('products_catalog').where({ id }).first()], trx);
+      expect(mine.inventory_on_hand).toBeNull();
+    }
+    expect((await withOwnStock(alex, [await row()], trx))[0].inventory_on_hand).toBe(0);
+  });
+
   test('a visit finished since the visits were read does not make its truck low', async () => {
     await start(40);
     booked({ [alex]: { need: 30, held: 40 } });
@@ -247,6 +265,8 @@ postgres('each truck on its own', () => {
     as('technician', alex);
     expect(all).toBeGreaterThan(1);
     expect(await visits()).toBe(1);
+    await trx('scheduled_services').where({ technician_id: alex }).update({ status: 'skipped' }); // not theirs to do, so it takes no place
+    expect(await visits()).toBe(0);
   });
 
   test('the close-out picker tells a technician whether there is any, not how much', async () => {
