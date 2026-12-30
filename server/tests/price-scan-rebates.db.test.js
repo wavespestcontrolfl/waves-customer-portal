@@ -112,6 +112,25 @@ d('the Rebates list', () => {
     expect(await one(new Date('2027-05-10T17:00:00Z'))).toMatchObject({ closesOn: '2027-05-14', status: 'joined' });
   }));
 
+  test('a deadline moved later is found after the old one has passed, and the choice stays', () => seeded({ url: 'https://zorvex.example', words: JSON.stringify(['zorvex rewards']), yearly: true, status: 'joined', status_until: '2027-01-15' }, async ({ trx, one }) => {
+    const [late, later] = [new Date('2027-01-16T17:00:00Z'), new Date('2027-02-01T17:00:00Z')];
+    await refresh(trx, html('<p>October 1, 2026 - January 31, 2027</p>'), late);
+    expect(await one(late)).toMatchObject({ opensOn: '2026-10-01', closesOn: '2027-01-31', status: 'joined' });
+    await email(trx, { subject: 'Zorvex Rewards rebate', body_text: 'Extended through February 10, 2027.', received_at: later });
+    await refresh(trx, html(''), new Date('2027-02-02T17:00:00Z'));
+    expect(await one(later)).toMatchObject({ opensOn: '2026-10-01', closesOn: '2027-02-10', status: 'joined' });
+  }));
+
+  test('a rebate that runs all year keeps its own deadline; a date that is not its end is no deadline', () => seeded({}, async ({ trx, list }) => {
+    await trx('products_catalog').insert({ name: 'Zorvexone SC', category: 'Insecticide', active: true });
+    const at = new Date('2027-01-04T15:00:00Z');
+    await email(trx, { subject: 'All year rebate', body_text: 'Zorvexone SC: ends December 31.', received_at: at });
+    await email(trx, { subject: 'Undated rebate', body_text: 'Zorvexone SC. Published January 2. See you October 20, 2027. The last one ended through January 3.', received_at: at });
+    await refresh(trx, html(''), new Date('2027-01-04T18:00:00Z'));
+    const closes = Object.fromEntries((await list(at)).programs.map(({ name, closesOn, expected }) => [name, [closesOn, expected]]));
+    expect(closes).toMatchObject({ 'All year rebate': ['2027-12-31', false], 'Undated rebate': ['2027-02-03', true] });
+  }));
+
   test('two windows that both fit, or a page that is refused, change no date; the refused page is named', () => seeded({ url: 'https://zorvex.example', expected: true, opens_on: '2027-02-01', closes_on: '2027-04-30' }, async ({ trx, one, list }) => {
     await refresh(trx, html('<p>February 9, 2027 - May 7, 2027</p><p>February 1, 2027 - April 20, 2027</p>'));
     expect(await one()).toMatchObject({ opensOn: '2027-02-01', expected: true });

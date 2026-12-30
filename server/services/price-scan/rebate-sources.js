@@ -13,7 +13,7 @@ const { composeAdminAlert } = require('../admin-alert-compose');
 const { raiseAdminAlertWithReopen, closeAdminAlertKeys } = require('../admin-alert-episodes');
 const { nameAnd } = require('./quote-alert');
 const { etDateString, etWeekStart, addETDays, parseETDateTime } = require('../../utils/datetime-et');
-const { dateOnlyString, addDateOnlyDays, diffDateOnlyDays } = require('../../utils/date-only');
+const { dateOnlyString, addDateOnlyDays, addMonthsSameDay, diffDateOnlyDays } = require('../../utils/date-only');
 const { PROGRAMS, loadRebates, windowOn } = require('./rebates');
 
 const PAGE_TIMEOUT_MS = 15000;
@@ -36,21 +36,31 @@ function programNamed(text, programs) {
 const daysApart = (a, b) => Math.abs(diffDateOnlyDays(a, b));
 const currentWindow = (row, today) => windowOn({ opensOn: dateOnlyString(row.opens_on), closesOn: dateOnlyString(row.closes_on), yearly: row.yearly }, today);
 
-/** Does this dated window belong to the one we expect? Both ends must be close to it, and it must not be over. */
+/** The window this deadline belongs to: the one we expect, or the yearly one just over, whose deadline was moved later. */
+function windowEnding(end, row, today) {
+  const { opensOn, closesOn } = currentWindow(row, today);
+  if (!end || !opensOn || !closesOn || end < today) return null;
+  const known = [{ opensOn, closesOn }];
+  if (row.yearly) known.push({ opensOn: addMonthsSameDay(opensOn, -12), closesOn: addMonthsSameDay(closesOn, -12) });
+  return known.find((window) => daysApart(end, window.closesOn) <= DRIFT_DAYS) || null;
+}
+
+/** Does this dated window belong to one we know? Both ends must be close to it, and it must not be over. */
 function fits({ start, end }, row, today) {
-  const known = currentWindow(row, today);
-  if (!start || !end || !known.opensOn || end < today || start > end) return false;
-  return daysApart(start, known.opensOn) <= DRIFT_DAYS && daysApart(end, known.closesOn) <= DRIFT_DAYS;
+  const known = windowEnding(end, row, today);
+  return Boolean(known && start && start <= end && daysApart(start, known.opensOn) <= DRIFT_DAYS);
 }
 
 // Said after the dates we hold? An older email or list never replaces what a newer source said.
 const isNewer = (on, row) => Boolean(on) && (!row.window_on || on > dateOnlyString(row.window_on));
 
-// The same window with better dates keeps the owner's choice. A choice made for a window that is over does not carry over.
+// The same window with better dates keeps the owner's choice, also when its deadline had just passed. A choice made for an
+// older window does not carry over; for an email's program, whose next offer can be weeks away, that is any window that is over.
 // `on` is the day the source said it.
 async function saveWindow(conn, row, { start, end, on, expected = false }, today) {
   const until = dateOnlyString(row.status_until);
-  const choice = until && until < today ? { status: 'new', status_until: null } : { status_until: until && end };
+  const isOver = until && until < today && (row.source === 'email' || daysApart(end, until) > DRIFT_DAYS);
+  const choice = isOver ? { status: 'new', status_until: null } : { status_until: until && end };
   await conn(PROGRAMS).where({ id: row.id }).update({ opens_on: start, closes_on: end, window_on: on, expected, confirmed: !expected, updated_at: conn.fn.now(), ...choice });
 }
 
@@ -132,9 +142,8 @@ async function readMail({ conn, now, today }) {
   let added = 0;
   for (const { text, ...deal } of deals.reverse()) { // the newest email is read last, so its dates stand
     const row = programNamed(text, rows);
-    const start = row && currentWindow(row, today).opensOn;
     if (row) {
-      const window = { start, end: deal.endsOn, on: deal.receivedOn };
+      const window = { start: windowEnding(deal.endsOn, row, today)?.opensOn, end: deal.endsOn, on: deal.receivedOn };
       if (isNewer(window.on, row) && fits(window, row, today)) await saveWindow(conn, row, window, today);
       continue;
     }
