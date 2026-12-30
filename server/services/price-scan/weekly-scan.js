@@ -545,7 +545,7 @@ async function runWeeklyScan(opts = {}) {
   // that kills Chromium mid-run is recorded as interrupted, not as an empty success.
   const interrupt = watchInterrupt();
   try {
-    return await scanAndStage({ db, scanMany, create, specs, genericSpecs, savedAgain, vendors, opts, interrupt });
+    return await scanAndStage({ db, scanMany, create, specs, genericSpecs, savedAgain, vendors, opts: { ...opts, checkSavedPrices }, interrupt });
   } finally {
     interrupt.dispose();
   }
@@ -616,7 +616,7 @@ async function whatWasFound(db, results, opts) {
   const { productsMatched, verifiedTotal, vendors: vendorBreakdown } = tallyBreakdown(results);
   const pricesKept = await (opts.keepPrices || keepPrices)(results, { conn: db });
   await (opts.recordRun || recordRun)(vendorBreakdown, { conn: db });
-  await opts.checkSavedPrices?.(db, results);
+  await opts.checkSavedPrices(db, results);
   await opts.searchShopping?.(db, results.map(({ product }) => product).filter((product) => product?.isGeneric));
   return { productsMatched, verifiedTotal, vendorBreakdown, pricesKept };
 }
@@ -632,7 +632,7 @@ async function scanAndStage({ db, scanMany, create, specs, genericSpecs, savedAg
   try {
     found = await scanMany([...specs, ...genericSpecs, ...savedAgain], { headless: true });
   } catch (err) {
-    await opts.checkSavedPrices?.(db, []); // SiteOne's are read without this browser
+    await opts.checkSavedPrices(db, []); // SiteOne's are read without this browser
     if (interrupt.signal) {
       logger.error(`[price-scan] scan interrupted by ${interrupt.signal}: ${err.message}`);
       return { ok: false, reason: 'interrupted', signal: interrupt.signal, evaluated: specs.length, error: err.message };
