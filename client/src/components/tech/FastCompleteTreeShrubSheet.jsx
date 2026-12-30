@@ -752,7 +752,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional} clip={{ service, request, locked }}>
+          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
             <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
         </fieldset>
@@ -769,7 +769,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
+        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         label={SEND_LABEL}
         onSubmit={submit}
         coverProps={picker.coverProps}

@@ -30,7 +30,7 @@ vi.mock('./DictationButton', () => ({
 import FastCompleteSheet from './FastCompleteSheet';
 import { NOTE_CLIP_ERROR, PRODUCT_READ_FAILED, useNoteClip } from './FastCompleteVoiceFill';
 
-const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer home?' })).getAllByRole('button')[0]);
 const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); mic.props = null; });
@@ -314,7 +314,7 @@ describe('report flow, voice fill on: a pest visit that opens with no product (a
   test('Generate reads the note for products first, then writes the report from them', async () => {
     const request = makeRequest();
     await openCleanout(request);
-    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer"])')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer home?"])')).toHaveLength(0);
     await generate();
     const order = request.calls.map((call) => call.path).filter((path) => /voice-facts|voice-fill|generate-report/.test(path)).map((path) => path.split('/').pop());
     expect(order).toEqual(['products', 'voice-facts', 'generate-report']);

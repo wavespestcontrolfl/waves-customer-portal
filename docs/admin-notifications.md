@@ -146,7 +146,7 @@ Kinds today:
 - `bid_decision` (`server/services/bid-desk/alert-buttons.js`, always on;
   owner 2026-10-29): **No bid** and **Bid** on a new bid invite's row (`bid-desk:new:<bid>`). Both
   are stored at raise; `visibleItems` serves No bid while the bid is still new, and Bid only once
-  its due date is confirmed on the Bid desk (its reminders run on no other date). A tap is the Bid
+  its due date is confirmed on the Bid desk (a bid still new is reminded on no other date). A tap is the Bid
   desk's own save step (`saveBidUpdate` in `server/routes/admin-bid-desk.js`, behind the page's Save
   decision) with the same checks again under its row lock: still new, and a confirmed date for Bid.
   It sends nothing to a buyer or customer and moves no money.
@@ -331,8 +331,13 @@ customer's message by this rule.
    `truck-extra-stop:<technician>:<trip that ended there>`, a stop of 15 minutes or more in the work day that was not home, a customer,
    a supplier or one of our places, told when the truck drives off again.
    Bids with no decision are one row (`server/services/bid-desk/undecided-alert.js`, `dedupeKey` `bid-desk:undecided`, done-when
-   `bid_decided`): from a day after a bid is filed it names every bid still new, rings with one phone banner (`bids_undecided`) once a
-   day, Monday to Saturday, 8 AM to 6 PM Eastern, and closes by itself when none waits. Done hides it until the next day's ring.
+   `bid_decided`): from a day after a bid is filed (at once when it is due within 2 days) it names every bid still new, rings with one phone banner (`bids_undecided`) once a
+   day, Monday to Saturday, 8 AM to 6 PM Eastern, and closes by itself when none waits. Done hides it until the next day's ring. A new bid due within 2 days that arrives after the
+   day's ring rings it again.
+   Quoted SiteOne prices that are not held are one row (`server/services/price-scan/quote-alert.js`, `dedupeKey`
+   `siteone-quotes-not-honored`, done-when `quotes_honored`; owner 2026-12-30): checked daily with the 6 AM price scan, it names every
+   item SiteOne's newest invoice or newer signed-in price puts above the rep's quote, also after the quote ended. It rings when an item
+   joins or its price moves, and closes by itself when none is left.
    A standing backlog (overdue promises past five) is a count on its page, never a bell:
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a
    Claude window picks up by itself (an Intelligence Bar gap) goes to the Activity feed
@@ -484,8 +489,8 @@ customer's message by this rule.
    A person marks them done; a dispute alert stays until then, which covers "until the dispute closes". Unanswered
    customer texts and emails (`KEEP_OPEN_CONTACT_CATEGORIES`: `inbound_sms`, `inbound_email`, `new_lead`; owner ruling
    2026-12-04 `"fast path"`; `voicemail_callback`, owner 2026-12-24) are also excluded from `quiet-72h` so they stay open until answered, closed by a
-   person, or hit the 30-day `age30` safety ceiling; any left unanswered >72 hours also appear in the Monday review
-   bell (`monday-review-fell-off.js` `loadStaleOpenContacts`, linking to `/admin/communications?needsResponse=true`). A customer's call
+   person, or hit the 30-day `age30` safety ceiling; nothing rings them a second time: the Monday review
+   bell that listed those unanswered >72 hours was turned off 2026-12-23 (#10815). A customer's call
    request on an estimate (category `estimate_change_request` with a `call_back` button; owner 2026-12-22) stays the
    same way: it closes when a person calls, texts or emails the customer, on Done, or at 30 days. Done or an answer
    also closes its request row (`portal-inbox.js` `closeCallRequestsOfDoneAlerts`). Also kept:
@@ -577,8 +582,8 @@ customer's message by this rule.
   (`attention_contacted`, `admin-alert-relevance.js`).
 - Done by hand stays done while the same work stands. Work that was settled and comes back rings again.
 - Work already waiting on the first run, or more than five new records of a kind at once, does not ring by name: one bell
-  counts it (`attention-group:<kind>`), changes its number without ringing and clears at zero. Overdue visits and unsent
-  estimates have no such bell; the nightly visit sweep and the morning drafts digest already count them.
+  counts it (`attention-group:<kind>`), changes its number without ringing and clears at zero. Unsent estimates have
+  no such bell.
 - An unsent estimate or a waiting caller stays quiet while another open alert names the same record.
 - A read that fails raises nothing and closes nothing for its kind. The 3-day fall-off still applies, except to the billing
   bells, which stay until settled. Kill switch: `ATTENTION_BELLS=off`.

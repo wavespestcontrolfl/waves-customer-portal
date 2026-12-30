@@ -541,7 +541,7 @@ describe('initPurchase — WaveGuard discount shown to the customer', () => {
 describe('buying a chosen service (My Plan "Add a service")', () => {
   test('init prices the family the customer tapped, through the offer core', async () => {
     await oneTap.initPurchase({ customerId: 'cust-1', clicked: CLICKED });
-    expect(buildPortalPurchaseBasis).toHaveBeenCalledWith('cust-1', db, { targetKey: 'lawn_care' });
+    expect(buildPortalPurchaseBasis).toHaveBeenCalledWith('cust-1', db, { targetKey: 'lawn_care', optionId: CLICKED.optionId });
   });
 
   test('a family outside the purchase list is never sold: termite charges its station installation at the start', async () => {
@@ -556,9 +556,10 @@ describe('buying a chosen service (My Plan "Add a service")', () => {
   // shrub in the list.
   test('the list carries one priced offer per service the offer core can sell, in list order', async () => {
     const offerFor = (serviceKey) => ({ ...OFFER_PAYLOAD, serviceKey, fingerprint: `fp-${serviceKey}` });
-    buildPortalPurchaseBasis.mockImplementation(async (_id, _db, { targetKey }) => (
-      // Pest is owned (no basis); every other family is purchasable.
-      targetKey === 'pest_control' ? null : { ...BASIS, payload: offerFor(targetKey) }
+    buildPortalPurchaseBasis.mockImplementation(async (_id, _db, { targetKey, optionId }) => (
+      // Pest is owned (no basis); every other family is purchasable at its one
+      // plan (a tree and shrub plan with no second price lists no choice).
+      targetKey === 'pest_control' || optionId ? null : { ...BASIS, payload: offerFor(targetKey) }
     ));
     const out = await oneTap.listOffers({ customerId: 'cust-1' });
     expect(out.offers).toEqual(['lawn_care', 'tree_shrub', 'mosquito', 'rodent_bait'].map(offerFor));

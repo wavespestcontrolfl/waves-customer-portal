@@ -6,6 +6,7 @@ const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
 
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { withoutIds } = require('./helpers/without-ids');
 
 jest.setTimeout(60000);
 
@@ -309,7 +310,7 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
       const key = keyFor('code-saved-twice:', first, again);
       const opened = await bell(key);
       expect(opened).toMatchObject({ title: "Customers — Pat Repeatfixture's access code is saved twice", done_at: null });
-      expect(JSON.stringify([opened.title, opened.body, opened.link])).not.toMatch(/4 5 6 7|4567/);
+      expect(withoutIds([opened.title, opened.body, opened.link])).not.toMatch(/4 5 6 7|4567/);
       await change('customer_access_codes', again, { status: 'retired' });
       await run('code-saved-twice:');
       expect(await bell(key)).toMatchObject({ resolution: 'The code is saved once' });

@@ -1228,6 +1228,49 @@ postgres('payroll commission ledger', () => {
       expect((await entries()).map((e) => [e.share_own_cents, e.share_all_cents].map(Number))).toEqual([[9720, 9720]]);
     });
 
+    // The invoice as invoice.js prints it: withVisitSameDayFee takes the fee out of the visit's line, onto a line with no line id.
+    const feeInvoice = async (cust, visitId, { more = [], ...patch } = {}) => {
+      const { withVisitSameDayFee } = require('../services/same-day-fee');
+      const lines = await withVisitSameDayFee(trx, visitId, [
+        { client_id: `scheduled_${visitId}_primary`, description: 'Dead Rodent Removal', quantity: 1, unit_price: 270, amount: 270 },
+      ]);
+      expect(lines.map((line) => [Boolean(line.client_id), line.amount])).toEqual([[true, 195], [false, 75]]);
+      return invoice(cust, { subtotal: '270.00', scheduled_service_id: visitId, line_items: JSON.stringify([...lines, ...more]), ...patch });
+    };
+    const feeVisit = (cust, est) => visit(cust, est, { service_type: 'Dead Rodent Removal', estimated_price: 270, same_day_fee: 75 });
+
+    it('the same-day fee of a sold visit earns too: $195 + $75 earns $27', async () => {
+      const { cust, est } = await soldWorld();
+      const inv = await feeInvoice(cust, await feeVisit(cust, est));
+      await payment(cust, inv, '2026-09-16', '270.00');
+      expect(commissionOf((await draft(W1)).body.run, 'Sample Alpha')).toBe(2700);
+    });
+
+    it('beside a visit nobody sold, a document-wide discount leaves the fee whole and the other visit earns nothing', async () => {
+      const { cust, est } = await soldWorld();
+      const other = await visit(cust, null);
+      // $39 off the $390 of work: the sold work is $175.50, its fee $75, the other visit $175.50.
+      const inv = await feeInvoice(cust, await feeVisit(cust, est), {
+        subtotal: '465.00', discount_amount: '39.00', total: '426.00',
+        more: [
+          { client_id: `scheduled_${other}_primary`, description: 'Other service', amount: 195 },
+          { client_id: 'discount_custom_doc', _kind: 'discount', discount_for: null, description: 'Custom', amount: -39, discount_dollars: 39 },
+        ],
+      });
+      await payment(cust, inv, '2026-09-16', '426.00');
+      expect(commissionOf((await draft(W1)).body.run, 'Sample Alpha')).toBe(2505);
+    });
+
+    it('the same-day fee of a visit nobody sold earns nothing', async () => {
+      const { cust, est } = await soldWorld();
+      const sold = await visit(cust, est);
+      const inv = await feeInvoice(cust, await feeVisit(cust, null), {
+        subtotal: '370.00', more: [{ client_id: `scheduled_${sold}_primary`, description: 'Sold service', amount: 100 }],
+      });
+      await payment(cust, inv, '2026-09-16', '370.00');
+      expect(commissionOf((await draft(W1)).body.run, 'Sample Alpha')).toBe(1000);
+    });
+
     it('spreads a visit\'s scheduled price adjustment over the invoice the way the invoice writer does', async () => {
       const { cust, est } = await soldWorld();
       const sold = await visit(cust, est);

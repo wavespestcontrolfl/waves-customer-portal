@@ -1011,7 +1011,7 @@ describe('mintRestartEstimate', () => {
     }];
     tables.scheduled_services = [];
     tables.annual_prepay_terms = [{
-      id: 'term-2', customer_id: 'cust-1', status: 'active', term_start: '2026-01-01', term_end: '2027-12-31',
+      id: 'term-2', customer_id: 'cust-1', status: 'active', term_start: '2026-01-01', term_end: '2099-12-31',
       plan_label: 'Quarterly Pest Control', last_scheduled_service_id: null, prepay_invoice_id: null,
     }];
     await expect(actualRestart.mintRestartEstimate({ customer: CUSTOMER, deps: deps() }))

@@ -1,5 +1,6 @@
 'use strict';
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const knex = require('knex');
 const { assertAutomatedVisitMovesAllowed } = require('../services/scheduling/visit-promise-chokepoint');
 const { detectProofreaderHoldBypassMoves } = require('../services/auto-dispatch/protected-move-audit');
@@ -48,7 +49,7 @@ function parseSafeLocalTestDb(urlStr) {
       id: customerId,
       first_name: `Choke_${suffix}`,
       last_name: 'Test',
-      phone: `941555${String(Math.floor(1000 + Math.random() * 8999))}`,
+      phone: testPhone().slice(2),
       active: true,
     });
     await db('estimates').insert({ id: estimateId, customer_id: customerId });
@@ -245,7 +246,7 @@ function parseSafeLocalTestDb(urlStr) {
     const now = new Date('2026-12-15T15:00:00Z');
     const slot = new Date('2026-12-30T15:00:00Z'); // 10:00 ET
     await db('customers').insert({
-      id: houseId, first_name: `House_${suffix}`, last_name: 'Test', phone: `941556${String(Math.floor(1000 + Math.random() * 8999))}`, active: true,
+      id: houseId, first_name: `House_${suffix}`, last_name: 'Test', phone: testPhone().slice(2), active: true,
     });
     const visit = (id, serviceType) => ({
       id, customer_id: houseId, scheduled_date: '2026-12-30', window_start: '10:00:00', window_end: '11:00:00', status: 'confirmed', service_type: serviceType, is_recurring: false,

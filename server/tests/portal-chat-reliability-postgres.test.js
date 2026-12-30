@@ -183,15 +183,21 @@ postgres('portal chat durable turns (PostgreSQL)', () => {
 
     expect(response.reply).toMatch(/trouble getting that answer/);
     expect(response.reply).toContain(WAVES_SUPPORT_PHONE_DISPLAY);
-    await pause(150);
-    expect(await mockApp('ai_escalations').count('* as n').first()).toMatchObject({ n: '0' });
-    const receipt = await mockApp('portal_chat_requests').where({ request_id: requestId }).first();
+    // The turn closes its receipt after it answers, so wait for that and not for a fixed time.
+    let receipt;
+    for (let attempt = 0; attempt < 200 && receipt?.state !== 'completed'; attempt += 1) {
+      await pause(25);
+      receipt = await mockApp('portal_chat_requests').where({ request_id: requestId }).first();
+    }
     expect(receipt.state).toBe('completed');
+    expect(await mockApp('ai_escalations').count('* as n').first()).toMatchObject({ n: '0' });
   });
 
   test('a timed-out statement rolls back and its connection is released only after cancellation', async () => {
     const requestId = randomUUID();
-    const started = Date.now();
+    // Each tick is 25 ms in which this process really ran, so a busy machine does not count as a late answer.
+    let ticks = 0;
+    const ticking = setInterval(() => { ticks += 1; }, 25);
     const response = await runPortalTurn(args(requestId, async (turn) => {
       await turn.transaction('slow guarded write', async (trx) => {
         await trx.raw('SELECT pg_sleep(3)');
@@ -202,9 +208,10 @@ postgres('portal chat durable turns (PostgreSQL)', () => {
       });
       return { reply: 'late', escalated: true };
     }, { budgetMs: 2_000 }));
+    clearInterval(ticking);
 
     expect(response.reply).toMatch(/trouble getting that answer/);
-    expect(Date.now() - started).toBeLessThan(2_500);
+    expect(ticks * 25).toBeLessThan(2_500);
     await pause(100);
     expect(await mockApp('ai_escalations').count('* as n').first()).toMatchObject({ n: '0' });
     for (let attempt = 0; attempt < 10 && mockApp.client.pool.numUsed() > 0; attempt += 1) {

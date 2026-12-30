@@ -9,6 +9,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
 
+vi.mock("../../components/PdfViewer", () => ({ default: ({ title, pdf, onClose }) => <div role="dialog" aria-label={title}>{pdf.filename}<button type="button" onClick={onClose}>x</button></div> }));
+
 import BidDraftSection from "./BidDraftSection";
 
 const FILES = [{ id: "a1", name: "rfq.pdf" }];
@@ -19,10 +21,11 @@ const ready = (over = {}) => ({
     { id: "document:ins", name: "Insurance", fact: "They ask for $2. Ours says $1.", alert: true, step: "kit", kit_item: "row-1", document: 1, page: 6 },
   ],
   answers: [{ id: "fact:legal_name", name: "Legal name", value: "Sample LLC", source: "kit", document: 1, page: 8 }],
-  rules: [{ label: "Site visit", value: "Jan 8", required: true, document: 1, page: 3 }], ...over,
+  rules: [{ label: "Site visit", value: "Jan 8", required: true, document: 1, page: 3 }],
+  packet: { id: "p1", file_name: "Bid - Parks.pdf", by_hand: [], approved: false }, ...over,
 });
 const reply = (body, ok = true) => Promise.resolve({ ok, json: async () => body });
-const show = (initial, onDirtyChange = vi.fn()) => { render(<MemoryRouter><BidDraftSection bidId="b1" initial={initial} onDirtyChange={onDirtyChange} /></MemoryRouter>); return onDirtyChange; };
+const show = (initial, onDirtyChange = vi.fn(), props = {}) => { render(<MemoryRouter><BidDraftSection bidId="b1" bidStatus="new" initial={initial} onDirtyChange={onDirtyChange} {...props} /></MemoryRouter>); return onDirtyChange; };
 const tab = (name) => fireEvent.click(screen.getByRole("tab", { name }));
 const saved = () => JSON.parse(JSON.stringify(adminFetch.mock.calls.at(-1)[1].body));
 
@@ -31,7 +34,8 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it("reads only the files left on the list, and shows the draft when the read is done", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  show({ status: "none", files: [...FILES, { id: "a2", name: "flyer.pdf" }] });
+  const onRead = vi.fn();
+  show({ status: "none", files: [...FILES, { id: "a2", name: "flyer.pdf" }] }, undefined, { onRead });
   fireEvent.click(screen.getByRole("button", { name: "Remove flyer.pdf" }));
   const added = new File(["%PDF-"], "scope.pdf", { type: "application/pdf" });
   fireEvent.change(screen.getByLabelText("Bid files"), { target: { files: [added] } });
@@ -41,8 +45,10 @@ it("reads only the files left on the list, and shows the draft when the read is 
   const { body } = adminFetch.mock.calls[0][1];
   expect(body.getAll("attachment_ids")).toEqual(["a1"]);
   expect(body.getAll("files").map((file) => file.name)).toEqual(["scope.pdf"]);
+  expect(onRead).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(4100);
   expect(await screen.findByRole("tab", { name: "Missing 2" })).toBeInTheDocument();
+  expect(onRead).toHaveBeenCalledTimes(1); // the page loads the quote the read started
   expect(screen.queryByRole("button", { name: "Draft" })).not.toBeInTheDocument();
 });
 
@@ -193,6 +199,84 @@ it("shows why a read failed and lets it be tried again", () => {
   show({ status: "failed", files: FILES, error: "These files have 300 pages." });
   expect(screen.getByText("These files have 300 pages.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Draft" })).toBeEnabled();
+});
+
+const button = (name) => screen.queryByRole("button", { name });
+const packet = (over) => ({ id: "p1", file_name: "Bid - Parks.pdf", by_hand: [], approved: false, ...over });
+const complete = (over = {}) => ready({ missing: [], ...over });
+
+it("Preview opens the real file, and says why when it cannot be made", async () => {
+  show(ready());
+  adminFetch.mockReturnValueOnce(reply({ error: "W-9 could not be opened." }, false));
+  fireEvent.click(button("Preview"));
+  expect(await screen.findByText("W-9 could not be opened.")).toBeInTheDocument();
+  adminFetch.mockReturnValueOnce(Promise.resolve({ ok: true, blob: async () => new Blob(["%PDF-"]) }));
+  fireEvent.click(button("Preview"));
+  expect(await screen.findByRole("dialog", { name: "Packet" })).toHaveTextContent("Bid - Parks.pdf");
+  expect(adminFetch.mock.calls.at(-1)[0]).toBe("/admin/bid-desk/b1/draft/packet");
+  expect(screen.queryByText("W-9 could not be opened.")).not.toBeInTheDocument();
+});
+
+it("Approve waits for what is missing and for typing to be saved", async () => {
+  show(ready());
+  expect(button("Approve")).toBeDisabled();
+  cleanup();
+  show(complete());
+  expect(button("Approve")).toBeEnabled();
+  tab("Answers");
+  const field = screen.getByLabelText("Legal name · p. 8");
+  fireEvent.change(field, { target: { value: "Other LLC" } });
+  expect(button("Approve")).toBeDisabled();
+  adminFetch.mockReturnValueOnce(reply({ error: "No." }, false));
+  fireEvent.blur(field);
+  await screen.findByText("No.");
+  expect(button("Approve")).toBeDisabled();
+});
+
+it("Approve sends the packet on the page, then says it is not turned in and what is not in it", async () => {
+  show(complete(), vi.fn(), { dueAt: "2027-01-22T19:00:00Z" });
+  adminFetch.mockReturnValueOnce(reply({ draft: complete({ packet: packet({ approved: true, by_hand: ["Bid bond", "Bid form"] }) }) }));
+  fireEvent.click(button("Approve"));
+  expect(await screen.findByText(/^Not turned in yet\. Due .*Jan 22/)).toBeInTheDocument();
+  expect(saved()).toEqual({ packet: "p1" });
+  expect(screen.getByText("Not in the packet: Bid bond, Bid form.")).toBeInTheDocument();
+  expect(button("Approve")).not.toBeInTheDocument();
+  expect(button("Submitted")).toBeEnabled();
+});
+
+it("a refused Approve keeps its reason and shows the packet as it is now", async () => {
+  show(complete());
+  adminFetch.mockReturnValueOnce(reply({ error: "The packet changed. Check it again." }, false)).mockReturnValueOnce(reply({ draft: ready({ packet: packet({ id: "p2" }) }) }));
+  fireEvent.click(button("Approve"));
+  expect(await screen.findByRole("tab", { name: "Missing 2" })).toBeInTheDocument();
+  expect(screen.getByText("The packet changed. Check it again.")).toBeInTheDocument();
+});
+
+it("changing an answer brings Approve back", async () => {
+  show(complete({ packet: packet({ approved: true }) }));
+  tab("Answers");
+  const field = screen.getByLabelText("Legal name · p. 8");
+  fireEvent.change(field, { target: { value: "Other LLC" } });
+  adminFetch.mockReturnValueOnce(reply({ draft: complete({ packet: packet({ id: "p2" }), answers: [{ id: "fact:legal_name", name: "Legal name", value: "Other LLC", source: "typed", document: 1, page: 8 }] }) }));
+  fireEvent.blur(field);
+  await waitFor(() => expect(button("Approve")).toBeEnabled());
+  expect(button("Submitted")).not.toBeInTheDocument();
+});
+
+it("Submitted uses the page's save and shows its refusal beside the button", async () => {
+  const onSubmitted = vi.fn(async (say) => { say("Not saved: changed."); return false; });
+  show(complete({ packet: packet({ approved: true }) }), vi.fn(), { onSubmitted });
+  fireEvent.click(button("Submitted"));
+  expect(await screen.findByText("Not saved: changed.")).toBeInTheDocument();
+  await waitFor(() => expect(button("Submitted")).toBeEnabled());
+});
+
+it("a decided bid keeps Preview and offers nothing to approve or submit", () => {
+  show(complete({ packet: packet({ approved: true }) }), vi.fn(), { bidStatus: "submitted" });
+  expect(button("Preview")).toBeInTheDocument();
+  expect(button("Approve")).not.toBeInTheDocument();
+  expect(button("Submitted")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Not turned in/)).not.toBeInTheDocument();
 });
 
 it("Draft waits while a typed answer is not saved, so a new read cannot drop it", async () => {

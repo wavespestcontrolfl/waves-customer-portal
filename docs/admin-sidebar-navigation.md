@@ -4,7 +4,7 @@ Use the [navigation registry](../client/src/config/adminNavigation.js) for desti
 
 ## Desktop
 
-[AdminWorkspaceNavigation](../client/src/components/admin/AdminWorkspaceNavigation.jsx) keeps Daily open. It lists Schedule, Messages, Quotes, Customers, Agents and Dashboard as access permits. For the owner's login, Agents opens on Needs you and also has Checking; other admins see neither tab (owner 2026-12-30). `/admin/approvals` redirects to Needs you. Manage contains four collapsible groups, Money, Field, Growth and Company. Omit empty groups.
+[AdminWorkspaceNavigation](../client/src/components/admin/AdminWorkspaceNavigation.jsx) keeps Daily open. It lists Schedule, Messages, Quotes, Customers, Agents and Dashboard as access permits. For the owner's login, Agents opens on Waiting and also has Checking; other admins see neither tab (owner 2026-12-30). `/admin/approvals` redirects to Waiting. Manage contains four collapsible groups, Money, Field, Growth and Company. Omit empty groups.
 
 - Quotes opens the leads view at `/admin/pipeline?tab=leads`. Show Leads and Estimates in one section row. Keep Quotes selected for `?tab=estimates`. Old `leadsTab` links open Leads, on the lead they name when they name one.
 - Forms lives under Field at `/admin/projects`. Search still finds it under “State Forms” and “Reports”. Preserve `projectId` when opening an individual record.

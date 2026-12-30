@@ -16,6 +16,7 @@ if (!SKIP && !['localhost', '127.0.0.1'].includes(new URL(process.env.DATABASE_U
 }
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 const mockDeliverOpsDigest = jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'notif-pg-1' }));
@@ -65,7 +66,7 @@ postgres('estimate-reply-decline-sweep on real Postgres', () => {
     const leadId = randomUUID();
     const tag = custId.slice(0, 8);
     const email = `decl-${tag}@example.test`;
-    const phone = `+1941555${String(parseInt(tag, 16)).slice(-4).padStart(4, '0')}`;
+    const phone = testPhone();
     const subject = `Should I close out your pest control estimate, Jordan${tag}?`;
     const sentAt = new Date('2026-12-09T16:25:00Z');
     const replyAt = new Date('2026-12-09T16:40:00Z');

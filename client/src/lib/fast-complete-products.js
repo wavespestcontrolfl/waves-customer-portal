@@ -12,6 +12,7 @@
 // only its units. The server's unit list has no tsp, so an amount a tech
 // enters in tsp is sent as fl oz (6 tsp = 1 fl oz).
 import { blockText, blocksPerStockUnit } from "./bait-blocks";
+import { byName } from "./by-name";
 import { formatMeasuredAmount } from "./mix-amount";
 import { TSP_PER_FL_OZ, submittedAmount } from "./measure-units";
 import { defaultApplicationMethodForLine, isDryFormProduct, resolveRatePrefill } from "./product-rate-prefill";
@@ -343,8 +344,6 @@ export function stockHolds(product, amountUnit) {
   if (stock === "oz" || amount === "oz") return stock !== "count" && amount !== "count";
   return stock === amount;
 }
-
-export const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""));
 
 function matchesTextTokens(raw, tokens) {
   return matchesAllCatalogTokens(tokenizeCatalogText(raw), tokens)

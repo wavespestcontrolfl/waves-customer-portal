@@ -267,16 +267,6 @@ describe('models registry — cross-provider routing', () => {
   test('Path 1 overflow policies default to OpenAI balanced/fast with Claude fallback and honor per-lane env overrides', () => {
     const M = require('../config/models');
     expect(M.MODEL_CATALOG['gpt-6.2-sol']).toEqual({ label: 'GPT-6.2 Sol', provider: 'openai', caps: ['text', 'vision'], status: 'current' });
-    expect(M.TEXT_POLICIES.eventsIngest).toEqual({
-      name: 'eventsIngest',
-      primary: { provider: 'openai', model: M.OPENAI_EVENTS_INGEST },
-      fallback: { provider: 'anthropic', model: M.WORKHORSE },
-    });
-    expect(M.TEXT_POLICIES.eventsEditorial).toEqual({
-      name: 'eventsEditorial',
-      primary: { provider: 'openai', model: M.OPENAI_EVENTS_EDITORIAL },
-      fallback: { provider: 'anthropic', model: M.WORKHORSE },
-    });
     expect(M.TEXT_POLICIES.csrCoach).toEqual({
       name: 'csrCoach',
       primary: { provider: 'openai', model: M.OPENAI_CSR_COACH },
@@ -298,20 +288,18 @@ describe('models registry — cross-provider routing', () => {
 
     const saved = {
       MODEL_OPENAI_BALANCED: process.env.MODEL_OPENAI_BALANCED,
-      MODEL_EVENTS_INGEST: process.env.MODEL_EVENTS_INGEST,
+      MODEL_CSR_COACH: process.env.MODEL_CSR_COACH,
       MODEL_SMS_VERIFIER: process.env.MODEL_SMS_VERIFIER,
       MODEL_LEAD_SYNOPSIS: process.env.MODEL_LEAD_SYNOPSIS,
     };
     try {
       process.env.MODEL_OPENAI_BALANCED = 'gpt-6.2-sol';
-      process.env.MODEL_EVENTS_INGEST = 'gpt-events-pin';
+      process.env.MODEL_CSR_COACH = 'gpt-coach-pin';
       process.env.MODEL_SMS_VERIFIER = 'gpt-verifier-pin';
       process.env.MODEL_LEAD_SYNOPSIS = 'gpt-synopsis-pin';
       jest.isolateModules(() => {
         const N = require('../config/models');
-        expect(N.OPENAI_EVENTS_INGEST).toBe('gpt-events-pin');
-        expect(N.OPENAI_EVENTS_EDITORIAL).toBe('gpt-6.2-sol');
-        expect(N.OPENAI_CSR_COACH).toBe('gpt-6.2-sol');
+        expect(N.OPENAI_CSR_COACH).toBe('gpt-coach-pin');
         expect(N.OPENAI_SMS_VERIFIER).toBe('gpt-verifier-pin');
         expect(N.OPENAI_INTENT_COMPOSER).toBe('gpt-6.2-sol');
         expect(N.OPENAI_LEAD_SYNOPSIS).toBe('gpt-synopsis-pin');

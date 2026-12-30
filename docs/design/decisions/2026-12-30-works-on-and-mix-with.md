@@ -12,6 +12,7 @@
 - A repellent (pyrethroid) with a non-repellent (fipronil, dinotefuran) around the home is "Use two tanks". Labels allow it; trade advice is that the repellent undoes the non-repellent.
 - A home product with a lawn or tree product is "different places", even when a label is silent.
 - A label that says nothing leaves "No rule". It never reads as a yes.
+- The label decides: where both labels allow it, the answer is not a house rule against it (owner 2026-12-30: "if the label allows mixing, you should be able to mix it"). So Tetrino is no longer "apply alone", here or in the lawn plan. Two of one kind and two tanks for a repellent stay, as the owner asked for them.
 - A rule the office writes on Services, Mixing, Safety comes first. Only what a label forbids is added to it.
 - Five pest pairs are written there as Never, from the pest program: Taurus or Navigator with Crosscheck, and any two of Onslaught, Demand and Crosscheck.
 

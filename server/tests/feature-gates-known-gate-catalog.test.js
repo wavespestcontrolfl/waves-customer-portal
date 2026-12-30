@@ -3,7 +3,9 @@
  * set_railway_gate: a name outside it is refused, so a typo can never create a
  * Railway variable.
  */
-const { knownGateCatalog } = require('../config/feature-gates');
+const featureGates = require('../config/feature-gates');
+
+const { knownGateCatalog } = featureGates;
 
 describe('knownGateCatalog', () => {
   const catalog = knownGateCatalog();
@@ -29,7 +31,7 @@ describe('knownGateCatalog', () => {
   test('does not know made-up names, and keeps a retired gate out', () => {
     expect(catalog.has('GATE_NOT_A_REAL_GATE_ZZZ')).toBe(false);
     expect(catalog.has('GATE_ESTIMATE_GLASS')).toBe(false);
-    for (const name of ["GATE_AGENT_RUNS", "GATE_ANNUAL_PLAN_DOCUMENTS", "GATE_CALLBACK_SPAM_CLOSES_PARENT", "GATE_CALL_PROPERTY_ROLE", "GATE_COMBO_ROUTE_CHECK", "GATE_COMMERCIAL_BID_BUILDER", "GATE_CUSTOMER_NATIVE_BADGES", "GATE_DISPATCH_READINESS", "GATE_BOOKING_RAIN_CHIPS", "GATE_CUSTOMER_RAIN_RANK", "GATE_RESERVICE_RANK_AFTER_NEW", "GATE_PORTAL_CHAT_EMAIL_CHANGE", "GATE_PORTAL_CHAT_RESERVICE_LAWN", "GATE_PORTAL_CHAT_VISIT_FACTS", "GATE_CALL_TRANSCRIPT_SYNC", "GATE_TERRITORY_READOUT", "GATE_RESERVICE_DETAILS_REQUIRED", "GATE_RESERVICE_PEST_CHIPS", "GATE_RESERVICE_PHOTOS", "GATE_JOB_CARD_CUSTOMER_CONTEXT", "GATE_REPORT_RECONCILE_PROMPT", "GATE_LAWN_COST_PLUS_LIST", "GATE_BLOG_BODY_IMAGES", "GATE_CAGE_START_MEDIUM", "GATE_ALERT_CALL_BUTTON", "GATE_STANDARD_WORDING_PREVIEW", "GATE_AGENT_CONTROL_READ", "GATE_ADMIN_OPS_QUEUE", "GATE_DATA_HYGIENE_UI", "GATE_VOICE_POST_CALL_SMS_WRAPUP", "GATE_RECAP_GLASSES_CLIPS", "GATE_LAWN_JEV_TIMING_CHECK", "GATE_CALL_RING_FACT", "GATE_SMS_AGENT_COMPLAINTS", "GATE_SMS_AGENT_BILLING_DISPUTES", "GATE_SMS_AGENT_CHEMICAL_MEDICAL", "GATE_SMS_AGENT_LEGAL", "GATE_LOCAL_OPPORTUNITY_PROSPECTOR", "GATE_REVIEW_YEARLY_ASK"]) {
+    for (const name of ["GATE_AGENT_RUNS", "GATE_ANNUAL_PLAN_DOCUMENTS", "GATE_CALLBACK_SPAM_CLOSES_PARENT", "GATE_CALL_PROPERTY_ROLE", "GATE_COMBO_ROUTE_CHECK", "GATE_COMMERCIAL_BID_BUILDER", "GATE_CUSTOMER_NATIVE_BADGES", "GATE_DISPATCH_READINESS", "GATE_BOOKING_RAIN_CHIPS", "GATE_CUSTOMER_RAIN_RANK", "GATE_RESERVICE_RANK_AFTER_NEW", "GATE_PORTAL_CHAT_EMAIL_CHANGE", "GATE_PORTAL_CHAT_RESERVICE_LAWN", "GATE_PORTAL_CHAT_VISIT_FACTS", "GATE_CALL_TRANSCRIPT_SYNC", "GATE_TERRITORY_READOUT", "GATE_RESERVICE_DETAILS_REQUIRED", "GATE_RESERVICE_PEST_CHIPS", "GATE_RESERVICE_PHOTOS", "GATE_JOB_CARD_CUSTOMER_CONTEXT", "GATE_REPORT_RECONCILE_PROMPT", "GATE_LAWN_COST_PLUS_LIST", "GATE_BLOG_BODY_IMAGES", "GATE_CAGE_START_MEDIUM", "GATE_ALERT_CALL_BUTTON", "GATE_STANDARD_WORDING_PREVIEW", "GATE_AGENT_CONTROL_READ", "GATE_ADMIN_OPS_QUEUE", "GATE_DATA_HYGIENE_UI", "GATE_VOICE_POST_CALL_SMS_WRAPUP", "GATE_RECAP_GLASSES_CLIPS", "GATE_LAWN_JEV_TIMING_CHECK", "GATE_CALL_RING_FACT", "GATE_SMS_AGENT_COMPLAINTS", "GATE_SMS_AGENT_BILLING_DISPUTES", "GATE_SMS_AGENT_CHEMICAL_MEDICAL", "GATE_SMS_AGENT_LEGAL", "GATE_LOCAL_OPPORTUNITY_PROSPECTOR", "GATE_REVIEW_YEARLY_ASK", "GATE_ROUTE_REORDER_STALE_ORDER"]) {
       expect(catalog.has(name)).toBe(false);
     }
   });
@@ -58,12 +60,45 @@ describe('knownGateCatalog', () => {
       'GATE_SERVICE_LINE_MAP',
       'GATE_PROMISE_RECORD_EVIDENCE',
       'GATE_PREPAY_MINT_PRICE_HOLD',
+      'GATE_AUTOPAY_HOLD_TIMEOUT',
+      'GATE_LSA_GAP_FILL',
+      'GATE_CALL_MOVE_AGENT',
+      'GATE_ESTIMATE_ACCEPTANCE_TERMS',
+      'GATE_SMS_PROMPT_AUTOPROMOTE',
       // a version number
       'GATE_SMS_VOICE_PROFILE_PIN',
     ]) {
       expect(catalog.get(name).kind).toBe('mode');
       expect(catalog.get(name).boolean).toBe(false);
     }
+  });
+
+  // A mode word missing from NON_TRUE_MODE_GATES reads as Off in Settings while the feature runs.
+  // 'true' and 'shadow' read right without it.
+  test('every mode word a reader here acts on is registered', () => {
+    const missing = [];
+    let readers = 0;
+    for (const [fn, read] of Object.entries(featureGates)) {
+      if (typeof read !== 'function' || read.length) continue;
+      const source = read.toString();
+      const names = [...new Set([...source.matchAll(/process\.env\.(GATE_\w+)/g)].map((m) => m[1]))];
+      if (names.length !== 1) continue;
+      const [name] = names;
+      const before = process.env[name];
+      delete process.env[name];
+      const unset = read();
+      if (typeof unset === 'string') {
+        readers += 1;
+        for (const [, word] of source.matchAll(/'([a-z]+)'/g)) {
+          process.env[name] = word;
+          const registered = featureGates.NON_TRUE_MODE_GATES[name]?.values.has(word);
+          if (!['true', 'shadow'].includes(word) && read() !== unset && !registered) missing.push(`${fn}: ${name}=${word}`);
+        }
+      }
+      if (before === undefined) delete process.env[name]; else process.env[name] = before;
+    }
+    expect(readers).toBeGreaterThan(20);
+    expect(missing).toEqual([]);
   });
 
   test('plain on/off gates are classified boolean; a gate only named in a comment is unverified', () => {

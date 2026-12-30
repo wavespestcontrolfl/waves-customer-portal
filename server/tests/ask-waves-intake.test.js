@@ -1800,9 +1800,8 @@ describe('AW-09 — non-blocking conversation log', () => {
       insert: () => ({ returning: async () => [{ id: 'audit-log-session', message_count: 0 }] }),
     }));
 
-    const start = Date.now();
+    // The log is still pending here: a reply that waited for it would never come.
     const out = await processIntakeMessage({ message: 'rats in my attic', sessionId: 'audit-log-session' });
-    expect(Date.now() - start).toBeLessThan(500); // the pending log is still pending
     expect(out.source).toBe('openai');
     releaseLog({ id: 'audit-log-session', message_count: 0 });
   });
@@ -1821,14 +1820,12 @@ describe('AW-09 — non-blocking conversation log', () => {
       insert: () => ({ returning: async () => [{ id: 'audit-never-resolving-session', message_count: 0 }] }),
     }));
 
-    const start = Date.now();
+    // A reply that waited for the log would never come.
     const out = await processIntakeMessage({
       message: 'ants in my kitchen',
       sessionId: 'audit-never-resolving-session',
     });
-    const elapsedMs = Date.now() - start;
 
-    expect(elapsedMs).toBeLessThan(500);
     expect(out.source).toBe('openai');
     // Let the background log settle so it can't leak into another test (the
     // in-flight set is module-level state shared across this whole suite).

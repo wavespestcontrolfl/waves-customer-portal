@@ -15,7 +15,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 jest.mock('../services/service-report/visit-promises', () => ({
-  ...jest.requireActual('../services/service-report/visit-promises'), openVisitPromises: jest.fn(async () => []),
+  ...jest.requireActual('../services/service-report/visit-promises'), loadVisitPromises: jest.fn(),
 }));
 
 // Apple is mocked: nothing is sent.
@@ -24,7 +24,7 @@ jest.mock('../services/apns', () => ({ ...jest.requireActual('../services/apns')
 const knex = require('knex');
 const { randomUUID } = require('crypto');
 const logger = require('../services/logger');
-const { openVisitPromises } = require('../services/service-report/visit-promises');
+const { loadVisitPromises } = require('../services/service-report/visit-promises');
 const apns = require('../services/apns');
 const spokenAlerts = require('../services/spoken-alerts');
 const spokenPush = require('../services/spoken-alert-push');
@@ -50,7 +50,7 @@ describeDb('spoken alerts dry run', () => {
   afterAll(async () => { await database.destroy(); });
   beforeEach(async () => {
     jest.clearAllMocks();
-    openVisitPromises.mockResolvedValue([]);
+    loadVisitPromises.mockResolvedValue({ promises: [] });
     apns.send.mockResolvedValue({ ok: true });
     sequence = 0;
     trx = await database.transaction();
@@ -387,7 +387,7 @@ describeDb('spoken alerts dry run', () => {
   });
 
   test('house facts: on arrival only, at most 3, once per visit, and no word or code in the row or the log', async () => {
-    openVisitPromises.mockResolvedValue([{ description: `Look at the ${SECRET} shed` }]);
+    loadVisitPromises.mockResolvedValue({ promises: [{ description: `Look at the ${SECRET} shed` }] });
     const customer = await addCustomer('+12025550101');
     await addPrefs(customer, {
       pet_details: `Two dogs, ${SECRET}`, access_notes: 'Side gate on the left. The gate code is 4821', parking_notes: 'Park on the street', property_gate_code: '4821',
@@ -410,7 +410,7 @@ describeDb('spoken alerts dry run', () => {
   });
 
   test('house facts: the promise and the house note fill the room that is left', async () => {
-    openVisitPromises.mockResolvedValue([{ description: 'Treat the shed' }, { description: 'Bring a ladder' }]);
+    loadVisitPromises.mockResolvedValue({ promises: [{ description: 'Treat the shed' }, { description: 'Bring a ladder' }] });
     const customer = await addCustomer('+12025550101');
     await trx('home_notes').insert({ customer_id: customer, body: 'Beehive by the shed', updated_by_type: 'admin' });
     await addVisit(customer, { arrived_at: at(-20) });

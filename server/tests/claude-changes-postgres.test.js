@@ -57,8 +57,9 @@ suite('a change Claude asks for', () => {
     await db('ib_pending_actions').where({ requested_by: owner }).del();
     await db('ib_tasks').where({ actor_id: owner }).del();
     await db('claude_access').where({ technician_id: owner }).del();
+    await db('claude_access_keys').where({ technician_id: owner }).del();
     await db('customers').where({ id: customer }).update({ city: 'Venice' });
-    key = (await send('POST', '/api/admin/claude-access/key', staff())).body.key;
+    key = (await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Test place' })).body.key;
   });
   afterAll(async () => {
     if (server) await new Promise((resolve) => { server.close(resolve); });
@@ -197,7 +198,7 @@ suite('a change Claude asks for', () => {
     expect(names).not.toContain('suggest_change');
     expect(await rename()).toEqual({ error: 'unknown tool: suggest_change' });
     expect((await rpc('initialize', {})).instructions).toContain('look-ups only');
-    expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access.changes).toBe(false);
+    expect((await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Second place' })).body.access.changes).toBe(false);
     expect((await access({ changes: 'yes' })).status).toBe(400);
     expect((await access({ asksFirst: 'no' })).status).toBe(400);
     expect((await access({})).body.asksFirst).toBe(true);
@@ -397,6 +398,111 @@ suite('a change Claude asks for', () => {
       await confirm(item.card);
       expect(await versions()).toHaveLength(2);
     });
+
+    describe('issuing the draft', () => {
+      const day = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+      const ready = { owner_role: 'Owner', review_on: day(60), citations: [], fields: [] };
+      const issue = (tool = 'suggest_change') => use(tool, { change: 'issue_staff_document', input: { document: title }, why: 'Issue the new score wording' });
+      const save = async (metadata = ready, body = '## Score {#score}\n\nTruck care is 15%.\n\n## Phones {#phones}\n\nHands free. Hands free.') => {
+        const [{ last }] = await db('document_template_versions').where({ template_id: paper }).max('version_number as last');
+        await db('document_template_versions').insert({ template_id: paper, version_number: last + 1, title, body, staff_metadata: JSON.stringify(metadata) });
+      };
+      const inForce = async () => (await versions()).filter((row) => row.published_at).map((row) => row.version_number);
+      // An issued version refuses to be deleted, so the made-up ones go with its guard off, in this transaction only.
+      afterEach(() => db.transaction(async (trx) => {
+        await trx.raw("SET LOCAL session_replication_role = 'replica'");
+        await trx('document_template_versions').where({ template_id: paper }).del();
+      }));
+
+      test('the card shows the words that change, and the owner\'s tap puts them in force', async () => {
+        await save();
+        expect((await issue()).data).toMatchObject({ waiting_for_owner: true });
+        expect(await inForce()).toEqual([1]);
+        const [item] = await waiting();
+        const card = JSON.stringify(item.card.contract.plain);
+        expect(card).toEqual(expect.stringMatching(/The limit is 79\..*Truck care is 15%\..*has not signed this one.*cannot be taken back/));
+        expect(card).not.toContain('Hands free');
+        expect((await confirm(item.card)).status).toBe(200);
+        expect(await inForce()).toEqual([1, 2]);
+        expect((await use('read_staff_document', { document: title })).data).toMatchObject({ version: 2, waiting_draft: false });
+      });
+
+      const cardFor = async (before, after) => {
+        const at = new Date();
+        const documents = require('../services/staff-documents');
+        await db('document_template_versions').where({ template_id: paper }).del();
+        const insert = async (number, body) => (await db('document_template_versions').insert({ template_id: paper, version_number: number, title, body, staff_metadata: JSON.stringify(ready) }).returning('id'))[0].id;
+        const first = await insert(1, before);
+        const { preview_hash: seen } = await documents.preview(paper, first, at, { id: owner, role: 'admin' });
+        await documents.publish(paper, first, at, seen, { id: owner, role: 'admin' });
+        await insert(2, after);
+        await issue();
+        const [item] = await waiting();
+        return item.card.contract.plain;
+      };
+
+      test('a rule that moves to another section, or is said once more, is on the card beside another change', async () => {
+        const plain = await cardFor('## Inside {#inside}\n\nAsk first.\n\nWear gloves.\n\n## Outside {#outside}\n\nKeep off the road.',
+          '## Inside {#inside}\n\nWear gloves.\n\nWear gloves.\n\n## Outside {#outside}\n\nKeep off the road.\n\nAsk first.\n\nPark in the shade.');
+        expect(plain.rows).toEqual([{ label: 'Taken out of Inside', value: 'Ask first.' }, { label: 'New in Inside', value: 'Wear gloves.' },
+          { label: 'New in Outside', value: 'Ask first.' }, { label: '', value: 'Park in the shade.' }]);
+        expect(plain.lines).toEqual(['Anyone who signed the old version has not signed this one.', 'It is in force at once. It cannot be taken back, only replaced.']);
+      });
+
+      test('a rule taken out from under another one is on the card, with what it was under', async () => {
+        const plain = await cardFor('## Gear {#gear}\n\n- For drivers\n  - Wear gloves.\n  - Wear boots.', '## Gear {#gear}\n\n- For drivers\n  - Wear boots.\n- Wear gloves.');
+        expect(plain.rows).toEqual([{ label: 'Taken out of Gear', value: 'For drivers > Wear gloves.' }, { label: 'New in Gear', value: 'Wear gloves.' }]);
+      });
+
+      test('one changed line in a very long section makes a card, and thousands make none', async () => {
+        const long = (word, count) => Array.from({ length: 4000 }, (_, i) => `- ${i < count ? word : 'Rule'} ${i}`).join('\n');
+        const plain = await cardFor(`## Long {#long}\n\n${long('Old', 1)}`, `## Long {#long}\n\n${long('New', 1)}`);
+        expect(plain.rows).toEqual([{ label: 'Taken out of Long', value: 'Old 0' }, { label: 'New in Long', value: 'New 0' }]);
+        await save(ready, `## Long {#long}\n\n${long('Other', 4000)}`);
+        expect(JSON.stringify(await issue())).toContain('Too much changed');
+      });
+
+      test('a shared policy value is shown as the words staff read, not as its code', async () => {
+        const values = { pay_frequency: 'weekly', pay_schedule: 'Fridays, made up', pto_accrual: [{ after_years: 0, hours_per_year: 40 }], paid_holidays: [], unpaid_holidays: [], equipment_deduction_terms: 'Made up terms.' };
+        const [policy] = await db('policy_values').insert({ revision: 900000 + Math.floor(Math.random() * 90000), values: JSON.stringify(values), effective_at: new Date(Date.now() - 1000), content_hash: 'a'.repeat(64), approved_by: owner }).returning('id');
+        try {
+          const plain = await cardFor('## Pay {#pay}\n\n{{policy.pay_schedule}}', '## Pay {#pay}\n\nMondays, made up');
+          expect(plain.rows).toEqual([{ label: 'Taken out of Pay', value: 'Fridays, made up' }, { label: 'New in Pay', value: 'Mondays, made up' }]);
+        } finally {
+          await db.transaction(async (trx) => {
+            await trx.raw("SET LOCAL session_replication_role = 'replica'");
+            await trx('policy_values').where({ id: policy.id }).del();
+          });
+        }
+      });
+
+      test('a draft saved after the card was made is not issued by it', async () => {
+        await save();
+        await issue();
+        const [item] = await waiting();
+        await save(ready, '## Score {#score}\n\nSomething nobody read.');
+        await confirm(item.card);
+        expect(await inForce()).toEqual([1]);
+      });
+
+      test('with no draft, or one that is not ready, there is no card', async () => {
+        expect(JSON.stringify(await issue())).toContain('No draft of that document is waiting');
+        await save({ owner_role: null, review_on: null, citations: [], fields: [] });
+        expect(JSON.stringify(await issue())).toContain('next-review date');
+        expect(await waiting()).toEqual([]);
+        expect(await inForce()).toEqual([1]);
+      });
+
+      test('with "Ask me first" off it is issued at once, unless Staff is off', async () => {
+        await save();
+        await access({ asksFirst: false, areasOff: ['staff'] });
+        expect(JSON.stringify(await issue('make_change'))).toContain('area_off');
+        expect(await inForce()).toEqual([1]);
+        await access({ areasOff: [] });
+        expect((await issue('make_change')).data).toMatchObject({ changed: true });
+        expect(await inForce()).toEqual([1, 2]);
+      });
+    });
   });
 
   describe('with "Ask me first" off', () => {
@@ -446,7 +552,7 @@ suite('a change Claude asks for', () => {
     test('"Make changes" off takes this away too, and a new key keeps the choice', async () => {
       await access({ changes: false });
       expect(await make()).toEqual({ error: 'unknown tool: make_change' });
-      expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access).toMatchObject({ changes: false, asksFirst: false });
+      expect((await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Second place' })).body.access).toMatchObject({ changes: false, asksFirst: false });
     });
 
     describe('on a screen with no named change', () => {

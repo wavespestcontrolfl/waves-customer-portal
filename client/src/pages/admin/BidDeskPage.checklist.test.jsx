@@ -153,6 +153,21 @@ it("invites the submission record when Submitted is chosen, and saves it without
   expect(within(screen.getByTestId("bid-checklist-panel")).getByText("Submission record")).toBeInTheDocument();
 });
 
+it("Submitted on an approved draft saves the decision and the time in one go, and leaves nothing unsaved", async () => {
+  const draft = { status: "ready", files: [], read_id: "r1", documents: [], missing: [], answers: [], rules: [], error: null, packet: { id: "p1", file_name: "Bid.pdf", by_hand: [], approved: true } };
+  const patch = vi.fn(() => reply({ ok: true, bid: bid({ status: "submitted", submitted_at: "2026-10-03T12:00:00.000Z" }) }));
+  route({ "GET /admin/bid-desk/": LIST_ON, "GET /admin/bid-desk/b1": () => reply(detail({ draft })), "PATCH /admin/bid-desk/b1": patch });
+  renderPage();
+  fireEvent.click(await screen.findByRole("button", { name: "Submitted" }));
+  await waitFor(() => expect(screen.getByLabelText("Decision")).toHaveValue("submitted"));
+  expect(patch).toHaveBeenCalledTimes(1);
+  expect(patch.mock.calls[0][0].body).toEqual({ status: "submitted", submittedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/), expected_updated_at: "2026-10-02T12:00:00.000Z" });
+  expect(screen.queryByRole("button", { name: "Submitted" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Not turned in/)).not.toBeInTheDocument();
+  const blocked = () => { const leave = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(leave); return leave.defaultPrevented; };
+  await waitFor(() => expect(blocked()).toBe(false));
+});
+
 it("shows a template-read site visit date as unconfirmed and confirms it without retyping", async () => {
   const confirm = vi.fn(() => reply({ ok: true, bid: bid({ job_walk_at: "2026-10-09T13:30:00.000Z", job_walk_confirmed: true }) }));
   route({

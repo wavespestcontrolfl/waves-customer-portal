@@ -33,6 +33,13 @@ describe("the words over a chart", () => {
     expect(words(usageIn(days(() => ({ errors: 1 })), MONTH), "calls").sub).toBe("300 calls by day, last 30 days, failed in red");
   });
 
+  it("say which key paid, once the calls carry it", () => {
+    const sub = (over) => words(usageIn(days(() => over), MONTH), "usd").sub;
+    expect(sub({})).toBe("$30.00 by day, last 30 days");
+    expect(sub({ creditUsd: 0.75, mainUsd: 0.25 })).toBe("$30.00 by day, last 30 days, $22.50 on free credit, $7.50 on the main key");
+    expect(sub({ creditUsd: 0.5 })).toBe("$30.00 by day, last 30 days, $15.00 on free credit, $0.00 on the main key, $15.00 not marked");
+  });
+
   it("name the biggest area or model, never one that used nothing", () => {
     const t = total(week.rows);
     expect(rankWords({ usage: week, measure: "usd", t, kind: "area", top: { name: "Calls", amount: 3.5 } }))

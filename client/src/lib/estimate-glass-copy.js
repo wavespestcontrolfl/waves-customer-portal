@@ -1,6 +1,6 @@
 /**
  * Glass copy pack — the owner-approved copy repositioning for the estimate
- * surface (docs/design/estimate-glass-plan.md, PR B; strings verbatim from
+ * surface (docs/archive/estimate-glass-plan.md, PR B; strings verbatim from
  * the approved blueprint's COPY object in
  * docs/design/estimate-glass-blueprint.js).
  *

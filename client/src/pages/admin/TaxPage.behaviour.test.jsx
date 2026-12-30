@@ -243,6 +243,9 @@ it('an old A/R link and the Customer invoices tile both open Recovery > Unpaid',
 
   open('/admin/tax');
   const tile = await screen.findByRole('button', { name: /Customer invoices/ });
+  // First of the boxes that swipe, so unpaid money in red is never off the screen.
+  expect(tile.previousElementSibling).toBeNull();
+  expect(tile.parentElement.childElementCount).toBeGreaterThan(1);
   await waitFor(() => expect(tile).toHaveTextContent('$840.00'));
   expect(tile).toHaveTextContent('6 unpaid');
   fireEvent.click(tile);

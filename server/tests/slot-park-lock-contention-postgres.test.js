@@ -21,6 +21,7 @@ jest.mock('../models/db', () => new Proxy((...args) => mockPg(...args), {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('node:crypto');
 
 const connection = process.env.SLOT_PARK_LOCK_TEST_DATABASE_URL;
@@ -56,7 +57,7 @@ postgres('reserve / extend park recheck: FOR SHARE NOWAIT contention (real Postg
   beforeEach(async () => {
     // A unique synthetic ten-digit phone per test; the candidate AGREES with the estimate on email, so the recheck's
     // verdict is "not parked" (null) whenever it can read the row, and the savepoint behavior is what is under test.
-    phone = `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`;
+    phone = testPhone();
     customerId = randomUUID();
     await pool('customers').insert({
       id: customerId, first_name: 'Synthetic', last_name: 'ParkLock', email: 'agree@example.invalid',

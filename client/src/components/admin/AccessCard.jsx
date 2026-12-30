@@ -12,6 +12,7 @@ import { ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle, CloseBut
 const DAY = { month: "short", day: "numeric", year: "numeric" };
 const MOMENT = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
 const NOT_SAVED = "That was not saved. Try again.";
+const NAME_TAKEN = "A key with that name exists. Renew it, or use another name.";
 
 async function call(path, options) {
   const response = await adminFetch(path, options);
@@ -51,17 +52,33 @@ function NewKey({ value, onClose }) {
   );
 }
 
-function ClaudeKey({ keyInfo, busy, onMake, onDelete }) {
-  if (!keyInfo) return <Button variant="primary" className="my-2 w-full sm:w-auto" disabled={busy} onClick={onMake}>Create</Button>;
+function ClaudeKey({ keyInfo, busy, onRenew, onDelete }) {
   return (
-    <>
-      <Line label="Key ends"><span className="font-medium text-ink-primary">{formatETDate(keyInfo.endsAt, DAY)}</span></Line>
-      {keyInfo.lastUsedAt && <Line label="Last used"><span className="font-medium text-ink-primary">{formatETDateTime(keyInfo.lastUsedAt, MOMENT)}</span></Line>}
+    <div role="group" aria-label={keyInfo.name} className="border-t border-hairline border-zinc-200 py-2">
+      <Line label={<span className="break-words font-medium">{keyInfo.name}</span>}><span className="shrink-0 text-ink-primary">Ends {formatETDate(keyInfo.endsAt, DAY)}</span></Line>
+      {keyInfo.lastUsedAt && <Line label="Last used"><span className="text-ink-primary">{formatETDateTime(keyInfo.lastUsedAt, MOMENT)}</span></Line>}
       <div className="flex gap-2 py-2">
-        <Button variant="primary" disabled={busy} onClick={onMake}>Renew</Button>
-        <Button variant="ghost" disabled={busy} onClick={onDelete}>Delete</Button>
+        <Button variant="primary" disabled={busy} onClick={() => onRenew(keyInfo)}>Renew</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => onDelete(keyInfo)}>Delete</Button>
       </div>
-    </>
+    </div>
+  );
+}
+
+function AddKey({ busy, onAdd }) {
+  const [name, setName] = useState("");
+  const add = (event) => {
+    event.preventDefault();
+    if (name.trim()) void onAdd(name.trim());
+  };
+  return (
+    <form className="flex items-end gap-2 border-t border-hairline border-zinc-200 py-3" onSubmit={add}>
+      <label className="min-w-0 flex-1 text-ink-primary">
+        Key name
+        <Input value={name} maxLength={40} autoComplete="off" autoCapitalize="none" onChange={(event) => setName(event.target.value)} />
+      </label>
+      <Button type="submit" variant="primary" disabled={busy || !name.trim()}>Create</Button>
+    </form>
   );
 }
 
@@ -73,7 +90,7 @@ function ClaudeAccess({ access, setAccess, ask }) {
   const run = async (change) => {
     setBusy(true);
     setError("");
-    try { await change(); } catch { setError(NOT_SAVED); }
+    try { await change(); } catch (failure) { setError(failure.status === 409 ? NAME_TAKEN : NOT_SAVED); }
     setBusy(false);
   };
   const save = (body) => run(async () => setAccess(await call("/admin/claude-access", { method: "PUT", body })));
@@ -82,20 +99,19 @@ function ClaudeAccess({ access, setAccess, ask }) {
     if (!asksFirst && !(await ask("Let Claude make changes without asking you? That includes charges, refunds, deletes and messages to customers.", { confirmLabel: "Allow" }))) return;
     await save({ asksFirst });
   };
-  const makeKey = async () => {
-    if (access.key && !(await ask("Make a new Claude key? The one Claude uses now stops working.", { confirmLabel: "Renew" }))) return;
-    await run(async () => {
-      const made = await call("/admin/claude-access/key", { method: "POST" });
-      setAccess(made.access);
-      setNewKey(made.key);
-    });
+  const showKey = async (path, options) => {
+    const made = await call(path, options);
+    setAccess(made.access);
+    setNewKey(made.key);
   };
-  const deleteKey = async () => {
-    if (!(await ask("Delete the Claude key? It stops working right away.", { confirmLabel: "Delete" }))) return;
-    await run(async () => {
-      setAccess(await call("/admin/claude-access/key", { method: "DELETE" }));
-      setNewKey("");
-    });
+  const addKey = (name) => run(() => showKey("/admin/claude-access/keys", { method: "POST", body: { name } }));
+  const renewKey = async ({ id, name }) => {
+    if (!(await ask(`Make a new key for ${name}? The one it uses now stops working. Your other keys keep working.`, { confirmLabel: "Renew" }))) return;
+    await run(() => showKey(`/admin/claude-access/keys/${id}/renew`, { method: "POST" }));
+  };
+  const deleteKey = async ({ id, name }) => {
+    if (!(await ask(`Delete the key for ${name}? It stops working right away.`, { confirmLabel: "Delete" }))) return;
+    await run(async () => setAccess(await call(`/admin/claude-access/keys/${id}`, { method: "DELETE" })));
   };
   return (
     <section aria-label="Claude">
@@ -103,8 +119,12 @@ function ClaudeAccess({ access, setAccess, ask }) {
         <Switch aria-label="Claude" checked={access.on} disabled={busy} onChange={(on) => save({ on })} />
       </Line>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {newKey ? <NewKey key={newKey} value={newKey} onClose={() => setNewKey("")} />
-        : <ClaudeKey keyInfo={access.key} busy={busy} onMake={makeKey} onDelete={deleteKey} />}
+      {newKey ? <NewKey key={newKey} value={newKey} onClose={() => setNewKey("")} /> : (
+        <>
+          {access.keys.map((key) => <ClaudeKey key={key.id} keyInfo={key} busy={busy} onRenew={renewKey} onDelete={deleteKey} />)}
+          <AddKey busy={busy} onAdd={addKey} />
+        </>
+      )}
       <div className="border-t border-hairline border-zinc-200 pt-2">
         <Line label="Make changes">
           <Switch aria-label="Make changes" checked={access.changes} disabled={busy || !access.on} onChange={(changes) => save({ changes })} />

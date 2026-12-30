@@ -38,7 +38,7 @@ const { dayStopsQuery } = require('../services/scheduling/day-stops');
 const RouteOptimizer = require('../services/route-optimizer');
 const routeTiers = require('../services/auto-dispatch/route-tiers');
 const {
-  runRouteReorder, runRouteRepairAfterChange, runRouteReorderIfEnabled, writeTechDayOrder,
+  runRouteReorder, runRouteRepairAfterChange, writeTechDayOrder,
 } = require('../services/route-reorder');
 
 // Fixed clock: 2026-08-13 04:10 ET (08:10Z). Band = 2026-08-14 .. 2026-08-19.
@@ -265,21 +265,7 @@ describe('opts.nightLock24h on (the nightly pass)', () => {
   });
 });
 
-describe('the cron entry passes the 24-hour lock down', () => {
-  const frozenClock = () => jest.useFakeTimers({
-    now: NOW,
-    doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'queueMicrotask', 'performance', 'hrtime'],
-  });
-
-  test('runRouteReorderIfEnabled applies the 24-hour lock', async () => {
-    frozenClock();
-    process.env.GATE_ROUTE_REORDER = 'true';
-    stopsByDate['2026-08-14'] = backtrackDay('a'); // ~29 h out
-    const res = await runRouteReorderIfEnabled();
-    expect(res.applied).toBe(1);
-    expect(JSON.parse(ledgerInserts[0].constraints).freeze_hours).toBe(24);
-  });
-
+describe('who asks for the 24-hour lock', () => {
   test('the repair-after-change entry never opts in', async () => {
     process.env.GATE_ROUTE_REORDER = 'true';
     process.env.GATE_ROUTE_REORDER_REPAIR = 'true';

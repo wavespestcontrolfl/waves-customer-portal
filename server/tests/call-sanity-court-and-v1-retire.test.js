@@ -2,12 +2,6 @@
 
 const { evaluateCallSanityCourt, SANITY_COURT_VERSION } = require('../services/call-sanity-court');
 const {
-  FIXTURE_SCHEMA_VERSION,
-  anonymizeFixtureId,
-  buildEvalFixtureFromFinding,
-  exportAuditFindingsToFixtures,
-} = require('../services/call-eval-fixture-exporter');
-const {
   synthesizeExtractedFromV2,
   maybePreRunV2ToRetireV1,
   resolveV1OrPreRun,
@@ -129,115 +123,6 @@ describe('PR B3: Deterministic Pre-Commit Sanity Court', () => {
       catalogService: { name: 'Rodent Trapping', service_key: 'rodent_trapping', requires_follow_up: false, billing_type: 'one_time' },
     });
     expect(rodentFlagged.findings.map((f) => f.code)).toContain('visit2_followup_mismatch');
-  });
-});
-
-describe('PR B3: Weekly Self-Audit -> Anonymized Eval Fixture Exporter (strict allowlist, zero caller speech)', () => {
-  test('joins ai_incidents for confirmed_mistake, maps appointment_agreed -> appointment_confirmed, and strips PII/speech', async () => {
-    const rows = [
-      {
-        id: 'finding-1',
-        call_log_id: 'call-uuid-1234',
-        audit_source: 'self_audit',
-        category: 'spam_false_positive',
-        severity: 'customer_harm',
-        field: 'is_spam',
-        old_value: 'true',
-        new_value: 'false',
-        adjudication_verdict: 'confirmed_mistake',
-        transcript_excerpt: 'Hi my name is John Doe at 123 Palm Ave',
-        detail: JSON.stringify({
-          disposition: 'spam_discarded',
-          auditor_provider: 'anthropic',
-        }),
-      },
-      {
-        id: 'finding-appt',
-        call_log_id: 'call-uuid-2222',
-        audit_source: 'self_audit',
-        category: 'field_drift',
-        severity: 'customer_harm',
-        field: 'appointment_agreed',
-        old_value: 'false',
-        new_value: 'true',
-        adjudication_verdict: 'confirmed_mistake',
-        detail: JSON.stringify({ disposition: 'appointment_booked', auditor_provider: 'openai' }),
-      },
-      {
-        // Unconfirmed / rejected finding must NOT be exported as a golden expectation
-        id: 'finding-2',
-        call_log_id: 'call-uuid-5678',
-        audit_source: 'self_audit',
-        category: 'field_drift',
-        severity: 'data_quality',
-        field: 'is_lead',
-        old_value: 'false',
-        new_value: 'true',
-        adjudication_verdict: 'lead',
-        detail: JSON.stringify({ disposition: 'no_action_needed' }),
-      },
-      {
-        // Non-allowlisted free-text field (e.g. email or caller_name) is ALWAYS dropped
-        id: 'finding-3',
-        call_log_id: 'call-uuid-9999',
-        audit_source: 'self_audit',
-        category: 'field_drift',
-        severity: 'data_quality',
-        field: 'email',
-        old_value: 'a@example.com',
-        new_value: 'b@example.com',
-        adjudication_verdict: 'confirmed_mistake',
-        detail: JSON.stringify({}),
-      },
-    ];
-    const joinCalls = [];
-    const whereCalls = [];
-    const chain = {
-      join: jest.fn((tbl, fn) => {
-        joinCalls.push(tbl);
-        const builder = { on: jest.fn().mockReturnThis(), andOnVal: jest.fn().mockReturnThis() };
-        if (typeof fn === 'function') fn.call(builder);
-        return chain;
-      }),
-      where: jest.fn((...args) => { whereCalls.push(args); return chain; }),
-      orderBy: jest.fn().mockReturnThis(),
-      limit: jest.fn().mockReturnThis(),
-      select: jest.fn().mockResolvedValue(rows),
-    };
-    const conn = jest.fn(() => chain);
-    conn.raw = jest.fn((sql) => sql);
-    const fixtures = await exportAuditFindingsToFixtures(conn, { now: new Date('2026-11-28T12:00:00Z') });
-    expect(joinCalls).toEqual([{ i: 'ai_incidents' }]);
-    expect(whereCalls).toContainEqual(['i.disposition', 'confirmed_mistake']);
-    expect(fixtures).toHaveLength(2);
-    expect(fixtures[0]).toEqual({
-      fixture_id: anonymizeFixtureId('call-uuid-1234', 'is_spam'),
-      schema_version: FIXTURE_SCHEMA_VERSION,
-      audit_source: 'self_audit',
-      category: 'spam_false_positive',
-      severity: 'customer_harm',
-      field: 'is_spam',
-      production_value: 'true',
-      auditor_value: 'false',
-      disposition: 'spam_discarded',
-      auditor_provider: 'anthropic',
-      exported_at: '2026-11-28T12:00:00.000Z',
-    });
-    expect(fixtures[1]).toMatchObject({
-      fixture_id: anonymizeFixtureId('call-uuid-2222', 'appointment_confirmed'),
-      field: 'appointment_confirmed',
-      production_value: 'false',
-      auditor_value: 'true',
-      disposition: 'appointment_booked',
-      auditor_provider: 'openai',
-    });
-    const serialized = JSON.stringify(fixtures);
-    expect(serialized).not.toContain('John Doe');
-    expect(serialized).not.toContain('Palm Ave');
-    expect(serialized).not.toContain('transcript_excerpt');
-    expect(serialized).not.toContain('call-uuid-1234');
-    expect(serialized).not.toContain('a@example.com');
-    expect(buildEvalFixtureFromFinding(null)).toBeNull();
   });
 });
 

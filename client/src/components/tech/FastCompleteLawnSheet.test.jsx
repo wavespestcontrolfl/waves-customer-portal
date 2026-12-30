@@ -21,7 +21,7 @@ import { PROJECT_TYPES } from '../../../../server/services/project-types.js';
 import { keepExtrasOpen } from './openExtrasInTests';
 import { keepVisitPick, keepVisitRates } from '../../lib/visit-rates';
 
-const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer home?' })).getAllByRole('button')[0]);
 const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
 
 keepExtrasOpen();
@@ -1676,7 +1676,7 @@ describe('the submit body', () => {
   // Owner 2026-10-04: customer home is the default (replaces 2026-10-01).
   test('Customer is preset to home, spoke with them, sits after the products before the tips, and rides /complete as customerInteraction', async () => {
     await openSheet();
-    expect(within(screen.getByRole('group', { name: 'Customer' })).getByRole('button').textContent).toBe('CustomerHome, spoke with them');
+    expect(within(screen.getByRole('group', { name: 'Customer home?' })).getByRole('button').textContent).toBe('Customer home?Home, spoke with them');
     openCustomer();
     const chips = within(screen.getByRole('heading', { name: 'Customer' }).closest('section')).getAllByRole('button');
     expect(chips.map((b) => b.textContent)).toEqual([

@@ -894,6 +894,11 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     const stage = (at, changedAt) => ({ pipeline_stage: 'churned', churned_at: day(at), pipeline_stage_changed_at: changedAt });
     const cancelled = await world({ kind: 'send_estimate' });
     const calledBack = await world({ kind: 'send_estimate' });
+    // Both calls at noon in Florida: from 11:50 PM, "ten minutes later" is the next day.
+    for (const w of [cancelled, calledBack]) {
+      [w.call] = await db('call_log').where({ id: w.call.id })
+        .update({ created_at: require('../utils/datetime-et').parseETDateTime(`${day(callAt(w))}T12:00`) }).returning('*');
+    }
     await db('customers').where({ id: cancelled.customerId }).update(stage(callAt(cancelled), new Date(callAt(cancelled).getTime() + 10 * 60000)));
     await db('customers').where({ id: calledBack.customerId }).update(stage(callAt(calledBack), new Date(callAt(calledBack).getTime() - 10 * 60000)));
     for (const w of [cancelled, calledBack]) await cc.refreshFulfillment(db, w.call.id);

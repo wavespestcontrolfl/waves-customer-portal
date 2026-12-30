@@ -2,7 +2,7 @@
 /**
  * <AgentsHubPage> — unified agent oversight surface at /admin/agents.
  * Visible everyday tabs:
- *   - "Needs you" and "Checking" — the owner's login only, and he lands on the first (owner 2026-12-30)
+ *   - "Waiting" (?tab=needs-you) and "Checking" — the owner's login only, and he lands on the first (owner 2026-12-30)
  *   - "Overview" — AgentControlCenterTab, by Areas or by Models (?tab=models), owner 2026-12-24
  *   - "Runs"     — AgentActivityTab (?tab=activity)
  *
@@ -58,7 +58,7 @@ const TAB_LIST = [
 const VISIBLE_AGENT_TABS = new Set([TABS.OVERVIEW, TABS.ACTIVITY]);
 const VISIBLE_TABS = TAB_LIST.filter((t) => VISIBLE_AGENT_TABS.has(t.key));
 const OWNER_TABS = [
-  { key: TABS.NEEDS_YOU, label: "Needs you" },
+  { key: TABS.NEEDS_YOU, label: "Waiting" },
   { key: TABS.CHECKING, label: "Checking" },
 ];
 const VALID_TABS = [...TAB_LIST.map((t) => t.key), TABS.MODELS];

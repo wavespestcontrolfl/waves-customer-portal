@@ -9,6 +9,7 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('node:crypto');
 const { addressKey } = require('../services/customer-properties');
 const { listPoolCustomers } = require('../services/prospects/pool-customers');
@@ -32,7 +33,7 @@ describeDb('listPoolCustomers (PostgreSQL)', () => {
   async function customer(name, line1, over = {}) {
     const id = randomUUID();
     const address = { address_line1: line1, city: 'Parrish', state: 'FL', zip: '34219' };
-    await mockPg('customers').insert({ id, first_name: name, last_name: 'Sample', phone: `+1941555${String(Math.random()).slice(2, 6)}`, active: true, pipeline_stage: 'active_customer', ...address, ...over });
+    await mockPg('customers').insert({ id, first_name: name, last_name: 'Sample', phone: testPhone(), active: true, pipeline_stage: 'active_customer', ...address, ...over });
     await mockPg('customer_properties').insert({ id: randomUUID(), customer_id: id, is_primary: true, active: true, address_key: addressKey(address), ...address });
     return id;
   }

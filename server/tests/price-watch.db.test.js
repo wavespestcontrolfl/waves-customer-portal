@@ -7,6 +7,8 @@ const generics = require('../models/migrations/20261224070000_approved_product_g
 const buyOk = require('../models/migrations/20261224090000_approved_generics_buy_ok');
 const ownProduct = require('../models/migrations/20261224093000_approved_generics_own_product');
 const { runPriceWatch, itemsToRead, saveReadings, saveBid } = require('../services/price-scan/price-watch');
+const { loadItems } = require('../services/price-scan/invoice-check');
+const { selectScanProducts } = require('../services/price-scan/weekly-scan');
 
 jest.mock('../models/db', () => jest.fn());
 
@@ -217,5 +219,80 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
     // Once a listing was found by its name, its number is known.
     await read({ 'QM-9': found(QUILL, 20) });
     expect(await itemsToRead({ conn: knex, now })).toEqual({ itemNumbers: ['ZX-1', 'QM-9', 'Q-1'], names: [ZORVEX] });
+  });
+
+  describe('a quoted price SiteOne does not hold', () => {
+    const quote = (lines, createdOn = '2026-11-02') => saveBid({ number: '9000010', createdOn, expiresOn: '2026-12-02', lines }, { conn: knex });
+    const broken = async () => (await watch()).broken.map((item) => [item.itemNumber, item.quote.price, item.price, item.billed]);
+
+    test('is found on the newest invoice, with no price read', async () => {
+      await quote([line(1, 'ZX-1', ZORVEX, 55), line(2, 'QM-9', QUILL, 20)]);
+      expect(await broken()).toEqual([['ZX-1', 55, 60, true]]);
+    });
+
+    test('is found on the site for an item we never bought', async () => {
+      await quote([line(1, 'NEW-1', 'Never Bought Granules 50 lb. Bag', 30)]);
+      await read({ 'NEW-1': found('Never Bought Granules 50 lb. Bag', 36) });
+      expect(await broken()).toEqual([['NEW-1', 30, 36, false]]);
+    });
+
+    test('the newest of the two speaks: an honored invoice clears an older site price, a later site price counts', async () => {
+      await quote([line(1, 'ZX-1', ZORVEX, 60)]);
+      await read({ 'ZX-1': found(ZORVEX, 66) }, new Date('2026-12-05T15:00:00Z'));
+      expect(await broken()).toEqual([]); // billed at 60 on Dec 10
+      await read({ 'ZX-1': found(ZORVEX, 66) });
+      expect(await broken()).toEqual([['ZX-1', 60, 66, false]]);
+    });
+
+    test('a later read that found no price, or none for months, does not say the quote is held', async () => {
+      await quote([line(1, 'NEW-1', 'Never Bought Granules 50 lb. Bag', 30)]);
+      await read({ 'NEW-1': found('Never Bought Granules 50 lb. Bag', 36) }, new Date('2026-11-10T15:00:00Z'));
+      await read({ 'NEW-1': { status: 'ambiguous' } });
+      expect(await broken()).toEqual([['NEW-1', 30, 36, false]]);
+      await read({ 'NEW-1': found('Never Bought Granules 50 lb. Bag', 30) }, new Date('2026-12-27T15:00:00Z'));
+      expect(await broken()).toEqual([]);
+    });
+
+    test('an invoice from before the quote says nothing', async () => {
+      await quote([line(1, 'ZX-1', ZORVEX, 55)], '2026-12-15');
+      expect(await broken()).toEqual([]);
+    });
+  });
+
+  describe('SiteOne\'s price as last read, in place of an older saved one', () => {
+    const asked = async () => (await selectScanProducts(knex, { siteoneId: siteone })).map((spec) => spec.product.baseline.price);
+    const best = async () => (await loadItems({ conn: knex, now })).items.find((item) => item.name === 'Zorvex Pro').best;
+
+    test('is what an ask starts from and what our invoices are held against', async () => {
+      expect([await asked(), (await best()).price]).toEqual([[60], 60]);
+      await read({ 'ZX-1': found(ZORVEX, 48) });
+      expect([await asked(), (await best()).price]).toEqual([[48], 48]);
+    });
+
+    test('a price typed in after the read stands, though its stock was checked earlier', async () => {
+      await read({ 'ZX-1': found(ZORVEX, 48) }, new Date('2026-12-27T15:00:00Z'));
+      const row = await knex('vendor_pricing').where({ vendor_sku: 'ZX-1' }).first();
+      const [snapshot] = await knex('price_snapshots').insert({
+        product_id: row.product_id, vendor_id: siteone, price: 60, captured_at: now, source_type: 'manual',
+      }).returning('id');
+      await knex('vendor_pricing').where({ id: row.id }).update({ latest_snapshot_id: snapshot.id });
+      try {
+        expect([await asked(), (await best()).price]).toEqual([[60], 60]);
+      } finally {
+        await knex('vendor_pricing').where({ id: row.id }).update({ latest_snapshot_id: null });
+        await knex('price_snapshots').where({ id: snapshot.id }).del();
+      }
+      expect([await asked(), (await best()).price]).toEqual([[48], 48]);
+    });
+
+    test('another size under our item number leaves the saved price', async () => {
+      await read({ 'ZX-1': found('Zorvex Pro Insect Growth Regulator 1 qt. Bottle', 48) });
+      expect([await asked(), (await best()).price]).toEqual([[60], 60]);
+    });
+
+    test('an item it no longer sells to us is no price to buy at', async () => {
+      await read({ 'ZX-1': { status: 'missing' } });
+      expect(await best()).toBeNull();
+    });
   });
 });

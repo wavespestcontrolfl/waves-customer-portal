@@ -27,7 +27,7 @@ const V13_CHINCH_TETRINO = Object.freeze({
 const CHINCH_TETRINO_NOTE_KEY = 'chinchTetrinoRate';
 const CHINCH_TETRINO_NOTE = `High current chinch pressure plus mapped history: Tetrino at the label's high rate, ${V13_CHINCH_TETRINO.ratePer1000} fl oz per 1,000 sq ft.`;
 
-// The staged Tetrino rows (migration 20261229040000): the chinch bug product after Arena in any month, by itself from FlowZone #2 or #3
+// The staged Tetrino rows (migration 20261229040000): the chinch bug product after Arena in any month, from FlowZone #2 or #3
 // (owner 2026-12-29). May's row is also for grubs, so only May's waits for the scouting record.
 const TETRINO_BACKUP_TRIGGER = 'chinch_second_product';
 const TETRINO_MAY_TRIGGER = 'chinch_second_product_or_grubs';

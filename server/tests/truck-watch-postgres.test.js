@@ -10,6 +10,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/push-notifications', () => ({ staffMfaPushFilter: (q) => q, sendToAdminUser: jest.fn(async () => {}) }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { parseETDateTime } = require('../utils/datetime-et');
@@ -82,7 +83,7 @@ describeDb('truck watch', () => {
   const makeCustomer = async (place = CUSTOMER) => {
     const id = randomUUID();
     customerIds.push(id);
-    await db('customers').insert({ id, first_name: 'Dana', last_name: 'Placeholder', city: 'Venice', phone: `+1941${String(Math.random()).slice(2, 9)}`, latitude: place.lat, longitude: place.lng });
+    await db('customers').insert({ id, first_name: 'Dana', last_name: 'Placeholder', city: 'Venice', phone: testPhone(), latitude: place.lat, longitude: place.lng });
     return id;
   };
   const makeVisit = async (tech, extra = {}) => {

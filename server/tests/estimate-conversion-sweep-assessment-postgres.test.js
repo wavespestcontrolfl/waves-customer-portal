@@ -32,6 +32,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -75,7 +76,7 @@ postgres('estimate archive sweep — a completed Waves Assessment is not a conve
       id: customerId,
       first_name: 'Synthetic',
       last_name: 'Sweeplane',
-      phone: `+1941555${String(parseInt(tag, 16)).slice(-4).padStart(4, '0')}`,
+      phone: testPhone(),
       email: `qa-${tag}@example.test`,
       active: true,
       address_line1: '123 Synthetic Ave',

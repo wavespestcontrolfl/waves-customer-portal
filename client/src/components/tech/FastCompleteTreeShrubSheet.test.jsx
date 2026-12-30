@@ -14,7 +14,7 @@ import { clearGuidedPhotoQueue, saveGuidedPhoto } from '../../lib/photo-local-qu
 import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import serverSlots from '../../../../server/config/tree-shrub-photo-slots.js';
 
-const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer home?' })).getAllByRole('button')[0]);
 const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
 
 // The canvas downscale needs a browser; the slot only needs what it returns.
@@ -743,7 +743,7 @@ describe('the lawn screen rulings', () => {
   test('Customer is preset to the shared default (home, spoke with them: owner 2026-10-04, #5889) and rides /complete as customerInteraction', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    expect(screen.getByRole('group', { name: 'Customer' }).textContent).toBe('CustomerHome, spoke with them');
+    expect(screen.getByRole('group', { name: 'Customer home?' }).textContent).toBe('Customer home?Home, spoke with them');
     pickCustomer('Not home — full access');
     const body = await completeBody(request);
     expect(body.customerInteraction).toBe('not_home_full_access');

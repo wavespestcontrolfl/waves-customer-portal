@@ -289,6 +289,7 @@ const ADMIN_ONLY_TOOL_NAMES = new Set([
   'save_field_dev_note', // owner fullAccess capture-only Field Dev Inbox
   'list_field_dev_notes', // owner fullAccess capture-only Field Dev Inbox
   'read_staff_document', 'draft_staff_document', // mirror requireAdmin POST /api/admin/staff-documents/drafts
+  'issue_staff_document', // mirrors requireAdmin + requireFullAccess POST /api/tech/staff-documents/:id/issue
   // Billing readers show invoices, balances and payment evidence: admin only,
   // like the requireAdmin invoice routes they mirror.
   ...BILLING_READER_TOOLS.map(t => t.name),
@@ -1190,6 +1191,7 @@ const PINNED_DISPLAY_BUILDERS = {
   link_customer_family: (params, preview) => require('../services/intelligence-bar/family-link-tools').pinnedDisplay('link_customer_family', preview),
   unlink_customer_family: (params, preview) => require('../services/intelligence-bar/family-link-tools').pinnedDisplay('unlink_customer_family', preview),
   draft_staff_document: (params, preview) => (preview?.preview === true ? { document: preview.document } : null),
+  issue_staff_document: (params, preview) => (preview?.preview === true ? { document: preview.document, version: preview.version } : null),
   save_field_dev_note: (params, preview) => require('../services/intelligence-bar/field-dev-notes-tools').pinnedDisplay('save_field_dev_note', preview),
   // Feature switches (Codex r1 on #5489): the card must show the live facts
   // the preview read — current → new, what it means, the target and the
@@ -1338,6 +1340,8 @@ const VERIFIED_VERSION_PARAMS = {
   set_learned_price: '_verified_learned_price_version',
   // draft_staff_document binds the version the edits were made to and the whole new text.
   draft_staff_document: '_verified_staff_document_version',
+  // issue_staff_document binds the draft and the exact wording the card showed.
+  issue_staff_document: '_verified_staff_document_issue',
   // compose_email binds the recipient, customer link, From, subject and a digest of the exact body the card showed.
   compose_email: '_verified_compose_email_version',
   cancel_queued_message: '_verified_message_version',

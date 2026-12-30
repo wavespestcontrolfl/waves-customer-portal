@@ -159,13 +159,15 @@ describe('consumeSharedDailyCap', () => {
     process.env.PUBLIC_LLM_DAILY_CAP_BUG_ID_EXTENSION = '3';
     countIs(4);
     expect(await consumeSharedDailyCap(BUG_ID_EXTENSION_CAP)).toEqual({ allowed: false });
-    // Past the once-a-minute warning throttle, so this bucket's warning is logged.
-    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout'] }).setSystemTime(Date.now() + 5 * 60 * 1000);
-    try {
-      mockRaw.mockRejectedValueOnce(new Error('connection refused'));
-      expect(await consumeSharedDailyCap(BUG_ID_EXTENSION_CAP)).toEqual({ allowed: false });
-      expect(logger.warn.mock.calls.at(-1)[0]).toMatch(/bug-id-extension: counter unavailable, failing closed/);
-    } finally { jest.useRealTimers(); }
+    // Another budget's warning in the same minute does not hide this one's; its own second failure is not logged again.
+    mockRaw.mockRejectedValue(new Error('connection refused'));
+    await consumeSharedDailyCap(ASK_WAVES_CAP);
+    logger.warn.mockClear();
+    expect(await consumeSharedDailyCap(BUG_ID_EXTENSION_CAP)).toEqual({ allowed: false });
+    expect(await consumeSharedDailyCap(BUG_ID_EXTENSION_CAP)).toEqual({ allowed: false });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0][0]).toMatch(/bug-id-extension: counter unavailable, failing closed/);
+    mockRaw.mockReset();
     mockRaw.mockResolvedValueOnce({ rows: [] });
     expect(await consumeSharedDailyCap(BUG_ID_EXTENSION_CAP)).toEqual({ allowed: false });
   });

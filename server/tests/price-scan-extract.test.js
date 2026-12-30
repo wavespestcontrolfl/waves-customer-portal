@@ -763,3 +763,40 @@ describe('price-scan extract', () => {
     });
   });
 });
+
+// Found by running every catalog product against 4,157 real store listings (2026-12-30).
+describe('verifyMatch tells real look-alike listings apart', () => {
+  const match = (listing, ours, extra = {}) => verifyMatch({ name: listing, quantity: '1 gal', text: extra.text }, { productName: ours, quantity: '1 gal', epaReg: extra.epaReg }).matched;
+
+  test.each([
+    ['Advion Trio Cockroach Gel Bait', 'Advion Evolution Cockroach Gel Bait'],
+    ['Podium (Generic Primo Maxx) Plant Growth Regulator', 'Primo Maxx Plant Growth Regulator for Turf'],
+    ['Tenacity and SedgeHammer Herbicide Kit', 'Tenacity Herbicide'],
+    ['Mouse IQ Trap', 'Victor Mouse Snap Trap'],
+    ['Tekko Trio Foam', 'Tekko Pro IGR'],
+    ['Merit 2F Imidacloprid Insecticide', 'Quali-Pro Imidacloprid 2F T&O'],
+    ["Prime Source's Imidacloprid 2F Termiticide", 'Quali-Pro Imidacloprid 2F T&O'],
+    ['Drexel Surf-Ac 820', 'Surf-AC 910 Nonionic Surfactant'],
+    ['Lesco Horticultural Oil Insecticide', 'LESCO 90/10 Nonionic Surfactant'],
+    ['SedgeHammer Plus Herbicide', 'SedgeHammer Turf Herbicide'],
+  ])('%s is not %s', (listing, ours) => expect(match(listing, ours)).toBe(false));
+
+  test.each([
+    ['Talak 7.9% F Bifenthrin', 'Atticus Talak 7.9 F'],
+    ['Drive XLR8', 'Drive XLR8 Post Emergent Liquid Herbicide'],
+    ['Tekko Pro', 'Tekko Pro IGR'],
+    ['Pillar SC Intrinsic', 'BASF Pillar SC Intrinsic Brand Fungicide'],
+    ['Fusilade II Turf and Ornamental Herbicide', 'Fusilade II Post Emergent Liquid Herbicide'],
+  ])('%s is %s', (listing, ours) => expect(match(listing, ours)).toBe(true));
+
+  test('a listing that states another registration is another product, whatever its name', () => {
+    const epaReg = '99999-1';
+    expect(match('Zorvex SC Insecticide', 'Zorvex SC Insecticide', { epaReg, text: 'EPA Reg. No. 99999-2' })).toBe(false);
+    expect(match('Zorvex SC Insecticide', 'Zorvex SC Insecticide', { epaReg, text: 'EPA Reg. No. 99999-1-55555' })).toBe(true);
+    expect(match('Zorvex SC Insecticide', 'Zorvex SC Insecticide', { epaReg, text: 'Call 941-555-0100' })).toBe(true);
+  });
+
+  test('"4 tubes x 30 grams" is all four tubes', () => {
+    expect(extractSizeToken('Advion Evolution 4 tubes x 30 grams')).toBe('120 gram');
+  });
+});

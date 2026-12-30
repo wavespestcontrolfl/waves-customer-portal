@@ -1,6 +1,7 @@
 /** Synthetic integration: scripted model -> real auth/routes/shared domain ->
  * isolated Postgres -> durable receipt. No model/provider/vendor network calls. */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const mockModel = jest.fn();
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -53,7 +54,7 @@ suite('inventory UI and Intelligence Bar through shared operations', () => {
     db = require('../models/db'); actor = crypto.randomUUID(); viewedCustomer = crypto.randomUUID();
     await db('technicians').insert({ id: actor, name: 'Synthetic inventory operator', role: 'admin', active: true, auth_token_version: 1 });
     await db('customers').insert({ id: viewedCustomer, first_name: 'Inventory', last_name: `Bystander${viewedCustomer.slice(0, 8)}`,
-      phone: `+15550${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}`, address_line1: '200 Example Grove' });
+      phone: testPhone(), address_line1: '200 Example Grove' });
     token = require('jsonwebtoken').sign({ type: 'access', tokenVersion: 1, technicianId: actor }, process.env.JWT_SECRET, { expiresIn: '1h' });
     const express = require('express'); const app = express(); app.use(express.json());
     app.use('/api/admin/intelligence-bar', require('../routes/admin-intelligence-bar'));

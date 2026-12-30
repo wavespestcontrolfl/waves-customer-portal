@@ -53,7 +53,7 @@ const PORTAL = Object.freeze([
 const OUTSIDE = Object.freeze([
   'get_cash_flow', 'get_fee_analysis', 'get_stripe_webhook_endpoints', 'get_stripe_payment_intents',
   'get_railway_status', 'get_railway_deployments', 'get_railway_logs', 'get_railway_variable_names', 'get_sentry_top_issues', 'get_sentry_new_issues',
-  'get_cloudflare_zones', 'get_twilio_alerts', 'get_twilio_failed_messages', 'get_recent_merged_prs', 'get_app_store_status', 'get_play_store_status',
+  'get_cloudflare_zones', 'get_cloudflare_pages_builds', 'get_twilio_alerts', 'get_twilio_failed_messages', 'get_recent_merged_prs', 'get_app_store_status', 'get_play_store_status',
   'get_growthbook_experiments', 'get_growthbook_features', 'get_google_ads_serving_status', 'get_google_ads_disapprovals', 'get_email_suppressions',
   'get_dataforseo_balance', 'get_gbp_status', 'get_ga4_snapshot', 'get_meta_ads_delivery_status', 'get_meta_ads_issues', 'get_truck_status', 'get_truck_trips',
   'get_apify_status', 'get_social_channel_status', 'get_managed_agent_runs',
@@ -65,7 +65,7 @@ const LEFT_OUT = Object.freeze({
   ...Object.fromEntries([
     'get_customer_history', 'get_customer_invoices', 'find_available_slots', 'cancel_and_reschedule_far_out', 'get_conversation_thread', 'get_customer_text_status',
     'trace_message', 'compare_vendor_pricing', 'get_price_trends', 'get_stock_movements', 'get_email_thread', 'get_payout_details', 'get_estimate_detail',
-    'match_existing_customer', 'explain_alert', 'get_cloudflare_pages_builds', 'read_staff_document',
+    'match_existing_customer', 'explain_alert', 'read_staff_document',
   ].map((name) => [name, NEEDS_A_DETAIL])),
   ...Object.fromEntries([
     'get_my_route', 'get_stop_details', 'get_service_history', 'get_mix_sheet', 'check_customer_status', 'get_my_cart', 'get_my_truck_kit',

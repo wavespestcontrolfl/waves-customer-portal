@@ -13,7 +13,8 @@ const { parseETDateTime, validCalendarDate, etParts, etWallClockOccurrences } = 
 const { closeDoneAlerts } = require('../services/bid-desk/close-alerts');
 const { errorTag } = require('../services/bid-kit-log');
 const multer = require('multer');
-const { loadDraft, startDraft, saveAnswer } = require('../services/bid-desk/draft');
+const { loadDraft, startDraft, startSavedQuote, saveAnswer, draftPacket, approvePacket } = require('../services/bid-desk/draft');
+const { PacketError } = require('../services/bid-desk/packet');
 const { MAX_BYTES } = require('../services/bid-desk/draft-reader');
 const { bidDraftLive } = require('../config/feature-gates');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -328,6 +329,18 @@ router.get('/:id', async (req, res, next) => {
   }
 });
 
+async function closeAlertsOf(trx, bid, updated) {
+  try {
+    await trx.raw('SAVEPOINT bid_desk_close_alerts');
+    await closeDoneAlerts(trx, bid.id, bid, updated);
+    await trx.raw('RELEASE SAVEPOINT bid_desk_close_alerts');
+  } catch (err) {
+    // The save stands; an alert left open is closed by hand. Class and code only (row values stay out of logs).
+    await trx.raw('ROLLBACK TO SAVEPOINT bid_desk_close_alerts').catch(() => {});
+    logger.warn(`[bid-desk] closing done alerts for ${bid.id} failed: ${err?.name || 'Error'}${err?.code ? ` ${err.code}` : ''}`);
+  }
+}
+
 // The Bid desk's save step (the page's Save decision and date edits, and the bell's No bid / Bid buttons in
 // services/bid-desk/alert-buttons.js, so a tap has the page's checks). The read, the write, the fresh read and the
 // closing of done alerts run under one bid-row lock: intake and the owed-bell delivery lock the same row, so an
@@ -366,16 +379,9 @@ async function saveBidUpdate(trx, bidId, value, { precheck = null } = {}) {
     .modify((q) => { if (fenced) q.whereRaw("date_trunc('milliseconds', updated_at) = ?::timestamptz", [value.expected_updated_at]); })
     .update({ ...patch, updated_at: trx.raw('clock_timestamp()') });
   if (!written) return { status: 409, body: { error: dateFenced ? DATE_CHANGED : BID_CHANGED } };
+  if (patch.status === 'bid' && bid.status !== 'bid') await startSavedQuote(trx, bid.id);
   const updated = await trx('bid_opportunities').where({ id: bid.id }).first(columnsFor());
-  try {
-    await trx.raw('SAVEPOINT bid_desk_close_alerts');
-    await closeDoneAlerts(trx, bid.id, bid, updated);
-    await trx.raw('RELEASE SAVEPOINT bid_desk_close_alerts');
-  } catch (err) {
-    // The save stands; an alert left open is closed by hand. Class and code only (row values stay out of logs).
-    await trx.raw('ROLLBACK TO SAVEPOINT bid_desk_close_alerts').catch(() => {});
-    logger.warn(`[bid-desk] closing done alerts for ${bid.id} failed: ${err?.name || 'Error'}${err?.code ? ` ${err.code}` : ''}`);
-  }
+  await closeAlertsOf(trx, bid, updated);
   return { status: 200, body: { ok: true, bid: present(updated) } };
 }
 
@@ -515,6 +521,9 @@ const answerSchema = Joi.object({
   value: Joi.string().trim().max(6000).allow('').required(),
 }).unknown(false);
 
+const approveSchema = Joi.object({ packet: Joi.string().hex().length(64).required() }).unknown(false);
+const draftBid = (id) => db('bid_opportunities').where({ id }).first(columnsFor());
+
 const draftUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BYTES, files: 10 } }).array('files', 10);
 function receiveDraftFiles(req, res, next) {
   draftUpload(req, res, (err) => {
@@ -528,7 +537,7 @@ function receiveDraftFiles(req, res, next) {
 
 router.get('/:id/draft', draftGate, async (req, res, next) => {
   try {
-    const bid = await db('bid_opportunities').where({ id: req.params.id }).first('id', 'due_at');
+    const bid = await draftBid(req.params.id);
     if (!bid) return notFound(res);
     return res.json({ draft: await loadDraft(bid) });
   } catch (err) {
@@ -556,8 +565,31 @@ router.patch('/:id/draft/answer', draftGate, async (req, res, next) => {
     if (error) return res.status(400).json({ error: 'Invalid answer' });
     const outcome = await saveAnswer({ bidId: req.params.id, readId: value.read_id, itemId: value.item_id, value: value.value });
     if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
-    const bid = await db('bid_opportunities').where({ id: req.params.id }).first('id', 'due_at');
-    return res.json({ draft: await loadDraft(bid) });
+    return res.json({ draft: await loadDraft(await draftBid(req.params.id)) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// The packet as one PDF, built now. It can hold the W-9, so nothing on the way may keep a copy.
+router.get('/:id/draft/packet', draftGate, async (req, res, next) => {
+  try {
+    const bid = await draftBid(req.params.id);
+    const pdf = bid && await draftPacket(bid);
+    if (!pdf) return notFound(res);
+    return res.set('Cache-Control', 'private, no-store').type('application/pdf').send(pdf);
+  } catch (err) {
+    return err instanceof PacketError ? res.status(409).json({ error: err.message }) : next(err);
+  }
+});
+
+router.post('/:id/draft/approve', draftGate, async (req, res, next) => {
+  try {
+    const { error, value } = approveSchema.validate(req.body || {});
+    if (error) return res.status(400).json({ error: 'Invalid approval' });
+    const outcome = await approvePacket({ bidId: req.params.id, packetId: value.packet, actorId: req.technicianId });
+    if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+    return res.json({ draft: await loadDraft(await draftBid(req.params.id)) });
   } catch (err) {
     return next(err);
   }

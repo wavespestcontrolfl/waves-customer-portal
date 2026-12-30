@@ -6,6 +6,7 @@ const { dispatchWithFallback } = require('../llm/call');
 const { customerCopyViolations } = require('../service-report/technician-report-copy');
 const { findBannedCustomerCopy } = require('../service-report/activity-indicators');
 const budget = require('./budget');
+const { spentOn, withUsage } = require('../llm-budget');
 
 const MAX_PLACES = 30;
 const MAX_STILLS = 8;
@@ -110,9 +111,7 @@ async function readPictures({ id, work, pictures, spoken = [], past = [], aerial
     maxTokens: budget.MAX_OUTPUT_TOKENS,
     timeoutMs: 150000,
   }, { validate: ({ json }) => faultIn(json, pictures.length), beforeFallback: reserve, reserveFallbackBudget: true });
-  const usages = [...(answer.failures || []), ...(answer.ok ? [answer] : [])];
-  for (const call of booked) call.usage = usages.find((leg) => leg.provider === call.route.provider)?.usage;
-  const cost = { booked: booked.reduce((sum, call) => sum + call.most, 0), spent: await budget.spentOn(booked) };
+  const cost = { booked: booked.reduce((sum, call) => sum + call.most, 0), spent: await spentOn(withUsage(booked, answer)) };
   return answer.ok ? { result: tidy(answer.json, { work, aerial }), ...cost } : { problem: 'no_answer', ...cost };
 }
 

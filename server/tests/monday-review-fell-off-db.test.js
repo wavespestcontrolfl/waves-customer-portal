@@ -6,6 +6,7 @@
  * refuses any database but a private QA one or CI's.
  */
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -46,7 +47,7 @@ maybeDescribe('monday review fell-off list (live Postgres)', () => {
     if (created.customers.length) await db('customers').whereIn('id', created.customers).del();
   }, 60000);
 
-  const phone = () => `+1555${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`;
+  const phone = () => testPhone();
 
   const addCustomer = async (first) => {
     const [row] = await db('customers').insert({ first_name: first, last_name: `Fell${RUN}`, phone: phone() }).returning(['id', 'phone']);

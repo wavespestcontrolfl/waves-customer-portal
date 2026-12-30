@@ -236,6 +236,7 @@ CURATED_PREVIEW_TOOL_NAMES.add('order_my_cart');
 CURATED_PREVIEW_TOOL_NAMES.add('remember_customer_decision');
 CURATED_PREVIEW_TOOL_NAMES.add('set_learned_price');
 CURATED_PREVIEW_TOOL_NAMES.add('draft_staff_document');
+CURATED_PREVIEW_TOOL_NAMES.add('issue_staff_document');
 // split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
 // label_visit_photo: its card lines come from its own preview (photo-label-tools.js cardLines). It messages nobody.
@@ -333,6 +334,7 @@ const ACTION_LABELS = {
   remember_customer_decision: 'Remember a decision about a customer',
   set_learned_price: 'Change what AI drafts start at',
   draft_staff_document: 'Save a draft of a staff document',
+  issue_staff_document: 'Issue a staff document',
   merge_customers: 'Merge duplicate customer',
   delete_duplicate_customer: 'Delete empty duplicate customer',
   add_customer_property: 'Add saved property',
@@ -517,6 +519,7 @@ const OWN_CARD_LINES = {
   remember_customer_decision: (p) => require('./customer-decision-tools').cardLines(p),
   // The words that change, before and after, and that nothing is issued.
   draft_staff_document: (p) => require('./staff-document-draft-tools').cardLines(p),
+  issue_staff_document: (p) => require('./staff-document-draft-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

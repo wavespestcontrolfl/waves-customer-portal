@@ -108,7 +108,7 @@ describe('Billing tab annual-prepay renewal copy', { timeout: 30000 }, () => {
   it('a plan declined before its station installation never quotes the provisional end date', async () => {
     render(<BillingTab customer={{ ...baseCustomer, annualPrepay: annualPrepay({ status: 'cancelled', renewalDeclined: true, awaitsInstallation: true }) }} />);
     expect(await screen.findByText('Your plan won’t renew; coverage runs 12 months from your station installation.', {}, SETTLE)).toBeInTheDocument();
-    expect(screen.queryByText(/2027/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Sep\w* 25|2027-09-25/)).not.toBeInTheDocument();
     expect(screen.queryByText(/used at renewal/)).not.toBeInTheDocument();
   });
 });

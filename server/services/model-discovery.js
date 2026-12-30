@@ -30,7 +30,7 @@ const geminiKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
 const ADAPTERS = {
   anthropic: {
     hasKey: () => !!process.env.ANTHROPIC_API_KEY,
-    listUrl: () => 'https://api.anthropic.com/v1/models?limit=100',
+    listUrl: () => 'https://api.anthropic.com/v1/models?limit=1000',
     retrieveUrl: (id) => `https://api.anthropic.com/v1/models/${encodeURIComponent(id)}`,
     headers: () => ({ 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' }),
     items: (body) => (body.data || []).map((m) => ({ id: m.id, label: m.display_name || m.id, createdAt: m.created_at || null })),
@@ -52,7 +52,7 @@ const ADAPTERS = {
     hasKey: () => !!geminiKey(),
     // Key travels in the x-goog-api-key header, never the URL — URLs end up
     // in proxy logs and error tooling.
-    listUrl: () => 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',
+    listUrl: () => 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000',
     retrieveUrl: (id) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(id)}`,
     headers: () => ({ 'x-goog-api-key': geminiKey() }),
     // Only the gemini-* generation family: the list also carries gemma,
@@ -77,6 +77,44 @@ function matches(item, queryTokens) {
   return queryTokens.every((t) => hay.includes(t));
 }
 
+// ── release lists (the new-model bell, services/model-releases.js) ─────
+// Wider than the picker's lists above: a voice, picture or transcription model
+// is news even though no picker offers it. Each maker's own list comes first
+// because OpenRouter's leaves most voice models out, or adds them weeks late
+// (2026-12-30 check against the official release notes). OpenRouter's public
+// list needs no key and covers the makers we hold no account with.
+const FEED_MAKERS = Object.freeze({ 'x-ai': 'xAI', meta: 'Meta' });
+const RELEASE_LISTS = {
+  anthropic: ADAPTERS.anthropic,
+  openai: {
+    ...ADAPTERS.openai,
+    items: (body) => (body.data || [])
+      .filter((m) => !/^ft:/.test(m.id))
+      .map((m) => ({ id: m.id, label: m.id, createdAt: m.created ? new Date(m.created * 1000).toISOString() : null })),
+  },
+  gemini: {
+    ...ADAPTERS.gemini,
+    items: (body) => (body.models || [])
+      .filter((m) => /^models\/gemini-/.test(m.name || ''))
+      .map((m) => ({ id: m.name.replace(/^models\//, ''), label: m.displayName || m.name, createdAt: null })),
+  },
+  openrouter: {
+    hasKey: () => true,
+    listUrl: () => 'https://openrouter.ai/api/v1/models?output_modalities=all',
+    headers: () => ({ accept: 'application/json' }),
+    // ":batch" / ":free" are variants of a listed model and "~" ids are moving aliases.
+    items: (body) => (body.data || [])
+      .filter((m) => FEED_MAKERS[String(m.id).split('/')[0]] && !m.id.includes(':'))
+      .map((m) => ({
+        id: m.id,
+        label: String(m.name || m.id).replace(/^[^:]+:\s*/, ''),
+        maker: FEED_MAKERS[m.id.split('/')[0]],
+        createdAt: m.created ? new Date(m.created * 1000).toISOString() : null,
+      })),
+  },
+};
+const RELEASE_SOURCES = Object.keys(RELEASE_LISTS);
+
 // ── cache ──────────────────────────────────────────────────────────────
 const cache = new Map(); // provider → { at, items }
 
@@ -94,25 +132,33 @@ async function fetchJson(url, headers, fetchImpl) {
   }
 }
 
-async function listProvider(provider, { fetchImpl = fetch, force = false } = {}) {
-  const adapter = ADAPTERS[provider];
-  if (!adapter) return { provider, available: false, reason: 'unknown_provider', items: [] };
+async function fetchList(provider, adapter, fetchImpl) {
   if (!adapter.hasKey()) return { provider, available: false, reason: 'no_key', items: [] };
-  const hit = cache.get(provider);
-  if (!force && hit && Date.now() - hit.at < LIST_TTL_MS) return { provider, available: true, items: hit.items, cached: true };
   try {
     const { status, body } = await fetchJson(adapter.listUrl(), adapter.headers(), fetchImpl);
     if (status !== 200 || !body) {
       logger.warn(`[model-discovery] ${provider} list HTTP ${status}`);
-      return { provider, available: false, reason: `http_${status}`, items: hit?.items || [] };
+      return { provider, available: false, reason: `http_${status}`, items: [] };
     }
-    const items = adapter.items(body).filter((m) => m.id);
-    cache.set(provider, { at: Date.now(), items });
-    return { provider, available: true, items, cached: false };
+    return { provider, available: true, items: adapter.items(body).filter((m) => m.id) };
   } catch (err) {
     logger.warn(`[model-discovery] ${provider} list failed: ${err.message}`);
-    return { provider, available: false, reason: err.name === 'AbortError' ? 'timeout' : 'fetch_failed', items: hit?.items || [] };
+    return { provider, available: false, reason: err.name === 'AbortError' ? 'timeout' : 'fetch_failed', items: [] };
   }
+}
+
+/** Everything one source lists today, uncached, for the new-model bell. */
+const listReleases = (source, { fetchImpl = fetch } = {}) => fetchList(source, RELEASE_LISTS[source], fetchImpl);
+
+async function listProvider(provider, { fetchImpl = fetch } = {}) {
+  const adapter = ADAPTERS[provider];
+  if (!adapter) return { provider, available: false, reason: 'unknown_provider', items: [] };
+  const hit = adapter.hasKey() ? cache.get(provider) : null;
+  if (hit && Date.now() - hit.at < LIST_TTL_MS) return { provider, available: true, items: hit.items, cached: true };
+  const list = await fetchList(provider, adapter, fetchImpl);
+  if (!list.available) return { ...list, items: hit?.items || [] };
+  cache.set(provider, { at: Date.now(), items: list.items });
+  return { ...list, cached: false };
 }
 
 // Modalities the live search can serve. The list endpoints describe text
@@ -198,4 +244,4 @@ function clearCache() {
   cache.clear();
 }
 
-module.exports = { search, probe, listProvider, clearCache, normalize, matches, tokens, requiresDeep, PROVIDERS, SEARCHABLE_CAPS, LIST_TTL_MS };
+module.exports = { search, probe, listProvider, listReleases, clearCache, normalize, matches, tokens, requiresDeep, PROVIDERS, RELEASE_SOURCES, SEARCHABLE_CAPS, LIST_TTL_MS };

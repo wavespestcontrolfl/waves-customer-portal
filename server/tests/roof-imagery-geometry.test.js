@@ -95,18 +95,32 @@ describe('roof-imagery-geometry: 4-county routing, SSRF guard, and legacy replay
   const realFetch = global.fetch;
   afterEach(() => { global.fetch = realFetch; });
 
-  test('routes Manatee 2026, Hillsborough 2023, Charlotte 2026, City of Sarasota, and Venice -> USGS fallback directly', () => {
+  test('routes Manatee 2026, Hillsborough 2023, Charlotte 2026, and all of Sarasota County 2026', () => {
     expect(geo.resolvePrimarySource(27.46, -82.57, 'Manatee').source).toBe('manatee_2026_rgb');
     expect(geo.resolvePrimarySource(27.72, -82.43, 'Hillsborough County').source).toBe('hillsborough_2023_3in');
     expect(geo.resolvePrimarySource(26.95, -82.09, 'Charlotte').source).toBe('charlotte_2026');
-    expect(geo.resolvePrimarySource(27.336, -82.531, 'Sarasota').source).toBe('sarasota_2025_3in');
-    expect(geo.resolvePrimarySource(27.0998, -82.4543, 'Sarasota').source).toBe('usgs_naip_fl');
+    expect(geo.resolvePrimarySource(27.336, -82.531, 'Sarasota').source).toBe('sarasota_county_2026_3in');
+    expect(geo.resolvePrimarySource(27.0998, -82.4543, 'Sarasota').source).toBe('sarasota_county_2026_3in');
     expect(geo.resolvePrimarySource(27.20, -81.85, 'DeSoto')).toBeNull();
   });
 
   test('preserves legacy manatee_2025_rgb cropImageUrl for historical roof_entry_reads rows', () => {
     const url = roofRead.cropImageUrl({ image_source: 'manatee_2025_rgb', crop_lat: 27.46, crop_lng: -82.57 });
     expect(url).toContain('/2025/AERIAL_2025_RGB/ImageServer/exportImage');
+  });
+
+  test('a saved City of Sarasota roof read still opens its own photo', () => {
+    expect(roofRead.cropImageUrl({ image_source: 'sarasota_2025_3in', crop_lat: 27.33, crop_lng: -82.53 })).toContain('/Aerials_COS_2025/ImageServer/exportImage');
+  });
+
+  test('a quote gets the newest county photos with when they were taken, and none outside the counties we have', () => {
+    const [lot, house] = geo.countyPhotos(27.0998, -82.4543, 'Sarasota');
+    expect(lot).toEqual({ url: expect.stringContaining('/SC2026/ImageServer/exportImage?bbox='), flown: 'Dec 2025 to Jan 2026' });
+    const width = ({ url }) => { const [x1, , x2] = new URL(url).searchParams.get('bbox').split(',').map(Number); return x2 - x1; };
+    expect(width(lot)).toBeGreaterThan(width(house));
+    expect(geo.countyPhotos(26.95, -82.09, 'Charlotte County')[0].flown).toBe('2026');
+    expect(geo.countyPhotos(27.2, -81.85, 'DeSoto')).toEqual([]);
+    expect(geo.countyPhotos(null, null, 'Manatee')).toEqual([]);
   });
 
   test('rejects cross-host or non-HTTPS ArcGIS meta.href and falls back safely to the canonical export URL', async () => {

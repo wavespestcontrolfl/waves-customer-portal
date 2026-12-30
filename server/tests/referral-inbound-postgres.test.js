@@ -6,6 +6,7 @@
 // real migration. A private schema keeps CI's migrated tables untouched.
 const SKIP = !process.env.DATABASE_URL;
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const mockSchema = `referral_inbound_${randomUUID().replaceAll('-', '')}`;
 jest.mock('../models/db', () => {
@@ -48,7 +49,7 @@ jest.mock('../services/customer-credit', () => ({
   const usedPhones = new Set();
   function freshPhone() {
     for (;;) {
-      const phone = `+1941555${1000 + Math.floor(Math.random() * 9000)}`;
+      const phone = testPhone();
       if (!usedPhones.has(phone)) {
         usedPhones.add(phone);
         return phone;

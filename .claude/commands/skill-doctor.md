@@ -14,6 +14,9 @@ Arguments: $ARGUMENTS
 node ops/agents/skill-doctor.js --days 14
 ```
 
+It lists PRs with `gh pr`, which GitHub refuses in a cloud session: run it on
+Adam's Mac.
+
 The report has three sections, in priority order:
 
 1. **Cited rules that keep being broken** — findings that cite an AGENTS.md

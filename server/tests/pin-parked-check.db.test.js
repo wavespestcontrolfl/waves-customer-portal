@@ -17,6 +17,7 @@ jest.mock('../services/admin-alert-compose', () => ({
 }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 const migration = require('../models/migrations/20261009150000_customer_pin_suggestions');
 const { runPinParkedCheck, _private: pin } = require('../services/pin-parked-check');
@@ -71,7 +72,7 @@ describeDb('pin check after a visit (PostgreSQL)', () => {
   async function customer(pin = PIN, extra = {}) {
     const id = randomUUID();
     await mockPg('customers').insert({
-      id, first_name: 'Fixture', last_name: `Customer ${id.slice(0, 4)}`, phone: `+1202555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      id, first_name: 'Fixture', last_name: `Customer ${id.slice(0, 4)}`, phone: testPhone(),
       address_line1: '100 Fixture Rd', city: 'Fixture City', state: 'FL', zip: '34201', latitude: pin.lat, longitude: pin.lng, ...extra,
     });
     return id;
@@ -1185,7 +1186,7 @@ describeDb('pin check after a visit (PostgreSQL)', () => {
     // Two REAL connections on committed rows of the private database, removed afterwards.
     async function committedCustomer() {
       const id = randomUUID();
-      await database('customers').insert({ id, first_name: 'Fixture', last_name: 'Lock', phone: `+1202555${String(Math.floor(Math.random() * 9000) + 1000)}`, address_line1: '1 Lock St', city: 'Fixture City', state: 'FL', zip: '34201' });
+      await database('customers').insert({ id, first_name: 'Fixture', last_name: 'Lock', phone: testPhone(), address_line1: '1 Lock St', city: 'Fixture City', state: 'FL', zip: '34201' });
       const [made] = await database('customer_pin_suggestions').insert({
         customer_id: id, visit_date: '2026-10-08', pin_lat: 1, pin_lng: 1, parked_lat: 1, parked_lng: 1, distance_m: 1, stop_minutes: 1,
       }).returning('id');

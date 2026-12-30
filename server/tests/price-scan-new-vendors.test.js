@@ -184,7 +184,7 @@ describe('Shopify additions: Golf Course Lawn Store + Gemplers', () => {
 
   test('end to end: fixture product with no stated size gives no sized candidate (unverified skip)', async () => {
     const data = JSON.parse(read('golfcourselawn-product.json'));
-    const page = { goto: async () => {}, evaluate: async () => JSON.stringify(data), $$eval: async () => [] };
+    const page = { goto: async () => {}, title: async () => 'Acelepryn G | Golf Course Lawn Store', evaluate: async () => JSON.stringify(data), $$eval: async () => [] };
     const vendor = { vendor_id: 'v1', name: 'Golf Course Lawn Store', website: 'https://golfcourselawn.store', url: 'https://golfcourselawn.store/products/acelepryn-g-insecticide-grub-and-armyworm-control' };
     const product = { name: 'Acelepryn G Insecticide', productName: 'Acelepryn G Insecticide', quantity: '25 lb' };
     const cand = await shopify.fetchCandidate(page, vendor, product);

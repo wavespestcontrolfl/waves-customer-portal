@@ -9,6 +9,7 @@
  * Synthetic names and 555 numbers only.
  */
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
 
@@ -28,7 +29,7 @@ const { executeAgentReviewTool } = require('../services/intelligence-bar/agent-r
 
 const ADMIN = { isAdmin: true, technicianId: null };
 // A per-run number so no other suite's leftover inbound text from the same phone can read as "newer".
-const PHONE = `+1941555${String(1000 + Math.floor(Math.random() * 9000))}`;
+const PHONE = testPhone();
 const LAST4 = PHONE.slice(-4);
 const OFFICE = '+19415550100';
 const TEXT = 'Yes, Thursday works. See you then!';
@@ -124,7 +125,7 @@ const TEXT = 'Yes, Thursday works. See you then!';
 
   test('a thread number that is not the customer\'s: the card shows the number without the name; Confirm posts no customer id and nothing drifts', async () => {
     const c = randomUUID();
-    await db('customers').insert({ id: c, first_name: 'Fixture', last_name: 'Review', phone: `+1941555${String(1000 + Math.floor(Math.random() * 9000))}`, email: `${c}@example.invalid`, property_type: 'residential' });
+    await db('customers').insert({ id: c, first_name: 'Fixture', last_name: 'Review', phone: testPhone(), email: `${c}@example.invalid`, property_type: 'residential' });
     created.customers.push(c);
     const id = await decision(c, await inbound(c));
     const preview = await card('approve_agent_review_draft', id);

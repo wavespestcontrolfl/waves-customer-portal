@@ -84,6 +84,25 @@ module.exports = {
     read: (h, s) => h.db('document_template_versions').where({ template_id: s.id }).orderBy('version_number').select('version_number', 'body', 'published_at'),
     expect: () => [{ version_number: 1, body: '## Phones {#phones}\n\nHands free.', published_at: null }, { version_number: 2, body: '## Phones {#phones}\n\nHands free only.', published_at: null }],
   },
+  issue_staff_document: {
+    gates: ['GATE_CONTROLLED_STAFF_DOCUMENTS'],
+    seed: async (cast) => {
+      const s = { id: uuid(), title: `Fixture procedure ${uuid().slice(0, 8)}` };
+      // An issued version refuses to be deleted, so the made-up one goes with its guard off, in this transaction only.
+      cast.onRetire((db) => db.transaction(async (trx) => {
+        await trx.raw("SET LOCAL session_replication_role = 'replica'");
+        await trx('document_template_versions').where({ template_id: s.id }).del();
+        await trx('document_templates').where({ id: s.id }).del();
+      }));
+      await cast.db('document_templates').insert({ id: s.id, template_key: `staff.fixture-${s.id}`, name: s.title, category: 'staff', document_type: 'procedure', audience: 'staff', staff_kind: 'procedure', staff_access: 'staff', status: 'draft' });
+      await cast.db('document_template_versions').insert({ template_id: s.id, version_number: 1, title: s.title, body: '## Phones {#phones}\n\nHands free.',
+        staff_metadata: JSON.stringify({ owner_role: 'Owner', review_on: new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10), citations: [], fields: [] }) });
+      return s;
+    },
+    ask: (s) => `Issue ${s.title}`, input: (s) => ({ document: s.title }),
+    read: async (h, s) => (await h.db('document_template_versions').where({ template_id: s.id })).map((row) => ({ version: row.version_number, issued: Boolean(row.published_at && row.content_hash) })),
+    expect: () => [{ version: 1, issued: true }],
+  },
   hold_newsletter: {
     gates: ['GATE_IB_NEWSLETTER_HOLD'], ask: () => 'Hold the newsletter', input: (s) => ({ subject: s.send.subject }),
     seed: async (cast) => {

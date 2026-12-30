@@ -320,29 +320,6 @@ describe('Live portal error fixes (2026-12-01)', () => {
   });
 
   describe('8. County scrapers honor COUNTY_LOOKUP_UA when set and keep WavesPortal fallback', () => {
-    test('clerk-deed-list uses COUNTY_LOOKUP_UA when configured and sends Accept-Language', async () => {
-      const { fetchDayList, USER_AGENT } = require('../services/mail/clerk-deed-list');
-      const prevUa = process.env.COUNTY_LOOKUP_UA;
-      const seenHeaders = [];
-      const fakeFetch = jest.fn(async (_url, opts) => {
-        seenHeaders.push(opts.headers);
-        return { status: 403, headers: { get: () => null }, body: { getReader: () => ({ read: async () => ({ done: true }) }) } };
-      });
-      try {
-        delete process.env.COUNTY_LOOKUP_UA;
-        await expect(fetchDayList('2026-11-20', { fetchImpl: fakeFetch })).rejects.toThrow('HTTP 403');
-        expect(seenHeaders[0]['User-Agent']).toBe(USER_AGENT);
-        expect(seenHeaders[0]['Accept-Language']).toBe('en-US,en;q=0.9');
-
-        process.env.COUNTY_LOOKUP_UA = 'Mozilla/5.0 (TestBrowser/1.0)';
-        await expect(fetchDayList('2026-11-20', { fetchImpl: fakeFetch })).rejects.toThrow('HTTP 403');
-        expect(seenHeaders[1]['User-Agent']).toBe('Mozilla/5.0 (TestBrowser/1.0)');
-      } finally {
-        if (prevUa === undefined) delete process.env.COUNTY_LOOKUP_UA;
-        else process.env.COUNTY_LOOKUP_UA = prevUa;
-      }
-    });
-
     test('manatee-permit-sync fetchWithSession uses COUNTY_LOOKUP_UA when configured', async () => {
       const { _private: { fetchWithSession } } = require('../services/property-lookup/manatee-permit-sync');
       const prevUa = process.env.COUNTY_LOOKUP_UA;

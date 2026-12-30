@@ -43,7 +43,7 @@ async function anyWaitsOnOwner(technicianId, conn = db, now = new Date()) {
   return Boolean(await open(conn).where({ technician_id: technicianId }).where(waitsOnOwner(now)).first('id'));
 }
 
-/** The owner read it: it leaves "Needs you". */
+/** The owner read it: it leaves "Waiting". */
 async function putAway(technicianId, id) {
   return UUID.test(String(id)) && (await open(db).where({ id, technician_id: technicianId }).update({ done_at: new Date() })) > 0;
 }

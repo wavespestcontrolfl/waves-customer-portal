@@ -3,6 +3,7 @@
  * has one on the books or lately done still gets the rest of its visits. Real service-library queries on PostgreSQL, synthetic data.
  */
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // CI's DB-gated step selects suites by this exact line (.github/workflows/tests.yml).
 const SKIP = !process.env.DATABASE_URL;
@@ -22,7 +23,7 @@ postgres('booking a German roach cleanout', () => {
 
   beforeEach(async () => {
     customerId = randomUUID();
-    await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Roach', phone: `+1941${String(Date.now()).slice(-7)}` });
+    await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Roach', phone: testPhone() });
     [cleanout, treatment] = await Promise.all(['german_roach', 'cockroach_control'].map((key) => db('services').where({ service_key: key }).first()));
   });
   afterEach(async () => {

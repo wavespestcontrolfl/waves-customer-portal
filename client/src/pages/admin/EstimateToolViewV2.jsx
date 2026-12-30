@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { byName } from "../../lib/by-name";
 import { useCustomerSms, openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
 import OfflineQuoteNotesBar from "../../components/admin/OfflineQuoteNotesBar";
 // Canonical admin estimate builder. Create and revise share service inputs
@@ -84,6 +85,7 @@ import AreaAddOnsGroup, { PerApplicationPrice } from "../../components/admin/Are
 import { isFootprintFreeSelection } from "../../lib/estimate-footprint";
 import { termiteBaitLengthNote } from "../../lib/termiteBaitLengthNote";
 import { isKnownSize, isSavedFill, keptFields, lawnSizeSource } from "../../lib/savedPropertyFacts";
+import { HomePictures } from "../../components/estimates/PropertyFacts";
 import useSavedSizes from "../../components/estimates/useSavedSizes";
 import { LawnSize } from "../../components/estimates/QuickEstimateParts";
 import {
@@ -4799,10 +4801,10 @@ function EstimateToolViewV2({
         const rows = await r.json();
         const manual = (rows || [])
           .filter(isEstimatorManualDiscount)
-          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
+          .sort(byName);
         const serviceCredits = (rows || [])
           .filter(isServiceSpecificCredit)
-          .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
+          .sort(byName);
         setDiscountPresets(manual);
         setServiceCreditPresets(serviceCredits);
         setDiscountsReady(true);
@@ -5233,15 +5235,8 @@ function EstimateToolViewV2({
           data.aiAnalysis?.aiSources || data.aiAnalysis?._sources,
         );
         setSatelliteData({
-          lat: data.satellite.lat,
-          lng: data.satellite.lng,
+          ...data.satellite,
           imageUrl: data.satellite.closeUrl,
-          microCloseUrl: data.satellite.microCloseUrl,
-          ultraCloseUrl: data.satellite.ultraCloseUrl,
-          superCloseUrl: data.satellite.superCloseUrl,
-          closeUrl: data.satellite.closeUrl,
-          wideUrl: data.satellite.wideUrl,
-          inServiceArea: data.satellite.inServiceArea,
           aiSources,
           aiWarnings: buildAiProviderWarnings({
             sources: aiSources,
@@ -7273,71 +7268,7 @@ function EstimateToolViewV2({
                 (satelliteData.imageUrl || satelliteData.closeUrl) && (
                   <div className="mb-3">
                     {" "}
-                    <div className="grid grid-cols-5 gap-1 mb-2">
-                      {satelliteData.microCloseUrl && (
-                        <div>
-                          {" "}
-                          <img
-                            src={satelliteData.microCloseUrl}
-                            alt="Micro close"
-                            className="w-full rounded-xs border border-zinc-900 aspect-square object-cover"
-                          />{" "}
-                          <div className="text-14 text-zinc-900 text-center mt-0.5 font-medium">
-                            Micro
-                          </div>{" "}
-                        </div>
-                      )}
-                      {satelliteData.ultraCloseUrl && (
-                        <div>
-                          {" "}
-                          <img
-                            src={satelliteData.ultraCloseUrl}
-                            alt="Ultra close"
-                            className="w-full rounded-xs border border-zinc-900 aspect-square object-cover"
-                          />{" "}
-                          <div className="text-14 text-zinc-900 text-center mt-0.5 font-medium">
-                            Ultra
-                          </div>{" "}
-                        </div>
-                      )}
-                      {satelliteData.superCloseUrl && (
-                        <div>
-                          {" "}
-                          <img
-                            src={satelliteData.superCloseUrl}
-                            alt="Super close"
-                            className="w-full rounded-xs border-hairline border-zinc-300 aspect-square object-cover"
-                          />{" "}
-                          <div className="text-14 text-ink-tertiary text-center mt-0.5">
-                            Detail
-                          </div>{" "}
-                        </div>
-                      )}
-                      <div>
-                        {" "}
-                        <img
-                          src={satelliteData.closeUrl || satelliteData.imageUrl}
-                          alt="Close view"
-                          className="w-full rounded-xs border-hairline border-zinc-300 aspect-square object-cover"
-                        />{" "}
-                        <div className="text-14 text-ink-tertiary text-center mt-0.5">
-                          Property
-                        </div>{" "}
-                      </div>
-                      {satelliteData.wideUrl && (
-                        <div>
-                          {" "}
-                          <img
-                            src={satelliteData.wideUrl}
-                            alt="Area view"
-                            className="w-full rounded-xs border-hairline border-zinc-300 aspect-square object-cover"
-                          />{" "}
-                          <div className="text-14 text-ink-tertiary text-center mt-0.5">
-                            Area
-                          </div>{" "}
-                        </div>
-                      )}
-                    </div>
+                    <div className="mb-2"><HomePictures satellite={satelliteData} /></div>
                     {satelliteData.aiSources?.length > 0 && (
                       <div className="text-14 text-ink-secondary mb-1">
                         AI Analysis: {formatAiSources(satelliteData.aiSources)}{" "}

@@ -3,7 +3,7 @@
 /**
  * Changes Claude asks for with the owner's key (claude-access.js; owner "Read and change access. All access." and "Yes."
  * 2026-12-28). suggest_change stores the bar's own confirm card, through the same checks, pins and preview as any other
- * card, and it waits in Agents, Needs you, until the owner decides it. One kind does not wait: a lead status its own quote proves
+ * card, and it waits in Agents, Waiting, until the owner decides it. One kind does not wait: a lead status its own quote proves
  * (owner "Yes" 2026-12-30).
  *
  * Once the owner turns "Ask me first" off (owner "I don't care. Give it access to everything." 2026-12-28), make_change
@@ -58,6 +58,8 @@ async function prepare(actor, { change, input, why }, direct, proof) {
   if (typeof why !== 'string' || !why.trim()) return { error: 'Say in "why" what the owner asked for.', code: 'invalid_input' };
   const refused = refusalFor(actor, ActionRegistry.actions.get(change)) || ActionRegistry.validateInput(change, input, SCOPE);
   if (refused) return refused;
+  // Who can sign in, and where a password reset goes, is the owner's to change (owner "Block it." 2026-12-30).
+  if (change === 'staff_login' && Object.hasOwn(input, 'email')) return { error: 'Only the owner can set a staff email, on the Staff page. Nothing was changed.', code: 'owner_only' };
   const { tech } = actor;
   const req = { technician: tech, technicianId: tech.id, techRole: tech.role, headers: { authorization: actor.authorization() }, body: { prompt: why }, get: () => undefined };
   const { proposeForClaude } = require('../routes/admin-intelligence-bar');

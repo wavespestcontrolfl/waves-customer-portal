@@ -1284,7 +1284,7 @@ describe('estimate and customer must belong together', () => {
 describe('county imagery requests', () => {
   it.each([
     ['Manatee', 'www.mymanatee.org', '/gisimg/rest/services/2026/AERIAL_2026_RGB/ImageServer/exportImage'],
-    ['Sarasota County', 'srqgis.sarasotafl.gov', '/server/rest/services/Aerials_COS_2025/ImageServer/exportImage'],
+    ['Sarasota County', 'ags3.scgov.net', '/agsimg/rest/services/Imagery2020s/SC2026/ImageServer/exportImage'],
     ['charlotte', 'agis.charlottecountyfl.gov', '/arcgis/rest/services/Aerials/Aerials2026/MapServer/export'],
     ['Hillsborough County', 'maps.hillsboroughcounty.org', '/arcgis/rest/services/Aerials/HC_Aerials_2023_WGS/ImageServer/exportImage'],
   ])('%s asks the free public service for a ~60 m square crop', async (county, host, pathName) => {

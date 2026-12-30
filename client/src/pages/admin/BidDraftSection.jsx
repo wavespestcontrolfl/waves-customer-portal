@@ -5,7 +5,9 @@ import {
   ActionFeedback, Badge, Button, CloseButton, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Tab, TabList, TabPanel, Tabs, Textarea,
 } from "../../components/ui";
 import { buttonStyles } from "../../components/ui/Button";
+import PdfViewer from "../../components/PdfViewer";
 import { adminFetch } from "../../lib/adminFetch";
+import { dueText } from "./bidWords";
 
 // An open bid's draft: Draft reads the bid's PDFs (one paid read per tap), then Missing, Answers and Rules show what the
 // agency asks for, each with its page. The server fills answers from signed-off kit items only. Nothing here is sent.
@@ -18,6 +20,7 @@ const ROW = "flex items-center justify-between gap-3 border-b-hairline border-zi
 
 async function draftApi(bidId, path = "", options = {}) {
   const res = await adminFetch(`/admin/bid-desk/${bidId}/draft${path}`, options);
+  if (res.ok && path === "/packet") return res.blob();
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || "That did not work. Try again.");
   return body;
@@ -152,6 +155,26 @@ function WriteDialog({ row, busy, error, onClose, onSave, onDirty }) {
   );
 }
 
+// Preview is the real file. Approve holds only for the packet as it stands: any change brings it back. Nothing here is sent.
+function PacketBar({ draft, open, dueAt, locked, onPreview, onApprove, onSubmitted }) {
+  const { packet, missing } = draft;
+  return (
+    <>
+      <div className="mb-3 flex gap-2">
+        <Button disabled={locked} onClick={onPreview}>Preview</Button>
+        {open && !packet.approved && <Button disabled={locked || missing.length > 0} onClick={onApprove}>Approve</Button>}
+        {open && packet.approved && <Button disabled={locked} onClick={onSubmitted}>Submitted</Button>}
+      </div>
+      {open && packet.approved && (
+        <div className="mb-3 text-ui-body text-warn-fg">
+          <p className="m-0">Not turned in yet.{dueAt ? ` Due ${dueText(dueAt)}.` : ""}</p>
+          {packet.by_hand.length > 0 && <p className="m-0 break-words">Not in the packet: {packet.by_hand.join(", ")}.</p>}
+        </div>
+      )}
+    </>
+  );
+}
+
 function DraftTabs({ draft, busy, onWrite, onSave, onDirty }) {
   const [tab, setTab] = useState("missing");
   const { documents, missing, answers, rules } = draft;
@@ -227,11 +250,13 @@ function usePoll(bidId, reading, setDraft) {
   }, [bidId, reading, setDraft]);
 }
 
-export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }) {
+// `onSubmitted(say)` is the page's own save: it answers true once the bid is marked, or says why not.
+export default function BidDraftSection({ bidId, dueAt, bidStatus, initial, onDirtyChange, onSubmitted, onRead }) {
   const [draft, setDraft] = useState(initial);
   const [writing, setWriting] = useState(null);
   const [busy, setBusy] = useState(false);
   const [unsaved, setUnsaved] = useState(false);
+  const [preview, setPreview] = useState(null);
   const [error, setError] = useState("");
   const files = useFiles(draft);
   const dirtyIds = useRef(new Set());
@@ -240,7 +265,7 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
   // Added files stay on the list until a read of them succeeds, so trying again after a failure reads them too.
   const wasReading = useRef(reading);
   useEffect(() => {
-    if (wasReading.current && draft.status === "ready") files.clear();
+    if (wasReading.current && draft.status === "ready") { files.clear(); onRead?.(); }
     wasReading.current = reading;
   }, [reading]);
   const onDirty = useCallback((id, dirty) => {
@@ -251,10 +276,11 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
 
   // One at a time and in order, so an earlier reply can never land on top of a later save.
   const queue = useRef(Promise.resolve());
-  const run = (work) => {
+  const refresh = async () => setDraft((await draftApi(bidId)).draft);
+  const run = (work, { keepError = false } = {}) => {
     queue.current = queue.current.then(async () => {
       setBusy(true);
-      setError("");
+      if (!keepError) setError("");
       try { await work(); } catch (err) { setError(err.message); } finally { setBusy(false); }
     });
     return queue.current;
@@ -265,7 +291,7 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
   useEffect(() => {
     if (checkedFor.current.dueAt === dueAt && checkedFor.current.initial === initial) return;
     checkedFor.current = { dueAt, initial };
-    run(async () => setDraft((await draftApi(bidId)).draft));
+    run(refresh, { keepError: true });
   });
   const start = () => run(async () => {
     const form = new FormData();
@@ -279,12 +305,29 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
     setDraft(data.draft);
     setWriting(null);
   });
+  const openPreview = () => run(async () => setPreview({ blob: await draftApi(bidId, "/packet"), filename: draft.packet.file_name }));
+  // Refused means something behind the packet changed (the kit, a new email), so the page shows it as it is now.
+  const approve = () => run(async () => {
+    try {
+      setDraft((await draftApi(bidId, "/approve", { method: "POST", body: { packet: draft.packet.id } })).draft);
+    } catch (err) {
+      await refresh().catch(() => {});
+      throw err;
+    }
+  });
+  const submitted = () => run(async () => { if (await onSubmitted(setError)) setError(""); });
   const problem = error || (draft.status === "failed" ? draft.error : "");
   return (
     <section aria-label="Draft" className="mb-4 border-t-hairline border-zinc-200 pt-3">
       <DraftFiles files={files} reading={reading} busy={busy} unsaved={unsaved} onDraft={start} />
       {problem && !writing && <ActionFeedback error className="mb-3">{problem}</ActionFeedback>}
-      {draft.missing && <div hidden={reading}><DraftTabs draft={draft} busy={busy} onWrite={(row) => { setError(""); setWriting(row); }} onSave={save} onDirty={onDirty} /></div>}
+      {draft.missing && (
+        <div hidden={reading}>
+          <PacketBar draft={draft} open={["new", "bid"].includes(bidStatus)} dueAt={dueAt} locked={busy || unsaved} onPreview={openPreview} onApprove={approve} onSubmitted={submitted} />
+          <DraftTabs draft={draft} busy={busy} onWrite={(row) => { setError(""); setWriting(row); }} onSave={save} onDirty={onDirty} />
+        </div>
+      )}
+      {preview && <PdfViewer title="Packet" pdf={preview} onClose={() => setPreview(null)} />}
       {writing && <WriteDialog row={writing} busy={busy} error={error} onClose={() => setWriting(null)} onSave={save} onDirty={onDirty} />}
     </section>
   );

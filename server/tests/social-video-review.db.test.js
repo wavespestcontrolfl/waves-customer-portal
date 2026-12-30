@@ -1,5 +1,6 @@
 /** The office's side of social videos, on PostgreSQL. The sites are fakes: nothing here posts. */
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const mockReel = jest.fn();
 const mockFacebook = jest.fn();
@@ -281,7 +282,7 @@ postgres('the office reviewing social videos', () => {
     const finish = (change) => db('scheduled_services').where({ id: visit }).update(change);
     beforeEach(async () => {
       process.env.GATE_SOCIAL_VIDEOS = 'true';
-      [{ id: customer }] = await db('customers').insert({ first_name: 'Test', last_name: 'Clip', phone: `941555${Date.now() % 10000}` }).returning('id');
+      [{ id: customer }] = await db('customers').insert({ first_name: 'Test', last_name: 'Clip', phone: testPhone().slice(2) }).returning('id');
       [{ id: visit }] = await db('scheduled_services')
         .insert({ customer_id: customer, scheduled_date: '2026-12-27', service_type: 'Pest Control', status: 'completed' }).returning('id');
       await db('social_videos').where({ id }).update({ scheduled_service_id: visit, caption: CAPTION });

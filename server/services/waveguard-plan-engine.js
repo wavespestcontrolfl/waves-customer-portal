@@ -2779,7 +2779,7 @@ async function buildPlanForService(serviceId, options = {}) {
     const mix = plannedProduct && !item.fieldHold && (!line || line.state === 'calculate') && !(applyAloneBlocks.length && item.selected) ? calculateProductAmount({
       product: plannedProduct,
       lawnSqft,
-      // The catch-up, and a product applied alone, go out at their own row's carrier (2 gal per 1,000 sq ft), whatever the rig.
+      // The catch-up, and a product whose row sets its own water, go out at their own row's carrier (2 gal per 1,000 sq ft), whatever the rig.
       carrierGalPer1000: roundsCatchUp.carrierFor(item, line?.row, carrier),
       areaFactor: effectiveAreaFactor(line?.row?.gates?.sunnyTurfOnly ? { ...item, sunnyTurfOnly: true } : item, areaContext),
       ...nutrientTargets,

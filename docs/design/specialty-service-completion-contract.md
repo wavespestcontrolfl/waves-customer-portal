@@ -195,7 +195,7 @@ Order (as shipped — ReportViewPage renders Findings ahead of the gauge, and
 this document follows the live artifact): Today's Result → Findings (customer
 labels, reportPriority order) → Activity gauge (trend types only; level word +
 history + trend chip; no customer rating prompt) → Visit timeline (D2
-amendment, owner-directed via `universal-onetime-services-plan.md` — trend
+amendment, owner-directed via `docs/archive/universal-onetime-services-plan.md` — trend
 types with 2+ visits only; dates + each visit's own frozen Today's Result
 headline from the matching customer-visible snapshot, derived from the same
 bounded history series as the gauge; one-shot types and first visits render
