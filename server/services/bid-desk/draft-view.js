@@ -19,7 +19,9 @@ const dollars = (amount) => `$${Number(amount).toLocaleString('en-US')}`;
 
 const place = ({ document, page }) => ({ document: document ?? null, page: page ?? null });
 const gap = (req, fact, step, over = {}) => ({ id: req.id, name: req.label, fact, step, alert: false, ...place(req), ...over });
-const filled = (req, value, source) => ({ id: req.id, name: req.label, value, source, long: req.kind === 'narrative', ...place(req) });
+// A price carries its terms: two sites can both ask for a price "per visit".
+const answerName = (req) => (req.kind === 'price' && req.detail ? `${req.label}, ${req.detail}` : req.label);
+const filled = (req, value, source) => ({ id: req.id, name: answerName(req), value, source, long: req.kind === 'narrative', ...place(req) });
 
 // The first limit our certificate does not reach, in the words the row shows and with that limit's page; null when every one is met.
 function shortLimit(req, row) {
@@ -88,4 +90,4 @@ function acceptsAnswer(req, value) {
   return req.kind !== 'reference' && isAnswerable(req);
 }
 
-module.exports = { buildDraftView, acceptsAnswer, DONE };
+module.exports = { buildDraftView, acceptsAnswer, answerName, DONE };

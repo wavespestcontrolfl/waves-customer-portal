@@ -15,7 +15,7 @@ const { bidDraftLive } = require('../../config/feature-gates');
 const catalog = require('../../../shared/bid-kit-catalog.cjs');
 const { etDateString } = require('../../utils/datetime-et');
 const { readDocuments, DraftReadError, READ_BUDGET_MS } = require('./draft-reader');
-const { buildDraftView, acceptsAnswer } = require('./draft-view');
+const { buildDraftView, acceptsAnswer, answerName } = require('./draft-view');
 
 const TABLE = 'bid_drafts';
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -104,7 +104,7 @@ async function saveAnswer({ bidId, readId, itemId, value }) {
     if (!req && !kept) return { status: 404, error: 'Not found' };
     if (req && !acceptsAnswer(req, value)) return { status: 400, error: 'Change this in the Kit.' };
     const { [itemId]: _old, ...rest } = row.answers;
-    const answers = value ? { ...rest, [itemId]: { value, label: req?.label || kept.label } } : rest;
+    const answers = value ? { ...rest, [itemId]: { value, label: req ? answerName(req) : kept.label } } : rest;
     await trx(TABLE).where({ bid_id: bidId }).update({ answers: JSON.stringify(answers), updated_at: trx.fn.now() });
     return { status: 200 };
   });

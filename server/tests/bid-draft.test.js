@@ -35,9 +35,19 @@ describe('what is kept from the reply', () => {
     const kitRows = [kitRow({ item_key: 'insurance_certificate', kind: 'document', has_file: true, expires_on: '2027-12-01', limits: { glAggregate: 1000000, autoCombinedSingle: 1000000 } })];
     expect(view(asked, { kitRows }).missing[0]).toMatchObject({ alert: true, page: 6, fact: 'They ask for $2,000,000. Ours says $1,000,000.' });
   });
-  test('two prices with one label but different terms are both listed; the most references asked for wins', () => {
-    const price = { kind: 'price', label: 'Per visit' };
-    expect(reqs({ ...price, detail: 'North park' }, { ...price, detail: 'South park' }, { ...price, detail: 'South park' }).requirements.map((req) => req.id)).toEqual(['price:per-visit', 'price:per-visit-south-park']);
+  test('two prices with one label are two lines, and a typed price stays with its own terms in any order', () => {
+    const [north, south] = ['North park', 'South park'].map((detail) => ({ kind: 'price', label: 'Per visit', detail }));
+    const first = reqs(north, south, south);
+    expect(first.requirements).toHaveLength(2);
+    const answers = { [first.requirements[0].id]: { value: '$90', label: 'Per visit, North park' } };
+    const again = view(reqs(south, north), { answers });
+    expect(again.answers).toMatchObject([{ name: 'Per visit, North park', value: '$90' }]);
+    expect(again.missing).toMatchObject([{ fact: 'South park', step: 'price' }]);
+    // The addendum drops North park: its price is kept under its own name and South park still needs one.
+    const changed = view(reqs(south), { answers });
+    expect([changed.answers[0].name, changed.missing[0].fact]).toEqual(['Per visit, North park', 'South park']);
+  });
+  test('the most references asked for wins', () => {
     expect(reqs({ kind: 'reference', count: 3 }, { kind: 'reference', count: 5 }).requirements).toMatchObject([{ count: 5 }]);
   });
 });
