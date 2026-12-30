@@ -1369,8 +1369,6 @@ router.put('/:id', async (req, res, next) => {
       const assignee = await assertAssignableTechnician(updates.assigned_to || null);
       updates.assigned_to = assignee ? assignee.id : null;
     }
-    updates.updated_at = new Date();
-
     const performedBy = staffName(req);
     let previousStatus;
     const responseLead = await db.transaction(async (trx) => {
@@ -1384,8 +1382,7 @@ router.put('/:id', async (req, res, next) => {
       const refusal = handledStatusRefusal(updates.status, req.body.seen_status, current.status, req.body.seen_updated_at, current.updated_at);
       if (refusal) return { refusal };
       previousStatus = current.status;
-      // A stored source sent back unchanged is not a new filing.
-      if (updates.lead_source_id !== current.lead_source_id) await leadSourceEdit.holdSource(trx, updates.lead_source_id);
+      await leadSourceEdit.holdSource(trx, updates.lead_source_id, current.lead_source_id);
       // Email-specific correction provenance (Codex round-4 P1 on the
       // V1/V2 email-disagreement hold, PR #4802): stamped ONLY when the
       // email field itself actually changes, never on an unrelated field
@@ -1400,7 +1397,7 @@ router.put('/:id', async (req, res, next) => {
       if (updates.email !== undefined && updates.email !== currentEmailKey) {
         updates.email_confirmed_at = new Date();
       }
-      Object.assign(updates, staffHeardAboutUpdate(req.body, current));
+      Object.assign(updates, { updated_at: new Date() }, staffHeardAboutUpdate(req.body, current));
       const statusChanged = updates.status && updates.status !== current.status;
       // Match booking/conversion semantics: first win owns the timestamp.
       // Reopening and retrying a manual win never re-dates earned revenue.

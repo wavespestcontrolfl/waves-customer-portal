@@ -70,8 +70,10 @@ async function deleteSource({ id, actorId }) {
 
 // Call before filing a lead, cost or campaign under a source, in the same transaction. The shared lock makes a delete of that
 // source wait, then count the new row; if the delete came first, this refuses and nothing is written.
-async function holdSource(trx, id) {
-  if (id && !(await trx('lead_sources').where({ id }).forShare().first('id'))) throw new LeadSourceError(404, 'Source not found');
+// `current`: the source a record already has. Sent back unchanged, it is not a new filing.
+async function holdSource(trx, id, current) {
+  if (!id || id === current) return;
+  if (!(await trx('lead_sources').where({ id }).forShare().first('id'))) throw new LeadSourceError(404, 'Source not found');
 }
 
 async function fileUnderSource(id, write) {
