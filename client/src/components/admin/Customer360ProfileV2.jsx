@@ -49,7 +49,7 @@ import { CardLabel, GmailMark, MapsMark, PhoneMark } from "./brandMarks";
 import CustomerContactEditor from "./CustomerContactEditor";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
-import Customer360Estimates from "./Customer360Estimates";
+import Customer360Estimates, { technicianHref } from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
 import useUnreadConversations, { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
 import { etParts, formatETDateOnly } from "../../lib/timezone";
@@ -3186,7 +3186,7 @@ function AdminAutopayPanelV2({
                   </Button>
               </div>
             )}
-            <AutopayDetails state={state} canTurnOff={canCharge && !loadError} fmtDate={fmtDate} fmtDateOnly={fmtDateOnly}
+            <AutopayDetails state={state} canTurnOff={canCharge && !loadError} fmtDateOnly={fmtDateOnly}
               customerId={customerId} customerName={customerName} onDone={() => { load(); return onCharged(); }} />
           </div>
           {canCharge && (
@@ -5393,8 +5393,11 @@ function InvoiceLinesRow({ inv }) {
 }
 
 // Facts that are read, not acted on, so they close the tab. Discounts and the referral code are on Summary.
-function BillingFacts({ c }) {
+// `showLane`: how the customer pays, for a technician. The office sets it in the panel above.
+function BillingFacts({ c, showLane = false }) {
+  const lane = BILLING_LANE_OPTIONS.find((option) => option.value === (c.billingMode || c.billingLane));
   const rows = [
+    ["Pays", showLane && lane?.label],
     ["Monthly rate", c.billingMode === "monthly_membership" && fmtCurrency(c.monthlyRate)],
     ["Lifetime revenue", c.lifetimeRevenue !== undefined && fmtCurrency(c.lifetimeRevenue)],
   ].filter(([, value]) => value);
@@ -5427,8 +5430,29 @@ function CustomerBalance({ owed, overdue }) {
   );
 }
 
+// Only the office removes a card, so a technician's list has no button.
+function SavedCards({ cards, onRemove }) {
+  if (!cards.length) return null;
+  return (
+    <div className="mt-4">
+      <SectionTitle>Cards</SectionTitle>
+      <div className="mb-4 divide-y divide-zinc-200">
+        {cards.map((cd, i) => (
+          <div key={i} className="flex items-center justify-between gap-3 py-3">
+            <div className="min-w-0">
+              <div className="text-16 font-medium text-ink-primary"><CardLabel brand={cd.cardBrand || cd.card_brand}>{paymentMethodLabel(cd)}</CardLabel></div>
+              <div className="mt-1 text-14 u-nums text-ink-secondary">{[cd.is_default && cards.length > 1 && "Default", cd.exp_month && `Expires ${cd.exp_month}/${cd.exp_year}`].filter(Boolean).join(" · ")}</div>
+            </div>
+            {onRemove && <Button className="shrink-0" aria-label={`Remove ${paymentMethodLabel(cd)}`} onClick={() => onRemove(cd)}>Remove</Button>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // The office's tab without the office's controls (owner 2026-12-23). Only who handles billing may refund.
-function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment }) {
+function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment, cards, estimates, canOpenEstimates }) {
   const mayRefund = useCanHandleBilling();
   return (
     <div className="c360-billing-content">
@@ -5437,7 +5461,11 @@ function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPay
       <SectionTitle>Invoices</SectionTitle>
       <InvoiceList>{invoices.map((inv) => <InvoiceLinesRow key={inv.id} inv={inv} />)}</InvoiceList>
       <CustomerPaymentHistory payments={payments} setRefundPayment={mayRefund && setRefundPayment} />
-      <BillingFacts c={c} />
+      <SavedCards cards={cards} />
+      <AdminAutopayPanelV2 customerId={c.id} />
+      <AccountCreditPanelV2 customerId={c.id} />
+      {estimates?.length > 0 && <Customer360Estimates estimates={estimates} hrefFor={canOpenEstimates ? technicianHref : null} />}
+      <BillingFacts c={c} showLane />
     </div>
   );
 }
@@ -5473,6 +5501,9 @@ function CustomerProfileBilling({
         invoices={invoices}
         payments={payments}
         setRefundPayment={setRefundPayment}
+        cards={cards}
+        estimates={data.estimates}
+        canOpenEstimates={data.canOpenEstimates}
       />
     );
   }
@@ -5492,23 +5523,7 @@ function CustomerProfileBilling({
         All
       </AdminLink>
       <CustomerPaymentHistory payments={payments} setRefundPayment={setRefundPayment} />
-      {cards.length > 0 && (
-        <div className="mt-4">
-          {" "}
-          <SectionTitle>Cards</SectionTitle>
-          <div className="mb-4 divide-y divide-zinc-200">
-            {cards.map((cd, i) => (
-              <div key={i} className="flex items-center justify-between gap-3 py-3">
-                <div className="min-w-0">
-                  <div className="text-16 font-medium text-ink-primary"><CardLabel brand={cd.cardBrand || cd.card_brand}>{paymentMethodLabel(cd)}</CardLabel></div>
-                  <div className="mt-1 text-14 u-nums text-ink-secondary">{[cd.is_default && cards.length > 1 && "Default", cd.exp_month && `Expires ${cd.exp_month}/${cd.exp_year}`].filter(Boolean).join(" · ")}</div>
-                </div>
-                {isAdmin && <Button className="shrink-0" aria-label={`Remove ${paymentMethodLabel(cd)}`} onClick={() => setRemovePaymentMethod(cd)}>Remove</Button>}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <SavedCards cards={cards} onRemove={setRemovePaymentMethod} />
       <BillingLanePanelV2
         customerId={c.id}
         billingMode={c.billingMode}
@@ -7789,6 +7804,16 @@ function CustomerBillingSummary({
   );
 }
 
+// Who pays by default, as a technician reads it. The office picks it below.
+function CustomerPayerName({ name }) {
+  return (
+    <div className="p-3 mt-3 bg-surface-sunken border-hairline border-zinc-200 rounded-md">
+      <div className="text-14 text-ink-secondary mb-1">Default Bill-To (third-party payer)</div>
+      <div className="text-14 font-medium text-ink-primary">{name || "Customer pays (self)"}</div>
+    </div>
+  );
+}
+
 function CustomerPayerEditor({ c, isAdmin, payer }) {
   const {
     payerSaving,
@@ -8133,6 +8158,7 @@ function CustomerReminderContacts({ customerId, isAdmin, refreshKey }) {
   );
 }
 
+// A technician's copy has no invoice email or notification choices: the cards below would state "No email" as a fact.
 function CustomerRecipientDetails({
   c,
   payer,
@@ -8147,16 +8173,14 @@ function CustomerRecipientDetails({
   notificationPrefs,
   updateNotificationPrefs,
 }) {
-  // The payer, invoice email and notification choices are stripped from a technician's copy; the cards below
-  // would state "Customer pays (self)" and "No email" as facts.
   if (!isAdmin)
     return (
       <div>
         <SectionTitle>Contacts &amp; Recipients</SectionTitle>
         <p className="text-14 text-ink-secondary">
-          Account contact: {[c.firstName, c.lastName].filter(Boolean).join(" ")}
-          {c.email ? ` · ${c.email}` : ""}
+          Account contact: {[[c.firstName, c.lastName].filter(Boolean).join(" "), c.email].filter(Boolean).join(" · ")}
         </p>
+        <CustomerPayerName name={c.payerName} />
       </div>
     );
   return (

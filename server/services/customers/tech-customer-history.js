@@ -9,6 +9,7 @@
 const db = require('../../models/db');
 const { listCustomerTimeline } = require('../customer-history');
 const { loadLivePayerLinkage } = require('../payer-linkage');
+const { namedToTechnicians } = require('../tech-own-estimates');
 const { isTechnicianHiddenText, numberPieces } = require('../tech-visit-texts');
 const { canonicalSmsAddressProjectionSql, canonicalSmsLegacyLinkSql } = require('../sms-response-policy');
 const { isRecruitingMessageType } = require('../../utils/recruiting-thread-scope');
@@ -66,7 +67,7 @@ function sourceRules(payer, opensEstimates) {
     return {
       ...shown,
       map: (row) => (opensEstimates ? shown.map(row) : { ...shown.map(row), metadata: {} }),
-      query: (...args) => source.query(...args).whereRaw("est.status IS DISTINCT FROM 'declined'"),
+      query: (...args) => namedToTechnicians(source.query(...args), 'est').whereRaw("est.status IS DISTINCT FROM 'declined'"),
     };
   };
   const asIs = () => ({});

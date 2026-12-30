@@ -39,6 +39,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     const app = express();
     app.use(express.json());
     app.use('/c', require('../routes/admin-customers'));
+    app.use('/b', require('../routes/admin-billing-health'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}/c`;
@@ -168,7 +169,9 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     expect(titles.filter((title) => title === 'Phone call')).toHaveLength(2);
     expect(titles.filter((title) => title === 'Estimate sent')).toHaveLength(1);
     expect(titles.filter((title) => title === 'SMS received')).toHaveLength(1);
-    expect(JSON.stringify(body)).not.toMatch(/SECRET|4111|landlord|declined|777/i);
+    // Random ids and times can hold any run of digits.
+    const words = JSON.stringify(body.timeline).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, '');
+    expect(words).not.toMatch(/SECRET|4111|landlord|declined|777/i);
 
     const office = await asAdmin(() => call(`/${id}/timeline`));
     expect(JSON.stringify(office.body)).toMatch(/SECRET summary/);
@@ -238,5 +241,98 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       cursor = body.nextCursor;
     } while (cursor);
     expect(seen).toEqual(['Shown 0', 'Shown 2', 'Shown 4', 'Shown 6', 'Shown 8']);
+  });
+
+  describe('what the Billing tab shows a technician', () => {
+    const SECRET = /pm_SECRET|cus_SECRET|SECRET-|note SECRET|Bank SECRET|made-by|log SECRET/;
+    async function billedClient(tech) {
+      const id = await client(tech);
+      const [payer] = await trx('payers').insert({ display_name: 'Sample Property Management', notes: 'note SECRET', stripe_customer_id: 'cus_SECRET' }).returning('*');
+      await trx('customers').where({ id }).update({
+        payer_id: payer.id, account_credits: 25, autopay_enabled: true, next_charge_date: '2027-01-15', autopay_pause_reason: 'log SECRET',
+      });
+      await trx('payment_methods').insert([
+        { customer_id: id, method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: 4, exp_year: 2029, is_default: true, stripe_payment_method_id: 'pm_SECRET', stripe_customer_id: 'cus_SECRET' },
+        { customer_id: id, method_type: 'us_bank_account', bank_name: 'Bank SECRET', bank_last_four: '6789' },
+      ]);
+      await trx('customer_credit_ledger').insert({ id: randomUUID(), customer_id: id, delta: 25, balance_after: 25, source: 'manual', note: 'note SECRET', created_by: 'made-by' });
+      await trx('autopay_log').insert({ customer_id: id, event_type: 'charge_failed', details: JSON.stringify({ why: 'log SECRET' }) });
+      const estimate = (service, status) => ({ id: randomUUID(), token: `SECRET-${randomUUID()}`, status, customer_id: id, service_interest: service, onetime_total: 180, notes: 'note SECRET', decline_reason: status === 'declined' ? 'note SECRET' : null });
+      await trx('estimates').insert([estimate('Mosquito', 'sent'), estimate('Rodent', 'declined')]);
+      return id;
+    }
+    const reads = (id) => [`/${id}`, `/${id}/credits`, `/../b/customers/${id}/autopay-state`];
+
+    test('their own client: saved cards, who pays, credit, Auto Pay and estimates, by allow-list', async () => {
+      const id = await billedClient(mockStaff);
+      const [page, credit, autopay] = await Promise.all(reads(id).map((path) => call(path)));
+      expect([page.status, credit.status, autopay.status]).toEqual([200, 200, 200]);
+      expect(page.body.cards).toEqual([{ method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: '4', exp_year: '2029', is_default: true }]);
+      expect(page.body.customer.payerName).toBe('Sample Property Management');
+      expect(page.body.canOpenEstimates).toBe(false);
+      expect(page.body.customer).not.toHaveProperty('payerId');
+      expect(page.body.estimates.map((row) => [row.service_interest, row.status, Number(row.onetime_total)])).toEqual([['Mosquito', 'sent', 180]]);
+      expect(credit.body).toEqual({ balance: 25, ledger: [{ id: expect.any(String), delta: '25.00', balance_after: '25.00', source: 'manual', created_at: expect.any(String) }] });
+      expect(autopay.body).toEqual({ state: 'active', paused_until: null });
+      expect(JSON.stringify([page.body, credit.body, autopay.body])).not.toMatch(SECRET);
+    });
+
+    test('an archived client is refused on every read, though their visit is still on the route', async () => {
+      const id = await billedClient(mockStaff);
+      await trx('customers').where({ id }).update({ deleted_at: new Date() });
+      expect(await Promise.all([...reads(id), `/${id}/timeline`, `/${id}/properties`, `/${id}/home-note`].map(async (path) => (await call(path)).status)))
+        .toEqual([404, 404, 404, 404, 404, 404]);
+    });
+
+    test('a gate code written into an estimate stays with the visit, and a price still to be set is not $0', async () => {
+      const id = await billedClient(mockStaff);
+      await trx('property_preferences').insert({ customer_id: id, property_gate_code: 'Heron77' });
+      await trx('estimates').where({ customer_id: id }).update({ service_interest: 'Mosquito, gate Heron77', monthly_total: 0, onetime_total: 0 });
+      const [estimate] = (await call(`/${id}`)).body.estimates;
+      expect(estimate.service_interest).toMatch(/^Mosquito/);
+      expect(estimate).toMatchObject({ monthly_total: null, onetime_total: null });
+      expect(JSON.stringify(estimate)).not.toMatch(/Heron77/);
+    });
+
+    test('a payer switched off by the office no longer pays, so is not named', async () => {
+      const id = await billedClient(mockStaff);
+      await trx('payers').update({ active: false }).whereIn('id', trx('customers').where({ id }).select('payer_id'));
+      expect((await call(`/${id}`)).body.customer.payerName).toBeNull();
+    });
+
+    test('estimates the technician cannot open are not listed, here or in the history, and no one-time price is guessed', async () => {
+      const id = await billedClient(mockStaff);
+      const add = async (service, fields) => (await trx('estimates').insert({ id: randomUUID(), token: `SECRET-${randomUUID()}`, status: 'sent', customer_id: id, service_interest: service, ...fields }).returning('id'))[0].id;
+      await add('Put away', { archived_at: new Date() });
+      await add('Checkout', { source: 'one_tap_purchase' });
+      const revoked = await add('Taken back', {});
+      await trx('tech_walkup_intakes').insert({ id: randomUUID(), technician_id: mockStaff.id, estimate_id: revoked, revoked_at: new Date(), expires_at: new Date(),
+        customer_id: id, customer_was_created: false, submitted_first_name: 'Sample', submitted_last_name: 'Client', submitted_phone_raw: '9415550100', submitted_address: '1 Sample St',
+        consent_text_version: 'test', consent_text: 'test', consent_phone_normalized: '9415550100', consent_at: new Date(), idempotency_key: randomUUID() });
+      await add('Plan or once', { monthly_total: 50, onetime_total: 999, show_one_time_option: true });
+      await add('Chose once', { status: 'accepted', monthly_total: 50, onetime_total: 210, show_one_time_option: true, accepted_service_mode: 'one_time' });
+      await add('Chose the plan', { status: 'accepted', monthly_total: 50, onetime_total: 999, show_one_time_option: true, accepted_service_mode: 'recurring' });
+      const { estimates } = (await call(`/${id}`)).body;
+      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.oneTimePriceHeld]).sort()).toEqual([['Chose once', 210, false], ['Chose the plan', null, true], ['Mosquito', 180, false], ['Plan or once', null, true]]);
+      const history = (await call(`/${id}/timeline?type=estimate`)).body.timeline;
+      expect(history.filter((row) => row.title === 'Estimate created')).toHaveLength(4);
+    });
+
+    test("a colleague's client is refused on every read; the office still gets everything", async () => {
+      const id = await billedClient(await technician());
+      expect(await Promise.all(reads(id).map(async (path) => (await call(path)).status))).toEqual([404, 404, 404]);
+      const [page, credit, autopay] = await asAdmin(() => Promise.all(reads(id).map((path) => call(path))));
+      expect(page.body.cards).toHaveLength(2);
+      expect(page.body.estimates).toHaveLength(2);
+      expect(credit.body.ledger[0].note).toBe('note SECRET');
+      expect(autopay.body.recent_events).toHaveLength(1);
+    });
+
+    test('a technician changes neither credit nor Auto Pay', async () => {
+      const id = await billedClient(mockStaff);
+      expect((await call(`/${id}/credits`, 'POST', { amount: 10, kind: 'goodwill' })).status).toBe(403);
+      expect((await call(`/../b/customers/${id}/autopay-off`, 'POST', {})).status).toBe(403);
+      expect(await trx('customers').where({ id }).first('account_credits', 'autopay_enabled')).toMatchObject({ account_credits: '25.00', autopay_enabled: true });
+    });
   });
 });
