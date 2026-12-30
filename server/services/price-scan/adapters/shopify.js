@@ -7,7 +7,7 @@
 // variant's size (variant.title), price (in cents), and stock (available). That's more
 // reliable than scraping the DOM, so this adapter searches (/search?q=), picks the best
 // product link, then reads .js and size-matches via the shared pickVariantOffer.
-const { searchQuery, selectSearchCandidates, targetOzOf, vendorIds } = require('./base');
+const { searchQuery, selectSearchCandidates, targetOzOf, vendorIds, readBotCheckSignals, isBotCheckSignals } = require('./base');
 const { pickVariantOffer, packsOfVariants, withOtherPacks, extractSizeToken, verifyMatch, isSameProduct, isOurProduct } = require('../extract');
 const { isUnavailable } = require('../compare');
 // Approved storefront hosts — the weekly scan navigates the server browser to this origin,
@@ -39,10 +39,30 @@ function handleOf(href) {
   return m ? m[1] : null;
 }
 
-// Open a store page. A refusal ("too many requests") or a server error is a failed read, never "not sold here".
+// The stores that turned this run away, kept on the browser context every product's page shares.
+function storesThatRefused(page) {
+  const context = typeof page.context === 'function' && page.context();
+  if (!context) return new Set();
+  context.__shopifyRefused = context.__shopifyRefused || new Set();
+  return context.__shopifyRefused;
+}
+
+function refusedError(host, why) {
+  return Object.assign(new Error(`${host} ${why}: no more of its pages are opened in this run`), { code: 'VENDOR_BLOCKED' });
+}
+
+// Open a store page. A server error is a failed read, never "not sold here". A refusal or a human check ends the store
+// for the whole run, and nothing here tries to get past one.
 async function open(page, url, timeout) {
+  const { host } = new URL(url);
+  const refused = storesThatRefused(page);
+  if (refused.has(host)) throw refusedError(host, 'refused earlier');
   const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout });
   const status = res && typeof res.status === 'function' ? res.status() : 200;
+  if ([403, 429].includes(status) || isBotCheckSignals(await page.evaluate(readBotCheckSignals))) {
+    refused.add(host);
+    throw refusedError(host, `refused (HTTP ${status})`);
+  }
   if (status >= 400 && status !== 404) throw new Error(`store answered HTTP ${status}`);
   return res;
 }
@@ -173,8 +193,7 @@ function restrictedInFlorida(data) {
 const LINK_SOURCES = [
   (page) => page.$$eval('a[href*="/products/"]', (els) => [...new Set(els.map((e) => e.getAttribute('href')).filter(Boolean))]),
   async (page, origin, q, timeout) => {
-    const res = await page.goto(`${origin}/search/suggest.json?q=${encodeURIComponent(q)}&resources%5Btype%5D=product&resources%5Blimit%5D=10`, { waitUntil: 'domcontentloaded', timeout });
-    if (res && typeof res.status === 'function' && res.status() >= 400) throw new Error(`suggest.json HTTP ${res.status()}`);
+    await open(page, `${origin}/search/suggest.json?q=${encodeURIComponent(q)}&resources%5Btype%5D=product&resources%5Blimit%5D=10`, timeout);
     const txt = await page.evaluate(() => (document.body ? document.body.innerText : ''));
     return handlesFromSuggest(JSON.parse(txt)).map((h) => `/products/${h}`);
   },

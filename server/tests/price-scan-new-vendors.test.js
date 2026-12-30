@@ -343,6 +343,18 @@ describe('shopify fetchCandidate link sources and weight', () => {
     }
   });
 
+  test.each([['answers 403', 403, null], ['answers 429', 429, null], ['shows a human check', 200, { botCheckTitle: 'Just a moment...' }]])('a store that %s is left alone for the rest of the run', async (_name, status, check) => {
+    const run = {}; // the browser context the pages of one run share
+    const page = pageWith({ dom: ['/products/syngenta-grub-control'] });
+    const { goto, evaluate } = page;
+    const atSearch = () => /suggest\.json/.test(page.urls[page.urls.length - 1]);
+    Object.assign(page, { context: () => run, goto: async (u) => { await goto(u); return { status: () => (atSearch() ? status : 200) }; }, evaluate: async () => (check && atSearch() ? check : evaluate()) });
+    await expect(shopify.fetchCandidate(page, vendor, product)).rejects.toMatchObject({ code: 'VENDOR_BLOCKED' });
+    expect(page.urls).toHaveLength(2);
+    await expect(shopify.fetchCandidate(page, vendor, product)).rejects.toMatchObject({ code: 'VENDOR_BLOCKED' });
+    expect(page.urls).toHaveLength(2); // the next product opened nothing
+  });
+
   test('our product in another size is kept when the search data fails', async () => {
     const page = { ...pageWith({ dom: ['/products/syngenta-grub-control'] }), goto: async (u) => ({ status: () => (/suggest\.json/.test(u) ? 503 : 200) }) };
     const found = await shopify.fetchCandidate(page, vendor, { ...product, quantity: '50 lb', packSizeValue: null });
