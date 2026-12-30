@@ -98,7 +98,11 @@ function isPageStyle(ancestors) {
   return nameOf(attribute.name) === 'style' && !/^(?:svg|g|text|tspan)$/.test(tag);
 }
 
-const wordCount = (text) => text.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length;
+/** A short text that ends like a sentence is one too: "Blank is none." counts as a full sentence. */
+function wordCount(text) {
+  const words = text.split(/\s+/).filter((word) => /\p{L}/u.test(word)).length;
+  return words >= 3 && /[.!?]\s*$/.test(text) ? Math.max(words, HELP_WORDS) : words;
+}
 
 const sum = (numbers) => numbers.reduce((total, number) => total + number, 0);
 

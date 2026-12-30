@@ -40,6 +40,7 @@ test.each([
   ['help-text', '<Field help={open ? "Count a clump as one palm." : ""} />'],
   ['help-text', '<Row caption={"Goes to the payer " + "once it is sent"} />'],
   ['help-text', '<Field help={<>Each riser <b>carries</b> one nozzle.</>} />'],
+  ['help-text', '<Field help="This sets the schedule." />'],
   ['help-text', "const copy = { help: 'Each riser carries one nozzle.' }"],
 ])('sees %s in %s', (rule, source) => { expect(found(source)).toEqual([rule]); });
 
