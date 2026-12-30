@@ -578,7 +578,7 @@
         "utils/secret-text-scrubber.js#proseOnly (depth limit)",
         "utils/secret-text-scrubber.js#scrub"
       ],
-      "hash": "62a7c35228d43f7262ec98aff23d7962"
+      "hash": "56671341b4df066c9a3f88a47bc4b9d5"
     },
     {
       "endpoint": "/admin/discounts",

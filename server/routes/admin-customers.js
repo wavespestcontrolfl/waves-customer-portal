@@ -3587,7 +3587,7 @@ router.get('/:id/timeline', ownCustomerOnly, async (req, res, next) => {
     const customerId = req.params.id;
     const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
-    if (isTechnicianRequest(req)) return res.json(await require('../services/customers/tech-customer-history').techCustomerTimeline(customerId, req.query || {}));
+    if (isTechnicianRequest(req)) return res.json(await require('../services/customers/tech-customer-history').techCustomerTimeline(req, customerId, req.query || {}));
     const history = require('../services/customer-history');
     return res.json(await history.listCustomerTimeline(db, customerId, req.query || {}));
   } catch (err) {

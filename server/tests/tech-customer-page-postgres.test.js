@@ -204,6 +204,20 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     expect((await call(`/${id}/timeline?type=sms`)).body.timeline.map((row) => row.description)).toEqual(['Thanks!']);
   });
 
+  test.each([[true, 'true', true], [false, 'true', false], [true, '', false]])('an estimate links to its screen only for who may open it (may create %s, gate "%s")', async (allowed, gate, linked) => {
+    const before = process.env.GATE_WALKUP_TECH_ESTIMATE;
+    process.env.GATE_WALKUP_TECH_ESTIMATE = gate;
+    try {
+      const id = await client(mockStaff);
+      await trx('estimates').insert({ id: randomUUID(), token: randomUUID(), status: 'sent', customer_id: id, sent_at: minutesAgo(60), created_at: minutesAgo(90) });
+      mockStaff = { ...mockStaff, can_create_estimates: allowed };
+      const { body } = await call(`/${id}/timeline?search=estimate`);
+      expect(body.timeline.map((row) => [row.title, Boolean(row.metadata.estimateId)])).toEqual([['Estimate sent', linked], ['Estimate created', linked]]);
+    } finally {
+      if (before === undefined) delete process.env.GATE_WALKUP_TECH_ESTIMATE; else process.env.GATE_WALKUP_TECH_ESTIMATE = before;
+    }
+  });
+
   test('a text whose sender cannot be told is held back', async () => {
     const id = await client(mockStaff);
     await trx('customers').where({ id }).update({ phone: '' });

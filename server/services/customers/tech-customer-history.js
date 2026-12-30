@@ -50,16 +50,25 @@ const phoneCall = (source) => ({
   map: (row) => ({ id: row.event_key, type: 'call', title: 'Phone call', description: '', date: row.event_at, metadata: { durationSeconds: row.duration_seconds ?? null } }),
 });
 
+// The technician's estimate screen opens only with "Can create estimates" (routes/tech-walkup-estimates.js).
+const mayOpenEstimates = (req) => req.technician?.can_create_estimates === true
+  && require('../../config/feature-gates').walkupTechEstimateLive();
+
 // What changes in each of the office's sources. One that is not named here is not read.
-function sourceRules(payer) {
+function sourceRules(payer, opensEstimates) {
   const notPayers = (source) => ({
     query: (...args) => source.query(...args).whereNotIn('inv.id', [...payer.payerInvoiceIds]),
   });
   // A declined estimate is left out whole: created and sent alone would read as still open.
-  const estimate = (source) => ({
-    ...plain(source, `Estimate ${source.key.slice('estimate_'.length)}`),
-    query: (...args) => source.query(...args).whereRaw("est.status IS DISTINCT FROM 'declined'"),
-  });
+  // Without its id the row carries no link.
+  const estimate = (source) => {
+    const shown = plain(source, `Estimate ${source.key.slice('estimate_'.length)}`);
+    return {
+      ...shown,
+      map: (row) => (opensEstimates ? shown.map(row) : { ...shown.map(row), metadata: {} }),
+      query: (...args) => source.query(...args).whereRaw("est.status IS DISTINCT FROM 'declined'"),
+    };
+  };
   const asIs = () => ({});
   return {
     service: asIs, scheduled: asIs, review: asIs,
@@ -79,13 +88,13 @@ function sourceRules(payer) {
   };
 }
 
-async function techCustomerTimeline(customerId, query) {
+async function techCustomerTimeline(req, customerId, query) {
   const payer = await loadLivePayerLinkage(customerId);
   if (payer.failed) throw new Error('Who pays this customer\'s invoices could not be checked');
-  const rules = sourceRules(payer);
+  const rules = sourceRules(payer, mayOpenEstimates(req));
   return listCustomerTimeline(db, customerId, query, {
     narrow: (source) => (rules[source.key] ? { ...source, ...rules[source.key](source) } : null),
   });
 }
 
-module.exports = { techCustomerTimeline };
+module.exports = { techCustomerTimeline, mayOpenEstimates };
