@@ -161,6 +161,18 @@ describe('the daily run', () => {
     }
   });
 
+  test('after the owner raised the budget, the next raise waits a week', async () => {
+    google();
+    const now = (weekBudget) => mockPaid.mockResolvedValue({ weekBudget, leads: [...Array(20)].map(() => ({ type: 'calls', date: '2027-01-08', answered: true, won: true })) });
+    perDay = 0;
+    now(300);
+    await run('2027-01-12', 'shadow');
+    expect([state().spend.week, state().spend.wait]).toEqual([400, null]);
+    now(400);
+    await run('2027-01-13', 'shadow');
+    expect([state().spend.week, state().spend.wait]).toEqual([400, 'recent']);
+  });
+
   test('paid leads that cannot be read cost the advice, never the change', async () => {
     const g = google();
     mockPaid.mockRejectedValue(new Error('timeout'));

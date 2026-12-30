@@ -70,4 +70,41 @@ run('paid Local Services leads on real tables', () => {
       await trx.rollback();
     }
   });
+
+  test('a message lead keeps its customer, the voice agent answers calls, and a row written after the call counts from its start', async () => {
+    const trx = await knex.transaction();
+    try {
+      const add = async (table, row) => (await trx(table).insert(row).returning('id'))[0].id;
+      await trx('ad_campaigns').where({ platform: 'google_lsa' }).del();
+      await add('ad_campaigns', { campaign_name: 'Test LSA', platform: 'google_lsa', campaign_type: 'google_lsa', metadata: JSON.stringify({ lsa_customer_id: '7636809139' }) });
+      const at = (time) => new Date(`2031-03-10T${time}:00Z`);
+      const customer = (created) => add('customers', { first_name: 'Test', last_name: 'Person', phone: `+1941555${Math.floor(1000 + Math.random() * 9000)}`, zip: '34202', created_at: created });
+      const visit = (id, created) => add('scheduled_services', { customer_id: id, status: 'confirmed', service_type: 'Quarterly Pest Control', scheduled_date: '2031-03-12', created_at: created, estimated_price: 175 });
+      const call = (row) => add('call_log', { direction: 'inbound', from_phone: '+19415550101', to_phone: '+19415550199', twilio_call_sid: `CA${randomUUID()}`, ...row });
+      const paid = (row) => add('lsa_leads', { google_lead_id: randomUUID(), account_id: '7636809139', lead_type: 'calls', charged: true, service_id: 'ants', ...row });
+
+      const writer = await customer(at('14:20'));
+      await visit(writer, at('15:00'));
+      await paid({ lead_type: 'messages', lead_created_at: at('14:00'), customer_id: writer });
+      // A 30-minute call from 15:00, written down when it ended. The customer and the visit were made during it.
+      const caller = await customer(at('15:10'));
+      await visit(caller, at('15:12'));
+      const lead = await add('leads', { first_name: 'Test', phone: '+19415550101', status: 'won', customer_id: caller, created_at: at('15:30') });
+      const late = await call({ answered_by: 'ai_agent', call_outcome: 'ai_handled', created_at: at('15:30'), duration_seconds: 1800, metadata: JSON.stringify({ source: 'twilio_recording_status_recovered' }) });
+      await paid({ lead_created_at: at('15:00'), call_log_id: late, lead_id: lead });
+      for (const [time, answered_by, call_outcome] of [['16:00', 'ai_agent', null], ['16:10', 'ai_agent', 'voicemail'], ['16:20', null, null]]) {
+        await paid({ lead_created_at: at(time), call_log_id: await call({ answered_by, call_outcome, created_at: at(time) }) });
+      }
+      const { leads } = await loadPaidLeads({ conn: trx, now: NOW, days: 7 });
+      expect(leads.map((l) => [l.time, l.answered, l.won, l.firstSale, l.hoursToBook, l.area])).toEqual([
+        ['10:00', null, true, 175, 1, 'ranch'],
+        ['11:00', true, true, 175, 0.2, 'ranch'],
+        ['12:00', true, false, 0, null, null],
+        ['12:10', false, false, 0, null, null],
+        ['12:20', false, false, 0, null, null],
+      ]);
+    } finally {
+      await trx.rollback();
+    }
+  });
 });

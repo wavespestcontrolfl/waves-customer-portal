@@ -43,11 +43,11 @@ export function lsaAgentHeadline({ open, spend }, mattOnly) {
   return { say: spend ? `${whose} are worth ${dollars(spend.week)} a week of ads` : `${whose}: ${count(open)}`, sub: "Open places in the next 14 days" };
 }
 
-// The leads whose cost is in. Money per customer only once there is one.
-export function lsaLeadsHeadline({ leads, customers, spend }) {
+// Money per customer only once there is one, and only when the cost of every lead is in: part of the cost would read too low.
+export function lsaLeadsHeadline({ leads, costed, customers, spend }) {
   const sub = "Paid leads by area, last 90 days";
   const say = `${count(customers)} of ${count(leads)} paid leads became ${customers === 1 && leads === 1 ? "a customer" : "customers"}`;
-  return { say: customers > 0 && spend > 0 ? `${say}, ${dollars(spend / customers)} each` : say, sub };
+  return { say: customers > 0 && spend > 0 && costed === leads ? `${say}, ${dollars(spend / customers)} each` : say, sub };
 }
 
 const CHANNEL_WORDS = { call: "phone", form: "web form", sms: "text", web: "the website" };

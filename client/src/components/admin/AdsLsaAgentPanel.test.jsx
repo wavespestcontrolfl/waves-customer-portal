@@ -46,11 +46,13 @@ it("a run that failed says why in red, today and on an earlier day", () => {
 });
 
 it("shows what each area cost and brought, and never a missing cost as $0", () => {
-  const total = { leads: 4, customers: 2, spend: 168 };
-  render(<AdsLsaAgentPanel agent={agent({ leads: { total, areas: [area("Ranch"), area(null, { leads: 1, costed: 0, spend: 0, customers: 0, firstSales: 0 })] } })} />);
-  expect(screen.getByText("2 of 4 paid leads became customers, $84 each")).toBeInTheDocument();
+  const total = { leads: 4, costed: 3, customers: 2, spend: 168 };
+  const { rerender } = render(<AdsLsaAgentPanel agent={agent({ leads: { total, areas: [area("Ranch"), area(null, { leads: 1, costed: 0, spend: 0, customers: 0, firstSales: 0 })] } })} />);
+  expect(screen.getByText("2 of 4 paid leads became customers")).toBeInTheDocument();
   expect(screen.getByText("$168 · 3 leads · 2 customers · $350 first jobs")).toBeInTheDocument();
   expect(screen.getByText("Cost not in yet · 1 lead")).toBeInTheDocument();
+  rerender(<AdsLsaAgentPanel agent={agent({ leads: { total: { ...total, costed: 4 }, areas: [] } })} />);
+  expect(screen.getByText("2 of 4 paid leads became customers, $84 each")).toBeInTheDocument();
 });
 
 it("lists only the days the plan changed, newest first, and Load shows the rest", () => {

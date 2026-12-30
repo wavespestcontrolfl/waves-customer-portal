@@ -29,7 +29,7 @@ const { errorText } = require('./google-ads-config');
 const routeAreas = require('./route-areas');
 const targets = require('./google-lsa-targets');
 const { lineOf, loadPaidLeads } = require('./lsa-paid-leads');
-const { spendFor } = require('./lsa-spend-plan');
+const { raisedOn, spendFor } = require('./lsa-spend-plan');
 
 const STATE_KEY = 'ads.lsa_gap_fill';
 const ACT_FROM = '2027-01-11';
@@ -131,10 +131,10 @@ async function loadPlan(conn, now) {
 }
 
 /** The budget and bidding the open places ask for, as advice. From his first solo day the open places of Matt decide. */
-async function loadSpend(conn, now, today, plan) {
+async function loadSpend(conn, now, today, { plan, history }) {
   const paid = await loadPaidLeads({ conn, now }).catch((err) => { logger.error(`[lsa-gap-fill] paid leads: ${err.message}`); return null; }); // advice only: the areas do not wait for it
   if (!paid) return null;
-  return { ...spendFor({ open: today >= MATT_SOLO ? plan.mattOpen : plan.open, weekNow: paid.weekBudget, leads: paid.leads, today }), weekNow: paid.weekBudget };
+  return { ...spendFor({ open: today >= MATT_SOLO ? plan.mattOpen : plan.open, weekNow: paid.weekBudget, leads: paid.leads, today, raisedAt: raisedOn(history || [], paid.weekBudget, today) }), weekNow: paid.weekBudget };
 }
 
 /** One day of the record the owner judges the agent by; a second run of a day replaces it. Pure. */
@@ -245,7 +245,8 @@ async function runLsaGapFill({ now = new Date(), conn = db, mode = lsaGapFillMod
   const save = (memory) => writeState(conn, (state = { ...state, ...memory }));
   try {
     const plan = await loadPlan(conn, now);
-    state = { ...state, plan, spend: await loadSpend(conn, now, today, plan) };
+    state.plan = plan;
+    state.spend = await loadSpend(conn, now, today, state);
     const current = await targets.readTargets();
     if (!current.places.length) throw new Error('Google shows no place for the ad');
     const shown = { places: current.places.map((p) => current.names[p.geoId] || p.geoId), services: current.services.map((s) => s.id) };

@@ -23,6 +23,13 @@ const LEVELS = [
 const levelOf = (open) => LEVELS.find((level) => open <= level.most);
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
 
+/** The day the budget at Google last went up, or null: from the agent's own record of each day and the budget now. Pure. */
+function raisedOn(history, weekNow, today) {
+  const known = [...history, { date: today, spend: { weekNow } }].filter((day) => day.date <= today && day.spend?.weekNow != null);
+  const raises = known.filter((day, i) => i > 0 && day.spend.weekNow > known[i - 1].spend.weekNow);
+  return raises.at(-1)?.date || null;
+}
+
 /** Why a big gap gets no raise today, or null. `leads` = the paid leads up to yesterday (lsa-paid-leads.js). Pure. */
 function raiseWait({ leads, today, raisedAt }) {
   const calls = leads.filter((l) => l.type === 'calls');
@@ -51,4 +58,4 @@ function spendFor({ open, weekNow, leads, today, raisedAt = null }) {
   return { ...base, week: Math.min(MOST_WEEK, kept + RAISE_STEP), bidding: 'maximize_leads' };
 }
 
-module.exports = { CALLS_NEEDED, MOST_WEEK, NORMAL_WEEK, LEVELS, levelOf, spendFor };
+module.exports = { CALLS_NEEDED, MOST_WEEK, NORMAL_WEEK, LEVELS, levelOf, raisedOn, spendFor };

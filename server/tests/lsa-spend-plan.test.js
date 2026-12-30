@@ -1,5 +1,5 @@
 // What the Local Services ad should spend for the open places there are (services/ads/lsa-spend-plan.js, owner 2026-12-30).
-const { levelOf, spendFor } = require('../services/ads/lsa-spend-plan');
+const { levelOf, raisedOn, spendFor } = require('../services/ads/lsa-spend-plan');
 
 const TODAY = '2027-02-15';
 const call = (date, over = {}) => ({ date, type: 'calls', answered: true, won: false, ...over });
@@ -31,4 +31,12 @@ test('a missed call or a raise less than a week ago keeps the budget where it is
 test('a week without a new customer goes back to $300, and an unknown budget is never raised', () => {
   expect(plan({ weekNow: 700, leads: calls(25) })).toMatchObject({ week: 300, wait: 'no_customers' });
   expect(plan({ weekNow: null })).toMatchObject({ week: 300, wait: 'budget_unknown' });
+});
+
+test('the last raise is read from the days the agent wrote down: a lower budget or an unknown one is no raise', () => {
+  const days = (...budgets) => budgets.map((weekNow, i) => ({ date: `2027-02-0${i + 1}`, spend: weekNow === undefined ? null : { weekNow } }));
+  expect(raisedOn(days(300, 400, 400, undefined, 300), 300, TODAY)).toBe('2027-02-02');
+  expect(raisedOn(days(300, undefined, null), 400, TODAY)).toBe(TODAY);
+  expect(raisedOn(days(400, 300), 300, TODAY)).toBeNull();
+  expect(raisedOn([], 300, TODAY)).toBeNull();
 });
