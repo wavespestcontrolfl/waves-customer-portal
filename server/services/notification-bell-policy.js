@@ -266,6 +266,9 @@ async function loadCategoryOverrides() {
       // A picked Off hides the group from that person alone (alert-choice-scope.js); the row is still written.
       if (row.level === 'off') continue;
       const cat = String(row.trigger_key).slice('category:'.length);
+      // The old page stored every switch on one Save. An "off" without a picked level, on a group that is off by
+      // default anyway, is not a choice; the settings page shows it as Main (alert-choices.js groupLevel).
+      if (!row.level && row.bell_enabled === false && !DEFAULT_ON_CATEGORIES.has(cat)) continue;
       // true wins over false across admins (bell is global — one admin
       // opting a category back in rings the shared bell).
       if (row.bell_enabled === true) map.set(cat, true);
