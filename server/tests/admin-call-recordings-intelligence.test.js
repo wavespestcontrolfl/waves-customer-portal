@@ -237,7 +237,7 @@ describe('GET /commitments/open — the Owed queue', () => {
     // Undated callbacks are prepared by the FIRST read only; the unfiltered
     // candidate read and any re-list after a refresh must not staff new
     // deadlines that reorder rows ahead of the page already selected.
-    expect(commitments.listOpenCommitments).toHaveBeenCalledWith(db, { party: 'waves', kind: null, customerId: CUSTOMER_ID, leadId: null, limit: 51, offset: 0, includeHints: true, prepare: false, customerScope: null });
+    expect(commitments.listOpenCommitments).toHaveBeenCalledWith(db, { party: 'waves', kind: null, customerId: CUSTOMER_ID, leadId: null, limit: 51, offset: 0, includeHints: true, prepare: false, withBooked: true, customerScope: null });
     expect(commitments.listOpenCommitments.mock.calls.filter(([, o]) => o.prepare)).toHaveLength(1);
     expect(commitments.refreshFulfillment).toHaveBeenCalledWith(db, CALL_ID);
     expect(commitments.listOpenCommitments).toHaveBeenCalledTimes(3);
