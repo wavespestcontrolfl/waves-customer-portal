@@ -135,6 +135,7 @@ async function loadPlan(conn, now) {
 // ── What to do about it ──
 
 const settingsOf = (current) => ({ geoIds: current.places.map((p) => p.geoId).sort(), services: current.services.map((s) => s.id).sort() });
+const heldFrom = (today) => etDateString(addETDays(new Date(`${today}T12:00:00Z`), HAND_HOLD_DAYS));
 const sameSettings = (a, b) => sameList(a.geoIds, b.geoIds) && sameList(a.services, b.services);
 
 /**
@@ -144,7 +145,7 @@ const sameSettings = (a, b) => sameList(a.geoIds, b.geoIds) && sameList(a.servic
  */
 function remember(state, now, today) {
   const { owner, applied } = state;
-  const handHold = etDateString(addETDays(new Date(`${today}T12:00:00Z`), HAND_HOLD_DAYS));
+  const handHold = heldFrom(today);
   if (!applied) return { owner: now, applied: null, heldUntil: owner && !sameSettings(owner, now) ? handHold : state.heldUntil || null };
   if (sameSettings(applied, now)) return { owner, applied: { ...now, at: applied.at }, heldUntil: state.heldUntil || null };
   if (applied.before) return remember(applied.before, now, today); // it never reached Google
@@ -154,6 +155,15 @@ function remember(state, now, today) {
     applied: { ...now, at: applied.at },
     heldUntil: handHold,
   };
+}
+
+/** The memory of this ad. Another account or campaign is another ad: nothing remembered about the old one counts for it. Pure. */
+function recall(state, current, today) {
+  const known = state.campaign === current.campaign ? state : {};
+  const memory = { ...remember(known, settingsOf(current), today), campaign: current.campaign, excluded: [...current.excluded].sort() };
+  // The agent never touches the excluded places, so a difference there is always the owner's change.
+  if (known.excluded && !sameList(known.excluded, memory.excluded)) memory.heldUntil = heldFrom(today);
+  return memory;
 }
 
 /** The settings the plan asks for. An excluded place stays excluded, and an account with no service list keeps none. Pure. */
@@ -227,9 +237,8 @@ async function runLsaGapFill({ now = new Date(), conn = db, mode = lsaGapFillMod
     if (!current.places.length) throw new Error('Google shows no place for the ad');
     const shown = { places: current.places.map((p) => current.names[p.geoId] || p.geoId), services: current.services.map((s) => s.id) };
     logger.info(`[lsa-gap-fill] now at Google: ${JSON.stringify({ ...shown, excluded: current.excluded.map((id) => current.names[id] || id) })}`);
-    // Another account or campaign is another ad: nothing remembered about the old one counts for it.
-    const memory = remember(state.campaign === current.campaign ? state : {}, settingsOf(current), today);
-    state = { ...state, ...memory, campaign: current.campaign, plan, shown };
+    const memory = recall(state, current, today);
+    state = { ...state, ...memory, plan, shown };
     const wanted = await settingsWanted(mode, plan, current, memory);
     state.wantedServices = wanted?.services || null;
     const done = await carryOut({ mode, today, current, memory, wanted, save });

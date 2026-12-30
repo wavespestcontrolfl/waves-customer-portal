@@ -85,6 +85,7 @@ function google({ places = ['777'], services = ['ants', 'termite', 'lawn_care'],
     services: () => of(37).map((c) => c.local_service_id.service_id).sort(),
     excluded: () => [...criteria.values()].filter((c) => c.negative).length,
     set: (type, make, ids) => { of(type).forEach((c) => criteria.delete(c.resource_name)); ids.forEach((id) => add(make(id))); },
+    exclude: (id) => add({ type: 7, negative: true, location: { geo_target_constant: `geoTargetConstants/${id}` } }),
     client: {
       query: async (sql) => {
         if (sql.includes('FROM campaign_criterion')) return [...criteria.values()].map((c) => ({ campaign_criterion: c }));
@@ -176,6 +177,18 @@ describe('the daily run', () => {
     await run('2027-02-03');
     expect(g.places()).not.toContain('888');
     expect(g.services()).toEqual(['ants', 'mosquito']);
+  });
+
+  test('a place the owner only excluded is a change by hand too', async () => {
+    const g = google();
+    perDay = 10; // few open places: some services go off
+    await run('2027-01-12');
+    g.exclude('934285');
+    perDay = 2; // now every service should come back
+    await run('2027-01-19');
+    expect([g.writes, state().outcome, state().heldUntil]).toEqual([1, 'by_hand', '2027-02-02']);
+    await run('2027-01-20');
+    expect(state().heldUntil).toBe('2027-02-02');
   });
 
   test('a change by hand while the agent only watched holds it back too, for the full two weeks', async () => {
