@@ -4,6 +4,8 @@
 
 - **A tap** puts a product on the visit or takes it off. What it asks stands under the row, by name ("Gallons sprayed: Taurus"), with nothing to open. Tree and shrub still opens one product at a time.
 - **Pest** has four tabs: Spray, Bait, Granules, Dust. The visit's own products come first, then what is on the shelf, A to Z, then what is out of stock. One nobody has counted is in the search only.
+- **A re-service's own products** (ants, spiders) are the first cards. The "+" buttons that repeated them are gone on a phone. On a computer those buttons show each product's picture.
+- **The X** that closes the sheet is at the right of the title, as on every pop-up.
 - **Surfactant** is a box on the Crosscheck card. "Feet around home" is gone: the planned gallons use the feet on file, or the ones picked on the Job tab.
 - **Lawn** keeps its seven sections, headings, photos and square feet ([2026-12-30](2026-12-30-lawn-products-in-seven-sections.md)). Each heading's products are one row of cards.
 - **Order** shows only on a product that is out of stock, as on lawn.

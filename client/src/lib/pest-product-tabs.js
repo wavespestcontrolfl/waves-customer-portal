@@ -41,14 +41,18 @@ const byStockThenName = (a, b) => Number(isOut(a)) - Number(isOut(b))
 export const boxedSurfactant = (rows) => (rows.some((row) => houseMixKey(row.name) === 'crosscheck')
   ? rows.find((row) => houseMixKey(row.name) === 'surfactant') || null : null);
 
-/** One tab's cards: `{ planned, more }`. `planned`: what the sheet opened with, in its order. `more`: what was added and what can be (`offered`). */
-export function pestCards({ rows, catalog, tab }) {
+/** One tab's cards: `{ planned, more }`. `planned`: what the sheet opened with, in its order, then `picks`, the products its card names to choose from. `more`: what was added and what can be (`offered`). */
+export function pestCards({ rows, catalog, tab, picks = [] }) {
   const boxed = boxedSurfactant(rows);
   const here = rows.filter((row) => row !== boxed && rowTab(row) === tab);
   const listed = new Set(rows.map((row) => idOf(row.productId)));
-  const offered = catalog.filter((product) => !listed.has(idOf(product.id)) && pestTabOf(product) === tab && isOffered(product))
+  const pickIds = picks.map((item) => idOf(item.id));
+  const isPick = (row) => pickIds.includes(idOf(row.productId));
+  const offered = catalog.filter((product) => !listed.has(idOf(product.id)) && pestTabOf(product) === tab && (isOffered(product) || pickIds.includes(idOf(product.id))))
     .map((product) => ({ productId: product.id, name: product.name, product, active: false, offered: true }));
-  return { planned: here.filter((row) => !row.added), more: [...here.filter((row) => row.added), ...offered].sort(byStockThenName) };
+  const extra = [...here.filter((row) => row.added), ...offered];
+  const picked = extra.filter(isPick).sort((a, b) => pickIds.indexOf(idOf(a.productId)) - pickIds.indexOf(idOf(b.productId)));
+  return { planned: [...here.filter((row) => !row.added), ...picked], more: extra.filter((row) => !isPick(row)).sort(byStockThenName) };
 }
 
 /** The tab a sheet opens on: its first product on the visit, else its first. */

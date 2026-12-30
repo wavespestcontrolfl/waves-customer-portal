@@ -2953,13 +2953,15 @@ const recapOn = (service) => service?.recapEnabled === true;
 // stickyPicks (the report flow): a way the tech picks for a product stays that
 // way. The visit's way there is the note's read, which can change when the
 // report is written, so a pick never quietly follows it.
-function PickerProductPills({ pickerProducts = [], rows, locked, onPick }) {
+// On a phone the same products are the first of the sliding cards (`onCards`), so each shows once.
+function PickerProductPills({ pickerProducts = [], rows, locked, onPick, onCards }) {
+  const phone = useIsMobile();
   const available = pickerProducts.filter((item) => !rows.some((row) => String(row.productId) === String(item.id)));
-  if (!available.length) return null;
+  if (!available.length || (phone && onCards)) return null;
   return (
     <div className="tech-speed-chips" role="group" aria-label="Protocol product options">
       {available.map((item) => (
-        <Chip key={item.id} disabled={locked} label={`+ ${item.name}`} onClick={() => onPick(item)} />
+        <Chip key={item.id} productId={item.id} disabled={locked} label={`+ ${item.name}`} onClick={() => onPick(item)} />
       ))}
     </div>
   );
@@ -2979,10 +2981,16 @@ const placedMaterials = (materials, { ctx, service, diagUi }) => (slidesProducts
 
 // The products of a general pest visit or re-service, each with its gallons or its amount in sight.
 function HouseMixLines({ products, method, dosageCtx, stickyPicks, locked, quickAmounts, materials, request }) {
-  const { rows, catalog, editingId, updateRow, addProduct, scaleRows } = products;
+  const { rows, catalog, editingId, updateRow, addProduct, addProtocolPickerProduct, scaleRows } = products;
+  const picks = dosageCtx?.pickerProducts || [];
+  const onAdd = (product) => {
+    const pick = picks.find((item) => String(item.id) === String(product.id));
+    if (pick) addProtocolPickerProduct(pick, method);
+    else addProduct(product, method);
+  };
   return (
     <PestProductLines
-      browse={{ catalog, request, onAdd: (product) => addProduct(product, method) }}
+      browse={{ catalog, picks, request, onAdd }}
       materials={materials} rows={rows} dosageCtx={dosageCtx} editingId={editingId} locked={locked} quickAmounts={quickAmounts} methodOf={(row) => rowMethod(row, method)}
       doseOf={(row) => suggestedDoseForRow(row, dosageCtx)} onRow={(id, patch) => updateRow(id, patch, method)} onScale={scaleRows}
       how={(row) => <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={(patch) => updateRow(row.productId, patch, method)} />}
@@ -3036,7 +3044,7 @@ function ProductsSection({
           </>
         )}
       </ProductsHead>
-      <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
+      <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} onCards={!classic && slidesProducts(dosageCtx)} />
       <ProductSizingControls rows={rows} dosageCtx={dosageCtx} />
       {classic ? <div className="tech-visit-tile-grid">
         {rows.map((row) => (

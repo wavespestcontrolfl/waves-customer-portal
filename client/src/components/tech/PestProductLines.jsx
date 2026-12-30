@@ -152,14 +152,14 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, card 
 }
 
 // The phone's tabs of cards. A product the technician adds opens its own tab and comes into view.
-function PestTabs({ rows, catalog, request, editingId, materials, locked, onAdd, onRow, onScale, line, warningsOf }) {
+function PestTabs({ rows, catalog, picks, request, editingId, materials, locked, onAdd, onRow, onScale, line, warningsOf }) {
   const [{ tab, showId }, show] = useState(() => ({ tab: openingTab(rows), showId: null }));
   useEffect(() => {
     const added = rows.find((row) => row.added && row.productId === editingId);
     if (added) show({ tab: rowTab(added), showId: added.productId });
   }, [editingId]);
   const boxed = boxedSurfactant(rows);
-  const { planned, more } = pestCards({ rows, catalog, tab });
+  const { planned, more } = pestCards({ rows, catalog, tab, picks });
   const quick = useQuickOrders(request, [...planned, ...more].filter(isOut).map((row) => row.productId));
   const counted = tab === PEST_TABS[0] ? materials : null;
   const pickedIn = (name) => rows.filter((row) => row.active && row !== boxed && rowTab(row) === name).length;
@@ -200,7 +200,7 @@ function PestTabs({ rows, catalog, request, editingId, materials, locked, onAdd,
 
 /** `methodOf(row)`: how it goes down. `how(row)`: the picker for that on a product the technician added. `doseOf(row)`: a suggested amount.
  *  `materials`: what the visit counts that is no product on its report (VisitMaterials `tiles`), last in the same row.
- *  `browse`: `{ catalog, request, onAdd }`, the products a phone's tabs offer besides the visit's own; none on a sheet without tabs. */
+ *  `browse`: `{ catalog, picks, request, onAdd }`, the products a phone's tabs offer besides the visit's own (`picks` first); none on a sheet without tabs. */
 export default function PestProductLines({ rows, dosageCtx, editingId, methodOf, how, doseOf, materials = null, browse = null, ...rest }) {
   const phone = useIsMobile();
   const over = dosageCtx.blankStart ? null : crosscheckWarning(rows, visitFeet(dosageCtx));
