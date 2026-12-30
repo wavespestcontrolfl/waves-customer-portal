@@ -80,7 +80,7 @@ const CHANGE_PLACES = [
   ['customers', `add_customer_property update_customer_property set_primary_property remove_customer_property create_customer update_property_access
     add_house_note update_customer_irrigation link_customer_family unlink_customer_family set_customer_service_contact remember_customer_decision`],
   ['messages', 'block_sender unblock_sender'],
-  ['money', 'send_payout cancel_payout enter_expense run_tax_advisor'],
+  ['money', 'send_payout cancel_payout enter_expense run_tax_advisor set_learned_price'],
   ['staff', 'staff_login draft_staff_document'],
   ['equipment', 'adjust_stock save_shelf_counts create_restock_request update_restock_request'],
   ['marketing', 'submit_gsc_sitemap hold_newsletter open_blog_preview publish_blog_post post_to_social unschedule_social_post'],

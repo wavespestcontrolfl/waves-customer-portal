@@ -31,3 +31,10 @@ export function elapsedSince(isoTime) {
   if (h > 0) return `${h}:${String(m % 60).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   return `${m}:${String(s).padStart(2, '0')}`;
 }
+
+/** "12 min", or "3 hr 12 min" past the hour: the Complete sheets' clock (owner 2026-12-30: no seconds). */
+export function timeOnSiteText(isoTime) {
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(isoTime)) / 60000)) || 0;
+  const hours = Math.floor(minutes / 60);
+  return [hours && `${hours} hr`, (minutes % 60 || !hours) && `${minutes % 60} min`].filter(Boolean).join(' ');
+}

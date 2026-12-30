@@ -176,6 +176,7 @@ Start with the [UI contract](design/admin-ui-consistency-contract.md), [navigati
 
 | Change | Command | Report and adjacent screenshots |
 | --- | --- | --- |
+| Any admin screen: pictures on phone and desktop, light and dark | `npm run qa:admin-shot -- "/admin/bids"` ([how](../.claude/skills/ui-verify/SKILL.md)) | `.tmp/admin-shots/<name>/` |
 | Sidebar, Menu, search, pins or role visibility | `node scripts/qa/admin-navigation.cjs` | `.tmp/admin-navigation/browser/verification.json` |
 | Header, action row or section sliders | `node scripts/qa/admin-header-actions.cjs` | `.tmp/admin-header-actions/report.json` |
 | Shared controls, density or theme | `node scripts/qa/design-system.cjs` | `.tmp/design-system/browser/report.json` |

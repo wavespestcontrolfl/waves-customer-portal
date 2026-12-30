@@ -26,10 +26,13 @@ const { heardAboutFromCallReferral } = require('./heard-about');
 // General discovery channels ("Google", "ChatGPT", "Facebook", "Yelp",
 // "website", "online reviews") stay in the existing `heard_about` path so they
 // never steal marketing attribution from the dialed tracking line (Codex #8820 P2).
+// "neighbor" alone says who was mentioned, not who sent the caller: it is no referral.
+const PERSON_ONLY = /^(?:(?:an?|the|my|our|their|his|her|caller's)\s+)?(?:next[\s-]?door\s+)?(?:friend|neighbou?r|family|family member|relative|co-?worker)s?$/i;
+
 function personalReferralNameFromV2(v2Extraction) {
   const raw = v2Extraction?.customer_history?.referral_source;
   const cleaned = referrerNameFromExtracted({ referred_by: raw });
-  if (!cleaned) return null;
+  if (!cleaned || PERSON_ONLY.test(cleaned)) return null;
   return heardAboutFromCallReferral(cleaned) === 'friend_neighbor' ? cleaned : null;
 }
 
