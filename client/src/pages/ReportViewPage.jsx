@@ -2923,7 +2923,7 @@ function ReentryReadinessCard({ context, mode, token }) {
           <div className="sr-cell-label">Precautions</div>
           <div className="sr-cell-value">{readiness.precautions}</div>
         </div>
-      ) : targets.length === 0 && !context?.petAdvisory ? null : (
+      ) : targets.length === 0 && !context.petAdvisory ? null : (
         <>
           <div className="readiness-facts">
             <div className="sr-cell">
