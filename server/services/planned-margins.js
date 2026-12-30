@@ -60,7 +60,7 @@ const SERVICES = [
 /** Services with a fact only the owner has. Each says which one, never a guess. */
 const WAITING = [
   ['one_time_pest', 'One-time pest', 'No product list'],
-  ['bee_wasp', 'Bee and wasp', 'No price for Wasp-Freeze'],
+  ['bee_wasp', 'Bee and wasp', 'No product list'],
   ['rodent_trapping', 'Rodent trapping', 'No number of trap checks'],
   ['bed_bug', 'Bed bug', 'No target minutes'],
   ['trenching', 'Trenching', 'No target minutes'],
@@ -187,7 +187,7 @@ async function plannedService(service, context) {
 
 async function readPlanned(db, now) {
   const products = [SNAPSHOT, CARTRIDGE, ...[...CELSIUS, ...ARENA].map(([name]) => name)];
-  const rows = await db('products_catalog').whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
+  const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
   const context = {
     db,
     year: Number(etDateString(now).slice(0, 4)),
@@ -211,7 +211,8 @@ async function useDisplayNames(db, planned) {
 
 /** The goal of every service, in the order of the screen. It never reads a visit. */
 async function plannedServices(db, { now = new Date() } = {}) {
-  if (pricingEngine.needsSync()) await pricingEngine.syncConstantsFromDB(db);
+  // A goal at yesterday's price is no goal: without the live prices the screen says that it did not load.
+  if (pricingEngine.needsSync() && !(await pricingEngine.syncConstantsFromDB(db))) throw new Error('The live prices could not be read');
   return db.transaction((trx) => readPlanned(trx, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 

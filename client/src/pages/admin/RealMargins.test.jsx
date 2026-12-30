@@ -54,7 +54,7 @@ it("shows a two-visit job by the job, and opens it by the visit", async () => {
 
 it("names the missing fact of a service with no figure, which does not open", async () => {
   show();
-  expect(await screen.findByText("No price for Wasp-Freeze")).toHaveClass("text-alert-fg");
+  expect(await screen.findByText("No product list")).toHaveClass("text-alert-fg");
   expect(screen.queryByRole("button", { name: /Bee and wasp/ })).not.toBeInTheDocument();
 });
 

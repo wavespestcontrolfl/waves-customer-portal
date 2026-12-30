@@ -70,4 +70,7 @@ it('neither raises nor closes an alert for a list that lost its rows', async () 
   await watchProtocolLists({ db: {} });
   expect(mockRaise).not.toHaveBeenCalled();
   expect(mockClose.mock.calls[0][1]).not.toContain('protocol-list:rodent');
+  process.env.GATE_LAWN_V13 = 'false';
+  await watchProtocolLists({ db: {} });
+  expect(mockClose.mock.calls[1][1]).not.toContain('protocol-list:lawn_spots');
 });

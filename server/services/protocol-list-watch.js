@@ -48,7 +48,7 @@ function differenceOf(cards, listed, { all = false, except = [] } = {}) {
 
 /** The spot spray amounts are in planned-margins.js: a month whose program no longer names the product. */
 function spotDifference() {
-  if (!featureGates.lawnV13Live?.()) return null; // Margins shows no lawn goal then
+  if (!featureGates.lawnV13Live?.()) return undefined; // nothing to compare
   const { visits } = lawnProtocols()[LAWN_V13_ANY_GRASS_TRACK];
   const extra = visits.flatMap((visit, i) => spotSpray(i + 1).slice(0, 1).map(([name]) => name).filter((name) => !visit.secondary.includes(name)))[0];
   return extra ? { extra } : null;
@@ -56,7 +56,7 @@ function spotDifference() {
 
 const whyOf = ({ missing, extra }) => (missing ? `The protocol uses ${missing}${extra ? `, the list has ${extra}` : ', which is not on the list'}.` : `The list has ${extra}, which is not in the protocol.`);
 
-/** Every watched service with its difference: null when they match, undefined when a list has no rows to compare (Margins shows that itself). */
+/** Every watched service with its difference: null when they match, undefined when there was nothing to compare (Margins shows that itself). */
 async function protocolListDifferences(db) {
   const usage = await readUsageRows(db);
   const listed = (list) => usage.filter((row) => row.service_type === list).map((row) => row.product_name);

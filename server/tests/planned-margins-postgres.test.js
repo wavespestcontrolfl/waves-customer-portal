@@ -144,6 +144,13 @@ postgres('planned margins (live Postgres)', () => {
     expect(items[0].amount).toBeGreaterThan(5);
   });
 
+  it('gives no goals when the live prices cannot be read', async () => {
+    const engine = require('../services/pricing-engine');
+    const spies = [jest.spyOn(engine, 'needsSync').mockReturnValue(true), jest.spyOn(engine, 'syncConstantsFromDB').mockResolvedValue(false)];
+    await expect(plannedServices(trx, { now: NOW })).rejects.toThrow('live prices');
+    spies.forEach((spy) => spy.mockRestore());
+  });
+
   it('gives no figure where a price or a list is missing', async () => {
     await pestList();
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: null });
@@ -151,7 +158,7 @@ postgres('planned margins (live Postgres)', () => {
     expect((await plan('pest_quarterly')).should).toBeUndefined();
     await trx('service_product_usage').where({ service_type: 'Quarterly Pest Control' }).del();
     expect((await plan('pest_quarterly')).waiting).toBe('No product list');
-    expect((await plan('bee_wasp')).waiting).toBe('No price for Wasp-Freeze');
+    expect((await plan('bee_wasp')).waiting).toBe('No product list');
   });
 
   it('counts a visit booked under an older name of the same service', async () => {
