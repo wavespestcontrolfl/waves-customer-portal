@@ -11,6 +11,7 @@ const {
   CLOSING_CONFIRMATION_ACCEPTANCE_RULE,
 } = require('./appointment-confirmed-rules');
 const { SPAM_RULES } = require('./spam-rules');
+const { QUOTE_PROMISED_RULE } = require('./quote-promised-rule');
 const modelOutputSchema = require('../../schemas/call-extraction.model-output.schema.json');
 
 // v7: ordinal street recovery changes routing outcomes even when extraction
@@ -490,7 +491,7 @@ SERVICE REQUEST:
 - If caller asks for soil poison, soil treatment, pre-slab/preconstruction termite work, or treatment before a concrete pour: use "termite" as primary_service_category.
 - ASSESSMENT vs FORMAL INSPECTION: a caller who SUSPECTS a pest problem or wants someone to come look, diagnose, or check ("I think I have termites", "something is eating my lawn", "can someone come take a look") maps to the "Waves Assessment" catalog service — NOT a formal inspection. "WDO Inspection Service" is ONLY for an explicitly requested wood-destroying-organism REPORT: real-estate sale/closing/refinance, lender or VA requirement, "termite letter"/"clearance letter", or the caller literally asking for a WDO inspection. The pre-slab/soil-treatment rule above still wins for pre-construction requests.
 - quote_requested: true when getting a QUOTE/estimate/pricing is a reason for the call — "can I get a quote", "what would it cost for...", "send me an estimate". A caller who only booked without asking for a quote: false.
-- quote_promised: true ONLY when the AGENT commits to send a quote/estimate AFTER the call ("we'll send you a quote this afternoon", "I'll email you an estimate", "we'll text you pricing"). A price merely spoken on the call is NOT a promised quote. The promise does not need the word "quote": staff who cannot give the price on the call and say that someone will text, call or email the caller back WITH it ("I don't know what he charges, I'll have him text you back on that") have promised a quote. This field means WORK IS STILL OWED to the caller after hangup — set it even when an appointment was also booked, and set the quote_promised triage flag with it.
+${QUOTE_PROMISED_RULE}
 - pests_observed_status: "observed" when caller mentions seeing specific pests, "not_observed_preventative" when they want prevention without active pests, "not_observed_inquiry" for quote/info calls, "not_discussed" for non-pest topics (billing, cancellation).
 - waveguard_tier_mentioned: Only set if the caller explicitly names a WaveGuard tier they saw on the site or an ad. Do NOT infer.
 

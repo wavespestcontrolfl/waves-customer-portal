@@ -120,6 +120,15 @@ describe('a wrong number filed as a wrong number is not a spam mistake', () => {
   });
 });
 
+// Without a rule of its own the audit counted a booked free inspection as a promised quote (2026-12-30).
+test('both audit prompts grade quote_promised by the extractor\'s own rule', () => {
+  const { AUDIT_PROMPT, AUDIT_PROMPT_V1 } = require('../services/call-self-audit');
+  const { QUOTE_PROMISED_RULE } = require('../services/prompts/quote-promised-rule');
+  const { buildExtractionPrompt } = require('../services/prompts/call-extraction-v1');
+  expect(QUOTE_PROMISED_RULE).toMatch(/true ONLY when the AGENT commits to send a quote\/estimate AFTER the call/);
+  for (const text of [AUDIT_PROMPT, AUDIT_PROMPT_V1, buildExtractionPrompt('Agent: hi', '+19415550100', '2026-12-30')]) expect(text).toContain(QUOTE_PROMISED_RULE);
+});
+
 test('the internal factory (no injected createMessage) requests effort:\'medium\' on the DEEP call (2026-09-26: a bounded field-diff audit, not deep reasoning)', async () => {
   createDeepMessage.mockResolvedValue({ content: [{ type: 'text', text: '{"is_lead":true,"is_spam":false,"is_voicemail":false,"appointment_agreed":false,"quote_promised":false,"complaint":false,"excerpt":"ok"}' }] });
   mockDb({ calls: [SAMPLE()] });

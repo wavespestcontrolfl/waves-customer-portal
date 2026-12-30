@@ -33,6 +33,7 @@ const DISPOSITION_MISMATCH_ALERT = 0.05;
 // a paraphrase here drifted from production twice (10-05, #5994).
 const { auditAppointmentContract } = require('./prompts/appointment-confirmed-rules');
 const { SPAM_RULES } = require('./prompts/spam-rules');
+const { QUOTE_PROMISED_RULE } = require('./prompts/quote-promised-rule');
 
 const auditPromptWith = (contract) => `You are auditing one phone-call analysis for Waves Pest Control (pest control + lawn care, SW Florida; "Agent" = staff, "Caller" = the external customer/contact). Judge ONLY from the transcript. Return ONLY JSON:
 {"is_lead": boolean, "is_spam": boolean, "is_voicemail": boolean, "appointment_agreed": boolean, "quote_promised": boolean, "complaint": boolean, "excerpt": "<=25 words supporting your most important judgment"}
@@ -40,7 +41,9 @@ Rules: a two-party conversation (both speakers 3+ turns) is never a voicemail; a
 appointment_agreed is production's appointment_confirmed field: answer it exactly as these production extraction rules decide it (the preferred_date_time and confirmed_start_at details do not apply to you):
 ${contract}
 is_spam is production's field too: answer it by these production extraction rules (lead_quality does not apply to you):
-${SPAM_RULES}`;
+${SPAM_RULES}
+quote_promised is production's field too: answer it by this production extraction rule (the triage flag does not apply to you):
+${QUOTE_PROMISED_RULE}`;
 // AUDIT_PROMPT grades an answer the V2 extractor wrote (its four V2-only confirmation rules
 // included); AUDIT_PROMPT_V1 grades an answer the V1 extractor wrote. auditPromptFor picks.
 const AUDIT_PROMPT = auditPromptWith(auditAppointmentContract('the date the call took place'));
