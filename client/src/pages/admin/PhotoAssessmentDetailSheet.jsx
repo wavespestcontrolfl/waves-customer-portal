@@ -45,6 +45,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { formatETDateOnly } from "../../lib/timezone";
 import { stageOf } from "./PhotoAssessmentsPage";
 import { ReportEdits } from "./PhotoAssessmentReportEdits";
+import { requestReason } from "../../lib/requestReason";
 
 const TYPE_LABELS = { lawn: "Lawn Assessment", pest: "Pest Identification", tree_shrub: "Tree & Shrub Assessment" };
 
@@ -143,7 +144,7 @@ function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }
       if (canText) body.method = method;
       const r = await adminFetch(`/admin/photo-assessments/${type}/${id}/send-report`, { method: "POST", body });
       const sent = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(sent.error || `Send failed (${r.status})`);
+      if (!r.ok) throw new Error(requestReason(sent.error, r.status, "POST"));
       setResult(sent);
       onSent();
     } catch (err) {

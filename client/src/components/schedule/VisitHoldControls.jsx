@@ -4,6 +4,7 @@
 // releases it. Hidden while the server's day feed says visitHold is off. Sends nothing to a customer.
 import { useEffect, useState } from 'react';
 import { Badge, Button, Textarea } from '../ui';
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const HOLDABLE = ['pending', 'confirmed'];
@@ -19,7 +20,7 @@ async function holdFetch(path, body) {
     body: JSON.stringify(body || {}),
   });
   const json = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(json?.error || `HTTP ${r.status}`);
+  if (!r.ok) throw new Error(requestReason(json?.error, r.status, 'POST'));
   return json;
 }
 

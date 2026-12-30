@@ -182,6 +182,8 @@ function normalizeCorrectiveWorkItem(raw = {}) {
     // A separate identity marker, persisted whatever raw.service says (a row may carry a generic family such as 'mosquito'
     // beside a misting label), so a later rename cannot shed the identity (pre-push audit P1).
     ...(mistingIdentity || raw.originalRequestedService === 'mosquito_misting' ? { originalRequestedService: 'mosquito_misting' } : {}),
+    // What sets the tax rule of one-time work a bid asked for. Not `service`, which also picks the cost family.
+    family: PROGRAM_FAMILIES.find((family) => family === raw.family),
     visits: visits > 0 ? Math.min(Math.round(visits), 52) : null,
   };
 }

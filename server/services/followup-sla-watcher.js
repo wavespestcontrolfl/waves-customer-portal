@@ -805,10 +805,8 @@ function listAlert(onList, names, link, now) {
 // pager is live AND healthy (pagerHealthy), the daily overdue watchdog
 // leaves exactly these alone and takes a promise over once it ages off the
 // rolling list — one alert family per promise, no overdue bell before the
-// SLA deadline. The takeover covers what the watchdog pages at all: an
-// undated scheduling promise (schedule_visit, no due_at) has no overdue
-// deadline there, so after 24 hours it returns to exactly what it had
-// before this pager — the Owed queue, no bell. During a pager outage the watchdog covers them instead; a
+// SLA deadline. An undated scheduling promise (schedule_visit, no due_at)
+// falls due there OVERDUE_IMPLICIT_DAYS after the call. During a pager outage the watchdog covers them instead; a
 // promise it paged then may also appear on the list once the pager
 // recovers — a repeat, never a silence.
 const latestList = (conn) => conn('notifications').where({ recipient_type: 'admin' })

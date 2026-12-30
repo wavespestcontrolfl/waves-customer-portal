@@ -4,6 +4,7 @@ import { getAdminAuthToken } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import { ActionFeedback, Button, Checkbox, Field, Select, Textarea } from '../ui';
+import { requestReason } from '../../lib/requestReason';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -204,7 +205,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
         headers: { Authorization: `Bearer ${getAdminAuthToken()}` },
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status));
       setMoments(Array.isArray(data.moments) ? data.moments : []);
     } catch (err) {
       setMomentsError(err.message || 'Could not load saved visual notes');
@@ -259,7 +260,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
       setDeletingId(moment.id); setMessage(''); setError('');
       try {
         const res = await fetch(`${API}/api/visual-moments/${moment.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${getAdminAuthToken()}` } });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+        if (!res.ok) throw new Error(requestReason((await res.json().catch(() => ({}))).error, res.status, 'DELETE'));
         setMoments((prev) => prev.filter((item) => item.id !== moment.id));
         setMessage('Visual note removed.'); loadClipWeek();
       } catch (err) { setError(err.message || 'Could not remove visual note'); } finally { setDeletingId(null); }
@@ -287,7 +288,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
         body: fd,
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, 'POST'));
       setMessage(data.message || 'Visual note saved.');
       resetForm();
       // The weekly count refreshes on its own; a slow count never holds the save.

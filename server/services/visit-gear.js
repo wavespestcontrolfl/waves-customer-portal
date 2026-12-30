@@ -94,6 +94,7 @@ const GEAR = {
   station_drill: { name: 'Drill', machine: 'Milwaukee M18 drill driver' },
   auger: { name: 'Auger', machine: 'SORANGEUN auger drill bit' },
   tape_measure: { name: 'Tape measure', machine: 'Stanley PowerLock 25 ft tape measure' },
+  trenching_spade: { name: 'Trenching spade', machine: 'Kobalt trenching spade' },
   marking_flags: { name: 'Marking flags', machine: 'Zozen orange marking flags' },
   treatment_sticker: { name: 'Treatment sticker', machine: 'termite protection notice sticker' },
   drill: { name: 'Drill, 3/8 and 9/32 in bits, #4 and #3 plugs', machine: 'Milwaukee M18 drill driver' },
@@ -178,7 +179,7 @@ const VISIT_GEAR = {
   'rodent/11': { keys: [...TRAPS, ...EXCLUDE, ...CLEAN] }, 'rodent/12': { keys: CLEAN },
   // No moisture meter for bait stations (owner 2026-12-28).
   'termite/2': { keys: [...new Set([...BAIT_CARD_GEAR.Check, ...BAIT_CARD_GEAR.Install])], notes: BAIT_NOTES, skip: ['moisture_meter'] },
-  'termite/1': { keys: INSPECT }, 'termite/3': { keys: ['gloves', 'safety_glasses', 'spill_kit'] },
+  'termite/1': { keys: INSPECT }, 'termite/3': { keys: ['trenching_spade', 'tape_measure', 'marking_flags', 'treatment_sticker', 'nitrile_gloves_14', 'safety_glasses', 'spill_kit'] },
   'termite/4': { keys: ['foam_drill_kit', 'foam_drill', 'milwaukee_batteries', 'hole_fillers', 'vacuum', ...INSPECT, 'gloves', 'safety_glasses', 'treatment_sticker'] },
   'termite/5': { keys: [...INSPECT, 'headlamp', 'respirator', 'safety_glasses', 'ladder', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: INSPECT },
   'field_nonchemical/1': { keys: ['scraper', 'gloves', 'safety_glasses'] },
@@ -302,7 +303,7 @@ const CARD_GEAR = {
   palm_injection: PALM_CARD_GEAR,
   bed_bug: BED_BUG_CARD_GEAR,
   cockroach: ROACH_CARD_GEAR,
-  termite: { 4: ['foam_drill_kit'], 5: ['bg_sprayer', 'nitrile_gloves_14'] },
+  termite: { 3: ['backpack_sprayer', 'nitrile_gloves_14'], 4: ['foam_drill_kit'], 5: ['bg_sprayer', 'nitrile_gloves_14'] },
 };
 
 /** A visit's gear for its Brief: all of it on a cockroach visit with no card (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. What a step card lists is left out (CARD_GEAR, and a lawn or tree & shrub card's own by its month). */

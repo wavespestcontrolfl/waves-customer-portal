@@ -2,9 +2,10 @@
 import { useState } from 'react';
 import { useLargePhoto, useProductPhoto } from '../lib/productPhotos';
 import PhotoViewer from './PhotoViewer';
+import './ProductPhoto.css';
 
 function EnlargedPhoto({ url, name, onClose }) {
-  return <PhotoViewer src={useLargePhoto(url)} alt={name} onClose={onClose} />;
+  return <PhotoViewer src={useLargePhoto(url)} alt={name} onClose={onClose} paper />;
 }
 
 // A product's picture beside its name, so the alt stays empty. No photo, or one that will not load, takes no room.
@@ -15,7 +16,7 @@ export default function ProductPhoto({ url, size, enlarge }) {
   if (!url || failed === url) return null;
   const picture = (
     <img src={url} alt="" width={size} height={size} loading="lazy" onError={() => setFailed(url)}
-      className="shrink-0 rounded-sm object-contain" style={{ width: size, height: size, background: 'white' }} />
+      className="product-photo shrink-0 rounded-sm object-contain" style={{ width: size, height: size }} />
   );
   if (!enlarge) return picture;
   return (

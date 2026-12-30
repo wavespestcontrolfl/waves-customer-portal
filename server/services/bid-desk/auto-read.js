@@ -5,7 +5,7 @@
  * bids. It's $20 a month."). It is the same read as Draft, so the bid opens with what is missing, the answers and the rules.
  *
  * One bid a run, once per bid, and only one a person has not read: an open bid filed in the last week, not past due, whose
- * words name our trade (trades.js) and whose emails carry a PDF. The most a call can cost is booked on the bid's row before
+ * words name our trade (trades.js) and that holds a file, or that a person wrote (their email can be the whole request). The most a call can cost is booked on the bid's row before
  * it is sent, so a month never passes its limit; the real cost replaces it after. A read a person taps is not counted here.
  * It sends nothing, sets no price, decides nothing, and starts no quote until a person marks the bid Bid.
  */
@@ -72,7 +72,7 @@ async function waitingBids(now) {
   return bids.filter((bid) => tradesOf(bid).some((trade) => trade !== 'other'));
 }
 
-/** Reads the first waiting bid that has a PDF. Answers its id, or null when there is nothing to read. */
+/** Reads the first waiting bid that has something to read. Answers its id, or null when there is nothing to read. */
 async function runBidAutoRead({ now = new Date() } = {}) {
   if (!bidAutoReadLive()) return null;
   for (const { id } of await waitingBids(now)) if (await draft.readByItself(id, meterFor(id))) return id;

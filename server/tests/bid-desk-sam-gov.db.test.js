@@ -100,6 +100,25 @@ describeDb('Bid Desk SAM.gov reader (PostgreSQL)', () => {
     await mockPg('bid_opportunities').insert({ source: 'gov_email' });
   });
 
+  test('the files a notice lists are kept by name, a new one is added, and a notice that lists none changes nothing', async () => {
+    const link = (hex) => `https://sam.gov/api/prod/opps/v3/opportunities/resources/files/${hex}/download`;
+    const [one, two] = ['a'.repeat(32), 'b'.repeat(32)];
+    const run = (over) => {
+      const search = fakeFetch([notice('n-f', over)]);
+      const fetchImpl = jest.fn((url, options) => (String(url).includes('/resources/files/')
+        ? Promise.resolve({ headers: new Headers({ location: `https://files.example/x?response-content-disposition=attachment%3B%20filename%3D${String(url).includes(one) ? 'PWS.docx' : 'QA.pdf'}` }) })
+        : search(url, options)));
+      return sam.runSamGovPoll({ now: NOW, fetchImpl, apiKey: 'test-key' }).then(() => fetchImpl.mock.calls.filter(([url]) => String(url).includes('/resources/files/')).length);
+    };
+    const names = async () => (await mockPg('bid_opportunities').where({ external_id: 'n-f' }).first()).source_files.map((file) => file.name);
+    expect(await run({ resourceLinks: [link(one)] })).toBe(1);
+    expect(await names()).toEqual(['PWS.docx']);
+    expect(await run({ resourceLinks: [link(one), link(two)] })).toBe(1);
+    expect(await names()).toEqual(['PWS.docx', 'QA.pdf']);
+    expect(await run({ resourceLinks: null })).toBe(0);
+    expect(await names()).toEqual(['PWS.docx', 'QA.pdf']);
+  });
+
   test('a notice is filed once, rings once, and the cursor moves to yesterday', async () => {
     const fetchImpl = fakeFetch([notice('n-1'), notice('n-2', { placeOfPerformance: { state: { code: 'FL' }, zip: '32202' } })]);
     const first = await sam.runSamGovPoll({ now: NOW, fetchImpl, apiKey: 'test-key' });

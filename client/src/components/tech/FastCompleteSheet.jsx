@@ -66,6 +66,7 @@
 // submit (hooks/useFastCompleteSubmit.js); products, photos, pests and the
 // completion body are this sheet's own.
 import { ProductPhotoById } from '../ProductPhoto';
+import { thenTryAgain } from '../../lib/requestReason';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -2018,7 +2019,7 @@ function useReportDraft({ request, base, mode = null, houseMix = false, skipAiRe
     setWriting(false);
     const text = typeof written?.report === 'string' ? written.report.trim() : '';
     if (!text) {
-      setWriteError(failure ? `${failure.message || 'The report could not be written.'} Try again.` : 'The writer sent back no report. Try again.');
+      setWriteError(failure ? thenTryAgain(failure.message || 'The report could not be written.') : 'The writer sent back no report. Try again.');
       return;
     }
     setDraft({ text, base: text, signature: draftSignature, deterministic: written.deterministic === true, facts, extractedOfficeNote: written.extractedOfficeNote });

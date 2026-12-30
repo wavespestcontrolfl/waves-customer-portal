@@ -1122,9 +1122,6 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-row--out .tech-visit-product-tile img { filter: grayscale(1); opacity: .45; }
 .tech-product-row > .ui-action.tech-order-button { min-width: 76px; }
 .tech-product-row > .ui-action.tech-order-button:disabled { opacity: 1; color: var(--tech-text); }
-/* The picture's white is the row's blue while the product is picked. On dark it stays white, or a dark label could not be read. */
-.tech-product-row--on .tech-visit-product-tile img { background: transparent !important; mix-blend-mode: multiply; }
-html[data-admin-theme="dark"] .tech-product-row--on .tech-visit-product-tile img { background: #fff !important; mix-blend-mode: normal; }
 /* What it treats: under the name, in the same column. */
 .tech-target-photos { display: flex; grid-column: 1; justify-self: start; gap: 6px; min-height: 44px; margin: -8px 0 4px 116px; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .tech-target-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; margin: 0; padding: 0; list-style: none; font-size: 16px; font-weight: 500; }

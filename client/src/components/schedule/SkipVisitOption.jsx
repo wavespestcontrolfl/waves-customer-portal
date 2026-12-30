@@ -3,6 +3,7 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { Button, Input } from '../ui';
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
+import { requestReason } from '../../lib/requestReason';
 
 // "Skip this visit" in a cancel window (owner decision 2026-11-13): the office
 // can skip one visit of a recurring plan at the customer's request. A skip
@@ -65,7 +66,7 @@ async function skipVisit(serviceId, origin, note) {
   });
   if (!r.ok) {
     const json = await r.json().catch(() => ({}));
-    throw new Error(json?.error || `HTTP ${r.status}`);
+    throw new Error(requestReason(json?.error, r.status, 'PUT'));
   }
 }
 

@@ -20,6 +20,7 @@ import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './Schedu
 import { CardLabel } from '../admin/brandMarks';
 import { cardBrandLabel } from '../../lib/cardBrand';
 import EmailBouncedNote from './EmailBouncedNote';
+import { requestReason } from '../../lib/requestReason';
 
 function SidebarContactActions({ phone, customerId, officeActions, onOpenCustomer360 }) {
   const inRouter = useInRouterContext();
@@ -193,7 +194,7 @@ export default function ScheduleCustomerSidebar({
     adminFetch(`/admin/customers/${service.customerId}${focus}`)
       .then(async (r) => {
         const json = await r.json();
-        if (!r.ok) throw new Error(json?.error || `HTTP ${r.status}`);
+        if (!r.ok) throw new Error(requestReason(json?.error, r.status));
         if (!cancelled) setData(json);
       })
       .catch((err) => { if (!cancelled) setError(err.message || 'Failed to load customer'); })
@@ -307,7 +308,7 @@ export default function ScheduleCustomerSidebar({
       });
       if (!r.ok) {
         const json = await r.json().catch(() => ({}));
-        throw new Error(json?.error || `HTTP ${r.status}`);
+        throw new Error(requestReason(json?.error, r.status, 'PATCH'));
       }
       setNoteSavedAt(Date.now());
       onSavedNote?.(service, note);

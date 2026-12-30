@@ -8,6 +8,7 @@ import PricingRow from "../../components/admin/PricingRow";
 import { etDateString } from "../../lib/timezone";
 import { adminFetch } from "../../lib/adminFetch";
 import { money, plural } from "./margin-heads";
+import { requestReason } from "../../lib/requestReason";
 
 const SHOWN = 10;
 const percent = ({ billed, marginPct }) => (billed > 0 ? `${Math.round(marginPct)}%` : "No bill");
@@ -81,7 +82,7 @@ export default function CustomerMargins({ lastPriceRequest }) {
     let current = true;
     lastPriceRequest.current // a price can still be on its way
       .then(() => adminFetch(`/admin/job-costs/margins/customers?year=${year}`))
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(requestReason("", response.status)))))
       .then((next) => current && setAnswer({ value: next, read: asked }))
       .catch(() => current && setAnswer({ error: true, read: asked }));
     return () => { current = false; };

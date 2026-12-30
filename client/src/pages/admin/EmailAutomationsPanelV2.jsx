@@ -36,7 +36,8 @@ import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { SearchInput } from "../../components/ui/SearchInput";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Button, Card, Checkbox, Field, Input, Select, Switch, Textarea, UiSurface, cn } from "../../components/ui";
+import { ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Button, Card, SwitchRow, Field, Input, Select, Switch, Textarea, UiSurface, cn } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -49,7 +50,7 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(data?.error, r.status, options.method));
     return data;
   });
 }
@@ -683,12 +684,10 @@ function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDelet
         <Button onClick={() => setAiOpen(true)}>Draft</Button>
         <Button variant="ghost" onClick={remove}>Delete</Button>
       </div>
-      <div className="flex flex-wrap items-end gap-3">
-        <Field label="Delay in hours" className="w-32">
-          <Input type="text" inputMode="numeric" value={delayText} onChange={(e) => setDelayText(e.target.value)} />
-        </Field>
-        {!step.gate_controlled && <Checkbox label="Send this step" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />}
-      </div>
+      {!step.gate_controlled && <SwitchRow label="Send this step" checked={enabled} onChange={setEnabled} />}
+      <Field label="Delay in hours" className="w-32">
+        <Input type="text" inputMode="numeric" value={delayText} onChange={(e) => setDelayText(e.target.value)} />
+      </Field>
       {step.gate_controlled && <p className="text-14 text-warn-fg">Sent only while new-lead follow-ups are switched on.</p>}
       <Field label="Subject">
         <Input type="text" value={subject} onChange={(e) => setSubject(e.target.value)} />
@@ -804,7 +803,7 @@ function AiDraftModal({ onClose, onDraft }) {
         <Field label="Tone">
           <Input type="text" value={tone} onChange={(e) => setTone(e.target.value)} />
         </Field>
-        <Checkbox label="End with a call to action" checked={includeCTA} onChange={(e) => setIncludeCTA(e.target.checked)} />
+        <SwitchRow label="End with a call to action" checked={includeCTA} onChange={setIncludeCTA} />
         {err && <ActionFeedback error>{err}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>

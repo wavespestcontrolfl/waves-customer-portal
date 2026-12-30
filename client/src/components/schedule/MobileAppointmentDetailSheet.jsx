@@ -65,6 +65,7 @@ import MoreMatches from '../admin/MoreMatches';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import { VisitAddressAsk } from './AddressAskBox';
 import { useUiDensity } from '../ui';
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -81,7 +82,7 @@ function adminFetch(path, options = {}) {
       // Keep the server's message: the cancel refusals (prepaid series,
       // terminal state) carry the operator's only recovery path.
       const json = await r.json().catch(() => ({}));
-      const err = new Error(json?.error || `HTTP ${r.status}`);
+      const err = new Error(requestReason(json?.error, r.status, options.method));
       // The consultation sheet reads a 404 as "nothing recorded yet".
       err.status = r.status;
       throw err;

@@ -37,6 +37,7 @@ import {
 import { adminFetch } from "../../lib/adminFetch";
 import PayerDetailSheet from "./PayerDetailSheet";
 import PayerArAgingDialog from "./PayerArAgingDialog";
+import { requestReason } from "../../lib/requestReason";
 
 const TERMS = [
   { value: "due_on_receipt", label: "Due on receipt" },
@@ -185,7 +186,7 @@ export default function PayersPage() {
       const r = await adminFetch(`/admin/payers?${params.toString()}`);
       const data = await r.json().catch(() => null);
       if (version !== loadVersion.current) return;
-      if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+      if (!r.ok) throw new Error(requestReason(data?.error, r.status));
       if (!Array.isArray(data?.payers)) throw new Error("Could not load payers.");
       setPayers(data.payers);
     } catch (err) {

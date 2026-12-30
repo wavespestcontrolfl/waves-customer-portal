@@ -16,6 +16,7 @@ const NITRILE_14 = [
   '89442-35', // Azoxy 50WDG Select
   '53883-433', // Quali-Pro Mefenoxam 2 AQ
   '1001-92', // Anuew EZ
+  '80697-4', // Tide Paclo 2SC (the 2024 EPA copy)
   '228-610', // GrubOut
   '64405-1', // Bora-Care: its label lists nitrile with no thickness; 14 mil is the owner's choice (2026-12-28)
 ];

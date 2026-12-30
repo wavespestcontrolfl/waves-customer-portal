@@ -19,6 +19,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
+import { midSentence, requestReason } from "../../../lib/requestReason";
 import { EditRule } from "./TaxRecordDialogs";
 
 // Tax ledger Inbox: bank rows the rules could not settle on their own.
@@ -51,7 +52,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw new Error(requestReason(detail, r.status, options.method));
     }
     return r.json();
   });
@@ -397,7 +398,7 @@ function InboxNotices({ status, view, notice, loadError, categoryError, onRetryC
       {notice && <div className="text-sm text-ink-secondary">{notice}</div>}
       {categoryError && (
         <ActionFeedback error onRetry={onRetryCategories}>
-          Categories did not load ({categoryError}); Business needs them.
+          Categories did not load ({midSentence(categoryError)}); Business needs them.
         </ActionFeedback>
       )}
       {loadError && <ActionFeedback error>{loadError}</ActionFeedback>}

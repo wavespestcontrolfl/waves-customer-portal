@@ -2,7 +2,7 @@
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import { byName } from "../../lib/by-name";
 import { NO_ANSWER } from "../../lib/portalVersion";
-import { hasReason, requestReason } from "../../lib/requestReason";
+import { hasReason, midSentence, requestReason } from "../../lib/requestReason";
 import {
   ActionFeedback,
   Badge,
@@ -1081,7 +1081,7 @@ export function invoiceCreatedSendFailedToast(
   recovery = "Use Resend on the invoice.",
 ) {
   const label = invoiceNumber ? `Invoice ${invoiceNumber}` : "Invoice";
-  return `${label} created but not ${action} — ${err?.message || "send failed"}. ${recovery}`;
+  return `${label} created but not ${action} — ${midSentence(err?.message || "send failed")}. ${recovery}`;
 }
 export function buildInvoiceListParams({
   pageNo = 1,
@@ -3217,7 +3217,7 @@ function SendInvoiceModal({
             }}
             className="rounded-md text-alert-fg text-ui-body"
           >
-            {loadError}. You can still send using the saved invoice delivery
+            {midSentence(loadError)}. You can still send using the saved invoice delivery
             settings.
           </div>
         ) : (
@@ -6204,7 +6204,7 @@ function CreateInvoice({
           await uploadInvoiceAttachments(invoice.id, queuedAttachments);
         } catch (attachmentErr) {
           showToast(
-            `Invoice ${invoice.invoice_number} is saved as a draft and was not sent: its files did not upload (${attachmentErr.message}). Open it to add the files, then send it.`,
+            `Invoice ${invoice.invoice_number} is saved as a draft and was not sent: its files did not upload (${midSentence(attachmentErr.message)}). Open it to add the files, then send it.`,
             "error",
           );
           onCreated();
@@ -6268,7 +6268,7 @@ function CreateInvoice({
             onCreated();
           } else {
             showToast(
-              `Invoice created: ${invoice.invoice_number} — send state unknown (${sendErr.message}). Check it in the list before resending.`,
+              `Invoice created: ${invoice.invoice_number} — send state unknown (${midSentence(sendErr.message)}). Check it in the list before resending.`,
               "error",
             );
             onCreated();
@@ -6536,7 +6536,7 @@ function CreateInvoice({
         onCreated();
       } else {
         showToast(
-          `Send state unknown for ${pInv.invoice_number} (${err.message}). Check it in the list before resending.`,
+          `Send state unknown for ${pInv.invoice_number} (${midSentence(err.message)}). Check it in the list before resending.`,
           "error",
         );
         onCreated();

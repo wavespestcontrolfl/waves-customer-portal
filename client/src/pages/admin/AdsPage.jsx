@@ -18,6 +18,7 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useKeptRead from "../../hooks/useKeptRead";
 import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import KeptRows from "../../components/admin/KeptRows";
+import { requestReason } from "../../lib/requestReason";
 
 const PPCDashboardPage = lazyPanel(() => import("./PPCDashboardPage"));
 // Each view opens on its last answer, locked until the server answers (contract rule 28).
@@ -26,9 +27,9 @@ const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 // A 4xx/5xx body is JSON too ({error}). Without the r.ok check a failed read
 // rendered as empty data, and a refused bridge run as "0 updates applied".
-async function readJson(r) {
+async function readJson(r, method) {
   const body = await r.json().catch(() => null);
-  if (!r.ok) throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(requestReason(body?.error, r.status, method)), { status: r.status });
   return body;
 }
 function adminFetch(path) {
@@ -37,7 +38,7 @@ function adminFetch(path) {
       Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
       "Content-Type": "application/json",
     },
-  }).then(readJson);
+  }).then((r) => readJson(r));
 }
 function adminPost(path, body) {
   return fetch(`${API_BASE}${path}`, {
@@ -47,7 +48,7 @@ function adminPost(path, body) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(body),
-  }).then(readJson);
+  }).then((r) => readJson(r, "POST"));
 }
 function fmt(n) {
   return "$" + Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 });

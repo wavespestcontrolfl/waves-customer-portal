@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
 import { Button } from "../ui";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env?.VITE_API_URL || "/api";
 
@@ -10,7 +11,7 @@ async function adminRequest(path, options = {}) {
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error || data?.message || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason(data?.error || data?.message, res.status, options.method));
   return data;
 }
 

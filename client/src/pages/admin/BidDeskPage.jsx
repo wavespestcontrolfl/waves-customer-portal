@@ -18,6 +18,7 @@ import { BidEmails, BidSummary, DecisionForm, DueDateForm } from "./BidDetailPar
 import BidDraftSection from "./BidDraftSection";
 import BidReadinessCard from "./BidReadinessCard";
 import BidWorkflowBanners from "./BidWorkflowBanners";
+import { requestReason, thenTryAgain } from "../../lib/requestReason";
 import { STATUS_LABEL, SOURCE_LABEL, buyerOf, daysText, dueText, statusOf, titleOf, tradeOf } from "./bidWords";
 
 // Bid Desk. Bid invites the email sync stored, filed by a job. The page only reads them and
@@ -85,7 +86,7 @@ class ApiError extends Error {
 async function api(path, options = {}) {
   const res = await adminFetch(`/admin/bid-desk${path}`, options);
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(body.error || `HTTP ${res.status}`, res.status);
+  if (!res.ok) throw new ApiError(requestReason(body.error, res.status, options?.method), res.status);
   return body;
 }
 
@@ -525,7 +526,7 @@ function MarkEmail({ onMarked }) {
     } catch (err) {
       const text = err.status === 404 ? "No email has that link"
         : err.status === 400 ? "Paste the link of an email in Communications"
-          : `Could not mark it: ${err.message}. Try again.`;
+          : `Could not mark it: ${thenTryAgain(err.message)}`;
       setMessage({ text, error: true });
     } finally {
       setBusy(false);

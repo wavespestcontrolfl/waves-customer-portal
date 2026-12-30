@@ -73,6 +73,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | True now | Since | Source |
 | --- | --- | --- |
 | The Alerts page and the Needs you tab are gone. That work is in Notifications (the bell). | 2026-12-24 | `docs/design/decisions/2026-12-24-alerts-page-retired.md`, `docs/design/decisions/2026-12-23-needs-you-tab-removed.md` |
+| A promise Waves made has a due date and stays open until it is done, not needed (with a reason) or moved. It no longer expires after 30 days; a customer's own promise does. | 2026-12-30 | `docs/design/decisions/2026-12-30-every-promise-has-a-date-and-an-ending.md` |
 | Calls are one list by time. Calls to return are tagged in it and have their own filter, not a section on top. | 2026-12-29 | `docs/design/decisions/2026-12-29-calls-in-the-order-they-came.md` |
 | The production AI phone voice is GPT-Live, behind `GATE_VOICE_GPT_LIVE_PRODUCTION`. The old Sandy is retired, and `docs/sandy-voice-agent.md` describes that old one. | 2026-11-29 | `CLAUDE.md` |
 | Nobody grades the calls the AI routed. CSR Coach scoring and nightly call research are gone. | 2026-12-28 | `docs/design/decisions/2026-12-28-no-grading-of-routed-calls.md`, `server/services/call-recording-processor.js`, PR #10961 |

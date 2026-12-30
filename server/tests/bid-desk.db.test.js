@@ -128,6 +128,28 @@ describeDb('Bid Desk (PostgreSQL)', () => {
   });
 
   describe('filing', () => {
+    test('a city\'s addenda and reminder, each in its own thread, join the one open bid by its number', async () => {
+      const cityMail = (over) => storeEmail({
+        from_address: 'buyer@samplecity.gov', from_name: 'City Buyer', subject: 'PR31-04 Mole Cricket Application',
+        body_text: 'Attached you will find a Request for Quotes for Mole Cricket Application (PR31-04).',
+        authentication_results: 'mx.google.com; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=samplecity.gov', ...over,
+      });
+      const first = await service.ingestEmail(await cityMail());
+      expect(first).toMatchObject({ created: true, kind: 'invite' });
+      for (const [subject, kind] of [['Reminder: PR31-04 Mole Cricket Application', 'reminder'], ['Addendum #1 - PR31-04 Mole Cricket Application', 'addendum']]) {
+        expect(await service.ingestEmail(await cityMail({ subject }))).toMatchObject({ created: false, bidId: first.bidId, kind });
+      }
+      // One that asks for nothing still joins, and one for a number we never filed is not a bid.
+      const plain = { body_text: 'Responses are due tomorrow at 2 p.m.' };
+      expect(await service.ingestEmail(await cityMail({ ...plain, subject: 'Reminder: PR31-04 Mole Cricket Application' }))).toMatchObject({ created: false, bidId: first.bidId, kind: 'reminder' });
+      expect(await service.ingestEmail(await cityMail({ ...plain, subject: 'Reminder: PR31-99 Mole Cricket Application' }))).toEqual({ skipped: 'not_bid' });
+      expect(await links(first.bidId)).toHaveLength(4);
+      expect(await bidRow(first.bidId)).toMatchObject({ solicitation_number: 'PR 31-04', source: 'gov_email', due_at: null });
+      expect(await service.ingestEmail(await cityMail({ subject: 'PR31-05 Turf Fertilization' }))).toMatchObject({ created: true });
+      const forged = await cityMail({ subject: 'Addendum #2 - PR31-04 Mole Cricket Application', authentication_results: 'mx.google.com; dmarc=fail header.from=samplecity.gov' });
+      expect((await service.ingestEmail(forged)).bidId).not.toBe(first.bidId);
+    });
+
     test('a template invite files one bid with its fields, a confirmed date and the line it came from', async () => {
       const email = await storeEmail();
       const out = await service.ingestEmail(email);

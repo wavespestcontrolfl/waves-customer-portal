@@ -54,7 +54,7 @@ test('a failed stats refresh drops the old counts and says the stats failed', as
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh inventory' }));
   await waitFor(() => expect(statsCalls).toBe(2));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load inventory stats: HTTP 503');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load inventory stats: The server had a problem. Try again.');
   expect(screen.queryByRole('button', { name: /All 17/ })).not.toBeInTheDocument();
 
   statsCalls = 0;

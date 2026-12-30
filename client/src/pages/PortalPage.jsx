@@ -7087,7 +7087,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         : annualPrepayBilling
           ? 'Auto Pay is on — plan prepaid'
           : perVisitBilling
-            ? 'Auto Pay is on — invoiced per visit'
+            ? 'Auto Pay is on — invoiced per application'
             : autopayMonthlyUnpriced
             ? 'Auto Pay is on — rate being finalized'
             : daysUntilDue === 0
@@ -10977,7 +10977,7 @@ function WavesAiPricingPanel({ compact, card, primaryButton, secondaryButton, on
                     </div>
                     <div style={{ textAlign: compact ? 'left' : 'right' }}>
                       <div style={{ fontSize: 24, color: B.glassNavy, fontWeight: 700, lineHeight: 1 }}>
-                        {selected.perVisit ? `${money(selected.perVisit)}/application` : selected.serviceKey === 'waveguard_tier' ? 'Member per-visit pricing' : selected.monthly ? 'Priced per application' : money(selected.oneTime || selected.dueAtStart)}
+                        {selected.perVisit ? `${money(selected.perVisit)}/application` : selected.serviceKey === 'waveguard_tier' ? 'Member per-application pricing' : selected.monthly ? 'Priced per application' : money(selected.oneTime || selected.dueAtStart)}
                       </div>
                       <div style={{ marginTop: 4, color: '#475569', fontSize: 14 }}>
                         {selected.confidence ? `${selected.confidence} confidence` : 'pricing estimate'}
@@ -11360,7 +11360,7 @@ function WaveGuardTierExplorerModal({ currentTierName, compact, primaryButton, s
                         </div>
                         <div style={{ textAlign: compact ? 'left' : 'right' }}>
                           <div style={{ fontSize: 24, color: B.glassNavy, fontWeight: 700, lineHeight: 1 }}>
-                            {selected.perVisit ? `${money(selected.perVisit)}/application` : selected.serviceKey === 'waveguard_tier' ? 'Member per-visit pricing' : selected.monthly ? 'Priced per application' : money(selected.oneTime || selected.dueAtStart)}
+                            {selected.perVisit ? `${money(selected.perVisit)}/application` : selected.serviceKey === 'waveguard_tier' ? 'Member per-application pricing' : selected.monthly ? 'Priced per application' : money(selected.oneTime || selected.dueAtStart)}
                           </div>
                           <div style={{ marginTop: 4, color: PORTAL_SHELL.muted, fontSize: 14 }}>
                             {selected.confidence ? `${selected.confidence} confidence` : 'pricing estimate'}

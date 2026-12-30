@@ -13,8 +13,10 @@ import {
   Field,
   Input, SearchInput,
   Select,
+  SwitchRow,
   Textarea,
   UiSurface,
+  cn,
 } from "../../components/ui";
 import LawnVisitReview, { createVisitReview, visitReviewPayload } from "../../components/lawn/LawnVisitReview";
 import { formatETDateOnly } from "../../lib/timezone";
@@ -103,6 +105,15 @@ function resizeImage(dataUrl, maxEdge = 1600, quality = 0.85) {
 // Keep them in sync — the API rejects anything outside the closed set.
 // sun_exposure uses 'heavy_shade' (not 'shade') so the value name
 // signals severity to the future plan engine.
+const PRESSURE_HISTORY = [
+  ["known_chinch_history", "Chinch bug history"],
+  ["known_disease_history", "Disease history"],
+  ["known_drought_stress", "Drought stress history"],
+];
+
+// Boxes with a long label or a note take the whole row.
+const WIDE_PROFILE_BOXES = ["track_key", "cultivar", "municipality", "county", "annual_n_budget_target"];
+
 const TURF_PROFILE_OPTIONS = {
   grass_type: [
     "st_augustine",
@@ -842,6 +853,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
             </ActionFeedback>
           ) : (
             <Card className="p-4">
+              <div className="grid grid-cols-2 items-end gap-x-4">
               {/* Selects */}
               {[
                 ["grass_type", "Grass type", TURF_PROFILE_OPTIONS.grass_type],
@@ -856,7 +868,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                   TURF_PROFILE_OPTIONS.irrigation_type,
                 ],
               ].map(([key, label, opts]) => (
-                <Field key={key} label={label} className="mb-3">
+                <Field key={key} label={label} className={cn("mb-3", key === "grass_type" && "col-span-2")}>
                   <Select
                     value={turfProfile[key] || ""}
                     // Reviewing the grass without changing it (Bahia → Bahia
@@ -906,7 +918,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                 <Field
                   key={key}
                   label={label}
-                  className="mb-3"
+                  className={cn("mb-3", WIDE_PROFILE_BOXES.includes(key) && "col-span-2")}
                   help={
                     key === "county"
                       ? "Sets the watering-restriction jurisdiction. After an address change, re-enter it here to confirm it for the new home."
@@ -935,16 +947,13 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                   />
                 </Field>
               ))}
+              </div>
               {/* Boolean history flags */}
               <fieldset className="mb-3 mt-2 grid gap-2 border-0 p-0">
                 <legend className="mb-1 text-ui-body font-medium text-zinc-900">
                   Known pressure history
                 </legend>
-                {[
-                  ["known_chinch_history", "Chinch bug history"],
-                  ["known_disease_history", "Disease history"],
-                  ["known_drought_stress", "Drought stress history"],
-                ].map(([key, label]) => (
+                {PRESSURE_HISTORY.map(([key, label]) => (
                   <Checkbox
                     key={key}
                     label={label}
@@ -955,13 +964,13 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
               </fieldset>
               {bermudaRemovalAvailable && (bermudaRemovalEligibleGrass || turfProfile.bermuda_removal === true) && (
                   <div className="mb-3">
-                    <Checkbox
+                    <SwitchRow
                       label="Bermuda removal add-on (April and June spot spray)"
                       checked={turfProfile.bermuda_removal === true}
                       disabled={bermudaRemovalSaving || !turfProfile.id}
                       // Turning it ON is only for St. Augustine and Zoysia; an already-enabled switch on any
                       // other grass stays visible so an admin can turn it OFF (the server allows that).
-                      onChange={(e) => { if (!e.target.checked || bermudaRemovalEligibleGrass) saveBermudaRemoval(e.target.checked); }}
+                      onChange={(on) => { if (!on || bermudaRemovalEligibleGrass) saveBermudaRemoval(on); }}
                     />
                     <div className="mt-1 text-ui-caption text-ink-secondary">
                       {!turfProfile.id

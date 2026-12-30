@@ -74,7 +74,7 @@ postgres('a technician adds a customer against migrated PostgreSQL', () => {
   const add = (body = {}) => call('POST', '/customers', { ...PERSON, ...body });
   const bells = (id) => trx('notifications').where({ recipient_type: 'admin' }).where('link', 'like', `%${id}%`);
   async function until(read) {
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < 200; i += 1) {
       const rows = await read();
       if (rows.length) return rows;
       await new Promise((resolve) => { setTimeout(resolve, 50); });

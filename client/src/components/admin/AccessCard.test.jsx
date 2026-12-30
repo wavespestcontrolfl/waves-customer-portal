@@ -14,7 +14,7 @@ const area = (id, label, on = true) => ({ id, label, on });
 const KEY = { id: 'k1', name: 'Default', endsAt: '2027-01-27T17:00:00Z', lastUsedAt: null };
 
 beforeEach(() => {
-  server = { status: 200, phones: [], access: { on: true, changes: true, asksFirst: true, keys: [], areas: [area('money', 'Money'), area('staff', 'Staff', false)] }, sent: [] };
+  server = { status: 200, phones: [], access: { on: true, changes: true, asksFirst: true, keys: [], areas: [area('money', 'Money'), area('staff', 'Staff', false)], connections: [area('stripe', 'Stripe'), area('twilio', 'Twilio', false)] }, sent: [] };
   vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
     const path = String(url).replace('/api/admin', '');
     if (method !== 'GET') server.sent.push([method, path, body ? JSON.parse(body) : null]);
@@ -32,7 +32,8 @@ beforeEach(() => {
     if (method === 'PUT') {
       const change = JSON.parse(body);
       server.access = { ...server.access, ...(change.on === undefined ? {} : { on: change.on }), ...(change.changes === undefined ? {} : { changes: change.changes }), ...(change.asksFirst === undefined ? {} : { asksFirst: change.asksFirst }),
-        areas: server.access.areas.map((row) => (change.areasOff ? { ...row, on: !change.areasOff.includes(row.id) } : row)) };
+        areas: server.access.areas.map((row) => (change.areasOff ? { ...row, on: !change.areasOff.includes(row.id) } : row)),
+        connections: server.access.connections.map((row) => (change.connectionsOff ? { ...row, on: !change.connectionsOff.includes(row.id) } : row)) };
     }
     return reply(server.status, server.access);
   }));
@@ -59,6 +60,15 @@ it('turns one area off and leaves the ones already off alone', async () => {
   fireEvent.click(await screen.findByRole('switch', { name: 'Money' }));
   await waitFor(() => expect(screen.getByRole('switch', { name: 'Money' })).toHaveAttribute('aria-checked', 'false'));
   expect(server.sent).toEqual([['PUT', '/claude-access', { areasOff: ['money', 'staff'] }]]);
+});
+
+it('turns one connection off and leaves the areas and the other connections alone', async () => {
+  render(<AccessCard />);
+  const connections = await screen.findByRole('region', { name: 'Connections' });
+  fireEvent.click(within(connections).getByRole('switch', { name: 'Stripe' }));
+  await waitFor(() => expect(screen.getByRole('switch', { name: 'Stripe' })).toHaveAttribute('aria-checked', 'false'));
+  expect(server.sent).toEqual([['PUT', '/claude-access', { connectionsOff: ['stripe', 'twilio'] }]]);
+  expect(screen.getByRole('switch', { name: 'Money' })).toHaveAttribute('aria-checked', 'true');
 });
 
 it('turns changes off and leaves the look-ups on', async () => {

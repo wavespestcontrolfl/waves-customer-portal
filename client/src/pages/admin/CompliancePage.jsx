@@ -23,6 +23,7 @@ import ActionSlider from "../../components/admin/ActionSlider";
 import { API, ErrorState, StatusBadge, downloadFile, fmtDay, headers, plainWords, useFetch, useKeptFetch, useRecordSender } from "./compliance/complianceShared";
 import SoloClearanceTab from "./compliance/SoloClearanceTab";
 import { CertificateList, CertificatesDialog, CourseHoursDialog } from "./compliance/CertificateRecords";
+import { requestReason } from "../../lib/requestReason";
 
 const APPLICATION_PAGE_SIZE = 25;
 const titleCaseCounty = (value) => String(value || "").split("_").filter(Boolean)
@@ -165,7 +166,7 @@ function ProductLimitsTab({ token }) {
         headers: headers(token),
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      if (!response.ok) throw new Error(requestReason(body.error, response.status));
       if (seq === lookupSeq.current) setResult(body);
     } catch (requestError) {
       console.error(requestError);
@@ -431,7 +432,7 @@ function LicensesTab({ token }) {
       body: JSON.stringify(form),
     });
       // A refusal carries the server's reason (a date it cannot read, a license number too long): show it, not only the status number.
-      if (!response.ok) throw new Error((await response.json().catch(() => ({})))?.error || `HTTP ${response.status}`);
+      if (!response.ok) throw new Error(requestReason((await response.json().catch(() => ({})))?.error, response.status, "PUT"));
       setEditing(null);
       reload();
     } catch (requestError) {

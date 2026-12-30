@@ -10,6 +10,7 @@ import SliderCard from "../../components/dashboard/SliderCard";
 import KeptRoom from "../../components/KeptRoom";
 import { ppcSlides } from "./ppc-slides";
 import { campaignSlides } from "./ppc-campaign-slides";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path) {
@@ -19,7 +20,7 @@ function adminFetch(path) {
       "Content-Type": "application/json",
     },
   }).then((r) => {
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason("", r.status));
     return r.json();
   });
 }

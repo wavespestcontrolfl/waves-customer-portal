@@ -87,10 +87,10 @@ describe('application-limits with pg date columns as JS Date objects', () => {
     expect(applicationLimits.getYearStart(new Date('2026-01-01T04:30:00Z'))).toBe('2025-01-01'); // 23:30 ET Dec 31
 
     // annual_max_apps: 2 prior apps in 2025 must not count toward a Jan 1 2026 application.
-    const product = { id: 'prod-h', name: 'Headway G', moa_group: null, category: 'fungicide' };
+    const product = { id: 'prod-h', name: 'Sample Fungicide', moa_group: null, category: 'fungicide' };
     const limit = {
       id: 'lim-ann', product_id: 'prod-h', match_type: 'product', limit_type: 'annual_max_apps',
-      limit_value: '2.0000', severity: 'hard_block', description: 'Headway: max 2 applications per year.',
+      limit_value: '2.0000', severity: 'hard_block', description: 'Sample Fungicide: max 2 applications per year.',
     };
     const historyQ = chain({ rows: [] });
     db
@@ -117,10 +117,10 @@ describe('application-limits with pg date columns as JS Date objects', () => {
   });
 
   test('(b) min_interval_days: Date-object last application 10 days ago flags when minDays=14', async () => {
-    const product = { id: 'prod-h', name: 'Headway G', moa_group: null, category: 'fungicide' };
+    const product = { id: 'prod-h', name: 'Sample Fungicide', moa_group: null, category: 'fungicide' };
     const limit = {
       id: 'lim-int', product_id: 'prod-h', match_type: 'product', limit_type: 'min_interval_days',
-      limit_value: '14.0000', severity: 'hard_block', description: 'Headway: 14-day minimum retreatment interval.',
+      limit_value: '14.0000', severity: 'hard_block', description: 'Sample Fungicide: 14-day minimum retreatment interval.',
     };
     db
       .mockReturnValueOnce(chain({ first: product }))
@@ -136,10 +136,10 @@ describe('application-limits with pg date columns as JS Date objects', () => {
   });
 
   test('(b2) min_interval_days: first legal ET day before 08:00 ET counts whole calendar days (not blocked)', async () => {
-    const product = { id: 'prod-h', name: 'Headway G', moa_group: null, category: 'fungicide' };
+    const product = { id: 'prod-h', name: 'Sample Fungicide', moa_group: null, category: 'fungicide' };
     const limit = {
       id: 'lim-int', product_id: 'prod-h', match_type: 'product', limit_type: 'min_interval_days',
-      limit_value: '14.0000', severity: 'hard_block', description: 'Headway: 14-day minimum retreatment interval.',
+      limit_value: '14.0000', severity: 'hard_block', description: 'Sample Fungicide: 14-day minimum retreatment interval.',
     };
     db
       .mockReturnValueOnce(chain({ first: product }))
@@ -239,10 +239,10 @@ describe('compliance service with pg date columns as JS Date objects', () => {
   });
 
   test('(b4) min_interval_days: string limit_value ("14.0000") — day 17 yields "approaching" warning, not a block', async () => {
-    const product = { id: 'prod-h', name: 'Headway G', moa_group: null, category: 'fungicide' };
+    const product = { id: 'prod-h', name: 'Sample Fungicide', moa_group: null, category: 'fungicide' };
     const limit = {
       id: 'lim-int', product_id: 'prod-h', match_type: 'product', limit_type: 'min_interval_days',
-      limit_value: '14.0000', severity: 'hard_block', description: 'Headway: 14-day minimum retreatment interval.',
+      limit_value: '14.0000', severity: 'hard_block', description: 'Sample Fungicide: 14-day minimum retreatment interval.',
     };
     db
       .mockReturnValueOnce(chain({ first: product }))
@@ -260,10 +260,10 @@ describe('compliance service with pg date columns as JS Date objects', () => {
   });
 
   test('(b3) min_interval_days: proposedDate as a pg DATE object exactly minDays later is not a violation', async () => {
-    const product = { id: 'prod-h', name: 'Headway G', moa_group: null, category: 'fungicide' };
+    const product = { id: 'prod-h', name: 'Sample Fungicide', moa_group: null, category: 'fungicide' };
     const limit = {
       id: 'lim-int', product_id: 'prod-h', match_type: 'product', limit_type: 'min_interval_days',
-      limit_value: '14.0000', severity: 'hard_block', description: 'Headway: 14-day minimum retreatment interval.',
+      limit_value: '14.0000', severity: 'hard_block', description: 'Sample Fungicide: 14-day minimum retreatment interval.',
     };
     db
       .mockReturnValueOnce(chain({ first: product }))

@@ -17,6 +17,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { etParts, etDateString } from "../../../lib/timezone";
+import { requestReason } from "../../../lib/requestReason";
 
 // Florida sales tax return worksheet (DR-15): the lines
 // of the return for one period, worked out by the server from the books.
@@ -44,7 +45,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw new Error(requestReason(detail, r.status, options.method));
     }
     return r.json();
   });

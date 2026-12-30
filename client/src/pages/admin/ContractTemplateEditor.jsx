@@ -4,7 +4,6 @@ import {
   Button,
   Card,
   CardBody,
-  Checkbox,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -14,6 +13,7 @@ import {
   Input,
   SearchInput,
   Select,
+  SwitchRow,
   Textarea,
 } from "../../components/ui";
 
@@ -60,14 +60,14 @@ function TemplateMetadataCard({ newMode, templateDraft, updateTemplate }) {
           </div>
         </div>
 
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <Field label="Template key">
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <Field label="Template key" className="col-span-2 md:col-span-1">
             <Input value={templateDraft.templateKey || ""} disabled={!newMode} onChange={(event) => updateTemplate("templateKey", event.target.value)} placeholder="service_agreement.residential" />
           </Field>
-          <Field label="Name">
+          <Field label="Name" className="col-span-2 md:col-span-1">
             <Input value={templateDraft.name || ""} onChange={(event) => updateTemplate("name", event.target.value)} />
           </Field>
-          <Field label="Category">
+          <Field label="Category" className="col-span-2 md:col-span-1">
             <Select value={templateDraft.category || "general"} onChange={(event) => updateTemplate("category", event.target.value)}>
               <option value="service_agreement">Service agreement</option>
               <option value="treatment_outline">Treatment outline</option>
@@ -78,7 +78,7 @@ function TemplateMetadataCard({ newMode, templateDraft, updateTemplate }) {
               <option value="general">General</option>
             </Select>
           </Field>
-          <Field label="Status">
+          <Field label="Status" className="col-span-2 md:col-span-1">
             <Select value={templateDraft.status || "active"} onChange={(event) => updateTemplate("status", event.target.value)}>
               <option value="active">Active</option>
               <option value="draft">Draft</option>
@@ -88,17 +88,17 @@ function TemplateMetadataCard({ newMode, templateDraft, updateTemplate }) {
           </Field>
         </div>
 
-        <div className="mt-3 grid gap-3 md:grid-cols-[1fr_1fr_180px]">
+        <div className="mt-3 grid gap-3 md:grid-cols-[1fr_1fr_220px] md:items-end">
           <Field label="Description">
             <Input value={templateDraft.description || ""} onChange={(event) => updateTemplate("description", event.target.value)} />
           </Field>
           <Field label="Tags">
             <Input value={csvFromArray(templateDraft.tags)} onChange={(event) => updateTemplate("tags", arrayFromCsv(event.target.value))} />
           </Field>
-          <Checkbox label="Requires e-sign" checked={templateDraft.requiresSignature !== false} onChange={(event) => updateTemplate("requiresSignature", event.target.checked)} />
+          <SwitchRow label="Requires e-sign" checked={templateDraft.requiresSignature !== false} onChange={(on) => updateTemplate("requiresSignature", on)} />
         </div>
 
-        <div className="mt-3 grid gap-3 md:grid-cols-3">
+        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
           <Field label="Default delivery">
             <Select value={templateDraft.defaultDeliveryChannel || "email"} onChange={(event) => updateTemplate("defaultDeliveryChannel", event.target.value)}>
               <option value="email">Email</option>
@@ -109,7 +109,7 @@ function TemplateMetadataCard({ newMode, templateDraft, updateTemplate }) {
           <Field label="Expires after days">
             <Input type="number" min="1" max="14" value={templateDraft.expireAfterDays || 14} onChange={(event) => updateTemplate("expireAfterDays", event.target.value)} />
           </Field>
-          <Field label="Reminder days">
+          <Field label="Reminder days" className="col-span-2 md:col-span-1">
             <Input value={csvFromArray(templateDraft.reminderScheduleDays || [])} onChange={(event) => updateTemplate("reminderScheduleDays", arrayFromCsv(event.target.value))} placeholder="1, 3, -1" />
           </Field>
         </div>

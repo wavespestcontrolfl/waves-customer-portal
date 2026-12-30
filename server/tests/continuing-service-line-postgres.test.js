@@ -1,5 +1,5 @@
 /**
- * A customer drops one service and keeps another: the text and email name what the kept one costs now (owner
+ * What a customer reads after a cancellation: the finished text and the finished email, on the live templates (owner
  * 2026-12-30). Live Postgres, the real plan readers; only the send itself is a stand-in.
  */
 const mockSend = jest.fn();
@@ -9,6 +9,8 @@ jest.mock('../services/email-template-library', () => ({ ...jest.requireActual('
 
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { countSegments, detectEncoding } = require('../services/messaging/segment-counter');
+const { loadTemplateByKey, renderTemplate } = jest.requireActual('../services/email-template-library');
+const { lintComms } = require('../services/comms-lint');
 const { CANCELLATION_PRICE_BODY } = require('../models/migrations/20261230080000_cancel_confirm_price_sms');
 
 jest.setTimeout(30000); // the first visit price loads the whole schedule route
@@ -57,20 +59,53 @@ maybeDescribe('what a one-service cancel says about the service kept', () => {
   };
   const visit = async (c, offset, price, fields = PEST) => (await db('scheduled_services')
     .insert({ customer_id: c.id, scheduled_date: day(offset), status: 'confirmed', estimated_price: price, ...fields }).returning('*'))[0];
-  const confirm = async (c, result = { scope: ['lawn_care'], remaining: ['pest_control'], tierAfter: 'Bronze' }) => {
-    await sendCancellationConfirmations({ customer: c, request: { id: require('node:crypto').randomUUID(), created_at: new Date() }, result, processed: true });
-    return { text: mockSend.mock.calls[0][0].body, email: mockEmail.mock.calls[0][0].payload.outcome_line };
+  // The email exactly as the customer gets it: the live template filled with what the sender passed.
+  const finishedEmail = async () => {
+    const { template, activeVersion } = await loadTemplateByKey('account.cancellation_received');
+    const { payload } = mockEmail.mock.calls[0][0];
+    const { text, previewText } = renderTemplate({ template, version: activeVersion, payload: { first_name: 'Pat', company_phone: '(941) 297-5749', ...payload } });
+    return { email: text, preview: previewText };
   };
-  const PRICED = 'Your Pest Control service continues at $90 per visit, starting with your next visit.';
+  const confirm = async (c, result = { scope: ['lawn_care'], remaining: ['pest_control'], tierAfter: 'Bronze' }, more = {}) => {
+    await sendCancellationConfirmations({ customer: c, request: { id: require('node:crypto').randomUUID(), created_at: new Date() }, result, processed: true, ...more });
+    const text = mockSend.mock.calls[0][0].body;
+    const { email, preview } = await finishedEmail();
+    // Every message passes the texting and email wording rules.
+    expect(lintComms(text).failures).toEqual([]);
+    expect(lintComms(email, { channel: 'email' }).failures).toEqual([]);
+    expect(email).not.toMatch(/follow up|undefined|\{\{/);
+    return { text, email, preview };
+  };
+  const PRICED = 'Your Pest Control service continues at $90 per application, starting with your next visit.';
 
-  test('billed per visit: the text and the email name the price of each visit', async () => {
+  test('billed per application: the text and the email name the price', async () => {
     const c = await customer({ billing_mode: 'per_application' });
     const root = await visit(c, 10, 90);
     await visit(c, 100, 90, { ...PEST, recurring_parent_id: root.id });
     const { text, email } = await confirm(c);
     expect(text).toContain(`${PRICED} Completed visits are still payable.`);
     expect(text).not.toContain('as before');
-    expect(email).toContain(`${PRICED} It continues under WaveGuard Bronze, and AutoPay stays as it was for it.`);
+    expect(email).toMatch(/Your Lawn Care service is cancelled as of \w+ \d+, \d{4}\. /);
+    expect(email).toContain(`${PRICED}\n\nCompleted visits are still payable.\n\nQuestions, or did not make this request?`);
+  });
+
+  test('two services kept: both prices are named', async () => {
+    const c = await customer({ billing_mode: 'per_application' });
+    await visit(c, 10, 90);
+    await visit(c, 12, 60, MOSQUITO);
+    const line = 'Your Pest Control service continues at $90 per application and Mosquito at $60, starting with your next visit.';
+    const { text, email } = await confirm(c);
+    expect(text).toContain(line);
+    expect(email).toContain(line);
+  });
+
+  test('two services kept and one has no single price: both are named without one', async () => {
+    const c = await customer({ billing_mode: 'per_application' });
+    await visit(c, 10, 90);
+    await visit(c, 12, null, MOSQUITO);
+    const { text, email } = await confirm(c);
+    expect(text).toContain('Your Pest Control and Mosquito services continue. Completed');
+    expect(text + email).not.toContain('$');
   });
 
   test('billed monthly: the text names the monthly price', async () => {
@@ -96,28 +131,46 @@ maybeDescribe('what a one-service cancel says about the service kept', () => {
     }],
     ['a series whose later visits are added at another price', async (c) => { await visit(c, 10, 90, { ...PEST, recurring_template_overrides: JSON.stringify({ anchored_split_per_visit: 81 }) }); }],
     ['no price on the visit', async (c) => { await visit(c, 10, null); }],
-    ['a second service kept', async (c) => { await visit(c, 10, 90); await visit(c, 12, 60, MOSQUITO); }],
     ['a visit already paid for', async (c) => { await visit(c, 10, 90, { ...PEST, prepaid_amount: 90 }); }],
-  ])('%s: no price is named and the message keeps its words', async (_, arrange) => {
+  ])('%s: the service continues, with no price named', async (_, arrange) => {
     const c = await customer({ billing_mode: 'per_application' });
     await arrange(c);
     const { text, email } = await confirm(c);
-    expect(text).toContain('Pest Control continue as before. Completed visits are still payable.');
-    expect(email).toContain('Pest Control continues under WaveGuard Bronze, and AutoPay stays as it was for it.');
+    expect(text).toContain('Your Pest Control service continues. Completed visits are still payable.');
+    expect(email).toContain('Your Pest Control service continues.');
     expect(text + email).not.toContain('$');
   });
 
-  test('a billing type whose prices a tier change does not move keeps the old words', async () => {
+  test('a billing type whose prices a tier change does not move names no price', async () => {
     const c = await customer({ billing_mode: 'per_visit' });
     await visit(c, 10, 90);
-    expect((await confirm(c)).text).toContain('Pest Control continue as before.');
+    expect((await confirm(c)).text).toContain('Your Pest Control service continues. Completed');
+  });
+
+  const FEE = 'A visit already inside its late-cancellation window keeps its scheduled-visit fee.';
+  test.each([
+    ['whole plan', {}, {}, /Your Waves plan is cancelled as of \w+ \d+, \d{4}\. Upcoming visits are off the calendar and autopay is off\./, `Completed visits are still payable. ${FEE}`],
+    ['whole plan, fee waived', { lateFeeWaived: true }, {}, /Your Waves plan is cancelled as of/, 'Completed visits are still payable. Our office waived the scheduled-visit fee.'],
+    ['paid visits still to come', {}, { keptThrough: true, effectiveAt: '2027-03-15T16:00:00Z' },
+      /Your Waves plan is cancelled and won't renew\. Paid visits stay on the calendar through March 15, 2027\. After that, nothing new is scheduled or charged\./, 'Completed visits are still payable.'],
+    ['office finishes by hand', {}, { processed: false }, /We got your cancellation request\. A team member will confirm what has stopped within 1 business day\./, null],
+  ])('%s: the email leads with what happened', async (_, result, more, news, owed) => {
+    const c = await customer({ billing_mode: 'per_application' });
+    const { email, preview } = await confirm(c, result, more);
+    expect(email).toMatch(news);
+    expect(preview).toMatch(news);
+    if (owed) expect(email).toContain(`\n\n${owed}\n\n`);
+    else expect(email).not.toContain('payable');
   });
 });
 
-test('the text stays within two segments with a long name, date and service', () => {
-  const text = CANCELLATION_PRICE_BODY.replace('{first_name}', 'Christopher-Alexander').replace('{service}', 'Termite Bait')
-    .replace('{effective_date}', 'September 30, 2026')
-    .replace('{continuing_line}', 'Your Tree & Shrub service continues at $1,112.50 per visit, starting with your next visit.');
+test.each([
+  'Your Tree & Shrub service continues at $1112.50 per application, starting with your next visit.',
+  'Your Tree & Shrub service continues at $112.50 per application and Termite Bait at $112.50, starting with your next visit.',
+  'Your Pest Control, Tree & Shrub, Mosquito, and Termite Bait services continue.',
+])('the text stays within two segments: %s', (line) => {
+  const text = CANCELLATION_PRICE_BODY.replace('{first_name}', 'Christopher-Alexander').replace('{service}', 'Lawn Care')
+    .replace('{effective_date}', 'September 30, 2026').replace('{continuing_line}', line);
   expect(detectEncoding(text).encoding).toBe('GSM_7');
   expect(countSegments(text).segmentCount).toBeLessThanOrEqual(2);
 });

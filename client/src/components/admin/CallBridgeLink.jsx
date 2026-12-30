@@ -10,6 +10,7 @@ import { bridgeCall, captureDialogSession, showAdminDialog } from "./showAdminDi
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const DEFAULT_FROM = "+19412975749";
@@ -32,7 +33,7 @@ function buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId
 // A timeout or a provider error can arrive after the phone starts ringing.
 export function callFailureMessage({ status, message, rejected } = {}) {
   if (rejected || (status >= 400 && status < 500 && status !== 408 && status !== 429)) {
-    return "Call failed: " + (message || `HTTP ${status}`);
+    return "Call failed: " + requestReason(message, status, "POST");
   }
   return "We could not confirm the call. Check your phone before trying again.";
 }

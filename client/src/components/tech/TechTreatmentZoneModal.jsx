@@ -38,6 +38,7 @@ import {
   unrotatePointAboutCenter,
   exportMapPng,
 } from './treatmentZoneSpray';
+import { requestReason } from '../../lib/requestReason';
 
 // Below this, the home already reads square — don't churn the frame. Radians.
 const ALIGN_MIN_ANGLE = (4 * Math.PI) / 180;
@@ -508,7 +509,7 @@ export default function TechTreatmentZoneModal({
         body: fd,
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, 'POST'));
       savedOnceRef.current = true;
       setSaveState('saved');
       setExisting(data.treatmentZone || null);

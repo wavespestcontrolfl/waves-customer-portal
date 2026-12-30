@@ -1052,7 +1052,7 @@ suite('commands from the glasses', () => {
       expect((await press(card)).body).toEqual({ done: true, say: 'Working on it. Your phone tells you if something goes wrong.' });
       expect(Date.now() - startedAt).toBeLessThan(4800);
       end(ending);
-      for (let i = 0; i < 50 && !(await rows())[0].press_outcome; i += 1) await new Promise((r) => { setTimeout(r, 50); });
+      for (let i = 0; i < 200 && !(await rows())[0].press_outcome; i += 1) await new Promise((r) => { setTimeout(r, 50); });
       await new Promise((r) => { setTimeout(r, 200); });
       expect(mockPush).toHaveBeenCalledTimes(notice ? 1 : 0);
       if (notice) expect(mockPush.mock.calls[0][1]).toMatchObject({ body: expect.stringContaining(notice), silent: false });

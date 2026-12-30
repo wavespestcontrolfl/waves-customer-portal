@@ -208,6 +208,11 @@ Deliberate palette forks (do not "fix"):
   family are semantic sets, not drift.
 - **GoogleProfilesCard** Roboto and Stripe iframe font stacks stay literal.
 
+## Product pictures (owner 2026-12-30)
+
+A product picture on a customer page is one of our own, cut out, so the page's or card's color shows behind it.
+Never a white box ([decision](decisions/2026-12-30-no-white-box-behind-a-product.md)).
+
 ## Primitives
 
 - `docButton('primary'|'chip')` — THE document button (border-box,

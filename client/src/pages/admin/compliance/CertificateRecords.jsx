@@ -9,6 +9,7 @@ import {
 import ActionSlider from "../../../components/admin/ActionSlider";
 import { etDateString } from "../../../lib/timezone";
 import { API, ErrorState, StatusBadge, fmtDay, headers, useFetch, useRecordSender } from "./complianceShared";
+import { requestReason } from "../../../lib/requestReason";
 
 const DOCUMENTS = "/api/admin/timetracking/documents";
 const KINDS = [
@@ -88,7 +89,7 @@ function ProofPicker({ token, technician, documents, value, onChange, uploading,
       body.append("technicianId", technician.id);
       const response = await fetch(`${DOCUMENTS}/upload`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
       const saved = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(saved.error || `HTTP ${response.status}`);
+      if (!response.ok) throw new Error(requestReason(saved.error, response.status, "POST"));
       setUploaded((current) => [saved, ...current]);
       onChange(saved.id);
     } catch (requestError) {

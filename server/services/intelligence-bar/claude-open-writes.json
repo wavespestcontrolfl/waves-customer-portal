@@ -135,7 +135,7 @@
   {"method":"POST","endpoint":"/admin/call-recordings/calls/:id/adopt-recording","fields":[]},
   {"method":"POST","endpoint":"/admin/call-recordings/calls/:id/commitments","fields":["commitment","commitments","forEach"]},
   {"method":"PUT","endpoint":"/admin/call-recordings/calls/:id/customer","fields":["customer_id"]},
-  {"method":"PATCH","endpoint":"/admin/call-recordings/commitments/:id","fields":["action","commitment","commitments","customer_id","expected_at","forEach","note"]},
+  {"method":"PATCH","endpoint":"/admin/call-recordings/commitments/:id","fields":["action","commitment","commitments","customer_id","customer_told","due_at","ending","expected_at","forEach","note"]},
   {"method":"POST","endpoint":"/admin/call-recordings/live/:id/book","fields":[]},
   {"method":"POST","endpoint":"/admin/call-recordings/live/:id/estimate/:estimateId/send","fields":[]},
   {"method":"POST","endpoint":"/admin/call-recordings/live/:id/hold","fields":[]},

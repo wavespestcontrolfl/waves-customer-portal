@@ -83,7 +83,7 @@ describe('movement history', () => {
   it('a failed read says so and offers Retry, never "no movements"', async () => {
     replies.movements = () => response({}, 503);
     await openProduct();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load movement history: HTTP 503');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load movement history: The server had a problem. Try again.');
     expect(screen.queryByText('No inventory movements yet.')).not.toBeInTheDocument();
     replies.movements = () => response({ movements: [movement(1)] });
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));

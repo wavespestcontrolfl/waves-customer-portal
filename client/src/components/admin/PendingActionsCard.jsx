@@ -20,6 +20,7 @@
 import { Button } from "../ui/Button";
 import { ASK_AGAIN, Countdown, NO_ANSWER, NO_OUTCOME, PlainCard, SavedRecord, showsPlain } from "./PlainActionCard";
 import { useEffect, useRef, useState } from "react";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -32,7 +33,7 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async (r) => {
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.error || body.message || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(body.error || body.message, r.status, options.method));
     return body;
   });
 }

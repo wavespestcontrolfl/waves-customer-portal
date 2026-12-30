@@ -46,11 +46,13 @@ import ReturnTab from "./tax/ReturnTab";
 import SalesTaxTab from "./tax/SalesTaxTab";
 import Form1099Tab from "./tax/Form1099Tab";
 import { EditEquipment, EditTrip } from "./tax/TaxRecordDialogs";
+import AssetForm from "./tax/AssetForm";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 import KeptRows from "../../components/admin/KeptRows";
 import KeptRoom from "../../components/KeptRoom";
 import useKeptRead from "../../hooks/useKeptRead";
 import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+import { midSentence, requestReason } from "../../lib/requestReason";
 
 const ANY_WIDTH = { anyWidth: true };
 
@@ -126,7 +128,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw Object.assign(new Error(detail || `HTTP ${r.status}`), { status: r.status });
+      throw Object.assign(new Error(requestReason(detail, r.status, options.method)), { status: r.status });
     }
     return r.json();
   });
@@ -591,239 +593,16 @@ export function EquipmentTab() {
         </MobileCreateAction>
       </div>
       {showAdd && (
-        <MobileInlineFormReveal><div
-          style={{
-            background: "var(--surface-hover)",
-            border: "1px solid var(--border-strong)",
-            borderRadius: 10,
-            padding: 14,
-            marginBottom: 12,
-            display: "flex",
-            gap: 8,
-            flexWrap: "wrap",
-            alignItems: "end",
-          }}
-        >
-          {" "}
-          <div>
-            <Field label="Name *" className="min-w-0">
-              <Input
-                value={form.name}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    name: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 180,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            <Field label="Make and model" className="min-w-0">
-              <Input
-                value={form.makeModel}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    makeModel: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            {" "}
-            <Field label="Category" className="min-w-0">
-              <Select
-                value={form.assetCategory}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    assetCategory: e.target.value,
-                    // Vehicles are 5-year MACRS property — default the life so a
-                    // vehicle isn't silently created on the 7-year table.
-                    usefulLifeYears:
-                      e.target.value === "vehicle" ? "5" : f.usefulLifeYears,
-                  }))
-                }
-                style={{
-                  minWidth: 100,
-                }}
-                disabled={!!pendingAction}
-              >
-                {" "}
-                <option value="vehicle">Vehicle</option>
-                <option value="equipment">Equipment</option>
-                <option value="tool">Tool</option>
-                <option value="technology">Technology</option>{" "}
-              </Select>
-            </Field>
-          </div>{" "}
-          <div>
-            <Field label="Purchase date *" className="min-w-0">
-              <Input
-                type="date"
-                value={form.purchaseDate}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    purchaseDate: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            <Field label="Cost *" className="min-w-0">
-              <Input
-                type="number"
-                step="0.01"
-                value={form.purchaseCost}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    purchaseCost: e.target.value,
-                  }))
-                }
-                style={{
-                  width: 90,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div>
-            {" "}
-            <Field label="Method" className="min-w-0">
-              <Select
-                value={form.depreciationMethod}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    depreciationMethod: e.target.value,
-                  }))
-                }
-                style={{
-                  minWidth: 110,
-                }}
-                disabled={!!pendingAction}
-              >
-                {" "}
-                <option value="section_179">Section 179</option>
-                <option value="MACRS">MACRS</option>
-                <option value="SL">Straight line</option>
-                <option value="bonus_100">100% bonus</option>{" "}
-              </Select>
-            </Field>
-          </div>{" "}
-          {(form.depreciationMethod === "MACRS" ||
-            form.assetCategory === "vehicle") && (
-            <div>
-              {" "}
-              <Field label="Recovery life" className="min-w-0">
-                <Select
-                  value={form.usefulLifeYears}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      usefulLifeYears: e.target.value,
-                    }))
-                  }
-                  style={{
-                    minWidth: 90,
-                  }}
-                  disabled={!!pendingAction}
-                >
-                  {" "}
-                  <option value="3">3-year</option>
-                  <option value="5">5-year</option>
-                  <option value="7">7-year</option>{" "}
-                </Select>
-              </Field>
+        <MobileInlineFormReveal>
+          <AssetForm form={form} set={(patch) => setForm((f) => ({ ...f, ...patch }))} busy={!!pendingAction}>
+            {/* beside Save: the top of the tab is off the phone screen from here */}
+            {actionError && <ActionFeedback error className="whitespace-pre-wrap">{actionError}</ActionFeedback>}
+            <div className="flex gap-2">
+              <Button onClick={handleAdd} type="button" variant="primary" className="min-w-11" disabled={!!pendingAction} loading={pendingAction === "handleAdd"}>Save</Button>
+              <Button onClick={() => setShowAdd(false)} type="button" variant="ghost" className="min-w-11" disabled={!!pendingAction}>Cancel</Button>
             </div>
-          )}{" "}
-          {form.assetCategory === "vehicle" && (
-            <div>
-              {" "}
-              <Field label="Business use %" className="min-w-0">
-                <Input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={form.businessUsePct}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      businessUsePct: e.target.value,
-                    }))
-                  }
-                  style={{
-                    width: 90,
-                  }}
-                  disabled={!!pendingAction}
-                />
-              </Field>
-            </div>
-          )}{" "}
-          {form.assetCategory === "vehicle" && (
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-              className="ui-choice-label"
-            >
-              <Checkbox
-                type="checkbox"
-                checked={form.luxuryAutoExempt}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    luxuryAutoExempt: e.target.checked,
-                  }))
-                }
-                disabled={!!pendingAction}
-              />
-              §280F-exempt (heavy, &gt;6,000 lb)
-            </label>
-          )}{" "}
-          {/* beside Save: the top of the tab is off the phone screen from here */}
-          {actionError && <ActionFeedback error className="w-full whitespace-pre-wrap">{actionError}</ActionFeedback>}
-          <Button
-            onClick={handleAdd}
-            type="button"
-            variant="primary"
-            className="min-w-11"
-            disabled={!!pendingAction}
-            loading={pendingAction === "handleAdd"}
-          >
-            Save
-          </Button>{" "}
-          <Button
-            onClick={() => setShowAdd(false)}
-            type="button"
-            variant="ghost"
-            className="min-w-11"
-            disabled={!!pendingAction}
-          >
-            Cancel
-          </Button>{" "}
-        </div></MobileInlineFormReveal>
+          </AssetForm>
+        </MobileInlineFormReveal>
       )}
       <TaxRows read={read} what="equipment">
       {equipment.some((e) => e.active) && (
@@ -2095,7 +1874,7 @@ function MileageTotals({ read }) {
             fontSize: 14,
           }}
         >
-          Couldn't load mileage totals ({read.error.message}). YTD figures are unknown,
+          Couldn't load mileage totals ({midSentence(read.error.message)}). YTD figures are unknown,
           not zero.
         </div>
       )}
@@ -2616,7 +2395,7 @@ function ExportsTab() {
             Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
           },
         });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        if (!resp.ok) throw new Error(requestReason("", resp.status));
         const blob = await resp.blob();
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -4214,7 +3993,7 @@ export function BankImportTab() {
                               .catch((error) =>
                                 setNotice({
                                   error: true,
-                                  text: `Could not load matching candidates: ${error.message}. Choose the load-more option to retry.`,
+                                  text: `Could not load matching candidates: ${midSentence(error.message)}. Choose the load-more option to retry.`,
                                 }),
                               );
                             return;
@@ -4311,7 +4090,7 @@ export function BankImportTab() {
                               .catch((error) =>
                                 setNotice({
                                   error: true,
-                                  text: `Could not load matching candidates: ${error.message}. Choose the load-more option to retry.`,
+                                  text: `Could not load matching candidates: ${midSentence(error.message)}. Choose the load-more option to retry.`,
                                 }),
                               );
                             return;
@@ -4329,7 +4108,7 @@ export function BankImportTab() {
                               .catch((error) =>
                                 setNotice({
                                   error: true,
-                                  text: `Could not load matching candidates: ${error.message}. Choose the load-more option to retry.`,
+                                  text: `Could not load matching candidates: ${midSentence(error.message)}. Choose the load-more option to retry.`,
                                 }),
                               );
                             return;

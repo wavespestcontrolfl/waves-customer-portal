@@ -4,6 +4,7 @@ import AdminLink from "./AdminLink";
 import { ActionFeedback, Badge, Button, Card } from "../ui";
 import { SourceLabel } from "./brandMarks";
 import { formatETDateTime } from "../../lib/timezone";
+import { requestReason } from "../../lib/requestReason";
 
 // Ads -> Dashboard: read-only "Ad health" card. Shows whether each Google
 // campaign serves (and why not), ad disapprovals, conversion uploads with
@@ -400,7 +401,7 @@ export default function AdsHealthCard() {
       try {
         const res = await fetch(`${API_BASE}/admin/ads/health`, { headers: authHeaders() });
         if (cancelled) return;
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(requestReason("", res.status));
         const body = await res.json();
         // Anything that is not the documented shape counts as off, never a crash.
         if (!body || typeof body !== "object" || !body.google) return setState("off");

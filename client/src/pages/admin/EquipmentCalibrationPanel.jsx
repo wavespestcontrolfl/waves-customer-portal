@@ -4,6 +4,7 @@ import { Fragment, useState, useEffect, useCallback, useRef } from "react";
 import { ChevronRight } from "lucide-react";
 import PestBandTests from "./PestBandTests";
 import { etDateString, etDatetimeLocalToISO, formatETDate } from "../../lib/timezone";
+import { requestReason } from "../../lib/requestReason";
 // admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -18,7 +19,7 @@ function adminFetch(path, options = {}) {
     const body = await r.json().catch(() => ({}));
     // A refused entry names the number that is wrong in `details`: show it.
     const details = Array.isArray(body.details) ? body.details.join("; ") : "";
-    if (!r.ok) throw new Error([body.error || `HTTP ${r.status}`, details].filter(Boolean).join(": "));
+    if (!r.ok) throw new Error([requestReason(body.error, r.status, options.method), details].filter(Boolean).join(": "));
     return body;
   });
 }

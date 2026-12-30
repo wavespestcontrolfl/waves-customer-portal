@@ -6,6 +6,7 @@ import KeptRows from "../../components/admin/KeptRows";
 import useKeptRead from "../../hooks/useKeptRead";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDateOnly } from "../../lib/timezone";
+import { requestReason } from "../../lib/requestReason";
 
 // Current customers with a pool permit in the last 12 months (admin only, read only). Nothing here is sent to anyone.
 
@@ -13,7 +14,7 @@ async function readPoolCustomers() {
   const res = await adminFetch("/admin/prospects/pool-customers");
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw Object.assign(new Error(body.error || `HTTP ${res.status}`), { status: res.status });
+    throw Object.assign(new Error(requestReason(body.error, res.status)), { status: res.status });
   }
   return res.json().catch(() => { throw new Error("The answer could not be read."); });
 }

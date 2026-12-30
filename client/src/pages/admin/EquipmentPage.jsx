@@ -18,6 +18,7 @@ import ItemFinds from "./InventoryItemFinds";
 import useKeptRead from "../../hooks/useKeptRead";
 import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import "./inventoryCompact.css";
+import { midSentence, requestReason } from "../../lib/requestReason";
 // admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
@@ -33,7 +34,7 @@ function adminFetch(path, options = {}) {
     if (!r.ok) {
       // The server's refusal says what to do (resolve the alert, reload, move riders): show it.
       const body = await r.json().catch(() => ({}));
-      throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { status: r.status });
+      throw Object.assign(new Error(requestReason(body?.error, r.status, options.method)), { status: r.status });
     }
     return r.json();
   });
@@ -779,7 +780,7 @@ function JobCostTab() {
   if (!summaryRead.answered || !listRead.answered) return <PhoneListLoading>Loading job costs…</PhoneListLoading>;
   return <div>
       {readError && <ActionFeedback error onRetry={retry} className="mb-3">
-          Could not refresh job cost summary: {readError}. Showing previously loaded figures.
+          Could not refresh job cost summary: {midSentence(readError)}. Showing previously loaded figures.
         </ActionFeedback>}
       <HoldUntilFresh held={summaryRead.loading}>
       {summary && <JobCostTotals summary={summary} />}

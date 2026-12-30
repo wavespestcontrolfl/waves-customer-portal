@@ -7,6 +7,7 @@ import { OpenRow, RowCard } from '../protocols/SheetRows';
 import { SignatureName } from '../staffDocuments/FormParts';
 import { signedNameValid } from '../staffDocuments/common';
 import { ActionFeedback, Button, UiSurface } from '../ui';
+import { requestReason } from '../../lib/requestReason';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -29,7 +30,7 @@ async function timecard(path, options = {}) {
     ...options, headers: { Authorization: `Bearer ${getAdminAuthToken()}`, ...(options.body && { 'Content-Type': 'application/json' }) },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(requestReason(data.error, res.status, options.method)), { status: res.status });
   return data;
 }
 

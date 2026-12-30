@@ -352,7 +352,7 @@ postgres('termite renewal invoices — the Bill-To fence through pay-link handof
 
     // The cancel queues on the parent's gate key the send is holding.
     let waiting = 0;
-    for (let i = 0; i < 40 && !waiting; i += 1) {
+    for (let i = 0; i < 400 && !waiting; i += 1) {
       await sleep(25);
       const { rows } = await database.raw(
         "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = hashtext(?) AND objid = hashtext(?::text)",

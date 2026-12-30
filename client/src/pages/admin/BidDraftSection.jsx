@@ -9,7 +9,7 @@ import PdfViewer from "../../components/PdfViewer";
 import { adminFetch } from "../../lib/adminFetch";
 import { dueText } from "./bidWords";
 
-// An open bid's draft: Draft reads the bid's PDFs (one paid read per tap), then Missing, Answers and Rules show what the
+// An open bid's draft: Draft reads the bid's emails and files (one paid read per tap), then Missing, Answers and Rules show what the
 // agency asks for, each with its page. The server fills answers from signed-off kit items only. Nothing here is sent.
 
 const POLL_MS = 4000;
@@ -26,10 +26,13 @@ async function draftApi(bidId, path = "", options = {}) {
   return body;
 }
 
+const fileText = (name) => name.replace(/^(Email, .*)\.txt$/, "$1");
+
 // "p. 9" is a page of the main document (the longest file); a page of any other file carries that file's name.
 function pageText(entry, documents) {
-  if (!entry.page) return "";
   const file = documents[entry.document - 1];
+  if (file?.words) return fileText(file.name); // an email, a Word or an Excel file has no pages of its own
+  if (!entry.page) return "";
   const main = documents.every((doc) => doc === file || (doc.pages || 0) < (file.pages || 0));
   return main ? `p. ${entry.page}` : `${file.name.replace(/\.pdf$/i, "")} p. ${entry.page}`;
 }
@@ -193,7 +196,7 @@ function DraftTabs({ draft, busy, onWrite, onSave, onDirty }) {
   );
 }
 
-// The files the next Draft would read: the bid's emailed PDFs, less any taken off, and the ones just added.
+// The files the next Draft would read: the bid's emails and files, less any taken off, and the ones just added.
 function useFiles(draft) {
   const [added, setAdded] = useState([]);
   const [removed, setRemoved] = useState([]);
@@ -206,6 +209,7 @@ function useFiles(draft) {
     due: !draft.missing || draft.status === "failed" || added.length > 0 || unread,
     add: (list) => setAdded((cur) => [...cur, ...list]),
     drop: (file) => setAdded((cur) => cur.filter((entry) => entry !== file)),
+    unreadable: draft.unreadable || [],
     remove: (id) => setRemoved((cur) => [...cur, id]),
     clear: () => setAdded([]),
   };
@@ -221,15 +225,16 @@ function DraftFiles({ files, reading, busy, unsaved, onDraft }) {
       <div className="mb-3 flex gap-2">
         {files.due && count > 0 && <Button disabled={busy || unsaved} onClick={onDraft}>Draft</Button>}
         <Button disabled={busy} onClick={() => input.current.click()}>Add files</Button>
-        <input ref={input} type="file" accept="application/pdf,.pdf" multiple aria-label="Bid files" className="hidden" onChange={(event) => { files.add(Array.from(event.target.files || [])); event.target.value = ""; }} />
+        <input ref={input} type="file" accept="application/pdf,.pdf,.docx,.xlsx,.txt,.csv" multiple aria-label="Bid files" className="hidden" onChange={(event) => { files.add(Array.from(event.target.files || [])); event.target.value = ""; }} />
       </div>
       {files.due && count > 0 && (
         <ul className="m-0 mb-3 list-none p-0">
-          {files.emailed.map((file) => <FileRow key={file.id} name={file.name} onRemove={() => files.remove(file.id)} />)}
+          {files.emailed.map((file) => <FileRow key={file.id} name={fileText(file.name)} onRemove={() => files.remove(file.id)} />)}
           {files.added.map((file, index) => <FileRow key={`${file.name}-${index}`} name={file.name} onRemove={() => files.drop(file)} />)}
         </ul>
       )}
       {files.due && count > 0 && files.lost.length > 0 && <p className="mb-3 text-ui-body text-warn-fg">Add {files.lost.map((doc) => doc.name).join(", ")} again, or the new draft leaves it out.</p>}
+      {files.due && files.unreadable.length > 0 && <p className="mb-3 break-words text-ui-body text-warn-fg">Draft cannot open {files.unreadable.join(", ")}. Add {files.unreadable.length > 1 ? "them as PDFs" : "it as a PDF"}.</p>}
     </>
   );
 }

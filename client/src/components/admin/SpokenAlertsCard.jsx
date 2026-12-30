@@ -5,6 +5,7 @@ import { Button, Switch } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETTime } from "../../lib/timezone";
 import { RECEIPTS_SAVED_EVENT } from "../../native/wavesAdminPush";
+import { requestReason } from "../../lib/requestReason";
 
 const TOPIC = {
   way_in: "getting in", bill: "a bill or a price", pet: "a pet", work: "the work", time: "the time", about_photo: "a photo",
@@ -42,8 +43,8 @@ function linesOf(items) {
   return [...byName].map(([who, phrases]) => `${who}: ${phrases.join(", ")}`);
 }
 
-function saved(response) {
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+function saved(response, method) {
+  if (!response.ok) throw new Error(requestReason("", response.status, method));
   return response.json();
 }
 
@@ -92,7 +93,7 @@ export default function SpokenAlertsCard() {
     setBusy(true);
     setError("");
     try {
-      await saved(await send());
+      await saved(await send(), "POST");
       setState(apply);
       load().catch(() => {});
     } catch {

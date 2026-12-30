@@ -97,6 +97,10 @@ environment that carries the row (prod does), **editing
   do not add a floor without an owner ruling. The owner-set one-time list
   minimums stay live and re-apply after the 15% recurring-customer perk
   (mosquito $199, `ONE_TIME.mosquito.floor`, owner 2026-10-25).
+
+  Retired 2026-11-29 (#8920): raising the lawn LIST price to reach the $55
+  minimum, for new quotes.
+
 - **One-time mosquito ladder** (owner 2026-10-25): starts at $199 and each
   extra 5,000 sq ft adds a little less than the one before. Keep the
   per-segment slope non-increasing, over-acre step included, when repricing.

@@ -20,6 +20,7 @@ import {
   THead,
   TR,
 } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 // Cost cards (GATE_TECH_COST_RATES). Lives on Settings > Operating costs. The
 // server answers { enabled: false } while the gate is off, and then nothing here
@@ -40,7 +41,7 @@ function adminFetch(path, options = {}) {
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
-      const err = new Error(data?.error || `Request failed (${r.status})`);
+      const err = new Error(requestReason(data?.error, r.status, options.method));
       err.status = r.status;
       throw err;
     }

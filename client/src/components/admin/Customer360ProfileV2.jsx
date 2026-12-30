@@ -3084,7 +3084,7 @@ function AdminAutopayPanelV2({
       },
     })
       .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if (!r.ok) throw new Error(requestReason("", r.status));
         return r.json();
       })
       .then((d) => {

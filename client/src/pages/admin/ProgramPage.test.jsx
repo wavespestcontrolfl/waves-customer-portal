@@ -43,7 +43,7 @@ it('opens on this month, and a tap on another month shows it and keeps it in the
   expect(await screen.findByText('Velista')).toBeInTheDocument();
   expect(screen.getByRole('tab', { name: 'Dec' })).toHaveAttribute('aria-selected', 'true');
   fireEvent.click(screen.getByRole('tab', { name: 'Mar' }));
-  expect(screen.getByText('Dimension 2EW')).toBeInTheDocument();
+  expect(screen.getByText('Quali-Pro Dithiopyr 2EW (or Dimension 2EW)')).toBeInTheDocument();
   expect(screen.getByText('Pre-emergent. Mature, dense lawns only')).toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent('month=Mar');
   expect(adminFetch).toHaveBeenCalledTimes(1);
@@ -51,7 +51,7 @@ it('opens on this month, and a tap on another month shows it and keeps it in the
 
 it('a service with no months opens on its first visit, with the cheaper generic named first', async () => {
   show('&month=Mar');
-  await screen.findByText('Dimension 2EW');
+  await screen.findByText('Quali-Pro Dithiopyr 2EW (or Dimension 2EW)');
   fireEvent.click(screen.getByRole('button', { name: 'Pest' }));
   expect(screen.getByRole('tab', { name: 'Regular' })).toHaveAttribute('aria-selected', 'true');
   fireEvent.click(screen.getByText('Navigator SC (or Taurus)'));

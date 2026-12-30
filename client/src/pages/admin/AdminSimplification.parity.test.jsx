@@ -98,7 +98,7 @@ describe("preserved Settings and diagnostic capabilities", () => {
   it("keeps a failed runtime read visible with its retry action", async () => {
     failure = "/tool-health?";
     mount(<ToolHealthPage />);
-    expect(await screen.findByText("Failed to load: HTTP 503")).toBeInTheDocument();
+    expect(await screen.findByText("Failed to load: The server had a problem. Try again.")).toBeInTheDocument();
     failure = null;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Synthetic runtime failure")).toBeInTheDocument();

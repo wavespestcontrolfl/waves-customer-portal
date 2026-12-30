@@ -25,7 +25,7 @@ suite('the Claude key', () => {
   const works = async (token) => (await rpc(token, 'ping')).status;
 
   beforeAll(async () => {
-    Object.assign(process.env, { NODE_ENV: 'test', JWT_SECRET: crypto.randomBytes(32).toString('hex'), GATE_MCP_ADMIN_READ: 'true', GATE_IB_PLATFORM: 'true', GATE_IB_GENERAL_READ: 'true',
+    Object.assign(process.env, { NODE_ENV: 'test', JWT_SECRET: crypto.randomBytes(32).toString('hex'), GATE_MCP_ADMIN_READ: 'true', GATE_IB_PLATFORM: 'true', GATE_IB_GENERAL_READ: 'true', GATE_IB_REFUND_PAYMENT: 'true', GATE_IB_SOCIAL_POST: 'true',
       IB_FULL_ACCESS_EMAILS: `owner-${owner.slice(0, 8)}@synthetic.test` });
     db = require('../models/db');
     jwt = require('jsonwebtoken');
@@ -74,6 +74,23 @@ suite('the Claude key', () => {
     expect(names.filter((name) => !asks.includes(name) && (ActionRegistry.actions.get(name).kind !== 'read' || ActionRegistry.actions.get(name).approval !== null))).toEqual([]);
     expect(await lookUp(key, 'refund_payment', { payment_id: 'x' })).toEqual({ error: 'unknown tool: refund_payment' });
     expect((await send('GET', '/api/admin/claude-access', key)).status).toBe(401);
+  });
+
+  test('a connection that is off closes its tools, its changes and nothing else, and saving areas leaves it off', async () => {
+    const key = await makeKey();
+    const { connections } = (await send('PUT', '/api/admin/claude-access', staff(), { connectionsOff: ['stripe', 'linkedin'] })).body;
+    expect(connections.filter((one) => !one.on).map((one) => one.label)).toEqual(['LinkedIn', 'Stripe']);
+    await send('PUT', '/api/admin/claude-access', staff(), { areasOff: [] });
+    const names = await tools(key);
+    expect(names).not.toContain('get_stripe_balance');
+    expect(names).toEqual(expect.arrayContaining(['query_customers', 'get_railway_status']));
+    expect((await rpc(key, 'tools/call', { name: 'get_stripe_balance', arguments: {} })).body.result?.content?.[0]?.text || '').not.toContain('available');
+    const ask = (change, input) => lookUp(key, 'suggest_change', { change, input, why: 'Synthetic check' });
+    expect(await ask('refund_payment', {})).toEqual({ error: 'Stripe is off for Claude in Settings > Access.', code: 'area_off' });
+    expect((await ask('post_to_social', { text: 'Synthetic', places: ['linkedin'] })).error).toBe('LinkedIn is off for Claude in Settings > Access.');
+    expect((await ask('post_to_social', { text: 'Synthetic', places: ['facebook'] })).code).not.toBe('area_off');
+    await send('PUT', '/api/admin/claude-access', staff(), { connectionsOff: [] });
+    expect(await tools(key)).toContain('get_stripe_balance');
   });
 
   test('a claude key cannot turn itself back on or change its areas', async () => {
@@ -181,6 +198,7 @@ suite('the Claude key', () => {
 
   test('refuses an area that does not exist', async () => {
     expect((await send('PUT', '/api/admin/claude-access', staff(), { areasOff: ['everything'] })).status).toBe(400);
+    expect((await send('PUT', '/api/admin/claude-access', staff(), { connectionsOff: ['money'] })).status).toBe(400);
     expect((await send('PUT', '/api/admin/claude-access', staff(), { on: 'yes' })).status).toBe(400);
   });
 });

@@ -23,14 +23,14 @@ const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { gsmSafeName } = require('./messaging/gsm-normalize');
 const { renderSmsTemplate, renderRequiredSmsTemplate } = require('./sms-template-renderer');
 const AccountMembershipEmail = require('./account-membership-email');
-const { continuingService } = require('./continuing-service-line');
+const { continuingServiceLine } = require('./continuing-service-line');
 
 // Open-balance copy (owner 2026-10-30): when the customer still owes money
 // for completed visits, a whole-plan or end-of-coverage confirmation names
 // the amount and links the pay page instead of the generic "Completed visits
 // are still payable." Each base template has its own balance twin.
-// A one-service cancel has a price twin instead (owner 2026-12-30): it names
-// what the kept service costs now (continuing-service-line.js). A twin renders
+// A one-service cancel has a price twin instead (owner 2026-12-30): it says
+// what continues and at what price (continuing-service-line.js). A twin renders
 // only when its line applies; a missing, inactive or edited-away twin falls
 // back to the base copy.
 const TWIN_TEMPLATES = Object.freeze({
@@ -139,7 +139,7 @@ async function sendCancellationConfirmations({
   // Term-keyed send-once applies ONLY to the end-of-term class: scoped,
   // immediate and received sends stay request-keyed.
   const termKeyed = !!(keptThrough && prepayTermId && termEpisodeKey && smsTemplateKey === 'service_cancellation_end_of_term_confirmation');
-  const kept = await continuingService(customer.id, result);
+  const continuingLine = await continuingServiceLine(customer.id, result);
   let smsSent = false;
   let emailSent = false;
   // Definitive POLICY refusals (opt-out, landline, suppression, hard
@@ -184,7 +184,7 @@ async function sendCancellationConfirmations({
       effective_date: etDisplayDate(effectiveAt || request.created_at),
       ...(scopedProcessed ? {
         service: result.scope.map(familyLabelOf).join(' and '),
-        remaining: kept.remaining.map(familyLabelOf).join(' and ') || 'your other services',
+        remaining: (result.remaining || []).map(familyLabelOf).join(' and ') || 'your other services',
       } : {}),
     };
     const renderContext = {
@@ -193,7 +193,7 @@ async function sendCancellationConfirmations({
       entity_id: request.id,
     };
     const twin = TWIN_TEMPLATES[smsTemplateKey];
-    const twinVars = twin && customer.phone ? await twin.vars(customer.id, kept.line) : null;
+    const twinVars = twin && customer.phone ? await twin.vars(customer.id, continuingLine) : null;
     const body = (twinVars && await renderSmsTemplate(twin.key, { ...smsVars, ...twinVars }, renderContext, {
       requiredVars: require('../routes/admin-sms-templates').REQUIRED_TEMPLATE_PLACEHOLDERS[twin.key],
     })) || await renderRequiredSmsTemplate(smsTemplateKey, smsVars, renderContext);
@@ -267,9 +267,7 @@ async function sendCancellationConfirmations({
       ...(Array.isArray(result?.scope) && result.scope.length ? {
         scope: {
           cancelled: result.scope.map(familyLabelOf),
-          remaining: kept.remaining.map(familyLabelOf),
-          tierAfter: result.tierAfter || null,
-          continuingLine: kept.line && `${kept.line} It`,
+          continuingLine,
         },
       } : {}),
     });

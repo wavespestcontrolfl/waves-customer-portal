@@ -4,6 +4,7 @@ import { ActionFeedback, Button, Card } from "../ui";
 import { SourceLabel } from "./brandMarks";
 import { BarRows, Exhibit, TONE } from "../dashboard/exhibits";
 import { adFunnelHeadline, adRevenueHeadline } from "../../lib/adsHeadlines";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -13,7 +14,7 @@ const authHeaders = () => ({
 });
 
 function readJson(res) {
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason("", res.status));
   return res.json();
 }
 

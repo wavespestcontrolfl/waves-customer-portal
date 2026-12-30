@@ -463,7 +463,7 @@ describe("Settings audit fixes", () => {
     fireEvent.click(coverageSave);
     expect((await screen.findByText("Admin access required")).closest('[role="alert"]')).not.toBeNull();
     fireEvent.click(timelineSave);
-    expect((await screen.findByText("Request failed (422)")).closest('[role="alert"]')).not.toBeNull();
+    expect((await screen.findByText("The server turned this down and gave no reason (422).")).closest('[role="alert"]')).not.toBeNull();
     expect(screen.queryByText(/settings saved\./)).not.toBeInTheDocument();
   });
 

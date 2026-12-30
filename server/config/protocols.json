@@ -4974,8 +4974,8 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "flowzone_4_gal",
+              "tank_110_2"
             ],
             "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig at 0.8 fl oz/gal: 88 fl oz",
             "limit": "Work order's product and rate. Never weaker than 0.8 fl oz per gal. Never within 5 ft of a well. No yearly retreatment unless termites are back or the treated soil was disturbed",
@@ -4990,8 +4990,8 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "flowzone_4_gal",
+              "tank_110_2"
             ],
             "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig at 0.8 fl oz/gal: 88 fl oz",
             "limit": "Work order's product and rate. Never weaker than 0.8 fl oz per gal. Never within 5 ft of a well. No yearly retreatment unless termites are back or the treated soil was disturbed",

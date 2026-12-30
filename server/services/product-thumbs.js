@@ -213,6 +213,8 @@ const TO_BUY = {
   'Termite notice stickers, 5.5 x 4 in': 'termite-protection-notice-sticker',
   'Advance termite inspection cartridges': 'advance-termite-inspection-cartridge',
   'Advion ant gel': 'advion-ant-bait-gel',
+  // Another model from the same maker.
+  'Assured Automation flow meter, 1/2 in (DM-P-050)': 'digiflow-8300t-flow-meter',
 };
 
 const wordsOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

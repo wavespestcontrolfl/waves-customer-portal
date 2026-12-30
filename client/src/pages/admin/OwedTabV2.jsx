@@ -6,7 +6,7 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 // Endpoints:
 //   GET   /admin/call-recordings/commitments/open?party=…&q=…
 //   GET   /admin/call-recordings/commitments/auto-closed?days=7[&before_at=…&before_id=…]
-//   PATCH /admin/call-recordings/commitments/:id   (fulfill | dismiss | reopen)
+//   PATCH /admin/call-recordings/commitments/:id   (fulfill | dismiss | move | reopen)
 // Reads and writes go through the shared admin fetch (429/401 handling).
 // V2 zinc system + components/ui; alert-fg is used for OVERDUE only.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -17,6 +17,7 @@ import CallBridgeLink from "../../components/admin/CallBridgeLink";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdminFollowThroughCards from "../../components/admin/AdminFollowThroughCards";
+import { endingsFor, withPromiseEnding } from "../../components/follow-through/usePromiseEnding";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 
 const KIND_LABEL = {
@@ -171,15 +172,17 @@ function PromiseButtons({ row, canCall, enabled, busy, on }) {
   // The number the caller asked to be reached on, else the one on the call.
   const phone = row.phone || phoneOf(row);
   const call = canCall && phone;
+  const endings = endingsFor(row, enabled);
   // A customer's conversation only sends to the number on file; any other number is texted by itself.
   const customer = { id: (row.phone_on_file && row.customer_id) || null, firstName: row.customer_first_name || "", lastName: row.customer_last_name || "", phone };
   return (
     <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
       {call && <CallBridgeLink styledButton className={buttonStyles({ density: "comfortable" })} phone={phone} customerName={whoLabel(row)} customerIdHint={row.customer_id}>Call</CallBridgeLink>}
-      {enabled && <Button variant={call ? "row" : "primary"} disabled={busy} onClick={() => on.done(row)}>Done</Button>}
+      {endings.includes("fulfill") && <Button variant={call ? "row" : "primary"} disabled={busy} onClick={() => on.end("fulfill")}>Done</Button>}
       {call && openMessages && <Button variant="row" onClick={() => openMessages(customer, { layout: "sheet" })}>Text</Button>}
       {canCall && <Button variant="row" onClick={() => on.openCall(row)}>Open call</Button>}
-      {enabled && <Button variant="ghost" disabled={busy} onClick={() => on.dismiss(row)}>Dismiss</Button>}
+      {endings.includes("move") && <Button variant="row" disabled={busy} onClick={() => on.end("move")}>Move</Button>}
+      {endings.includes("dismiss") && <Button variant="ghost" disabled={busy} onClick={() => on.dismiss(row)}>Dismiss</Button>}
     </div>
   );
 }
@@ -311,7 +314,8 @@ function OpenSummary({ ready, counted, open, overdue }) {
   return <p className="m-0 text-ink-secondary">{`${open} open${overdue ? ` · ${overdue} overdue` : ""}`}</p>;
 }
 
-export default function OwedTabV2({ navigation }) {
+export default withPromiseEnding(OwedTabV2);
+function OwedTabV2({ navigation, end }) {
   // Promises are staff-wide; the call behind one is admin-only.
   const canOpenCall = useCanAccessCalls();
   const [party, setParty] = useState("waves");
@@ -409,7 +413,7 @@ export default function OwedTabV2({ navigation }) {
   // newest sequence number and paint the old filters' rows.
   const loadRef = useRef(load);
   useEffect(() => { loadRef.current = load; }, [load]);
-  const act = async (row, action) => {
+  const act = async (row, change) => {
     if (busyId) return;
     requestSeq.current += 1;
     // The action just invalidated any foreground filter/Retry read that owned
@@ -418,9 +422,9 @@ export default function OwedTabV2({ navigation }) {
     setActionError(null);
     setBusyId(row.id);
     try {
-      await adminFetch(`/admin/call-recordings/commitments/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ action, expected_at: row.updated_at }) });
+      await adminFetch(`/admin/call-recordings/commitments/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ ...change, expected_at: row.updated_at }) });
       // A search lists callbacks as rows, so acting on one there changes the hidden cards too.
-      if (action === "reopen" || row.kind === "callback") setCardRefresh((n) => n + 1);
+      if (change.action === "reopen" || row.kind === "callback") setCardRefresh((n) => n + 1);
       await loadRef.current();
       await closed.load();
     } catch (err) {
@@ -431,7 +435,7 @@ export default function OwedTabV2({ navigation }) {
   };
 
   const dismiss = async (row) => {
-    if (await confirm(`Dismiss “${row.description || KIND_LABEL[row.kind] || humanize(row.kind)}”?`, { confirmLabel: "Dismiss" })) act(row, "dismiss");
+    if (row.party !== "customer" || await confirm(`Dismiss “${row.description || KIND_LABEL[row.kind] || humanize(row.kind)}”?`, { confirmLabel: "Dismiss" })) end(row, "dismiss", act);
   };
 
   const openCall = (row) => {
@@ -503,7 +507,7 @@ export default function OwedTabV2({ navigation }) {
                   <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Done</span>
                 </div>
               )}
-              <PromiseButtons row={row} canCall={canOpenCall} enabled={state.enabled} busy={busyId === row.id} on={{ done: (r) => act(r, "fulfill"), openCall, dismiss }} />
+              <PromiseButtons row={row} canCall={canOpenCall} enabled={state.enabled} busy={busyId === row.id} on={{ end: (action) => end(row, action, act), openCall, dismiss }} />
             </li>
           );
         })}
@@ -511,7 +515,7 @@ export default function OwedTabV2({ navigation }) {
       {state.status === "ready" && state.hasMore && (
         <Button className="w-full md:w-auto" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load"}</Button>
       )}
-      <AutoClosedList hidden={anySet(party === "customer", query)} rows={closed.rows} canReopen={state.enabled} busyId={busyId} onReopen={(row) => act(row, "reopen")}
+      <AutoClosedList hidden={anySet(party === "customer", query)} rows={closed.rows} canReopen={state.enabled} busyId={busyId} onReopen={(row) => act(row, { action: "reopen" })}
         hasMore={Boolean(closed.next)} loadingMore={closed.loadingMore} onLoadMore={closed.loadMore} />
       {confirmDialog}
     </UiSurface>

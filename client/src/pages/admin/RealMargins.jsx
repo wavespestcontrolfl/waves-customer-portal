@@ -11,6 +11,7 @@ import PricingRow from "../../components/admin/PricingRow";
 import { day, longMonth } from "../../components/dashboard/slide-parts";
 import { adminFetch } from "../../lib/adminFetch";
 import { afterOffice, money, perHour, byMonth, plural, problem, shortProduct, sure, tooFew } from "./margin-heads";
+import { requestReason } from "../../lib/requestReason";
 
 const PERIODS = [[3, "3 months"], [12, "12 months"]];
 const SOPS = { lawn: "lawn", tree_shrub: "tree-shrub" };
@@ -201,7 +202,7 @@ export default function RealMargins({ lastPriceRequest }) {
     let current = true;
     lastPriceRequest.current // a price can still be on its way
       .then(() => adminFetch(`/admin/job-costs/margins?months=${months}`))
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(requestReason("", response.status)))))
       .then((next) => current && setAnswer({ value: next, read: asked }))
       .catch(() => current && setAnswer({ error: true, read: asked }));
     return () => { current = false; };

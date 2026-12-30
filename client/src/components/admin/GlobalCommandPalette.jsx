@@ -81,6 +81,7 @@ import { WavesFace } from "../WavesIcons";
 import useAskDraftHold from "../../hooks/useAskDraftHold";
 import useAskAttachments from "../../hooks/useAskAttachments";
 import useAskText from "../../hooks/useAskText";
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Thread id the operator dismissed with "New chat" — a reload must not
@@ -163,7 +164,7 @@ function adminFetch(path, { onWords, ...options } = {}) {
     const r = streamed ? { ok: streamed.status < 400, status: streamed.status, json: async () => streamed.body } : http;
     if (!r.ok) {
       const body = await r.json().catch(() => ({}));
-      const err = new Error(body.message || body.error || `HTTP ${r.status}`);
+      const err = new Error(requestReason(body.message || body.error, r.status, options.method));
       err.status = r.status;
       err.details = body; // the parsed error body (a flagged query error carries threadRolledOver)
       throw err;

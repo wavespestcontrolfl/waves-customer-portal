@@ -8,6 +8,8 @@ test.each([
   [{ label_url: link, sds_url: '  ' }, ['No safety sheet']],
   [{ category: 'fertilizer' }, ['No label', 'No safety sheet']],
   [{ category: 'Supplies' }, []],
+  [{ category: 'rodent_trap', name: 'Victor Mouse Snap Trap', label_url: link }, []],
+  [{ category: 'rodent_trap', name: 'Victor Mouse Snap Trap' }, ['No label']],
   [{ category: 'herbicide', active: false }, []],
 ])('%p is missing %p', (product, missing) => {
   expect(missingDocuments(product)).toEqual(missing);

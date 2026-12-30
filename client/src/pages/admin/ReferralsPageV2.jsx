@@ -27,6 +27,7 @@ import { useNotice } from "./referrals/useNotice";
 import { useReferralDraft } from "./referrals/useReferralDraft";
 import { useReferralSettings } from "./referrals/useReferralSettings";
 import { useReferralsData } from "./referrals/useReferralsData";
+import { requestReason } from "../../lib/requestReason";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -44,7 +45,7 @@ function af(path, opts = {}) {
         .json()
         .catch(() => ({}))
         .then((body) => {
-          throw new Error(body?.error || `HTTP ${r.status}`);
+          throw new Error(requestReason(body?.error, r.status, opts.method));
         });
     }
     return r.json();
@@ -76,7 +77,7 @@ function adminPost(path, body) {
     body: JSON.stringify(body || {}),
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(data.error, r.status, "POST"));
     return data;
   });
 }

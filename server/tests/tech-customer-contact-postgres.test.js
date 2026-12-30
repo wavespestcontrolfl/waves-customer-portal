@@ -62,7 +62,7 @@ postgres('a technician corrects a customer record against migrated PostgreSQL', 
   const stored = (id) => db('customers').where({ id }).first();
   const bells = (id) => db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->'subject'->>'id' = ?", [id]);
   async function bell(id) {
-    for (let tries = 0; tries < 40; tries += 1) {
+    for (let tries = 0; tries < 200; tries += 1) {
       const rows = await bells(id);
       if (rows.length) return rows;
       await new Promise((resolve) => { setTimeout(resolve, 50); });

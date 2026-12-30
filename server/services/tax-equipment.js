@@ -1,6 +1,7 @@
 // The tax equipment register: what a change to one item does to its other figures.
 const { dateOnlyString } = require('../utils/date-only');
-const { validCalendarDate } = require('../utils/datetime-et');
+const { validCalendarDate, etDateString } = require('../utils/datetime-et');
+const { annotateMidQuarter, prorateAssetDepreciation } = require('./pnl-report');
 
 const refuse = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -108,4 +109,41 @@ async function updateTaxEquipment(conn, id, update, purchaseDate) {
   });
 }
 
-module.exports = { checkedBusinessUse, assertSection179Room, updateTaxEquipment };
+// The register with what is written off by a day, from the profit and loss report's own depreciation. The saved
+// columns hold only what was typed or elected, so a van on a yearly schedule read $0. A larger saved amount stays.
+// Pass every item, sold ones too: the report's mid-quarter check looks at the whole year. An archived item that was
+// not sold is in no report, so it keeps its saved figures and stays out of that check.
+const inReport = (asset) => asset.active || asset.disposed || asset.disposal_date;
+function withWrittenOff(assets, through = etDateString()) {
+  const reported = annotateMidQuarter(assets.filter(inReport)); // same order
+  let position = 0;
+  return assets.map((row) => {
+    if (!inReport(row)) return row;
+    const asset = reported[position];
+    position += 1;
+    const cost = parseFloat(asset.purchase_cost || 0);
+    const start = asset.placed_in_service_date || asset.purchase_date;
+    const saved = parseFloat(asset.accumulated_depreciation || 0);
+    const writtenOff = Math.min(cost, Math.max(saved, prorateAssetDepreciation(asset, start, through)));
+    return {
+      ...asset,
+      accumulated_depreciation: Math.round(writtenOff * 100) / 100,
+      current_book_value: Math.round((cost - writtenOff) * 100) / 100,
+    };
+  });
+}
+
+// What we own now, with what is written off through today, and the totals every screen shows.
+async function activeEquipment(conn) {
+  const items = withWrittenOff(await conn('equipment_register')).filter((asset) => asset.active);
+  const total = (column) => Math.round(items.reduce((sum, asset) => sum + parseFloat(asset[column] || 0), 0) * 100) / 100;
+  return {
+    items,
+    totalCost: total('purchase_cost'),
+    bookValue: total('current_book_value'),
+    writtenOff: total('accumulated_depreciation'),
+    fullyWrittenOff: items.filter((asset) => asset.current_book_value <= 0).length,
+  };
+}
+
+module.exports = { withWrittenOff, activeEquipment, checkedBusinessUse, assertSection179Room, updateTaxEquipment };

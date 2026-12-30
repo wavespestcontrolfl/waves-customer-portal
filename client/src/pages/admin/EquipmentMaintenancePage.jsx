@@ -14,6 +14,7 @@ import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFil
 import ChartsTab from "../../components/dashboard/ChartsTab";
 import { equipmentSlides } from "./equipment-slides";
 import { swipeHold } from "../../components/admin/PageSwipe";
+import { requestReason } from "../../lib/requestReason";
 const API = import.meta.env.VITE_API_URL || "/api";
 // Alert severity → shared Badge tone. Critical and high are genuine alerts
 // (alert tone); medium stays prominent (strong); low is informational (neutral).
@@ -35,7 +36,7 @@ function af(path, opts = {}) {
     if (!r.ok) {
       // A refusal says what happened (the alert already closed, reload): show it.
       const body = await r.json().catch(() => ({}));
-      throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { status: r.status });
+      throw Object.assign(new Error(requestReason(body?.error, r.status, opts.method)), { status: r.status });
     }
     return r.json();
   });

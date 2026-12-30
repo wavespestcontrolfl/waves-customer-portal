@@ -552,7 +552,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
   it("handles non-JSON server error responses gracefully instead of crashing with SyntaxError", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Bad Gateway</html>", { status: 502 })));
     render(<ReviewVelocityEngine />);
-    expect(await screen.findByText(/Couldn't load candidates: HTTP 502/)).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn't load candidates: The server had a problem. Try again./)).toBeInTheDocument();
   });
 
   it("Pipeline search finds a customer the page did not load, who can be opened and stays out of the unsearched list", async () => {

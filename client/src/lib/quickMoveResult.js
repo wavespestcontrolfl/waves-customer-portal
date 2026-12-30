@@ -1,3 +1,4 @@
+import { requestReason } from './requestReason';
 // One reading of a Quick Move commit response, shared by every staff Quick Move
 // sheet (dispatch/Details RainOutSheet and the Tech Home sheet) so they agree on
 // what a result that needs attention is, and on what stays on screen for it.
@@ -128,7 +129,7 @@ export function readOptionsAnswer(res, data) {
     if (!data.customerPick?.available) throw new Error(data.error || 'HTTP 403');
     return { options: pickOnlyOptions(data), selectedKey: PICK_KEY };
   }
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason(data.error, res.status));
   const pickOn = !!data.customerPick?.available;
   // With the pick row on, the day rows are replaced by it.
   const first = data.sameDay?.[0] || (pickOn ? null : data.days?.[0]);

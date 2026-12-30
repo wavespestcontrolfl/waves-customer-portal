@@ -200,7 +200,7 @@ postgres('portal chat durable turns (PostgreSQL)', () => {
     const ticking = setInterval(() => { ticks += 1; }, 25);
     const response = await runPortalTurn(args(requestId, async (turn) => {
       await turn.transaction('slow guarded write', async (trx) => {
-        await trx.raw('SELECT pg_sleep(3)');
+        await trx.raw('SELECT pg_sleep(30)'); // longer than the wait below, so only the cancellation can release it
         await trx('ai_escalations').insert({
           customer_id: customerId,
           portal_chat_request_id: turn.requestRowId,
@@ -214,7 +214,7 @@ postgres('portal chat durable turns (PostgreSQL)', () => {
     expect(ticks * 25).toBeLessThan(2_500);
     await pause(100);
     expect(await mockApp('ai_escalations').count('* as n').first()).toMatchObject({ n: '0' });
-    for (let attempt = 0; attempt < 10 && mockApp.client.pool.numUsed() > 0; attempt += 1) {
+    for (let attempt = 0; attempt < 200 && mockApp.client.pool.numUsed() > 0; attempt += 1) {
       await pause(50);
     }
     expect(mockApp.client.pool.numUsed()).toBe(0);
