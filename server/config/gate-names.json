@@ -669,7 +669,6 @@
   "GATE_PROMISE_CHASER_BELL": ["Caller chasing a promise alert", "Alerts the office when someone calls back about something promised on an earlier call that was not booked."],
   "GATE_PROMISE_RECORD_EVIDENCE": ["Fewer false overdue promise alerts", "Counts records such as sent invoices and accepted estimates as proof a staff promise was already handled."],
   "GATE_PROPERTY_ALERTS": ["Customer property alerts", "Sends customers app alerts about their property, such as skipping watering after heavy rain."],
-  "GATE_PROPERTY_ENRICH_BACKFILL": ["Nightly property detail fill-in", "Looks up missing property details for a batch of customers each night, using paid AI lookups."],
   "GATE_PROPERTY_FACTS_V2": ["New home size rules for quotes", "Uses the new method for choosing property size facts when pricing draft estimates."],
   "GATE_PROPERTY_RECOMMENDATIONS": ["Service suggestions in customer app", "Shows customers a card in the app suggesting one service that fits their property."],
   "GATE_PROPERTY_SCORE": ["Customer property score", "Shows customers a property score in their portal."],
