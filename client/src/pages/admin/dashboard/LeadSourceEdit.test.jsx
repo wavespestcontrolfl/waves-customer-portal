@@ -85,6 +85,19 @@ it('fixes a logged cost, then goes back to the source', async () => {
   expect(await screen.findByRole('dialog', { name: 'Edit source' })).toBeInTheDocument();
 });
 
+it('opening a logged cost keeps what was typed on the source; picking another source drops it', async () => {
+  await openEdit('mine');
+  fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Spring mailer' } });
+  fireEvent.click(button('Edit Nov 2026 ad spend'));
+  fireEvent.click(button('Cancel'));
+  expect(await screen.findByLabelText(/^Name/)).toHaveValue('Spring mailer');
+  const pickAgain = (id) => fireEvent.change(screen.getByLabelText(/^Source \*|^Source$/), { target: { value: id } });
+  pickAgain('seeded');
+  pickAgain('mine');
+  expect(screen.getByLabelText(/^Name/)).toHaveValue('Synthetic mailer');
+  await screen.findByText('$40.00');
+});
+
 it('the bin on a cost asks first, then the cost leaves the list', async () => {
   await openEdit('mine');
   fireEvent.click(button('Delete Nov 2026 ad spend'));

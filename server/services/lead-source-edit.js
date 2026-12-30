@@ -6,7 +6,8 @@ const { dateOnlyString } = require('../utils/date-only');
 class LeadSourceError extends Error {
   constructor(status, message) {
     super(message);
-    this.status = status;
+    this.statusCode = status;
+    this.isOperational = true; // middleware/errors.js answers with the status and message
   }
 }
 
@@ -67,11 +68,15 @@ async function deleteSource({ id, actorId }) {
   });
 }
 
-// Writes a cost or campaign filed under a source. The shared lock makes a delete of that source wait, then count the new row;
-// if the delete came first, this finds no source and writes nothing.
+// Call before filing a lead, cost or campaign under a source, in the same transaction. The shared lock makes a delete of that
+// source wait, then count the new row; if the delete came first, this refuses and nothing is written.
+async function holdSource(trx, id) {
+  if (id && !(await trx('lead_sources').where({ id }).forShare().first('id'))) throw new LeadSourceError(404, 'Source not found');
+}
+
 async function fileUnderSource(id, write) {
   return db.transaction(async (trx) => {
-    if (id && !(await trx('lead_sources').where({ id }).forShare().first('id'))) throw new LeadSourceError(404, 'Source not found');
+    await holdSource(trx, id);
     return write(trx);
   });
 }
@@ -113,4 +118,4 @@ async function deleteCost({ id, costId, actorId }) {
   });
 }
 
-module.exports = { LeadSourceError, isBuiltIn, updateSource, deleteSource, fileUnderSource, listCosts, updateCost, deleteCost };
+module.exports = { LeadSourceError, isBuiltIn, updateSource, deleteSource, holdSource, fileUnderSource, listCosts, updateCost, deleteCost };

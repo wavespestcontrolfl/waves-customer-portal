@@ -48,11 +48,16 @@ export function FormField({ field, value, onChange }) {
   );
 }
 
-// `submit`: the button's word when it is not the title. No `save` yet: the button waits. `remove`: adds Delete. `top` and `children` sit above and below the fields.
-export function SourceDialog({ title, submit: action = title, fields, initial, save, remove, onClose, onSaved, top, children }) {
+// `submit`: the button's word when it is not the title. No `save` yet: the button waits. `remove`: adds Delete. `top` and `children` sit above and below the fields. `onDraft`: hears each change.
+export function SourceDialog({ title, submit: action = title, fields, initial, save, remove, onClose, onSaved, onDraft, top, children }) {
   const [form, setForm] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const change = (key, value) => {
+    const next = { ...form, [key]: value };
+    setForm(next);
+    onDraft?.(next);
+  };
   // The server answers a blank source with a raw database error, and a blank cost would overwrite the month's with zero.
   const ready = save && fields.every(({ key, required }) => !required || String(form[key] || "").trim());
   const send = async (work) => {
@@ -75,7 +80,7 @@ export function SourceDialog({ title, submit: action = title, fields, initial, s
         {top}
         {fields.map((field) => (
           <FormField key={field.key} field={field} value={form[field.key]}
-            onChange={(value) => setForm((now) => ({ ...now, [field.key]: value }))} />
+            onChange={(value) => change(field.key, value)} />
         ))}
         {children}
         {error && <p role="alert" className="m-0 mt-3 text-ui-body text-alert-fg">{error}</p>}

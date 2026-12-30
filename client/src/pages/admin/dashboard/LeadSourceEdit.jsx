@@ -55,10 +55,16 @@ function useCosts(sourceId) {
 // type and number, so of those only the cost can change (server/services/lead-source-edit.js).
 export default function LeadSourceEdit({ sources, onClose, onSaved }) {
   const [source, setSource] = useState(null);
+  // What was typed and not saved yet, kept while a cost is open.
+  const [draft, setDraft] = useState(null);
   const [cost, setCost] = useState(null);
   const [confirm, confirmDialog] = useConfirmDialog();
   const { costs, error, setError, reread } = useCosts(source?.id);
   const path = `/admin/leads/sources/${source?.id}`;
+  const pickSource = (id) => {
+    setSource(sources.find((row) => row.id === id) || null);
+    setDraft(null);
+  };
   const put = (to, body) => adminFetch(to, { method: "PUT", body: JSON.stringify(body) });
   const removeCost = async (row) => {
     if (!(await confirm(`Delete ${dollars(row.cost_amount)} for ${costLabel(row)}?`, { confirmLabel: "Delete" }))) return;
@@ -80,9 +86,9 @@ export default function LeadSourceEdit({ sources, onClose, onSaved }) {
   const fields = !source ? [] : source.built_in ? SOURCE_FIELDS.filter(costOnly) : SOURCE_FIELDS;
   return (
     <>
-      <SourceDialog key={source?.id} title="Edit source" submit="Save" fields={fields} initial={pick(source || {}, fields)}
-        save={source && ((form) => put(path, form))} onClose={onClose} onSaved={onSaved}
-        top={<FormField field={sourcePicker(sources)} value={source?.id} onChange={(id) => setSource(sources.find((row) => row.id === id) || null)} />}
+      <SourceDialog key={source?.id} title="Edit source" submit="Save" fields={fields} initial={draft || pick(source || {}, fields)}
+        save={source && ((form) => put(path, form))} onClose={onClose} onSaved={onSaved} onDraft={setDraft}
+        top={<FormField field={sourcePicker(sources)} value={source?.id} onChange={pickSource} />}
         remove={source && !source.built_in ? async () => (await confirm(`Delete “${source.name}”?`, { confirmLabel: "Delete" })) && adminFetch(path, { method: "DELETE" }) : undefined}>
         <LoggedCosts costs={source ? costs : []} onEdit={setCost} onRemove={removeCost} />
         {error && <ActionFeedback error onRetry={reread} className="mt-3">{error}</ActionFeedback>}

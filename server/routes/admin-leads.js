@@ -655,8 +655,7 @@ const sourceEdit = (work) => async (req, res, next) => {
   try {
     res.json(await work(req, req.technicianId));
   } catch (err) {
-    if (err instanceof leadSourceEdit.LeadSourceError) return res.status(err.status).json({ error: err.message });
-    return next(err);
+    next(err);
   }
 };
 
@@ -1057,7 +1056,7 @@ router.post('/', async (req, res, next) => {
     const createPhoneProblem = nanpPhoneProblem(phone);
     if (createPhoneProblem) return res.status(400).json({ error: createPhoneProblem, code: 'INVALID_PHONE' });
 
-    const [lead] = await db('leads').insert({
+    const [lead] = await leadSourceEdit.fileUnderSource(lead_source_id, (trx) => trx('leads').insert({
       first_name, last_name,
       phone: leadAttribution.normalizePhone(phone),
       email, address, city, zip,
@@ -1072,7 +1071,7 @@ router.post('/', async (req, res, next) => {
       first_contact_at: new Date(),
       first_contact_channel: 'manual',
       status: 'new',
-    }).returning('*');
+    }).returning('*'));
 
     await db('lead_activities').insert({
       lead_id: lead.id,
@@ -1385,6 +1384,8 @@ router.put('/:id', async (req, res, next) => {
       const refusal = handledStatusRefusal(updates.status, req.body.seen_status, current.status, req.body.seen_updated_at, current.updated_at);
       if (refusal) return { refusal };
       previousStatus = current.status;
+      // A stored source sent back unchanged is not a new filing.
+      if (updates.lead_source_id !== current.lead_source_id) await leadSourceEdit.holdSource(trx, updates.lead_source_id);
       // Email-specific correction provenance (Codex round-4 P1 on the
       // V1/V2 email-disagreement hold, PR #4802): stamped ONLY when the
       // email field itself actually changes, never on an unrelated field

@@ -19,7 +19,7 @@ describeOrSkip('lead source edit and delete', () => {
     const app = express();
     app.use(express.json());
     app.use('/api/admin/leads', require('../routes/admin-leads'));
-    app.use((err, req, res, next) => res.status(500).json({ error: String(err && err.message) }));
+    app.use(require('../middleware/errors').errorHandler);
     server = http.createServer(app);
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     baseUrl = `http://127.0.0.1:${server.address().port}/api/admin/leads/sources`;
@@ -112,6 +112,21 @@ describeOrSkip('lead source edit and delete', () => {
     expect((await call('POST', `/${source.id}/cost`, { cost_amount: 40 }))[0]).toBe(404);
     expect((await call('PUT', `/../campaigns/${campaign.id}`, { lead_source_id: source.id }))[0]).toBe(404);
     await db('marketing_campaigns').where({ id: campaign.id }).del();
+  });
+
+  test('a lead cannot be added to or moved to a deleted source; one already on it can still be edited', async () => {
+    const [, { lead }] = await call('POST', '/..', { first_name: 'Synthetic', lead_source_id: source.id });
+    expect((await call('DELETE', `/${source.id}`))[1].error).toMatch('1 lead');
+    const gone = randomUUID();
+    const refused = [404, { error: 'Source not found' }];
+    expect(await call('POST', '/..', { first_name: 'Synthetic', lead_source_id: gone })).toEqual(refused);
+    expect(await call('PUT', `/../${lead.id}`, { lead_source_id: gone })).toEqual(refused);
+    expect(await db('leads').where({ lead_source_id: gone })).toEqual([]);
+    await db('leads').where({ id: lead.id }).update({ lead_source_id: gone });
+    expect((await call('PUT', `/../${lead.id}`, { lead_source_id: gone, city: 'Venice' }))[1].lead.city).toBe('Venice');
+    expect((await call('PUT', `/../${lead.id}`, { lead_source_id: null }))[1].lead.lead_source_id).toBeNull();
+    await db('lead_activities').where({ lead_id: lead.id }).del();
+    await db('leads').where({ id: lead.id }).del();
   });
 
   test('a logged cost can be listed, moved to another month and deleted; two never share a month and category', async () => {
