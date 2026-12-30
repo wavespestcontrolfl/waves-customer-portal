@@ -84,6 +84,8 @@ describe('a product of the program, opened', () => {
     { id: '00000000-0000-4000-8000-000000000002', name: 'Tekko Pro IGR', category: 'IGR', epa_reg_number: '53883-335', active_ingredient: 'Pyriproxyfen', target_pests: null },
     { id: '00000000-0000-4000-8000-000000000003', name: 'Floramite SC/LS 8 oz', category: 'insecticide', epa_reg_number: '70506-537', active_ingredient: 'Bifenazate', target_pests: [] },
     { id: '00000000-0000-4000-8000-000000000004', name: 'Merit 2F', category: 'insecticide', epa_reg_number: '432-1312', active_ingredient: 'Imidacloprid', target_pests: null },
+    { id: '00000000-0000-4000-8000-000000000005', name: 'Atticus Antapex WSG', category: 'insecticide', epa_reg_number: '91234-401', active_ingredient: 'Dinotefuran', target_pests: null },
+    { id: '00000000-0000-4000-8000-000000000006', name: 'Advion Ant Bait Gel', category: 'bait', epa_reg_number: '100-1498', active_ingredient: 'Indoxacarb', target_pests: null },
   ];
   beforeEach(() => {
     db.mockImplementation((table) => {
@@ -117,9 +119,20 @@ describe('a product of the program, opened', () => {
     for (const row of found.filter(({ name }) => !/Manganese/.test(name))) expect(row.limits).not.toEqual([]);
   });
 
+  test('a spread product says where it does not go', () => {
+    const spread = programByMonth().services.find(({ key }) => key === 'trees').visits.flatMap(({ sections }) => sections.flatMap(({ title, rows: all }) => (title === 'If due' ? all : [])));
+    expect(spread.find(({ name }) => /Snapshot/.test(name)).stop).toEqual(['Annual flowers, now or within a year', 'New plants, until the soil settles', 'Groundcover still filling in']);
+    for (const row of spread.filter(({ name }) => /^LESCO/.test(name))) expect(row.how.join()).toMatch(/10 ft from ponds/);
+  });
+
+  test('a spray alone on its visit can still be checked with another product; a bait cannot', async () => {
+    expect(await programProduct({ service: 'pest', visit: 'Ants', name: 'Atticus Antapex WSG' })).toMatchObject({ sprayed: true, pairs: [] });
+    expect(await programProduct({ service: 'pest', visit: 'Ants', name: 'Advion Ant Bait Gel' })).toMatchObject({ sprayed: false, pairs: [] });
+  });
+
   test('a soil drench on a tree has no tank, and a product not on the visit is refused', async () => {
     const month = programByMonth().services.find(({ key }) => key === 'trees').visits.find(({ sections }) => sections.some(({ rows: all }) => all.some(({ name }) => name === 'Merit 2F')));
-    expect((await programProduct({ service: 'trees', visit: month.key, name: 'Merit 2F' })).pairs).toEqual([]);
+    expect(await programProduct({ service: 'trees', visit: month.key, name: 'Merit 2F' })).toMatchObject({ sprayed: false, pairs: [] });
     expect(await programProduct({ service: 'pest', visit: 'Regular', name: 'Velista' })).toBeNull();
     expect(await programProduct({ service: 'nope', visit: 'Regular', name: 'Velista' })).toBeNull();
   });

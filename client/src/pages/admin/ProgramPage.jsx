@@ -51,7 +51,7 @@ function Product({ row, picture, onClose }) {
       <SheetRows title="Do not use" lines={row.stop || []} />
       <SheetRows title="Limits" lines={row.limits || []} />
       <SheetRows title="Tell the customer" lines={row.tell || []} />
-      {data?.pairs.length > 0 && <TankMates product={{ id: data.id, name: row.name }} pairs={data.pairs} lines={LINES[row.service]} />}
+      {data?.sprayed && <TankMates product={{ id: data.id, name: row.name }} pairs={data.pairs} lines={LINES[row.service]} />}
     </InfoSheet>
   );
 }

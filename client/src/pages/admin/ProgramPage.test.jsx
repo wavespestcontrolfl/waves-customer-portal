@@ -20,7 +20,7 @@ const PROGRAM = {
   ],
 };
 const pair = (productBId, productBName, verdict, reason, more) => ({ productAId: 'velista', productBId, productBName, verdict, reason, jarTestRequired: verdict === 'ok', entries: [{ verdict, reason }], ...more });
-const ABOUT = { id: 'velista', worksOn: ['Large patch', 'Dollar spot'], pairs: [
+const ABOUT = { id: 'velista', sprayed: true, worksOn: ['Large patch', 'Dollar spot'], pairs: [
   pair('gravex', 'Gravex 20 EW', 'ok', 'Both labels allow it.'),
   pair('arena', 'Arena 50 WDG', 'unknown', 'No rule on file. Read both labels; jar test first.'),
   pair('suprado', 'Suprado Insecticide', 'caution', 'Watering clash: water in Suprado Insecticide, but keep Velista off the water until it dries.', { jarTestRequired: true, entries: [{ verdict: 'caution', reason: 'Watering clash: water in Suprado Insecticide, but keep Velista off the water until it dries.' }, { verdict: 'ok', reason: 'Both labels allow it.' }] }),
@@ -115,8 +115,15 @@ it('a bait has no tank, and a failed answer never reads as fine to mix', async (
   fireEvent.click(await screen.findByRole('button', { name: /Velista/ }));
   expect(await screen.findByText('Could not load what it works on and mixes with.')).toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'Mix with' })).toBeNull();
-  adminFetch.mockImplementation(async () => ({ ok: true, json: async () => ({ id: 'bait', worksOn: ['Mole crickets'], pairs: [] }) }));
+  adminFetch.mockImplementation(async () => ({ ok: true, json: async () => ({ id: 'bait', worksOn: ['Mole crickets'], sprayed: false, pairs: [] }) }));
   fireEvent.click(screen.getByRole('button', { name: /retry/i }));
   expect(await screen.findByText('Mole crickets')).toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'Mix with' })).toBeNull();
+});
+
+it('a spray with nothing else on its visit still has the list to check it with', async () => {
+  adminFetch.mockImplementation(async (url) => ({ ok: true, json: async () => (/by-month\/product/.test(url) ? { ...ABOUT, pairs: [] } : PROGRAM) }));
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: /Velista/ }));
+  expect(await screen.findByRole('combobox', { name: 'Mix with' })).toBeInTheDocument();
 });

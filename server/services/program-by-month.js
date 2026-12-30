@@ -159,7 +159,8 @@ const worksOn = (name, product) => {
   return [labelFacts(product?.epa_reg_number), labelByName(name)[1]].map((facts) => facts?.worksOn).find(Boolean) || [];
 };
 
-/** null: not a product of that visit. `pairs` are checkMix's, the opened product first. A bait or a granule has none. */
+/** null: not a product of that visit. `sprayed`: it goes in a tank, so any product can be checked with it; a bait or a granule does not. `pairs`
+ *  are checkMix's for the rest of the visit, the opened product first. */
 async function programProduct({ service, visit, name }) {
   const sections = programByMonth().services.find(({ key }) => key === service)?.visits.find(({ key }) => key === visit)?.sections || [];
   const namesIn = (some) => [...new Set(some.flatMap(({ rows }) => rows.map((row) => row.name)))];
@@ -168,8 +169,9 @@ async function programProduct({ service, visit, name }) {
   const names = namesIn(sections.filter(({ title }) => service !== 'trees' || /per gallon/.test(title)));
   const products = await db('products_catalog').where({ active: true }).select(...mixRules.PRODUCT_COLUMNS, 'target_pests');
   const product = inCatalog(name, products);
-  const answer = { id: product?.id || null, worksOn: worksOn(name, product), pairs: [] };
-  if (!product || !names.includes(name) || !mixRules.isSprayed(product)) return answer;
+  const sprayed = Boolean(product) && names.includes(name) && mixRules.isSprayed(product);
+  const answer = { id: product?.id || null, worksOn: worksOn(name, product), sprayed, pairs: [] };
+  if (!sprayed) return answer;
   const others = names.map((other) => inCatalog(other, products)).filter((other) => other && other.id !== product.id && mixRules.isSprayed(other));
   if (!others.length) return answer;
   const { pairs } = await mixRules.checkMix([product.id, ...others.map(({ id }) => id)], { max: others.length + 1 });
