@@ -31,6 +31,7 @@ describeOrSkip('lead source edit and delete', () => {
   afterEach(async () => {
     await db('leads').where({ lead_source_id: source.id }).del();
     await db('lead_source_costs').where({ lead_source_id: source.id }).del();
+    await db('marketing_campaigns').where({ lead_source_id: source.id }).del();
     await db('lead_sources').where({ id: source.id }).del();
   });
   afterAll(async () => {
@@ -82,6 +83,35 @@ describeOrSkip('lead source edit and delete', () => {
     expect(await call('DELETE', `/${source.id}`)).toEqual([200, { deleted: true }]);
     expect((await call('DELETE', `/${source.id}`))[0]).toBe(404);
     expect((await lastAudit('lead_source.deleted')).metadata.source.name).toBe('Synthetic mailer');
+  });
+
+  test('a delete waits for a cost being logged, then refuses; nothing is filed under a deleted source', async () => {
+    const { fileUnderSource } = require('../services/lead-source-edit');
+    let finish; let locked;
+    const holding = new Promise((resolve) => { locked = resolve; });
+    const logging = fileUnderSource(source.id, async (trx) => {
+      await trx('lead_source_costs').insert({ lead_source_id: source.id, month: '2026-11-01', cost_amount: 40, cost_category: 'ad_spend' });
+      locked();
+      await new Promise((resolve) => { finish = resolve; });
+    });
+    await holding;
+    let answered = false;
+    const deleting = call('DELETE', `/${source.id}`).finally(() => { answered = true; });
+    for (let waiting = 0; !waiting && !answered;) {
+      waiting = Number((await db.raw("select count(*) n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%lead_sources%'")).rows[0].n);
+    }
+    finish();
+    await logging;
+    expect((await deleting)[1].error).toMatch('1 logged cost');
+
+    await db('lead_source_costs').where({ lead_source_id: source.id }).del();
+    const [, { campaign }] = await call('POST', '/../campaigns', { name: 'Synthetic campaign', lead_source_id: source.id });
+    expect((await call('DELETE', `/${source.id}`))[1].error).toMatch('1 campaign');
+    expect((await call('PUT', `/../campaigns/${campaign.id}`, { lead_source_id: null }))[1].campaign.lead_source_id).toBeNull();
+    expect((await call('DELETE', `/${source.id}`))[0]).toBe(200);
+    expect((await call('POST', `/${source.id}/cost`, { cost_amount: 40 }))[0]).toBe(404);
+    expect((await call('PUT', `/../campaigns/${campaign.id}`, { lead_source_id: source.id }))[0]).toBe(404);
+    await db('marketing_campaigns').where({ id: campaign.id }).del();
   });
 
   test('a logged cost can be listed, moved to another month and deleted; two never share a month and category', async () => {

@@ -67,6 +67,15 @@ async function deleteSource({ id, actorId }) {
   });
 }
 
+// Writes a cost or campaign filed under a source. The shared lock makes a delete of that source wait, then count the new row;
+// if the delete came first, this finds no source and writes nothing.
+async function fileUnderSource(id, write) {
+  return db.transaction(async (trx) => {
+    if (id && !(await trx('lead_sources').where({ id }).forShare().first('id'))) throw new LeadSourceError(404, 'Source not found');
+    return write(trx);
+  });
+}
+
 const costRow = (row) => ({ ...row, month: dateOnlyString(row.month) });
 
 async function listCosts(id) {
@@ -104,4 +113,4 @@ async function deleteCost({ id, costId, actorId }) {
   });
 }
 
-module.exports = { LeadSourceError, isBuiltIn, updateSource, deleteSource, listCosts, updateCost, deleteCost };
+module.exports = { LeadSourceError, isBuiltIn, updateSource, deleteSource, fileUnderSource, listCosts, updateCost, deleteCost };

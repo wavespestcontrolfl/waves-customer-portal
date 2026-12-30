@@ -66,6 +66,15 @@ it('Delete asks first; Cancel keeps the source and the form', async () => {
   expect(await screen.findByText('Synthetic mailer has 1 lead, so it was not deleted.')).toBeInTheDocument();
 });
 
+it("another source's costs leave the screen, even when the new source's costs do not load", async () => {
+  await openEdit('mine');
+  adminFetch.mockImplementationOnce(async () => { throw new Error('no answer'); });
+  fireEvent.change(screen.getByLabelText(/^Source \*|^Source$/), { target: { value: 'seeded' } });
+  expect(screen.queryByText('$40.00')).toBeNull();
+  expect(await screen.findByText('Logged costs did not load: no answer')).toBeInTheDocument();
+  expect(screen.queryByText('$40.00')).toBeNull();
+});
+
 it('fixes a logged cost, then goes back to the source', async () => {
   await openEdit('mine');
   fireEvent.click(button('Edit Nov 2026 ad spend'));

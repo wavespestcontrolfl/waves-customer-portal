@@ -690,20 +690,17 @@ router.delete('/sources/:id/costs/:costId', sourceEdit(async (req, actorId) => {
 }));
 
 // POST /api/admin/leads/sources/:id/cost — log monthly cost
-router.post('/sources/:id/cost', async (req, res, next) => {
-  try {
-    const { month, cost_amount, cost_category, notes } = req.body;
-    const [cost] = await db('lead_source_costs').insert({
-      lead_source_id: req.params.id,
-      month: month || startOfETMonth(),
-      cost_amount: cost_amount || 0,
-      cost_category: cost_category || 'monthly_fee',
-      notes,
-    }).returning('*').onConflict(['lead_source_id', 'month', 'cost_category']).merge();
-
-    res.json({ cost });
-  } catch (err) { next(err); }
-});
+router.post('/sources/:id/cost', sourceEdit(async (req) => {
+  const { month, cost_amount, cost_category, notes } = req.body;
+  const [cost] = await leadSourceEdit.fileUnderSource(req.params.id, (trx) => trx('lead_source_costs').insert({
+    lead_source_id: req.params.id,
+    month: month || startOfETMonth(),
+    cost_amount: cost_amount || 0,
+    cost_category: cost_category || 'monthly_fee',
+    notes,
+  }).returning('*').onConflict(['lead_source_id', 'month', 'cost_category']).merge());
+  return { cost };
+}));
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CAMPAIGN MANAGEMENT (must be before /:id)
@@ -744,44 +741,35 @@ router.get('/campaigns', async (req, res, next) => {
 });
 
 // POST /api/admin/leads/campaigns — create campaign
-router.post('/campaigns', async (req, res, next) => {
-  try {
-    const {
-      name, channel, lead_source_id, start_date, end_date,
-      budget, target_leads, target_conversions, offer_details,
-      utm_source, utm_medium, utm_campaign, notes,
-    } = req.body;
+router.post('/campaigns', sourceEdit(async (req) => {
+  const {
+    name, channel, lead_source_id, start_date, end_date,
+    budget, target_leads, target_conversions, offer_details,
+    utm_source, utm_medium, utm_campaign, notes,
+  } = req.body;
 
-    const [campaign] = await db('marketing_campaigns').insert({
-      name, channel, lead_source_id: lead_source_id || null,
-      start_date, end_date, budget: budget || 0,
-      target_leads, target_conversions, offer_details,
-      utm_source, utm_medium, utm_campaign, notes,
-    }).returning('*');
-
-    res.json({ campaign });
-  } catch (err) { next(err); }
-});
+  const [campaign] = await leadSourceEdit.fileUnderSource(lead_source_id, (trx) => trx('marketing_campaigns').insert({
+    name, channel, lead_source_id: lead_source_id || null,
+    start_date, end_date, budget: budget || 0,
+    target_leads, target_conversions, offer_details,
+    utm_source, utm_medium, utm_campaign, notes,
+  }).returning('*'));
+  return { campaign };
+}));
 
 // PUT /api/admin/leads/campaigns/:id — update campaign
-router.put('/campaigns/:id', async (req, res, next) => {
-  try {
-    const allowed = [
-      'name', 'channel', 'lead_source_id', 'status', 'start_date', 'end_date',
-      'budget', 'spend_to_date', 'target_leads', 'target_conversions',
-      'offer_details', 'utm_source', 'utm_medium', 'utm_campaign', 'notes',
-    ];
-    const updates = {};
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) updates[key] = req.body[key];
-    }
-    updates.updated_at = new Date();
-
-    const [campaign] = await db('marketing_campaigns').where('id', req.params.id).update(updates).returning('*');
-    if (!campaign) return res.status(404).json({ error: 'Campaign not found' });
-    res.json({ campaign });
-  } catch (err) { next(err); }
-});
+router.put('/campaigns/:id', sourceEdit(async (req) => {
+  const allowed = [
+    'name', 'channel', 'lead_source_id', 'status', 'start_date', 'end_date',
+    'budget', 'spend_to_date', 'target_leads', 'target_conversions',
+    'offer_details', 'utm_source', 'utm_medium', 'utm_campaign', 'notes',
+  ];
+  const updates = Object.fromEntries(allowed.filter((key) => req.body[key] !== undefined).map((key) => [key, req.body[key]]));
+  const [campaign] = await leadSourceEdit.fileUnderSource(updates.lead_source_id, (trx) => trx('marketing_campaigns')
+    .where('id', req.params.id).update({ ...updates, updated_at: new Date() }).returning('*'));
+  if (!campaign) throw new leadSourceEdit.LeadSourceError(404, 'Campaign not found');
+  return { campaign };
+}));
 
 function parseEstimateDataSafe(raw) {
   if (!raw) return null;

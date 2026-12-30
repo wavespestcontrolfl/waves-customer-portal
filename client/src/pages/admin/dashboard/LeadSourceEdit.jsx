@@ -35,7 +35,7 @@ function LoggedCosts({ costs, onEdit, onRemove }) {
 
 // The logged costs of the picked source, newest first.
 function useCosts(sourceId) {
-  const [costs, setCosts] = useState([]);
+  const [read, setRead] = useState({ sourceId: null, costs: [] });
   const [error, setError] = useState("");
   const [reads, setReads] = useState(0);
   useEffect(() => {
@@ -43,11 +43,12 @@ function useCosts(sourceId) {
     let current = true;
     setError("");
     adminFetch(`/admin/leads/sources/${sourceId}/costs`)
-      .then((answer) => current && setCosts(answer.costs || []))
+      .then((answer) => current && setRead({ sourceId, costs: answer.costs || [] }))
       .catch((err) => current && setError(`Logged costs did not load: ${err.message}`));
     return () => { current = false; };
   }, [sourceId, reads]);
-  return { costs, error, setError, reread: () => setReads((n) => n + 1) };
+  // Another source's costs never show under this one, even when its own read fails.
+  return { costs: read.sourceId === sourceId ? read.costs : [], error, setError, reread: () => setReads((n) => n + 1) };
 }
 
 // Pick a source, then fix it, delete it, or fix the costs logged on it. The portal finds a built-in source by its name,
