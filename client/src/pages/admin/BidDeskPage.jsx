@@ -230,6 +230,11 @@ function BidRows({ bids, onSelect }) {
 // A lost reply whose recovery read failed too (the connection is still down): the bid on screen is not refreshed.
 const RELOAD_FAILED_MESSAGE = "Could not confirm the save, and the bid could not be reloaded. What you typed is kept: save again when the connection is back.";
 const isFailure = (message) => message.startsWith("Not saved") || message.startsWith(UNCONFIRMED_MESSAGE) || message === RELOAD_FAILED_MESSAGE;
+// Every save names the version of the bid the page shows, so a stale page is refused.
+const withVersion = (body, bid) => (bid?.updated_at ? { expected_updated_at: bid.updated_at, ...body } : body);
+// Turned in, now, by the person who tapped. A time already on the submission record stays.
+const submittedNow = (bid) => ({ status: "submitted", ...(bid.submitted_at ? {} : { submittedAt: etDatetimeLocalValue(new Date()) }) });
+
 const isBidDetailDirty = (bid, dueEditedAt, status, note, checklistDirty = false) => Boolean(
   bid && (checklistDirty || dueEditedAt !== null || status !== bid.status || note !== (bid.decision_note || "")),
 );
@@ -402,12 +407,10 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   }, [state.bid]);
 
   // `say` is where the outcome shows: the page's own line, or beside the button that was tapped.
-  const save = async (body, done, say = setMessage) => {
+  const saveBid = async (body, done, say) => {
     setBusy(true);
     say("");
-    const payload = !("expected_updated_at" in body) && state.bid?.updated_at
-      ? { ...body, expected_updated_at: state.bid.updated_at }
-      : body;
+    const payload = withVersion(body, state.bid);
     const saveOrder = ++readinessOrderRef.current;
     try {
       const data = await api(`/${bidId}`, { method: "PATCH", body: payload });
@@ -456,13 +459,8 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     }
   };
 
-  // Turned in, now, by the person who tapped. A time typed on the submission record stays.
-  const markSubmitted = async (say) => {
-    const at = state.bid.submitted_at ? {} : { submittedAt: etDatetimeLocalValue(new Date()) };
-    const ok = await save({ status: "submitted", ...at }, "", say);
-    if (ok) setStatus("submitted");
-    return ok;
-  };
+  const save = (body, done) => saveBid(body, done, setMessage);
+  const markSubmitted = (say) => saveBid(submittedNow(state.bid), "", say).then((ok) => { if (ok) setStatus("submitted"); return ok; });
 
   const { bid, emails, extras, readiness } = state;
   const dirty = isBidDetailDirty(bid, dueEditedAt, status, note, checklistDirty || draftDirty);
