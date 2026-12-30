@@ -44,6 +44,13 @@ test('a call the scan cannot follow keeps a screen off the list; a secret-lookin
   expect(isPlainRead({ reason: 'denied_prefix' })).toBe(false);
 });
 
+test('AI spend, models and draft scores are open; the price pull is not', () => {
+  const open = new Set(listed.map(entry => entry.endpoint));
+  expect(['/admin/agents/control/usage', '/admin/agents/models', '/admin/agents/shadow-scores'].filter(screen => !open.has(screen))).toEqual([]);
+  expect(isPlainRead({ signals: ['outside_service:llm-cost'], unresolved: [] })).toBe(true);
+  expect(isPlainRead({ signals: ['outside_service:llm-cost', 'write:insert'], unresolved: [] })).toBe(false);
+});
+
 test('sign-in, credential and file paths are never listed', () => {
   expect(extra.length).toBeGreaterThan(200);
   expect(listed.filter(entry => rules.denyReason(entry.endpoint))).toEqual([]);

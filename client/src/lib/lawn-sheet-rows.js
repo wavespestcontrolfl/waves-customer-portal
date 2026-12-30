@@ -26,6 +26,12 @@ export function lawnSizeWarnings(text, wholeLawn) {
   return [`Lawn size must be ${MIN_SQFT} to ${MAX_SQFT.toLocaleString('en-US')} sq ft. ${wholeLawn ? `${wholeLawn.toLocaleString('en-US')} sq ft is used.` : 'None is used.'}`];
 }
 
+/** The square feet typed for what one product went down on, or null. A weed patch can be small, so any size up to the largest lawn counts. */
+export function treatedSqftOf(row) {
+  const sqft = Number(row?.treatedSqft);
+  return sqft > 0 && sqft <= MAX_SQFT ? sqft : null;
+}
+
 /** This visit's lawn size: the one typed, else the property's. */
 export const visitLawnSqft = (text, wholeLawn) => typedLawnSqft(text) || wholeLawn;
 
