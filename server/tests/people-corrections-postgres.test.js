@@ -57,7 +57,7 @@ const SKIP = !process.env.DATABASE_URL;
   });
 
   test('Duplicate counts only when another call from that number has a lead', async () => {
-    const first = await lead({ status: 'duplicate' });
+    const first = await lead({ status: 'duplicate', created_at: daysAgo(2) });
     await recordRepeatedLead({ lead: first, now, conn });
     expect(await incidents()).toEqual([]);
     const second = await lead({ phone: '(555) 070-0012', status: 'duplicate' });
@@ -66,7 +66,15 @@ const SKIP = !process.env.DATABASE_URL;
     await recordRepeatedLead({ lead: second, now, conn });
     await recordRepeatedLead({ lead: { ...second, first_contact_channel: 'website' }, now, conn });
     await recordOwnerAnswer(conn, { key: 'leads:x', kind: 'repeated_leads', refs: { lead_ids: [first.id, second.id] }, answer: 'wrong' });
-    expect((await incidents()).map((row) => row.incident_key)).toEqual([`lead:${second.id}`]);
+    expect((await incidents()).map((row) => row.incident_key)).toEqual([`lead:${first.id}`]);
+  });
+
+  test('one caller with extra leads is one mistake, whichever lead staff keep', async () => {
+    const older = await lead({ status: 'duplicate', created_at: daysAgo(3) });
+    const newer = await lead({ created_at: daysAgo(2) });
+    await recordOwnerAnswer(conn, { key: 'leads:y', kind: 'repeated_leads', refs: { lead_ids: [older.id, newer.id] }, answer: 'wrong' });
+    await recordRepeatedLead({ lead: older, now, conn });
+    expect(await modes()).toEqual(['repeated_leads']);
   });
 
   test('Right is kept, and is never counted as a mistake', async () => {

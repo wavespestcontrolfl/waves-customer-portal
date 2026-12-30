@@ -42,20 +42,27 @@ const save = (conn, rows) => conn('ai_incidents').insert(rows.map(({ mode, key, 
 const creatingCall = (conn, customerId) => conn('call_log').where({ customer_id: customerId })
   .whereRaw("metadata->>'created_customer_id' = ?", [String(customerId)]).first('id', 'created_at');
 
-// What each question is about, as [failure mode, incident keys].
-const ABOUT = {
-  mixed_up_caller: ({ call_id: call }) => ['wrong_phone', [String(call)]],
-  shared_address: ({ property_id: property }) => ['shared_address', [`property:${property}`]],
-  repeated_leads: ({ lead_ids: leads }) => ['repeated_leads', leads.slice(1).map((id) => `lead:${id}`)],
+// One caller's extra leads are one mistake, named by that number's first call lead, so it does not matter which lead staff keep.
+// Deleted leads stay in, so the name never moves.
+const firstLeadKey = async (conn, phone) => {
+  const first = await conn('leads').where({ first_contact_channel: 'call' }).whereRaw("right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = ?", [digits(phone)])
+    .orderBy([{ column: 'created_at' }, { column: 'id' }]).first('id');
+  return `lead:${first.id}`;
 };
 
-/** In the caller's transaction: the tap and what it teaches are saved together. A wrong phone belongs to the call that made the
- * customer, as in recordCustomerFix, even when a later call raised the question. */
+// What each question is about, as [failure mode, incident key]. A wrong phone belongs to the call that made the customer, as in
+// recordCustomerFix, even when a later call raised the question.
+const ABOUT = {
+  mixed_up_caller: async (conn, { customer_id: customer, call_id: call }) => ['wrong_phone', String((await creatingCall(conn, customer))?.id || call)],
+  shared_address: async (_conn, { property_id: property }) => ['shared_address', `property:${property}`],
+  repeated_leads: async (conn, { lead_ids: leads }) => ['repeated_leads', await firstLeadKey(conn, (await conn('leads').where({ id: leads[0] }).first('phone')).phone)],
+};
+
+/** In the caller's transaction: the tap and what it teaches are saved together. */
 async function recordOwnerAnswer(conn, { key, kind, refs, at, answer, by }) {
   if (!ABOUT[kind]) return;
-  const maker = kind === 'mixed_up_caller' && await creatingCall(conn, refs.customer_id);
-  const [mode, keys] = ABOUT[kind](maker ? { call_id: maker.id } : refs);
-  await save(conn, keys.map((incident, i) => ({ mode, key: incident, evidenceType: 'owner_answer', evidenceId: `${key}:${i}`, by, at, right: answer === 'right' })));
+  const [mode, incident] = await ABOUT[kind](conn, refs);
+  await save(conn, [{ mode, key: incident, evidenceType: 'owner_answer', evidenceId: key, by, at, right: answer === 'right' }]);
 }
 
 // A failure here never undoes or blocks the save staff just made.
@@ -79,7 +86,7 @@ const recordRepeatedLead = ({ lead, by, now = new Date(), conn = require('../../
   const other = await conn('leads').where({ first_contact_channel: 'call' }).whereNot({ id: lead.id }).whereNull('deleted_at')
     .where('created_at', '>=', new Date(now - COUNTS_FOR_MS)).whereRaw("right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = ?", [digits(lead.phone)]).first('id');
   if (!other) return;
-  await save(conn, [{ mode: 'repeated_leads', key: `lead:${lead.id}`, evidenceType: 'staff_lead_duplicate', evidenceId: String(lead.id), by, at: lead.created_at }]);
+  await save(conn, [{ mode: 'repeated_leads', key: await firstLeadKey(conn, lead.phone), evidenceType: 'staff_lead_duplicate', evidenceId: String(lead.id), by, at: lead.created_at }]);
 });
 
 module.exports = { SURFACE, recordOwnerAnswer, recordCustomerFix, recordRepeatedLead };
