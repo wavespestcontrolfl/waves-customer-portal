@@ -57,11 +57,15 @@ const isNewer = (at, row) => Boolean(at) && (!row.window_at || new Date(at) > ne
 // The same window with better dates keeps the owner's choice, also when its deadline had just passed. A choice made for an
 // older window does not carry over; for an email's program, whose next offer can be weeks away, that is any window that is over.
 // `at` is when the source said it.
-async function saveWindow(conn, row, { start, end, at, expected = false }, today) {
-  const until = dateOnlyString(row.status_until);
-  const isOver = until && until < today && (row.source === 'email' || daysApart(end, until) > DRIFT_DAYS);
-  const choice = isOver ? { status: 'new', status_until: null } : { status_until: until && end };
-  await conn(PROGRAMS).where({ id: row.id }).update({ opens_on: start, closes_on: end, window_at: at, expected, confirmed: !expected, updated_at: conn.fn.now(), ...choice });
+// The choice is read again under the lock decide() takes: the owner may have made it while a page was being read.
+async function saveWindow(conn, { id }, { start, end, at, expected = false }, today) {
+  await conn.transaction(async (trx) => {
+    const row = await trx(PROGRAMS).where({ id }).forUpdate().first('status_until', 'source');
+    const until = dateOnlyString(row.status_until);
+    const isOver = until && until < today && (row.source === 'email' || daysApart(end, until) > DRIFT_DAYS);
+    const choice = isOver ? { status: 'new', status_until: null } : { status_until: until && end };
+    await trx(PROGRAMS).where({ id }).update({ opens_on: start, closes_on: end, window_at: at, expected, confirmed: !expected, updated_at: trx.fn.now(), ...choice });
+  });
 }
 
 const pageText = (html) => html.slice(0, PAGE_CHARS).replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')

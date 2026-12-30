@@ -132,6 +132,13 @@ d('the Rebates list', () => {
     expect(closes).toMatchObject({ 'All year rebate': ['2027-12-31', false], 'Undated rebate': ['2027-02-03', true] });
   }));
 
+  test('a choice made while its page is being read still ends with the window', () => seeded({ url: 'https://zorvex.example', yearly: true }, async ({ trx, one, decide }) => {
+    const page = html('<p>October 1, 2026 - January 31, 2027</p>');
+    await refresh(trx, async (...args) => { await decide({ action: 'skipped' }); return page(...args); });
+    expect(await one()).toMatchObject({ status: 'skipped', closesOn: '2027-01-31' });
+    expect(await one(new Date('2027-02-01T17:00:00Z'))).toMatchObject({ status: 'new', group: 'later' });
+  }));
+
   test('two windows that both fit, or a page that is refused, change no date; the refused page is named', () => seeded({ url: 'https://zorvex.example', expected: true, opens_on: '2027-02-01', closes_on: '2027-04-30' }, async ({ trx, one, list }) => {
     await refresh(trx, html('<p>February 9, 2027 - May 7, 2027</p><p>February 1, 2027 - April 20, 2027</p>'));
     expect(await one()).toMatchObject({ opensOn: '2027-02-01', expected: true });
