@@ -1,5 +1,6 @@
 // The tax equipment register: what a change to one item does to its other figures.
 const { dateOnlyString } = require('../utils/date-only');
+const { validCalendarDate } = require('../utils/datetime-et');
 
 const refuse = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -23,9 +24,9 @@ async function assertSection179Room(conn, { purchaseDate, purchaseCost, exceptId
 }
 
 // What Edit equipment may type: a name, a real day and a real cost.
-function assertTyped(update, purchaseDay) {
+function assertTyped(update, purchaseDate) {
   if (update.name !== undefined && !String(update.name || '').trim()) throw refuse('Enter a name');
-  if (purchaseDay === null) throw refuse('Enter the purchase date');
+  if (purchaseDate !== undefined && !validCalendarDate(purchaseDate)) throw refuse('Enter the purchase date');
   if (update.purchase_cost !== undefined && !(String(update.purchase_cost ?? '').trim() && Number(update.purchase_cost) >= 0)) throw refuse('Enter the purchase cost');
 }
 
@@ -58,13 +59,13 @@ function moneyChanged(current, next) {
     || next.depreciation_method !== current.depreciation_method;
 }
 
-// purchaseDay: undefined when the date is not being changed, null when what was typed is no date.
-async function updateTaxEquipment(conn, id, update, purchaseDay) {
-  assertTyped(update, purchaseDay);
+// purchaseDate: what was typed, undefined when the date is not being changed.
+async function updateTaxEquipment(conn, id, update, purchaseDate) {
+  assertTyped(update, purchaseDate);
   return conn.transaction(async (trx) => {
     const current = await trx('equipment_register').where({ id }).forUpdate().first();
     if (!current) throw refuse('Equipment not found', 404);
-    const row = { ...update, ...dayColumns(current, purchaseDay) };
+    const row = { ...update, ...dayColumns(current, purchaseDate) };
     const next = { ...current, ...row };
     if (moneyChanged(current, next)) Object.assign(row, followingColumns(current, next));
     if (row.section_179_elected) {

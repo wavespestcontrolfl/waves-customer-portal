@@ -19,6 +19,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
+import { RuleDialog } from "./TaxRecordDialogs";
 
 // Tax ledger Inbox: bank rows the rules could not settle on their own.
 // Built on the shared V2 primitives (same surface as the rest of the Tax
@@ -212,7 +213,7 @@ function InboxRow({ row, categories, busy, error, onAct, view = "open" }) {
   );
 }
 
-function RulesTable({ rules, busy, onToggle }) {
+function RulesTable({ rules, busy, onToggle, onEdit }) {
   if (rules.length === 0) return null;
   return (
     <Table layout="records">
@@ -224,6 +225,7 @@ function RulesTable({ rules, busy, onToggle }) {
           <TH>Priority</TH>
           <TH>Hits</TH>
           <TH>On</TH>
+          <TH><span className="sr-only">Edit</span></TH>
         </TR>
       </THead>
       <TBody>
@@ -246,6 +248,7 @@ function RulesTable({ rules, busy, onToggle }) {
                 onChange={() => onToggle(r)}
               />
             </TD>
+            <TD><Button variant="ghost" aria-label={`Edit rule ${r.pattern}`} disabled={busy} onClick={() => onEdit(r)}>Edit</Button></TD>
           </TR>
         ))}
       </TBody>
@@ -255,6 +258,7 @@ function RulesTable({ rules, busy, onToggle }) {
 
 function RulesPanel({ categories }) {
   const [rules, setRules] = useState([]);
+  const [editing, setEditing] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ pattern: "", kind: "expense", categoryId: "", note: "", priority: 10 });
@@ -307,7 +311,11 @@ function RulesPanel({ categories }) {
   return (
     <Card>
       <CardBody className="flex flex-col gap-3 min-w-0">
-        <RulesTable rules={rules} busy={busy} onToggle={toggle} />
+        <RulesTable rules={rules} busy={busy} onToggle={toggle} onEdit={setEditing} />
+        {editing && (
+          <RuleDialog rule={editing} kinds={KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }))} categories={categories}
+            onClose={() => setEditing(null)} onSaved={load} />
+        )}
         <form onSubmit={add} className="flex flex-col gap-2">
           <strong>Add rule</strong>
           <Field label="Pattern" help="The pattern is a case-insensitive regular expression matched against the bank description.">

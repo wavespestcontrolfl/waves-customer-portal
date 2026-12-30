@@ -602,8 +602,7 @@ router.put('/equipment/:id', async (req, res, next) => {
     if (fields.usefulLifeYears !== undefined && fields.irsClass === undefined) {
       update.irs_class = irsClassFromLife(null, fields.usefulLifeYears);
     }
-    const purchaseDay = fields.purchaseDate === undefined ? undefined : (validCalendarDate(fields.purchaseDate) || null);
-    await updateTaxEquipment(db, req.params.id, update, purchaseDay);
+    await updateTaxEquipment(db, req.params.id, update, fields.purchaseDate);
     res.json({ success: true });
   } catch (err) { refusedOr(err, res, next); }
 });
