@@ -84,6 +84,11 @@ function withTimeout(promise) {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
+// Look-ups that put a failed read inside the answer, not at its top. A place that is only not connected is not a failure.
+const FAILED_INSIDE = Object.freeze({
+  get_gbp_status: ({ locations = [] }) => locations.some((place) => place.error || place.listing_state_error || place.posts_error),
+});
+
 /** True when the look-up answers. An `error` answer is a failure too: most look-ups catch their own. */
 async function answers(name) {
   const registry = require('./intelligence-bar/action-registry');
@@ -93,7 +98,7 @@ async function answers(name) {
     }));
     // Switched off for everyone is not broken.
     if (result?.code === 'permission_denied') return true;
-    return Boolean(result) && typeof result === 'object' && !result.error;
+    return Boolean(result) && typeof result === 'object' && !result.error && !FAILED_INSIDE[name]?.(result);
   } catch {
     return false;
   }

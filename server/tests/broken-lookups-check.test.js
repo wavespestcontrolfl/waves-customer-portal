@@ -38,6 +38,16 @@ test('a look-up that fails once and then answers is not reported', async () => {
   expect(deliverOpsDigest).not.toHaveBeenCalled();
 });
 
+test.each([
+  ['a failed listing read', { connected: true, listing_state_error: 'invalid_grant', recent_posts: [] }, ['get_gbp_status']],
+  ['a failed posts read', { connected: true, listing_state: {}, posts_error: 'HTTP 500' }, ['get_gbp_status']],
+  ['a failed sign-in check', { connected: false, error: 'timed out' }, ['get_gbp_status']],
+  ['a place that is not connected', { connected: false, note: 'Not connected' }, []],
+])('Google Business Profile: %s inside the answer', async (_what, place, expected) => {
+  jest.spyOn(registry, 'execute').mockImplementation(async (name) => (name === 'get_gbp_status' ? { locations: [{ connected: true, listing_state: {} }, place] } : { ok: true }));
+  expect((await runBrokenLookupsCheck({ wait })).broken).toEqual(expected);
+});
+
 test('one that fails twice goes to Claude by name only: an error or a throw counts, a switched-off one does not', async () => {
   jest.spyOn(registry, 'execute').mockImplementation(async (name) => {
     if (name === 'get_lost_analysis') return { error: 'no column for Pat Sample 941-555-0100' };
