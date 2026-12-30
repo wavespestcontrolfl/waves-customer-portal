@@ -386,11 +386,12 @@ function laneModelRows(from, to, conn = db, { tierFloor = null, unit = null } = 
   // cache-writing calls are summed apart: a model with no listed write rate
   // leaves only them unpriced, not the whole lane × model
   grouped
-    .groupByRaw(`lane_id, provider, COALESCE(served_model, requested_model), COALESCE(cache_write_tokens, 0) > 0${unit ? ', bucket' : ''}`)
+    .groupByRaw(`lane_id, provider, COALESCE(served_model, requested_model), COALESCE(cache_write_tokens, 0) > 0, billed_key${unit ? ', bucket' : ''}`)
     .select(
       ...bucket,
       'lane_id',
       'provider',
+      'billed_key',
       conn.raw('COALESCE(served_model, requested_model) AS model'),
       conn.raw('COUNT(*)::int AS calls'),
       conn.raw('COUNT(*) FILTER (WHERE NOT ok)::int AS errors'),
@@ -405,6 +406,7 @@ function laneModelRows(from, to, conn = db, { tierFloor = null, unit = null } = 
       'lane_id',
       'row_kind',
       'provider',
+      'billed_key',
       conn.raw('COALESCE(served_model, requested_model) AS model'),
       conn.raw('1 AS calls'),
       conn.raw('(NOT ok)::int AS errors'),
@@ -721,6 +723,8 @@ async function checkIntradayWindow({ windowStart, windowEnd, baselineStart, dayL
 async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
   if (!llmCostTrackingLive()) return { ran: false, reason: 'gate_off' };
   if (!gateEnvValue('GATE_LLM_CALL_LEDGER')) return { ran: false, reason: 'ledger_off' };
+  await require('./llm/credit-out-alert').settleCreditOut(conn, now)
+    .catch((err) => logger.warn(`[llm-cost] credit-out bell close failed: ${err.message}`));
 
   const todayLabel = etDateString(now);
   const todayStart = etMidnight(now);

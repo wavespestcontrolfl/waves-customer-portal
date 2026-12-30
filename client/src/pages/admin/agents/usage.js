@@ -6,7 +6,7 @@ import { formatETDateOnly } from "../../../lib/timezone";
 export const TODAY = { days: 0, skip: 0 };
 export const WEEK = { days: 7, skip: 0 };
 export const MONTH = { days: 30, skip: 0 };
-const EMPTY = { calls: 0, errors: 0, tokens: 0, usd: 0, unpricedCalls: 0 };
+const EMPTY = { calls: 0, errors: 0, tokens: 0, usd: 0, creditUsd: 0, mainUsd: 0, unpricedCalls: 0 };
 
 export function total(rows) {
   const t = { ...EMPTY };

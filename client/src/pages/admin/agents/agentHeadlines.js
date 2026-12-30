@@ -1,4 +1,4 @@
-import { MEASURES, count, perCall, percent, total } from "./usage";
+import { MEASURES, count, dollars, perCall, percent, total } from "./usage";
 
 // The words over each Agents chart: `say` is what the chart shows, `sub` is one gray line on what it is. Every sentence
 // is fixed and filled with the chart's own numbers. A claim the numbers cannot carry gives way to the plain total.
@@ -25,6 +25,13 @@ const shareText = (part, whole) => {
 
 const unpriced = (measure, t) => (measure === "usd" && t.unpricedCalls > 0 ? `, ${count(t.unpricedCalls)} ${t.unpricedCalls === 1 ? "call" : "calls"} not priced` : "");
 
+// Which key paid, once calls say so: the free credit, the main key, and what was recorded before that was kept.
+function paidBy(measure, t) {
+  if (measure !== "usd" || !(t.creditUsd + t.mainUsd > 0)) return "";
+  const older = t.usd - t.creditUsd - t.mainUsd;
+  return `, ${dollars(t.creditUsd)} on free credit, ${dollars(t.mainUsd)} on the main key${older >= 0.005 ? `, ${dollars(older)} not marked` : ""}`;
+}
+
 // Percent moved against the same number of days before. Null when either stretch has too few calls, or a cost with
 // calls missing from it.
 export function change(usage, measure, pick = () => true) {
@@ -43,7 +50,7 @@ export function measureWords(usage, measure, rows, pick) {
   const t = total(rows);
   const moved = change(usage, measure, pick);
   const sub = amountBy(usage, measure, t);
-  const rest = measure === "calls" && t.errors > 0 ? ", failed in red" : unpriced(measure, t);
+  const rest = measure === "calls" && t.errors > 0 ? ", failed in red" : `${paidBy(measure, t)}${unpriced(measure, t)}`;
   if (moved === null) return { say: WORDS[measure].name, sub: `${sub}${rest}` };
   const say = Math.abs(moved) < STEADY_PCT ? WORDS[measure].steady : `${WORDS[measure].moved} ${moved > 0 ? "up" : "down"} ${Math.abs(moved)}%`;
   return { say, sub: `${sub} vs the ${usage.period.days} days before${rest}` };

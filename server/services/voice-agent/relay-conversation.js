@@ -126,6 +126,7 @@ const { classifyRelayEvent, DEFAULT_TTS_PROVIDER, DEFAULT_LANGUAGE, defaultTtsVo
 const { splitSentences, needsHold: sentenceNeedsHold, isStreamSafe: sentenceIsStreamSafe } = require('./relay-stream-renderer');
 const { anthropicMaxTokens } = require('../llm/anthropic-wire');
 const { recordStreamedMessage } = require('../llm-dispatch-metrics');
+const { trackBilledKey } = require('../llm/billed-key');
 // The adapters' own failure reason (`<provider>_<status>`, `<provider>_timeout`).
 const { providerErrorReason } = require('../llm/call');
 
@@ -3670,7 +3671,7 @@ class RelayConversation {
     for (;;) {
       // A retry must measure its own first token, not the failed call's.
       const firstTokenAtStart = stat.firstTokenAt;
-      const { msg, err, streamState, timedOut } = await this._modelAttempt(stat);
+      const { msg, err, streamState, timedOut } = await trackBilledKey(() => this._modelAttempt(stat));
       if (msg) {
         // Checked on a retry only: an ordinary first call keeps today's
         // behavior, but a retry the caller talked past while it ran is

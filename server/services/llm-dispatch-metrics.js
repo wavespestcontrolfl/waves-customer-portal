@@ -176,6 +176,7 @@ const MIN_DAY_COVERAGE = 20;
 // scope (AsyncLocalStorage, not a module flag) so a replay running
 // concurrently with live traffic cannot mislabel the live calls.
 const agentContext = require('./agent-control/context');
+const { billedKey, trackBilledKey } = require('./llm/billed-key');
 
 /**
  * Run `fn` with every LLM dispatch inside it recorded under the replay
@@ -450,7 +451,7 @@ async function writtenId(query) {
 // always carries one — `errorCode`, else `error`); `tokens` is an
 // extractUsage shape.
 const clip = (v, n) => (v === null || v === undefined || v === '' ? null : String(v).slice(0, n));
-function ledgerRow({ ctx, rowKind, laneId, policyLabel, provider, requestedModel, servedModel, ok, errorCode, tokens, latencyMs, promptVersion, providerRef }) {
+function ledgerRow({ ctx, rowKind, laneId, policyLabel, provider, requestedModel, servedModel, ok, errorCode, tokens, latencyMs, promptVersion, providerRef, billedKey: key }) {
   const code = ok ? null : (errorCode || 'error');
   return {
     ...contextColumns(ctx),
@@ -471,6 +472,7 @@ function ledgerRow({ ctx, rowKind, laneId, policyLabel, provider, requestedModel
     error_class: code && classifyFailure(code),
     prompt_version: clip(promptVersion, 60),
     provider_ref: clip(providerRef, 120),
+    billed_key: key,
   };
 }
 
@@ -517,6 +519,7 @@ async function recordCall({
       latencyMs,
       promptVersion: promptVersion || ctx.promptVersion,
       providerRef,
+      billedKey: billedKey(provider),
     }));
   } catch (err) {
     logger.debug(`[llm-dispatch-metrics] recordCall skipped: ${err.message}`);
@@ -878,6 +881,7 @@ async function recordSessionUsage({ laneId, sessionId, agentId = null, model = n
         ...ledgerRow({
           ctx,
           rowKind: 'session',
+          billedKey: 'main', // managed agents never run on a credit key
           laneId: lane,
           policyLabel: lane || `anthropic/${model || 'session'}`,
           provider: 'anthropic',
@@ -1481,7 +1485,7 @@ module.exports = {
   recordHeartbeat,
   recordCall,
   failCall,
-  ledgerCall,
+  ledgerCall: (...args) => trackBilledKey(() => ledgerCall(...args)),
   recordStreamedMessage,
   ledgerCallRejected,
   recordSessionUsage,
