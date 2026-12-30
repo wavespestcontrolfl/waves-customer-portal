@@ -8,7 +8,7 @@
 // `deps.fetchCandidate`, so this orchestration — and the proof-of-price gating —
 // stay pure and unit-tested. The live browser wiring is in runScan().
 
-const { verifyMatch, isSameProduct, bestPerSize, deriveNormalizedUnitPrice, packAmount, packOfProduct } = require('./extract');
+const { verifyMatch, isSameProduct, bestPerSize, deriveNormalizedUnitPrice, packAmount, basisOf } = require('./extract');
 const { findOpportunity, isUnavailable } = require('./compare');
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 
@@ -77,7 +77,7 @@ function buildReportItem(product, candidate) {
 // The other pack sizes of a page that is this product. Only kept (keep-prices.js), for the screens that compare per ounce: the
 // ask to SiteOne's rep stays one item in one size (owner 2026-12-29).
 function provenPacks({ other_packs: packs = [] }, product) {
-  const { per = 'oz' } = packOfProduct(product) || {};
+  const per = basisOf(product);
   return bestPerSize(packs.filter((pack) => hasProof(pack) && packAmount(pack.quantity)?.per === per && isSameProduct(pack, product)));
 }
 

@@ -619,16 +619,20 @@ async function whatWasFound(db, results, opts) {
   return { productsMatched, verifiedTotal, vendorBreakdown, pricesKept };
 }
 
+// Only the scheduled run reads the saved prices again (scheduledRun).
+const NO_SAVED = { savedSpecs: async () => [], checkSavedPrices: async () => null };
+
 async function scanAndStage({ db, scanMany, create, specs, genericSpecs, vendors, opts, interrupt }) {
+  const { savedSpecs, checkSavedPrices } = { ...NO_SAVED, ...opts };
+  const savedAgain = await savedSpecs(db, vendors);
   // Decrypt + attach login credentials for any login-adapter vendors (Veseris account pricing).
-  const savedAgain = await opts.savedSpecs?.(db, vendors) || [];
   await (opts.attachLoginCredentials || attachLoginCredentials)(db, [...specs, ...genericSpecs, ...savedAgain], opts);
 
   let found;
   try {
     found = await scanMany([...specs, ...genericSpecs, ...savedAgain], { headless: true });
   } catch (err) {
-    await opts.checkSavedPrices?.(db, []); // SiteOne's are read without this browser
+    await checkSavedPrices(db, []); // SiteOne's are read without this browser
     if (interrupt.signal) {
       logger.error(`[price-scan] scan interrupted by ${interrupt.signal}: ${err.message}`);
       return { ok: false, reason: 'interrupted', signal: interrupt.signal, evaluated: specs.length, error: err.message };

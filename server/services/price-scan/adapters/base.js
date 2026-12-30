@@ -17,6 +17,7 @@ const {
   extractSizeToken,
   packToken,
   packOfProduct,
+  basisOf,
   mapAvailability,
   verifyMatch,
   epaKey,
@@ -469,14 +470,13 @@ function makeAdapter(config) {
       variantRows: config.variantRows, // capture DOM size rows (Forestry Distributing)
       sizeHintSelector: config.sizeHintSelector, // spec-table pack size when the title omits it (DIY Pest)
     };
-    const target = packOfProduct(product);
-    const per = target ? target.per : 'oz';
+    const per = basisOf(product);
     const snapshot = applySizeHint(tidySnapshot(await page.evaluate(collectSnapshot, sel)), per);
 
     // Size-aware JSON-LD first; DOM fallback only when JSON-LD carried no offers
     // (offerFromSnapshot enforces the size gate so a default variant can't be
     // reported as the requested pack).
-    const offer = offerFromSnapshot(snapshot, { target });
+    const offer = offerFromSnapshot(snapshot, { target: packOfProduct(product) });
     // source_url is the PROOF link: where the price was read. vendor_id is the real vendors.id (UUID), NOT the adapter slug.
     const about = {
       source_url: page.url(), text: snapshot.bodyText || null, price_type: config.priceType || 'public',
@@ -502,8 +502,7 @@ function makeAdapter(config) {
     // size label); trust it over re-parsing the product name/title.
     const quantity = offer.quantity
       || (config.quantityFrom && config.quantityFrom(name, snapshot))
-      || packToken(name, per)
-      || packToken(snapshot.title, per);
+      || packToken(name, per) || packToken(snapshot.title, per);
 
     return withOtherPacks({
       price: offer.price,

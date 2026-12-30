@@ -19,7 +19,7 @@
 //   - Records seller_name and fulfillment_type so downstream shipping + Mark drafts
 //     distinguish Walmart.com from third-party marketplace sellers.
 
-const { packToken, packOfProduct, mapAvailability } = require('../extract');
+const { packToken, basisOf, mapAvailability } = require('../extract');
 const logger = require('../../logger');
 
 const WALMART_BASE_URL = 'https://business.walmart.com';
@@ -276,7 +276,7 @@ function validateProductIdentityAndCondition(product, requestedItemId) {
 
 // Parse one __NEXT_DATA__ payload into a scanner candidate, null (legitimate drop),
 // or throw VENDOR_BLOCKED / SHAPE_CHANGED when the response indicates blocking or drift.
-function parseProductPayload(nextData, requestedItemId, vendor, per = 'oz') {
+function parseProductPayload(nextData, requestedItemId, vendor, per) {
   const unwrapped = unwrapProductNode(nextData);
   if (unwrapped.missing) return null;
 
@@ -360,7 +360,7 @@ async function fetchCandidate(page, vendor, product, opts = {}) {
   if (!nextData) return null;
 
   try {
-    return parseProductPayload(nextData, itemId, vendor, packOfProduct(product)?.per);
+    return parseProductPayload(nextData, itemId, vendor, basisOf(product));
   } catch (err) {
     if (err && err.code === 'VENDOR_BLOCKED') {
       const now = deps.now || Date.now;

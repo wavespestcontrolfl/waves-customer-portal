@@ -411,12 +411,12 @@ describe('the saved prices, read again with the scan', () => {
   const again = { product: { name: 'B', savedRowId: 'row-1' }, vendors: VENDORS };
   const cheaper = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price: 60, quantity: '78 oz', source_url: 'https://d/a' } } };
   const failed = { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'fetch_error' }] };
-  const run = (scanMany, extra) => {
-    const hooks = { savedSpecs: jest.fn(async () => [again]), checkSavedPrices: jest.fn(async () => null), createDraft: jest.fn(async (_db, matches) => ({ id: 7, included_count: matches.length })) };
+  const run = (scanMany, { scheduled = true } = {}) => {
+    const given = { savedSpecs: jest.fn(async () => [again]), checkSavedPrices: jest.fn(async () => null), createDraft: jest.fn(async (_db, matches) => ({ id: 7, included_count: matches.length })) };
     return runWeeklyScan({
       db: {}, vendorByName: async () => ({ id: 's1', name: 'SiteOne' }), vendors: VENDORS, specs, pastAsks: { open: [], settled: [] },
-      scanMany, keepPrices: async () => 0, emailNote: async () => {}, attachLoginCredentials: async () => {}, ...hooks, ...extra,
-    }).then((result) => ({ result, ...hooks }));
+      scanMany, keepPrices: async () => 0, emailNote: async () => {}, attachLoginCredentials: async () => {}, createDraft: given.createDraft, ...(scheduled ? given : {}),
+    }).then((result) => ({ result, ...given }));
   };
 
   test('they are read in the same scan and compared, and are never an ask or a failed scan', async () => {
@@ -435,7 +435,7 @@ describe('the saved prices, read again with the scan', () => {
 
   test('a scan by hand reads none of them again', async () => {
     const scanMany = jest.fn(async (list) => list.map(({ product }) => ({ product, scan: cheaper })));
-    await run(scanMany, { savedSpecs: undefined, checkSavedPrices: undefined });
+    await run(scanMany, { scheduled: false });
     expect(scanMany.mock.calls[0][0]).toHaveLength(1);
   });
 });

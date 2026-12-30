@@ -905,6 +905,9 @@ function packOfProduct({ packSizeValue, packSizeUnit, quantity }) {
   return amount ? { per: 'oz', amount } : null;
 }
 
+// Whether a product is compared per ounce or per piece. One with no known pack is read as something measured.
+const basisOf = (product) => packOfProduct(product)?.per ?? 'oz';
+
 // The trust gate before believing any scraped price for a product.
 // scraped:  { name, text?, quantity }
 // expected: { productName, vendorProductName?, epaReg?, packSizeValue?, packSizeUnit?, quantity? }
@@ -981,6 +984,7 @@ module.exports = {
   packToken,
   packAmount,
   packOfProduct,
+  basisOf,
   unitRate,
   quantityToOz,
   deriveNormalizedUnitPrice,

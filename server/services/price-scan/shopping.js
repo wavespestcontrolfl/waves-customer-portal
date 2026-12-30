@@ -9,7 +9,7 @@ const dbModule = require('../../models/db');
 const logger = require('../logger');
 const { priceScanShoppingLive } = require('../../config/feature-gates');
 const { etDateString } = require('../../utils/datetime-et');
-const { packToken, packOfProduct, isSameProduct } = require('./extract');
+const { packToken, basisOf, isSameProduct } = require('./extract');
 const { rankCandidates } = require('./compare');
 const { keepPrices } = require('./keep-prices');
 const { markAsked, keepNewPrices } = require('./new-products');
@@ -41,7 +41,7 @@ function candidateOf(item, vendor, per) {
 
 /** PURE: the cheapest listings of this product in a results page, delivered, per ounce or per piece. */
 function offersOf(items, product, vendor) {
-  const { per = 'oz' } = packOfProduct(product) || {};
+  const per = basisOf(product);
   const flat = (items || []).flatMap((item) => (Array.isArray(item.items) ? item.items : [item]));
   const ours = flat.map((item) => candidateOf(item, vendor, per)).filter((one) => one && isSameProduct(one, product));
   return rankCandidates(ours, { per }).slice(0, KEPT_A_PRODUCT);

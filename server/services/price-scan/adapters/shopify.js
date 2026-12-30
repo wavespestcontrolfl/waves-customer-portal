@@ -8,7 +8,7 @@
 // reliable than scraping the DOM, so this adapter searches (/search?q=), picks the best
 // product link, then reads .js and size-matches via the shared pickVariantOffer.
 const { searchQuery, selectSearchCandidates, vendorIds } = require('./base');
-const { pickVariantOffer, packsOfVariants, withOtherPacks, extractSizeToken, packToken, packOfProduct, verifyMatch, isSameProduct, isOurProduct } = require('../extract');
+const { pickVariantOffer, packsOfVariants, withOtherPacks, extractSizeToken, packToken, packOfProduct, basisOf, verifyMatch, isSameProduct, isOurProduct } = require('../extract');
 const { isUnavailable } = require('../compare');
 // Approved storefront hosts — the weekly scan navigates the server browser to this origin,
 // so the adapter MUST anchor the actual hostname to the allowlist before navigating. Shared
@@ -261,7 +261,7 @@ async function fetchCandidate(page, vendor, product) {
   const origin = baseOrigin(vendor);
   if (!origin) return null;
   const target = packOfProduct(product);
-  const per = target ? target.per : 'oz';
+  const per = basisOf(product);
   const q = searchQuery(product);
   if (!vendor.url && !q) return null;
 

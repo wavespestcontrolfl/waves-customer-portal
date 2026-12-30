@@ -23,7 +23,7 @@
 // is 0.5 req/s burst 10 (we throttle below). Each is a one-line fix if live differs.
 
 const { searchQuery } = require('./base');
-const { packToken, packOfProduct, mapAvailability, verifyMatch } = require('../extract');
+const { packToken, basisOf, mapAvailability, verifyMatch } = require('../extract');
 const { isUnavailable } = require('../compare');
 const logger = require('../../logger');
 
@@ -217,7 +217,7 @@ const availabilityRank = (a) => (AVAIL_PREF[a] != null ? AVAIL_PREF[a] : 1);
 // buyable OFFER (account pricing + restrictions live there per the docs), skipping
 // offers the account can't purchase so a restricted product is never staged as an
 // opportunity; falls back to a product-level price.
-function candidateFromProduct(product, vendor, per = 'oz') {
+function candidateFromProduct(product, vendor, per) {
   const offers = offersOf(product);
   // Evaluate ALL buyable, new, priced offers and pick the BEST — prefer in-stock
   // availability, then the lowest price — rather than stopping at the first priced offer
@@ -357,7 +357,7 @@ async function fetchCandidate(page, vendor, product, opts = {}) {
   let firstUnbuyable = null;
   let fallback = null;
   for (const p of products) {
-    const cand = candidateFromProduct(p, vendor, packOfProduct(product)?.per);
+    const cand = candidateFromProduct(p, vendor, basisOf(product));
     if (!cand) continue;
     if (!fallback) fallback = cand;
     const verdict = verifyMatch({ name: cand.name, text: cand.text, quantity: cand.quantity }, product);
