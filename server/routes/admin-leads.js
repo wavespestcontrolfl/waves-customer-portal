@@ -13,6 +13,7 @@ const { lockCustomerComms, tryLockCustomerComms, lockSmsPhone } = require('../ut
 const { assertAdminAppointmentWindow, slotOverlapWarning } = require('../services/scheduling/window-rules');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const leadAttribution = require('../services/lead-attribution');
+const leadSourceEdit = require('../services/lead-source-edit');
 const { leadAppointmentCheck, leadTechnician } = require('../services/lead-appointment-technician');
 const { linkLeadEstimatesToCustomer, markLeadContactedFromEvidence } = require('../services/lead-estimate-link');
 const { getLeadStatusReconciliation, verifiedContactCallIds } = require('../services/lead-status-reconciliation');
@@ -600,7 +601,7 @@ router.get('/sources', async (req, res, next) => {
       )
       .orderBy('lead_sources.name');
 
-    res.json({ sources });
+    res.json({ sources: sources.map((source) => ({ ...source, built_in: leadSourceEdit.isBuiltIn(source) })) });
   } catch (err) { next(err); }
 });
 
@@ -650,26 +651,44 @@ router.post('/sources', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// PUT /api/admin/leads/sources/:id — update source
-router.put('/sources/:id', async (req, res, next) => {
+const sourceEdit = (work) => async (req, res, next) => {
   try {
-    const allowed = [
-      'name', 'source_type', 'channel', 'twilio_phone_number', 'twilio_phone_sid',
-      'domain', 'landing_page_url', 'gbp_location_id', 'cost_type',
-      'monthly_cost', 'cost_per_lead', 'setup_cost', 'is_active', 'notes',
-    ];
-    const updates = {};
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) updates[key] = req.body[key];
-    }
-    if (updates.twilio_phone_number) updates.twilio_phone_number = leadAttribution.normalizePhone(updates.twilio_phone_number);
-    updates.updated_at = new Date();
+    res.json(await work(req, req.technicianId));
+  } catch (err) {
+    if (err instanceof leadSourceEdit.LeadSourceError) return res.status(err.status).json({ error: err.message });
+    return next(err);
+  }
+};
+const SOURCE_ID = '/sources/:id([0-9a-fA-F-]{36})';
 
-    const [source] = await db('lead_sources').where('id', req.params.id).update(updates).returning('*');
-    if (!source) return res.status(404).json({ error: 'Source not found' });
-    res.json({ source });
-  } catch (err) { next(err); }
-});
+// PUT /api/admin/leads/sources/:id — update source
+router.put(SOURCE_ID, sourceEdit(async (req, actorId) => {
+  const allowed = [
+    'name', 'source_type', 'channel', 'twilio_phone_number', 'twilio_phone_sid',
+    'domain', 'landing_page_url', 'gbp_location_id', 'cost_type',
+    'monthly_cost', 'cost_per_lead', 'setup_cost', 'is_active', 'notes',
+  ];
+  const updates = Object.fromEntries(allowed.filter((key) => req.body[key] !== undefined).map((key) => [key, req.body[key]]));
+  if (updates.twilio_phone_number) updates.twilio_phone_number = leadAttribution.normalizePhone(updates.twilio_phone_number);
+  return { source: await leadSourceEdit.updateSource({ id: req.params.id, updates, actorId }) };
+}));
+
+// DELETE /api/admin/leads/sources/:id — a source nothing was filed under
+router.delete(SOURCE_ID, sourceEdit(async (req, actorId) => {
+  await leadSourceEdit.deleteSource({ id: req.params.id, actorId });
+  return { deleted: true };
+}));
+
+// The costs logged on a source: list, fix, delete
+router.get(`${SOURCE_ID}/costs`, sourceEdit(async (req) => ({ costs: await leadSourceEdit.listCosts(req.params.id) })));
+router.put(`${SOURCE_ID}/costs/:costId(\\d+)`, sourceEdit(async (req, actorId) => {
+  const { month, cost_amount: amount, cost_category: category, notes } = req.body;
+  return { cost: await leadSourceEdit.updateCost({ ...req.params, month, amount, category, notes, actorId }) };
+}));
+router.delete(`${SOURCE_ID}/costs/:costId(\\d+)`, sourceEdit(async (req, actorId) => {
+  await leadSourceEdit.deleteCost({ ...req.params, actorId });
+  return { deleted: true };
+}));
 
 // POST /api/admin/leads/sources/:id/cost — log monthly cost
 router.post('/sources/:id/cost', async (req, res, next) => {
