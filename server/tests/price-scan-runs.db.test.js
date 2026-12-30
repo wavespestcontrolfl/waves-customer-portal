@@ -20,9 +20,10 @@ d('what each store gave the price check', () => {
       await save({ Zorvex: { verified: 9, skipped: {} }, Old: { verified: 1, skipped: {} } }, 'server', '2026-12-20T11:00:00Z');
       await save({ Quill: { verified: 5, skipped: {} } }, 'server', '2026-12-29T11:00:00Z');
       await save({ Zorvex: { verified: 3, skipped: { no_candidate: 2 } } }, 'mac', '2026-12-30T09:00:00Z');
-      await save({ Zorvex: { verified: 0, skipped: { blocked: 5 } }, Quill: { verified: 0, skipped: { unverified: 1, no_candidate: 4 } } }, 'server', '2026-12-30T11:00:00Z');
+      await save({ Zorvex: { verified: 0, skipped: { blocked: 5 } }, Quill: { verified: 0, skipped: { unverified: 1, no_candidate: 4 } }, Packs: { verified: 0, otherPacks: 2, skipped: { unverified: 1 } } }, 'server', '2026-12-30T11:00:00Z');
       expect(await latestStores({ conn: trx, now: at('2026-12-30T15:00:00Z') })).toEqual([
         { store: 'Zorvex', prices: 3, reason: null, on: '2026-12-30' },
+        { store: 'Packs', prices: 2, reason: null, on: '2026-12-30' },
         { store: 'Quill', prices: 0, reason: 'no_candidate', on: '2026-12-30' },
       ]);
     });

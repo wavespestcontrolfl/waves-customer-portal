@@ -327,6 +327,11 @@ describe('shopify fetchCandidate link sources and weight', () => {
     expect(page.urls.some((u) => /suggest\.json/.test(u))).toBe(true);
   });
 
+  test('menu links do not hide a search that failed: it is a failed read, not "no match"', async () => {
+    const page = { ...pageWith({ dom: ['/products/shop-shipping-saver'] }), goto: async (u) => ({ status: () => (/suggest\.json/.test(u) ? 503 : 200) }) };
+    await expect(shopify.fetchCandidate(page, vendor, product)).rejects.toThrow('503');
+  });
+
   test('no DOM links -> falls back to the predictive-search handles', async () => {
     const suggest = { resources: { results: { products: [{ handle: 'acelepryn-g-insecticide-grub-and-armyworm-control' }] } } };
     const page = pageWith({ dom: [], suggest });

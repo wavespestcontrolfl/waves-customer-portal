@@ -203,11 +203,13 @@ async function findProductLinks(page, origin, q, timeout) {
   let found = [];
   for (const source of LINK_SOURCES) {
     try {
-      found = oneLinkPerProduct([...found, ...await source(page, origin, q, timeout)]);
+      const links = await source(page, origin, q, timeout);
+      if (links.length) lastError = null; // a later source that answers makes up for an earlier failure
+      found = oneLinkPerProduct([...found, ...links]);
       if (found.some((link) => namesProduct(link, q))) return found;
     } catch (e) { lastError = e; }
   }
-  if (lastError && !found.length) throw lastError;
+  if (lastError) throw lastError; // menu links alone do not hide that the search failed
   return found;
 }
 

@@ -27,8 +27,10 @@ const mainReason = (skipped) => Object.entries(skipped || {}).sort((a, b) => b[1
  */
 async function latestStores({ conn = dbModule, now = new Date() } = {}) {
   const runs = await conn(TABLE).where('ran_at', '>', addETDays(now, -SHOWN_DAYS)).orderBy('ran_at', 'desc').select('ran_at', 'stores');
-  const answers = runs.flatMap(({ ran_at: ranAt, stores }) => Object.entries(stores).map(([store, { verified, skipped }]) => (
-    { store, prices: verified, reason: verified ? null : mainReason(skipped), on: etDateString(new Date(ranAt)) })));
+  const answers = runs.flatMap(({ ran_at: ranAt, stores }) => Object.entries(stores).map(([store, { verified, otherPacks = 0, skipped }]) => {
+    const prices = verified + otherPacks; // every pack size the store priced is kept (keep-prices.js)
+    return { store, prices, reason: prices ? null : mainReason(skipped), on: etDateString(new Date(ranAt)) };
+  }));
   const best = new Map();
   for (const answer of answers) {
     const held = best.get(answer.store);
