@@ -1,7 +1,7 @@
 // client/src/components/tech/SameDrivewayParts.jsx
 // Same-Driveway Tech Flow (PR 1B): BackgroundHoldStrip
 // and Customer-home-only carry-over helper.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
 import { cn } from '../ui';
 import FinishedVisitSheet from './FinishedVisitSheet';
@@ -57,8 +57,21 @@ function HoldPill({ hold, name = '', onOpenService, onCancelHold, cancelling = f
   );
 }
 
+// The payment screen opens by itself when a held send goes out with a bill to take, unless something is already open (owner
+// 2026-12-30). Its row stays either way.
+function useOpensOnBill(holds, setOpenId) {
+  const activeRef = useRef(new Set());
+  useEffect(() => {
+    const rows = holds || [];
+    const due = rows.find((h) => h.status === 'sent' && h.needs === 'payment due' && activeRef.current.has(h.stageId));
+    activeRef.current = new Set(rows.filter((h) => h.status === 'pending' || h.status === 'committing').map((h) => h.stageId));
+    if (due && !document.querySelector('[role="dialog"]')) setOpenId((open) => open || due.serviceId);
+  }, [holds, setOpenId]);
+}
+
 export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null, cancellingId = null, nameOf = null, canCancel = null, request = null, onDone = null }) {
   const [openId, setOpenId] = useState(null);
+  useOpensOnBill(holds, setOpenId);
   if (!Array.isArray(holds) || !holds.length) return null;
   const opened = holds.find((h) => h.serviceId === openId && h.status === 'sent');
   return (

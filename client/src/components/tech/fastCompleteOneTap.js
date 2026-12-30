@@ -178,8 +178,10 @@ export function oneTapVisitCompletionBody({
   };
 }
 
-export function isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trace }) {
+export function isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trace, wrapUp = null }) {
   const undo = ctx.undoSend;
+  // The server takes a one-tap report only through the 60-second hold, which a visit paid for on the spot does not wait for.
+  if (wrapUp?.view?.paysNow) return false;
   if (!undo || undo.oneTapSend !== true || undo.directAllowed === false) return false;
   if (draft || submission.prompt) return false;
   // Any visit with a saved treatment map shown on the report keeps Screen 2 preview
@@ -213,7 +215,7 @@ export function buildVisitFooterConfig({
   oneBreath,
 }) {
   const draftBusy = writing || preReading;
-  if (!isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trace })) {
+  if (!isOneTapVisitEligible({ ctx, mode, lane, draft, submission, trace, wrapUp })) {
     return {
       warn: !!generateMissing.stockRow,
       footer: action

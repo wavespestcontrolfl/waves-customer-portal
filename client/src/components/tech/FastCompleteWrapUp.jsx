@@ -261,6 +261,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
     // What the section draws.
     view: {
       choice,
+      paysNow: billing.canSkipCardCharge && choice.skipCardCharge,
       set: (key) => (value) => setChoice((prev) => ({ ...prev, [key]: value })),
       setReview,
       reviewLabel: reviewBoxLabel({ reviewSuppressionReason: suppression, firstAsk, lateCloseAskKept, willReview, reviewedOn: review.alreadyReviewed?.reviewedOn }),

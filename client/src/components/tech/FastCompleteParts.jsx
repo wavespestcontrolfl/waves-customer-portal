@@ -463,13 +463,24 @@ function FinishedScreen({ service, notice, response, onCompleted, reviewCode = t
   );
 }
 
-// `stay`: opened on purpose, so it waits to be closed. `collects` and `followupBooking`: what this sheet offers here.
-export function SavedView({ stay = false, collects = true, followupBooking = false, ...view }) {
+// `left`: the payment screen was closed on a bill whose link the customer has. `leave` says so.
+export const BillLeftContext = React.createContext({ left: false, leave: () => {} });
+
+// `opened`: opened on purpose, so it waits for its bill. `stay`: something else is still running. `collects` and
+// `followupBooking`: what this sheet offers here.
+export function SavedView({ stay = false, opened = false, collects = true, followupBooking = false, ...view }) {
   usePaidByTap(view.service?.id); // a tap can land while this is open, and then the review code is left to do
-  const leaving = !stay && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects, followupBooking });
+  const [left, setLeft] = useState(false);
+  const bill = useMemo(() => ({ left, leave: () => setLeft(true) }), [left]);
+  const asks = collects && !left && view.service?.completionInvoiceAlreadySent !== true;
+  const waits = stay || (opened && !left);
+  const leaving = !waits && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects: asks, followupBooking });
   useStraightToNext(leaving, view);
-  if (leaving) return <div hidden data-testid="fast-complete-sent">{view.children}</div>;
-  return <FinishedScreen {...view} />;
+  return (
+    <BillLeftContext.Provider value={bill}>
+      {leaving ? <div hidden data-testid="fast-complete-sent">{view.children}</div> : <FinishedScreen {...view} />}
+    </BillLeftContext.Provider>
+  );
 }
 
 // "Time on-site", as the full form's Complete service page shows it: a small
