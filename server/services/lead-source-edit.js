@@ -53,12 +53,16 @@ async function updateSource({ id, updates, actorId }) {
 }
 
 const HOLDS = [['leads', 'lead'], ['marketing_campaigns', 'campaign'], ['lead_source_costs', 'logged cost']];
+// Calls and web forms look a source up by these. While one is set, the next lead can land on the source at any moment.
+const FINDS_LEADS = [['twilio_phone_number', 'phone number'], ['domain', 'domain']];
 const counted = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 async function deleteSource({ id, actorId }) {
   return db.transaction(async (trx) => {
     const source = await lockSource(trx, id);
     if (isBuiltIn(source)) throw new LeadSourceError(409, `New leads are filed under ${source.name} automatically, so it was not deleted.`);
+    const [, finder] = FINDS_LEADS.find(([key]) => source[key]) || [];
+    if (finder) throw new LeadSourceError(409, `${source.name} still has a ${finder} that brings in leads. Clear the ${finder} and save, then delete it.`);
     for (const [table, noun] of HOLDS) {
       const count = Number((await trx(table).where({ lead_source_id: id }).count('* as n').first()).n);
       if (count) throw new LeadSourceError(409, `${source.name} has ${counted(count, noun)}, so it was not deleted.`);

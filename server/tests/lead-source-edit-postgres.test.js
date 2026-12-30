@@ -85,6 +85,13 @@ describeOrSkip('lead source edit and delete', () => {
     expect((await lastAudit('lead_source.deleted')).metadata.source.name).toBe('Synthetic mailer');
   });
 
+  test.each([['phone number', { twilio_phone_number: '+19415550123' }], ['domain', { domain: 'synthetic.example' }]])('a source that leads find by its %s is deleted only once that is cleared', async (word, values) => {
+    await seed(values);
+    expect(await call('DELETE', `/${source.id}`)).toEqual([409, { error: `Synthetic mailer still has a ${word} that brings in leads. Clear the ${word} and save, then delete it.` }]);
+    expect((await call('PUT', `/${source.id}`, { [Object.keys(values)[0]]: '' }))[0]).toBe(200);
+    expect((await call('DELETE', `/${source.id}`))[0]).toBe(200);
+  });
+
   test('a delete waits for a cost being logged, then refuses; nothing is filed under a deleted source', async () => {
     const { fileUnderSource } = require('../services/lead-source-edit');
     let finish; let locked;
