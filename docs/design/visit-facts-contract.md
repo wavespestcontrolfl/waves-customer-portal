@@ -126,7 +126,11 @@ the SAME unconditional block (`if (serviceRecordCols.advisory &&
 useServiceReportV1)`, not gated on typed vs. untyped) that computes the
 product-label REI / service-line default and applies the tech's stepper
 override. `reentry.js` reads both back to build the customer-facing
-"ready at …" summary the report and the delivery paths use.
+"ready at …" summary the report and the delivery paths use. Outside lawn,
+when every product's label says until dry and no person set the minutes,
+`advisory.reentry_until_dry` is stored beside them and the report says
+"once dry" instead of a time (`withOnceDry`,
+`server/services/reentry-label-seed.js`).
 
 `technician_notes` is **not** a customer-facing fact. The column is the
 tech's notes box, which can hold access or billing notes, and AGENTS.md
