@@ -11,7 +11,7 @@
 const dbModule = require('../../models/db');
 const logger = require('../logger');
 const { priceScanNewProductsLive } = require('../../config/feature-gates');
-const { addETDays, etParts } = require('../../utils/datetime-et');
+const { addETDays } = require('../../utils/datetime-et');
 const { readBounded } = require('../epa-product-label');
 const { packageMeasure } = require('../product-costing');
 const { epaKey } = require('./extract');
@@ -27,6 +27,7 @@ const PAUSE_MS = 250;
 const MAX_MISSES = 3;
 const LIST_DAYS = 30;
 const LISTED_FOR_DAYS = 45;
+const ASK_AGAIN_MS = 6.5 * 24 * 60 * 60 * 1000; // once a week, also when the daily run starts a little early
 const PRICE_DAYS = 14;
 const SAME_STRENGTH = 0.02; // as generic-check.js: 40.7% and 40.8% are one strength
 const MOST_PESTS = 0.5;
@@ -116,7 +117,7 @@ async function attempt(context, readOne) {
 
 async function readRecord(registration, { conn, now, read }) {
   const facts = factsOf(await readJson(`ppls/${registration}`, MAX_RECORD_BYTES, read), registration);
-  await conn(TABLE).insert({ registration, facts: JSON.stringify(facts), read_at: now }).onConflict('registration').merge(['facts', 'read_at']);
+  await conn(TABLE).insert({ registration, facts: JSON.stringify(facts), facts_read_at: now }).onConflict('registration').merge(['facts', 'facts_read_at']);
   return facts;
 }
 
@@ -148,7 +149,7 @@ async function loadBought(conn, spend) {
   const rows = await conn('products_catalog').where('active', true).whereNotNull('epa_reg_number').select('id', 'name', 'epa_reg_number', 'container_size', 'unit_size_oz');
   const bought = rows.map((row) => ({ ...row, registration: epaKey(row.epa_reg_number) }))
     .filter((row) => row.registration && spend.get(row.id) > 0 && !NO_SWAP_RE.test(row.name)).sort((a, b) => spend.get(b.id) - spend.get(a.id));
-  const records = await conn(TABLE).whereIn('registration', bought.map((row) => row.registration)).whereNotNull('read_at').select('registration', 'facts');
+  const records = await conn(TABLE).whereIn('registration', bought.map((row) => row.registration)).whereNotNull('facts_read_at').select('registration', 'facts');
   const byNumber = new Map(records.map((row) => [row.registration, row.facts]));
   return bought.map((row) => ({ ...row, isRead: byNumber.has(row.registration), facts: byNumber.get(row.registration) || null }));
 }
@@ -169,7 +170,7 @@ async function readEpa(spend, { conn, now, read, reads = READS_A_RUN }) {
   await readLists([...new Set(bought.flatMap(pcsOf))], context);
   for (const product of bought) {
     if (left <= 0) break;
-    const unread = await listedWith(conn, product, now).whereNull('read_at').orderBy('registration').limit(left).pluck('registration');
+    const unread = await listedWith(conn, product, now).whereNull('facts_read_at').orderBy('registration').limit(left).pluck('registration');
     for (const registration of unread) await attempt(context, () => readRecord(registration, context));
     left -= unread.length;
   }
@@ -184,16 +185,17 @@ const isNamed = (one, other) => Boolean(one && other) && (`${one} `.startsWith(`
 /** Each product we bought with the registrations like it that we do not carry and the owner has not decided about. */
 async function likeOurs(spend, { conn, now }) {
   const [carried, pairs] = await Promise.all([
-    conn('products_catalog').whereNotNull('epa_reg_number').pluck('epa_reg_number'), // also what is switched off
+    conn('products_catalog').select('name', 'epa_reg_number'), // also what is switched off
     conn('approved_product_generics').select('generic_name'), // on or off: he has answered about these
   ]);
-  const ours = new Set(carried.map(epaKey));
-  const decided = pairs.map((pair) => words(pair.generic_name));
+  const ours = new Set(carried.map((row) => epaKey(row.epa_reg_number)));
+  // By name too: a catalog row can lack its EPA number.
+  const known = [...pairs.map((pair) => pair.generic_name), ...carried.map((row) => row.name)].map(words);
   const found = [];
   for (const product of (await loadBought(conn, spend)).filter((row) => pcsOf(row).length)) {
-    const rows = await listedWith(conn, product, now).whereRaw("jsonb_typeof(facts) = 'object'").orderBy('registration').select('registration', 'facts', 'offers', 'offers_at');
+    const rows = await listedWith(conn, product, now).whereRaw("jsonb_typeof(facts) = 'object'").orderBy('registration').select('registration', 'facts', 'asked_at', 'offers', 'offers_at');
     const like = rows.filter(({ registration, facts }) => !ours.has(registration) && isLike(product.facts, facts)
-      && !facts.names.some((name) => decided.some((one) => isNamed(words(name), one))))
+      && !facts.names.some((name) => known.some((one) => isNamed(words(name), one))))
       .map((row) => ({ ...row, saleName: saleNameOf(row.facts) })).filter((row) => row.saleName);
     found.push({ product, like });
   }
@@ -201,8 +203,13 @@ async function likeOurs(spend, { conn, now }) {
 }
 
 const idOf = (registration) => `epa:${registration}`;
-// Each is asked for once a week, a seventh of them a day.
-const isItsDay = (registration, now) => Number(registration.replace('-', '')) % 7 === etParts(now).dayOfWeek % 7;
+const askedOn = (row) => (row.asked_at ? new Date(row.asked_at).getTime() : 0);
+
+/** Notes which new products are searched for now, so those left out when the day's searches run out go first tomorrow. */
+async function markAsked(products, { conn, now }) {
+  const asked = products.filter((product) => product.isNew).map((product) => product.epaReg);
+  if (asked.length) await conn(TABLE).whereIn('registration', asked).update({ asked_at: now });
+}
 
 /** Reads today's share of EPA and returns what to look up on Google Shopping, for shopping.js. Never throws. */
 async function toLookUp(loadSpend, { conn = dbModule, now = new Date(), read = readBounded, reads } = {}) {
@@ -217,10 +224,10 @@ async function toLookUp(loadSpend, { conn = dbModule, now = new Date(), read = r
   }
   if (!spend) return [];
   try {
-    const like = (await likeOurs(spend, { conn, now })).flatMap((one) => one.like);
-    return like.map(({ registration, saleName, facts }) => ({
+    const like = (await likeOurs(spend, { conn, now })).flatMap((one) => one.like).sort((a, b) => askedOn(a) - askedOn(b));
+    return like.map(({ registration, saleName, facts, ...row }) => ({
       product_id: idOf(registration), name: saleName, productName: saleName, epaReg: registration, isNew: true,
-      keyword: `${saleName} ${facts.ingredients[0].name}`.toLowerCase(), askToday: isItsDay(registration, now),
+      keyword: `${saleName} ${facts.ingredients[0].name}`.toLowerCase(), askToday: askedOn(row) < now.getTime() - ASK_AGAIN_MS,
     }));
   } catch (err) {
     logger.error(`[price-scan] new products were skipped: ${err.message}`);
@@ -275,4 +282,4 @@ async function findNewProducts(spend, { conn = dbModule, now = new Date(), price
   }
 }
 
-module.exports = { toLookUp, keepNewPrices, findNewProducts, likeOurs, factsOf, isLike, saleNameOf };
+module.exports = { toLookUp, markAsked, keepNewPrices, findNewProducts, likeOurs, factsOf, isLike, saleNameOf };

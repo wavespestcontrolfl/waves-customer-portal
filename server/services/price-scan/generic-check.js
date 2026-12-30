@@ -95,10 +95,10 @@ async function checkGenerics({ conn = dbModule, now = new Date(), items = [], sc
     const product = byId.get(pair.product_id);
     return { genericId: products.find((p) => p.id !== product.id && isGenericProduct(p, pair))?.id ?? null, ...checkPair(pair, product, context), bought: spentOn(product, pair) > 0 };
   });
-  // The best price we have for one product: its own or an approved generic's, else what we last paid.
+  // The best price we may buy one product at: its own or an approved generic's, else what we last paid.
   const priceOf = (id) => {
     const { offers } = rankOffers(byId.get(id), context);
-    return offers.find(isProven) || brandPriceOf(byId.get(id), offers, context);
+    return offers.find((offer) => offer.action === 'buy' && isProven(offer)) || brandPriceOf(byId.get(id), offers, context);
   };
   return { pairs: checked, possible: possibleGenerics(spend, pairs, context), found: await findNewProducts(spend, { conn, now, priceOf, isCheaper }) };
 }

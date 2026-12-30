@@ -77,6 +77,9 @@ describeDb('cheaper products we do not carry', () => {
     await knex('products_catalog').insert({ name: 'Other name', category: 'insecticide', epa_reg_number: '2222-1-77', active: false });
     expect(await names()).toEqual([]);
     await knex('products_catalog').where({ name: 'Other name' }).del();
+    await knex('products_catalog').insert({ name: 'Quillmark', category: 'insecticide', epa_reg_number: null, active: false });
+    expect(await names()).toEqual([]); // ours by name alone
+    await knex('products_catalog').where({ name: 'Quillmark' }).del();
     await knex('products_catalog').where({ id: brand }).update({ name: 'Trelona Zorvex' });
     expect(await names()).toEqual([]);
   });
@@ -124,11 +127,23 @@ describeDb('cheaper products we do not carry', () => {
     for (let day = 0; day < 7; day += 1) asked += (await shop(await lookUp(later(day)), 40, later(day))).asked;
     expect(asked).toBe(1);
     const bought = Array.from({ length: 240 }, (_, i) => ({ product_id: `p${i}`, name: `Bought ${i}` }));
-    const [found] = await lookUp();
+    const [found] = await lookUp(later(8));
+    expect(found.askToday).toBe(true);
     const sent = [];
-    await runShopping([...bought, { ...found, askToday: true }], { conn: knex, now: later(8), client: { configured: true, request: async (_path, body) => { sent.push(...(body || [])); return { tasks: [] }; } } });
+    await runShopping([...bought, found], { conn: knex, now: later(8), client: { configured: true, request: async (_path, body) => { sent.push(...(body || [])); return { tasks: [] }; } } });
     expect(sent.map((task) => task.tag).filter((tag) => tag.includes('epa:'))).toEqual([]);
     expect(sent).toHaveLength(240);
+  });
+
+  test('those left out when the searches run out go first the next day', async () => {
+    epa.push(record('2222-3', 'MARLSTONE SC'), record('2222-4', 'FENWICKE SC'));
+    const bought = Array.from({ length: 239 }, (_, i) => ({ product_id: `p${i}`, name: `Bought ${i}` })); // one search left a day
+    const asked = [];
+    for (let day = 0; day < 4; day += 1) {
+      const products = [...bought, ...await lookUp(later(day))];
+      await runShopping(products, { conn: knex, now: later(day), client: { configured: true, request: async (_path, body) => { asked.push(...(body || []).map((task) => task.tag).filter((tag) => tag.includes('epa:'))); return { tasks: [] }; } } });
+    }
+    expect(asked).toEqual(['price-scan:epa:2222-1', 'price-scan:epa:2222-3', 'price-scan:epa:2222-4']);
   });
 
   test('a list that cannot be read costs only itself: the rest of the check goes on', async () => {
