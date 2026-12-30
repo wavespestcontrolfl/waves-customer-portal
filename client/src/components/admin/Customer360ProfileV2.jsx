@@ -8141,7 +8141,7 @@ function CustomerReminderContacts({ customerId, refreshKey }) {
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-14 font-medium text-ink-primary">{name}</div>
-                <div className="text-14 text-ink-secondary break-all">{person.phone}</div>
+                <div className="text-14 text-ink-secondary break-all">{phoneLabel(person.phone)}</div>
                 <div className="text-14 text-ink-secondary">{statusFor(person)}</div>
               </div>
               <Button variant={person.stopped ? undefined : "ghost"} disabled={!!busyId} onClick={() => toggle(person)} aria-label={`${person.stopped ? "Restart" : "Stop"} texts for ${name}`}>

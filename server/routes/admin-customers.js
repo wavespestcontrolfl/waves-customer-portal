@@ -3176,46 +3176,46 @@ router.get('/:id/reminder-contacts', ownCustomerOnly, async (req, res, next) => 
   return undefined;
 });
 
-for (const [action, stopped] of [['stop', true], ['restart', false]]) {
-  router.post(`/:id/reminder-contacts/:reminderId/${action}`, ownCustomerOnly, async (req, res, next) => {
-    try {
-      if (!REMINDER_ID.test(String(req.params.id)) || !REMINDER_ID.test(String(req.params.reminderId))) {
-        return res.status(400).json({ error: 'Invalid id' });
-      }
-      const VisitRecipient = require('../services/call-visit-recipient');
-      // The change and its audit row commit together (a restart clears stopped_by, so the audit row is the only record).
-      const entry = await db.transaction(async (trx) => {
-        // A profile a merge retired (a screen opened before the merge) is refused under its row lock, the lock a merge
-        // takes: clearing its stop would reach the account that took it over.
-        const profile = await trx('customers').where({ id: req.params.id }).forUpdate().first('id', 'deleted_at');
-        if (!profile) return null;
-        if (profile.deleted_at) return 'retired';
-        if (!await lockOwnCustomer(trx, req, req.params.id)) return null;
-        const changed = await VisitRecipient.setReminderContactStopped({ customerId: req.params.id, id: req.params.reminderId, stopped, by: 'staff', conn: trx });
-        if (!changed) return null;
-        // Audit only a real change: a stale screen's repeat Stop must not record that staff stopped someone the customer did.
-        if (!changed.changed) return changed;
-        await recordAuditEvent({
-          actor_type: 'technician',
-          actor_id: req.technicianId || null,
-          action: stopped ? 'customer.reminder_contact_stopped' : 'customer.reminder_contact_restarted',
-          resource_type: 'customer',
-          resource_id: req.params.id,
-          metadata: { reminder_contact_id: req.params.reminderId },
-          ip_address: req.ip,
-          user_agent: req.get('user-agent') || null,
-          critical: true,
-          trx,
-        });
-        return changed;
+const setReminderStopped = (stopped) => async (req, res, next) => {
+  try {
+    if (!REMINDER_ID.test(String(req.params.id)) || !REMINDER_ID.test(String(req.params.reminderId))) {
+      return res.status(400).json({ error: 'Invalid id' });
+    }
+    const VisitRecipient = require('../services/call-visit-recipient');
+    // The change and its audit row commit together (a restart clears stopped_by, so the audit row is the only record).
+    const entry = await db.transaction(async (trx) => {
+      // A profile a merge retired (a screen opened before the merge) is refused under its row lock, the lock a merge
+      // takes: clearing its stop would reach the account that took it over.
+      const profile = await trx('customers').where({ id: req.params.id }).forUpdate().first('id', 'deleted_at');
+      if (!profile) return null;
+      if (profile.deleted_at) return 'retired';
+      if (!await lockOwnCustomer(trx, req, req.params.id)) return null;
+      const changed = await VisitRecipient.setReminderContactStopped({ customerId: req.params.id, id: req.params.reminderId, stopped, by: 'staff', conn: trx });
+      if (!changed) return null;
+      // Audit only a real change: a stale screen's repeat Stop must not record that staff stopped someone the customer did.
+      if (!changed.changed) return changed;
+      await recordAuditEvent({
+        actor_type: 'technician',
+        actor_id: req.technicianId || null,
+        action: stopped ? 'customer.reminder_contact_stopped' : 'customer.reminder_contact_restarted',
+        resource_type: 'customer',
+        resource_id: req.params.id,
+        metadata: { reminder_contact_id: req.params.reminderId },
+        ip_address: req.ip,
+        user_agent: req.get('user-agent') || null,
+        critical: true,
+        trx,
       });
-      if (entry === 'retired') return res.status(409).json({ error: 'This customer record was merged into another one', code: 'CUSTOMER_RETIRED' });
-      if (!entry) return res.status(404).json({ error: 'Not found' });
-      res.json({ reminderContact: entry });
-    } catch (err) { next(err); }
-    return undefined;
-  });
-}
+      return changed;
+    });
+    if (entry === 'retired') return res.status(409).json({ error: 'This customer record was merged into another one', code: 'CUSTOMER_RETIRED' });
+    if (!entry) return res.status(404).json({ error: 'Not found' });
+    res.json({ reminderContact: entry });
+  } catch (err) { next(err); }
+  return undefined;
+};
+router.post('/:id/reminder-contacts/:reminderId/stop', ownCustomerOnly, setReminderStopped(true));
+router.post('/:id/reminder-contacts/:reminderId/restart', ownCustomerOnly, setReminderStopped(false));
 
 // =========================================================================
 // Contact full access (GATE_CONTACT_FULL_ACCESS, owner 2026-12-18):
