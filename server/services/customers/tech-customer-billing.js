@@ -29,6 +29,8 @@ const CARD_FIELDS = ['method_type', 'card_brand', 'last_four', 'exp_month', 'exp
 const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'archived_at', 'created_at',
   'monthly_total', 'annual_total', 'onetime_total', 'priceReferences'];
 const CREDIT_FIELDS = ['id', 'delta', 'balance_after', 'source', 'created_at'];
+const ROUTING_FIELDS = ['billing_contact_name', 'billing_email', 'appointment_notify_primary', 'service_report_notify_primary',
+  'service_report_notify_billing', 'auto_flip_en_route'];
 const AUTOPAY_FIELDS = ['state', 'paused_until', 'next_charge_date'];
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field] ?? null]));
 
@@ -69,18 +71,23 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
   };
 }
 
+// Who gets which text and email, as the Contacts tab shows it.
+const routingForTechnician = (row) => pick(row || {}, ROUTING_FIELDS);
+
 // A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
 async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps) {
-  const [cards, payer, estimates] = await Promise.all([
+  const [cards, payer, estimates, routing] = await Promise.all([
     db('payment_methods').where({ customer_id: id }).whereRaw("LOWER(COALESCE(method_type, '')) = 'card'")
       .orderBy('is_default', 'desc').orderBy('created_at', 'desc'),
     payerId ? db('payers').where({ id: payerId }).first('display_name') : null,
     db('estimates').where({ customer_id: id }).whereRaw("status IS DISTINCT FROM 'declined'").orderBy('created_at', 'desc'),
+    db('notification_prefs').where({ customer_id: id }).first(),
   ]);
   return {
     cards: cards.map((card) => pick(card, CARD_FIELDS)),
     payerName: payerId ? payer?.display_name || 'Someone else (name not found)' : null,
     estimates: estimates.map((estimate) => pick(mapEstimateFor360(estimate, estimateDeps), ESTIMATE_FIELDS)),
+    notificationPrefs: routingForTechnician(routing),
     canOpenEstimates: require('./tech-customer-history').mayOpenEstimates(req),
   };
 }
@@ -89,4 +96,4 @@ async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps)
 const creditForTechnician = ({ balance, ledger }) => ({ balance, ledger: ledger.map((row) => pick(row, CREDIT_FIELDS)) });
 const autopayForTechnician = (state) => pick(state, AUTOPAY_FIELDS);
 
-module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician };
+module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician };

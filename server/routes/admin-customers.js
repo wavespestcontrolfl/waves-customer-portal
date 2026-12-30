@@ -15,7 +15,7 @@ const router = express.Router();
 const db = require('../models/db');
 const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/customer-lifetime-revenue');
 const { technicianCurrentVisitFilter, technicianCustomerIdsSubquery, technicianServicesCustomer } = require('../services/technician-visit-scope');
-const { isTechnicianRequest, ownCustomerOnly } = require('../services/technician-visit-scope');
+const { isTechnicianRequest, lockOwnCustomer, ownCustomerOnly } = require('../services/technician-visit-scope');
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
@@ -3160,11 +3160,11 @@ router.get('/', async (req, res, next) => {
 // doesn't have to load the full customer profile (tags, interactions,
 // services, etc.) every time the tech opens the payment sheet.
 // People a caller named for the visit texts on this customer (owner 2026-11-24 PM, 2026-11-27 "yes"): staff see the
-// list and can stop or restart each one. Admin only (techs see no contact lists of this kind). A stop is a mark,
+// list and can stop or restart each one, a technician for a customer on their route (owner 2026-12-30). A stop is a mark,
 // never a delete (services/call-visit-recipient.js setReminderContactStopped).
 const REMINDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-router.get('/:id/reminder-contacts', requireAdmin, async (req, res, next) => {
+router.get('/:id/reminder-contacts', ownCustomerOnly, async (req, res, next) => {
   try {
     if (!REMINDER_ID.test(String(req.params.id))) return res.status(400).json({ error: 'Invalid customer id' });
     const exists = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first('id');
@@ -3176,7 +3176,7 @@ router.get('/:id/reminder-contacts', requireAdmin, async (req, res, next) => {
 });
 
 for (const [action, stopped] of [['stop', true], ['restart', false]]) {
-  router.post(`/:id/reminder-contacts/:reminderId/${action}`, requireAdmin, async (req, res, next) => {
+  router.post(`/:id/reminder-contacts/:reminderId/${action}`, ownCustomerOnly, async (req, res, next) => {
     try {
       if (!REMINDER_ID.test(String(req.params.id)) || !REMINDER_ID.test(String(req.params.reminderId))) {
         return res.status(400).json({ error: 'Invalid id' });
@@ -3189,6 +3189,7 @@ for (const [action, stopped] of [['stop', true], ['restart', false]]) {
         const profile = await trx('customers').where({ id: req.params.id }).forUpdate().first('id', 'deleted_at');
         if (!profile) return null;
         if (profile.deleted_at) return 'retired';
+        if (!await lockOwnCustomer(trx, req, req.params.id)) return null;
         const changed = await VisitRecipient.setReminderContactStopped({ customerId: req.params.id, id: req.params.reminderId, stopped, by: 'staff', conn: trx });
         if (!changed) return null;
         // Audit only a real change: a stale screen's repeat Stop must not record that staff stopped someone the customer did.
@@ -3217,14 +3218,15 @@ for (const [action, stopped] of [['stop', true], ['restart', false]]) {
 
 // =========================================================================
 // Contact full access (GATE_CONTACT_FULL_ACCESS, owner 2026-12-18):
-// Owner/admin-only Customer 360 read & update for added contacts' app access
-// (none | view_only | full_access). Technicians are NEVER admitted (requireAdmin).
+// Owner/admin-only Customer 360 update for added contacts' app access
+// (none | view_only | full_access). A technician reads it for a customer on
+// their route (owner 2026-12-30) and never changes it (owner 2026-12-18).
 // Grants require verified primary-holder confirmation (call_back or
 // primary_email_reply) + note, log to audit_log & activity_log with masked
 // identifiers, revoke refresh sessions on downgrade/revoke, and email the
 // primary holder when granting full access.
 // =========================================================================
-router.get('/:id/contact-access', requireAdmin, async (req, res, next) => {
+router.get('/:id/contact-access', ownCustomerOnly, async (req, res, next) => {
   try {
     if (!REMINDER_ID.test(String(req.params.id))) return res.status(400).json({ error: 'Invalid customer id' });
     const enabled = Boolean(require('../config/feature-gates').contactFullAccessLive?.());
@@ -5192,7 +5194,7 @@ router.put('/:id/contact', (req, res, next) => {
 // tenant / AP-contact workflows.
 //
 // Creates the prefs row if it doesn't exist (defaults to all TRUE).
-router.put('/:id/notification-prefs', requireAdmin, async (req, res, next) => {
+router.put('/:id/notification-prefs', ownCustomerOnly, async (req, res, next) => {
   try {
     const existing = await db('notification_prefs')
       .where({ customer_id: req.params.id })
@@ -5212,7 +5214,7 @@ router.put('/:id/notification-prefs', requireAdmin, async (req, res, next) => {
     const found = await db.transaction(async (trx) => {
       // A live customer only, its row held first so an archive cannot commit
       // in between; a missing or archived id seeds no rows (Customers audit C12).
-      const live = await trx('customers').where({ id: req.params.id }).whereNull('deleted_at').forUpdate().first('id');
+      const live = await lockOwnCustomer(trx, req, req.params.id);
       if (!live) return false;
       if (!existing) {
         // Create through the canonical helper (marketing flags NULL), then
@@ -5239,7 +5241,7 @@ router.put('/:id/notification-prefs', requireAdmin, async (req, res, next) => {
       .filter((field) => field !== 'updated_at')
       .sort();
     logger.info(`[customers] notification_prefs updated for ${req.params.id}: ${JSON.stringify({ fields: loggedFields })}`);
-    res.json({ success: true, notificationPrefs: prefs });
+    res.json({ success: true, notificationPrefs: isTechnicianRequest(req) ? require('../services/customers/tech-customer-billing').routingForTechnician(prefs) : prefs });
   } catch (err) { next(err); }
 });
 
@@ -5319,7 +5321,7 @@ router.get('/:id/contact-notification-prefs', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.put('/:id/contact-notification-prefs/:slot', requireAdmin, async (req, res, next) => {
+router.put('/:id/contact-notification-prefs/:slot', ownCustomerOnly, async (req, res, next) => {
   try {
     const ContactPrefs = require('../services/contact-notification-prefs');
     const { getServiceContactSlots, phoneKeyOf } = require('../services/customer-contact');
@@ -5346,7 +5348,7 @@ router.put('/:id/contact-notification-prefs/:slot', requireAdmin, async (req, re
     // email on file, the existing row and the account row the consent
     // decision reads.
     const outcome = await withCustomerCommsLock(db, req.params.id, async (trx) => {
-      const customer = await trx('customers').where({ id: req.params.id }).whereNull('deleted_at').forUpdate().first();
+      const customer = await lockOwnCustomer(trx, req, req.params.id);
       if (!customer) return { code: 'not_found' };
       const slots = getServiceContactSlots(customer);
       const slot = slots[slotNo - 1];
@@ -5384,16 +5386,16 @@ router.put('/:id/contact-notification-prefs/:slot', requireAdmin, async (req, re
   } catch (err) { next(err); }
 });
 
-// PUT /api/admin/customers/:id/contacts/:slot/tenant-reports   body { ok, expectedPerson }   (admin only)
+// PUT /api/admin/customers/:id/contacts/:slot/tenant-reports   body { ok, expectedPerson }   (a technician: a customer on their route)
 // Records that the customer said yes to this tenant getting the service reports, or takes it back
 // (customer-contact.js serviceReportWithheldFromSlot). Sends nothing: it applies from the next report on.
-router.put('/:id/contacts/:slot/tenant-reports', requireAdmin, async (req, res, next) => {
+router.put('/:id/contacts/:slot/tenant-reports', ownCustomerOnly, async (req, res, next) => {
   try {
     const { getServiceContactSlots, withTenantReportOk, slotPersonKey } = require('../services/customer-contact');
     const { value, error } = Joi.object({ ok: Joi.boolean().strict().required(), expectedPerson: Joi.string().trim().max(320).required() }).validate(req.body || {});
     if (error) return res.status(400).json({ error: error.message });
     const refusal = await withCustomerCommsLock(db, req.params.id, async (trx) => {
-      const customer = await trx('customers').where({ id: req.params.id }).whereNull('deleted_at').forUpdate().first();
+      const customer = await lockOwnCustomer(trx, req, req.params.id);
       if (!customer) return { status: 404, error: 'Customer not found' };
       const slot = getServiceContactSlots(customer)[Number(req.params.slot) - 1];
       if (slot?.contactRole?.toLowerCase() !== 'tenant') return { status: 409, error: 'That contact is not listed as a tenant. Reload the customer and try again.' };

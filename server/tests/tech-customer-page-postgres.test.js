@@ -6,7 +6,8 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 jest.mock('../models/db', () => {
   const db = (...args) => db.connection(...args);
   db.raw = (...args) => db.connection.raw(...args);
-  db.transaction = (...args) => db.connection.transaction(...args);
+  // `beforeWrite`: something that happens between the route's check and its write.
+  db.transaction = async (...args) => { const first = db.beforeWrite; db.beforeWrite = null; await first?.(); return db.connection.transaction(...args); };
   Object.defineProperty(db, 'fn', { get: () => db.connection.fn });
   return db;
 });
@@ -291,6 +292,73 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect((await call(`/${id}/credits`, 'POST', { amount: 10, kind: 'goodwill' })).status).toBe(403);
       expect((await call(`/../b/customers/${id}/autopay-off`, 'POST', {})).status).toBe(403);
       expect(await trx('customers').where({ id }).first('account_credits', 'autopay_enabled')).toMatchObject({ account_credits: '25.00', autopay_enabled: true });
+    });
+  });
+
+  describe('the Contacts tab for a technician', () => {
+    const TENANT = '+19415550177'; const HELPER = '+19415550188';
+    let reminderId;
+    async function clientWithContacts(tech) {
+      const id = await client(tech);
+      await trx('customers').where({ id }).update({ service_contact_name: 'Tenant Sample', service_contact_phone: TENANT, service_contact_email: 'tenant@example.invalid', service_contact_role: 'tenant' });
+      await trx('notification_prefs').insert({ customer_id: id, billing_email: 'bills@example.invalid', marketing_offers: false });
+      reminderId = randomUUID();
+      await trx('customer_reminder_contacts').insert({ id: reminderId, customer_id: id, phone_key: '9415550188', phone_e164: HELPER, first_name: 'Helper', consent_version: 'test', listed_for_visits: true });
+      return id;
+    }
+    const state = async (id) => JSON.stringify([
+      await trx('notification_prefs').where({ customer_id: id }), await trx('service_contact_notification_prefs').where({ customer_id: id }),
+      await trx('customer_reminder_contacts').where({ customer_id: id }), await trx('customers').where({ id }).select('service_preferences'),
+    ]);
+    const saves = [
+      ['who else gets the texts and reports', () => ['/notification-prefs', 'PUT', { billingContactName: 'New Name', serviceReportNotifyBilling: true }]],
+      ['one contact choice', () => ['/contact-notification-prefs/1', 'PUT', { techEnRoute: false, expectedPhoneKey: TENANT }]],
+      ['service reports to a tenant', () => ['/contacts/1/tenant-reports', 'PUT', { ok: true, expectedPerson: '9415550177' }]],
+      ['texts to someone named on a call', () => [`/reminder-contacts/${reminderId}/stop`, 'POST', {}]],
+    ];
+
+    test('reads their own client, and no other setting on the row', async () => {
+      const id = await clientWithContacts(mockStaff);
+      expect((await call(`/${id}`)).body.notificationPrefs).toEqual({
+        billing_contact_name: null, billing_email: 'bills@example.invalid', appointment_notify_primary: expect.any(Boolean),
+        service_report_notify_primary: expect.any(Boolean), service_report_notify_billing: expect.any(Boolean), auto_flip_en_route: expect.any(Boolean),
+      });
+      expect((await call(`/${id}/reminder-contacts`)).body.reminderContacts.map((row) => row.firstName)).toEqual(['Helper']);
+      expect((await call(`/${id}/contact-access`)).body.contacts.map((row) => row.name)).toEqual(['Tenant Sample']);
+    });
+
+    test.each(saves)('saves %s for their own client only', async (_what, save) => {
+      const own = await clientWithContacts(mockStaff);
+      let [path, method, body] = save();
+      const before = await state(own);
+      const saved = await call(`/${own}${path}`, method, body);
+      expect([saved.status, saved.body.error]).toEqual([200, undefined]);
+      expect(await state(own)).not.toBe(before);
+      expect(JSON.stringify(saved.body)).not.toMatch(/marketing/);
+
+      const theirs = await clientWithContacts(await technician());
+      [path, method, body] = save();
+      const untouched = await state(theirs);
+      expect((await call(`/${theirs}${path}`, method, body)).status).toBe(404);
+      expect(await state(theirs)).toBe(untouched);
+    });
+
+    test.each(saves)('refuses %s when the visit is given away as it is saved', async (_what, save) => {
+      const id = await clientWithContacts(mockStaff);
+      const other = await technician();
+      const before = await state(id);
+      const [path, method, body] = save();
+      require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
+      expect((await call(`/${id}${path}`, method, body)).status).toBe(404);
+      expect(await state(id)).toBe(before);
+    });
+
+    test('never changes who may sign in, and reads it for no one else', async () => {
+      const own = await clientWithContacts(mockStaff);
+      expect((await call(`/${own}/contact-access`, 'PUT', { phone: TENANT, accessLevel: 'none' })).status).toBe(403);
+      const theirs = await clientWithContacts(await technician());
+      expect((await call(`/${theirs}/contact-access`)).status).toBe(404);
+      expect((await call(`/${theirs}/reminder-contacts`)).status).toBe(404);
     });
   });
 });
