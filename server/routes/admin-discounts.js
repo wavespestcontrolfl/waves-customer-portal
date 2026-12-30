@@ -58,7 +58,7 @@ function stripDiscountOwnerFields(row) {
 // GET /api/admin/discounts — list all discounts
 router.get('/', async (req, res, next) => {
   try {
-    const discounts = await db('discounts').orderBy('sort_order', 'asc').orderBy('created_at', 'asc');
+    const discounts = await db('discounts').orderBy('name', 'asc').orderBy('created_at', 'asc');
     // Classified on the full row (a promo code makes a discount an invoice promo), stripped after.
     const classified = discounts.map(attachDiscountCatalogClassification);
     res.json(req.techRole === 'admin' ? classified : classified.map(stripDiscountOwnerFields));

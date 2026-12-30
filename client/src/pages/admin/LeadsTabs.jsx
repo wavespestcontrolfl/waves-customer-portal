@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import MoreMatches from "../../components/admin/MoreMatches";
 import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
+import { byName } from "../../lib/by-name";
 import AdminLink from "../../components/admin/AdminLink";
 import KeptRoom from "../../components/KeptRoom";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
@@ -1579,7 +1580,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
             <Select value={apptForm.serviceId}
               onChange={(e) => setApptForm((prev) => withAppointmentService(prev, e.target.value, services, lead))}>
               <option value="">{lead.service_interest ? `${lead.service_interest} (from lead)` : "Choose"}</option>
-              {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              {[...services].sort(byName).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </Select>
           </Field>
           <AppointmentTechnician form={apptForm} techs={techs} onChange={(change) => setApptForm((prev) => ({ ...prev, ...change }))}

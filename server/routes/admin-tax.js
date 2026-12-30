@@ -626,7 +626,7 @@ router.put('/equipment/:id', async (req, res, next) => {
 
 router.get('/expense-categories', async (req, res, next) => {
   try {
-    const cats = await db('expense_categories').orderBy('sort_order');
+    const cats = await db('expense_categories').orderBy('name');
     res.json({ categories: cats.map(c => ({ id: c.id, name: c.name, irsLine: c.irs_line, irsDescription: c.irs_description, isDeductible: c.is_deductible, notes: c.notes })) });
   } catch (err) { next(err); }
 });

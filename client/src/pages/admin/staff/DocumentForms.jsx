@@ -5,15 +5,15 @@ import { API_BASE, adminFetch, errMessage } from "./staffShared";
 
 // The categories a document can carry. The list's filter puts "All documents" in front.
 export const DOC_CATEGORIES = [
-  { value: "license", label: "Licenses" },
-  { value: "insurance", label: "Insurance" },
-  { value: "sop", label: "SOPs" },
   { value: "hr", label: "Employee records" },
+  { value: "insurance", label: "Insurance" },
+  { value: "license", label: "Licenses" },
   { value: "onboarding", label: "New hire onboarding" },
   { value: "offer_letter", label: "Offer letters" },
   { value: "policy", label: "Policies" },
-  { value: "training", label: "Training" },
   { value: "safety", label: "Safety" },
+  { value: "sop", label: "SOPs" },
+  { value: "training", label: "Training" },
   { value: "general", label: "General" },
 ];
 
