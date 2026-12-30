@@ -52,17 +52,28 @@ function assertTyped(update, purchaseDate) {
   if (update.purchase_cost !== undefined && !(String(update.purchase_cost ?? '').trim() && Number(update.purchase_cost) >= 0)) throw refuse('Enter the purchase cost');
 }
 
-// The columns that follow the cost and the method, as adding the item would have set them.
-// Depreciation already on the item stays, unless a Section 179 election put it there.
+// How much of the cost is written off in the first year under Section 179. Part of it can be, with the rest under MACRS.
+function electedAmount(item) {
+  if (!item.section_179_elected && item.depreciation_method !== 'section_179') return 0;
+  return parseFloat(item.section_179_amount ?? item.purchase_cost) || 0;
+}
+
+// The columns that follow the cost and the method. A new method sets them as adding the item would. With the same
+// method, a full election follows the cost and a partial one keeps its amount. Other depreciation on the item stays.
 function followingColumns(current, next) {
   const cost = parseFloat(next.purchase_cost);
-  const elected = next.depreciation_method === 'section_179';
-  const kept = current.section_179_elected ? 0 : parseFloat(current.accumulated_depreciation || 0);
-  const depreciated = elected ? cost : Math.min(kept, cost);
+  const before = electedAmount(current);
+  const whole = next.depreciation_method === current.depreciation_method
+    ? before > 0 && before >= parseFloat(current.purchase_cost)
+    : next.depreciation_method === 'section_179';
+  const partial = next.depreciation_method === current.depreciation_method ? Math.min(before, cost) : 0;
+  const elected = whole ? cost : partial;
+  const other = Math.max(0, parseFloat(current.accumulated_depreciation || 0) - before);
+  const depreciated = Math.min(other + elected, cost);
   return {
-    section_179_elected: elected,
-    section_179_amount: elected ? cost : null,
-    accumulated_depreciation: depreciated,
+    section_179_elected: whole || partial > 0,
+    section_179_amount: whole || partial > 0 ? elected : null,
+    accumulated_depreciation: Math.round(depreciated * 100) / 100,
     current_book_value: Math.round((cost - depreciated) * 100) / 100,
   };
 }
@@ -91,7 +102,7 @@ async function updateTaxEquipment(conn, id, update, purchaseDate) {
     const next = { ...current, ...row };
     if (moneyChanged(current, next)) Object.assign(row, followingColumns(current, next));
     if (row.section_179_elected) {
-      await assertSection179Room(trx, { purchaseDate: dateOnlyString(next.purchase_date), purchaseCost: next.purchase_cost, exceptId: id });
+      await assertSection179Room(trx, { purchaseDate: dateOnlyString(next.purchase_date), purchaseCost: row.section_179_amount, exceptId: id });
     }
     await trx('equipment_register').where({ id }).update(row);
   });

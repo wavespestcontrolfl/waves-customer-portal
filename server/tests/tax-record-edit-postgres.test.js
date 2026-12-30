@@ -76,6 +76,17 @@ describeOrSkip('edit and delete on Taxes', () => {
       expect((await figures(id)).slice(3, 5)).toEqual(['300.00', '900.00']);
     });
 
+    test('a Section 179 election on part of the cost stays, whatever else is corrected', async () => {
+      const { id } = await add({ depreciationMethod: 'MACRS', section179Elected: false, purchaseCost: 7000 });
+      await db('equipment_register').where({ id }).update({ section_179_elected: true, section_179_amount: 2000, accumulated_depreciation: 2500, current_book_value: 4500 });
+      expect((await call('PUT', `/equipment/${id}`, { purchaseCost: 7400, purchaseDate: '2026-08-30', depreciationMethod: 'MACRS' }))[0]).toBe(200);
+      expect((await figures(id)).slice(0, 5)).toEqual(['7400.00', true, '2000.00', '2500.00', '4900.00']);
+      expect((await call('PUT', `/equipment/${id}`, { purchaseCost: 1500 }))[0]).toBe(200);
+      expect((await figures(id)).slice(0, 5)).toEqual(['1500.00', true, '1500.00', '1500.00', '0.00']);
+      expect((await call('PUT', `/equipment/${id}`, { depreciationMethod: 'SL' }))[0]).toBe(200);
+      expect((await figures(id)).slice(1, 5)).toEqual([false, null, '0.00', '1500.00']);
+    });
+
     test.each([[{ name: ' ' }, 'Enter a name'], [{ purchaseCost: '' }, 'Enter the purchase cost'], [{ purchaseCost: '-5' }, 'Enter the purchase cost'], [{ purchaseDate: '2026-02-31' }, 'Enter the purchase date'],
       [{ purchaseCost: 1250001 }, expect.stringContaining('would exceed 2026 IRS limit')]])('%j is refused and nothing changes', async (body, error) => {
       const { id } = await add();
