@@ -659,10 +659,9 @@ const sourceEdit = (work) => async (req, res, next) => {
     return next(err);
   }
 };
-const SOURCE_ID = '/sources/:id([0-9a-fA-F-]{36})';
 
 // PUT /api/admin/leads/sources/:id — update source
-router.put(SOURCE_ID, sourceEdit(async (req, actorId) => {
+router.put('/sources/:id', sourceEdit(async (req, actorId) => {
   const allowed = [
     'name', 'source_type', 'channel', 'twilio_phone_number', 'twilio_phone_sid',
     'domain', 'landing_page_url', 'gbp_location_id', 'cost_type',
@@ -674,18 +673,18 @@ router.put(SOURCE_ID, sourceEdit(async (req, actorId) => {
 }));
 
 // DELETE /api/admin/leads/sources/:id — a source nothing was filed under
-router.delete(SOURCE_ID, sourceEdit(async (req, actorId) => {
+router.delete('/sources/:id', sourceEdit(async (req, actorId) => {
   await leadSourceEdit.deleteSource({ id: req.params.id, actorId });
   return { deleted: true };
 }));
 
 // The costs logged on a source: list, fix, delete
-router.get(`${SOURCE_ID}/costs`, sourceEdit(async (req) => ({ costs: await leadSourceEdit.listCosts(req.params.id) })));
-router.put(`${SOURCE_ID}/costs/:costId(\\d+)`, sourceEdit(async (req, actorId) => {
+router.get('/sources/:id/costs', sourceEdit(async (req) => ({ costs: await leadSourceEdit.listCosts(req.params.id) })));
+router.put('/sources/:id/costs/:costId', sourceEdit(async (req, actorId) => {
   const { month, cost_amount: amount, cost_category: category, notes } = req.body;
   return { cost: await leadSourceEdit.updateCost({ ...req.params, month, amount, category, notes, actorId }) };
 }));
-router.delete(`${SOURCE_ID}/costs/:costId(\\d+)`, sourceEdit(async (req, actorId) => {
+router.delete('/sources/:id/costs/:costId', sourceEdit(async (req, actorId) => {
   await leadSourceEdit.deleteCost({ ...req.params, actorId });
   return { deleted: true };
 }));
