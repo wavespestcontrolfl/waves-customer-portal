@@ -11,7 +11,6 @@ const { etDateString } = require('../utils/datetime-et');
 const { addDateOnlyDays, addMonthsSameDay, diffDateOnlyDays } = require('../utils/date-only');
 const { readUsage } = require('./agent-control/usage-read');
 
-const READ_DAYS = 200;
 const OTHER_DAYS = 30;
 // A bank posts a charge up to a few days after the company makes it.
 const EARLY_DAYS = 3;
@@ -29,11 +28,9 @@ const PRICE_MOVES = 0.15;
 const wrong = (message, status) => Object.assign(new Error(message), { status });
 const cents = (v) => Math.round(v * 100) / 100;
 
-// The books hold a whole-dollar receipt for a Claude plan and an uneven one for Claude API credit, both named "Anthropic Invoice".
-const claudeInvoice = ({ amount }) => (amount >= LEAST_PLAN && Number.isInteger(amount) ? { company: 'anthropic', name: 'Claude', plan: true } : { company: 'anthropic', name: 'Claude API' });
 const KINDS = [
   [/claude sub/i, () => ({ company: 'anthropic', name: 'Claude', plan: true })],
-  [/anthropic/i, claudeInvoice],
+  [/anthropic/i, () => ({ company: 'anthropic', name: 'Anthropic' })],
   [/chatgpt subscr/i, () => ({ company: 'openai', name: 'ChatGPT', plan: true })],
   [/chatgpt credit/i, () => ({ company: 'openai', name: 'ChatGPT credits' })],
   [/openai/i, () => ({ company: 'openai', name: 'OpenAI' })],
@@ -47,20 +44,35 @@ function kindOf(row) {
   return match ? match[1](row) : null;
 }
 
+const CLAUDE_PLAN = { company: 'anthropic', name: 'Claude', plan: true };
+
+// The part of a receipt number that stays the same for one billing account: "Invoice #ABCD1234-0012" → ABCD1234.
+const payerOf = (description) => /invoice #(\w+)-\d+/i.exec(description || '')?.[1] || null;
 const cardOf = (notes) => /\[Bank import [a-z-]*card-(\d{4})\]/i.exec(notes || '')?.[1] || null;
 
-async function readCharges(conn, today) {
+async function readCharges(conn) {
   const rows = await conn('expenses as e').leftJoin('ai_subscription_labels as l', 'l.expense_id', 'e.id')
-    .where('e.expense_date', '>=', addDateOnlyDays(today, -READ_DAYS)).where('e.amount', '>', 0)
+    .where('e.amount', '>', 0)
     .whereRaw("concat_ws(' ', e.description, e.vendor_name) ~* ?", ['anthropic|claude|openai|chatgpt|google ?\\*? ?one'])
     .orderBy('e.expense_date').orderBy('e.created_at').orderBy('e.id')
     .select('e.id', 'e.description', 'e.vendor_name', 'e.amount', 'e.payment_method', 'e.notes', conn.raw("to_char(e.expense_date, 'YYYY-MM-DD') as day"), 'l.plan', 'l.account');
-  return rows.flatMap((row) => {
+  const charges = rows.flatMap((row) => {
     const amount = Number(row.amount);
     const kind = kindOf({ ...row, amount });
     if (!kind) return [];
-    return [{ ids: [row.id], kind, amount, day: row.day, emailed: row.payment_method === 'invoice', card: cardOf(row.notes), label: row.plan || row.account ? { plan: row.plan, account: row.account } : null }];
+    return [{ ids: [row.id], kind, amount, day: row.day, emailed: row.payment_method === 'invoice', card: cardOf(row.notes), payer: payerOf(row.description), label: row.plan || row.account ? { plan: row.plan, account: row.account } : null }];
   });
+  return withClaudePlans(charges);
+}
+
+const bankedAfter = (receipt, bank) => bank.amount === receipt.amount && bank.day >= receipt.day && diffDateOnlyDays(receipt.day, bank.day) <= SAME_CHARGE_DAYS;
+
+// A Claude receipt reads the same for a plan and for API credit. The bank does tell them apart, so a billing account with one
+// receipt the bank called a plan is a plan's, and any other stays plain Anthropic, never guessed.
+function withClaudePlans(charges) {
+  const banked = charges.filter((c) => !c.emailed && c.kind.plan && c.kind.company === 'anthropic');
+  const plans = new Set(charges.filter((c) => c.payer && c.kind.company === 'anthropic' && banked.some((b) => bankedAfter(c, b))).map((c) => c.payer));
+  return charges.map((c) => (plans.has(c.payer) ? { ...c, kind: CLAUDE_PLAN } : c));
 }
 
 // One charge booked from its emailed receipt and again from the bank becomes one.
@@ -70,7 +82,7 @@ function withoutDoubles(charges) {
     const twin = kept.find((k) => k.ids.length === 1 && k.emailed !== charge.emailed && k.kind.name === charge.kind.name
       && k.amount === charge.amount && diffDateOnlyDays(k.day, charge.day) <= SAME_CHARGE_DAYS && (k.emailed || k.day === charge.day));
     if (!twin) kept.push({ ...charge });
-    else Object.assign(twin, { ids: [...twin.ids, ...charge.ids], card: twin.card || charge.card, label: charge.label || twin.label });
+    else Object.assign(twin, { ids: [...twin.ids, ...charge.ids], card: twin.card || charge.card, payer: twin.payer || charge.payer, label: charge.label || twin.label });
   }
   return kept;
 }
@@ -95,16 +107,36 @@ function planOf(sub) {
   return named && Math.abs(amount - named.amount) <= named.amount * PRICE_MOVES ? named.label.plan : null;
 }
 
-/** Plan charges → subscriptions: a charge joins the one whose next bill it lands closest to, or starts its own. */
+const payerOfSub = ({ charges }) => charges.find((c) => c.payer)?.payer;
+
+// How far a charge is from a subscription's next bill, or null when it cannot be that bill.
+function daysOff(sub, charge) {
+  const payer = payerOfSub(sub);
+  if (sub.charges[0].kind.name !== charge.kind.name || (payer && charge.payer && payer !== charge.payer)) return null;
+  const off = diffDateOnlyDays(nextDay(sub.charges), charge.day);
+  return off >= -EARLY_DAYS && off <= LATE_DAYS ? Math.abs(off) : null;
+}
+
+// Two plans can bill on one day. What a charge shares with a subscription's last one decides, in this order.
+function likeness(sub, charge) {
+  const last = sub.charges.at(-1);
+  return [payerOfSub(sub) === charge.payer && Boolean(charge.payer), last.amount === charge.amount, -daysOff(sub, charge), last.card === charge.card].map(Number);
+}
+const closest = (a, b) => b.map((v, i) => v - a[i]).find(Boolean) || 0;
+
+/** Plan charges → subscriptions: a charge joins the one it is most like among those it is due for, or starts its own. */
 function subscriptionsOf(charges) {
   const found = [];
-  for (const charge of charges) {
-    const fits = found.map((sub) => ({ sub, off: diffDateOnlyDays(nextDay(sub.charges), charge.day) }))
-      .filter(({ sub, off }) => sub.charges[0].kind.name === charge.kind.name && off >= -EARLY_DAYS && off <= LATE_DAYS)
-      .sort((a, b) => Math.abs(a.off) - Math.abs(b.off));
-    if (fits.length) fits[0].sub.charges.push(charge);
+  charges.forEach((charge, at) => {
+    // One at another price leaves a subscription to a charge still to come that has its price.
+    const later = charges.slice(at + 1);
+    const awaited = (sub) => sub.charges.at(-1).amount !== charge.amount
+      && later.some((c) => c.amount === sub.charges.at(-1).amount && daysOff(sub, c) !== null);
+    const [best] = found.filter((sub) => daysOff(sub, charge) !== null && !awaited(sub))
+      .sort((a, b) => closest(likeness(a, charge), likeness(b, charge)));
+    if (best) best.charges.push(charge);
     else found.push({ charges: [charge] });
-  }
+  });
   return found;
 }
 
@@ -166,7 +198,7 @@ async function apiCost(conn, now) {
 /** GET /admin/agents/subscriptions */
 async function list({ now = new Date(), conn = db } = {}) {
   const today = etDateString(now);
-  const [read, api] = await Promise.all([readCharges(conn, today), apiCost(conn, now)]);
+  const [read, api] = await Promise.all([readCharges(conn), apiCost(conn, now)]);
   const charges = withoutDoubles(read);
   const rows = onePerAccount(subscriptionsOf(charges.filter((c) => c.kind.plan))).map((sub) => subscriptionRow(sub, today))
     .sort((a, b) => a.name.localeCompare(b.name) || a.due.localeCompare(b.due));
@@ -189,7 +221,7 @@ function textOrNull(value, max, name) {
 async function label(id, body = {}, { now = new Date(), conn = db } = {}) {
   const plan = textOrNull(body?.plan, 60, 'Plan');
   const account = textOrNull(body?.account, 120, 'Account');
-  const charges = withoutDoubles(await readCharges(conn, etDateString(now))).filter((c) => c.kind.plan);
+  const charges = withoutDoubles(await readCharges(conn)).filter((c) => c.kind.plan);
   const sub = subscriptionsOf(charges).find((s) => s.charges.some((c) => c.ids.includes(id)));
   if (!sub) throw wrong('That subscription is not in the books anymore.', 404);
   const ids = sub.charges.flatMap((c) => c.ids);

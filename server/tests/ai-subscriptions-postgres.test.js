@@ -106,7 +106,7 @@ postgres('AI subscriptions (PostgreSQL)', () => {
     const { subscriptions, other } = await read();
     expect(subscriptions).toEqual([]);
     expect(other.map(({ name, amount, last }) => [name, amount, last])).toEqual([
-      ['Claude API', 50.31, '2035-06-11'], ['ChatGPT credits', 40, '2035-06-10'], ['OpenAI', 10.05, '2035-06-13'],
+      ['Anthropic', 50.31, '2035-06-11'], ['ChatGPT credits', 40, '2035-06-10'], ['OpenAI', 10.05, '2035-06-13'],
     ]);
   });
 
@@ -146,6 +146,37 @@ postgres('AI subscriptions (PostgreSQL)', () => {
     await book('2035-07-02', 'ANTHROPIC* CLAUDE SUB', 200);
     const july = (await read(new Date('2035-07-05T15:00:00Z'))).subscriptions.filter((s) => s.account);
     expect(july).toMatchObject([{ amount: 200, plan: null, due: '2035-08-02' }]);
+  });
+
+  test('a receipt is a plan only when the bank called one from the same billing account a plan', async () => {
+    const receipt = { payment_method: 'invoice', notes: null };
+    await book('2035-05-03', 'Anthropic Invoice #PLAN-0001', 107.5, receipt);
+    await book('2035-05-04', 'ANTHROPIC* CLAUDE SUB', 107.5);
+    await book('2035-06-03', 'Anthropic Invoice #PLAN-0002', 107.5, receipt);
+    await book('2035-06-10', 'Anthropic Invoice #CREDIT-0009', 100, receipt);
+    const { subscriptions, other } = await read();
+    expect(subscriptions).toMatchObject([{ amount: 107.5, due: '2035-07-03', charges: [{ day: '2035-06-03' }, { day: '2035-05-03' }] }]);
+    expect(other).toMatchObject([{ name: 'Anthropic', amount: 100 }]);
+  });
+
+  test.each([['small first', [20, 200]], ['big first', [200, 20]]])('two plans on one day keep their own accounts, %s', async (_, order) => {
+    const small = await book('2035-05-07', 'OPENAI *CHATGPT SUBSCR', 20);
+    const big = await book('2035-05-07', 'OPENAI *CHATGPT SUBSCR', 200);
+    const may = { now: new Date('2035-05-20T15:00:00Z'), conn };
+    await label(small, { plan: 'Small', account: 'a@example.com' }, may);
+    await label(big, { plan: 'Big', account: 'b@example.com' }, may);
+    for (const amount of order) await book('2035-06-07', 'OPENAI *CHATGPT SUBSCR', amount);
+    const rows = async () => (await read()).subscriptions.map((s) => [s.account, s.plan, s.amount]).sort();
+    expect(await rows()).toEqual([['a@example.com', 'Small', 20], ['b@example.com', 'Big', 200]]);
+    await conn('expenses').where({ expense_date: '2035-06-07', amount: 20 }).update({ amount: 100 });
+    expect(await rows()).toEqual([['a@example.com', null, 100], ['b@example.com', 'Big', 200]]);
+  });
+
+  test('a name lasts for years', async () => {
+    const first = await book('2034-01-07', 'OPENAI *CHATGPT SUBSCR', 200);
+    await label(first, { plan: 'Pro', account: 'a@example.com' }, { conn });
+    for (let i = 1; i <= 17; i += 1) await book(new Date(Date.UTC(2034, i, 7)).toISOString().slice(0, 10), 'OPENAI *CHATGPT SUBSCR', 200);
+    expect((await read()).subscriptions).toMatchObject([{ plan: 'Pro', account: 'a@example.com', last: '2035-06-07' }]);
   });
 
   test('refuses a charge that is not a plan, and names that are too long', async () => {
