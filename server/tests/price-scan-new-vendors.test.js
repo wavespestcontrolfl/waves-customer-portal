@@ -332,6 +332,29 @@ describe('shopify fetchCandidate link sources and weight', () => {
     expect(await shopify.fetchCandidate(page, vendor, product)).toMatchObject({ price: 155.99, quantity: '25 lb' });
   });
 
+  test('a human check at any step ends the store: no other page is opened', async () => {
+    const blocked = Object.assign(new Error('showed a human check'), { code: 'VENDOR_BLOCKED' });
+    for (const [where, last] of [[/suggest\.json/, 2], [/\/products\//, 2]]) {
+      const page = pageWith({ dom: where.test('/products/') ? ['/products/acelepryn-g-a', '/products/acelepryn-g-b'] : ['/products/syngenta-grub-control'] });
+      const open = page.goto;
+      page.goto = async (u) => { await open(u); if (where.test(u)) throw blocked; };
+      await expect(shopify.fetchCandidate(page, vendor, product)).rejects.toBe(blocked);
+      expect(page.urls).toHaveLength(last);
+    }
+  });
+
+  test('our product in another size is kept when the search data fails', async () => {
+    const page = { ...pageWith({ dom: ['/products/syngenta-grub-control'] }), goto: async (u) => ({ status: () => (/suggest\.json/.test(u) ? 503 : 200) }) };
+    const found = await shopify.fetchCandidate(page, vendor, { ...product, quantity: '50 lb', packSizeValue: null });
+    expect(found.other_packs).toEqual([expect.objectContaining({ price: 155.99, quantity: '25 lb' })]);
+  });
+
+  test('a listing priced $0 is no price', async () => {
+    const free = { ...data(), variants: data().variants.map((v) => ({ ...v, price: 0 })) };
+    const page = { ...pageWith({ dom: ['/products/acelepryn-g-insecticide-grub-and-armyworm-control'] }), evaluate: async () => JSON.stringify(free) };
+    expect(await shopify.fetchCandidate(page, vendor, product)).toBeNull();
+  });
+
   test('menu links do not hide a search that failed: it is a failed read, not "no match"', async () => {
     const page = { ...pageWith({ dom: ['/products/shop-shipping-saver'] }), evaluate: async () => 'not a product', goto: async (u) => ({ status: () => (/suggest\.json/.test(u) ? 503 : 200) }) };
     await expect(shopify.fetchCandidate(page, vendor, product)).rejects.toThrow('503');

@@ -194,6 +194,12 @@ const namesProduct = (link, q) => {
   return !first || String(handleOf(link)).split('-').includes(first);
 };
 
+// A failure to remember while the other pages are tried. A human check is not one: it ends the store at once.
+function unlessBlocked(err) {
+  if (err && err.code === 'VENDOR_BLOCKED') throw err;
+  return err;
+}
+
 // The product pages to open, best first: the vendor row's own link, else what a search by name finds.
 async function findProductLinks(page, vendor, product, { origin, q, timeout }) {
   if (vendor.url) return { links: [vendor.url], error: null };
@@ -209,7 +215,7 @@ async function findProductLinks(page, vendor, product, { origin, q, timeout }) {
       if (links.length) lastError = null; // a later source that answers makes up for an earlier failure
       found = oneLinkPerProduct([...found, ...links]);
       if (found.some((link) => namesProduct(link, q))) break;
-    } catch (e) { lastError = e; }
+    } catch (e) { lastError = unlessBlocked(e); }
   }
   return { links: selectSearchCandidates(found, product, MAX_CANDIDATES), error: lastError };
 }
@@ -238,7 +244,7 @@ function buildCandidate(data, offer, proofUrl, ctx) {
 // (-> a precise 'unverified' skip), or null when the product lists no variants.
 function fallbackCandidate(data, productUrl, ctx) {
   const first = data.variants && data.variants[0];
-  if (!first) return null;
+  if (!first || !(Number(first.price) > 0)) return null; // $0 is a page without a price
   return {
     price: Number(first.price) / 100, currency: 'USD',
     availability: first.available === false ? 'out_of_stock' : 'unknown',
@@ -291,7 +297,7 @@ async function fetchCandidate(page, vendor, product) {
     try {
       data = handle ? await fetchProductJs(page, origin, handle, timeout) : null;
       await addPageTitleSize(page, data, productUrl, product, timeout);
-    } catch (e) { candidateError = e; }
+    } catch (e) { candidateError = unlessBlocked(e); }
     if (!data) continue;
     const variants = variantsFromShopify(data);
     const offer = targetOz ? pickVariantOffer(variants, { targetOz }) : null;
@@ -306,9 +312,9 @@ async function fetchCandidate(page, vendor, product) {
   // If NOTHING verified and a candidate's .js fetch threw, surface that error as a precise
   // 'fetch_error': the scan was INCOMPLETE (the candidate that errored might have been the
   // real match), so a priced-but-unverified fallback must not report a clean 'unverified'.
-  // Only a verified match suppresses the error.
+  // Only a verified match suppresses the error, or our product in other sizes: those prices are proven.
   const verified = picks[2] || picks[1];
-  if (!verified && candidateError) throw candidateError;
+  if (!verified && candidateError && !isOurProduct(fallback, product)) throw candidateError;
   return verified || fallback;
 }
 
