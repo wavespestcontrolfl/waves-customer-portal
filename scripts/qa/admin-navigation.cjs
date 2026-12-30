@@ -112,7 +112,7 @@ async function main() {
     const daily = nav.getByRole('group', { name: 'Daily', exact: true });
     const manage = nav.getByRole('group', { name: 'Manage', exact: true });
     check('Desktop Daily lists 6 one-click links with Customers active',
-      (await hrefs(daily.getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/approvals,/admin/dashboard'
+      (await hrefs(daily.getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/agents,/admin/dashboard'
       && await daily.getByRole('link', { name: 'Customers', exact: true }).getAttribute('aria-current') === 'page');
     check('Desktop Manage lists 4 collapsed groups',
       (await manage.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Company'
@@ -288,7 +288,7 @@ async function main() {
       && await mobileTabs.getByRole('link', { name: 'Menu', exact: true }).getAttribute('aria-current') === 'page');
     check('Phone Menu renders 4 business sections and System links without repeating bottom tabs',
       (await workspaces.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Company'
-      && (await hrefs(system.getByRole('link'))).join(',') === '/admin/approvals,/admin/agents,/admin/settings'
+      && (await hrefs(system.getByRole('link'))).join(',') === '/admin/agents,/admin/settings'
       && await mobileMain.getByRole('link', { name: /^(Schedule|Messages|Quotes|Customers)$/ }).count() === 0);
     await workspaces.getByRole('button', { name: 'Field', exact: true }).click();
     await workspaces.getByRole('link', { name: 'Documents', exact: true }).waitFor();

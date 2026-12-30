@@ -14,7 +14,6 @@ import {
   Gift,
   Home,
   Landmark,
-  ListChecks,
   LayoutDashboard,
   Megaphone,
   Menu,
@@ -61,16 +60,6 @@ export const ADMIN_NAV_ITEMS = {
     // server/routes/admin-dashboard.js is requireAdmin — the page is a wall
     // of 403s for any other role. Technicians land on Schedule.
     adminOnly: true,
-  },
-  approvals: {
-    id: "approvals",
-    path: "/admin/approvals",
-    label: "Approvals",
-    keywords: ["waiting", "claude", "requests", "review"],
-    icon: ListChecks,
-    adminOnly: true,
-    // Only the owner's requests land here (owner 2026-12-28); /admin/auth/me says which login is the owner's.
-    flag: "owner_login",
   },
   customers: {
     id: "customers",
@@ -225,7 +214,7 @@ export const ADMIN_NAV_ITEMS = {
   },
   agents: {
     id: "agents",
-    keywords: ["agent ops", "ai"],
+    keywords: ["agent ops", "ai", "approvals", "waiting", "claude", "requests", "review", "checking"],
     path: "/admin/agents",
     label: "Agents",
     icon: Bot,
@@ -384,11 +373,11 @@ const FIELD_OPS_ITEM_IDS = [
 ];
 
 const NAV_SECTION_DEFINITIONS = [
-  { section: "Daily", itemIds: ["schedule", "communications", "pipeline", "customers", "approvals", "dashboard"] },
+  { section: "Daily", itemIds: ["schedule", "communications", "pipeline", "customers", "agents", "dashboard"] },
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
-  { section: "Company", itemIds: ["staff", "agents", "settings"] },
+  { section: "Company", itemIds: ["staff", "settings"] },
 ];
 
 // Order on the mobile bottom bar:
@@ -474,7 +463,7 @@ const WORKSPACE_GROUPS = [
     label: "Daily",
     icon: Calendar,
     alwaysOpen: true,
-    itemIds: ["schedule", "communications", "pipeline", "customers", "approvals", "dashboard"],
+    itemIds: ["schedule", "communications", "pipeline", "customers", "agents", "dashboard"],
     section: "Daily",
   },
   {
@@ -502,7 +491,7 @@ const WORKSPACE_GROUPS = [
     id: "teamSystem",
     label: "Company",
     icon: Users,
-    itemIds: ["staff", "agents", "settings"],
+    itemIds: ["staff", "settings"],
     section: "Manage",
   },
 ];
@@ -526,7 +515,7 @@ const TECH_SCHEDULE_LINKS = [
 ];
 // The technician's own estimates, for one the office lets make them.
 const TECH_ESTIMATES_LINK = { id: "techEstimates", path: "/admin/walkup-estimate", label: "Estimates", icon: FileText };
-const MOBILE_SYSTEM_IDS = ["approvals", "agents", "settings"];
+const MOBILE_SYSTEM_IDS = ["agents", "settings"];
 
 export const ADMIN_WORKSPACE_GROUP_IDS = [
   ...new Set([

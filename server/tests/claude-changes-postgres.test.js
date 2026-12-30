@@ -45,6 +45,7 @@ suite('a change Claude asks for', () => {
     app.use(express.json());
     app.use('/api/mcp-admin', mcpAdmin);
     app.use('/api/admin/claude-access', require('../routes/admin-claude-access'));
+    app.use('/api/admin/agents', require('../routes/admin-agents'));
     app.use('/api/admin/equipment', require('../routes/admin-equipment'));
     app.use(IB, require('../middleware/admin-auth').adminAuthenticate, require('../routes/admin-intelligence-bar'));
     server = await new Promise((resolve) => { const running = app.listen(0, '127.0.0.1', () => resolve(running)); });
@@ -99,7 +100,7 @@ suite('a change Claude asks for', () => {
   test('one bell rings for each new request and closes itself only when the last one is decided', async () => {
     await rename();
     const [first] = await bells();
-    expect(first).toMatchObject({ link: '/admin/approvals', read_at: null, done_at: null, metadata: { ownerOnly: true } });
+    expect(first).toMatchObject({ link: '/admin/agents?tab=needs-you', read_at: null, done_at: null, metadata: { ownerOnly: true } });
     await db('notifications').where({ id: first.id }).update({ read_at: new Date() });
     await rename('Osprey');
     expect(await bells()).toEqual([expect.objectContaining({ id: first.id, read_at: null, done_at: null })]);
@@ -224,6 +225,112 @@ suite('a change Claude asks for', () => {
     expect(found.changes.map((row) => row.change)).toContain('move_stops_to_day');
     expect(found.changes[0].input_schema.type).toBe('object');
     expect(found.every_change).toEqual(expect.arrayContaining(['send_sms', 'reschedule_appointment', 'adjust_stock']));
+  });
+
+  describe('a lead status', () => {
+    const lead = crypto.randomUUID();
+    const quote = crypto.randomUUID();
+    const hourAgo = new Date(Date.now() - 3600000);
+    const stage = async () => (await db('leads').where({ id: lead }).first('status')).status;
+    const move = (to, more = {}) => use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: to, ...more }, why: 'Fix the stage' });
+    const quoteIs = (stamps) => db('estimates').where({ id: quote }).update({ sent_at: null, viewed_at: null, ...stamps });
+    beforeAll(() => db('estimates').insert({ id: quote, customer_name: 'Fixture Lead', customer_phone: '+12025550123', token: crypto.randomUUID(), status: 'sent' }));
+    beforeEach(async () => {
+      await db('leads').where({ id: lead }).del();
+      await db('leads').insert({ id: lead, first_name: 'Fixture', last_name: 'Lead', phone: '+12025550123', status: 'contacted', estimate_id: quote });
+    });
+    afterAll(async () => { await db('leads').where({ id: lead }).del(); await db('estimates').where({ id: quote }).del(); });
+
+    test('its own quote proves changes at once, with its history line and no card', async () => {
+      await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+      expect((await move('estimate_viewed')).data).toMatchObject({ changed: true });
+      expect(await stage()).toBe('estimate_viewed');
+      expect(await waiting()).toEqual([]);
+      expect(await db('lead_activities').where({ lead_id: lead, activity_type: 'status_change' })).toHaveLength(1);
+    });
+
+    test.each([
+      ['a quote nobody opened', { sent_at: hourAgo }, 'estimate_viewed', {}],
+      ['a quote that never went out', {}, 'estimate_sent', {}],
+      ['won', { sent_at: hourAgo, viewed_at: hourAgo }, 'won', {}],
+      ['lost', { sent_at: hourAgo, viewed_at: hourAgo }, 'lost', { lost_reason: 'price' }],
+      ['words added to the record', { sent_at: hourAgo, viewed_at: hourAgo }, 'estimate_viewed', { notes: 'Called twice' }],
+    ])('%s still waits for the owner', async (_what, stamps, to, more) => {
+      await quoteIs(stamps);
+      expect((await move(to, more)).data).toMatchObject({ waiting_for_owner: true });
+      expect(await stage()).toBe('contacted');
+      expect(await waiting()).toHaveLength(1);
+    });
+
+    test('never moves back, and the row says the status now and the one asked for', async () => {
+      await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+      await db('leads').where({ id: lead }).update({ status: 'estimate_viewed' });
+      expect((await move('estimate_sent')).data).toMatchObject({ waiting_for_owner: true });
+      expect(await stage()).toBe('estimate_viewed');
+      const [item] = await waiting();
+      expect(item).toMatchObject({ title: "Change Fixture Lead's lead status", fact: 'Quote opened → Quote sent' });
+      expect(item.card.contract.plain.lines).toBeUndefined();
+    });
+  });
+
+  describe('a check a chat promised', () => {
+    const list = (as = staff()) => send('GET', '/api/admin/agents/checks', as);
+    const soon = () => new Date(Date.now() + 3600000).toISOString();
+    const promise = async (more = {}) => (await use('promise_check', { what: 'Did the route save?', due_at: soon(), chat: 'Route chat', ...more })).data;
+    const goLate = (id) => db('agent_checks').where({ id }).update({ due_at: new Date(Date.now() - 2 * 3600000) });
+    const done = (id, as = staff()) => send('POST', `/api/admin/agents/checks/${id}/done`, as);
+    const answer = (id, needsYou, words = 'Yes, it saved.') => use('answer_check', { id, answer: words, needs_you: needsYou });
+    const ids = (rows) => rows.map((row) => row.id);
+    beforeEach(() => db('agent_checks').where({ technician_id: owner }).del());
+
+    test('waits, then shows its answer, with no bell when nothing is needed', async () => {
+      const { id } = await promise({ chat_link: 'https://claude.ai/code/session_1' });
+      expect((await list()).body).toMatchObject({ needsYou: [], waiting: [{ id, what: 'Did the route save?', chat: 'Route chat' }], answered: [] });
+      expect((await answer(id, false)).data.saved).toBe(true);
+      expect((await list()).body).toMatchObject({ needsYou: [], waiting: [], answered: [{ id, answer: 'Yes, it saved.' }] });
+      expect((await bells()).filter((bell) => !bell.done_at)).toEqual([]);
+    });
+
+    test('an answer that needs the owner rings, and Done closes the bell only when no change waits', async () => {
+      const { id } = await promise();
+      await answer(id, true, 'It did not save. Pick a day.');
+      expect(ids((await list()).body.needsYou)).toEqual([id]);
+      await rename();
+      await confirm((await waiting())[0].card);
+      expect((await bells())[0].done_at).toBeNull();
+      expect((await done(id)).status).toBe(200);
+      expect((await bells())[0].done_at).not.toBeNull();
+      expect((await list()).body).toMatchObject({ needsYou: [], answered: [{ id }] });
+      expect((await done(id)).status).toBe(404);
+    });
+
+    test('with no answer an hour past its time it waits on the owner and is in the morning email; a late answer clears both', async () => {
+      const { id } = await promise();
+      await db('agent_checks').where({ id }).update({ due_at: new Date(Date.now() - 1800000) });
+      expect(ids((await list()).body.waiting)).toEqual([id]);
+      await goLate(id);
+      expect(ids((await list()).body.needsYou)).toEqual([id]);
+      const mail = () => require('../services/agent-checks').lateSection(db, new Date());
+      expect(await mail()).toMatchObject({ lines: ['Did the route save? (Route chat)'], need: 'missed' });
+      await done(id);
+      expect(await mail()).toBeNull();
+      await answer(id, false);
+      expect((await list()).body).toMatchObject({ needsYou: [], answered: [{ id }] });
+    });
+
+    test('only the owner reads or closes them, and the key cannot', async () => {
+      const { id } = await promise();
+      expect((await list(staff(other))).status).toBe(403);
+      expect((await done(id, staff(other))).status).toBe(403);
+      expect((await list(key)).status).toBe(401);
+    });
+
+    test('a time with no offset or in the past, another site\'s link and an unknown id are refused', async () => {
+      const refused = (more) => use('promise_check', { what: 'Q', due_at: soon(), chat: 'C', ...more });
+      for (const more of [{ due_at: '2027-01-05T06:45' }, { due_at: '2020-01-05T06:45:00Z' }, { chat_link: 'https://example.com/a' }, { what: ' ' }]) expect((await refused(more)).code).toBe('invalid_input');
+      expect((await answer(crypto.randomUUID(), false)).code).toBe('not_found');
+      expect((await list()).body.waiting).toEqual([]);
+    });
   });
 
   describe('a staff document', () => {

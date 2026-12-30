@@ -71,6 +71,7 @@ const COVERED = {
   quick_move: /^Visit \d{4}|^Technician: .*\(unchanged\)|: .+ → /,
   create_appointment: /^(When:|Booked for:|Service:|Technician:|Driving:|Closer:)/,
   update_customer: /^Customer:/,
+  update_lead_status: /^(Lead .*: status |If the lead has a linked)/,
   cancel_appointment: /^(Cancel .* on |Runs the Dispatch cancel|Also cancels the linked)/,
   create_invoice: /^(It is not linked|Creates? a draft invoice|Line: |Subtotal |Due: |No card is charged|The Invoices page)/i,
   send_invoice: /^(Invoice |No |Not |Amount due: |Line \d|All \d+ invoice lines)/,
@@ -369,6 +370,17 @@ WORDS.draft_staff_document = ({ preview }) => preview.preview === true && {
   rows: preview.edits.flatMap(({ old_text: before, new_text: after }) => [{ label: 'Now', value: before }, { label: 'Draft', value: after || 'Takes those words out' }]),
   lines: [preview.replaces_draft && 'Takes the place of the draft that is waiting.', 'Nobody works from it until you issue it.'],
   button: 'Save draft', done: 'Draft saved.', not_done: 'No draft was saved.', says: [],
+};
+// The stages in the words the Quotes page uses.
+const LEAD_STAGE = { new: 'New', contacted: 'Contacted', estimate_sent: 'Quote sent', estimate_viewed: 'Quote opened', won: 'Won', lost: 'Lost',
+  unresponsive: 'No response', disqualified: 'Not a fit', duplicate: 'Duplicate', handled: 'Handled' };
+WORDS.update_lead_status = ({ params, preview: { pinned_lead: lead } }) => {
+  const [from, to] = [LEAD_STAGE[lead?.current_status], LEAD_STAGE[params.new_status]];
+  return from && to && {
+    title: `Change ${lead.name || 'this lead'}'s lead status?`, from, to,
+    rows: [{ label: 'Reason', value: params.lost_reason || null }, { label: 'Note', value: params.notes || null }],
+    button: 'Change', done: `The status is now ${to}.`, not_done: 'The status did not change.', says: [],
+  };
 };
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,

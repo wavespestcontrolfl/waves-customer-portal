@@ -4087,7 +4087,7 @@ async function commitForClaude(req, { task, actorId, taskContext, card }) {
 }
 
 // A change Claude asks for with the owner's key (services/claude-changes.js): one request, one card, no model. It waits in
-// Approvals (voice-waiting.js) and only the owner's own tap on it commits. `req` is his login, read fresh there.
+// Agents, Needs you (voice-waiting.js), and only the owner's own tap on it commits. `req` is his login, read fresh there.
 // `direct`: he turned "Ask me first" off, so the card is committed at once through the same commit path (its pins, receipt
 // and action row stay) and the answer carries `direct`, what happened.
 async function proposeForClaude(req, { tool, input, why, context, direct = false }) {
@@ -5958,7 +5958,7 @@ router.post('/show-again', async (req, res, next) => {
 });
 
 // Requests with no decision yet: today's spoken ones ("Waiting for you"), or with ?from=claude what Claude asked for
-// (the Approvals page). A live card comes along; an ended one is asked for again through /show-again.
+// (Agents, Needs you). A live card comes along; an ended one is asked for again through /show-again.
 router.get('/waiting', async (req, res, next) => {
   if (!VoiceWaiting.live()) return res.status(404).json({ error: 'Not found' });
   if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
