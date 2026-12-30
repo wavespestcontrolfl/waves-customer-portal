@@ -146,7 +146,7 @@ Kinds today:
 - `bid_decision` (`server/services/bid-desk/alert-buttons.js`, always on;
   owner 2026-10-29): **No bid** and **Bid** on a new bid invite's row (`bid-desk:new:<bid>`). Both
   are stored at raise; `visibleItems` serves No bid while the bid is still new, and Bid only once
-  its due date is confirmed on the Bid desk (its reminders run on no other date). A tap is the Bid
+  its due date is confirmed on the Bid desk (a bid still new is reminded on no other date). A tap is the Bid
   desk's own save step (`saveBidUpdate` in `server/routes/admin-bid-desk.js`, behind the page's Save
   decision) with the same checks again under its row lock: still new, and a confirmed date for Bid.
   It sends nothing to a buyer or customer and moves no money.
@@ -331,8 +331,9 @@ customer's message by this rule.
    `truck-extra-stop:<technician>:<trip that ended there>`, a stop of 15 minutes or more in the work day that was not home, a customer,
    a supplier or one of our places, told when the truck drives off again.
    Bids with no decision are one row (`server/services/bid-desk/undecided-alert.js`, `dedupeKey` `bid-desk:undecided`, done-when
-   `bid_decided`): from a day after a bid is filed it names every bid still new, rings with one phone banner (`bids_undecided`) once a
-   day, Monday to Saturday, 8 AM to 6 PM Eastern, and closes by itself when none waits. Done hides it until the next day's ring.
+   `bid_decided`): from a day after a bid is filed (at once when it is due within 2 days) it names every bid still new, rings with one phone banner (`bids_undecided`) once a
+   day, Monday to Saturday, 8 AM to 6 PM Eastern, and closes by itself when none waits. Done hides it until the next day's ring. A new bid due within 2 days that arrives after the
+   day's ring rings it again.
    Quoted SiteOne prices that are not held are one row (`server/services/price-scan/quote-alert.js`, `dedupeKey`
    `siteone-quotes-not-honored`, done-when `quotes_honored`; owner 2026-12-30): checked daily with the 6 AM price scan, it names every
    item SiteOne's newest invoice or newer signed-in price puts above the rep's quote, also after the quote ended. It rings when an item
