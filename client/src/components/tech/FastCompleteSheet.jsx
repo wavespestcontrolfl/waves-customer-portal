@@ -111,7 +111,7 @@ import CloseoutExtras from './CloseoutExtras';
 import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import { fastCompleteServiceLineFor, isBoraCareSheetService, normalizeBoraCareRows, useBoraCareSheetState } from './BoraCareFastCompleteSection';
 import {
-  ClockHeader, DrivewayProgressStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody, VisitContextStrips,
+  DrivewayProgressStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody, VisitContextStrips,
   canAdjustTimeOnSite, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf,
   recentCustomerCommsFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
@@ -1172,9 +1172,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   return (
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={ctx} {...picker.coverProps}>
-        <ClockHeader enabled={ctx.fastCompletePhase1} since={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} standardMinutes={25}>
-          <WrapUpClock wrapUp={wrapUp} since={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} />
-        </ClockHeader>
+        <WrapUpClock wrapUp={wrapUp} since={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} />
         {/* One mic at a time: the note's mic recording (the upload path is not stopped
             by another tap) holds this one. */}
         <VoiceFillMicBar voice={voice} locked={locked || dictationPending} onPendingChange={setVoiceMicPending} />
@@ -2737,9 +2735,7 @@ function ReportStep({
   return (
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={ctx}>
-        <ClockHeader enabled={phase1} since={onSiteSince} standardMinutes={25}>
-          <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
-        </ClockHeader>
+        <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
         <Button type="button" variant="ghost" className="tech-visit-action tech-report-back" disabled={locked || writing || mapOpen} onClick={() => { setEditing(false); onBack(); }}>
           Back
         </Button>
@@ -2892,9 +2888,7 @@ function VisitStep({
   return (
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={ctx} {...picker.coverProps}>
-        <ClockHeader enabled={phase1} since={onSiteSince} standardMinutes={25}>
-          <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
-        </ClockHeader>
+        <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
         <OvernightTimerChips since={onSiteSince} service={service} value={adjustedMinutes} locked={locked} onChange={onAdjustedMinutes} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} classic={keepsClassicCompleteSheet(service)} />

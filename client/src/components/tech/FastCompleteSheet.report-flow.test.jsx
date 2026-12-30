@@ -568,6 +568,7 @@ describe('generate and read', () => {
     const request = makeRequest({
       context: {
         fastCompletePhase1: true,
+        wrapUp: true,
         contact: { phone: '9415550190', email: 'pat@example.invalid' },
         onSiteAt: new Date(Date.now() - 12 * 60000).toISOString(),
         customerMessages: {
@@ -605,7 +606,7 @@ describe('generate and read', () => {
     expect(screen.getByRole('link', { name: 'pat@example.invalid' }).getAttribute('href')).toBe('mailto:pat@example.invalid');
 
     // Screen-1 time-on-site clock uses visit.arrivedAt even when service.onSiteAt is absent.
-    expect(screen.getByLabelText(/Stop clock \d+ of 25 minute standard/)).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Time on-site' }).textContent).toBe('Time on-site12 min');
 
     // Recent customer texts/calls/emails surface right on Screen 1.
     expect(within(screen.getByRole('region', { name: 'Customer reported' })).getByText('Garage door')).toBeTruthy();
