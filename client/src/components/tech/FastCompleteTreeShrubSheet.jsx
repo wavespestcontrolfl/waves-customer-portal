@@ -94,6 +94,7 @@ import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-eviden
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
 import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
 const NP_BLACKOUT_TEXT = 'N/P blackout warning (Jun 1–Sep 30) — recorded on visit';
 // The server's jointMosquitoAccount flag: this account also has mosquito service
@@ -722,7 +723,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     setCheckingStock(false);
   };
   // The Wrap-up: the full form's bottom section (the clock above the note, the options below the tips).
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), reentryProducts: reentryProductsOf(rows.filter((row) => row.active)), spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
   const submit = async () => {
     if (missingReason && !submission.hasPendingBody()) return;
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.

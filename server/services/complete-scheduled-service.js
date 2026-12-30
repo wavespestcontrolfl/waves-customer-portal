@@ -9083,7 +9083,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
               applications: products || [],
               tracedExteriorZone,
             });
-            recordInsert.advisory = serializeJsonb(advisoryNormalized);
+            recordInsert.advisory = serializeJsonb(await require('./reentry-label-seed').withOutsideOnceDry(trx, { advisory: advisoryNormalized, products, serviceLine: reportServiceLine }));
             // Diff against the visit's PRE-normalization advisory (tech
             // override included) so a stepper adjustment alone doesn't log
             // as a scope normalization.

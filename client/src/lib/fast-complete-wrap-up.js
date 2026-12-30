@@ -91,7 +91,7 @@ const seedSide = (value) => {
   const minutes = Number(value);
   return Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 0;
 };
-// `labelTime` is what the picked products' labels say (the lawn sheets).
+// `labelTime` is what the picked products' labels say.
 export const reentrySeedsFrom = (data) => ({
   exteriorMinutes: seedSide(data?.exteriorMinutes),
   interiorMinutes: seedSide(data?.interiorMinutes),
@@ -115,9 +115,12 @@ function timingFields(timing, omitAutoTiming) {
   return { reviewTiming: timing.reviewTiming, reviewDelayMinutes: reviewDelayMinutesOf(timing), reviewScheduledFor: reviewScheduledForOf(timing) };
 }
 
+// Off lawn, only the outside follows the labels, and only when every one says until dry (reentry-label-seed.js).
+export const outsideOnceDry = (seeds) => seeds?.labelTime === 'Once dry';
+
 function reentryFields({ ext, int, seeds }) {
   return {
-    ...(reentryMoved(ext, seeds?.exteriorMinutes) ? { reentryExteriorMinutes: ext } : {}),
+    ...(!outsideOnceDry(seeds) && reentryMoved(ext, seeds?.exteriorMinutes) ? { reentryExteriorMinutes: ext } : {}),
     ...(reentryMoved(int, seeds?.interiorMinutes) ? { reentryInteriorMinutes: int } : {}),
   };
 }
@@ -268,5 +271,5 @@ export function wrapUpFooterStatus(wrapUp) {
   };
 }
 
-// The lawn sheets' picked products with the method each row records (`<id>:<method>`), as the re-entry read takes them.
+// A sheet's picked products with the method each row records (`<id>:<method>`), as the re-entry read takes them.
 export const reentryProductsOf = (rows) => rows.filter((row) => row.productId).map((row) => `${row.productId}${row.method ? `:${row.method}` : ''}`).sort().join(',');

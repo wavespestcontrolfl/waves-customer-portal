@@ -34,6 +34,7 @@ import SlideRow from './SlideRow';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Input } from '../ui';
 import { useDraftRows } from '../../hooks/useSheetDraft';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
 // `photoType` is the record's own before / after; the notice is told apart by its caption.
 const PHOTO_SLOTS = [
@@ -146,6 +147,7 @@ function TreatmentForm(props) {
       record={record}
       summary={active.map((row) => row.name).join(', ')}
       applicationsRecorded={active.length > 0}
+      reentryProducts={reentryProductsOf(active)}
       picker={picker}
     >
       <ProductsSection products={products} form={form} locked={locked} setField={setField} picker={picker} />

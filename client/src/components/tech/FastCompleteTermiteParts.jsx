@@ -216,7 +216,7 @@ function useSaveFirst(saveFirst, next) {
 
 // What Complete waits for, and what it sends: the sheet's own `missing` hold and
 // `record()` fields, joined to the photos, wrap-up, add-ons and preview check.
-function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, tipAndPost, saveFirst, slotRef }) {
+function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, reentryProducts, tipAndPost, saveFirst, slotRef }) {
   const base = `/admin/dispatch/${service?.id}`;
   const photos = usePhotoSlotState({ base, slots });
   // An empty named photo takes a picture found in the video or photos.
@@ -234,7 +234,7 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
   ].find(Boolean) || '';
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(hold));
   const wrapUp = useWrapUp({
-    gate: ctx.wrapUp, submission, service, request, base, visitOutcome, applicationsRecorded, spotFlagEnabled: ctx.fastCompletePhase1 === true,
+    gate: ctx.wrapUp, submission, service, request, base, visitOutcome, applicationsRecorded, reentryProducts, spotFlagEnabled: ctx.fastCompletePhase1 === true,
     fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking,
   });
   const submit = async ({ afterSave = false } = {}) => {

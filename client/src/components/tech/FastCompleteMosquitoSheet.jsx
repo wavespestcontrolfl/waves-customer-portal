@@ -20,6 +20,7 @@ import ProductsHead from './ProductsHead';
 import ValueRow from './ValueRow';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
 // The barrier tank is sized from the yard, never from the feet around the home.
 const NO_HOUSE_MIX = {};
@@ -97,6 +98,7 @@ function MosquitoForm(props) {
       record={() => mosquitoRecord({ typed: ctx.typed, rows: active, yardSqft: Number(products.yard) || null, heard })}
       summary={active.map((row) => row.name).join(', ') || 'Mosquito visit'}
       applicationsRecorded={active.length > 0}
+      reentryProducts={reentryProductsOf(active)}
       picker={picker}
     >
       <ProductsSection products={products} ctx={ctx} locked={locked} picker={picker} />

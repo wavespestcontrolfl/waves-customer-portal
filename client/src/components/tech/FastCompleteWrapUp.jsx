@@ -37,6 +37,7 @@ import {
   wrapUpBilling,
   wrapUpEarlyProblem,
   wrapUpFields,
+  outsideOnceDry,
   wrapUpFooterStatus,
 } from '../../lib/fast-complete-wrap-up';
 import { etDateString, startCustomTime } from '../../lib/timezone';
@@ -108,9 +109,9 @@ function initialWrapUpChoice(service) {
 // `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
 // `wrapUpReviewAsk: true` (the server refuses it when the fixed text was asked for and not honored). `onChecking(busy)`: the sheet that owns Close and the lock
 // hears when the submit-time check starts and ends.
-// A lawn sheet names its products (`reentryProducts`): their labels set the time, so no earlier hand-set one returns.
-function initialReentryOverrides(service, products) {
-  const draft = products === undefined ? service?.restoredFromUndo : null;
+// On a lawn sheet the picked products' labels set the whole time (`reentryByLabel`), so no earlier hand-set one returns.
+function initialReentryOverrides(service, byLabel) {
+  const draft = !byLabel ? service?.restoredFromUndo : null;
   if (!draft || draft.autoGenerateReport !== true) return { initialExt: null, initialInt: null };
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return { initialExt: num(draft.reentryExteriorMinutes), initialInt: num(draft.reentryInteriorMinutes) };
@@ -190,7 +191,7 @@ function useSubmitCheck(onChecking) {
   return { notice, setNotice, checking, aliveRef, runChecked };
 }
 
-export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, reentryProducts, customerConcern, omitAutoTiming, noPayLink, notBilled, visitOutcome, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
+export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, reentryProducts, reentryByLabel, customerConcern, omitAutoTiming, noPayLink, notBilled, visitOutcome, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
   const enabled = gate === true;
   const requestRef = useRef(request);
   requestRef.current = request;
@@ -206,7 +207,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const billing = wrapUpBilling(service, notBilled, visitOutcome, backdated);
   const sendSms = choice.sendSms && !backdated;
   const concern = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern });
-  const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, products: reentryProducts, ...initialReentryOverrides(service, reentryProducts) });
+  const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, products: reentryProducts, byLabel: reentryByLabel === true, ...initialReentryOverrides(service, reentryByLabel) });
   // The preview follows the tech's choice; once it says the customer is marked as already reviewed
   // (GATE_REVIEW_ALREADY_REVIEWED), the box shows that mark and no review goes out.
   const askable = completionWillReview({ requestReview: choice.requestReview, reviewSuppressionReason: concern });
@@ -313,25 +314,21 @@ function AdjustTimeRow({ value, onChange, backdated }) {
   return <ValueRow label={backdated ? 'Time on site (minutes)' : 'Adjust time on site (minutes)'} min="1" max="720" step="1" value={value} placeholder={backdated ? 'Unknown' : 'Use timer'} onChange={(e) => onChange(e.target.value)} />;
 }
 
-// Lawn: the time comes from the labels of the picked products, with nothing to set.
-function LabelReentry({ time }) {
-  return (
-    <div className="tech-wrapup-block">
-      <div className="tech-wrapup-stepper"><span className="tech-wrapup-stepper-text">Re-entry</span><span className="tech-wrapup-stepper-value">{time}</span></div>
-    </div>
-  );
+// The time the labels of the picked products say, with nothing to set.
+function LabelTimeRow({ label, time }) {
+  return <div className="tech-wrapup-stepper"><span className="tech-wrapup-stepper-text">{label}</span><span className="tech-wrapup-stepper-value">{time}</span></div>;
 }
 
 function ReentryBlock({ stepper }) {
   const { seeds } = stepper;
-  if (stepper.byLabel) return seeds?.labelTime ? <LabelReentry time={seeds.labelTime} /> : null;
+  if (stepper.byLabel) return seeds?.labelTime ? <div className="tech-wrapup-block"><LabelTimeRow label="Re-entry" time={seeds.labelTime} /></div> : null;
   if (!seeds || (seeds.exteriorMinutes <= 0 && seeds.interiorMinutes <= 0)) return null;
   return (
     <div className="tech-wrapup-block">
       <span className="tech-product-editor-label">Re-entry</span>
-      {seeds.exteriorMinutes > 0 && (
-        <ReentryRow label="Outside" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} onStep={stepper.stepExt} />
-      )}
+      {seeds.exteriorMinutes > 0 && (outsideOnceDry(seeds)
+        ? <LabelTimeRow label="Outside" time={seeds.labelTime} />
+        : <ReentryRow label="Outside" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} onStep={stepper.stepExt} />)}
       {seeds.interiorMinutes > 0 && (
         <ReentryRow label="Inside" step={REENTRY_STEPS.interior} value={stepper.int ?? seeds.interiorMinutes} onStep={stepper.stepInt} />
       )}

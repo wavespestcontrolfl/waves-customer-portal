@@ -191,14 +191,14 @@ describe('while the review send time is being re-checked', () => {
 describe('the re-entry steppers are asked for with the same spray evidence the full form uses', () => {
   const seedReads = (request) => request.calls.filter((c) => c.path.includes('/reentry-defaults')).map((c) => c.path.split('?')[1]);
 
+  // Each read also names the picked products, whose labels may say "once dry" outside.
   test('a trunk injection alone asks for applicationsRecorded=0; a foliar spray added asks again with =1', async () => {
     const request = makeRequest();
     await openSheet(request);
     await waitFor(() => expect(seedReads(request)).toEqual(['applicationsRecorded=0']));
     fireEvent.click(screen.getByRole('button', { name: /^Example Trunk Feed/ }));
-    await act(async () => { await Promise.resolve(); });
-    expect(seedReads(request)).toEqual(['applicationsRecorded=0']);
+    await waitFor(() => expect(seedReads(request).slice(1)).toEqual(['applicationsRecorded=0&products=feed%3Atrunk_injection']));
     fireEvent.click(screen.getByRole('button', { name: /^Chelated Iron Plus/ }));
-    await waitFor(() => expect(seedReads(request)).toEqual(['applicationsRecorded=0', 'applicationsRecorded=1']));
+    await waitFor(() => expect(seedReads(request).slice(2)).toEqual([expect.stringMatching(/^applicationsRecorded=1&products=.*feed%3Atrunk_injection/)]));
   });
 });

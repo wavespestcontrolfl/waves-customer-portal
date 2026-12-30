@@ -4,6 +4,7 @@ const { normalizeAdvisoryForTreatmentScope, parseJsonObject, resolveTracedExteri
 const { isSprayApplicationMethod } = require('./service-line-configs');
 const { typedTreatmentEvidenceForRecord } = require('./activity-indicators');
 const { frozenReentryForRecord, reentryCondition } = require('./lawn-report-facts');
+const { exteriorSetByHand } = require('../reentry-label-seed');
 
 function addMinutes(date, minutes) {
   return new Date(date.getTime() + (minutes * 60 * 1000));
@@ -22,7 +23,11 @@ function latestDate(values) {
     .sort((a, b) => b.getTime() - a.getTime())[0] || null;
 }
 
+const UNTIL_DRY = 'until_dry';
+
 function buildTarget(key, label, anchorDate, durationMin, now) {
+  // The labels say until dry (exterior_until_dry, reentry-label-seed.js): no time, and never "ready" by the clock.
+  if (durationMin === UNTIL_DRY) return { key, label, untilDry: true, statusAtGeneratedAt: 'pending' };
   const readyAt = addMinutes(anchorDate, durationMin);
   return {
     key,
@@ -40,10 +45,10 @@ function buildIrrigationReadyAt(anchorDate, irrigationHoldHr) {
 }
 
 function buildReentrySummary(targets, now, timeZone = DEFAULT_TIME_ZONE) {
-  const pending = targets.filter((target) => Date.parse(target.readyAt) > now.getTime());
+  const pending = targets.filter((target) => target.untilDry || Date.parse(target.readyAt) > now.getTime());
   if (!pending.length) return 'Treated areas are ready for normal use.';
   return pending
-    .map((target) => `${target.label} ready at ${formatReadyTime(target.readyAt, timeZone)}`)
+    .map((target) => (target.untilDry ? `${target.label} ready once dry` : `${target.label} ready at ${formatReadyTime(target.readyAt, timeZone)}`))
     .join('. ') + '.';
 }
 
@@ -129,7 +134,8 @@ function buildClockContextFromRecord(record, applications, anchorDate, now) {
   const interiorMin = numericMinutes(advisory.interior_reentry_min);
   const targets = [];
 
-  if (exteriorMin > 0) targets.push(buildTarget('exterior', 'Exterior', anchorDate, exteriorMin, now));
+  const untilDry = advisory.exterior_until_dry === true && !exteriorSetByHand(advisory.reentry_adjusted);
+  if (exteriorMin > 0) targets.push(buildTarget('exterior', 'Exterior', anchorDate, untilDry ? UNTIL_DRY : exteriorMin, now));
   if (interiorMin > 0) targets.push(buildTarget('interior', 'Interior', anchorDate, interiorMin, now));
   if (!targets.length) return undefined;
 

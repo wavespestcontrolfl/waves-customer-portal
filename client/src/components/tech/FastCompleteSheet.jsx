@@ -176,6 +176,7 @@ import {
   isEditableOneTapUndoDraft, isSheetLocked, shouldShowRecoveredCompletion,
 } from './fastCompleteOneTap';
 import '../../styles/tech-workflow.css';
+import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
 // How the SPRAY products went down. Spot treatment needs no measured area;
 // a perimeter spray records its linear feet (the application record's area
@@ -518,6 +519,7 @@ function useShortFormWrapUp({ ctx, service, submission, request, rows, form, onC
     request,
     base: `/admin/dispatch/${service?.id}`,
     applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => rowMethod(row, form.method)),
+    reentryProducts: sheetReentryProducts(rows.filter((row) => row.active), form.method),
     omitAutoTiming: true,
     noPayLink: true,
     reviewMarker: true,
@@ -559,7 +561,11 @@ function sheetVisitIdentity(visit, reportFlow, oneTap) {
 
 // Whether the products on the sheet show spray evidence, which keeps the re-entry steppers (a bait-station
 // visit with only bait or station rows does not): each row at the method it will be recorded with.
-const pestSprayEvidence = (active, draft) => rowsShowSpray(active, (row) => rowMethod(row, reportSprayMethod(draft?.facts)));
+const sheetReentryProducts = (active, method) => reentryProductsOf(active.map((row) => ({ productId: row.productId, method: rowMethod(row, method) })));
+const pestWrapRows = (active, draft) => {
+  const method = reportSprayMethod(draft?.facts);
+  return { applicationsRecorded: rowsShowSpray(active, (row) => rowMethod(row, method)), reentryProducts: sheetReentryProducts(active, method) };
+};
 
 // The Wrap-up section is on when the server says so: the report flow
 // (a re-service or callback too: owner 2026-10-10) and the short re-service form (see shortFormWrapUpGate).
@@ -2394,7 +2400,7 @@ function ReportFlowForm({
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(ctx, service), request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: [noPayLinkOn(ctx, isReservice), recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, visitOutcome: recordState.visitOutcome, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(ctx, service), request, base, ...pestWrapRows(active, draft), omitAutoTiming: true, noPayLink: [noPayLinkOn(ctx, isReservice), recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, visitOutcome: recordState.visitOutcome, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
   const [step, setStep] = useDraftState('step', 'visit', (kept) => (draft ? kept : 'visit'));
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a

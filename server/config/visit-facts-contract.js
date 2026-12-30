@@ -677,7 +677,7 @@ function genericCompletionFacts(opts = {}) {
         { file: REENTRY, section: 'Re-entry ready-time summary (exterior dry-down), read by the report and delivery paths' },
       ]),
       whenMissing: 'fallback',
-      notes: 'Prefilled from the product label REI / service-line default (productReentryFloor, getAdvisoryDefaults); the tech\'s stepper only raises or lowers it, and a lowering override is dropped when the applied product\'s REI is unverifiable (the computed default stands unmarked). Absent a tech adjustment, the computed default is what persists here — never a missing value.',
+      notes: 'Prefilled from the product label REI / service-line default (productReentryFloor, getAdvisoryDefaults); the tech\'s stepper only raises or lowers it, and a lowering override is dropped when the applied product\'s REI is unverifiable (the computed default stands unmarked). Absent a tech adjustment, the computed default is what persists here — never a missing value. Outside lawn, when every applied product\'s label says until dry and no person set the minutes, advisory.exterior_until_dry is stored beside it and the report shows "once dry" instead of a time.',
     },
     {
       key: 'reentry_interior_minutes',

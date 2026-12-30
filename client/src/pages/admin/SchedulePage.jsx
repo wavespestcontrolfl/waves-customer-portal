@@ -321,6 +321,7 @@ import { productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
 import { remapRestoredActionLabels } from "../../lib/protocol-action-renames";
 import { tankCoverageLines, tankFillLines } from "./protocolTankOptions";
+import { outsideOnceDry, reentryMoved, reentryProductsOf } from "../../lib/fast-complete-wrap-up";
 // The marker under "Time on site" on a completed visit (server timeOnSite.evidence).
 const TIME_ON_SITE_SOURCE_LABEL = {
   gps_measured: "Measured by truck GPS",
@@ -12123,10 +12124,8 @@ export function CompletionPanel({
   const reentrySeedsRef = useRef(null);
   // Dirty per side = the tech moved the stepper off its seed (or a restored
   // draft carries a moved value). Only dirty sides post — see the body build.
-  const reentryExtDirty =
-    reentryExtMinutes != null && reentryExtMinutes !== (reentrySeeds?.exteriorMinutes ?? null);
-  const reentryIntDirty =
-    reentryIntMinutes != null && reentryIntMinutes !== (reentrySeeds?.interiorMinutes ?? null);
+  const reentryExtDirty = !outsideOnceDry(reentrySeeds) && reentryMoved(reentryExtMinutes, reentrySeeds?.exteriorMinutes);
+  const reentryIntDirty = reentryMoved(reentryIntMinutes, reentrySeeds?.interiorMinutes);
   const stepReentryMinutes = (setter) => (delta) =>
     setter((cur) => Math.min(1440, Math.max(0, (cur ?? 0) + delta)));
   const stepReentryExt = stepReentryMinutes(setReentryExtMinutes);
@@ -13311,6 +13310,7 @@ export function CompletionPanel({
     products: selectedProducts.map((p) => sprayProductFromSelection(p, products)),
     actionScopes: activeSelectedLabels(selectedProtocolActionLabels).map((label) => actionScopeByLabel[label]),
   });
+  const reentryProducts = reentryProductsOf(selectedProducts.map((p) => ({ productId: p.productId, method: p.applicationMethod })));
   // Re-entry stepper seeds (owner rule 2026-08-11): what a hands-off
   // completion would persist for this visit. Re-fetched whenever spray
   // evidence appears/disappears so a bait/inspection identity that gains a
@@ -13320,12 +13320,13 @@ export function CompletionPanel({
   useEffect(() => {
     let live = true;
     if (!service?.id) return undefined;
-    adminFetch(`/admin/dispatch/${service.id}/reentry-defaults?applicationsRecorded=${sprayEvidenceInForm ? 1 : 0}`)
+    adminFetch(`/admin/dispatch/${service.id}/reentry-defaults?applicationsRecorded=${sprayEvidenceInForm ? 1 : 0}&products=${encodeURIComponent(reentryProducts)}`)
       .then((d) => {
         if (!live) return;
         const ext = Number(d?.exteriorMinutes);
         const int_ = Number(d?.interiorMinutes);
         const seeds = {
+          ...d,
           exteriorMinutes: Number.isFinite(ext) && ext > 0 ? Math.round(ext) : 0,
           interiorMinutes: Number.isFinite(int_) && int_ > 0 ? Math.round(int_) : 0,
         };
@@ -13356,7 +13357,7 @@ export function CompletionPanel({
         setReentryIntMinutes(null);
       });
     return () => { live = false; };
-  }, [service?.id, sprayEvidenceInForm]);
+  }, [service?.id, sprayEvidenceInForm, reentryProducts]);
   const typedTreatmentArea = typedTreatmentAreaField(typedFindingsSchema);
   const typedFindingsOwnAreas = Boolean(typedTreatmentArea);
   // Memoized on its scalar inputs: this array is an effect dependency (the
@@ -21242,7 +21243,7 @@ export function CompletionPanel({
                   {[
                     reentrySeeds.exteriorMinutes > 0 && {
                       key: "exterior",
-                      label: "Outside",
+                      label: "Outside", byLabel: outsideOnceDry(reentrySeeds),
                       value: reentryExtMinutes ?? reentrySeeds.exteriorMinutes,
                       step: 5,
                       onStep: stepReentryExt,
@@ -21286,10 +21287,10 @@ export function CompletionPanel({
                               marginTop: 2,
                             }}
                           >
-                            {formatReentryStepperMinutes(row.value)}
+                            {row.byLabel ? "Once dry" : formatReentryStepperMinutes(row.value)}
                           </span>
                         </span>{" "}
-                        <button
+                        {!row.byLabel && <><button
                           type="button"
                           aria-label={`Decrease ${row.label} by ${row.step} minutes`}
                           disabled={row.value <= 0}
@@ -21326,7 +21327,7 @@ export function CompletionPanel({
                           }}
                         >
                           +{row.step}
-                        </button>{" "}
+                        </button></>}{" "}
                       </div>
                     ))}{" "}
                 </div>
@@ -23293,7 +23294,7 @@ export function CompletionPanel({
               {[
                 reentrySeeds.exteriorMinutes > 0 && {
                   key: "exterior",
-                  label: "Outside",
+                  label: "Outside", byLabel: outsideOnceDry(reentrySeeds),
                   value: reentryExtMinutes ?? reentrySeeds.exteriorMinutes,
                   step: 5,
                   onStep: stepReentryExt,
@@ -23321,10 +23322,10 @@ export function CompletionPanel({
                     <span style={{ fontSize: 14, color: D.text, flex: 1 }}>
                       {row.label}:{" "}
                       <span style={{ color: D.heading, fontWeight: 500 }}>
-                        {formatReentryStepperMinutes(row.value)}
+                        {row.byLabel ? "Once dry" : formatReentryStepperMinutes(row.value)}
                       </span>
                     </span>{" "}
-                    <button
+                    {!row.byLabel && <><button
                       type="button"
                       aria-label={`Decrease ${row.label} by ${row.step} minutes`}
                       disabled={row.value <= 0}
@@ -23359,7 +23360,7 @@ export function CompletionPanel({
                       }}
                     >
                       +{row.step}
-                    </button>{" "}
+                    </button></>}{" "}
                   </div>
                 ))}{" "}
             </div>

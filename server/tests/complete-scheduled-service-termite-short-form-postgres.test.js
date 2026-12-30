@@ -221,4 +221,20 @@ postgres('the termite short forms, through the real completion', () => {
       }
     } finally { await cleanup(plan); await cleanup(event); }
   });
+
+  test('the record keeps "until dry" outside when the label says so, and the report gives no time', async () => {
+    const [byLabel, byHand] = [await seedVisit('mosquito_one_time'), await seedVisit('mosquito_one_time')];
+    const talstar = await mockPg('products_catalog').where({ name: 'Talstar P' }).first('id');
+    const row = { productId: talstar.id, applicationMethod: 'foliar_spray', totalAmount: 1, amountUnit: 'fl_oz', applicationArea: 'Backyard', targets: ['Mosquitoes'], areaValue: 6500, areaUnit: 'sqft' };
+    const summaryOf = async (f, extra) => {
+      const out = await complete(f, { treatment_completed: 'Barrier treatment' }, [row], 'mosquito_event', [], extra);
+      expect([out.status, out.body.code]).toEqual([200, undefined]);
+      const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
+      return (await require('../services/service-report/reentry').buildReentryContext({ record, knex: mockPg })).customerSummary;
+    };
+    try {
+      expect(await summaryOf(byLabel, {})).toBe('Exterior ready once dry.');
+      expect(await summaryOf(byHand, { reentryExteriorMinutes: 45 })).toMatch(/^Exterior ready at \d/);
+    } finally { await cleanup(byLabel); await cleanup(byHand); }
+  });
 });
