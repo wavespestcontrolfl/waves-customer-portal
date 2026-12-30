@@ -194,11 +194,13 @@ const namesProduct = (link, q) => {
   return !first || String(handleOf(link)).split('-').includes(first);
 };
 
-async function findProductLinks(page, origin, q, timeout) {
+// The product pages to open, best first: the vendor row's own link, else what a search by name finds.
+async function findProductLinks(page, vendor, product, { origin, q, timeout }) {
+  if (vendor.url) return { links: [vendor.url], error: null };
   await open(page, `${origin}/search?q=${encodeURIComponent(q)}`, timeout);
-  // A source that FAILS (timeout, HTTP error, bad JSON) is not "no results": if nothing found
-  // links, the last source error is thrown so the scan records fetch_error (retry), and only a
-  // search that worked and found zero products returns [] (-> no_candidate).
+  // A source that FAILS (timeout, HTTP error, bad JSON) is not "no results": its error goes back with the links there are,
+  // and is thrown when none of them verifies, so the scan records fetch_error (retry). Only a search that worked and found
+  // zero products is no_candidate.
   let lastError = null;
   let found = [];
   for (const source of LINK_SOURCES) {
@@ -206,11 +208,10 @@ async function findProductLinks(page, origin, q, timeout) {
       const links = await source(page, origin, q, timeout);
       if (links.length) lastError = null; // a later source that answers makes up for an earlier failure
       found = oneLinkPerProduct([...found, ...links]);
-      if (found.some((link) => namesProduct(link, q))) return found;
+      if (found.some((link) => namesProduct(link, q))) break;
     } catch (e) { lastError = e; }
   }
-  if (lastError) throw lastError; // menu links alone do not hide that the search failed
-  return found;
+  return { links: selectSearchCandidates(found, product, MAX_CANDIDATES), error: lastError };
 }
 
 const descriptionText = (data) => String(data.description || data.body_html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 4000) || null;
@@ -273,9 +274,7 @@ async function fetchCandidate(page, vendor, product) {
   const q = searchQuery(product);
   if (!vendor.url && !q) return null;
 
-  // Candidate product URLs: an explicit direct URL, else search by name.
-  const links = vendor.url ? [vendor.url]
-    : selectSearchCandidates(await findProductLinks(page, origin, q, timeout), product, MAX_CANDIDATES);
+  const { links, error } = await findProductLinks(page, vendor, product, { origin, q, timeout });
 
   const ctx = vendorIds(vendor);
   // Search is fuzzy/relevance-ranked, so open the top candidates and VERIFY each (name/EPA/
@@ -284,7 +283,7 @@ async function fetchCandidate(page, vendor, product) {
   // but-unbuyable one, then the best priced+size-matched page (a precise 'unverified' skip).
   const picks = {};
   let fallback = null;
-  let candidateError = null; // a per-candidate fetch failure, surfaced only if nothing verifies
+  let candidateError = error; // a failed search or candidate fetch, surfaced only if nothing verifies
   for (const link of links) {
     const handle = handleOf(link);
     let data = null;

@@ -168,6 +168,12 @@ describe('tallyBreakdown', () => {
     expect(b.vendors['Solutions Pest & Lawn']).toEqual({ verified: 0, skipped: { no_candidate: 2 } });
     expect(b.vendors.Keystone).toEqual({ verified: 0, skipped: { fetch_error: 1 } });
   });
+
+  test('every other pack a store priced counts once, also when it is the listing that verified', () => {
+    const pack = (quantity) => ({ vendor: 'Zorvex', source_url: `https://zorvex.example/p?variant=${quantity}`, quantity });
+    const b = tallyBreakdown([{ product: { name: 'A' }, scan: { verified: [pack('8 oz')], otherPacks: [pack('8 oz'), pack('16 oz')], skipped: [] } }]);
+    expect(b.vendors.Zorvex).toEqual({ verified: 1, otherPacks: 1, skipped: {} });
+  });
 });
 
 describe('isBrowserUnavailable', () => {

@@ -385,7 +385,9 @@ function tallyBreakdown(results) {
   const of = ({ vendor = 'unknown' }) => { vendors[vendor] ||= { verified: 0, skipped: {} }; return vendors[vendor]; };
   const add = (tally, key) => { tally[key] = (tally[key] || 0) + 1; };
   scans.flatMap((scan) => scan.verified).forEach((v) => add(of(v), 'verified'));
-  scans.flatMap((scan) => scan.otherPacks).forEach((p) => add(of(p), 'otherPacks'));
+  // A product with no size of its own has its first pack in both lists: one offer, one price.
+  const isListed = (scan, pack) => scan.verified.some((v) => v.source_url === pack.source_url && v.quantity === pack.quantity);
+  scans.flatMap((scan) => scan.otherPacks.filter((pack) => !isListed(scan, pack))).forEach((p) => add(of(p), 'otherPacks'));
   scans.flatMap((scan) => scan.skipped).forEach((s) => add(of(s).skipped, s.reason));
   const matched = scans.filter((scan) => scan.verified.length);
   return { vendors, productsMatched: matched.length, verifiedTotal: matched.reduce((sum, scan) => sum + scan.verified.length, 0) };

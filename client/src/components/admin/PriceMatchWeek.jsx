@@ -294,7 +294,7 @@ const pointsHeadline = ({ available, readOn }) => ({
 
 const WHY_NONE = {
   blocked: "Turned our check away", fetch_error: "Its page did not load", shape_changed: "Its page changed, needs a fix",
-  no_candidate: "Did not have what we looked for", unverified: "No exact match for our product and size",
+  no_candidate: "No price found", unverified: "No exact match for our product and size",
   non_usd: "Its price is not in US dollars", no_proof_url: "Gave no page to prove its price",
 };
 

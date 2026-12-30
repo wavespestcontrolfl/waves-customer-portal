@@ -327,8 +327,13 @@ describe('shopify fetchCandidate link sources and weight', () => {
     expect(page.urls.some((u) => /suggest\.json/.test(u))).toBe(true);
   });
 
+  test('a real listing under another handle still counts when the search data fails', async () => {
+    const page = { ...pageWith({ dom: ['/products/syngenta-grub-control'] }), goto: async (u) => ({ status: () => (/suggest\.json/.test(u) ? 503 : 200) }) };
+    expect(await shopify.fetchCandidate(page, vendor, product)).toMatchObject({ price: 155.99, quantity: '25 lb' });
+  });
+
   test('menu links do not hide a search that failed: it is a failed read, not "no match"', async () => {
-    const page = { ...pageWith({ dom: ['/products/shop-shipping-saver'] }), goto: async (u) => ({ status: () => (/suggest\.json/.test(u) ? 503 : 200) }) };
+    const page = { ...pageWith({ dom: ['/products/shop-shipping-saver'] }), evaluate: async () => 'not a product', goto: async (u) => ({ status: () => (/suggest\.json/.test(u) ? 503 : 200) }) };
     await expect(shopify.fetchCandidate(page, vendor, product)).rejects.toThrow('503');
   });
 

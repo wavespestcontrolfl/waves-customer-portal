@@ -43,7 +43,7 @@ it("says how many prices each store gave, or why it gave none", async () => {
   expect(screen.getByText("Quill Shop: Turned our check away, Dec 29")).toBeInTheDocument();
 });
 
-it.each([["non_usd", "Its price is not in US dollars"], ["no_proof_url", "Gave no page to prove its price"], ["unverified", "No exact match for our product and size"]])("a store with no price says why: %s", async (reason, words) => {
+it.each([["no_candidate", "No price found"], ["non_usd", "Its price is not in US dollars"], ["no_proof_url", "Gave no page to prove its price"], ["unverified", "No exact match for our product and size"]])("a store with no price says why: %s", async (reason, words) => {
   await show(week({ stores: [{ store: "Quill Shop", prices: 0, reason, on: "2026-12-29" }] }));
   expect(screen.getByText(`Quill Shop: ${words}, Dec 29`)).toBeInTheDocument();
 });
