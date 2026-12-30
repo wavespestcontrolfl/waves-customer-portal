@@ -398,7 +398,7 @@ maybeDescribe('the agent link on Postgres', () => {
     made.callIds.push(call.id);
     const svc = serviceKey
       ? await db('services').where({ service_key: serviceKey }).first('id')
-      : await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+      : await db('services').where({ service_key: 'pest_general_quarterly' }).first('id');
     const booked = await newCallerVisit.bookNewCallerVisit({
       input: { scheduledDate, windowStart: '13:00', serviceId: svc.id, address: ADDRESS, callLogId: call.id },
     });
