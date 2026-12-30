@@ -79,7 +79,7 @@
  * callRescheduleApply); the processor never blocks on this step.
  */
 
-const { etParts, etDateString, addETDays, etCalendarDayOf, deriveWindowEnd, windowDurationMinutes } = require('../utils/datetime-et');
+const { etParts, etDateString, addETDays, etCalendarDayOf, deriveWindowEnd, parseETDateTime, windowDurationMinutes } = require('../utils/datetime-et');
 const { callStartedAt } = require('../utils/call-timeline');
 const { lockTriageCall } = require('../utils/triage-locks');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
@@ -241,6 +241,111 @@ function authoritativeServiceName(row) {
   return row.catalog_service_key === PLACEHOLDER_SERVICE_KEY ? null : row.catalog_service_name;
 }
 
+// Who called: the person may decide, may be contacted, and is on the phone we have on file.
+function callerProblem({ v2, call, customer }) {
+  if (v2.caller?.decision_maker_present === false) return skip('caller_not_decision_maker');
+  if (v2.consent?.do_not_contact_request === true) return skip('do_not_contact_requested');
+
+  // Identity: matched at ingest AND the spoken-from number is the number on
+  // file. A relative calling from their own phone about the customer's
+  // visit stays a card.
+  if (!call?.customer_id || !customer?.id || String(call.customer_id) !== String(customer.id)) return skip('customer_not_matched');
+  // ALL five identity columns the pipeline itself treats as on-file (primary,
+  // secondary, the three service-contact slots) — the canonical set in
+  // known-caller-phone.js. A primary-only check rejected a caller the linker
+  // had matched through their secondary/service-contact number and left a
+  // valid committed reschedule unapplied (GH codex #4204 r5 P2).
+  const phoneKeys = phoneMatchDigits(counterpartPhone(call));
+  const onFileKeys = new Set(KNOWN_CALLER_PHONE_COLS.flatMap((col) => phoneMatchDigits(customer[col])));
+  if (!phoneKeys.some((key) => onFileKeys.has(key))) return skip('caller_phone_not_on_file');
+  return null;
+}
+
+// The visit itself: may a phone call move it?
+function visitProblem(visit, humanOverride) {
+  if (!LIVE_STATUSES.includes(visit.status)) return skip('visit_not_live', { visitId: visit.id });
+  if (!humanOverride && !MOVABLE_STATUSES.includes(visit.status)) return skip('visit_parked_for_rebook', { visitId: visit.id });
+  if (visit.visit_id && !(humanOverride && visit.follow_through_group_eligible === true)) return skip('grouped_visit', { visitId: visit.id });
+  // An AI office-review booking the office has not activated is not an
+  // ordinary visit whatever its status: moving it trips the rebooker's lazy
+  // activation, which resolves its review card, arms customer reminders and
+  // can open the card-on-file funnel for a booking nobody has vetted — and
+  // outbound-review-confirm.js, the authority for that lane, classifies these
+  // rows by source membership + customer_confirmed rather than by status
+  // (outbound-review-confirm.js:703 and :866-876, which also treats a
+  // 'rescheduled' one as superseded). The status-scoped dispatch-owned check
+  // below sees only the pending ones (GH codex #4204 r6 P1).
+  if (OFFICE_REVIEW_PENDING_SOURCE_ACTIONS.includes(visit.source_action)
+    && (humanOverride || visit.customer_confirmed !== true)) {
+    return skip('office_review_unconfirmed', { visitId: visit.id });
+  }
+  // Reviewed Apply deliberately asks the mover to restore pending
+  // confirmation. A dispatch-owned row may already be confirmed and visible,
+  // but sending it through that contract would hide it from the customer
+  // schedule again. Keep the whole source-owned workflow in the schedule
+  // editor; the automatic path retains its narrower pending-row guard.
+  if (humanOverride && DISPATCH_OWNED_PENDING_SOURCE_ACTIONS.includes(visit.source_action)) {
+    return skip('dispatch_owned_workflow', { visitId: visit.id });
+  }
+  if (DISPATCH_OWNED_PENDING_SOURCE_ACTIONS.includes(visit.source_action) && visit.status === 'pending') {
+    return skip('dispatch_owned_pending', { visitId: visit.id });
+  }
+  return null;
+}
+
+// The visit and its new slot are known: what does the move look like?
+function finishMovePlan({ v2, visit, newDate, newStart, movedDate, propertyKey, humanOverride }) {
+  const visitHold = visitProblem(visit, humanOverride);
+  if (visitHold) return visitHold;
+  const currentDate = dateOnly(visit.scheduled_date);
+  const currentStart = hhmm(visit.window_start);
+  const duration = windowDurationMinutes(visit.window_start, visit.window_end, visit.estimated_duration_minutes)
+    || DEFAULT_DURATION_MINUTES;
+  const newEnd = deriveWindowEnd(newStart, duration);
+  if (!newEnd) return skip('window_runs_past_midnight', { visitId: visit.id });
+  if (humanOverride) assertAdminAppointmentWindow({ windowStart: newStart, windowEnd: newEnd });
+
+  const interiorNote = typeof v2.property?.access_notes === 'string' && v2.property.access_notes.trim()
+    ? v2.property.access_notes.trim().slice(0, 300)
+    : null;
+
+  if (currentDate === newDate && currentStart === newStart) {
+    if (!MOVABLE_STATUSES.includes(visit.status)) return skip('visit_parked_for_rebook', { visitId: visit.id });
+    return { action: 'already_at_requested_time', propertyKey, visitId: visit.id, movedDate, from: { date: currentDate, start: currentStart, end: hhmm(visit.window_end) }, newDate, newWindow: { start: newStart, end: newEnd }, interiorNote };
+  }
+  return {
+    action: 'apply',
+    propertyKey,
+    visitId: visit.id,
+    movedDate,
+    dateMove: currentDate !== newDate,
+    // A date move that shifts the series: every date move except a lawn rounds one-off (size rule,
+    // owner 2026-10-31: 7 days or fewer inside the round moves only this visit).
+    seriesMove: datesMoveSeries(visit, currentDate, newDate),
+    from: { date: currentDate, start: currentStart, end: hhmm(visit.window_end) },
+    newDate,
+    newWindow: { start: newStart, end: newEnd },
+    interiorNote,
+  };
+}
+
+/**
+ * The plan for a move two AI readers agreed on (call-move-agent.js). They read
+ * the call and the calendar, so the wording rules above are not asked again;
+ * the caller checks and every rule about the visit itself still are.
+ */
+function planMoveFromAgent({ v2, call, customer, candidates = [], appointmentCreated = false, now = new Date(), sharedPhoneAmbiguous = false }, move) {
+  if (move.action !== 'move') return skip(`agent_${move.reason || move.action}`);
+  if (appointmentCreated) return skip('pipeline_created_appointment');
+  const callerHold = callerProblem({ v2, call, customer });
+  if (callerHold) return callerHold;
+  if (sharedPhoneAmbiguous) return skip('phone_on_two_accounts');
+  if (parseETDateTime(`${move.newDate}T${move.newStart}:00`) <= now) return skip('confirmed_start_in_past');
+  const visit = candidates.find((row) => String(row.id) === String(move.visitId));
+  if (!visit) return skip('no_visit_on_books');
+  return finishMovePlan({ v2, visit, newDate: move.newDate, newStart: move.newStart, movedDate: null, propertyKey: null });
+}
+
 /**
  * Pure decision. `candidates` are the customer's live scheduled_services
  * rows (already filtered to LIVE_STATUSES by the loader); `now` is the
@@ -262,21 +367,8 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
   if (!targetStart) return skip(humanOverride ? 'no_proposed_start' : 'no_confirmed_start');
   const confidence = v2.confidence?.scheduling_window;
   if (!humanOverride && (typeof confidence !== 'number' || confidence < MIN_SCHEDULING_CONFIDENCE)) return skip('low_scheduling_confidence');
-  if (v2.caller?.decision_maker_present === false) return skip('caller_not_decision_maker');
-  if (v2.consent?.do_not_contact_request === true) return skip('do_not_contact_requested');
-
-  // Identity: matched at ingest AND the spoken-from number is the number on
-  // file. A relative calling from their own phone about the customer's
-  // visit stays a card.
-  if (!call?.customer_id || !customer?.id || String(call.customer_id) !== String(customer.id)) return skip('customer_not_matched');
-  // ALL five identity columns the pipeline itself treats as on-file (primary,
-  // secondary, the three service-contact slots) — the canonical set in
-  // known-caller-phone.js. A primary-only check rejected a caller the linker
-  // had matched through their secondary/service-contact number and left a
-  // valid committed reschedule unapplied (GH codex #4204 r5 P2).
-  const phoneKeys = phoneMatchDigits(counterpartPhone(call));
-  const onFileKeys = new Set(KNOWN_CALLER_PHONE_COLS.flatMap((col) => phoneMatchDigits(customer[col])));
-  if (!phoneKeys.some((key) => onFileKeys.has(key))) return skip('caller_phone_not_on_file');
+  const callerHold = callerProblem({ v2, call, customer });
+  if (callerHold) return callerHold;
 
   const target = new Date(targetStart);
   if (Number.isNaN(target.getTime())) return skip('unparseable_confirmed_start');
@@ -351,66 +443,12 @@ function planRescheduleFromCall({ v2, call, customer, properties = [], candidate
     nearby = moving.filter((row) => Math.abs(calendarDaysBetween(dateOnly(row.scheduled_date), newDate)) <= CANDIDATE_SPAN_DAYS);
   }
   if (nearby.length === 0) return skip('no_visit_on_books');
-  const visit = nearby[0];
-  if (!LIVE_STATUSES.includes(visit.status)) return skip('visit_not_live', { visitId: visit.id });
-  if (!humanOverride && !MOVABLE_STATUSES.includes(visit.status)) return skip('visit_parked_for_rebook', { visitId: visit.id });
-  if (visit.visit_id && !(humanOverride && visit.follow_through_group_eligible === true)) return skip('grouped_visit', { visitId: visit.id });
-  // An AI office-review booking the office has not activated is not an
-  // ordinary visit whatever its status: moving it trips the rebooker's lazy
-  // activation, which resolves its review card, arms customer reminders and
-  // can open the card-on-file funnel for a booking nobody has vetted — and
-  // outbound-review-confirm.js, the authority for that lane, classifies these
-  // rows by source membership + customer_confirmed rather than by status
-  // (outbound-review-confirm.js:703 and :866-876, which also treats a
-  // 'rescheduled' one as superseded). The status-scoped dispatch-owned check
-  // below sees only the pending ones (GH codex #4204 r6 P1).
-  if (OFFICE_REVIEW_PENDING_SOURCE_ACTIONS.includes(visit.source_action)
-    && (humanOverride || visit.customer_confirmed !== true)) {
-    return skip('office_review_unconfirmed', { visitId: visit.id });
-  }
-  // Reviewed Apply deliberately asks the mover to restore pending
-  // confirmation. A dispatch-owned row may already be confirmed and visible,
-  // but sending it through that contract would hide it from the customer
-  // schedule again. Keep the whole source-owned workflow in the schedule
-  // editor; the automatic path retains its narrower pending-row guard.
-  if (humanOverride && DISPATCH_OWNED_PENDING_SOURCE_ACTIONS.includes(visit.source_action)) {
-    return skip('dispatch_owned_workflow', { visitId: visit.id });
-  }
-  if (DISPATCH_OWNED_PENDING_SOURCE_ACTIONS.includes(visit.source_action) && visit.status === 'pending') {
-    return skip('dispatch_owned_pending', { visitId: visit.id });
-  }
-
-  const currentDate = dateOnly(visit.scheduled_date);
-  const currentStart = hhmm(visit.window_start);
-  const duration = windowDurationMinutes(visit.window_start, visit.window_end, visit.estimated_duration_minutes)
-    || DEFAULT_DURATION_MINUTES;
-  const newEnd = deriveWindowEnd(newStart, duration);
-  if (!newEnd) return skip('window_runs_past_midnight', { visitId: visit.id });
-  if (humanOverride) assertAdminAppointmentWindow({ windowStart: newStart, windowEnd: newEnd });
-
-  const interiorNote = typeof v2.property?.access_notes === 'string' && v2.property.access_notes.trim()
-    ? v2.property.access_notes.trim().slice(0, 300)
-    : null;
-
-  if (currentDate === newDate && currentStart === newStart) {
-    if (!MOVABLE_STATUSES.includes(visit.status)) return skip('visit_parked_for_rebook', { visitId: visit.id });
-    return { action: 'already_at_requested_time', propertyKey: targetKey, visitId: visit.id, movedDate, from: { date: currentDate, start: currentStart, end: hhmm(visit.window_end) }, newDate, newWindow: { start: newStart, end: newEnd }, interiorNote };
-  }
-  return {
-    action: 'apply',
-    propertyKey: targetKey,
-    visitId: visit.id,
-    movedDate,
-    dateMove: currentDate !== newDate,
-    // A date move that shifts the series: every date move except a lawn rounds one-off (size rule,
-    // owner 2026-10-31: 7 days or fewer inside the round moves only this visit).
-    seriesMove: datesMoveSeries(visit, currentDate, newDate),
-    from: { date: currentDate, start: currentStart, end: hhmm(visit.window_end) },
-    newDate,
-    newWindow: { start: newStart, end: newEnd },
-    interiorNote,
-  };
+  return finishMovePlan({ v2, visit: nearby[0], newDate, newStart, movedDate, propertyKey: targetKey, humanOverride });
 }
+
+// What decides the move. The call move agent's decision replaces the wording rules, and can name a visit whose day passed.
+const CALL_WORDS_RULES = { plan: planRescheduleFromCall, includePast: false };
+const agentMoveRules = (move) => ({ plan: (input) => planMoveFromAgent(input, move), includePast: true });
 
 async function loadCandidates(conn, customerId, now = new Date(), { includePast = false } = {}) {
   const query = conn('scheduled_services');
@@ -715,7 +753,7 @@ async function priorApplicationStillMatchesLiveCall(conn, call) {
  * fences the pass (a peer that reclaimed the call owns the outcome). Never
  * throws for business reasons — returns { outcome, reason?, visitId? }.
  */
-async function applyCallReschedule({ conn, call, procGeneration = null, appointmentCreated = false, now = new Date(), rebooker = null } = {}) {
+async function applyCallReschedule({ conn, call, procGeneration = null, appointmentCreated = false, now = new Date(), rebooker, rules = CALL_WORDS_RULES } = {}) {
   if (!conn || !call?.id) return { outcome: 'skipped', reason: 'missing_context' };
   const settled = await conn('call_log').where({ id: call.id }).whereNull('processing_token')
     .modify((q) => { if (procGeneration != null) q.where('processing_generation', procGeneration); }).first();
@@ -772,8 +810,8 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
   // rows ask for no reply).
   const customer = await conn('customers').where({ id: settled.customer_id }).first();
   const properties = await conn('customer_properties').where({ customer_id: settled.customer_id, active: true }).select('*');
-  const candidates = await loadCandidates(conn, settled.customer_id, now);
-  const plan = planRescheduleFromCall({ v2, call: settled, customer, properties, candidates, appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true, sharedPhoneAmbiguous: await otherCustomerSharesCallPhone(conn, settled, counterpartPhone) });
+  const candidates = await loadCandidates(conn, settled.customer_id, now, rules);
+  const plan = rules.plan({ v2, call: settled, customer, properties, candidates, appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true, sharedPhoneAmbiguous: await otherCustomerSharesCallPhone(conn, settled, counterpartPhone) });
   if (plan.action === 'skip') {
     if (!['not_a_reschedule', 'no_v2_extraction'].includes(plan.reason)) await stampSkipOnCards(conn, call.id, plan);
     return { outcome: 'skipped', reason: plan.reason, visitId: plan.visitId || null };
@@ -824,8 +862,8 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
     if (handled || moved || portalRequest || smsOffer) throw Object.assign(new Error('The request was handled after this call'), { code: 'CALL_RESCHEDULE_HANDLED' });
     const latestCustomer = await trx('customers').where({ id: settled.customer_id }).forShare().first();
     const latestProperties = await trx('customer_properties').where({ customer_id: settled.customer_id, active: true }).forShare().select('*');
-    const latestCandidates = await loadCandidates(trx, settled.customer_id, now);
-    const checked = planRescheduleFromCall({ v2, call: current, customer: latestCustomer, properties: latestProperties,
+    const latestCandidates = await loadCandidates(trx, settled.customer_id, now, rules);
+    const checked = rules.plan({ v2, call: current, customer: latestCustomer, properties: latestProperties,
       candidates: latestCandidates.map((row) => row.id === visit.id ? { ...row, ...service } : row), appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true, sharedPhoneAmbiguous: await otherCustomerSharesCallPhone(trx, current, counterpartPhone) });
     const unchanged = service && dateOnly(service.scheduled_date) === dateOnly(visit.scheduled_date)
       && ['customer_id', 'property_id', 'service_id', 'service_type', 'status', 'source_action', 'visit_id', 'is_recurring', 'window_start', 'window_end', 'estimated_duration_minutes']
@@ -1352,6 +1390,7 @@ module.exports = {
   recordAskedAtCurrentSlot,
   applyReviewedCallReschedule,
   applyCallReschedule,
+  agentMoveRules,
   applyCallMakeupMove,
   planCallMakeupForBooking,
   planMakeupMoveFromCall,

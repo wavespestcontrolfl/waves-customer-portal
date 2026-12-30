@@ -1614,6 +1614,7 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
     // Register production schedulers before the potentially slow pricing read.
     if (process.env.WAVES_LOCAL_DEV !== '1' && config.nodeEnv !== 'test') {
       initScheduledJobs();
+      require('./services/call-move-replay').startCallMoveReplay();
       // Banking sync stays ungated so passive payout backfill keeps working
       // when GATE_CRON_JOBS is off. See scheduler.js for the rationale.
       initBankingSync();

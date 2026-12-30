@@ -62,6 +62,7 @@
   {"endpoint":"/admin/bid-kit/facts-sheet","blocked":[],"query":[]},
   {"endpoint":"/admin/billing-health/at-risk","blocked":[],"query":[]},
   {"endpoint":"/admin/billing-recovery/at-risk-mrr","blocked":[],"query":[]},
+  {"endpoint":"/admin/call-recordings/move-reads","blocked":[],"query":["mode","offset"]},
   {"endpoint":"/admin/call-recordings/stats","blocked":[],"query":[]},
   {"endpoint":"/admin/careers","blocked":[],"query":["limit","offset","q","status"]},
   {"endpoint":"/admin/communications/blocked-numbers","blocked":[],"query":[]},
