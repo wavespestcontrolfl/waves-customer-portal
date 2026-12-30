@@ -381,6 +381,9 @@ function olderThan(product, rule) {
 // A row with no active ingredient on file goes by its label's, so a bifenthrin still meets the rules for pyrethroids.
 const withActive = (product) => ({ ...product, active_ingredient: product.active_ingredient || labelFacts(product.epa_reg_number)?.active || null });
 
+// The groups the label facts ask about (services/label-mix.js).
+const withGroups = (product) => ({ ...product, is: { pyrethroid: inGroup(product, 'pyrethroid'), neonic: inGroup(product, 'neonic'), surfactant: inGroup(product, 'surfactant'), spray_fertilizer: inGroup(product, 'spray_fertilizer') } });
+
 // One pair's answer: every matching entry (the pair's own rule, group rules with apply-alone, label restrictions,
 // catalog do-not-mix items and notes), then headline() picks the verdict.
 function evaluatePair(first, second, rules, notesById) {
@@ -403,7 +406,7 @@ function evaluatePair(first, second, rules, notesById) {
   const catalog = [...notesById.get(xid), ...notesById.get(yid)].filter((note) => !aside(note)).map((note) => (pairRule && note.field === 'compatibility_notes' && olderThan(rowOf(note.productId), pairRule)
     ? { ...note, kind: 'catalog_note', ruleId: null, jarTestRequired: false, verdict: null, reason: `Catalog note (older): ${note.reason}` }
     : { kind: 'catalog', ruleId: null, jarTestRequired: false, ...note }));
-  const fromLabels = labelEntries(x, y, inGroup, Boolean(pairRule));
+  const fromLabels = labelEntries(withGroups(x), withGroups(y), Boolean(pairRule));
   return headline([...(pairRule ? [ruleEntry(pairRule, 'pair')] : []), ...groupRules.map((r) => ruleEntry(r, 'group')), ...restrictions, ...fromLabels, ...catalog]);
 }
 
@@ -470,6 +473,7 @@ module.exports = {
   UNKNOWN,
   inGroup,
   isSprayed,
+  withGroups,
   PRODUCT_COLUMNS,
   normalizeRuleInput,
   listRules,

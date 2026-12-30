@@ -3,7 +3,7 @@
 jest.mock('../models/db', () => jest.fn());
 const { FACTS, labelFacts, labelByName } = require('../config/product-label-facts');
 const { labelEntries } = require('../services/label-mix');
-const { inGroup, isSprayed } = require('../services/product-mix-rules');
+const { withGroups, isSprayed } = require('../services/product-mix-rules');
 
 const watered = (by) => ({ mode: 'water_in', water_in_by_hours: by });
 const dry = (hours) => ({ mode: 'hold', ...(hours ? { hold_hours: hours } : { hold_until: 'dry' }) });
@@ -25,11 +25,11 @@ const VELISTA = make('Velista', 'fungicide', '100-1534', 'Penthiopyrad 50%', { p
 const ARTAVIA = make('Artavia 2 SC (Azoxy)', 'fungicide', '91234-74', 'Azoxystrobin 22.9%');
 const NIS = make('LESCO 90/10 Nonionic Surfactant', 'adjuvant', 'N/A', null);
 
-const said = (x, y, ruled = false) => labelEntries(x, y, inGroup, ruled).map(({ verdict, reason }) => `${verdict}: ${reason}`);
-const verdicts = (x, y) => labelEntries(x, y, inGroup, false).map(({ verdict }) => verdict);
+const said = (x, y, ruled = false) => labelEntries(withGroups(x), withGroups(y), ruled).map(({ verdict, reason }) => `${verdict}: ${reason}`);
+const verdicts = (x, y) => labelEntries(withGroups(x), withGroups(y), false).map(({ verdict }) => verdict);
 
 test('a yes needs both labels, and always asks for a jar test', () => {
-  expect(labelEntries(ANTAPEX, GENTROL, inGroup, false)).toEqual([expect.objectContaining({ verdict: 'ok', reason: 'Both labels allow it.', jarTestRequired: true })]);
+  expect(labelEntries(withGroups(ANTAPEX), withGroups(GENTROL), false)).toEqual([expect.objectContaining({ verdict: 'ok', reason: 'Both labels allow it.', jarTestRequired: true })]);
   expect(said(CROSSCHECK, TEKKO)).toEqual(['ok: Both labels allow it.']);
   // Taurus's label says nothing on sharing a tank.
   expect(said(TAURUS, NIS)).toEqual([]);

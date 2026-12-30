@@ -11,14 +11,14 @@ const entry = (verdict, reason, more = {}) => ({ kind: 'label', ruleId: null, ve
 
 // The kinds a label names. A growth regulator is an insecticide, but not the adult killer an IGR label asks for.
 const IGR = /\bigr\b|growth regulator/;
-const KINDS = {
-  any: () => true,
-  adulticide: (p) => KINDS.insecticide(p) && !IGR.test(lower(p.category)),
-  insecticide: (p) => /insecticide|miticide|\bigr\b/.test(lower(p.category).replace(/_/g, ' ')),
-  herbicide: (p) => /herbicide/.test(lower(p.category)),
-  fungicide: (p) => /fungicide/.test(lower(p.category)),
-};
-const letsIn = (facts, other) => (facts.mixes || []).some((kind) => KINDS[kind](other));
+function isKind(kind, { category }) {
+  const words = lower(category).replace(/_/g, ' ');
+  const insecticide = /insecticide|miticide|\bigr\b/.test(words);
+  if (kind === 'any') return true;
+  if (kind === 'adulticide') return insecticide && !IGR.test(words);
+  return kind === 'insecticide' ? insecticide : words.includes(kind);
+}
+const letsIn = (facts, other) => (facts.mixes || []).some((kind) => isKind(kind, other));
 
 // How soon each use must be watered in, or how long it must stay off the water. Once dry is the 4 hours of the lawn rain check.
 const DRY_HOURS = 4;
@@ -55,8 +55,8 @@ function said(word, other) {
 }
 
 // A surfactant or a sprayed fertilizer has no label facts of its own: the other product's label is the one that says.
-function withHelper(facts, other, is) {
-  return [is.surfactant && facts.surfactant, is.fertilizer && facts.fertilizer].filter(Boolean).map((word) => said(word, other));
+function withHelper(facts, other) {
+  return [other.is.surfactant && facts.surfactant, other.is.spray_fertilizer && facts.fertilizer].filter(Boolean).map((word) => said(word, other));
 }
 
 function bothLabels(x, y, xFacts, yFacts) {
@@ -73,30 +73,30 @@ const isIgr = (product) => IGR.test(lower(product.category)) || GROWTH_REGULATOR
 // Around the home only: on a lawn or a tree the same actives are not used for ants that must walk through them.
 const nonRepellent = (product) => /fipronil|dinotefuran|chlorfenapyr/.test(lower(product.active_ingredient))
   && (labelFacts(product.epa_reg_number)?.sites || HOME).includes('structure');
-function sameKind(x, y, inGroup) {
-  const kinds = [(p) => inGroup(p, 'pyrethroid'), (p) => inGroup(p, 'neonic'), isIgr, nonRepellent];
-  const same = actives(x).some((active) => actives(y).includes(active)) || kinds.some((kind) => kind(x) && kind(y));
+function sameKind(x, y) {
+  const same = actives(x).some((active) => actives(y).includes(active)) || (x.is.pyrethroid && y.is.pyrethroid) || (x.is.neonic && y.is.neonic)
+    || (isIgr(x) && isIgr(y)) || (nonRepellent(x) && nonRepellent(y));
   return same ? [entry('caution', 'Same kind of product. Use one.')] : [];
 }
 
 // A pyrethroid keeps ants and roaches off the very spray they must walk through (trade advice; no label says so).
-function repels(x, y, inGroup) {
-  const against = [[x, y], [y, x]].some(([a, b]) => inGroup(a, 'pyrethroid') && nonRepellent(b));
+function repels(x, y) {
+  const against = (x.is.pyrethroid && nonRepellent(y)) || (y.is.pyrethroid && nonRepellent(x));
   return against ? [entry('caution', 'The repellent works against the non-repellent. Use two tanks.')] : [];
 }
 
 const apart = (xFacts, yFacts) => Boolean(xFacts?.sites && yFacts?.sites) && !xFacts.sites.some((site) => yFacts.sites.includes(site));
 
 /**
- * @param {(product: object, group: string) => boolean} inGroup services/product-mix-rules.js's groups.
+ * @param x, y each with `is`: the groups of services/product-mix-rules.js it is in { pyrethroid, neonic, surfactant, spray_fertilizer }.
  * @param {boolean} ruled the office wrote a rule for this very pair: only what a label forbids is added to it.
  */
-function labelEntries(x, y, inGroup, ruled) {
+function labelEntries(x, y, ruled) {
   const [xFacts, yFacts] = [x, y].map((product) => labelFacts(product.epa_reg_number));
   const forbidden = [...nevers(xFacts, y), ...nevers(yFacts, x)];
   if (ruled) return forbidden;
   // Nothing else matters for two that are not used together.
-  const notTogether = [...sameKind(x, y, inGroup), ...repels(x, y, inGroup)];
+  const notTogether = [...sameKind(x, y), ...repels(x, y)];
   if (notTogether.length) return [...forbidden, ...notTogether];
   if (apart(xFacts, yFacts)) return [...forbidden, entry('caution', 'They go in different places. Use two tanks.')];
   const clash = [wateringClash(x, y), wateringClash(y, x)].filter(Boolean).slice(0, 1);
@@ -105,8 +105,7 @@ function labelEntries(x, y, inGroup, ruled) {
   const found = [...forbidden, ...clash, ...warned];
   if (xFacts && yFacts) return [...found, ...bothLabels(x, y, xFacts, yFacts)];
   const [known, other] = xFacts ? [xFacts, y] : [yFacts, x];
-  const is = { surfactant: inGroup(other, 'surfactant'), fertilizer: inGroup(other, 'spray_fertilizer') };
-  return [...found, ...(known ? withHelper(known, other, is) : [])];
+  return [...found, ...(known ? withHelper(known, other) : [])];
 }
 
 module.exports = { labelEntries };
