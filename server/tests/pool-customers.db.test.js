@@ -1,6 +1,7 @@
 // Customers with a pool permit through PostgreSQL. Every write is rolled back. Synthetic people and addresses only.
 // Skips without DATABASE_URL (CI runs it against the migrated database).
-const CI_DB = process.env.CI === 'true' && /@(localhost|127\.0\.0\.1)(:\d+)?\/waves_test$/.test(process.env.DATABASE_URL || '');
+const SKIP = !process.env.DATABASE_URL;
+
 jest.mock('../models/db', () => {
   const db = (...args) => mockPg(...args);
   for (const name of ['raw', 'transaction', 'queryBuilder', 'ref']) db[name] = (...args) => mockPg[name](...args);
@@ -16,8 +17,14 @@ let database;
 let mockPg;
 const NOW = new Date('2026-12-30T17:00:00Z');
 
-(CI_DB ? describe : describe.skip)('listPoolCustomers (PostgreSQL)', () => {
-  beforeAll(() => { database = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } }); mockPg = database; });
+const describeDb = SKIP ? describe.skip : describe;
+
+describeDb('listPoolCustomers (PostgreSQL)', () => {
+  beforeAll(() => {
+    // CI's own database only: the permit table is emptied, inside a transaction that is rolled back.
+    if (process.env.CI !== 'true' || !/@(localhost|127\.0\.0\.1)(:\d+)?\/waves_test$/.test(process.env.DATABASE_URL)) throw new Error('Use the isolated CI database');
+    database = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } }); mockPg = database;
+  });
   beforeEach(async () => { mockPg = await database.transaction(); await mockPg('pool_permit_records').del(); });
   afterEach(async () => { const trx = mockPg; mockPg = database; await trx.rollback(); });
   afterAll(async () => { if (database) await database.destroy(); });
