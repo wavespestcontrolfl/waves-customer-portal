@@ -181,6 +181,42 @@ suite('a change Claude asks for', () => {
     expect(await cityNow()).toBe('Nokomis');
   });
 
+  test('a request asked for twice stays one card, and one the records already show makes none', async () => {
+    await rename();
+    expect((await rename()).data).toMatchObject({ waiting_for_owner: true, already_asked: true });
+    expect(await waiting()).toHaveLength(1);
+    await rename('Osprey');
+    expect(await waiting()).toHaveLength(2);
+    const lead = crypto.randomUUID();
+    await db('leads').insert({ id: lead, first_name: 'Test', last_name: 'Alreadylost', phone: '+15550700031', status: 'duplicate' });
+    try {
+      const asked = await use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: 'duplicate' }, why: 'Same phone' });
+      expect(asked.data).toMatchObject({ already_true: true, evidence: expect.stringMatching(/already/) });
+      expect(await waiting()).toHaveLength(2);
+    } finally { await db('leads').where({ id: lead }).del(); }
+  });
+
+  test('a card shown again is not in Finished until it is decided, and then once', async () => {
+    const finished = async () => (await send('GET', `${IB}/waiting?from=claude`, staff())).body.finished;
+    await rename();
+    const [item] = await waiting();
+    await db('ib_pending_actions').where({ id: item.id }).update({ expires_at: new Date(Date.now() - 1000) });
+    const again = await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id });
+    expect(await finished()).toEqual([]);
+    await confirm(again.body.pendingAction);
+    expect(await finished()).toEqual([expect.objectContaining({ fact: expect.stringMatching(/^You tapped/), reopens: false })]);
+  });
+
+  test('a time after which a change is no use must be exact, and the key cannot put a request back', async () => {
+    const ask = (due) => use('suggest_change', { change: 'update_customer', input: { customer_id: customer, updates: { city: 'Nokomis' } }, why: 'Before the visit', due_at: due });
+    expect((await ask('tomorrow')).code).toBe('invalid_input');
+    await ask('2099-01-05T12:00:00-05:00');
+    const [item] = await waiting();
+    expect(item).toMatchObject({ due: '2099-01-05T17:00:00.000Z', fact: expect.stringMatching(/^By /) });
+    expect((await send('POST', `${IB}/waiting/reopen`, key, { pending_action_id: item.id })).status).toBe(401);
+    expect((await send('POST', `${IB}/waiting/reopen`, staff(), { pending_action_id: item.id })).status).toBe(409);
+  });
+
   test('with the list it waits in switched off, nothing can be asked for and the look-ups stay', async () => {
     process.env.GATE_IB_PLATFORM = 'false';
     try {

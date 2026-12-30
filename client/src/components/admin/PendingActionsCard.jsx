@@ -501,7 +501,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
           return (
             <PlainCard key={action.id} plain={action.contract.plain} status={status} detail={detail} receipt={savedReceipt} titleId={titleId}
               remaining={remaining} number={cardIndex + 1} total={shown.length}
-              why={why} noFold={waiting && Boolean(cancelLabel)} cancelLabel={cancelLabel} details={<ContractView contract={action.contract} showApproval={!settled} />}
+              why={why} noFold={Boolean(cancelLabel)} cancelLabel={cancelLabel} details={<ContractView contract={action.contract} showApproval={!settled} />}
               onConfirm={() => decide(action, "confirm")} onCancel={() => decide(action, "cancel")} onCheck={() => checkStatus(action)} />
           );
         }
