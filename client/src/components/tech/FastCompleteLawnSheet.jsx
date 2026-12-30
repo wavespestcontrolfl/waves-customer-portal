@@ -2129,7 +2129,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasCurrent={ctx.hasCurrentTreatmentZone} hasPrior={ctx.hasPriorTreatmentZone} reusableOutline={ctx.reusableOutline} outlineReuse={outlineReuse} disabled={locked || dictationPending} onOpen={openTracer} />
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable, blog.available, form.blogPost]} clip={{ service, request, locked }}>
+          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable, blog.available, form.blogPost]}>
             {tipsAvailable && <TipSection quiet library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
             {(blog.available || form.blogPost) && <BlogPostSection quiet serviceId={serviceId} search={blog.search} value={form.blogPost} locked={locked} onChange={tipBlog.changeBlog} />}
           </CloseoutExtras>
@@ -2142,7 +2142,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         {...footerFor({ barAction, missingReason, submission, submit })} warn={!!stockRow}
-        warnings={footerWarnings} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
+        warnings={footerWarnings} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         coverProps={picker.coverProps}
       >
         {(stockRow || submission.error === STOCK_LOCKOUT_MESSAGE) && !locked && (

@@ -88,6 +88,7 @@ async function downgradePerVisitPlan(ctx, h, { rates, laterPest }) {
   const sent = h.texts(f.planPhone).slice(textsBefore);
   assert.equal(sent.length, 1, 'One confirmation text');
   assert.ok(sent[0].body.includes('Lawn Care service is cancelled'), 'The text names the cancelled service');
+  assert.ok(sent[0].body.includes(`Your Pest Control service continues at $${bronzePest} per visit, starting with your next visit.`), 'The text names the new price');
   return statuses;
 }
 

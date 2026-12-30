@@ -1,8 +1,8 @@
 // client/src/hooks/useWrapUpReads.js
 //
-// The three reads behind the Fast Complete Wrap-up (components/tech/FastCompleteWrapUp.jsx), each
-// the full Complete Service form's own read: the re-entry stepper seeds, the customer's next
-// scheduled visit, and the server preview of the "Automatic" review send time.
+// The two reads behind the Fast Complete Wrap-up (components/tech/FastCompleteWrapUp.jsx), each
+// the full Complete Service form's own read: the re-entry stepper seeds and
+// the server preview of the "Automatic" review send time.
 import { useEffect, useRef, useState } from 'react';
 import { adoptSeed, reentrySeedsFrom, stepReentry } from '../lib/fast-complete-wrap-up';
 import { alreadyReviewedFrom, firstAskReasonsFrom, firstReviewAskFrom, lateCloseAskKeptFrom, reviewPreviewSubmitVerdict, reviewSendPreviewPath } from '../lib/completion-review-timing';
@@ -51,19 +51,6 @@ export function useReentrySteppers({ enabled, serviceId, base, requestRef, appli
     return () => { live = false; };
   }, [enabled, serviceId, base, applicationsRecorded, products, requestRef, startExt, startInt]);
   return { seeds, ext, int, byLabel: products !== undefined, stepExt: (delta) => setExt(stepReentry(delta)), stepInt: (delta) => setInt(stepReentry(delta)) };
-}
-
-export function useNextVisit({ enabled, customerId, requestRef }) {
-  const [nextVisit, setNextVisit] = useState(null);
-  useEffect(() => {
-    if (!enabled || !customerId) return undefined;
-    let live = true;
-    requestRef.current(`/admin/schedule/next-visit?customerId=${customerId}`)
-      .then((data) => { if (live && data?.nextVisit) setNextVisit(data.nextVisit); })
-      .catch(() => {});
-    return () => { live = false; };
-  }, [enabled, customerId, requestRef]);
-  return nextVisit;
 }
 
 // The preview, read again each minute while the review is asked for (the smart window is bucketed by

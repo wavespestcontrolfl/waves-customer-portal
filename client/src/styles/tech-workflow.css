@@ -1061,6 +1061,8 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-station-map > div:first-child button { min-width: 48px !important; min-height: 48px !important; font-size: 14px !important; }
 /* Video and Photos, and a trap's picture card (VisitCapture.jsx, FastCompleteTrapMap.jsx). */
 .tech-visit-capture { margin-bottom: 12px; }
+.tech-capture-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.tech-visit-capture .tech-social-clip { margin-top: 8px; }
 .tech-trap-card { position: relative; flex: 0 0 auto; }
 .ui-action.tech-visit-action.tech-visit-product.tech-trap-card-button { width: 124px; height: 100%; padding: 6px; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 6px; text-align: left; }
 .tech-trap-card img { display: block; width: 100%; height: 84px; border-radius: 6px; object-fit: cover; }

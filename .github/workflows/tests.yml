@@ -264,6 +264,7 @@ jobs:
             tests/customer-dedupe-undo-merge-not-resweeped.test.js \
             tests/customer-merge-series-property-scope.test.js \
             tests/lead-source-edit-postgres.test.js \
+            tests/tax-record-edit-postgres.test.js \
             tests/prepay-switch-refund-setup-fee-double-bill.test.js \
             tests/r1-customers-2-archive-leaves-visits-live.test.js \
             tests/r2-cancel-plan-and-offboarding-2.test.js \

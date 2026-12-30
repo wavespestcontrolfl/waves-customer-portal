@@ -290,7 +290,7 @@ export function TermiteVisitForm({ placeholder, state, reminder, picker = null, 
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional} clip={{ service, request, locked }}>
+          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
             <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
         </fieldset>
@@ -302,7 +302,7 @@ export function TermiteVisitForm({ placeholder, state, reminder, picker = null, 
         missingReason={missingReason}
         // Only once the visit is otherwise ready: a reminder, never a hold.
         warnings={[!missingReason && !submission.retryPending && reminder].filter(Boolean)}
-        statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
+        statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         label={SEND_LABEL}
         onSubmit={submit}
         coverProps={picker?.coverProps}
@@ -323,7 +323,7 @@ export function ChoiceChips({ title, columns, choices, value, locked, onPick }) 
 
 function PhotosSection({ slots, photos, captureFor: { service, ...work }, captureElsewhere, locked, busy }) {
   const capture = useVisitCapture({ serviceId: service?.id, ...work });
-  const buttons = capture.enabled && <CaptureButtons capture={capture} locked={locked} />;
+  const buttons = !captureElsewhere && <CaptureButtons capture={capture} locked={locked} />;
   const shown = slotsToShow(slots, photos, capture.enabled || captureElsewhere);
   if (!shown.length) return buttons && <section className="tech-visit-choice-section">{buttons}</section>;
   return (

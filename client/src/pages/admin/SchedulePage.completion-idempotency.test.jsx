@@ -196,7 +196,7 @@ describe("completion draft state", () => {
   it("treats outbound-message and pest-rating changes as draft content", () => {
     expect(completionPreferencesNeedDraft()).toBe(false);
     expect(completionPreferencesNeedDraft({ sendSms: false })).toBe(true);
-    expect(completionPreferencesNeedDraft({ includePayLink: false })).toBe(true);
+    expect(completionPreferencesNeedDraft({ skipCardCharge: true })).toBe(true);
     expect(completionPreferencesNeedDraft({ requestReview: false })).toBe(true);
     expect(completionPreferencesNeedDraft({ clientPestRating: 0 })).toBe(true);
     // First visit: the prefilled 5 is the default, not tech input — but

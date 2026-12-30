@@ -57,10 +57,10 @@ test('checked: the quiet body, and nothing on the screen that offers a text or a
   expect(body).toMatchObject({ backfill: true, sendCompletionSms: false, requestReview: false });
   // A blank time is unknown: the running clock spans the missed days.
   for (const key of ['timeOnSite', 'skipCardCharge', 'visitFollowups']) expect(body).not.toHaveProperty(key);
-  for (const name of [/Don't charge saved card/, 'Include payment link', /review request/i]) expect(screen.queryByRole('checkbox', { name })).toBeNull();
+  for (const name of [/Don't charge saved card/, /review request/i]) expect(screen.queryByRole('checkbox', { name })).toBeNull();
   expect(screen.queryByPlaceholderText('Follow-up text')).toBeNull();
   expect(screen.getByText('+ Follow-up visit')).toBeVisible();
-  expect(screen.getByText('Nothing will be sent. Bill stays open. You have 60 seconds to undo.')).toBeVisible();
+  expect(screen.getByText('Nothing will be sent. Bill stays open.')).toBeVisible();
   fireEvent.change(screen.getByLabelText('Time on site (minutes)'), { target: { value: '35' } });
   expect(wrapUp.fields().timeOnSite).toBe(35);
 });
@@ -69,7 +69,7 @@ test('a card choice and a follow-up text made before the box is checked are not 
   await open({ days: 2 });
   fireEvent.click(screen.getByRole('checkbox', { name: /Don't charge saved card/ }));
   act(() => { wrapUp.view.composer.setFirstFollowup('Checking in on the ants.'); });
-  expect(wrapUp.fields()).toMatchObject({ sendCompletionSms: true, skipCardCharge: 'check', visitFollowups: [{ text: 'Checking in on the ants.' }] });
+  expect(wrapUp.fields()).toMatchObject({ sendCompletionSms: true, skipCardCharge: 'other', visitFollowups: [{ text: 'Checking in on the ants.' }] });
   fireEvent.click(box());
   expect(wrapUp.fields()).toMatchObject({ backfill: true, sendCompletionSms: false });
   for (const key of ['skipCardCharge', 'visitFollowups']) expect(wrapUp.fields()).not.toHaveProperty(key);

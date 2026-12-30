@@ -1,7 +1,7 @@
 // client/src/components/tech/FastCompleteWrapUp.jsx
 //
 // The "Wrap-up" section of the Fast Complete sheets: the bottom of the
-// full Complete Service form (SchedulePage's CompletionPanel, "Options" and "Next scheduled visit")
+// full Complete Service form (SchedulePage's CompletionPanel, "Options")
 // on the sheet. Always open: the sheets are made to be fast, not short. Its rows and the rules for
 // showing, disabling and posting each one are the full form's, from the same lib functions
 // (lib/completion-review-timing.js, lib/completion-invoice-prediction.js).
@@ -9,7 +9,7 @@
 // useWrapUp holds the state and yields the body fragment (`fields()`) and the submit-time guard
 // (`check()`); the sheet spreads the fragment into its /complete body in place of the fixed
 // customer-text flags, so the shared submit hook (stored attempts, retry under the same key) sees
-// one body. Untouched, the fragment is exactly those four flags (a typed next-visit note adds two keys). "One-time
+// one body. Untouched, the fragment is exactly those four flags. "One-time
 // recap + review only" changes invoicing: it stays on the full form. "Backdated closeout" (hooks/useBackdate.js) leads the section.
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { getAdminUser } from '../../lib/adminAuth';
@@ -32,20 +32,15 @@ import {
   REENTRY_MAX,
   customTimeProblem,
   exclusionQuoteHref,
-  normalizeSkipCardCharge,
   promptsSameDayExclusion,
   previewRecheckWanted,
-  skipCardChargeChoicesForRole,
-  skipCardChargeHelperText,
   wrapUpBilling,
   wrapUpEarlyProblem,
   wrapUpFields,
   wrapUpFooterStatus,
-  wrapUpShowPayLink,
 } from '../../lib/fast-complete-wrap-up';
-import { NEXT_VISIT_NOTE_MAX } from '../../lib/completion-next-visit-note';
-import { etDateString, formatETDateOnly, startCustomTime } from '../../lib/timezone';
-import { useNextVisit, useReentrySteppers, useReviewPreview } from '../../hooks/useWrapUpReads';
+import { etDateString, startCustomTime } from '../../lib/timezone';
+import { useReentrySteppers, useReviewPreview } from '../../hooks/useWrapUpReads';
 import { composerReplacesReviewTiming } from '../../lib/visit-followup-composer';
 import { isDictationPending } from '../../hooks/dictationPending';
 import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFollowUpComposer';
@@ -60,8 +55,7 @@ import { useDraftState } from '../../hooks/useSheetDraft';
 
 // The steppers' step, the full form's.
 const REENTRY_STEPS = { exterior: 5, interior: 15 };
-const NEXT_VISIT_DATE = { weekday: 'short', month: 'short', day: 'numeric' };
-const INITIAL_CHOICE = { sendSms: true, includePayLink: true, skipCardCharge: null, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', nextVisitNote: '', spotFlag: null };
+const INITIAL_CHOICE = { sendSms: true, skipCardCharge: false, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', spotFlag: null };
 
 function restoredSpotFlagFrom(draft) {
   const raw = draft?.fieldSpotFlag;
@@ -95,17 +89,12 @@ function initialWrapUpChoice(service) {
   const draft = service?.restoredFromUndo;
   const base = { ...INITIAL_CHOICE, adjusted: onSiteMinutesOf(service), spotFlag: initialSpotFlagFrom(service) };
   if (!draft || typeof draft !== 'object' || draft.autoGenerateReport !== true) return base;
-  const note = typeof draft.nextVisitAdjustmentNote === 'string'
-    ? draft.nextVisitAdjustmentNote
-    : (typeof draft.nextVisitNote === 'string' ? draft.nextVisitNote : null);
   return {
     ...base,
-    ...(typeof draft.includePayLink === 'boolean' ? { includePayLink: draft.includePayLink } : {}),
-    ...(typeof draft.skipCardCharge === 'string' ? { skipCardCharge: draft.skipCardCharge } : {}),
+    skipCardCharge: Boolean(draft.skipCardCharge),
     ...(typeof draft.requestReview === 'boolean' ? { requestReview: draft.requestReview } : {}),
     ...(draft.reviewOptOutReason ? { reviewOptOutReason: draft.reviewOptOutReason } : {}),
     ...(draft.reviewTiming ? { reviewTiming: draft.reviewTiming } : {}),
-    ...(note !== null ? { nextVisitNote: note } : {}),
   };
 }
 
@@ -115,8 +104,8 @@ function initialWrapUpChoice(service) {
 // a no-spray visit. `customerConcern`: the full form's fourth customer choice, which suppresses
 // the review ask (the sheets offer three choices, so they pass false). `omitAutoTiming`: the sheet
 // posted no `reviewTiming` before (the pest report flow), so the key stays absent while the timing is
-// Automatic. `visitOutcome`: how the visit ended (a declined visit asks for no review). `noPayLink`: the sheet's text carries no pay link (a pest re-service), so the row is not
-// shown and `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
+// Automatic. `visitOutcome`: how the visit ended (a declined visit asks for no review). `noPayLink`: the sheet's text carries no pay link (a pest re-service), so
+// `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
 // `wrapUpReviewAsk: true` (the server refuses it when the fixed text was asked for and not honored). `onChecking(busy)`: the sheet that owns Close and the lock
 // hears when the submit-time check starts and ends.
 // A lawn sheet names its products (`reentryProducts`): their labels set the time, so no earlier hand-set one returns.
@@ -218,7 +207,6 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const sendSms = choice.sendSms && !backdated;
   const concern = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern });
   const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, products: reentryProducts, ...initialReentryOverrides(service, reentryProducts) });
-  const nextVisit = useNextVisit({ enabled, customerId: service?.customerId || service?.routedCustomerId, requestRef });
   // The preview follows the tech's choice; once it says the customer is marked as already reviewed
   // (GATE_REVIEW_ALREADY_REVIEWED), the box shows that mark and no review goes out.
   const askable = completionWillReview({ requestReview: choice.requestReview, reviewSuppressionReason: concern });
@@ -240,7 +228,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
     }));
   const hint = completionReviewHint({ willReview, effectiveSendSms: sendSms, reviewTiming: choice.reviewTiming, reviewCustomAt: choice.reviewCustomAt, preview: review.preview, previewStatus: review.previewStatus, reviewAwaitsPayment: billing.reviewAwaitsPayment }).text;
 
-  const state = { ...choice, sendSms, backdated, allowFollowups: !backdated, lateCloseShown: review.lateClose, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, canSkipCardCharge: billing.canSkipCardCharge, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewFollowupCount: composer.reviewFollowupCount, aiSkipReason: composer.aiSkipReason, aiBusy: composer.aiBusy, followups: composer.followups };
+  const state = { ...choice, sendSms, backdated, allowFollowups: !backdated, lateCloseShown: review.lateClose, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', isAdmin, willReview, willInvoice: billing.willInvoice, canSkipCardCharge: billing.canSkipCardCharge, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewFollowupCount: composer.reviewFollowupCount, aiSkipReason: composer.aiSkipReason, aiBusy: composer.aiBusy, followups: composer.followups };
   const latest = useRef(state);
   latest.current = state;
   useEffect(() => { setNotice(''); }, [backdated, choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview, composer.reviewCustomNote, composer.reviewDelayDays, composer.aiSkipReason, composer.aiBusy, composer.followups]);
@@ -277,13 +265,11 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       setReview,
       reviewLabel: reviewBoxLabel({ reviewSuppressionReason: suppression, firstAsk, lateCloseAskKept, willReview, reviewedOn: review.alreadyReviewed?.reviewedOn }),
       stepper,
-      nextVisit,
       willReview,
       suppression,
       hint, preview: review.preview,
       notice,
-      // No pay-link row where the text carries no pay link.
-      willInvoice: billing.willInvoice && !noPayLink, canSkipCardCharge: billing.canSkipCardCharge, activeCardHold: billing.activeCardHold, showPayLink: wrapUpShowPayLink({ billing, noPayLink, choice: { ...choice, sendSms }, isAdmin }),
+      willInvoice: billing.willInvoice && !noPayLink, canSkipCardCharge: billing.canSkipCardCharge, activeCardHold: billing.activeCardHold,
       ...spotFlagView,
       composerMeta: review.composerMeta, composer, previewStatus: review.previewStatus, onRetryPreview: review.retryPreview, request: (...a) => requestRef.current(...a),
       payerBanner: billing.payerBanner, confirmDialog,
@@ -342,57 +328,19 @@ function ReentryBlock({ stepper }) {
   if (!seeds || (seeds.exteriorMinutes <= 0 && seeds.interiorMinutes <= 0)) return null;
   return (
     <div className="tech-wrapup-block">
-      <span className="tech-product-editor-label">Re-entry countdown</span>
+      <span className="tech-product-editor-label">Re-entry</span>
       {seeds.exteriorMinutes > 0 && (
-        <ReentryRow label="Exterior (dry-down)" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} onStep={stepper.stepExt} />
+        <ReentryRow label="Outside" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} onStep={stepper.stepExt} />
       )}
       {seeds.interiorMinutes > 0 && (
-        <ReentryRow label="Interior re-entry" step={REENTRY_STEPS.interior} value={stepper.int ?? seeds.interiorMinutes} onStep={stepper.stepInt} />
+        <ReentryRow label="Inside" step={REENTRY_STEPS.interior} value={stepper.int ?? seeds.interiorMinutes} onStep={stepper.stepInt} />
       )}
     </div>
   );
 }
 
-function PayLinkRow({ checked, onChange }) {
-  return <Toggle checked={checked} onChange={onChange}>Include payment link</Toggle>;
-}
-
-export function SkipCardChargeBlock({ value, isAdmin, onChange }) {
-  const activeReason = normalizeSkipCardCharge(value, { isAdmin });
-  const checked = Boolean(activeReason);
-  const choices = skipCardChargeChoicesForRole(isAdmin);
-  return (
-    <div className="tech-wrapup-block" role="region" aria-label="Skip saved card charge">
-      <Toggle
-        checked={checked}
-        onChange={(nextChecked) => onChange(nextChecked ? (activeReason || 'check') : null)}
-      >
-        Don&apos;t charge saved card
-        <span className="tech-visit-muted tech-wrapup-hint">
-          {checked
-            ? skipCardChargeHelperText(activeReason)
-            : (isAdmin
-              ? 'Use if the customer is paying by check, cash, or Zelle instead.'
-              : 'Use if the customer is paying by check or Zelle instead.')}
-        </span>
-      </Toggle>
-      {checked && (
-        <div className="tech-wrapup-indent tech-followup-chips" style={{ marginTop: 8 }}>
-          {choices.map((option) => (
-            <button
-              key={option.key}
-              type="button"
-              className="tech-followup-chip"
-              aria-pressed={activeReason === option.key}
-              onClick={() => onChange(option.key)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+export function SkipCardChargeBlock({ checked, onChange }) {
+  return <Toggle checked={checked} onChange={onChange}>Don&apos;t charge saved card</Toggle>;
 }
 
 // The routine send needs no words; a paused scheduler or a time the tech picked still says so.
@@ -414,22 +362,6 @@ function ReviewTiming({ choice, set, hint, preview }) {
         />
       )}
       {hint && !routine && <p className="tech-visit-muted">{hint}</p>}
-    </div>
-  );
-}
-
-function NextVisitBlock({ nextVisit, note, onNote }) {
-  // A note already typed keeps its box open when the section is drawn again (the pest sheet's two steps).
-  const [open, setOpen] = useState(!!note);
-  return (
-    <div className="tech-wrapup-block">
-      <span className="tech-product-editor-label">Next scheduled visit</span>
-      <p className="tech-wrapup-next">{formatETDateOnly(nextVisit.date, NEXT_VISIT_DATE) || 'N/A'}</p>
-      <p className="tech-visit-muted">{nextVisit.serviceType || 'Standard service'}</p>
-      {!open && <Button aria-label="Needs adjustment?" type="button" variant="primary" className="tech-visit-action" onClick={() => setOpen(true)}>Adjust</Button>}
-      {open && (
-        <Input className="tech-visit-control" type="text" aria-label="Next visit adjustment note" maxLength={NEXT_VISIT_NOTE_MAX} value={note} placeholder="Note about next visit adjustment…" onChange={(e) => onNote(e.target.value)} />
-      )}
     </div>
   );
 }
@@ -466,7 +398,7 @@ export function Visit1TrappingExclusionPrompt({ service }) {
 }
 
 export function SkipCardChargeSlot({
-  activeCardHold, canSkipCardCharge, payerBanner, value, isAdmin, onChange, showHoldNotice = true, noticeClassName = 'tech-visit-muted', noticeStyle, blockStyle,
+  activeCardHold, canSkipCardCharge, payerBanner, checked, onChange, showHoldNotice = true, noticeClassName = 'tech-visit-muted', noticeStyle, blockStyle,
 }) {
   if (payerBanner) return null;
   return (
@@ -476,7 +408,7 @@ export function SkipCardChargeSlot({
       )}
       {canSkipCardCharge && (
         <div style={blockStyle}>
-          <SkipCardChargeBlock value={value} isAdmin={isAdmin} onChange={onChange} />
+          <SkipCardChargeBlock checked={checked} onChange={onChange} />
         </div>
       )}
     </>
@@ -499,7 +431,7 @@ export function BackdatedCloseout({ backdate, reviewAskGoes = false }) {
 export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   if (!wrapUp?.enabled) return null;
   const { backdate } = wrapUp;
-  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, preview, notice, showPayLink, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request, confirmDialog } = wrapUp.view;
+  const { choice, set, setReview, reviewLabel, stepper, willReview, suppression, hint, preview, notice, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request, confirmDialog } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <h3 className="sr-only">Wrap-up</h3>
@@ -512,11 +444,9 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
         activeCardHold={activeCardHold}
         canSkipCardCharge={canSkipCardCharge}
         payerBanner={payerBanner}
-        value={choice.skipCardCharge}
-        isAdmin={wrapUp.isAdmin}
+        checked={choice.skipCardCharge}
         onChange={set('skipCardCharge')}
       />
-      {showPayLink && <PayLinkRow checked={choice.includePayLink} onChange={set('includePayLink')} />}
       {suppression !== 'backfill' && (
         <Toggle checked={willReview} disabled={!!suppression} onChange={setReview}>
           {reviewLabel}
@@ -537,7 +467,6 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
           compactReview
         />
       )}
-      {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}
       {notice && <p className="tech-visit-feedback" role="alert">{notice}</p>}
       {confirmDialog}
     </section>
@@ -546,35 +475,24 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
 
 // Compact status strip right above the send button: highlights accidental OFF toggles
 // in warning color and surfaces any selected estimate or queued follow-up text.
-// `undoSend` (the context's): it also says the send is held a minute, unless the button is still `waiting` on something.
-export function WrapUpFooterStrip({ wrapUp, undoSend = null, waiting = false }) {
+export function WrapUpFooterStrip({ wrapUp }) {
   const { warnings, notes } = wrapUpFooterStatus(wrapUp);
-  const held = !waiting && undoSend?.enabled === true && undoSend.acceptNew !== false;
-  if (wrapUp?.backdate?.on) return <BackdatedNote view={wrapUp.view} held={held} />;
-  if (!warnings.length && !notes.length) return held ? <SendHeldNote wrapUp={wrapUp} /> : null;
+  if (wrapUp?.backdate?.on) return <BackdatedNote view={wrapUp.view} />;
+  if (!warnings.length && !notes.length) return null;
   return (
-    <>
     <div className="tech-wrapup-footer-strip" role="status" aria-label="Wrap-up status">
       {warnings.map((text) => <span key={text} className="tech-wrapup-footer-pill tech-wrapup-footer-pill--warn">{text}</span>)}
       {notes.map((text) => <span key={text} className="tech-wrapup-footer-pill">{text}</span>)}
     </div>
-    {held && <SendHeldNote wrapUp={wrapUp} />}
-    </>
   );
 }
 
-function BackdatedNote({ view, held }) {
+function BackdatedNote({ view }) {
   const line = [
     view.willReview ? 'Only a review request may go.' : 'Nothing will be sent.',
     view.willInvoice && 'Bill stays open.',
-    held && 'You have 60 seconds to undo.',
   ].filter(Boolean).join(' ');
   return <p className="tech-visit-muted">{line}</p>;
-}
-
-function SendHeldNote({ wrapUp }) {
-  const sends = !wrapUp?.enabled || wrapUp.view?.choice?.sendSms !== false;
-  return <p className="tech-visit-muted">{sends ? 'Sends the report. You have 60 seconds to undo.' : 'You have 60 seconds to undo.'}</p>;
 }
 
 // The Time on-site clock, shown with the Wrap-up (the lawn sheet's own, shared) and nothing while it is off.

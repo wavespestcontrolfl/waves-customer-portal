@@ -2334,7 +2334,7 @@ function initScheduledJobs() {
     await runExclusive('permit-sync', () => require('./property-lookup/permit-sync-run').runPermitSyncSteps({ afterKill }))
       .catch((err) => logger.error(`Permit sync lease failed: ${err.message}`));
   };
-  cron.schedule('41 7 * * 1', () => runPermitSyncTick(), { timezone: 'America/New_York' });
+  cron.schedule('41 7 * * 1', () => Promise.all([runPermitSyncTick(), require('./county-photo-check').weeklyTick()]), { timezone: 'America/New_York' });
   registerDeployKillRetry('permit-sync', () => runPermitSyncTick({ afterKill: true }));
   // Catch-up: when this week's report step has not committed (2026-11-09:
   // the county refused both downloads with HTTP 403 and the tables stayed a

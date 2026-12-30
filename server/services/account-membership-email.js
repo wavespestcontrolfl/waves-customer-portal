@@ -522,13 +522,17 @@ async function sendCancellationReceived({
   if (!request?.id) return { ok: false, skipped: true, reason: 'missing_request' };
   const submittedAt = request.created_at || request.createdAt || new Date();
   const effectiveDateLabel = displayDate(effectiveAt || submittedAt);
-  const scopedLabels = scope && Array.isArray(scope.cancelled) && scope.cancelled.length ? scope.cancelled : null;
-  const remainingLabels = scope && Array.isArray(scope.remaining) ? scope.remaining.filter(Boolean) : [];
+  const { cancelled, remaining = [], tierAfter, continuingLine } = scope || {};
+  const scopedLabels = cancelled?.length ? cancelled : null;
+  const remainingLabels = remaining.filter(Boolean);
+  const [verb, them] = remainingLabels.length > 1 ? ['continue', 'them'] : ['continues', 'it'];
+  // The sentence with the kept service's price (continuing-service-line.js) already names it, so "It" follows.
+  const kept = continuingLine || remainingLabels.join(' and ');
   const outcomeLine = processed === true
     ? (scopedLabels
       ? `${scopedLabels.join(' and ')} ${scopedLabels.length > 1 ? 'are' : 'is'} cancelled as of ${effectiveDateLabel}: those upcoming visits are off the calendar.`
         + (remainingLabels.length
-          ? ` ${remainingLabels.join(' and ')} continue${remainingLabels.length > 1 ? '' : 's'}${scope.tierAfter ? ` under WaveGuard ${scope.tierAfter}` : ''}, and AutoPay stays as it was for ${remainingLabels.length > 1 ? 'them' : 'it'}.`
+          ? ` ${kept} ${verb}${tierAfter ? ` under WaveGuard ${tierAfter}` : ''}, and AutoPay stays as it was for ${them}.`
           : '')
         + ' Charges for visits already completed remain payable.'
       : (keptThrough

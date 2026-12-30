@@ -143,5 +143,5 @@ export default function useVisitCapture({ serviceId, request, work, onNote, onPl
     return () => { clearTimeout(slow); setReading(NOT_READING); };
   }, [state.busy, setReading]);
 
-  return { ...offer, ...state, addVideo, addPhotos };
+  return { ...offer, ...state, addVideo, addPhotos, visit: { serviceId, request } };
 }

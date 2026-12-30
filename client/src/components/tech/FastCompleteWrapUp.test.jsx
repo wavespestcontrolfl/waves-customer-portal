@@ -132,58 +132,39 @@ test('words still on their way from a mic stop the submit until they land', asyn
 describe('re-entry countdown', () => {
   test('shows only the sides the server seeds, and posts a side only once it moves off its seed', async () => {
     await show({ request: makeRequest({ seeds: { exteriorMinutes: 30, interiorMinutes: 0 } }) });
-    await screen.findByText('Re-entry countdown');
+    await screen.findByText('Re-entry');
     expect(screen.getByText('30 min')).toBeTruthy();
-    expect(screen.queryByText('Interior re-entry')).toBeNull();
+    expect(screen.queryByText('Inside')).toBeNull();
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
-    fireEvent.click(screen.getByRole('button', { name: 'Increase Exterior (dry-down) by 5 minutes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Increase Outside by 5 minutes' }));
     expect(screen.getByText('35 min')).toBeTruthy();
     expect(wrapUp.fields().reentryExteriorMinutes).toBe(35);
     expect(wrapUp.fields()).not.toHaveProperty('reentryInteriorMinutes');
-    fireEvent.click(screen.getByRole('button', { name: 'Decrease Exterior (dry-down) by 5 minutes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Decrease Outside by 5 minutes' }));
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
   });
 
   test('the interior side steps by 15 and no seeds (or a failed read) hides both', async () => {
     await show({ request: makeRequest({ seeds: { exteriorMinutes: 0, interiorMinutes: 120 } }) });
     await screen.findByText('2 hr');
-    fireEvent.click(screen.getByRole('button', { name: 'Decrease Interior re-entry by 15 minutes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Decrease Inside by 15 minutes' }));
     expect(wrapUp.fields().reentryInteriorMinutes).toBe(105);
     cleanup();
     const failing = vi.fn(async (path) => { if (path.includes('/reentry-defaults')) throw new Error('down'); return path.startsWith('/admin/reviews') ? PREVIEW : {}; });
     await show({ request: failing });
-    expect(screen.queryByText('Re-entry countdown')).toBeNull();
+    expect(screen.queryByText('Re-entry')).toBeNull();
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
   });
 });
 
-describe('completion text and payment link', () => {
-  test('the payment link row needs a visit that invoices', async () => {
-    await show();
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
-    cleanup();
-    await show({ service: INVOICING });
-    const link = screen.getByRole('checkbox', { name: 'Include payment link' });
-    expect(link.checked).toBe(true);
-    fireEvent.click(link);
-    expect(wrapUp.fields().includePayLink).toBe(false);
-    expect(wrapUp.fields().sendCompletionSms).toBe(true);
-  });
-
-  test('a third-party payer shows its banner and no payment link row', async () => {
-    await show({ service: { ...INVOICING, billedToPayer: { name: 'Fixture Property Group' } } });
-    expect(screen.getByText(/Billed to Fixture Property Group/)).toBeTruthy();
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
-    expect(wrapUp.fields().includePayLink).toBe(true);
-  });
-
-  test('a visit already paid, or an unpriced re-service, does not invoice, so no payment link row', async () => {
-    await show({ service: { ...INVOICING, invoiceStatus: 'paid' } });
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
-    cleanup();
-    await show({ service: { ...SERVICE, createInvoiceOnComplete: true, serviceType: 'Lawn Re-service' } });
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
-  });
+test('the pay link goes with the text and is never asked about, and a third-party payer shows its banner', async () => {
+  await show({ service: { ...INVOICING, billedToPayer: { name: 'Fixture Property Group' } } });
+  expect(screen.getByText(/Billed to Fixture Property Group/)).toBeTruthy();
+  expect(wrapUp.fields().includePayLink).toBe(true);
+  cleanup();
+  await show({ service: INVOICING });
+  expect(screen.queryByRole('checkbox', { name: /payment link/ })).toBeNull();
+  expect(wrapUp.fields().includePayLink).toBe(true);
 });
 
 describe('review request', () => {
@@ -447,36 +428,6 @@ describe('the submit-time check of the send-time preview', () => {
     await act(async () => { ok = await wrapUp.check(); });
     expect(ok).toBe(false);
     expect(unknown.mock.calls.filter(([path]) => path.startsWith('/admin/reviews/send-time-preview')).length).toBe(unknownBefore + 1);
-  });
-});
-
-describe('next scheduled visit', () => {
-  const NEXT = { id: 'svc-2', date: '2026-11-05', serviceType: 'Lawn Care' };
-
-  test('shows the next visit with a closed "Needs adjustment?" button; untouched it posts nothing for it', async () => {
-    await show({ request: makeRequest({ nextVisit: NEXT }) });
-    await screen.findByText('Next scheduled visit');
-    expect(screen.getByText('Thu, Nov 5')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Needs adjustment?' })).toBeTruthy();
-    expect(screen.queryByLabelText('Next visit adjustment note')).toBeNull();
-    expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
-  });
-
-  test('the button opens a 300-character note box; a typed note posts beside the id of the visit shown', async () => {
-    await show({ request: makeRequest({ nextVisit: NEXT }) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Needs adjustment?' }));
-    const box = screen.getByLabelText('Next visit adjustment note');
-    expect(box.maxLength).toBe(300);
-    expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
-    fireEvent.change(box, { target: { value: '  Gate code changed ' } });
-    expect(wrapUp.fields()).toEqual({ ...FOUR_FLAGS, nextVisitAdjustmentNote: 'Gate code changed', nextVisitId: 'svc-2' });
-    fireEvent.change(box, { target: { value: '   ' } });
-    expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
-  });
-
-  test('with no next visit there is no card', async () => {
-    await show();
-    expect(screen.queryByText('Next scheduled visit')).toBeNull();
   });
 });
 
