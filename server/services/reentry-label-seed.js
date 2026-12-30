@@ -63,6 +63,17 @@ async function reentryLabelSeed(picks, defaultMinutes, knex = db, serviceLine = 
   return rows.length ? { minutes, time: labelTime(rows, picks, minutes, serviceLine) } : null;
 }
 
+/** The service line's waits, never under the label's minutes. Inside only on a visit that has an inside wait at all. */
+function raiseToLabel(defaults, labelMinutes) {
+  if (labelMinutes == null) return defaults;
+  const inside = Number(defaults?.interior_reentry_min) || 0;
+  return {
+    ...defaults,
+    exterior_reentry_min: Math.max(Number(defaults?.exterior_reentry_min) || 0, labelMinutes),
+    interior_reentry_min: inside && Math.max(inside, labelMinutes),
+  };
+}
+
 const reentrySetByHand = (adjusted, side) => adjusted === true || adjusted?.[side] === true;
 
 const hasWait = (advisory) => Number(advisory.exterior_reentry_min) > 0 || Number(advisory.interior_reentry_min) > 0;
@@ -87,4 +98,4 @@ async function withOnceDry(trx, { advisory, products, serviceLine }) {
   }
 }
 
-module.exports = { parseReentryProducts, reentryLabelSeed, withOnceDry, reentrySetByHand };
+module.exports = { parseReentryProducts, reentryLabelSeed, withOnceDry, raiseToLabel, reentrySetByHand };

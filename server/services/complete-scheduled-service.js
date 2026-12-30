@@ -8981,18 +8981,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             const noReentryTermiteVisit = !reentryApplicationsRecorded
               && getServiceLineConfig(svc.service_type).id === 'termite'
               && isTermiteNoReentryServiceType(svc.service_type);
-            let advisoryDefaultsForVisit = productReentryMin != null
-              ? {
-                ...lineAdvisoryDefaults,
-                exterior_reentry_min: Math.max(
-                  Number(lineAdvisoryDefaults?.exterior_reentry_min) || 0,
-                  productReentryMin,
-                ),
-                // The label's hours hold inside too, on a visit that has an inside wait at all.
-                interior_reentry_min: lineAdvisoryDefaults?.interior_reentry_min
-                  && Math.max(Number(lineAdvisoryDefaults.interior_reentry_min) || 0, productReentryMin),
-              }
-              : lineAdvisoryDefaults;
+            let advisoryDefaultsForVisit = require('./reentry-label-seed').raiseToLabel(lineAdvisoryDefaults, productReentryMin);
             // Tech re-entry steppers (owner rule 2026-08-11): an adjusted
             // side overrides its computed default and carries the same
             // per-side reentry_adjusted marker the admin correction writes,
