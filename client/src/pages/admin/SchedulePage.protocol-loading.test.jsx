@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { AdminPortalShellContext } from "../../components/tech/fieldPortal";
+import { ProductWarningsProvider } from "../../components/ProductWarnings";
 import { ProtocolPanel } from "./SchedulePage";
 
 const service = {
@@ -442,6 +443,21 @@ describe("Job card Tank section rigs", () => {
     sprayCheck: { window: "not_today" }, tank: { calibrated: true, source: "rig", rigs },
   };
   const mixCalls = () => fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/job-card/mix"));
+
+  it.each([["bahia", "Celsius WG", 1], ["bahia", "Certainty", 0], ["st_augustine", "Celsius WG", 0]])("on a %s lawn, a search for %s says it stays off Bahia beside the amount: %s", async (grassType, name, times) => {
+    fetch.mockImplementation((url) => {
+      const { pathname } = new URL(url, "http://localhost");
+      if (pathname.endsWith("/protocols/job-card/products")) return reply({ products: [{ id: "p1", name, category: "herbicide" }] });
+      if (pathname.endsWith("/protocols/job-card/mix")) return reply({ enabled: true, amount: 6.215, unit: "oz", gallons: 110, coversSqft: 55000 });
+      if (pathname.includes("/protocols/job-card/")) return reply({ ...card, serviceLine: "lawn", lawnGrass: { grassType } });
+      return reply(fixture(url));
+    });
+    await act(async () => { render(<ProductWarningsProvider value={false}><ProtocolPanel service={service} onClose={() => {}} /></ProductWarningsProvider>); });
+    fireEvent.change(await tankSearch(), { target: { value: name } });
+    fireEvent.click(await screen.findByRole("button", { name }));
+    expect(await screen.findByText(/in 110 gal/)).toBeVisible();
+    expect(screen.queryAllByText("Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.")).toHaveLength(times);
+  });
 
   it("lists every rig's gallons as its own section and doses a full tank of the picked rig", async () => {
     fetch.mockImplementation((url) => {

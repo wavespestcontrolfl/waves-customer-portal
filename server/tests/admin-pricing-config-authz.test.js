@@ -193,24 +193,6 @@ test('lawn_pricing_v2 carries poolCageTwoSizes only while GATE_CAGE_TWO_SIZES is
   }
 });
 
-test('lawn_pricing_v2 offers bahia as a new lawn plan only while GATE_LAWN_V13 is off', async () => {
-  const prior = process.env.GATE_LAWN_V13;
-  mockPricingConfigRow = { config_key: 'lawn_pricing_v2', data: {} };
-  try {
-    await withServer(async (baseUrl) => {
-      for (const [gate, offered] of [[undefined, true], ['false', true], ['1', true], ['true', false]]) {
-        if (gate === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = gate;
-        const response = await call(baseUrl, 'GET', '/lawn_pricing_v2', { role: 'admin' });
-        expect(response.status).toBe(200);
-        expect(response.json.subFeaturesAvailable.bahiaOffered).toBe(offered);
-        expect(response.json.subFeaturesAvailable).toHaveProperty('bermudaSuppression');
-      }
-    });
-  } finally {
-    if (prior === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = prior;
-  }
-});
-
 // The misting estimator section reads its gate, labels and limits from this row's GET (GATE_MOSQUITO_MISTING, request time).
 test('misting availability follows the gate at request time and carries labels and limits but no price', async () => {
   const prior = process.env.GATE_MOSQUITO_MISTING;
@@ -440,9 +422,7 @@ const BAHIA_REPLAY_CLAIM = {
   services: { lawn: { track: 'bahia', tier: 'enhanced' } },
   savedEstimateReplay: true, addedServiceKeys: ['mosquito'],
 };
-// quickQuote prices through the engine's own binding with no per-line review field, so the reviewed
-// line is read off the full /estimate response.
-test('GATE_LAWN_V13 on: a bahia lawn claiming to be a replay is still reviewed', async () => {
+test('GATE_LAWN_V13 on: a posted bahia lawn claiming to be a replay is priced as a new quote, with no review', async () => {
   process.env.GATE_LAWN_V13 = 'true';
   try {
     const engine = require('../services/pricing-engine');
@@ -452,8 +432,9 @@ test('GATE_LAWN_V13 on: a bahia lawn claiming to be a replay is still reviewed',
     });
     const result = spy.mock.results[0].value;
     const lawn = result.lineItems.find((line) => line.service === 'lawn_care');
-    expect(lawn.manualReviewReasons).toContain('lawn_v13_bahia_no_program');
-    expect(lawn.requiresCustomQuote).toBe(true);
+    expect(spy.mock.calls[0][0]).not.toHaveProperty('savedEstimateReplay');
+    expect(lawn).toMatchObject({ track: 'bahia', requiresManualReview: false });
+    expect(lawn.requiresCustomQuote).toBeUndefined();
     spy.mockRestore();
   } finally { delete process.env.GATE_LAWN_V13; }
 });

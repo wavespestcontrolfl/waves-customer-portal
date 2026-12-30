@@ -59,7 +59,7 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'oneTimePestLargeHomeBracketsReplay',
   'oneTimePestMemberPerkUnclampedReplay',
   'catalogPricing',
-  // The GATE_LAWN_V13 bahia review exemption and GATE_ESTIMATOR_NEW_SERVICES_V1 saved-quote replay:
+  // The saved-quote replay (GATE_ESTIMATOR_NEW_SERVICES_V1 among its readers):
   // a stored estimate replayed as sold (savedEstimateReplay), minus the service lines that same replay ADDS
   // (addedServiceKeys), scoped to the new-service keys already saved on the row (savedNewServicesV1Keys).
   // Only the server replay branches set them.

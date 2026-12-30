@@ -929,7 +929,7 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
     expect(failRes).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'membership_context_unavailable' });
     expect(failKnex.inserts.filter((i) => i.table === 'estimates')).toHaveLength(0);
 
-    // Pre-push P1: lawn track resolves via customer_turf_profiles.track_key / lawn-grass-context; Bahia under V13 and missing grass defer to office scoping
+    // Pre-push P1: lawn track resolves via customer_turf_profiles.track_key / lawn-grass-context; missing grass defers to office scoping, Bahia drafts like any lawn
     const prevV13 = process.env.GATE_LAWN_V13;
     process.env.GATE_LAWN_V13 = 'true';
     try {
@@ -937,9 +937,34 @@ describe('Phase 2 Flag-to-Quote (Office Review First) guard tests', () => {
         customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500 },
         turfProfile: { lawn_sqft: 4500, grass_type: null, track_key: 'bahia' },
       });
-      expect(await prepareSpotFlagDraftQuote(bahiaKnex, {
+      expect((await prepareSpotFlagDraftQuote(bahiaKnex, {
         status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
-      }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+      }, { deps: realEngineDeps })).draftCreated).toBe(true);
+      expect(JSON.parse(bahiaKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data).engineInputs.services.lawn.track).toBe('bahia');
+
+      // The old letter code, with older customer text naming another grass: the profile's own code wins.
+      const legacyKnex = createDraftFakeKnex({
+        customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500, lawn_type: 'st_augustine' },
+        turfProfile: { lawn_sqft: 4500, grass_type: null, track_key: 'D' },
+      });
+      expect((await prepareSpotFlagDraftQuote(legacyKnex, {
+        status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+      }, { deps: realEngineDeps })).draftCreated).toBe(true);
+      expect(JSON.parse(legacyKnex.inserts.find((i) => i.table === 'estimates').row.estimate_data).engineInputs.services.lawn.track).toBe('bahia');
+
+      // A grass somebody recorded outranks that old code.
+      const recordedKnex = createDraftFakeKnex({ customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500 }, turfProfile: { lawn_sqft: 4500, grass_type: 'mixed', track_key: 'D' } });
+      expect((await prepareSpotFlagDraftQuote(recordedKnex, {
+        status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+      }, { deps: realEngineDeps })).draftCreated).toBe(false);
+
+      // Bahia named with another grass waits for the office.
+      for (const lawn_type of ['Bahia / Paspalum', 'Bahia / Zoysia', 'St. Augustine with Bahia patches']) {
+        const mixedKnex = createDraftFakeKnex({ customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500, lawn_type } });
+        expect(await prepareSpotFlagDraftQuote(mixedKnex, {
+          status: 'created', leadId: 'lead-1', customerId: 'cust-1', serviceKey: 'lawn_care', service: 'Lawn Care',
+        }, { deps: realEngineDeps })).toEqual({ draftQuoteStatus: 'needs_office_scoping', draftCreated: false, reason: 'missing_dimensions' });
+      }
 
       const noGrassKnex = createDraftFakeKnex({
         customer: { ...lawnMember, property_sqft: 4500, lot_sqft: 9500, lawn_type: null },

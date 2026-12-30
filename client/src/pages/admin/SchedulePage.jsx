@@ -30,6 +30,7 @@ import {
   StationZoomStack,
 } from "../../components/StationMarkingControls";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
+import LateProducts from "../../components/schedule/LateProducts";
 import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from "../../components/schedule/ScheduleAppointmentNoteField";
 import OnSiteContactFields, { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload, savedServiceContactsOf } from "../../components/schedule/OnSiteContactFields";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
@@ -134,7 +135,7 @@ import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
 import { ProductWarning, isPlanProblem, useProductWarnings, useRateWarning, useQuiet, useWarned } from "../../components/ProductWarnings";
-import { unreadOnly } from "../../lib/quiet-notes";
+import { bahiaStop, unreadOnly } from "../../lib/quiet-notes";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
@@ -418,8 +419,8 @@ function softenApprovalWording(text) {
 // Rig-calibration states worth a closeout advisory line. A missing or
 // ambiguous rig is not one (the plan falls back to the protocol's default
 // carrier); only a calibration that exists but is stale or unverified is.
-// Lawn mix lines about the sprayer or an unmatched line: not product warnings (ProductWarnings.jsx).
-const HOW_TO_MIX = /calibration|sprayer|tank|unmatched/;
+// Lawn mix lines about the sprayer or an unmatched line: not product warnings (ProductWarnings.jsx). The Bahia line always shows.
+const HOW_TO_MIX = /calibration|sprayer|tank|unmatched|not_on_bahia/;
 const CALIBRATION_ADVISORY_CODES = new Set([
   "expired_calibration",
   "calibration_not_field_verified",
@@ -1082,20 +1083,19 @@ function protocolTrackForLawnType(lawnType) {
     b_st_aug_shade: "st_augustine",
     c1_bermuda: "bermuda",
     c2_zoysia: "zoysia",
+    d: "bahia",
     d_bahia: "bahia",
+    argentine: "bahia",
+    pensacola: "bahia",
   };
   if (legacyTrackMap[value]) return legacyTrackMap[value];
   if (["st_augustine", "bermuda", "zoysia", "bahia"].includes(value))
     return value;
   if (value.includes("bermuda")) return "bermuda";
   if (value.includes("zoysia")) return "zoysia";
+  // Read before Bahia, as the server does: "St. Augustine with Bahia patches" is a St. Augustine lawn.
+  if (/augustine|floratam|palmetto|seville/.test(value)) return "st_augustine";
   if (value.includes("bahia")) return "bahia";
-  if (
-    value.includes("st. augustine") ||
-    value.includes("st augustine") ||
-    value.includes("st_augustine")
-  )
-    return "st_augustine";
   return null;
 }
 
@@ -5972,7 +5972,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   </strong>{" "}
                 </div>{" "}
               </div>{" "}
-            </section>{" "}
+            </section>{" "}<LateProducts service={service} place="window" boxStyle={{ ...sectionStyle, order: 1 }} titleStyle={sectionTitleStyle} />
             <section style={{ ...sectionStyle, order: 3 }}>
               {" "}
               <h2 data-editor-section="time" tabIndex={-1} style={sectionTitleStyle}>Date and time</h2>{" "}
@@ -7013,9 +7013,10 @@ function NoMix({ mix }) {
 
 // What rides beside a searched product's amount (owner 2026-11-26): every check that used to withhold it as a warning (the dose's own, then
 // any chemical-group repeats), and each booked area add-on's rate under its service name in the same layout as the card's area add-on text.
-function JobCardMixNotes({ mix, D }) {
+// `stop`: that the product stays off this Bahia lawn, which shows with product warnings on or off (quiet-notes.js bahiaStop).
+function JobCardMixNotes({ mix, stop, D }) {
   const shown = useProductWarnings();
-  const notes = (shown ? [mix?.warnings, mix?.rotationWarnings] : [mix?.useNotes]).flat().filter(Boolean);
+  const notes = [stop, ...(shown ? [mix?.warnings, mix?.rotationWarnings] : [mix?.useNotes])].flat().filter(Boolean);
   return (
     <>
       {notes.length > 0 && (
@@ -7160,7 +7161,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
 }
 
 // `ticks`: the Use ticks (comma list) the card was read with; the search reads the same plan.
-function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
+function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", onBahia, D }) {
   const [gallons, setGallons] = useState(primaryGallons);
   // A rig row picked in place of the 110 / 1 gal presets: a full tank of
   // that rig, dosed on its own carrier and volume.
@@ -7320,7 +7321,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
             {!busy && mix?.amount != null && mix.sprayVolumeGalPer1000 > 0 && (
               <div style={{ fontSize: 14, color: D.text }}>Spray {mix.sprayVolumeGalPer1000} gal per 1,000 sq ft. More water per area puts down more than the label amount, less water puts down less.</div>
             )}
-            {!busy && <JobCardMixNotes mix={mix} D={D} />}
+            {!busy && <JobCardMixNotes mix={mix} stop={bahiaStop(picked.name, onBahia)} D={D} />}
             {mix && (mix.ratePer1000 != null || mix.ratePerGallon) && (
               <div style={{ fontSize: 14, color: D.muted }}>
                 Label rate {mix.ratePerGallon ? `${formatLabelRate(mix.ratePerGallon.lo, mix.ratePerGallon.hi, mix.ratePerGallon.unit)} per gallon` : `${fmtAmount(mix.ratePer1000, mix.unit)} per 1,000 sq ft`}{mix.rateVerified ? "" : " (not yet verified)"}
@@ -7398,6 +7399,7 @@ function JobCardMixSection({ card, lawn, D }) {
           serviceId={card.serviceId}
           primaryGallons={primaryGallons}
           ticks={ticks}
+          onBahia={card.lawnGrass?.grassType === "bahia"}
           D={D}
         />
       )}
@@ -7807,12 +7809,8 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
       const recordedLawnTypes = profileLawnTypes.some((value) => String(value || "").trim())
         ? profileLawnTypes
         : [service.lawnType, service.lawn_type];
-      // The server says when GATE_LAWN_V13 is on and this lawn records bahia in any field (any
-      // spelling): the v13 program has none, so the track is bahia and the server answers no program
-      // instead of another grass's program. Otherwise the resolution is the old one, unchanged.
-      const noBahiaProgram = profileResponse?.lawn_v13_no_program === true;
       const trackKey = isLawn && !failedSections.includes("Turf profile")
-        ? (noBahiaProgram ? "bahia" : recordedLawnTypes.map(protocolTrackForLawnType).find(Boolean))
+        ? recordedLawnTypes.map(protocolTrackForLawnType).find(Boolean)
           || (recordedLawnTypes.some((value) => String(value || '').trim()) ? null : "st_augustine")
         : null;
       const lawnSqft = isLawn
@@ -7825,7 +7823,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
       const visitMonth = protocolMonthForService(service);
       const results = await Promise.allSettled([
         isLawn && trackKey
-          ? adminFetch(`/admin/protocols/programs?track=${trackKey}`)
+          ? adminFetch(`/admin/protocols/programs?track=${trackKey}${service.id ? `&scheduledServiceId=${encodeURIComponent(service.id)}` : ""}`)
           : Promise.resolve(null),
         isLawn && trackKey && lawnSqft
           ? adminFetch(
@@ -14669,13 +14667,11 @@ export function CompletionPanel({
         lawnPlanVerifiedRef.current = service.id;
         // The plan's own bermuda removal warnings (why the mix is not offered) ride with the completion
         // defaults, so the drawer shows them beside the Additional work selector like the actions list's.
-        const planWarnings = (Array.isArray(data?.plan?.propertyGate?.warnings) ? data.plan.propertyGate.warnings : [])
+        const plan = data?.plan;
+        const planWarnings = (Array.isArray(plan?.propertyGate?.warnings) ? plan.propertyGate.warnings : [])
           .filter((warning) => String(warning?.code || "").startsWith("lawn_bermuda_"));
-        setLawnCompletionDefaults({ ...(data?.plan?.completionDefaults || { enabled: false }), serviceId: service.id, ...(planWarnings.length ? { planWarnings } : {}) });
-        const blocks =
-          data?.plan?.propertyGate?.blocks ||
-          data?.plan?.protocol?.blocked ||
-          [];
+        setLawnCompletionDefaults({ ...(plan?.completionDefaults || { enabled: false }), serviceId: service.id, ...(planWarnings.length ? { planWarnings } : {}) });
+        const blocks = plan?.propertyGate?.blocks || plan?.protocol?.blocked || [];
         setTreatmentPlanBlocks(Array.isArray(blocks) ? blocks : []);
         setTreatmentPlanCalibrationBlocks(
           (Array.isArray(data?.plan?.equipmentCalibration?.blocks)
@@ -20548,7 +20544,7 @@ export function CompletionPanel({
                       }}
                     >
                       {" "}
-                      <AppliedProductName service={service} product={sp} style={{ fontFamily: font, fontSize: 15, color: M.ink }} />{" "}
+                      <AppliedProductName service={service} product={sp} onBahia={protocolCompletionDefaults?.grassType === "bahia"} style={{ fontFamily: font, fontSize: 15, color: M.ink }} />{" "}
                       <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                         {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                       </span>{" "}
@@ -22546,7 +22542,7 @@ export function CompletionPanel({
                   }}
                 >
                   {" "}
-                  <AppliedProductName service={service} product={sp} style={{ fontSize: 14, color: D.text }} />{" "}
+                  <AppliedProductName service={service} product={sp} onBahia={protocolCompletionDefaults?.grassType === "bahia"} style={{ fontSize: 14, color: D.text }} />{" "}
                   <span style={{ fontSize: 14, fontWeight: 500, color: D.muted }}>
                     {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                   </span>{" "}

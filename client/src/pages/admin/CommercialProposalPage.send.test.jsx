@@ -19,7 +19,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     calls.push({ url: String(url), ...options });
     let data; let status = 200;
-    if (String(url).endsWith('/send-preview')) data = {
+    if (String(url).includes('/send-preview')) data = {
       ...saved.estimate, editVersion: previewVersion, updatedAt: '2026-01-01T12:00:00Z',
       previewPath: '/estimate/synthetic?adminPreview=1', messageVersion: 'message-version',
       messages: { sms: 'Synthetic proposal link', email: { subject: 'Synthetic proposal', text: 'Review the proposal PDF.' } },
@@ -195,7 +195,7 @@ it('saves edits before review and sends only the explicitly reviewed channel/ver
   await screen.findByRole('dialog');
   await emailAlone();
   expect(calls.filter((call) => call.url.endsWith('/send'))).toHaveLength(0);
-  expect(calls.findIndex((call) => call.method === 'PUT')).toBeLessThan(calls.findIndex((call) => call.url.endsWith('/send-preview')));
+  expect(calls.findIndex((call) => call.method === 'PUT')).toBeLessThan(calls.findIndex((call) => call.url.includes('/send-preview')));
   fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   const sends = calls.filter((call) => call.url.endsWith('/send'));

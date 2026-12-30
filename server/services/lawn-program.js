@@ -6,8 +6,9 @@
  * every reader used before. On, it returns server/config/lawn-protocol-v13.json:
  * the track keys st_augustine, bermuda and zoysia in the same visit shape, each
  * holding the one universal v13 program (owner 2026-10-05, no per-grass tracks).
- * There is no bahia track: Celsius and Blindside are not labeled for bahiagrass
- * (owner 2026-10-06, the track is deleted and a bahia lawn plans nothing).
+ * A bahia lawn runs the same program (owner 2026-12-30, "It's all the same"): plannedLawnTrack.
+ * Celsius and Blindside are not labeled for bahiagrass, so every screen warns beside them and names
+ * the replacement (config/grass-notes.js, lawn-product-grass-warnings.js). A warning, never a block.
  *
  * Read at call time so unsetting the gate is the kill switch with no redeploy.
  * The structured (database) side of the same switch is
@@ -83,17 +84,11 @@ function lawnProtocols() {
 // borrowed key is a species identification.
 // Gate off: null, and such a lawn has no track, as before. Planning only (the
 // plan engine): historical readers never synthesize a track for a past visit.
-// Bahiagrass is the one grass that never takes this key: v13 weed spots use
-// Celsius and Blindside, and both labels exclude bahiagrass, so a bahia lawn has
-// no v13 track and no fallback (lawnV13NoProgramGrass).
 const LAWN_V13_ANY_GRASS_TRACK = 'st_augustine';
 
-// ── Bahia: the ONE alias table and the ONE gate-aware check ─────────────────
-// Every bahia test in the portal asks these two, never a literal compare: a lawn recorded as `D`,
+// ── Bahia: the ONE alias table ──────────────────────────────────────────────
+// Every bahia test in the portal asks isBahiaGrass, never a literal compare: a lawn recorded as `D`,
 // `d_bahia`, Argentine or Pensacola is bahia everywhere or nowhere.
-//   isBahiaGrass(value)        - does this grass / track / lawn-text value name bahia (gate-blind)?
-//   lawnV13NoBahiaProgram()    - is the live program one that has no bahia track (GATE_LAWN_V13 on)?
-//   bahiaHasNoProgram(value)   - both: bahia under a program that has none.
 // The alias table is the pricing engine's own (GRASS_TYPE_ALIASES.bahia: D, BAHIA, bahia) plus the
 // legacy protocol codes and the free-text names a lawn type is typed as.
 const BAHIA_TRACK = 'bahia';
@@ -109,31 +104,32 @@ function isBahiaGrass(value) {
   const { GRASS_TYPE_ALIASES } = require('./pricing-engine/constants');
   return (GRASS_TYPE_ALIASES.bahia || []).some((alias) => squash(alias) === squash(text));
 }
-function lawnV13NoBahiaProgram() {
-  return featureGates.lawnV13Live?.() === true && !lawnProtocols()?.[BAHIA_TRACK];
+// Whether a text names Bahia and nothing else. "Bahia / Paspalum" does not: a price or a draft quote from it waits for the office.
+const PLAIN_BAHIA_NAMES = new Set(['D', 'DBAHIA', ...['', 'ARGENTINE', 'PENSACOLA'].flatMap((kind) => [`${kind}BAHIA`, `${kind}BAHIAGRASS`]), 'ARGENTINE', 'PENSACOLA']);
+const isPlainBahiaName = (value) => PLAIN_BAHIA_NAMES.has(squash(value ?? ''));
+function lawnV13AnyGrassTrack() {
+  return featureGates.lawnV13Live?.() === true ? LAWN_V13_ANY_GRASS_TRACK : null;
 }
-function bahiaHasNoProgram(value) {
-  return lawnV13NoBahiaProgram() && isBahiaGrass(value);
-}
-// Kept as the plan engine's name for the same question.
-const lawnV13NoProgramGrass = bahiaHasNoProgram;
-function lawnV13AnyGrassTrack(grass = null) {
-  if (featureGates.lawnV13Live?.() !== true || isBahiaGrass(grass)) return null;
-  return LAWN_V13_ANY_GRASS_TRACK;
+// No program leaves a grass out any more, so these always answer no. Kept only for the two callers that still ask
+// (routes/estimate-public.js and routes/admin-intelligence-bar.js); delete them with those calls.
+const lawnV13NoBahiaProgram = () => false;
+const bahiaHasNoProgram = () => false;
+// The track a lawn PLANS from: its own, except that v13 files no copy of the program under bahia. The lawn keeps its bahia identity
+// everywhere else (the warnings, the record, old reports). It takes the shared copy whole, its early March green-up step on a nine-round
+// plan included: a rule of its own for Bahia would be the separate track the owner ended (2026-12-30).
+function plannedLawnTrack(track) {
+  return (isBahiaGrass(track) && lawnV13AnyGrassTrack()) || track;
 }
 
 // The display names of the tracks the live program holds, for copy that lists them (the pricing
-// knowledge entry, the customer guide): the old program's four, or v13's three (no bahia).
+// knowledge entry, the customer guide): the old program's four, or v13's three.
 const LAWN_TRACK_NAMES = { st_augustine: 'St. Augustine', bermuda: 'Bermuda', zoysia: 'Zoysia', bahia: 'Bahia' };
 function lawnTrackNames() {
   return Object.keys(lawnProtocols() || {}).map((key) => LAWN_TRACK_NAMES[key] || key);
 }
-// The "Tracks:" lines of the pricing knowledge entry. Gate off: the one old line, word for word.
+// The lawn program lines of the pricing knowledge entry. Gate off: the one old line, word for word.
 function lawnTrackKnowledgeLines() {
-  return [
-    `Tracks: ${lawnTrackNames().join(' | ')}`,
-    ...(lawnV13NoBahiaProgram() ? ['Bahiagrass lawns: no program (Celsius and Blindside are not labeled for bahiagrass); the office reviews each one before quoting'] : []),
-  ];
+  return [lawnV13AnyGrassTrack() ? 'Program: one lawn program for every grass' : `Tracks: ${lawnTrackNames().join(' | ')}`];
 }
 
 // A protocol version that can serve a visit: the published one, or the staged
@@ -265,4 +261,4 @@ function unknownCadenceWarning(unknownCadence) {
   };
 }
 
-module.exports = { BAHIA_TRACK, isBahiaGrass, lawnV13NoBahiaProgram, bahiaHasNoProgram, lawnTrackKnowledgeLines, lawnTrackNames, lawnProtocols, LAWN_V13_VERSION, LAWN_V13_ANY_GRASS_TRACK, lawnV13AnyGrassTrack, lawnV13NoProgramGrass, isServingProtocol, visitProtocolQuery, visitForCadence, unknownCadenceWarning, roundStepForPlan, isWeedSpotName, isWeedSpotRow, isAsNeededRow, visitForRound, visitWithSpotLines };
+module.exports = { BAHIA_TRACK, isBahiaGrass, isPlainBahiaName, plannedLawnTrack, lawnV13NoBahiaProgram, bahiaHasNoProgram, lawnTrackKnowledgeLines, lawnTrackNames, lawnProtocols, LAWN_V13_VERSION, LAWN_V13_ANY_GRASS_TRACK, lawnV13AnyGrassTrack, isServingProtocol, visitProtocolQuery, visitForCadence, unknownCadenceWarning, roundStepForPlan, isWeedSpotName, isWeedSpotRow, isAsNeededRow, visitForRound, visitWithSpotLines };

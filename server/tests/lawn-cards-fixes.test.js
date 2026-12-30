@@ -35,7 +35,7 @@ test('a treatment the season or the grass does not have is never offered', () =>
   expect(fixes({ today: '2026-03-05' })).toContain('take_all');
   expect(fixes({})).toContain('take_all_wait');
   expect(fixes({})).not.toContain('take_all');
-  expect(fixes({ grass: 'bahia' })).toEqual(['dry_check', 'mowing', 'shade']);
+  expect(fixes({ grass: 'bahia' })).toEqual(fixes({ grass: 'zoysia' }));
   process.env.GATE_LAWN_V13 = 'false';
   expect(fixes({})).toEqual(['dry_check', 'mowing', 'shade']);
 });

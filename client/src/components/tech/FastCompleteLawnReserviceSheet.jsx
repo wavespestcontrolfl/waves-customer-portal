@@ -39,7 +39,8 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { CustomerContact } from './FastCompleteLawnSheet';
 import useVisitPicks from './useVisitPicks';
 import { useQuiet } from '../ProductWarnings';
-import { mixingOnly, withoutLimit } from '../../lib/quiet-notes';
+import { fieldName } from '../../lib/field-names';
+import { bahiaStop, mixingOnly, withoutLimit } from '../../lib/quiet-notes';
 import { customerMessagesFromContext } from './CustomerMessages';
 import VisitCapture from './VisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
@@ -735,11 +736,16 @@ const activeText = (row) => {
 function ProductsSection({ ctx, products, locked, fullForm, other, popover, search }) {
   const { rows, updateRow, activate } = products;
   const grassOf = useQuiet(mixingOnly);
+  // It names the product: under the weed mix it is about one of three.
+  const stopOf = (row) => {
+    const stop = bahiaStop(row.name, ctx.grassProductWarnings?.grassType === 'bahia');
+    return stop && `${fieldName(row.name)}: ${stop}`;
+  };
   const warningsOf = (row) => grassWarningsForProduct(ctx.grassProductWarnings, row.name).map(grassOf).filter(Boolean);
   const plainLine = (row) => (
     <LawnProductLine
       key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail={activeText(row)} locked={locked}
-      onTap={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))} notes={row.active ? warningsOf(row) : []}
+      onTap={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))} stop={row.active ? stopOf(row) : ''} notes={row.active ? warningsOf(row) : []}
       warning={row.active && !row.gallonRate ? overLabelText(rateOf(row, ctx)) : null}
     >
       {row.active && <ProductEditor entry={entryOf(row, ctx)} methods={ctx.methods} lawnSqft={ctx.lawnSqft} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} fullForm={fullForm} />}
@@ -750,7 +756,7 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
       <ProductsHead search={search} />
       {!rows.length && !ctx.weedMixes.length && <p className="tech-visit-muted">No earlier lawn visit products on record. Add what you applied.</p>}
       <ProductSlides rows={[...ctx.weedMixes.map((mix) => ({ productId: mixKeyOf(mix.items), active: false })), ...rows.filter((row) => !isMixRow(row))]}>
-        {ctx.weedMixes.map((mix) => <WeedMixLine key={mixKeyOf(mix.items)} mix={mix} ctx={ctx} products={products} locked={locked} warningsOf={warningsOf} />)}
+        {ctx.weedMixes.map((mix) => <WeedMixLine key={mixKeyOf(mix.items)} mix={mix} ctx={ctx} products={products} locked={locked} warningsOf={warningsOf} stopOf={stopOf} />)}
         {rows.filter((row) => !isMixRow(row)).map(plainLine)}
       </ProductSlides>
       {!search && <OtherProductButton {...other} popover={popover} />}
@@ -759,7 +765,7 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
 }
 
 // The month's weed mix: the gallons put it on the visit, a tap on its line takes it off.
-function WeedMixLine({ mix, ctx, products, locked, warningsOf }) {
+function WeedMixLine({ mix, ctx, products, locked, warningsOf, stopOf }) {
   const { rows, updateRow, addMix, removeRow } = products;
   const noteOf = useQuiet(withoutLimit);
   const key = mixKeyOf(mix.items);
@@ -776,7 +782,7 @@ function WeedMixLine({ mix, ctx, products, locked, warningsOf }) {
   const each = perGallonLine(shown);
   return (
     <LawnProductLine
-      row={{ productId: key, name: 'Weed spots', pictures: shown.map((row) => row.productId) }} state={on ? 'on' : 'waiting'} detail={spotGallonsText(entries[0])} locked={locked} notes={[...new Set(notes)]}
+      row={{ productId: key, name: 'Weed spots', pictures: shown.map((row) => row.productId) }} state={on ? 'on' : 'waiting'} detail={spotGallonsText(entries[0])} locked={locked} stop={shown.map(stopOf).find(Boolean)} notes={[...new Set(notes)]}
       onTap={on ? () => mine.forEach((row) => removeRow(row.productId)) : undefined}
     >
       {each && <p className="tech-visit-muted">{each}</p>}

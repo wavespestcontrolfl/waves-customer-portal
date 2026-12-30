@@ -17,7 +17,7 @@
  * Minutes on the job have no plan here: job costing already books the owner's standard minutes, so both sides would be one number.
  */
 const engine = require('./waveguard-plan-engine');
-const { LAWN_V13_ANY_GRASS_TRACK: TRACK, LAWN_V13_VERSION, isAsNeededRow, isBahiaGrass, lawnProtocols } = require('./lawn-program');
+const { LAWN_V13_ANY_GRASS_TRACK: TRACK, LAWN_V13_VERSION, isAsNeededRow, lawnProtocols } = require('./lawn-program');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
 const { costLineFromUsage } = require('./product-costing');
@@ -88,7 +88,7 @@ async function lawnPlans(db, recordIds) {
   const program = recordIds.length ? await pricedLawnProgram(db) : null;
   const plans = new Map();
   if (!program) return plans;
-  const rows = (await recordedOn(db, recordIds)).filter((row) => ![row.track_key, row.grass_type].some(isBahiaGrass)); // it has no program
+  const rows = await recordedOn(db, recordIds);
   for (const row of rows) {
     const { visit: step } = await engine.visitForPlan(db, program.visits[row.month - 1], row, null, { trackKey: TRACK });
     const { per1000, ids, missing } = program.steps.get(stepKey(step));
@@ -105,7 +105,7 @@ async function productsAhead(db, { lawn, listed }) {
   const lawns = program ? await db('scheduled_services as ss').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').whereIn('ss.id', lawn)
     .where('turf.active', true).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
     .select('ss.id', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type') : [];
-  for (const row of lawns.filter((one) => ![one.track_key, one.grass_type].some(isBahiaGrass))) {
+  for (const row of lawns) {
     const month = engine.roundRouting(row, TRACK)?.month || row.month;
     const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, null, { trackKey: TRACK });
     const { per1000, missing } = program.steps.get(stepKey(step));
@@ -120,8 +120,8 @@ async function productsAhead(db, { lawn, listed }) {
 
 const LAWN_PLANS = [6, 9, 12]; // applications a year
 
-async function quotedLawn(db, { booked, visitsPerYear, grass, sizes }) {
-  const program = LAWN_PLANS.includes(visitsPerYear) && sizes.lawn > 0 && !isBahiaGrass(grass) ? await pricedLawnProgram(db) : null;
+async function quotedLawn(db, { booked, visitsPerYear, sizes }) {
+  const program = LAWN_PLANS.includes(visitsPerYear) && sizes.lawn > 0 ? await pricedLawnProgram(db) : null;
   if (!program) return null;
   const steps = [];
   for (const { month, ...visit } of booked) {

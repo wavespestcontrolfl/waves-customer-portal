@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EstimateSendDialog, { EstimateSendProvider, useEstimateSend } from './EstimateSendDialog';
 import { etDatetimeLocalValue } from '../../lib/timezone';
@@ -301,37 +301,241 @@ describe('saved estimate send confirmation',()=>{
   expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
  });
 
- it('defaults email sends to link-only, lets operator opt into attaching the PDF copy, and disables submit while refetching preview',async()=>{
-  let resolveSecondPreview;
-  const fetcher=vi.fn((url,opts)=>{
-   if(opts?.method==='POST') return json({sent:true,channels:{email:{ok:true,real:true}}});
-   if(url.includes('attachPdf=1')) return new Promise(resolve=>{resolveSecondPreview=resolve;});
-   return json({...preview,canAttachPdf:true,attachPdf:false,proposalMode:false});
-  });
+ it('attaches the estimate PDF to every email with no switch for it, and asks for that preview once',async()=>{
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'
+   ?json({sent:true,channels:{email:{ok:true,real:true}}})
+   :json({...preview,canAttachPdf:true,attachPdf:true,messageVersion:String(url).includes('attachPdf=1')?'message-v2':'message-v1'}));
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   await sendBy('Email');
-  const checkbox=screen.getByRole('switch',{name:/Attach the estimate/i});
-  expect(checkbox).not.toBeChecked();
-
-  fireEvent.click(checkbox);
-  expect(screen.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
-  resolveSecondPreview({ok:true,status:200,json:async()=>({...preview,canAttachPdf:true,attachPdf:true,messageVersion:'message-v2'})});
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
-
+  expect(screen.queryByRole('switch',{name:/estimate PDF|Attach the estimate/i})).not.toBeInTheDocument();
+  expect(fetcher.mock.calls.filter(([u])=>String(u).includes('/send-preview'))).toHaveLength(1);
   fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
   await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
   const body=JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body);
   expect(body).toMatchObject({sendMethod:'email',attachPdf:true,messageVersion:'message-v2'});
  });
 
- it('shows proposal PDF note instead of opt-in checkbox when proposalMode is true',async()=>{
-  vi.stubGlobal('fetch',vi.fn(()=>json({...preview,canAttachPdf:false,proposalMode:true})));
+ it('goes without the PDF on the next try when it could not be made',async()=>{
+  let posts=0;
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST'){
+    posts++;
+    return posts===1?json({code:'ESTIMATE_PDF_FAILED',error:'Could not make the estimate PDF. Nothing was sent.'},422):json({sent:true,channels:{email:{ok:true,real:true}}});
+   }
+   return json({...preview,canAttachPdf:true,messageVersion:String(url).includes('attachPdf=1')?'message-v2':'message-v1'});
+  });
+  vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   await sendBy('Email');
-  expect(screen.queryByRole('switch',{name:/Attach the estimate/i})).not.toBeInTheDocument();
-  expect(screen.getByText('Proposal PDF attaches automatically.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  expect(await screen.findByText('Could not make the estimate PDF. Nothing was sent.')).toBeInTheDocument();
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  await waitFor(()=>expect(posts).toBe(2));
+  const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
+  expect(bodies[0].attachPdf).toBe(true);
+  expect(bodies[1]).not.toHaveProperty('attachPdf');
+  expect(bodies[1].messageVersion).toBe('message-v1');
  });
+
+
+ it('takes new warnings from a reload, asks for sign-off again and lets staff turn the blocked text off',async()=>{
+  const now={uncertainAttempt:true,smsBlockReason:'Texting is not available now'};
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'?json({code:'ESTIMATE_PDF_FAILED',error:'Could not make the estimate PDF. Nothing was sent.'},422)
+   :json({...preview,canAttachPdf:true,requiresEngineReview:true,blockReason:'Check the price.',...(String(url).includes('attachPdf=1')?{}:now)}));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('switch',{name:/I reviewed this warning/}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  expect(await screen.findByText('Texting is not available now')).toBeInTheDocument();
+  const signOff=screen.getByRole('switch',{name:/uncertain outcome.*I reviewed this warning/});
+  expect(signOff).not.toBeChecked();
+  fireEvent.click(signOff);
+  expect(screen.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
+  fireEvent.click(screen.getByRole('switch',{name:'Text',exact:true}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+ });
+
+ it('sends the grouped properties staff reviewed, not the ones a reload found',async()=>{
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'?json({code:'ESTIMATE_REVIEW_STALE',error:'The grouped estimate changed.'},409)
+   :json({...preview,canAttachPdf:true,groupVersions:String(url).includes('attachPdf=1')?{a:'v1'}:{a:'v1',b:'v1'}}));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Text message');
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  await screen.findByText('The grouped estimate changed.');
+  expect(JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body).groupVersions).toEqual({a:'v1'});
+ });
+
+ it('after an assessment refusal still sends the grouped properties staff reviewed, with this estimate as it is now',async()=>{
+  let posts=0;
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST'){posts++;return json(posts===1?{code:'PHOTO_ASSESSMENT_NOT_READY',error:'The assessment is not ready.'}:{code:'ESTIMATE_REVIEW_STALE',error:'A property on this estimate changed.'},409);}
+   return json({...preview,canAttachPdf:true,groupVersions:posts?{[preview.id]:'own-2',b:'v2',c:'v1'}:{[preview.id]:'own-1',b:'v1'}});
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Email');
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  await screen.findByText('The assessment is not ready.');
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  await screen.findByText('A property on this estimate changed.');
+  expect(JSON.parse(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')[1][1].body).groupVersions).toEqual({[preview.id]:'own-2',b:'v1'});
+ });
+
+ it('goes without the PDF after a lost response when the retry says the PDF could not be made',async()=>{
+  const answers=[()=>Promise.reject(new Error('Connection lost')),()=>json({code:'ESTIMATE_PDF_FAILED',error:'Could not make the estimate PDF. Nothing was sent.'},422),()=>json({sent:true,channels:{email:{ok:true,real:true}}})];
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'?answers.shift()():json({...preview,canAttachPdf:true}));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Email');
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  fireEvent.click(await screen.findByRole('button',{name:'Retry'}));
+  await screen.findByText('Could not make the estimate PDF. Nothing was sent.');
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  await waitFor(()=>expect(answers).toHaveLength(0));
+  const [first,again,last]=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
+  expect(again).toEqual(first);
+  expect(first.attachPdf).toBe(true);
+  expect(last).not.toHaveProperty('attachPdf');
+  expect(last.idempotencyKey).not.toBe(first.idempotencyKey);
+ });
+
+ it('stays on the same attempt when a retry is refused for any other reason',async()=>{
+  const answers=[()=>Promise.reject(new Error('Connection lost')),()=>json({code:'ESTIMATE_REVIEW_STALE',error:'Changed'},409),()=>json({sent:true,channels:{email:{ok:true,real:true}}})];
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'?answers.shift()():json({...preview,canAttachPdf:true}));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Email');
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  fireEvent.click(await screen.findByRole('button',{name:'Retry'}));
+  await screen.findByText(/Changed/);
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}));
+  await waitFor(()=>expect(answers).toHaveLength(0));
+  const bodies=fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>o.body);
+  expect(new Set(bodies).size).toBe(1);
+ });
+
+ it('after a PDF failure keeps the channel, the assessment choice and the warning staff reviewed',async()=>{
+  let posts=0;
+  const offer={type:'lawn',id:'a1',label:'Lawn assessment'};
+  const fetcher=vi.fn((url,opts)=>{
+   if(opts?.method==='POST'){posts++;return posts===1?json({code:'ESTIMATE_PDF_FAILED',error:'Could not make the estimate PDF. Nothing was sent.'},422):json({sent:true,channels:{email:{ok:true,real:true}}});}
+   return String(url).includes('attachPdf=1')
+    ?json({...preview,canAttachPdf:true,smsBlockReason:'Texting is not available',photoAssessmentOffer:offer,availableServiceGuides:[{key:'pest_control',label:'Pest Protection'}]})
+    :json({...preview,canAttachPdf:true,messageVersion:'message-v2',availableServiceGuides:[{key:'pest_control',label:'Pest Protection'}]});
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  fireEvent.click(await screen.findByRole('switch',{name:/Show the photo assessment on the estimate page/}));
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  await screen.findByText('Could not make the estimate PDF. Nothing was sent.');
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+  fireEvent.change(screen.getByLabelText('CC'),{target:{value:'boss@example.com'}});
+  expect(screen.getByText('The email now goes without the estimate PDF.')).toBeInTheDocument();
+  expect(screen.getByRole('switch',{name:'Attach the Pest Protection Guide'})).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  await waitFor(()=>expect(posts).toBe(2));
+  const body=JSON.parse(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')[1][1].body);
+  expect(body).toMatchObject({sendMethod:'email',photoAssessment:false,messageVersion:'message-v2'});
+  expect(body).not.toHaveProperty('attachPdf');
+ });
+
+ it('stops when the saved estimate changed while the PDF failure reloaded it',async()=>{
+  let failed=false;
+  vi.stubGlobal('fetch',vi.fn((url,opts)=>{
+   if(opts?.method==='POST'){failed=true;return json({code:'ESTIMATE_PDF_FAILED',error:'Could not make the estimate PDF. Nothing was sent.'},422);}
+   return json({...preview,canAttachPdf:true,...(failed?{editVersion:'b'.repeat(64),customerEmail:'other@example.invalid'}:{})});
+  }));
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Email');
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  expect(await screen.findByText(/This offer changed since the editor loaded/)).toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
+ });
+
+ it('stops when a channel change finds another saved version than the one opened',async()=>{
+  vi.stubGlobal('fetch',vi.fn((url)=>json({...preview,canAttachPdf:true,...(String(url).includes('attachPdf=1')?{}:{editVersion:'b'.repeat(64)})})));
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Text message');
+  expect(await screen.findByText(/This offer changed since the editor loaded/)).toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
+ });
+
+ it('locks the yard photo controls when the saved version changed, so a photo edit cannot free Send',async()=>{
+  const yard={isYardFinding:true,gateMode:'live',hasPhoto:true,photoUrl:'/x.jpg',showPhotoToCustomer:true,observationChoices:{}};
+  vi.stubGlobal('fetch',vi.fn((url)=>json({...preview,canAttachPdf:true,fieldFinding:yard,...(String(url).includes('attachPdf=1')?{}:{editVersion:'b'.repeat(64)})})));
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Text message');
+  await screen.findByText(/This offer changed since the editor loaded/);
+  const yardBox=within(screen.getByRole('region',{name:/Yard-finding/}));
+  expect(yardBox.getByRole('switch')).toBeDisabled();
+  expect(yardBox.getByRole('button',{name:'Remove photo from customer view'})).toBeDisabled();
+ });
+
+ it('shows a failed send beside the buttons, outside the part that scrolls',async()=>{
+  vi.stubGlobal('fetch',vi.fn((url,opts)=>opts?.method==='POST'
+   ?json({sent:true,channels:{sms:{ok:false,error:'SMS suppressed'},email:{ok:true,real:true}}}):json(preview)));
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Text message and email');
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  const line=await screen.findByText(/SMS suppressed/);
+  expect(screen.getByRole('switch',{name:'Email',exact:true}).closest('.overscroll-contain')).not.toBeNull();
+  expect(line.closest('.overscroll-contain')).toBeNull();
+ });
+
+ it('keeps Retry after a failed reload while staff edit the text',async()=>{
+  let up=false;
+  vi.stubGlobal('fetch',vi.fn((url)=>String(url).includes('attachPdf=1')||up?json({...preview,canAttachPdf:true}):json({error:'Preview refresh failed'},500)));
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Text message');
+  expect(await screen.findByText('Preview refresh failed')).toBeInTheDocument();
+  fireEvent.change(screen.getByRole('textbox',{name:'Text message'}),{target:{value:'My own words'}});
+  up=true;
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}));
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+  expect(screen.queryByText('Preview refresh failed')).not.toBeInTheDocument();
+ });
+
+ it('keeps words typed in the text while turning Email off reloads the preview',async()=>{
+  let finish;
+  vi.stubGlobal('fetch',vi.fn((url)=>String(url).includes('attachPdf=1')
+   ?json({...preview,canAttachPdf:true}):new Promise(resolve=>{finish=()=>resolve({ok:true,status:200,json:async()=>({...preview,canAttachPdf:true})});})));
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Text message');
+  await waitFor(()=>expect(finish).toBeTypeOf('function'));
+  fireEvent.change(screen.getByRole('textbox',{name:'Text message'}),{target:{value:'My own words'}});
+  finish();
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
+  expect(screen.getByRole('textbox',{name:'Text message'})).toHaveValue('My own words');
+ });
+
+ it('says so when the last scheduled send could not make the PDF, and sends without it',async()=>{
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'?json({sent:true,channels:{email:{ok:true,real:true}}})
+   :json({...preview,canAttachPdf:false,pdfWarning:'The estimate PDF could not be made last time. The email goes without it.'}));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Email');
+  expect(screen.getByText(/could not be made last time/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  expect(JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body)).not.toHaveProperty('attachPdf');
+ });
+
+ it('leaves the proposal PDF to the server when proposalMode is true',async()=>{
+  const fetcher=vi.fn((url,opts)=>opts?.method==='POST'?json({sent:true,channels:{email:{ok:true,real:true}}}):json({...preview,canAttachPdf:false,proposalMode:true}));
+  vi.stubGlobal('fetch',fetcher);
+  render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+  await sendBy('Email');
+  fireEvent.click(screen.getByRole('button',{name:'Send',exact:true}));
+  await waitFor(()=>expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(1));
+  expect(JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body)).not.toHaveProperty('attachPdf');
+ });
+
 
  it('refreshes preview back to message-v1 when switching from PDF email to SMS and omits attachPdf',async()=>{
   const fetcher=vi.fn((url,opts)=>{
@@ -342,7 +546,6 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   await sendBy('Email');
-  fireEvent.click(screen.getByRole('switch',{name:/Attach the estimate/i}));
   await waitFor(()=>expect(fetcher.mock.calls.some(([u])=>String(u).includes('attachPdf=1'))).toBe(true));
 
   await sendBy('Text message');
@@ -355,7 +558,7 @@ describe('saved estimate send confirmation',()=>{
  });
 
  it('keeps confirm disabled when a PDF preview refresh fails and allows retrying the preview',async()=>{
-  let failPdfPreview=true;
+  let failPdfPreview=false;
   const fetcher=vi.fn((url)=>{
    if(url.includes('attachPdf=1')){
     if(failPdfPreview) return Promise.resolve({ok:false,status:500,json:async()=>({error:'Preview refresh failed'})});
@@ -365,10 +568,11 @@ describe('saved estimate send confirmation',()=>{
   });
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
-  await sendBy('Email');
-  expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled();
+  await sendBy('Text message');
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
 
-  fireEvent.click(screen.getByRole('switch',{name:/Attach the estimate/i}));
+  failPdfPreview=true;
+  await sendBy('Email');
   await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('Preview refresh failed'));
   expect(screen.getByRole('button',{name:'Send',exact:true})).toBeDisabled();
 
@@ -485,7 +689,7 @@ describe('saved estimate send confirmation',()=>{
   expect(bodies[1].idempotencyKey).not.toBe(bodies[0].idempotencyKey);
  });
 
- it('offers unchecked Service Guide PDF toggle, enforces max 1 attachment with Estimate PDF, and sends attachServiceGuideKey on email',async()=>{
+ it('offers an unchecked Service Guide switch that takes the place of the estimate PDF, and sends attachServiceGuideKey on email',async()=>{
   const previewWithGuides={
    ...preview,
    canAttachPdf:true,
@@ -502,16 +706,10 @@ describe('saved estimate send confirmation',()=>{
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   await sendBy('Email');
 
-  const estBox=screen.getByRole('switch',{name:/Attach the estimate/i});
-  const guideBox=screen.getByRole('switch',{name:/Attach a service guide/i});
-  expect(estBox).not.toBeChecked();
+  const guideBox=screen.getByRole('switch',{name:'Replace the estimate PDF with a service guide'});
   expect(guideBox).not.toBeChecked();
-
-  fireEvent.click(estBox);
-  expect(estBox).toBeChecked();
   fireEvent.click(guideBox);
   expect(guideBox).toBeChecked();
-  expect(estBox).not.toBeChecked();
 
   await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());
   fireEvent.change(screen.getByLabelText('Select Service Guide PDF'),{target:{value:'lawn_care'}});
@@ -540,7 +738,7 @@ describe('saved estimate send confirmation',()=>{
   vi.stubGlobal('fetch',fetcher);
   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
   await sendBy('Email');
-  const guideBox=screen.getByRole('switch',{name:/Attach Pest Protection Guide/i});
+  const guideBox=screen.getByRole('switch',{name:/Pest Protection Guide/i});
   fireEvent.click(guideBox);
   expect(guideBox).toBeChecked();
   await waitFor(()=>expect(screen.getByRole('button',{name:'Send',exact:true})).not.toBeDisabled());

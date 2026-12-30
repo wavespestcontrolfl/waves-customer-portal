@@ -1116,6 +1116,7 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-target-named { grid-column: 1 / -1; }
 .tech-product-row-box { display: flex; grid-column: 1 / -1; align-items: center; justify-self: start; gap: 12px; min-height: 48px; margin-left: 48px; padding: 0 12px 8px 0; font-size: 16px; }
 .tech-product-row-note { grid-column: 1 / -1; margin: -12px 0 12px 84px; font-size: 14px; }
+.tech-product-row-stop { margin: 0 0 12px 84px; color: var(--tech-error-text); }
 .tech-product-fold { display: flex; width: 100%; min-height: 52px; align-items: center; justify-content: space-between; padding: 0 12px; border: 0; background: transparent; color: var(--tech-text); font: inherit; font-size: 16px; font-weight: 500; cursor: pointer; }
 .tech-product-fold-mark { display: inline-block; margin-left: 4px; }
 .tech-product-fold[aria-expanded='true'] .tech-product-fold-mark { transform: rotate(90deg); }

@@ -233,7 +233,7 @@ function protocolEntry(programKey, track, tags) {
 
 // What a corpus marker says its chunks hold: 'legacy' for the old program, or 'v13:' plus the sorted
 // track keys of the v13 recipe. The track set is part of the marker so a recipe that gains or loses a
-// track (v13 dropped bahia) marks an already-indexed corpus stale, and the next 15-minute reconcile
+// track (v13 files no bahia copy) marks an already-indexed corpus stale, and the next 15-minute reconcile
 // rebuilds it, instead of waiting for the nightly sync with the removed text still searchable.
 // '+reclaimed' is added while the chunks hold the reclaimed-water wording (absent = the original wording, the marker unchanged).
 function lawnCorpusMarker(v13, reclaimed = false) {

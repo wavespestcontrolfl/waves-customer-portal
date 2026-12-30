@@ -426,7 +426,9 @@ function nextNotes(visit, changes, saveKey) {
     return rows.length || notes[key] ? { [key]: { v: 1, rows } } : {};
   };
   const productIds = (list) => list.map(({ saved, removedRow }) => (saved || removedRow)).filter((row) => !row.area_addon_key).map((row) => row.product_id);
-  const addedIds = productIds(changes.filter(({ saved, edited }) => saved && !edited));
+  // Taken off and recorded again in one save (it went down another way), it is the product the report had.
+  const again = new Set(productIds(changes.filter(({ removedRow }) => removedRow)));
+  const addedIds = productIds(changes.filter(({ saved, edited }) => saved && !edited)).filter((id) => !again.has(id));
   // One taken off again stays named: a report being read right then may still hold its line.
   const lateIds = [...new Set([...(notes.lateProductIds || []), ...(visit.reported ? addedIds : [])])];
   return {
@@ -532,10 +534,11 @@ async function saveRecord(trx, visit, changes, saveKey) {
     structured_notes: JSON.stringify(structuredNotes), ...(reprint ? { pdf_storage_key: null } : {}),
   });
   record.structured_notes = structuredNotes;
-  // The lawn report counts what came off the shelf from its own copy, which never holds a product added later.
+  // The lawn report counts what came off the shelf from its own copy, which never holds a product added later (an add-on's line of it stays).
   const late = new Set(structuredNotes.lateProductIds || []);
+  const addOns = new Set((await linesOf(trx, record.id)).filter((row) => row.area_addon_key).map((row) => row.id));
   await trx('lawn_protocol_service_completions').where({ service_record_id: record.id }).whereRaw("metadata->'inventoryDeductions' IS NOT NULL").update({
-    metadata: trx.raw("jsonb_set(metadata, '{inventoryDeductions}', ?::jsonb)", [JSON.stringify(structuredNotes.inventoryDeductions.filter((entry) => !late.has(entry?.productId)))]),
+    metadata: trx.raw("jsonb_set(metadata, '{inventoryDeductions}', ?::jsonb)", [JSON.stringify(structuredNotes.inventoryDeductions.filter((entry) => !late.has(entry?.productId) || addOns.has(entry?.serviceProductId)))]),
   });
   await require('./lawn-protocol-completion').syncLateProductActuals(trx, { serviceRecord: record, saved: changes.map(({ saved }) => saved).filter(Boolean) });
   await require('./audit-log').recordAuditEvent({
