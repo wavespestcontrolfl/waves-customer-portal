@@ -190,3 +190,20 @@ it("summaryText says 'permit' for one and 'permits' for many, and names the week
   expect(summaryText({ week: { through: "2026-11-16", permits: 0, builders: 0 } }, "pool permit")).toBe("0 pool permits in unincorporated Manatee in the 7 days to Nov 16, from 0 builders.");
   expect(summaryText({ week: { through: "2026-11-16", permits: 1132, builders: 21 } }, "new-home permit")).toBe("1,132 new-home permits in unincorporated Manatee in the 7 days to Nov 16, from 21 builders.");
 });
+
+it("Customers lists homes with a pool permit, and shows the county's address when the match needs a check", async () => {
+  const row = { id: "h1", customerId: "c1", name: "Ann Sample", address: "200 Sample Trail", city: "Parrish", issuedDate: "2026-12-01", status: "Permit Issued", builder: "SAMPLE POOLS LLC", sure: true, countyAddress: null, services: ["Quarterly Pest Control Service"] };
+  route({
+    "/admin/prospects/builders?kind=pool": () => reply(POOL),
+    "/admin/prospects/pool-customers": () => reply({ dataThrough: "2026-12-15", customers: [row, { ...row, id: "h2", customerId: "c2", name: "Bob Sample", sure: false, countyAddress: "300 SAMPLE CV 34219", services: [] }] }),
+  });
+  renderPage();
+  await screen.findByText("SAMPLE POOLS LLC");
+  fireEvent.click(screen.getByRole("button", { name: "Customers" }));
+  expect(await screen.findByText("2 customer homes have a pool permit from the last 12 months. Unincorporated Manatee only, through Dec 15, 2026.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Ann Sample" })).toHaveAttribute("href", "/admin/customers?customerId=c1");
+  const bob = screen.getByRole("link", { name: "Bob Sample" }).closest("tr");
+  expect(within(bob).getByText("Check address")).toBeInTheDocument();
+  expect(within(bob).getByText("County: 300 SAMPLE CV 34219")).toBeInTheDocument();
+  expect(within(bob).getByText("No recent visits")).toBeInTheDocument();
+});

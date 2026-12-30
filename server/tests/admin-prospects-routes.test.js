@@ -8,6 +8,7 @@ let mockRole = 'admin';
 const mockList = jest.fn();
 const mockPermits = jest.fn();
 const mockRestaurants = jest.fn();
+const mockPoolCustomers = jest.fn();
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => {
@@ -28,6 +29,7 @@ jest.mock('../services/prospects/builder-list', () => ({
   listBuilders: (...args) => mockList(...args),
   builderPermits: (...args) => mockPermits(...args),
 }));
+jest.mock('../services/prospects/pool-customers', () => ({ listPoolCustomers: (...args) => mockPoolCustomers(...args) }));
 jest.mock('../services/prospects/restaurant-list', () => ({
   PERIODS: [30, 90],
   listRestaurants: (...args) => mockRestaurants(...args),
@@ -154,5 +156,18 @@ describe('GET /restaurants', () => {
     const res = await get('/api/admin/prospects/restaurants');
     expect(res.status).toBe(403);
     expect(mockRestaurants).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /pool-customers', () => {
+  test('is for admins only, and a failure logs no customer detail', async () => {
+    mockPoolCustomers.mockResolvedValue({ dataThrough: '2026-12-15', customers: [] });
+    expect(await get('/api/admin/prospects/pool-customers')).toEqual({ status: 200, body: { dataThrough: '2026-12-15', customers: [] } });
+    mockRole = 'technician';
+    expect((await get('/api/admin/prospects/pool-customers')).status).toBe(403);
+    mockRole = 'admin';
+    mockPoolCustomers.mockRejectedValue(Object.assign(new Error('Ann Sample'), { code: '42P01' }));
+    expect((await get('/api/admin/prospects/pool-customers')).status).toBe(500);
+    expect(logger.error).toHaveBeenLastCalledWith('[admin-prospects] pool customers failed (42P01)');
   });
 });
