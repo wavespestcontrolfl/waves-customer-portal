@@ -50,7 +50,11 @@ const BLUEBOOK_DOMAIN = 'thebluebook.com';
 const OPENGOV_DOMAIN = 'opengov.com';
 const CHARLOTTE_DOMAIN = 'charlottecountyfl.gov';
 const MFMP_DOMAIN = 'dms.myflorida.com';
-const PORTAL_DOMAINS = ['bonfirehub.com', 'opengov.com', 'demandstar.com', 'bidnetdirect.com', 'internationaleprocurement.com', 'myflorida.com'];
+// Portals that name the work in the subject and may leave out every bid word ("Ocala Housing Authority, FL - Lawn Care
+// and Grounds Maintenance Services"): our trade in the subject is enough. DemandStar is now Euna OpenBids and still mails
+// from demandstar.com; Bonfire is now Euna Procurement; Lee County posts on Ion Wave.
+const TITLE_PORTAL_DOMAINS = ['bonfirehub.com', 'demandstar.com', 'eunasolutions.com', 'ionwave.net', 'bidnetdirect.com', 'internationaleprocurement.com'];
+const PORTAL_DOMAINS = [...TITLE_PORTAL_DOMAINS, 'opengov.com', 'myflorida.com'];
 // The public agency portals the Bid Desk reads. spam-blocker treats each one as a government sender, so a model's spam
 // label never trashes or auto-blocks a bid notice (one VendorLink label blocked the portal, and its Gmail filter then
 // trashed every later notice: inbox replay 2026-10-28).
@@ -250,7 +254,8 @@ function detectBidEmail(email = {}) {
   if (inDomain(domain, 'github.com') || from.endsWith('@github.com')) return { bid: false, reason: 'github' };
 
   const sender = senderKind(email);
-  const bidWords = BID_WORDS.test(subject) || (sender !== 'opengov' && BID_REQUEST_WORDS.test(subject)) || (GOV_SENDERS.has(sender) && GOV_BID_WORDS.test(subject));
+  const bidWords = BID_WORDS.test(subject) || (sender !== 'opengov' && BID_REQUEST_WORDS.test(subject)) || (GOV_SENDERS.has(sender) && GOV_BID_WORDS.test(subject))
+    || (TRADE_WORDS.test(subject) && TITLE_PORTAL_DOMAINS.some((root) => inDomain(domain, root)));
   const { source, reason } = bidSource(email, sender, bidWords);
   if (!source) return { bid: false, reason };
   return { bid: true, source, kind: classifyKind(email), reason: 'matched' };
