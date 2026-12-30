@@ -334,8 +334,9 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
         expect((await undoneAfter(async () => {})).result.correction).toBeNull();
         expect((await undoneAfter((id) => database('messaging_audit_log').insert(auditRow(id, { blocked_code: 'SMS_OPTED_OUT' })))).result.correction).toBeNull();
         const { invoice, result } = await undoneAfter(receiptText);
+        const { phone } = await database('customers').where({ id: invoice.customer_id }).first('phone');
         expect(result.correction).toEqual({
-          to: expect.stringMatching(/^\+1555/), customerId: invoice.customer_id,
+          to: phone, customerId: invoice.customer_id,
           body: `Hi Synthetic, we recorded a $100.00 payment on invoice ${invoice.invoice_number} by mistake. Please disregard the receipt we sent. That invoice is still open. We are sorry for the mix-up.`,
         });
         expect(sms).not.toHaveBeenCalled();

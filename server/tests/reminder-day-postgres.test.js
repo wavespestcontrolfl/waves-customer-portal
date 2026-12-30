@@ -462,7 +462,8 @@ postgres('one reminder for a customer\'s day', () => {
     const [told, last] = [legs.told(), legs.last()];
     legs.restore();
     expect([about(), told]).toEqual([[a.id], [b.id]]);
-    expect(last).toMatchObject({ kind: 'reminder_24h', dayOnly: false, excludePhones: [expect.stringMatching(/^\+1941555/)] });
+    const { phone } = await mockPg('customers').where({ id: a.customer_id }).first('phone');
+    expect(last).toMatchObject({ kind: 'reminder_24h', dayOnly: false, excludePhones: [phone] });
   });
 
   test('a covered lawn visit at another home with no stamped address never brings the own home\'s lawn sentence', async () => {
