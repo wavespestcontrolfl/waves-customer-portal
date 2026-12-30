@@ -401,9 +401,10 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     heading.focus({ preventScroll: true });
   }, [state.bid]);
 
-  const save = async (body, done) => {
+  // `say` is where the outcome shows: the page's own line, or beside the button that was tapped.
+  const save = async (body, done, say = setMessage) => {
     setBusy(true);
-    setMessage("");
+    say("");
     const payload = !("expected_updated_at" in body) && state.bid?.updated_at
       ? { ...body, expected_updated_at: state.bid.updated_at }
       : body;
@@ -426,12 +427,12 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
         setDueInput(etDatetimeLocalValue(data.bid.due_at));
         setDueEditedAt(null);
       }
-      setMessage(done);
+      say(done);
       onChanged();
       return true;
     } catch (err) {
       if (err instanceof ApiError) {
-        setMessage(`Not saved: ${err.message}`);
+        say(`Not saved: ${err.message}`);
         if (err.status === 409) {
           onChanged();
           const conflictNote = await load({
@@ -439,20 +440,28 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
             resetDueDraft: false,
             preserveDueOnConflict: Boolean(dueEditedAtNow.current),
           });
-          if (conflictNote) setMessage(`Not saved: ${err.message} ${conflictNote}`);
+          if (conflictNote) say(`Not saved: ${err.message} ${conflictNote}`);
         }
       } else {
         // No answer arrived (the network dropped): the server may have written the change, so show what it has.
         // Awaited before the saves unlock (finally): a save made meanwhile would be overwritten by this older read.
-        setMessage(UNCONFIRMED_MESSAGE);
+        say(UNCONFIRMED_MESSAGE);
         onChanged();
         const conflictNote = await load({ keepDrafts: true, resetDueDraft: "due_at" in body || body.confirm_due === true });
-        if (conflictNote) setMessage(`${UNCONFIRMED_MESSAGE} ${conflictNote}`);
+        if (conflictNote) say(`${UNCONFIRMED_MESSAGE} ${conflictNote}`);
       }
       return false;
     } finally {
       setBusy(false);
     }
+  };
+
+  // Turned in, now, by the person who tapped. A time typed on the submission record stays.
+  const markSubmitted = async (say) => {
+    const at = state.bid.submitted_at ? {} : { submittedAt: etDatetimeLocalValue(new Date()) };
+    const ok = await save({ status: "submitted", ...at }, "", say);
+    if (ok) setStatus("submitted");
+    return ok;
   };
 
   const { bid, emails, extras, readiness } = state;
@@ -478,7 +487,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     <Card data-bid-detail className="scroll-mt-4 md:scroll-mt-40">
       <CardBody>
         <BidSummary bid={bid} headingRef={headingRef} onClose={onClose} />
-        {extras?.draft && <BidDraftSection bidId={bidId} dueAt={bid.due_at} initial={extras.draft} onDirtyChange={setDraftDirty} />}
+        {extras?.draft && <BidDraftSection bidId={bidId} dueAt={bid.due_at} bidStatus={bid.status} initial={extras.draft} onDirtyChange={setDraftDirty} onSubmitted={markSubmitted} />}
         <DueDateForm
           bid={bid} busy={busy} value={dueInput} editedAt={dueEditedAt} save={save}
           onType={(value) => { setDueInput(value); setDueEditedAt((at) => at || bid.updated_at); }}
