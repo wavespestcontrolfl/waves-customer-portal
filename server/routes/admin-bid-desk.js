@@ -508,7 +508,8 @@ router.delete('/:id/checklist/:itemId', async (req, res, next) => {
 // ---------- the draft (services/bid-desk/draft.js); every route is a 404 while GATE_BID_DRAFT is off ----------
 
 const draftGate = (req, res, next) => (bidDraftLive() && UUID.test(req.params.id) ? next() : notFound(res));
-const startDraftSchema = Joi.object({ attachment_ids: Joi.array().items(Joi.string().uuid()).single().max(20).unique().default([]) }).unknown(false);
+// Every emailed PDF is chosen by default, copies too, so this is far above any real bid; the reader's own limits hold the cost.
+const startDraftSchema = Joi.object({ attachment_ids: Joi.array().items(Joi.string().uuid()).single().max(200).unique().default([]) }).unknown(false);
 const answerSchema = Joi.object({
   read_id: Joi.string().uuid().required(),
   item_id: Joi.string().max(120).required(),
