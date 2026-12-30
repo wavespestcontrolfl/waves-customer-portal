@@ -8159,7 +8159,6 @@ function CustomerReminderContacts({ customerId, refreshKey }) {
 function CustomerRecipientDetails({
   c,
   payer,
-  payerName,
   isAdmin,
   profileVersion,
   recipientPrefsDraft,
@@ -8174,7 +8173,7 @@ function CustomerRecipientDetails({
   return (
     <div>
       <SectionTitle>Contacts &amp; Recipients</SectionTitle>
-        {isAdmin ? <CustomerPayerEditor c={c} isAdmin={isAdmin} payer={payer} /> : <CustomerPayerName name={payerName} />}
+        {isAdmin ? <CustomerPayerEditor c={c} isAdmin={isAdmin} payer={payer} /> : <CustomerPayerName name={c.payerName} />}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mb-3">
           {[
             {
@@ -9855,7 +9854,6 @@ export default function Customer360ProfileV2({
   const recipientDetails = (
     <CustomerRecipientDetails
       payer={payer}
-      payerName={data.payerName}
       c={c}
       isAdmin={isAdmin}
       profileVersion={profileVersion}
