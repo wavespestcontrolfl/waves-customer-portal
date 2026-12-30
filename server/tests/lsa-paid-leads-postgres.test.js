@@ -5,6 +5,7 @@ jest.mock('../models/db', () => jest.fn());
 const knexLib = require('knex');
 const { randomUUID } = require('crypto');
 const { loadPaidLeads } = require('../services/ads/lsa-paid-leads');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const run = SKIP ? describe.skip : describe;
@@ -78,7 +79,7 @@ run('paid Local Services leads on real tables', () => {
       await trx('ad_campaigns').where({ platform: 'google_lsa' }).del();
       await add('ad_campaigns', { campaign_name: 'Test LSA', platform: 'google_lsa', campaign_type: 'google_lsa', metadata: JSON.stringify({ lsa_customer_id: '7636809139' }) });
       const at = (time) => new Date(`2031-03-10T${time}:00Z`);
-      const customer = (created) => add('customers', { first_name: 'Test', last_name: 'Person', phone: `+1941555${Math.floor(1000 + Math.random() * 9000)}`, zip: '34202', created_at: created });
+      const customer = (created) => add('customers', { first_name: 'Test', last_name: 'Person', phone: testPhone(), zip: '34202', created_at: created });
       const visit = (id, created) => add('scheduled_services', { customer_id: id, status: 'confirmed', service_type: 'Quarterly Pest Control', scheduled_date: '2031-03-12', created_at: created, estimated_price: 175 });
       const call = (row) => add('call_log', { direction: 'inbound', from_phone: '+19415550101', to_phone: '+19415550199', twilio_call_sid: `CA${randomUUID()}`, ...row });
       const paid = (row) => add('lsa_leads', { google_lead_id: randomUUID(), account_id: '7636809139', lead_type: 'calls', charged: true, service_id: 'ants', ...row });

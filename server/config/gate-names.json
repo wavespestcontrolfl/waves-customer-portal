@@ -329,7 +329,7 @@
   "GATE_FOAM_SPOT_FLOOR_225": ["Termite foam spot minimum price", "Raises the price of one-time termite spot foam to a $225 minimum on new quotes."],
   "GATE_FOLLOWUP_EMAILS_AUTO": ["Weekly old quote follow-ups", "Automatically emails expired quotes and 90-day-old leads twice a week, with limits per week."],
   "GATE_FOLLOWUP_SLA_ALERTS": ["Missed one-hour callback alerts", "Alerts staff when a callback or quote promised on a call has not been done within one business hour."],
-  "GATE_FULL_AUTO_INVENTORY": ["Automatic inventory ordering", "Orders two set lawn and pest products from SiteOne every Friday, spending money within set limits."],
+  "GATE_FULL_AUTO_INVENTORY": ["Automatic inventory ordering", "Retired December 22: the Friday order no longer runs. While on, automatic reorders skip SiteOne."],
   "GATE_GAS_STATIONS": ["Gas station stops", "Lets techs low on gas see prices along the route and add a gas station as a stop."],
   "GATE_GENERAL_PEST_FIRST_VISIT_TREATS": ["No free consult for general pest", "Stops offering the free consultation on estimates and emails for plain home pest control."],
   "GATE_GEOCODE_REVIEW": ["Address map pin review", "Pins customer addresses automatically, lets staff verify pins, and alerts staff when a booked visit has none."],

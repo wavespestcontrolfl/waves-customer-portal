@@ -4,6 +4,7 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const suite = SKIP ? describe.skip : describe;
@@ -52,7 +53,7 @@ suite('lawnPrevisitLineForVisit on the real schema', () => {
     customers.push(customerId);
     await db('customers').insert({
       id: customerId, first_name: 'Lawn', last_name: 'Fixture', address_line1: line1, city, zip,
-      phone: `+1555${String(parseInt(customerId.slice(0, 6), 16) % 10000000).padStart(7, '0')}`,
+      phone: testPhone(),
     });
     await db('property_preferences').insert({
       customer_id: customerId, pets_structured: JSON.stringify([{ name: 'Biscuit', type: 'dog' }]),

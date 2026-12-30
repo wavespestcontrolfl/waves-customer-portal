@@ -4,6 +4,7 @@
  * roll-up, and the read-only status query. Pure logic plus a capturing fake
  * connection; no DB.
  */
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 jest.mock('../models/db', () => jest.fn());
 
 const {
@@ -64,9 +65,8 @@ describe('labelsToFloor', () => {
 
   test('a large error count is answered by binary search in milliseconds, and the answer is exact (pre-push audit P1)', () => {
     const metric = { numerator: 500, denominator: 1000 };
-    const started = Date.now();
-    const more = labelsToFloor(metric, 0.9);
-    expect(Date.now() - started).toBeLessThan(2000);
+    let more;
+    expectCpuUnder(2000, () => { more = labelsToFloor(metric, 0.9); });
     expect(more).toBeGreaterThan(0);
     expect(binomialLowerBound(500 + more, 1000 + more)).toBeGreaterThanOrEqual(0.9);
     expect(binomialLowerBound(500 + more - 1, 1000 + more - 1)).toBeLessThan(0.9);

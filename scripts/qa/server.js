@@ -25,6 +25,11 @@ for (const protocol of ['node:http', 'node:https']) {
   module.get = module.request;
 }
 global.fetch = async () => { throw new Error('QA blocked an unexpected outbound fetch'); };
+// Node closes a kept-open connection after 5 idle seconds. A journey that sent its next request at that moment got
+// "read ECONNRESET", so this server keeps them open for longer than a run.
+const http = require('node:http');
+const { createServer } = http;
+http.createServer = (...args) => Object.assign(createServer(...args), { keepAliveTimeout: 10 * 60 * 1000 });
 
 // Replace only object-storage transport; real multipart parsing, ownership,
 // hashing, staging, promotion, and database transactions remain in use.

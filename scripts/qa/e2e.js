@@ -9,6 +9,7 @@ const { readContext, childEnvironment } = require('../dev/context');
 const { doctor } = require('../dev/doctor');
 const { launchBrowser, evidence, waitForFonts } = require('./browser');
 const { fixtureIdentity, seed, cleanup } = require('./fixtures');
+const { startOfETDay, addETDays } = require('../../server/utils/datetime-et');
 
 // Journeys run in this order and share state through one context object (see ctx in main).
 const journeys = [
@@ -41,6 +42,15 @@ const journeys = [
   // Last: accepting an annual prepay enrolls the saved card in Auto Pay, which earlier journeys' invoices must not see.
   require('./journeys/prepay-at-booking-matches-quoted-total'),
 ];
+
+// The journeys book visits for "today" and look for them there minutes later. A run that would cross midnight in
+// Florida starts just after it instead.
+const LONGEST_RUN_MS = 8 * 60 * 1000; // with the build
+function msUntilClearOfMidnight(now = new Date()) {
+  if (process.argv.some((arg) => arg.startsWith('--'))) return 0; // --hold, --seed and --cleanup run no journeys
+  const left = startOfETDay(addETDays(now, 1)).getTime() - now.getTime();
+  return left < LONGEST_RUN_MS ? left + 1000 : 0;
+}
 
 // verify:app only: the switches to try, e.g. GATE_VISIT_HOLD=false. Background jobs stay off.
 function gateOverrides(args) {
@@ -213,4 +223,4 @@ async function main() {
     console.log(`Private QA artifacts: ${artifactDir}`);
   }
 }
-main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+new Promise((resolve) => { setTimeout(resolve, msUntilClearOfMidnight()); }).then(main).catch((error) => { console.error(error.message); process.exitCode = 1; });

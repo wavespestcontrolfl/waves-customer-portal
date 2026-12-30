@@ -1,6 +1,7 @@
 // The two taps, on the migrated PostgreSQL: the store's own total first, then Buy at exactly that total. Everything is in one
 // transaction that is rolled back; the store is a stand-in and nothing is ever sent.
 const { randomUUID } = require('crypto');
+const { withoutIds } = require('./helpers/without-ids');
 const knex = require('knex');
 
 let mockTrx;
@@ -213,7 +214,7 @@ const SKIP = !process.env.DATABASE_URL;
     await answerQuotes(mockTrx, 6420);
     const { asked, quotes } = await techCart.readOfficeApprovals();
     expect(quotes[asked[0].askKey]).toMatchObject({ state: 'ready', totalCents: 6420 });
-    expect(JSON.stringify(await techCart.readTechCart({ techId: tech }))).not.toMatch(/cents|quote|6420/i);
+    expect(withoutIds(await techCart.readTechCart({ techId: tech }))).not.toMatch(/cents|quote|6420/i);
     delete process.env.GATE_TECH_CART_ORDERS;
     await expect(buy(id, 6420)).rejects.toMatchObject({ code: 'switched_off' });
     process.env.GATE_TECH_CART_ORDERS = 'true';

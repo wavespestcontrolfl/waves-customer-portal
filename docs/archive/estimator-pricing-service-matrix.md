@@ -1,6 +1,6 @@
 # Estimator pricing — service coverage matrix
 
-Generated 2026-09-02 from `docs/estimator-pricing-service-matrix.csv` (the CSV is the complete record; this page renders the same rows). One row per `services` catalog row in production (92) plus every engine-only line key that has no catalog identity. Sources: production `services` table (read-only, 2026-09-02), `server/services/pricing-engine/{constants,service-pricing,estimate-engine}.js`, `server/services/pricing-engine/db-bridge.js`, `docs/SERVICE_LIBRARY_MAPPING.md`, and the audit report `docs/estimator-pricing-audit.md` (evidence for every claim).
+Generated 2026-09-02 from `docs/archive/estimator-pricing-service-matrix.csv` (the CSV is the complete record; this page renders the same rows). One row per `services` catalog row in production (92) plus every engine-only line key that has no catalog identity. Sources: production `services` table (read-only, 2026-09-02), `server/services/pricing-engine/{constants,service-pricing,estimate-engine}.js`, `server/services/pricing-engine/db-bridge.js`, `docs/SERVICE_LIBRARY_MAPPING.md`, and the audit report `docs/archive/estimator-pricing-audit.md` (evidence for every claim).
 
 Legend: `n/a` = not applicable · `none` = nothing exists · `-` = archived row, not assessed · `report-only` = computed and surfaced but never moves the price · **NO PRICER** = catalog row with no engine price path (manual quote).
 

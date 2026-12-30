@@ -54,9 +54,23 @@ class FakeSocket extends EventEmitter {
 const flush = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r) => setImmediate(r)); };
 const waitFor = async (cond, ms = 5000) => {
   const end = Date.now() + ms;
-  while (!cond() && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
+  while (!cond() && Date.now() < end) await pass(5);
   await flush();
 };
+// Lets `ms` go by. In the handoff tests the clock only moves here: with a real one, a slow machine let the bridge's own
+// timers (120 ms and up) fire while the test was still between two of its steps.
+let clockStopped = false;
+const pass = async (ms) => {
+  if (!clockStopped) { await new Promise((r) => setTimeout(r, ms)); return; }
+  await flush();
+  await jest.advanceTimersByTimeAsync(ms);
+  await flush();
+};
+const stopClock = () => {
+  clockStopped = true;
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+};
+afterEach(() => { clockStopped = false; jest.useRealTimers(); });
 const b64 = (bytes) => Buffer.alloc(bytes, 0x00).toString('base64');
 
 function fakeDbForBrain(row) {
@@ -671,6 +685,7 @@ describe('LiveBridge production mode', () => {
   });
 
   test('playback-aware handoff waits for farewell audio and Twilio mark ack instead of cutting off mid-sentence', async () => {
+    stopClock();
     const silence600ms = Buffer.alloc(4800, 0xff).toString('base64');
     const t = setupProd({
       deps: {
@@ -705,13 +720,13 @@ describe('LiveBridge production mode', () => {
     await waitFor(() => t.openai.sent.some((m) => m.type === 'session.commentary.append'));
 
     // Farewell audio starts after 40ms and streams across 3 chunks past the 120ms start-wait
-    await new Promise((r) => setTimeout(r, 40));
+    await pass(40);
     t.advance(40);
     t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
-    await new Promise((r) => setTimeout(r, 60));
+    await pass(60);
     t.advance(60);
     t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
-    await new Promise((r) => setTimeout(r, 60));
+    await pass(60);
     t.advance(60);
     t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
     await flush();
@@ -721,7 +736,7 @@ describe('LiveBridge production mode', () => {
     // OpenAI finishes speaking (600ms digital silence), but Twilio has not echoed the last mark yet
     t.advance(100);
     t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
-    await new Promise((r) => setTimeout(r, 50));
+    await pass(50);
     expect(t.bridge._finalizing).toBeNull();
 
     // Twilio echoes all pending farewell marks -> closes cleanly after handoffPostPlaybackMs
@@ -737,6 +752,7 @@ describe('LiveBridge production mode', () => {
   });
 
   test('prior holding line finishing after commentary.append does not trigger early close before the real farewell plays', async () => {
+    stopClock();
     const silence600ms = Buffer.alloc(4800, 0xff).toString('base64');
     const t = setupProd({
       deps: {
@@ -772,14 +788,14 @@ describe('LiveBridge production mode', () => {
     t.openai.receive({ type: 'session.output_audio.delta', delta: b64(400) });
     t.advance(50);
     t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
-    await new Promise((r) => setTimeout(r, 80));
+    await pass(80);
     // Must still be waiting for the real farewell (replySeq > baseReplySeq), NOT closed on holding-line silence!
     expect(t.bridge._finalizing).toBeNull();
 
     // Real farewell begins (new replySeq), streams, then ends with 600ms silence
     t.advance(50);
     t.openai.receive({ type: 'session.output_audio.delta', delta: b64(800) });
-    await new Promise((r) => setTimeout(r, 50));
+    await pass(50);
     expect(t.bridge._finalizing).toBeNull();
     t.advance(100);
     t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
@@ -788,6 +804,7 @@ describe('LiveBridge production mode', () => {
   });
 
   test('handoffMaxWaitMs hard safety ceiling closes a continuous/stalled farewell stream', async () => {
+    stopClock();
     const t = setupProd({
       deps: {
         handoffStartWaitMs: 100,
@@ -830,6 +847,7 @@ describe('LiveBridge production mode', () => {
   });
 
   test('caller speech during agent_complete post-playback buffer delays close so Marin can finish answering', async () => {
+    stopClock();
     const silence600ms = Buffer.alloc(4800, 0xff).toString('base64');
     const t = setupProd({
       deps: {
@@ -871,7 +889,7 @@ describe('LiveBridge production mode', () => {
     t.advance(40);
     t.openai.receive({ type: 'session.output_audio.delta', delta: Buffer.alloc(800, 0xff).toString('base64') });
     // Past original 80ms post-playback timer (and well under 400ms start-wait) -> bridge stays open
-    await new Promise((r) => setTimeout(r, 140));
+    await pass(140);
     expect(t.bridge._finalizing).toBeNull();
 
     // Marin speaks closing acknowledgement ("You're welcome, have a great day!"), then silence -> closes cleanly
@@ -889,6 +907,7 @@ describe('LiveBridge production mode', () => {
   });
 
   test('pending farewell mark gets bounded grace even when it is the call first Twilio mark (sawTwilioMark=false)', async () => {
+    stopClock();
     const silence600ms = Buffer.alloc(4800, 0xff).toString('base64');
     const t = setupProd({
       deps: {
@@ -923,7 +942,7 @@ describe('LiveBridge production mode', () => {
     t.advance(100);
     t.openai.receive({ type: 'session.output_audio.delta', delta: silence600ms });
     // Past postPlaybackMs (30ms), bridge MUST still wait for the pending first mark ack
-    await new Promise((r) => setTimeout(r, 80));
+    await pass(80);
     expect(t.bridge._finalizing).toBeNull();
 
     // Once Twilio echoes that first mark, bridge closes cleanly after postPlaybackMs

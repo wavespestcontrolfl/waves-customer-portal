@@ -20,6 +20,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
 jest.setTimeout(60000);
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const testUrl = process.env.SIBLING_RESPLIT_TEST_DATABASE_URL;
 const local = testUrl && ['localhost', '127.0.0.1'].includes(new URL(testUrl).hostname)
@@ -172,7 +173,7 @@ suite('public accept — billing lane of the customer the accept creates', () =>
     const estimateId = randomUUID();
     const token = randomUUID().replace(/-/g, '');
     const tag = estimateId.slice(0, 8);
-    const phone = phoneOverride || `+1941555${String(parseInt(tag, 16)).slice(-4).padStart(4, '0')}`;
+    const phone = phoneOverride || testPhone();
     if (linkedCustomer) await trx('customers').insert(linkedCustomer);
     await trx('estimates').insert({
       id: estimateId,

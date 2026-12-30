@@ -16,6 +16,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'lead-staleness-owed-reply-postgres-only';
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -63,13 +64,11 @@ maybeDescribe('lead staleness: the customer\'s own unanswered ask (live Postgres
     return r;
   };
 
-  let phoneSeq = 0;
-  const newPhone = () => `+1941555${String(1000 + (phoneSeq += 1) + Math.floor(Math.random() * 7000)).slice(-4)}`;
 
   // A lead 30 days old on its own customer, plus the helpers that give that
   // customer an ask or a reply.
   async function scene({ linked = true } = {}) {
-    const phone = newPhone();
+    const phone = testPhone();
     const customer = await insert('customers', { first_name: 'Pat', last_name: `Synthetic${RUN}`, phone, email: `pat-${RUN}-${seq += 1}@example.invalid` });
     const lead = await insert('leads', { first_name: 'Pat', phone, status: 'new', customer_id: linked ? customer.id : null, created_at: ago(30) });
     return { customer, lead, phone };

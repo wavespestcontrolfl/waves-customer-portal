@@ -25,6 +25,7 @@ jest.mock('../services/payment-lifecycle-email', () => ({ sendRefundIssued: jest
 jest.mock('../services/customer-credit', () => ({ returnAppliedCreditOnRefund: jest.fn(async () => ({ restored: 0 })) }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 jest.setTimeout(30000);
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -83,7 +84,7 @@ postgres('admin refunds hold the termite renewal gate across the provider call (
     const customerId = randomUUID();
     customers.push(customerId);
     const pi = `pi_synthetic_${randomUUID().slice(0, 12)}`;
-    await db('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Refund', phone: `+1202555${String(Date.now()).slice(-4)}` });
+    await db('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Refund', phone: testPhone() });
     const [invoice] = await db('invoices').insert({
       customer_id: customerId, token: randomUUID(), invoice_number: `RF-${randomUUID().slice(0, 8)}`, status: 'paid', paid_at: new Date(),
       total: 249, subtotal: 249, line_items: '[]', stripe_payment_intent_id: pi,

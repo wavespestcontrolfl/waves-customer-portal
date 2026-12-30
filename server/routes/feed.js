@@ -728,8 +728,8 @@ async function loadMosquitoPressure(place) {
 }
 
 function seasonalMosquito() {
-  const month = new Date().getMonth();
-  return month >= 5 && month <= 9
+  const { month } = etParts(new Date());
+  return month >= 6 && month <= 10
     ? { level: 'HIGH', color: '#E53935', advice: 'Peak mosquito season' }
     : { level: 'MODERATE', color: '#FF9800', advice: 'Moderate activity' };
 }

@@ -11,6 +11,7 @@ const mockReadEndDates = jest.fn();
 jest.mock('../services/procurement/siteone-deal-end-date', () => ({ readDealEndDates: (...args) => mockReadEndDates(...args) }));
 
 const logger = require('../services/logger');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const { composeAdminAlert } = require('../services/admin-alert-compose');
 const {
   runSiteOneDealsDigest, isDealEmail, extractDeadline, matchProducts, isDealSenderDomain, isStoreDeal, dealsForProduct,
@@ -114,9 +115,7 @@ describe('isDealEmail', () => {
 
   test('a long run of spaces after "Case Number" is checked in linear time, and is no case ID', () => {
     // Overlapping \s* runs made this take about 3 s at 1,200 spaces; one way to match takes under 1 ms.
-    const started = Date.now();
-    expect(isDealEmail(email({ subject: `Case Number${' '.repeat(1200)}x: 10% off` }))).toBe(true);
-    expect(Date.now() - started).toBeLessThan(200);
+    expectCpuUnder(200, () => { expect(isDealEmail(email({ subject: `Case Number${' '.repeat(1200)}x: 10% off` }))).toBe(true); });
   });
 
   test('reads body_html when body_text is empty', () => {

@@ -56,6 +56,7 @@ jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(asyn
 
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { randomUUID } = require('crypto');
 
@@ -86,7 +87,7 @@ const photos = (n) => Array.from({ length: n }, (_, i) => ({ ...PHOTO, name: `ou
 // A pest visit today for a member whose Away Watch window is [from, until).
 async function seedAwayVisit({ from = day(-3), until = day(20), window = true, tier = 'Gold', stampedLine1 = null, stampedLine2 = null, homeLine2 = null } = {}) {
   const f = { customerId: randomUUID(), techId: randomUUID(), catalogId: randomUUID(), serviceId: randomUUID(), serviceKey: `fixture_pest_${randomUUID().slice(0, 8)}` };
-  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Away', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Away', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false, waveguard_tier: tier,
     address_line1: '100 Fixture Street', address_line2: homeLine2, city: 'Fixture City', zip: '34201' });
   const [property] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('*');

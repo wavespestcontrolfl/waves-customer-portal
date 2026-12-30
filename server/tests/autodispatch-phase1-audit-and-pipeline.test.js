@@ -1,6 +1,7 @@
 'use strict';
 
 const sameNightMoveLock = require('../services/auto-dispatch/same-night-move-lock');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const dayReplan = require('../services/day-replan/index');
 const dayReplanApply = require('../services/day-replan/apply');
 const nightlyAuditEmail = require('../services/auto-dispatch/nightly-audit-email');
@@ -1491,12 +1492,10 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
         customer_name: `Busy Cust ${i}`,
       }));
       const busyPairs = findScheduledOverlaps(busyUnassigned);
-      const t0 = Date.now();
-      const busyDeduped = nightlyAuditEmail._private.dedupeOverlaps(busyPairs);
-      const elapsedMs = Date.now() - t0;
+      let busyDeduped;
+      expectCpuUnder(1500, () => { busyDeduped = nightlyAuditEmail._private.dedupeOverlaps(busyPairs); });
       expect(busyDeduped).toHaveLength((35 * 34) / 2);
       expect(nightlyAuditEmail._private.dedupeOverlaps(busyDeduped)).toBe(busyDeduped);
-      expect(elapsedMs).toBeLessThan(1500);
 
       // Single-stop occupancy includes technician ramp_extra_minutes (60m + 30m ramp at 09:00 catches 10:00 conflict)
       const rampSingleStop = findScheduledOverlaps([
@@ -2318,23 +2317,23 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(overnightRamp[0]).toMatchObject({ scheduled_date: '2026-12-31', date_a: '2026-12-30', date_b: '2026-12-31' });
 
       // Malformed huge estimated_duration_minutes (normal, missing, and midnight window_end) stays bounded and completes immediately
-      const tHuge = Date.now();
-      for (const endVal of ['10:00:00', null, '00:00:00']) {
-        const hugeDur = findScheduledOverlaps([
-          {
-            id: 'hd-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
-            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: endVal,
-            estimated_duration_minutes: 600000, customer_name: 'Avery Vance',
-          },
-          {
-            id: 'hd-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
-            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
-            estimated_duration_minutes: 60, customer_name: 'Riley Chen',
-          },
-        ], { maxDate: '2026-12-31' });
-        expect(hugeDur).toHaveLength(1);
-      }
-      expect(Date.now() - tHuge).toBeLessThan(500);
+      expectCpuUnder(500, () => {
+        for (const endVal of ['10:00:00', null, '00:00:00']) {
+          const hugeDur = findScheduledOverlaps([
+            {
+              id: 'hd-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+              visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: endVal,
+              estimated_duration_minutes: 600000, customer_name: 'Avery Vance',
+            },
+            {
+              id: 'hd-2', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+              visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+              estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+            },
+          ], { maxDate: '2026-12-31' });
+          expect(hugeDur).toHaveLength(1);
+        }
+      });
 
       // Out-of-order route: real 14:00-15:15 vs 15:00 conflict stays flagged as Bad Pair, while nearby 9 AM pair clears Bad Pair and late arrivals surface in findProjectedLateStops
       const lateMorningStops = [
@@ -2443,26 +2442,26 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(subMinStartNoSpill[0]).toMatchObject({ id_a: 'sms-2', id_b: 'sms-3', physical_hour_ok: true });
 
       // Windowless visit_id member with huge malformed estimate stays bounded during collapse
-      const tWinHuge = Date.now();
-      const winHuge = findScheduledOverlaps([
-        {
-          id: 'wh-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
-          visit_id: 'vis-wh', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
-          estimated_duration_minutes: 60, customer_name: 'Avery Vance',
-        },
-        {
-          id: 'wh-2', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
-          visit_id: 'vis-wh', status: 'confirmed', window_start: null, window_end: null,
-          estimated_duration_minutes: 600000, customer_name: 'Avery Vance',
-        },
-        {
-          id: 'wh-3', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
-          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
-          estimated_duration_minutes: 60, customer_name: 'Riley Chen',
-        },
-      ], { maxDate: '2026-12-31' });
-      expect(winHuge).toHaveLength(1);
-      expect(Date.now() - tWinHuge).toBeLessThan(500);
+      expectCpuUnder(500, () => {
+        const winHuge = findScheduledOverlaps([
+          {
+            id: 'wh-1', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+            visit_id: 'vis-wh', status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+            estimated_duration_minutes: 60, customer_name: 'Avery Vance',
+          },
+          {
+            id: 'wh-2', scheduled_date: '2026-12-30', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+            visit_id: 'vis-wh', status: 'confirmed', window_start: null, window_end: null,
+            estimated_duration_minutes: 600000, customer_name: 'Avery Vance',
+          },
+          {
+            id: 'wh-3', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00',
+            estimated_duration_minutes: 60, customer_name: 'Riley Chen',
+          },
+        ], { maxDate: '2026-12-31' });
+        expect(winHuge).toHaveLength(1);
+      });
 
       // Stale visit (prop-A 9 AM, prop-B 10 AM, unknown-prop 10 AM) catches 11 AM collision identically in any route order
       const svPropA = {
@@ -2519,27 +2518,27 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(composedPva.highCount).toBe(1);
 
       // Malformed >24h later stop with missing window_end does NOT trigger uncapped shared-hour verifier on a valid morning pair
-      const tSharedHuge = Date.now();
-      const sharedWithHugeLater = findScheduledOverlaps([
-        {
-          id: 'swh-9a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
-          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
-          lat: 27.400, lng: -82.500, customer_name: 'Avery Vance',
-        },
-        {
-          id: 'swh-9b', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
-          visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
-          lat: 27.405, lng: -82.505, customer_name: 'Riley Chen',
-        },
-        {
-          id: 'swh-huge', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
-          visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: null, estimated_duration_minutes: 600000,
-          lat: 27.410, lng: -82.510, customer_name: 'Jordan Park',
-        },
-      ]);
-      expect(sharedWithHugeLater).toHaveLength(1);
-      expect(sharedWithHugeLater[0].physical_hour_ok).toBe(false);
-      expect(Date.now() - tSharedHuge).toBeLessThan(500);
+      expectCpuUnder(500, () => {
+        const sharedWithHugeLater = findScheduledOverlaps([
+          {
+            id: 'swh-9a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+            lat: 27.400, lng: -82.500, customer_name: 'Avery Vance',
+          },
+          {
+            id: 'swh-9b', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c2', property_id: 'prop-2',
+            visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
+            lat: 27.405, lng: -82.505, customer_name: 'Riley Chen',
+          },
+          {
+            id: 'swh-huge', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
+            visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: null, estimated_duration_minutes: 600000,
+            lat: 27.410, lng: -82.510, customer_name: 'Jordan Park',
+          },
+        ]);
+        expect(sharedWithHugeLater).toHaveLength(1);
+        expect(sharedWithHugeLater[0].physical_hour_ok).toBe(false);
+      });
 
       // Two distinct properties at 9 AM flag 9 AM as Bad Pair, while a clean nearby 10 AM pair stays isolated (owner 2026-12-19)
       const splitCoordsInfeasible10 = [
@@ -2715,9 +2714,7 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       ];
       const ninePairs = findScheduledOverlaps(ninePerCust);
       expect(ninePairs).toHaveLength(81);
-      const tNine = Date.now();
-      expect(nightlyAuditEmail._private.dedupeOverlaps(ninePairs)).toHaveLength(1);
-      expect(Date.now() - tNine).toBeLessThan(500);
+      expectCpuUnder(500, () => { expect(nightlyAuditEmail._private.dedupeOverlaps(ninePairs)).toHaveLength(1); });
 
       // Stale visit_id with two distinct properties and an address-less null-property sibling is route-order-independent (no false 10 AM)
       const noAddrVisP1 = {

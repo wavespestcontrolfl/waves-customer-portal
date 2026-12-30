@@ -77,6 +77,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*__(send_later|create_trigger)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-check-saved.js\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

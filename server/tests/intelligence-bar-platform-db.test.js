@@ -3,6 +3,7 @@
  * waves_ib_platform_* database; no production/provider credentials are used.
  */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const mockModel = jest.fn();
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -52,8 +53,8 @@ suite('platform IB outcomes against isolated Postgres (scripted model)', () => {
     nameA = `${firstName} Alder${customerA.slice(0, 8)}`;
     await db('technicians').insert({ id: actor, name: 'Synthetic IB operator', role: 'admin', active: true, auth_token_version: 1 });
     await db('customers').insert([
-      { id: customerA, first_name: firstName, last_name: `Alder${customerA.slice(0, 8)}`, phone: `+155501${Math.floor(Math.random() * 100000).toString().padStart(5, '0')}`, address_line1: '100 Example Grove', city: 'Sarasota' },
-      { id: customerB, first_name: firstName, last_name: `Birch${customerB.slice(0, 8)}`, phone: `+155502${Math.floor(Math.random() * 100000).toString().padStart(5, '0')}`, address_line1: '200 Example Grove', city: 'Sarasota' },
+      { id: customerA, first_name: firstName, last_name: `Alder${customerA.slice(0, 8)}`, phone: testPhone(), address_line1: '100 Example Grove', city: 'Sarasota' },
+      { id: customerB, first_name: firstName, last_name: `Birch${customerB.slice(0, 8)}`, phone: testPhone(), address_line1: '200 Example Grove', city: 'Sarasota' },
     ]);
     token = require('jsonwebtoken').sign({ type: 'access', tokenVersion: 1, technicianId: actor }, process.env.JWT_SECRET, { expiresIn: '1h' });
     const express = require('express');
@@ -518,7 +519,7 @@ suite('platform IB outcomes against isolated Postgres (scripted model)', () => {
     '%s canonicalizes token and phone selectors before approval and preserves that ID', async toolName => {
       for (const selector of ['token', 'phone']) {
         const estimateId = crypto.randomUUID(), newerId = crypto.randomUUID(), estimateToken = crypto.randomBytes(32).toString('hex');
-        const phone = `+15553${Math.floor(Math.random() * 1000000).toString().padStart(6, '0')}`;
+        const phone = testPhone();
         const estimateData = { engineResult: { lineItems: [{ service: 'pest_control', name: 'Pest Control', annual: 400, frequency: 4, perApp: 100 }] } };
         await db('estimates').insert({ id: estimateId, token: estimateToken, customer_id: customerA,
           customer_name: nameA, customer_phone: phone, status: 'draft', use_v2_view: false, show_one_time_option: false,
@@ -1062,7 +1063,7 @@ suite('platform IB outcomes against isolated Postgres (scripted model)', () => {
     const customerC = crypto.randomUUID();
     const lastName = `Cedar${customerC.slice(0, 8)}`;
     const renamed = `Renamed${customerC.slice(0, 4).replace(/[0-9]/g, digit => 'ghijklmnop'[Number(digit)])}`;
-    await db('customers').insert({ id: customerC, first_name: firstName, last_name: lastName, phone: `+155503${Math.floor(Math.random() * 100000).toString().padStart(5, '0')}`, address_line1: '300 Example Grove', city: 'Sarasota' });
+    await db('customers').insert({ id: customerC, first_name: firstName, last_name: lastName, phone: testPhone(), address_line1: '300 Example Grove', city: 'Sarasota' });
     mockModel.mockResolvedValueOnce(tools('discover_capabilities', { query: 'update customer fields' }, 'discover'))
       .mockResolvedValueOnce(tools('update_customer', { customer_id: customerC, updates: { first_name: renamed } }, 'rename'))
       .mockResolvedValueOnce(answer('The rename is awaiting confirmation.'));

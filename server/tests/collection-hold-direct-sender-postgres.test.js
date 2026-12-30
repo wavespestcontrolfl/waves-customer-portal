@@ -28,6 +28,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMe
 jest.mock('../services/sendgrid-mail', () => ({ ...jest.requireActual('../services/sendgrid-mail'), isConfigured: jest.fn(() => true) }));
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const run = connection ? describe : describe.skip;
 const DISPUTE_REASON = 'dispute on call: synthetic billing question';
@@ -40,7 +41,7 @@ run('the direct invoice sender checks the dispute hold default-on (postgres)', (
   const customers = [];
 
   async function newCustomer() {
-    const [row] = await db('customers').insert({ first_name: 'Synthetic', last_name: 'Directsend', phone: `+1555${Math.floor(1000000 + Math.random() * 8999999)}` }).returning('id');
+    const [row] = await db('customers').insert({ first_name: 'Synthetic', last_name: 'Directsend', phone: testPhone() }).returning('id');
     customers.push(row.id);
     return row.id;
   }

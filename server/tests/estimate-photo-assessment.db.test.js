@@ -40,6 +40,7 @@ jest.mock('../services/photos', () => ({ getViewUrl: jest.fn(async () => 'https:
 jest.mock('../utils/funnel-photos', () => ({ storeFunnelPhotos: jest.fn(async () => {}) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const { randomUUID } = require('crypto');
 const { buildDiagnosticReportContract } = require('../services/lawn-diagnostic-report');
@@ -96,7 +97,7 @@ async function addCustomer() {
   const id = randomUUID();
   const tag = id.slice(0, 8);
   await mockPg('customers').insert({
-    id, first_name: 'Pat', last_name: 'Synthetic', phone: `+1941555${String(parseInt(tag, 16)).slice(-4).padStart(4, '0')}`,
+    id, first_name: 'Pat', last_name: 'Synthetic', phone: testPhone(),
     email: `qa-${tag}@example.test`, active: true, address_line1: '123 Synthetic Ave', city: 'Bradenton', state: 'FL', zip: '34205',
   });
   return id;

@@ -8,6 +8,7 @@
 // Gap in existing proof: no suite runs the real generator's read, checks and locked write against PostgreSQL.
 const SKIP = !process.env.DATABASE_URL;
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { createLawnVisitDb } = require('./helpers/lawn-visit-db');
 
 let mockKnex;
@@ -67,7 +68,7 @@ const deferred = () => { let resolve; const promise = new Promise((r) => { resol
 
   async function seedAssessment() {
     const customerId = randomUUID();
-    await db.knex('customers').insert({ id: customerId, first_name: 'Prepared', last_name: 'Fixture', phone: `+1555${String(parseInt(customerId.slice(0, 6), 16) % 10000000).padStart(7, '0')}` });
+    await db.knex('customers').insert({ id: customerId, first_name: 'Prepared', last_name: 'Fixture', phone: testPhone() });
     const [assessment] = await db.knex('lawn_assessments').insert({
       customer_id: customerId, service_date: '2026-11-21', season: 'fall',
       turf_density: 80, weed_suppression: 82, color_health: 76, fungus_control: 85, thatch_level: 90, stress_damage: 85,

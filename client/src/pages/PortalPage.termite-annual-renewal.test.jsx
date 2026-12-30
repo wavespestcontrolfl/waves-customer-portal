@@ -163,7 +163,7 @@ describe('termite annual plan renewal card', () => {
     await waitFor(() => expect(api.declineTermiteAnnualPlanRenewal).toHaveBeenCalledWith('term-1'));
     expect(await screen.findByText('Your plan will not renew. Coverage runs 12 months from your station installation.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Confirm' })).not.toBeInTheDocument();
-    expect(screen.queryByText(/2027/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/May 20|2027-05-20/)).not.toBeInTheDocument();
   });
 
   // Codex r2 P1: several plans the server could not tell apart are never

@@ -3,6 +3,7 @@ const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 let mockConnection;
 jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), {
@@ -37,7 +38,7 @@ postgres('what agents did, on real tables', () => {
 
   async function customer(first) {
     const id = randomUUID();
-    await trx('customers').insert({ id, first_name: first, last_name: 'Synthetic', phone: `+1202555${String(Math.floor(Math.random() * 9000) + 1000)}`, email: `${id}@example.invalid`, property_type: 'residential' });
+    await trx('customers').insert({ id, first_name: first, last_name: 'Synthetic', phone: testPhone(), email: `${id}@example.invalid`, property_type: 'residential' });
     return id;
   }
   const lines = async (key) => {

@@ -4068,8 +4068,7 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
 
 // Exported so the completion screen can reuse the exact same annual-prepay
 // invoice flow (correct commercial-tax preview, full cadence set, term dates,
-// amount inference) instead of maintaining a parallel modal. See
-// schedule/AnnualPrepayLauncher.
+// amount inference) instead of maintaining a parallel modal.
 function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCredit, onToggleCredit, amount, estTaxInclusiveTotal }) {
   return (
     <>

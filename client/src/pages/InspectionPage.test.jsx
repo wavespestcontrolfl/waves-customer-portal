@@ -2095,7 +2095,7 @@ describe('InspectionPage: a search keeps a pick it still offers', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await screen.findByText(/Open Monday morning/i);
     expect(screen.getByRole('button', { name: /Choose 10:00 AM on Monday, July 13/i })).toHaveAttribute('aria-pressed', 'false');
-    expect(emailCard()).toBeNull();
+    await waitFor(() => expect(emailCard()).toBeNull()); // the pick clears just after the results show
     expect(screen.queryByRole('button', { name: /^Book /i })).toBeNull();
   });
 });

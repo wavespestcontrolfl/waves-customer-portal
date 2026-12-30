@@ -917,7 +917,7 @@ jobs:
         working-directory: server
         env:
           DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        # The default 5 s test timeout is raised to 15 s, as in `server-unit`:
+        # jest.config.js gives every test 15 s:
         # the first file in a lane runs while both lanes load modules cold.
         # On 2026-11-20 (#8086) the time split put the 1,974-line
         # admin-schedule-discount-provenance suite first in lane 1, and its
@@ -931,7 +931,7 @@ jobs:
           grep -l 'const SKIP = !process.env.DATABASE_URL' tests/*.test.js \
             | grep -v products-catalog-label-fields \
             | tee /dev/stderr \
-            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.first }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.first }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js
       - name: DB-gated suites, lane ${{ matrix.second }} of 6 (serial, against the migrated database)
         id: db-gated-2
         background: true
@@ -942,7 +942,7 @@ jobs:
           grep -l 'const SKIP = !process.env.DATABASE_URL' tests/*.test.js \
             | grep -v products-catalog-label-fields \
             | tee /dev/stderr \
-            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.second }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.second }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js
       - name: Wait for both lanes (fails if either failed)
         wait-all:
 
@@ -981,7 +981,7 @@ jobs:
         working-directory: server
         # Recycle cumulative worker heaps between suites before V8 exhausts its limit.
         # Three workers on the 4-vCPU runner: shards took 3-7 min against 5-8 with two.
-        # The default 5 s test timeout is raised to 15 s because a third worker slows
+        # jest.config.js gives every test 15 s, because a third worker slows
         # cold module loads; a test that sets its own timeout keeps it.
         #
         # NODE_OPTIONS lifts V8's old-space limit from its ~4 GB default to 6 GB for the
@@ -999,7 +999,7 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
           UNIT_TESTS: ${{ needs.scope.outputs.server_unit }}
-        run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+        run: npx jest --ci --silent --maxWorkers=3 --filter=./tests/helpers/unit-test-filter.js --shard=${{ matrix.shard }}/${{ strategy.job-total }} --testSequencer=./tests/helpers/time-balanced-sequencer.js
       - name: Save Jest's prepared code (main, once a day)
         # A PR cannot save: what it saved would only be visible to itself.
         if: github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.transforms.outputs.save-key != ''

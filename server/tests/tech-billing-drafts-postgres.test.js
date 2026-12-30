@@ -6,6 +6,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'tech-billing-drafts-postgres-only';
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -53,7 +54,7 @@ maybeDescribe('suggested replies for a technician (live Postgres)', () => {
     db = require('../models/db');
     const run = randomUUID().slice(0, 8);
     mockTechId = (await add('technicians', { name: `Tech ${run}`, role: 'technician' })).id;
-    customer = await add('customers', { first_name: 'Mine', last_name: run, phone: `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}` });
+    customer = await add('customers', { first_name: 'Mine', last_name: run, phone: testPhone() });
     await add('scheduled_services', { customer_id: customer.id, technician_id: mockTechId, scheduled_date: new Date().toISOString().slice(0, 10), service_type: 'Pest Control' });
     const app = require('express')();
     app.use('/comms', require('../routes/admin-communications'));

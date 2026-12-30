@@ -43,6 +43,7 @@ jest.mock('../models/db', () => {
 });
 
 const express = require('express');
+const { testPhone } = require('./helpers/test-phone');
 const db = require('../models/db');
 const scheduleRouter = require('../routes/admin-schedule');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
@@ -83,7 +84,7 @@ postgres('r1-sched-series-2: DELETE /:id/prepaid on annual coverage', () => {
 
   async function seed({ children = 0 } = {}) {
     const [customer] = await trx('customers').insert({
-      first_name: 'Audit', last_name: 'Series2', phone: `555${Date.now() % 10000000}`, email: `audit-s2-${Date.now()}-${Math.random()}@example.com`,
+      first_name: 'Audit', last_name: 'Series2', phone: testPhone(), email: `audit-s2-${Date.now()}-${Math.random()}@example.com`,
     }).returning('id');
     const customerId = customer.id || customer;
     const [tech] = await trx('technicians').insert({

@@ -5,6 +5,7 @@
  * ground floor, the distance around it, its bait stations and a pest visit on the same stop. Synthetic records, rolled back.
  */
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { SPREADER_MONTHS } = require('../services/scheduling/lawn-visit-method');
 const { plannedWorkMinutes } = require('../services/scheduling/planning-minutes');
 const { attachPropertySizing, attachAddOnVisits } = require('../services/property-sizing-sync');
@@ -30,7 +31,7 @@ const SKIP = !process.env.DATABASE_URL;
   async function home({ property = {}, lookup = null } = {}) {
     const customerId = randomUUID();
     const propertyId = randomUUID();
-    await trx('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Home', phone: `+1941555${String(Math.random()).slice(2, 6)}` });
+    await trx('customers').insert({ id: customerId, first_name: 'Synthetic', last_name: 'Home', phone: testPhone() });
     await trx('customer_properties').insert({ id: propertyId, customer_id: customerId, is_primary: true, ...HOME, ...property });
     if (lookup) {
       const { hash, normalizedAddress } = addressKey(`${HOME.address_line1}, ${HOME.city}, ${HOME.state}, ${HOME.zip}`);

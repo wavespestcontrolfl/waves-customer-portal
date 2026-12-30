@@ -45,7 +45,8 @@ function DateWarning({ bid }) {
         : "A later email may have changed the date. Check the emails below, then type or confirm the date."}</div>
     );
   }
-  return bid.due_confirmed ? null : <div className="text-warn-fg">No reminders until the due date is confirmed.</div>;
+  const reminds = bid.due_confirmed || (bid.status === "bid" && bid.due_at);
+  return reminds ? null : <div className="text-warn-fg">No reminders until the due date is confirmed.</div>;
 }
 
 export function BidSummary({ bid, headingRef, onClose }) {

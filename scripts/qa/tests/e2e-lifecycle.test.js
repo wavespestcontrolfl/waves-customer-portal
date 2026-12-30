@@ -43,6 +43,8 @@ async function runHarness(t, { seedOnly = false, built = false, pageFails = fals
     }) },
     './fixtures': { fixtureIdentity: () => ({ runId: 'fixture' }),
       seed: async () => { events.push('seeded'); }, cleanup: async () => {} },
+    // Noon, so a harness test never waits for a run to clear midnight.
+    '../../server/utils/datetime-et': { addETDays: (date) => date, startOfETDay: (date) => new Date(date.getTime() + 12 * 60 * 60 * 1000) },
     knex: () => ({ destroy: async () => { events.push('database-closed'); } }),
     'node:child_process': { spawn: (command, args, options) => {
       if (command !== 'npm') {
