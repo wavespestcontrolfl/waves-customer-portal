@@ -9,9 +9,12 @@ const { currentStockOutlook } = require('./procurement/stock-outlook');
 const { convertInventoryQuantity, normalizeInventoryUnit } = require('./inventory-units');
 
 const refuse = (message) => Object.assign(new Error(message), { statusCode: 400, code: 'invalid_truck_limit', isOperational: true });
-// None is none in any unit; the conversion has no answer for it.
-const inStockUnit = (quantity, unit, product) => (Number(quantity) === 0 || normalizeInventoryUnit(unit) === normalizeInventoryUnit(product.inventory_unit)
-  ? Number(quantity) : convertInventoryQuantity(Number(quantity), unit, product.inventory_unit));
+// To four decimals, as a truck's amount is kept. None is none in any unit; the conversion has no answer for it.
+const inStockUnit = (quantity, unit, product) => {
+  const same = Number(quantity) === 0 || normalizeInventoryUnit(unit) === normalizeInventoryUnit(product.inventory_unit);
+  const amount = same ? Number(quantity) : convertInventoryQuantity(Number(quantity), unit, product.inventory_unit);
+  return amount == null ? null : Number(amount.toFixed(4));
+};
 
 async function typedMarks(conn, products) {
   const rows = await conn('truck_stock_limits').whereIn('product_id', products.map((product) => product.id)).select('technician_id', 'product_id', 'low_at', 'unit');
@@ -25,7 +28,7 @@ const isKept = (product, truck) => truck.amount > 0 || Boolean(truck.countedAt |
 function withMark(truck, product, typed, booked) {
   const typedLowAt = typed ? inStockUnit(typed.low_at, typed.unit, product) : null;
   const need = booked ? inStockUnit(booked.need, booked.unit, product) : null;
-  const suggestedLowAt = need > 0 ? Number(need.toFixed(4)) : null; // as the stock is kept
+  const suggestedLowAt = need > 0 ? need : null;
   const lowAt = typedLowAt ?? suggestedLowAt;
   const held = booked?.held == null ? 0 : inStockUnit(booked.held, booked.unit, product) ?? 0;
   const has = typedLowAt == null ? Math.max(truck.amount, held) : truck.amount;

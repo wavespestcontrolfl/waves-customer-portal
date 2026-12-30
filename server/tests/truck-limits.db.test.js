@@ -128,6 +128,11 @@ postgres('each truck on its own', () => {
     expect((await marks())[1]).toMatchObject({ amount: 0.5, lowAt: 1, low: true });
     await trx('truck_stock_limits').insert({ technician_id: alex, product_id: product, low_at: 0, unit: 'fl_oz' });
     expect((await marks())[1]).toMatchObject({ amount: 0.5, typedLowAt: 0, lowAt: 0, low: false }); // zero, as the office typed it
+    // Compared at the four decimals an amount is kept to.
+    await trx('truck_stock_limits').where({ product_id: product }).update({ low_at: 64.003 });
+    expect((await marks())[1]).toMatchObject({ amount: 0.5, lowAt: 0.5, low: true });
+    await trx('truck_stock_limits').where({ product_id: product }).update({ low_at: 63.997 });
+    expect((await marks())[1]).toMatchObject({ amount: 0.5, lowAt: 0.5, low: true });
   });
 
   test('the office types a mark over the suggested one, and clears it again', async () => {
@@ -263,6 +268,11 @@ postgres('each truck on its own', () => {
     await start();
     await moveBetweenTrucks(ids['Tekko Pro IGR'], { fromTechnicianId: sam, toTechnicianId: alex, quantity: 20 }, { actorId: sam });
     expect(await selected()).toEqual(['Tekko Pro IGR']);
+    // The close-out form opens on the one the card names.
+    const { resolveCompletionProductDefaults } = require('../services/completion-product-defaults');
+    const opened = (await resolveCompletionProductDefaults({ db: trx, serviceId: id })).products.map((opens) => opens.id);
+    expect(opened).toContain(ids['Tekko Pro IGR']);
+    expect(opened).not.toContain(ids['Gentrol IGR']);
   });
 
   test("a lawn plan's short product names no company amount once there are two trucks", async () => {
