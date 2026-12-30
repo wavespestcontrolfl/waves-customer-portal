@@ -18,7 +18,7 @@ describe('shopify variantsFromShopify', () => {
       { id: 111, title: '1 Gallon', price: 4450, available: true },
       { id: 222, title: '1 Pint', price: 3500, available: true },
     ] });
-    expect(pickVariantOffer(v, { targetOz: 128 })).toMatchObject({ price: 44.5, quantity: '1 Gallon', variantId: 111 });
+    expect(pickVariantOffer(v, { target: { per: 'oz', amount: 128 } })).toMatchObject({ price: 44.5, quantity: '1 Gallon', variantId: 111 });
   });
   test('single "Default Title" variant borrows the size from the product title', () => {
     const data = { title: 'Dominion 2L - 27.5 oz', variants: [{ title: 'Default Title', price: 5999, available: true }] };
@@ -26,7 +26,7 @@ describe('shopify variantsFromShopify', () => {
   });
   test('feeds pickVariantOffer end-to-end (Bifen 1 gallon)', () => {
     const v = variantsFromShopify({ title: 'Bifen 7.9F', variants: [{ title: '1 Gallon', price: 4450, available: true }, { title: '1 Pint', price: 3500, available: true }] });
-    expect(pickVariantOffer(v, { targetOz: 128 })).toMatchObject({ price: 44.5, quantity: '1 Gallon' });
+    expect(pickVariantOffer(v, { target: { per: 'oz', amount: 128 } })).toMatchObject({ price: 44.5, quantity: '1 Gallon' });
   });
 });
 

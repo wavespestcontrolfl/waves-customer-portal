@@ -8,7 +8,7 @@ import {
   Badge,
   Button,
   Card,
-  Checkbox,
+  SwitchRow,
   Dialog,
   DialogBody,
   DialogFooter, DialogHeader,
@@ -3259,28 +3259,7 @@ function SendInvoiceModal({
               />
             </div>
 
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                marginTop: 18,
-                cursor: "pointer",
-              }}
-              className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-            >
-              <Checkbox
-                id={`invoice-recipient-override-${invoice.id}`}
-                name="invoice_recipient_override"
-                checked={useOverride}
-                onChange={(e) => {
-                  setUseOverride(e.target.checked);
-                  if (!e.target.checked) setSaveAsDefault(false);
-                }}
-                disabled={sending}
-              />
-              Send invoice email to someone else
-            </label>
+            <SwitchRow label="Send invoice email to someone else" checked={useOverride} disabled={sending} onChange={(on) => { setUseOverride(on); if (!on) setSaveAsDefault(false); }} />
 
             {useOverride && (
               <div
@@ -3321,31 +3300,7 @@ function SendInvoiceModal({
             )}
 
             {useOverride && (
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: 10,
-                  marginTop: 12,
-                  lineHeight: 1.45,
-                  cursor: "pointer",
-                }}
-                className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-              >
-                <Checkbox
-                  id={`invoice-recipient-save-${invoice.id}`}
-                  name="invoice_recipient_save_default"
-                  checked={saveAsDefault}
-                  onChange={(e) => setSaveAsDefault(e.target.checked)}
-                  style={{
-                    marginTop: 2,
-                  }}
-                  disabled={sending}
-                />
-                <span>
-                  Save as this customer's billing recipient for future invoices
-                </span>
-              </label>
+              <SwitchRow label="Save as this customer's billing recipient for future invoices" checked={saveAsDefault} disabled={sending} onChange={setSaveAsDefault} />
             )}
 
             {ccOffered && (
@@ -3583,7 +3538,6 @@ function SendReceiptModal({
           Invoice #{invoice.invoice_number} · {fmtMoney(invoice.total)} ·{" "}
           {invoice.first_name} {invoice.last_name}
         </div>
-        <NoteField label="Note in the email (optional)" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending || !emailOn} />
         {recipientLookupError && (
           <div
             style={{
@@ -3598,72 +3552,11 @@ function SendReceiptModal({
             contact, which may not be the one shown below.
           </div>
         )}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
-            marginBottom: 8,
-          }}
-        >
-          {" "}
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              cursor: emailReady ? "pointer" : "not-allowed",
-              opacity: emailReady ? 1 : 0.5,
-            }}
-            className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-          >
-            {" "}
-            <Checkbox
-              checked={emailOn}
-              onChange={(e) => setSendEmail(e.target.checked)}
-              disabled={sending || !emailReady}
-            />{" "}
-            <span className="text-ui-body text-zinc-900">
-              Email{" "}
-              {recipientsLoading ? (
-                <span className="text-ink-secondary">· loading recipient</span>
-              ) : receiptEmail ? (
-                <span className="text-ink-secondary">
-                  · {receiptEmail} · {contactRoleLabel(receiptEmailRole)}
-                </span>
-              ) : (
-                <span className="text-ink-secondary">· no email on file</span>
-              )}
-            </span>{" "}
-          </label>{" "}
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              cursor:
-                hasPhone && !recipientsLoading ? "pointer" : "not-allowed",
-              opacity: hasPhone && !recipientsLoading ? 1 : 0.5,
-            }}
-            className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-          >
-            {" "}
-            <Checkbox
-              checked={sendSms && hasPhone}
-              onChange={(e) => setSendSms(e.target.checked)}
-              disabled={sending || !hasPhone || recipientsLoading}
-            />{" "}
-            <span className="text-ui-body text-zinc-900">
-              SMS{" "}
-              {recipientsLoading ? (
-                <span className="text-ink-secondary">· loading recipient</span>
-              ) : receiptPhone ? (
-                <span className="text-ink-secondary">· {formatPhone(receiptPhone)}</span>
-              ) : (
-                <span className="text-ink-secondary">· no phone on file</span>
-              )}
-            </span>{" "}
-          </label>{" "}
+        <div>
+          <SwitchRow label="Email" detail={recipientsLoading ? "Loading" : receiptEmail ? `${receiptEmail} · ${contactRoleLabel(receiptEmailRole)}` : "No email on file"} checked={emailOn} disabled={sending || !emailReady} onChange={setSendEmail}>
+            {emailOn && <NoteField label="Note in the email (optional)" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending} />}
+          </SwitchRow>
+          <SwitchRow label="Text" detail={recipientsLoading ? "Loading" : receiptPhone ? formatPhone(receiptPhone) : "No phone on file"} checked={sendSms && hasPhone} disabled={sending || !hasPhone || recipientsLoading} onChange={setSendSms} />
         </div>
         {invoice.receipt_sent_at && (
           <div
@@ -3866,23 +3759,7 @@ function ApplyCreditModal({
               </div>
             ) : (
               <>
-                <label
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 10,
-                    marginBottom: 16,
-                    cursor: "pointer",
-                  }}
-                  className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-                >
-                  <Checkbox
-                    checked={waiveSetupFee}
-                    onChange={(e) => setWaiveSetupFee(e.target.checked)}
-                    disabled={saving}
-                  />
-                  <span className="text-ui-body text-zinc-900">Record the setup fee as waived</span>
-                </label>
+                <SwitchRow label="Record the setup fee as waived" checked={waiveSetupFee} disabled={saving} onChange={setWaiveSetupFee} />
 
                 <NoteField value={note} onChange={setNote} disabled={saving} />
 
@@ -4152,57 +4029,7 @@ function RecordPaymentModal({
             contact, which may not be the one shown below.
           </div>
         )}
-        {!isPart && (
-        <label
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            cursor:
-              hasContact && !recipientsLoading ? "pointer" : "not-allowed",
-            opacity: hasContact && !recipientsLoading ? 1 : 0.5,
-          }}
-          className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-        >
-          {" "}
-          <Checkbox
-            checked={sendReceipt && hasContact}
-            onChange={(e) => setSendReceipt(e.target.checked)}
-            disabled={saving || !hasContact || recipientsLoading}
-          />{" "}
-          <span className="text-ui-body text-zinc-900">
-            Send receipt now
-            {recipientsLoading ? (
-              <span
-                style={{
-                  marginLeft: 6,
-                }}
-                className="text-ink-secondary"
-              >
-                · loading recipients
-              </span>
-            ) : hasContact ? (
-              <span
-                style={{
-                  marginLeft: 6,
-                }}
-                className="text-ink-secondary"
-              >
-                · {receiptChannels.join(" + ")}
-              </span>
-            ) : (
-              <span
-                style={{
-                  marginLeft: 6,
-                }}
-                className="text-ink-secondary"
-              >
-                · no email or phone on file
-              </span>
-            )}
-          </span>{" "}
-        </label>
-        )}
+        {!isPart && <SwitchRow label="Send receipt now" detail={recipientsLoading ? "Loading" : hasContact ? receiptChannels.join(" + ") : "No email or phone on file"} checked={sendReceipt && hasContact} disabled={saving || !hasContact || recipientsLoading} onChange={setSendReceipt} />}
         <div
           style={{
             marginTop: 14,
@@ -7495,28 +7322,7 @@ function CreateInvoice({
                     label: "Line items",
                   },
                 ].map(({ key, label }) => (
-                  <label
-                    key={key}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      cursor: "pointer",
-                    }}
-                    className="ui-choice-label flex items-center gap-2 text-ui-body text-zinc-900"
-                  >
-                    <Checkbox
-                      checked={aiSources[key]}
-                      onChange={(e) =>
-                        setAiSources((prev) => ({
-                          ...prev,
-                          [key]: e.target.checked,
-                        }))
-                      }
-                      disabled={builderBusy}
-                    />
-                    {label}
-                  </label>
+                  <SwitchRow key={key} label={label} checked={aiSources[key]} disabled={builderBusy} onChange={(on) => setAiSources((prev) => ({ ...prev, [key]: on }))} />
                 ))}
               </div>
             )}
@@ -7680,22 +7486,9 @@ function CreateInvoice({
               }}
             >
               {" "}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  marginBottom: requestReview ? 8 : 0,
-                }}
-              >
+              <div>
                 {" "}
-                <Checkbox
-                  checked={requestReview}
-                  onChange={(e) => setRequestReview(e.target.checked)}
-                  id="review-toggle"
-                  label="Send review request"
-                  disabled={builderBusy || sendTiming === "draft"}
-                />{" "}
+                <SwitchRow label="Send review request" checked={requestReview} disabled={builderBusy || sendTiming === "draft"} onChange={setRequestReview} />{" "}
               </div>
               {requestReview && (
                 <div

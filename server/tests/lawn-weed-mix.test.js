@@ -10,7 +10,7 @@ jest.mock('../services/fawn-weather', () => ({ getCurrent: jest.fn() }));
 const engine = require('../services/waveguard-plan-engine');
 const { resolvePropertyCoordinates } = require('../services/property-coordinates');
 const { getCurrent } = require('../services/fawn-weather');
-const { SURFACTANT_MAX_TEMP_F, weedMixGroup, buildWeedMix, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf } = require('../services/lawn-weed-mix');
+const { SURFACTANT_MAX_TEMP_F, weedMixGroup, buildWeedMix, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf, recordedStrength } = require('../services/lawn-weed-mix');
 
 const LEAD = 'p-lead';
 const CERT = 'p-member';
@@ -417,4 +417,33 @@ test('a one-time weed visit taps in the lead and the surfactant; the other membe
   ];
   expect(goToAddOns(all).map((item) => item.product.id)).toEqual(['a', 'w']);
   expect(goToAddOns([all[0]])).toEqual([all[0]]);
+});
+
+// Dec 30 2026: spot sprays were saved with their amount and gallons but no rate, so the application record had no strength.
+describe('recordedStrength: the rate a product line goes on the record with', () => {
+  const line = (over) => ({ productId: 'p-1', totalAmount: 0.602, sprayedGallons: 0.5, ...over });
+  test('an amount and the gallons it went in give the strength', () => {
+    expect(recordedStrength(line(), { amount: 0.602, unit: 'g' })).toEqual({ application_rate: 1.204, rate_unit: 'g/gal' });
+    expect(recordedStrength(line({ sprayedGallons: '4' }), { amount: 1.6, unit: 'fl_oz' })).toEqual({ application_rate: 0.4, rate_unit: 'fl_oz/gal' });
+  });
+  test('a rate that was sent stands', () => {
+    expect(recordedStrength(line({ rate: '10', rateUnit: 'g/gal' }), { amount: 0.602, unit: 'g' })).toEqual({ application_rate: 10, rate_unit: 'g/gal' });
+  });
+  test('nothing is guessed: no gallons, no amount, a measured area, an unusable unit or an amount over the limit', () => {
+    const none = { application_rate: null, rate_unit: null };
+    expect(recordedStrength(line({ sprayedGallons: undefined }), { amount: 1, unit: 'g' })).toEqual(none);
+    expect(recordedStrength(line({ sprayedGallons: 41 }), { amount: 1, unit: 'g' })).toEqual(none);
+    expect(recordedStrength(line(), { amount: null, unit: 'g' })).toEqual(none);
+    expect(recordedStrength(line({ areaValue: 500, areaUnit: 'sqft' }), { amount: 1, unit: 'g' })).toEqual(none);
+    expect(recordedStrength(line(), { amount: 1, unit: 'each' })).toEqual(none);
+    expect(recordedStrength(line(), { amount: 9000, unit: 'g', overCeiling: true })).toEqual(none);
+    for (const sprayedGallons of [true, [1], {}, '', null]) expect(recordedStrength(line({ sprayedGallons }), { amount: 1, unit: 'g' })).toEqual(none);
+    // More than the application record's column holds.
+    expect(recordedStrength(line({ sprayedGallons: 0.001 }), { amount: 10, unit: 'g' })).toEqual(none);
+    expect(recordedStrength(line({ rateUnit: 'oz' }), { amount: null, unit: 'oz' })).toEqual({ application_rate: null, rate_unit: 'oz' });
+  });
+  test('the completion writes it', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '../services/complete-scheduled-service.js'), 'utf8');
+    expect(src).toMatch(/recordedStrength\(p, \{ amount: appliedAmount, unit: appliedAmountUnit, overCeiling \}\)/);
+  });
 });

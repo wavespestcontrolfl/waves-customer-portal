@@ -40,6 +40,27 @@ test('equipment, vehicles and products are on it, with their field names', () =>
   expect(find({ ...actor, areasOff: ['equipment'] }, { words: 'equipment' }).changes.filter((row) => row.endpoint.includes('equipment'))).toEqual([]);
 });
 
+test('only the owner says he read a promise: that tap is never open to Claude', () => {
+  expect(closed('/admin/agents/checks/7f1d/done')).toBe('own_taps');
+  expect(listed.filter((one) => one.endpoint.startsWith('/admin/agents/checks/'))).toEqual([]);
+});
+
+test('a blocked time and a hand-typed trip list the names their save reads, and a bid draft that takes files is not on it', () => {
+  const row = (key) => listed.find((one) => `${one.method} ${one.endpoint}` === key);
+  const source = (file) => require('fs').readFileSync(require.resolve(file), 'utf8');
+  const block = [...source('../routes/admin-schedule-blocks').matchAll(/req\.body\?\.(\w+)/g)].map((match) => match[1]).sort();
+  expect(row('PUT /admin/schedule/blocks/:id').fields).toEqual(block);
+  expect(row('POST /admin/schedule/blocks').fields).toEqual(block);
+  const trip = source('../services/tax-trips').match(/function tripRow\(\{([^}]*)\}/)[1].split(',').map((name) => name.trim()).sort();
+  expect(row('PATCH /admin/tax/mileage/:id').fields).toEqual(trip);
+  expect(row('POST /admin/bid-desk/:id/draft')).toBeUndefined();
+  expect(row('PUT /admin/agents/subscriptions/:id').fields).toEqual([...new Set([...source('../services/ai-subscriptions').matchAll(/body\?\.(\w+)/g)].map((match) => match[1]))].sort());
+  const bid = source('../routes/admin-bid-desk');
+  const asked = (schema) => [...bid.match(new RegExp(`const ${schema} = Joi\\.object\\(\\{([\\s\\S]*?)\\}\\)\\.unknown`))[1].matchAll(/(\w+): Joi/g)].map((match) => match[1]).sort();
+  expect(row('PATCH /admin/bid-desk/:id/draft/answer').fields).toEqual(asked('answerSchema'));
+  expect(row('POST /admin/bid-desk/:id/draft/approve').fields).toEqual(asked('approveSchema'));
+});
+
 test('a service entry can be fixed and removed, by the names its save reads', () => {
   const endpoint = '/admin/equipment-maintenance/:id/records/:recordId';
   const row = (method) => listed.find((one) => one.method === method && one.endpoint === endpoint);

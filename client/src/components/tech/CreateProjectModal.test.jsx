@@ -124,7 +124,12 @@ function renderWdoSheet(overrides = {}) {
 
 const field = (key) => document.querySelector(`#create-project-wdo_inspection-${key}`);
 const dateInput = () => document.querySelector('input[type="date"]');
-const reportNoSigns = () => answer('wdo_finding', 'None visible');
+// Every box the send would ask about is filled in, so nothing stands between the tap and the save.
+const reportNoSigns = () => {
+  answer('wdo_finding', 'None visible');
+  fireEvent.change(field('structures_inspected'), { target: { value: 'Main home' } });
+  fireEvent.change(field('inaccessible_areas'), { target: { value: 'None' } });
+};
 const signatures = () => fetch.mock.calls.filter(([url, opts]) => String(url).endsWith('/wdo-signature') && opts?.method === 'POST');
 // The office says No to the first question, so the signed report waits under the form with its ways to send.
 async function stopBeforeSending(button) {

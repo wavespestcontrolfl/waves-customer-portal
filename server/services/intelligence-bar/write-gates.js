@@ -95,7 +95,7 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
 // named here beside FULL_ACCESS_TWO_STEP_TOOL_NAMES because they use the same
 // one predicate (ibFullAccess). action-registry.js allowed() refuses them
 // without fullAccess, so no tool list offers them to another login.
-const FULL_ACCESS_READ_TOOL_NAMES = new Set(['find_admin_reads', 'read_admin_data', 'find_admin_edits', 'list_field_dev_notes', 'read_staff_document']);
+const FULL_ACCESS_READ_TOOL_NAMES = new Set(['find_admin_reads', 'read_admin_data', 'find_admin_edits', 'list_field_dev_notes', 'read_staff_document', 'get_bank_accounts', 'get_mercury_account']);
 
 // Writes with a structural preview→confirmed two-step in their executor.
 // Their no-confirmed call produces the rich preview shown to the operator.

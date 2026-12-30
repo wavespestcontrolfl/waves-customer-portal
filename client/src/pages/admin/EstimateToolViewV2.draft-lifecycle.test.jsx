@@ -39,7 +39,7 @@ describe('county-roll address block',()=>{
   await waitFor(()=>expect(committed()).toHaveLength(1));
   expect(committed()[0]).not.toHaveProperty('confirmAddress');
   expect(screen.getByRole('status',{name:'County address check'})).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('checkbox',{name:/I confirmed this address/}));
+  fireEvent.click(screen.getByRole('switch',{name:/I confirmed this address/}));
   fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
   await waitFor(()=>expect(committed()).toHaveLength(2));
   expect(committed()[1].confirmAddress).toBe(true);
@@ -92,7 +92,7 @@ describe('draft identity and reviewed version',()=>{
   fireEvent.change(screen.getByLabelText('Customer name'),{target:{value:'QA New'}});
   fireEvent.change(screen.getByLabelText('Service address'),{target:{value:'200 Example Court'}});
   fireEvent.change(screen.getByLabelText('Home Sq Ft'),{target:{value:'2000'}});
-  fireEvent.click(screen.getByRole('checkbox',{name:'Pest Control',exact:true}));
+  fireEvent.click(screen.getByRole('switch',{name:'Pest Control',exact:true}));
   fireEvent.click(screen.getByRole('button',{name:'Generate Estimate',exact:true}));
   const save=await screen.findByRole('button',{name:'Save',exact:true});fireEvent.click(save);
   expect(await screen.findByText('Lost response')).toBeInTheDocument();
@@ -126,7 +126,7 @@ describe('a lead that already has an estimate', () => {
   fireEvent.change(screen.getByLabelText('Customer name'),{target:{value:'QA Lead'}});
   fireEvent.change(screen.getByLabelText('Service address'),{target:{value:'200 Example Court'}});
   fireEvent.change(screen.getByLabelText('Home Sq Ft'),{target:{value:'2000'}});
-  fireEvent.click(screen.getByRole('checkbox',{name:'Pest Control',exact:true}));
+  fireEvent.click(screen.getByRole('switch',{name:'Pest Control',exact:true}));
   fireEvent.click(screen.getByRole('button',{name:'Generate Estimate',exact:true}));
   fireEvent.click(await screen.findByRole('button',{name:'Save',exact:true}));
   return creates;
@@ -269,8 +269,8 @@ describe('automated draft service prefill (null inputs)', () => {
     renderEditor({ editEstimateId: source.id });
     await screen.findByDisplayValue('QA Contact');
     expect(screen.getByText('Recurring Lawn Care')).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'Lawn Care', exact: true })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Lawn Care', exact: true })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).not.toBeChecked();
   });
 
   it('starts from the price the AI draft raised, so the first save keeps it', async () => {
@@ -298,7 +298,7 @@ describe('automated draft service prefill (null inputs)', () => {
     };
     renderEditor({ editEstimateId: source.id });
     await screen.findByDisplayValue('QA Contact');
-    expect(screen.getByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'One-Time Lawn Care Service', exact: true })).toBeChecked();
     expect(screen.getByRole('button', { name: 'Insects' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('The customer picked Insects.')).toBeInTheDocument();
     expect(screen.queryByText('Pick a treatment to get the price.')).not.toBeInTheDocument();
@@ -308,7 +308,7 @@ describe('automated draft service prefill (null inputs)', () => {
     currentSource = { ...structuredClone(source), inputs: null, result: null, engineRequest: null, serviceInterest: 'One-Time Lawn Care', draftRequestedServices: { svcOnetimeLawn: true } };
     renderEditor({ editEstimateId: source.id });
     await screen.findByDisplayValue('QA Contact');
-    expect(screen.getByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'One-Time Lawn Care Service', exact: true })).toBeChecked();
     for (const name of ['Weeds', 'Fertilizer', 'Insects', 'Fungus']) expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByText('Pick a treatment to get the price.')).toBeInTheDocument();
   });
@@ -319,7 +319,7 @@ describe('automated draft service prefill (null inputs)', () => {
     currentSource.inputs = { ...currentSource.inputs, svcOnetimeLawn: false, otLawnType: 'FERT' };
     renderEditor({ editEstimateId: source.id });
     await screen.findByDisplayValue('QA Contact');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true }));
+    fireEvent.click(screen.getByRole('switch', { name: 'One-Time Lawn Care Service', exact: true }));
     expect(screen.getByText('Pick a treatment to get the price.')).toBeInTheDocument();
     for (const name of ['Weeds', 'Fertilizer', 'Insects', 'Fungus']) expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
     // No price is asked of the server before the pick.
@@ -339,7 +339,7 @@ describe('automated draft service prefill (null inputs)', () => {
 
   it('starting an estimate from a lead selects the treatment that customer picked', async () => {
     renderEditor({ initialLeadId: 'synthetic-lead', initialCustomerName: 'Dana Sample', initialServiceInterest: 'One-Time Lawn Insect Control' });
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'One-Time Lawn Care Service', exact: true }));
     expect(screen.getByRole('button', { name: 'Insects' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -368,7 +368,7 @@ describe('automated draft service prefill (null inputs)', () => {
       draftRequestedServices: { svcRodentDeadAnimal: true, deadAnimalSanitation: true },
     };
     renderEditor({ editEstimateId: 'dead-rodent-draft' });
-    expect(await screen.findByRole('checkbox', { name: 'Add light sanitation (up to 300 sq ft)' })).toBeChecked();
+    expect(await screen.findByRole('switch', { name: 'Add light sanitation (up to 300 sq ft)' })).toBeChecked();
   });
 
   it('ignores draftRequestedServices when builder inputs were already saved', async () => {
@@ -379,7 +379,7 @@ describe('automated draft service prefill (null inputs)', () => {
     };
     renderEditor({ editEstimateId: source.id });
     await screen.findByDisplayValue('QA Contact');
-    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Lawn Care', exact: true })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Lawn Care', exact: true })).not.toBeChecked();
   });
 });

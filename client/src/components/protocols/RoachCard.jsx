@@ -11,7 +11,7 @@ import { formatETDateOnly } from "../../lib/timezone";
 import ProductPhoto from "../ProductPhoto";
 import { useEquipmentSteps } from "../schedule/EquipmentSection";
 import { Button, Tab, TabList, Tabs } from "../ui";
-import SheetRows, { OpenRow, RowCard } from "./SheetRows";
+import SheetRows, { EitherRow, OpenRow, RowCard } from "./SheetRows";
 
 const DRY = "Stay out until the spray is dry, pets too";
 const NO_BAIT_ON_SPRAY = "On anything sprayed or just cleaned";
@@ -29,8 +29,10 @@ function Bring({ kind, gear, antapex, regulators, gel, layer }) {
   const vehicle = kind === "vehicle";
   return <>
     <RowCard title={kind === "followup" ? "Spray, if you find roaches" : "Spray"}>
-      <Piece of={gear.bg_sprayer} note="1 gal" onOpen={opens("bg_sprayer", gear.bg_sprayer.name)} />
-      <Piece of={gear.handheld_sprayer} note="Instead of the B&G" />
+      <EitherRow title="Sprayer" tools={[
+        { key: "bg_sprayer", ...gear.bg_sprayer, note: "1 gal", onOpen: opens("bg_sprayer", gear.bg_sprayer.name) },
+        { key: "handheld_sprayer", ...gear.handheld_sprayer },
+      ]} />
       <Piece of={gear.antapex_cup} />
       <Product of={antapex} />
       {regulators.map((product) => <Product key={product.name} of={product} note={product.backup ? "Only if out of Gentrol" : undefined} />)}

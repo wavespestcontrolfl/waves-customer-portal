@@ -84,7 +84,7 @@ describe("DiscountsSection", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Summer 25" },
     });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Military" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Military" }));
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     await waitFor(() =>

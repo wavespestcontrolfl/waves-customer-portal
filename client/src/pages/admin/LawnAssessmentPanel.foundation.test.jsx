@@ -180,7 +180,7 @@ it("uses field-size shared controls for turf profile editing and preserves save 
     view.container.querySelector('[data-ui-density="touch"]'),
   ).toBeInTheDocument();
   expect(
-    [...view.container.querySelectorAll("button")].every((button) =>
+    [...view.container.querySelectorAll("button:not([role=switch])")].every((button) =>
       button.classList.contains("ui-control"),
     ),
   ).toBe(true);

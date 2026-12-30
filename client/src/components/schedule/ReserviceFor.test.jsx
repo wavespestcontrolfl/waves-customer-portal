@@ -21,9 +21,9 @@ it('lists the visits that fit, none chosen, and saves the office\'s pick with on
   expect(await screen.findByText('Nov 3 · Monthly Pest Control')).toBeInTheDocument();
   expect(screen.getByText('Pat Sample')).toBeInTheDocument();
   expect(screen.getByText('No technician')).toBeInTheDocument();
-  screen.getAllByRole('radio').forEach((radio) => expect(radio).not.toBeChecked());
-  fireEvent.click(screen.getByRole('radio', { name: /Oct 1/ }));
-  await waitFor(() => expect(screen.getByRole('radio', { name: /Oct 1/ })).toBeChecked());
+  screen.getAllByRole('switch').forEach((radio) => expect(radio).not.toBeChecked());
+  fireEvent.click(screen.getByRole('switch', { name: /Oct 1/ }));
+  await waitFor(() => expect(screen.getByRole('switch', { name: /Oct 1/ })).toBeChecked());
   expect(fetch.mock.calls[1][0]).toContain('/admin/schedule/a/corrects-visit');
   expect(sent(1)).toEqual({ pick: 'o', stamp: ':' });
 });
@@ -31,17 +31,17 @@ it('lists the visits that fit, none chosen, and saves the office\'s pick with on
 it('None of these clears the visit the app picked', async () => {
   serve(reply({ box: { stamp: 'automatic:n', none: false, visits: [{ ...nov, picked: true }] } }), reply({ box: { stamp: 'cleared:', none: true, visits: [nov] } }));
   render(<ReserviceFor visit={RE_SERVICE} office />);
-  fireEvent.click(await screen.findByRole('radio', { name: 'None of these' }));
-  await waitFor(() => expect(screen.getByRole('radio', { name: 'None of these' })).toBeChecked());
+  fireEvent.click(await screen.findByRole('switch', { name: 'None of these' }));
+  await waitFor(() => expect(screen.getByRole('switch', { name: 'None of these' })).toBeChecked());
   expect(sent(1)).toEqual({ pick: null, stamp: 'automatic:n' });
 });
 
 it('a refused pick says so and shows the list as it is now; nothing to pick shows no box', async () => {
   serve(reply({ box: open }), reply({ error: 'This visit changed. Check it and try again.' }, false), reply({ box: { ...open, visits: [{ ...nov, picked: true }] } }));
   const { unmount } = render(<ReserviceFor visit={RE_SERVICE} office />);
-  fireEvent.click(await screen.findByRole('radio', { name: /Oct 1/ }));
+  fireEvent.click(await screen.findByRole('switch', { name: /Oct 1/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('This visit changed. Check it and try again.');
-  await waitFor(() => expect(screen.getByRole('radio', { name: /Nov 3/ })).toBeChecked());
+  await waitFor(() => expect(screen.getByRole('switch', { name: /Nov 3/ })).toBeChecked());
   unmount();
   serve(reply({ box: null }));
   const { container } = render(<ReserviceFor visit={RE_SERVICE} office />);

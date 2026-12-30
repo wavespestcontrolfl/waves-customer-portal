@@ -129,6 +129,19 @@ describe("PropertyLookupResult — building-permit estimate for an unassessed pa
     expect(screen.getByText("2")).toBeInTheDocument();
   });
 
+  it("names the permit, not the web page, when the permit size replaced a web size", () => {
+    renderPanel({
+      profile: {
+        ...PERMIT_PROFILE, homeSqFt: 2314, homeSizeChoice: { basis: "permit", webSqft: 3000 },
+        propertyDataQuality: { missingCriticalFields: [] },
+        fieldEvidence: { squareFootage: { value: 2314, sourceType: "permit", sourceLabel: "Building permit", winningSource: null, fieldVerify: true } },
+      },
+      form: { homeSqFt: "2314" },
+    });
+    expect(screen.getAllByText("From building permit").length).toBe(2);
+    expect(screen.getByText(/BLD2503-01234, issued Mar 2025: 2,314 sq ft conditioned/)).toBeInTheDocument();
+  });
+
   it("omits the under-roof and stories parts when the permit lacks them", () => {
     renderPanel({
       profile: { ...VACANT_PROFILE, permitBuildingFacts: { ...PERMIT_FACTS, underRoofSqft: null, stories: null } },

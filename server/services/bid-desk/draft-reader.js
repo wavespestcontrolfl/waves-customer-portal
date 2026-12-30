@@ -18,6 +18,7 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const READ_BUDGET_MS = 9 * 60 * 1000;
 const FIRST_MODEL_MS = 5.5 * 60 * 1000;
 const MAX_OUTPUT_TOKENS = 16000;
+const MAX_SECTIONS = 40;
 const NOT_BOOKED = 'This bid was not read by itself. Tap Draft to read it.';
 
 const KINDS = ['fact', 'document', 'reference', 'price', 'narrative', 'signature', 'tax_id', 'other'];
@@ -43,6 +44,7 @@ const SCHEMA = object({
       count: { type: 'integer' },
       limits: { type: 'array', items: object({ key: { type: 'string', enum: catalog.LIMIT_KEYS }, dollars: { type: 'integer' } }) },
       draft: text,
+      section: { type: 'integer' },
       ...where,
     }),
   },
@@ -50,6 +52,10 @@ const SCHEMA = object({
     type: 'array',
     items: object({ kind: { type: 'string', enum: RULE_KINDS }, label: text, value: text, required: { type: 'boolean' }, ...where }),
   },
+  packet: object({
+    sections: { type: 'array', items: object({ title: text, asks: text, points: text, signed: { type: 'boolean' }, ...where }) },
+    separate_price: { type: 'boolean' },
+  }),
   scope: object({
     client_name: text,
     sites: {
@@ -79,8 +85,14 @@ ${catalog.ITEMS.filter((item) => item.kind !== 'reference').map((item) => `  ${i
 - count: how many are asked for, or 1.
 - limits: for insurance only, every dollar limit the bidder must carry. When it must carry statutory workers' compensation and an exemption is not accepted, add workersComp with dollars 0; when an exemption is accepted, leave workersComp out.
 - draft: for a narrative only. Write the answer in "we" form, in short plain sentences, promising only the work these documents require. Never state a fact about the company (its size, history, licenses, products, equipment or past work); you do not know any. Otherwise "".
-rules: due date, required or optional site visit, questions deadline, who may be contacted, how to turn it in, how the winner is picked, contract length and renewals, bonds, and anything else that gets a bid thrown out. value is short: a date and time exactly as written, or at most 12 words. required is true only when missing it gets the bid rejected.
-A later addendum replaces what an earlier document says: list only the rule that now applies, with the addendum's page.
+- section: the place in packet.sections of the section this belongs in, counting from 1, or 0.
+packet: how the documents say the proposal must be put together.
+- sections: only when the documents set the order or the parts of a written proposal. One entry for each part, in their order, with an addendum's changes made. Leave out the title page and the table of contents. A form with blanks to fill in is not a set of sections. Otherwise [].
+- title: their name for the part, without its number, at most 8 words. asks: what must be in it, at most 25 words. points: its score exactly as written, such as "20", or "".
+- signed: true only for a letter or a statement the bidder must sign.
+- separate_price: true only when the documents say prices go in their own file or envelope, or must be kept out of the proposal.
+rules: due date, required or optional site visit, questions deadline, who may be contacted, how to turn it in, how the winner is picked, contract length and renewals, bonds, whether each property needs its own proposal or price, and anything else that gets a bid thrown out. value is short: a date and time exactly as written, or at most 12 words. required is true only when missing it gets the bid rejected.
+A later addendum replaces what an earlier document says: list only the rule that now applies, with the addendum's page. When the bidder must acknowledge addenda, list one signature requirement for each addendum you are given, named by its number and date.
 document is the file's number from the list you are given; page is the page's place in that PDF, counting its first page as 1, never the printed page number. quote is the exact words that show it, at most 25 words. Leave out anything you cannot quote.
 
 scope: the work asked for. A number that is not written is null: never estimate it or work it out from another one.
@@ -191,9 +203,27 @@ function scopeOf(scope) {
   };
 }
 
+// The parts of the proposal in the agency's order (packet-proposal.js lays them out) and whether prices go apart, or null
+// when the documents say neither.
+function packetPlan(packet, documents) {
+  const parts = (packet?.sections || []).slice(0, MAX_SECTIONS).map((part, index) => ({
+    number: index + 1, title: clean(part.title, 120), asks: clean(part.asks, 200), points: clean(part.points, 20), signed: part.signed, ...placeOf(part, documents),
+  }));
+  const sections = parts.filter((part) => part.title);
+  return sections.length || packet?.separate_price ? { sections, separate_price: packet.separate_price } : null;
+}
+
+// A part nothing was listed for still has to be written, so it is asked for by its own name and cannot go out blank.
+const unasked = (plan, requirements) => (plan?.sections || []).filter(({ number }) => !requirements.some((req) => req.section === number))
+  .map(({ number, title, asks, document, page, quote }) => ({
+    id: idOf({ kind: 'narrative', kit_key: null, label: title, detail: asks }), kind: 'narrative', kit_key: null, label: title, detail: asks, count: 1, limits: [], draft: '', section: number, document, page, quote,
+  }));
+
 /** The model's reply as the row stores it. Pure: bad pages, repeats, tax IDs and unquoted numbers are dropped here. */
 function normalize(reply, documents) {
   const quoted = new Set([...reply.requirements, ...reply.rules].flatMap((entry) => numbersIn(entry.quote)));
+  const plan = packetPlan(reply.packet, documents);
+  const parts = new Set((plan?.sections || []).map((part) => part.number));
   const requirements = new Map();
   for (const entry of reply.requirements) {
     const label = clean(entry.label, 120);
@@ -204,14 +234,15 @@ function normalize(reply, documents) {
     const place = placeOf(entry, documents);
     const req = {
       id, kind, kit_key: kitKey, label, detail, count: Math.min(Math.max(entry.count || 1, 1), 20),
-      limits: entry.limits.filter((limit) => limit.dollars > 0 || limit.key === 'workersComp').map((limit) => ({ ...limit, document: place.document, page: place.page })), draft: safeDraft(entry, quoted), ...place,
+      limits: entry.limits.filter((limit) => limit.dollars > 0 || limit.key === 'workersComp').map((limit) => ({ ...limit, document: place.document, page: place.page })), draft: safeDraft(entry, quoted), ...(parts.has(entry.section) ? { section: entry.section } : {}), ...place,
     };
     requirements.set(id, requirements.has(id) ? merged(requirements.get(id), req) : req);
   }
+  for (const req of unasked(plan, [...requirements.values()])) if (!requirements.has(req.id)) requirements.set(req.id, req);
   const rules = reply.rules
     .map((entry) => ({ kind: entry.kind, label: clean(entry.label, 120), value: clean(entry.value, 300), required: entry.required, ...placeOf(entry, documents) }))
     .filter((rule) => rule.label && rule.value);
-  return { documents: documents.map(({ name, pages, words, attachment_ids: ids }) => ({ name, pages, attachment_ids: ids || [], ...(words ? { words } : {}) })), requirements: [...requirements.values()], rules, scope: scopeOf(reply.scope) };
+  return { documents: documents.map(({ name, pages, words, attachment_ids: ids }) => ({ name, pages, attachment_ids: ids || [], ...(words ? { words } : {}) })), requirements: [...requirements.values()], rules, scope: scopeOf(reply.scope), ...(plan ? { packet: plan } : {}) };
 }
 
 function rejectReply({ json }) {

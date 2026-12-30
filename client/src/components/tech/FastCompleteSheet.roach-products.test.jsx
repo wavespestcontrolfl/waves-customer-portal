@@ -284,6 +284,16 @@ describe('fire ant, and bee and wasp visits, on the same lines', () => {
     expect(sent.antapex).not.toHaveProperty('rate');
   });
 
+  test('an amount typed over the gallons keeps the strength shown on the line', async () => {
+    const sheet = await openVisit('wasp', { cardRates: [{ id: 'antapex', cardStartRate: 10 }] });
+    tapProduct(ANTAPEX);
+    tapGallons(ANTAPEX, '½');
+    expect(within(productLine(ANTAPEX)).getByText(/10 g per gallon/)).toBeTruthy();
+    fireEvent.change(amountIn(productLine(ANTAPEX)), { target: { value: '7' } });
+    const sent = await sentProducts(sheet);
+    expect(sent.antapex).toMatchObject({ totalAmount: 7, amountUnit: 'g', rate: 10, rateUnit: 'g/gal' });
+  });
+
   test('a nest product is recorded at the strength picked on the mix sheet', async () => {
     const sheet = await openVisit('wasp', { mixed: { antapex: { label: 'Medium', amount: 20, unit: 'g', per: 'gallon' } } });
     tapProduct(ANTAPEX);

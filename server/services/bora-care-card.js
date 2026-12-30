@@ -17,7 +17,7 @@ const PICTURES = {
   product: 'Bora-Care', bg: 'B&G 1 gal sprayer N124-S', remote: 'Briidea 12V wireless sprayer remote', cable: 'bfxm-sae-extension-cable-10-awg', bucket: 'epackagesupply-5-gal-bucket-with-screw-on-lid',
   drill: 'Milwaukee M18 drill driver', mixer: 'LEVEL5 paint and mud mixer 13 in drill attachment', gloves: 'flocked nitrile gloves', goggles: 'safety goggles',
   respirator: '3M half-face respirator with pink/yellow cartridges', spillKit: 'spill-kit', light: 'Milwaukee M18 Rover work light', ladder: 'Little Giant Multi ladder 14 ft reach', probe: 'HDX 6-in-1 screwdriver (orange handle)',
-  meter: 'moisture-meter', tape: 'Stanley PowerLock 25 ft tape measure', sticker: 'termite protection notice sticker',
+  tape: 'Stanley PowerLock 25 ft tape measure', sticker: 'termite protection notice sticker',
 };
 
 const isBoraCare = ({ programKey, visitNumber }) => programKey === 'termite' && String(visitNumber) === '5';

@@ -9,7 +9,6 @@ import {
   Badge,
   Button,
   Card,
-  Checkbox,
   Field,
   Input, SearchInput,
   Select,
@@ -949,17 +948,12 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
               ))}
               </div>
               {/* Boolean history flags */}
-              <fieldset className="mb-3 mt-2 grid gap-2 border-0 p-0">
+              <fieldset className="mb-3 mt-2 border-0 p-0">
                 <legend className="mb-1 text-ui-body font-medium text-zinc-900">
                   Known pressure history
                 </legend>
                 {PRESSURE_HISTORY.map(([key, label]) => (
-                  <Checkbox
-                    key={key}
-                    label={label}
-                    checked={!!turfProfile[key]}
-                    onChange={(e) => updateProfileField(key, e.target.checked)}
-                  />
+                  <SwitchRow key={key} label={label} checked={turfProfile[key]} onChange={(on) => updateProfileField(key, on)} />
                 ))}
               </fieldset>
               {bermudaRemovalAvailable && (bermudaRemovalEligibleGrass || turfProfile.bermuda_removal === true) && (

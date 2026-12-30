@@ -28,20 +28,18 @@ const {
 } = require('../services/inventory-units');
 const { applyInventoryUnitFix, looksLiquidProduct } = require('../services/inventory-unit-review');
 const {
-  calcLandedCost,
   convertToOz,
   costLineWithBlockWeight,
   countUnitsCompatible,
-  normalizeQuantityToOz,
   packPriceChange,
   parsePackCount,
-  parsePackSize,
   packUnitPrices,
   unitPriceBreakdown,
 } = require('../services/product-costing');
 const { shippingFor } = require('../services/price-scan/shipping-rules');
 const { syncPricesToEstimator } = require('../services/price-sync');
 const { manualCostsEnabled, manualPrice, manualDelivery, manualTotal, vendorTotal, catalogAmount } = require('../services/inventory-manual-price');
+const { quantityToOz, priceCosts, lockVendorPrice, saveVendorPrice } = require('../services/vendor-price-write');
 const protocols = require('../config/protocols.json');
 const { lawnProtocols } = require('../services/lawn-program');
 const { validateRule } = require('../services/service-report/lawn-watering-rule');
@@ -150,19 +148,6 @@ router.get('/:id/label-rate-review', rateReview.get);
 router.post('/:id/label-rate-review/extract', labelExtractLimiter, rateReview.extract);
 router.post('/:id/label-rate-review/decision', rateReview.decision);
 router.post('/:id/label-rate-review/revoke', rateReview.revoke);
-
-// Robust quantity → total oz: normalizeQuantityToOz handles simple "128 oz"
-// forms; parsePackSize additionally handles supported multipack/fraction
-// forms ("4 x 30g tubes", "2 1/2 gal") so approvals don't drop sizes the
-// costing pipeline can parse (codex r3).
-function quantityToOz(quantity) {
-  const direct = normalizeQuantityToOz(quantity);
-  if (direct && direct > 0) return direct;
-  const parsed = parsePackSize(quantity);
-  if (!parsed) return null;
-  const oz = convertToOz(parsed.amount, parsed.unit);
-  return oz && oz > 0 ? Math.round(oz * 100) / 100 : null;
-}
 
 // Approvals change price/quantity, so the stored per-oz unit costs must be
 // refreshed in the same write — otherwise best-price scoring and the per-unit
@@ -2174,64 +2159,6 @@ function manualVendorDetails({ branchLocation, availability }, previous, now, ma
   return { location, stock, update };
 }
 
-function manualLandedPerOz(manualCosts, sizeOz, perOz, landed, shipping, tax) {
-  if (!sizeOz) return null;
-  // No delivery quote: keep the sticker unit price. Rounding the pack to
-  // cents first could manufacture a difference that suppresses shipping.
-  if (manualCosts && shipping == null && !Number(tax)) return perOz;
-  return Math.round(landed / sizeOz * 10000) / 10000;
-}
-
-function manualPriceCosts(price, { shippingCost, taxRate, quantity }, manualCosts) {
-  const sizeOz = quantityToOz(quantity);
-  // Stated free shipping suppresses the vendor's estimated shipping rule.
-  const enteredShipping = shippingCost === 0 ? 0 : shippingCost || null;
-  const calculate = manualCosts ? manualTotal : calcLandedCost;
-  const landed = calculate(price, shippingCost, taxRate);
-  const perOz = sizeOz ? Math.round(parseFloat(price) / sizeOz * 10000) / 10000 : null;
-  return {
-    quantity,
-    shipping_cost: enteredShipping,
-    shipping_estimate: enteredShipping,
-    tax_rate: manualCosts && taxRate === 0 ? 0 : taxRate || null,
-    landed_cost: landed,
-    unit_normalized: sizeOz ? 'oz' : null,
-    price_per_oz: perOz,
-    normalized_unit_price: perOz,
-    landed_unit_price: manualLandedPerOz(manualCosts, sizeOz, perOz, landed, enteredShipping, taxRate),
-  };
-}
-
-// Keep the optional audit snapshot on the same cost basis as the vendor row.
-async function recordManualPriceSnapshot(tx, productId, vendorId, offer, costs, url, admin) {
-  const current = await tx('vendor_pricing').where({ product_id: productId, vendor_id: vendorId }).first() || {};
-  const actor = admin || {};
-  const [snapshot] = await tx('price_snapshots').insert({
-    product_id: productId,
-    vendor_id: vendorId,
-    vendor_pricing_id: current.id || null,
-    ...offer,
-    quantity: costs.quantity,
-    uom: current.unit || null,
-    normalized_unit_price: costs.normalized_unit_price,
-    normalized_unit: costs.unit_normalized,
-    shipping_estimate: costs.shipping_estimate,
-    landed_unit_price: costs.landed_unit_price,
-    fetched_at: tx.fn.now(),
-    captured_at: tx.fn.now(),
-    confidence_score: offer.confidence_score || 0.80,
-    source_url: url || null,
-    metadata: {
-      source: 'admin_inventory_manual_price',
-      enteredBy: actor.id || actor.email || actor.name || null,
-    },
-  }).returning('id');
-  const snapshotId = snapshot?.id || snapshot;
-  if (current.id && snapshotId) {
-    await tx('vendor_pricing').where({ id: current.id }).update({ latest_snapshot_id: snapshotId });
-  }
-}
-
 router.put('/:productId/pricing', async (req, res, next) => {
   try {
     const { vendorId, url, sourceType = 'manual', vendorSku } = req.body;
@@ -2261,18 +2188,11 @@ router.put('/:productId/pricing', async (req, res, next) => {
       expires_at: req.body.expiresAt || null,
     };
     const saved = await db.transaction(async (trx) => {
-      // Product advisory lock FIRST (shared lock-order contract), and the
-      // canonical recalculation rides THIS transaction (codex GH r3-push
-      // P1): committing the vendor write before a separate recalc left a
-      // changed price beside a catalog still pointing at the old winner
-      // whenever the recalc failed.
-      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['inventory.best_price', String(productId)]);
-      const existing = await trx('vendor_pricing')
-        .where({ product_id: productId, vendor_id: vendorId }).forUpdate().first();
+      const existing = await lockVendorPrice(trx, productId, vendorId);
       const { columns, previous } = await priceListing(trx, existing, skuColumn, url, manualCosts);
       const delivery = manualCosts ? manualDelivery(req.body, previous) : req.body;
       if (!delivery) return false;
-      const fields = manualPriceCosts(price, delivery, manualCosts);
+      const fields = priceCosts(price, delivery, manualCosts);
       const { location, stock, update } = manualVendorDetails(req.body, previous, trx.fn.now(), manualCosts);
       const priceColumns = {
         ...columns,
@@ -2284,30 +2204,14 @@ router.put('/:productId/pricing', async (req, res, next) => {
         currency: 'USD',
         is_active: true,
       };
-      if (existing) {
-        await trx('vendor_pricing').where({ id: existing.id }).update({ previous_price: existing.price, ...priceColumns });
-        // A pending placeholder row (e.g. a Hermes report awaiting review) has no
-        // prior price; price_history.price is NOT NULL, so skip the old-price row.
-        if (existing.price != null) {
-          await trx('price_history').insert({ product_id: productId, vendor_id: vendorId, price: existing.price, quantity: existing.quantity, source: 'manual' });
-        }
-      } else {
-        await trx('vendor_pricing').insert({
-          product_id: productId,
-          vendor_id: vendorId,
-          ...priceColumns,
-        });
-        await trx('price_history').insert({ product_id: productId, vendor_id: vendorId, price, quantity: fields.quantity, source: 'manual' });
-      }
-      await recalcBestPrice(productId, trx);
-      // Keep the snapshot and its pointer under the product lock. A savepoint
-      // isolates older installs without the optional snapshot table.
-      try {
-        const snapshot = { ...offer, ...location, ...stock };
-        await trx.transaction((tx) => recordManualPriceSnapshot(tx, productId, vendorId, snapshot, fields, url, req.adminUser));
-      } catch (err) {
-        logger.warn('[inventory] manual price snapshot unavailable', { productId, vendorId, code: err.code });
-      }
+      const actor = req.adminUser || {};
+      await saveVendorPrice(trx, {
+        productId, vendorId, existing, columns: priceColumns, source: 'manual',
+        snapshot: {
+          ...offer, ...location, ...stock, source_url: url || null,
+          metadata: { source: 'admin_inventory_manual_price', enteredBy: actor.id || actor.email || actor.name || null },
+        },
+      });
       return true;
     });
     if (saved === false) return res.status(400).json({ error: 'Correct the shipping cost or tax rate before saving this price.' });
@@ -3510,7 +3414,7 @@ function cogsResetFor(product, unitSizeOz) {
 // The stored pair is kept to four decimals in the row's own unit
 // (unit_normalized), so it is compared as stored, with one stored step of
 // slack for a writer that rounded the half the other way.
-const SELF_WRITTEN_SOURCES = new Set(['manual', 'manual_seed']);
+const SELF_WRITTEN_SOURCES = new Set(['manual', 'manual_seed', 'price_check']); // price_check: vendor-price-write.js, which stores the same pair
 const OTHER_DELIVERY_COLUMNS = ['shipping_cost', 'hazmat_fee_estimate', 'rebate_estimate'];
 const STORED_UNIT_STEP = 0.0001;
 // Tax exemption alone says nothing about shipping. Preserve all other checks,

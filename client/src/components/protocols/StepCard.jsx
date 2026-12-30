@@ -12,8 +12,10 @@ import PretreatCard from "./PretreatCard";
 import RoachCard from "./RoachCard";
 import TermiteBaitCard from "./TermiteBaitCard";
 import TermiteFoamCard from "./TermiteFoamCard";
+import TermiteInspectionCard from "./TermiteInspectionCard";
 import TreeShrubCard from "./TreeShrubCard";
 import TrenchingCard from "./TrenchingCard";
+import WdoCard from "./WdoCard";
 
 // The step-by-step cards, by the key each has on a procedure and on an SOP (server/services/step-cards.js).
 const CARDS = {
@@ -31,6 +33,8 @@ const CARDS = {
   mosquito: MosquitoCard,
   beeWasp: BeeWaspCard,
   boraCare: BoraCareCard,
+  termiteInspection: TermiteInspectionCard,
+  wdo: WdoCard,
 };
 
 /** The key of the step card a procedure or an SOP has, or undefined. */

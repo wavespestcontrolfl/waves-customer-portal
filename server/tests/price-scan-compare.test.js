@@ -26,7 +26,7 @@ describe('price-scan compare', () => {
   test('bigger drum cheaper per oz wins on $/oz', () => {
     const r = findOpportunity(baseline, [{ price: 300, quantity: '2.5 gal', vendor: 'Drum', source_url: 'https://www.domyown.com/drum' }]);
     expect(r.isOpportunity).toBe(true);
-    expect(r.best.perOz).toBeCloseTo(0.9375, 4);
+    expect(r.best.perUnit).toBeCloseTo(0.9375, 4);
     // (1.217949 - 0.9375) * 78 ~= 21.87
     expect(r.estSavingsOnBaseline).toBeCloseTo(21.87, 1);
   });
@@ -90,18 +90,18 @@ describe('price-scan compare — delivered (landed) prices', () => {
     expect(r.baseline.landedPrice).toBe(95);
   });
 
-  test('candidates carry landedPrice + shipping; perOz stays the sticker $/oz', () => {
+  test('candidates carry landedPrice + shipping; perUnit stays the sticker $/oz', () => {
     const [c] = rankCandidates([{ price: 50, quantity: '78 oz', vendor: 'Forestry', source_url: 'https://www.forestrydistributing.com/p' }]);
     expect(c.shipping).toMatchObject({ amount: 15, basis: 'estimated' });
     expect(c.landedPrice).toBe(65);
-    expect(c.perOz).toBeCloseTo(50 / 78, 6);
-    expect(c.landedPerOz).toBeCloseTo(65 / 78, 6);
+    expect(c.perUnit).toBeCloseTo(50 / 78, 6);
+    expect(c.landedPerUnit).toBeCloseTo(65 / 78, 6);
   });
 
   test('a cheaper STICKER price that loses after shipping is NOT an opportunity', () => {
     // $90 + ~$15 est. freight = $105 delivered vs SiteOne $95 free.
     const r = findOpportunity(baseline, [{ price: 90, quantity: '78 oz', vendor: 'GCI', source_url: 'https://gciturfacademy.com/products/x' }]);
-    expect(r.best.perOz).toBeLessThan(r.baseline.perOz); // sticker looks cheaper
+    expect(r.best.perUnit).toBeLessThan(r.baseline.perUnit); // sticker looks cheaper
     expect(r.isOpportunity).toBe(false);
     expect(r.savingsPct).toBe(0);
   });

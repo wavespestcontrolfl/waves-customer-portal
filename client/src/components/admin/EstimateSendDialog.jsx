@@ -1,14 +1,13 @@
 // admin-ui-standard: v1
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ActionFeedback, Button, CloseButton, Checkbox, Field, Input, Radio, Select, UiSurface } from "../ui";
+import { ActionFeedback, Button, CloseButton, SwitchRow, Field, Input, Select, UiSurface } from "../ui";
 import useModalFocus from "../../hooks/useModalFocus";
 import { etDatetimeLocalToISO } from "../../lib/timezone";
 import { formatPhone } from "../../lib/formatPhone";
 import { isCleanSend } from "../../lib/estimateSendOutcome";
 import { adminLoginUrl } from "../../utils/admin-fetch";
 import { isBrowserOffline, offlineBlockMessage } from "../../lib/adminOfflineCore";
-import { GmailMark, PhoneMark } from "./brandMarks";
 import ProductDocsPicker from "./ProductDocsPicker";
 import FieldFindingSendSection, { closeDialogFallback, nextSyncedEdit, resolveExpectedEditVersion } from "./FieldFindingSendSection";
 
@@ -126,8 +125,12 @@ function isChannelDisabled(key, preview, allowedChannels) {
     || (key !== "sms" && !preview.customerEmail);
 }
 
+// The two switches as one way of sending. "none" is a choice too: both turned off stays off.
+const channelFor = (text, email) => (text ? (email ? "both" : "sms") : (email ? "email" : "none"));
+
 // Text and email together, or the one the customer can receive.
 function chosenChannel(picked, preview, allowedChannels) {
+  if (picked === "none") return "";
   if (picked || !preview) return picked;
   return Object.keys(CHANNEL_LABELS).find((key) => !isChannelDisabled(key, preview, allowedChannels)) || "";
 }
@@ -263,10 +266,7 @@ function OnsiteTreatTodayToggle({ preview, scheduledAt, locked, checked, onChang
   if (!preview?.onsiteAssessmentOffer?.eligible || scheduledAt) return null;
   const offer = preview.onsiteAssessmentOffer;
   return (
-    <label className="ui-choice-label flex items-start gap-3 text-14">
-      <Checkbox className="mt-1 shrink-0" disabled={locked} checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      <span>Offer to treat today as Visit 1 ({offer.serviceLabel} — live for {offer.ttlMinutes || 30} min while you are On Site; ends if you tap En Route to your next stop)</span>
-    </label>
+    <SwitchRow label="Offer to treat today as Visit 1" detail={`${offer.serviceLabel}, live for ${offer.ttlMinutes || 30} min while you are On Site; ends if you tap En Route to your next stop`} disabled={locked} checked={checked} onChange={onChange} />
   );
 }
 
@@ -274,14 +274,9 @@ function OnsiteTreatTodayToggle({ preview, scheduledAt, locked, checked, onChang
 function PhotoAssessmentToggle({ offer, locked, checked, onChange }) {
   if (!offer) return null;
   return (
-    <div>
-      <label className="ui-choice-label flex items-start gap-3 text-14">
-        {/* A grey edge while ticked: the dark theme's ticked fill matches the dialog, and this box starts ticked. */}
-        <Checkbox className="mt-1 shrink-0 checked:!border-zinc-500" disabled={locked} checked={checked} onChange={(e) => onChange(e.target.checked)} />
-        <span className="min-w-0 break-words">Show the photo assessment on the estimate page<br /><span className="text-ink-secondary">{offer.label}. Added when you confirm the send, not when you copy the link.</span></span>
-      </label>
-      <a className="ml-[35px] inline-flex items-center min-h-11 text-14 text-ink-primary underline u-focus-ring" href={`/admin/lawn-assessments?open=${offer.type}:${offer.id}`} target="_blank" rel="noopener noreferrer">Review assessment</a>
-    </div>
+    <SwitchRow label="Show the photo assessment on the estimate page" detail={`${offer.label}. Added when you confirm the send, not when you copy the link.`} disabled={locked} checked={checked} onChange={onChange}>
+      <a className="inline-flex items-center min-h-11 text-14 text-ink-primary underline u-focus-ring" href={`/admin/lawn-assessments?open=${offer.type}:${offer.id}`} target="_blank" rel="noopener noreferrer">Review assessment</a>
+    </SwitchRow>
   );
 }
 
@@ -298,10 +293,7 @@ function ServiceGuideAttachmentSection({ ccOffered, preview, locked, attachServi
   const guides = preview.availableServiceGuides;
   return (
     <div className="space-y-2">
-      <label className="ui-choice-label flex items-start gap-3 text-14">
-        <Checkbox className="mt-1 shrink-0" disabled={locked} checked={!!attachServiceGuideKey} onChange={(e) => onToggle(e.target.checked, guides[0].key)} />
-        <span>{guides.length === 1 ? `Attach ${guides[0].label} Guide PDF (no price)` : "Attach Service Guide PDF (no price)"}</span>
-      </label>
+      <SwitchRow label={guides.length === 1 ? `Attach ${guides[0].label} Guide` : "Attach a service guide"} detail="PDF, no price" disabled={locked} checked={!!attachServiceGuideKey} onChange={(on) => onToggle(on, guides[0].key)} />
       {attachServiceGuideKey && guides.length > 1 && (
         <Select aria-label="Select Service Guide PDF" disabled={locked} value={attachServiceGuideKey} onChange={(e) => onSelect(e.target.value)}>
           {guides.map((g) => <option key={g.key} value={g.key}>{g.label} Guide</option>)}
@@ -448,6 +440,7 @@ export default function EstimateSendDialog({ request, onClose }) {
     }
   }
 
+  const texting = ["sms", "both"].includes(method), emailing = ["email", "both"].includes(method);
   const locked = busy || !!attempt.current;
   const blocked = preview?.blockReason && !preview.requiresEngineReview;
   // The saved phone is a US-shaped number that can never be texted: refuse here
@@ -483,14 +476,8 @@ export default function EstimateSendDialog({ request, onClose }) {
           <FieldFindingSendSection estimateId={request.id} preview={preview} expectedEditVersion={resolveExpectedEditVersion(syncedEdit, request, preview)} locked={locked} scheduledAt={scheduledAt} onInitSchedule={(val) => setScheduledAt((prev) => prev || val)} onSendNow={() => setScheduledAt("")} onResetSchedule={(val) => { setScheduledAt(val); setOfferTreatToday(false); }} onMutating={(m) => { inFlight.current = m; sendingLabel.current = "Saving…"; setBusy(m); setPreviewReady(!m); }} onUpdated={(res) => { inFlight.current = false; setBusy(false); setSmsEdited(false); setSyncedEdit((prev) => nextSyncedEdit(prev, request.id, res)); setPreviewRetryKey((k) => k + 1); }} />
           <fieldset disabled={locked} className="border-0 p-0 min-w-0">
             <legend className="font-medium mb-2">Send by</legend>
-            {Object.entries(CHANNEL_LABELS).map(([key, label]) => <label key={key} className="ui-choice-label flex items-center gap-3">
-              <Radio name="estimate-send-channel" value={key} checked={method === key} onChange={() => setPickedMethod(key)} disabled={isChannelDisabled(key, preview, request.allowedChannels)} />
-              <span>{label}</span>
-            </label>)}
-            <div className="mt-2 space-y-2 text-14 text-ink-secondary">
-              <p className="flex items-center gap-2"><PhoneMark size={20} />{formatPhone(preview.customerPhone) || "No phone saved"}</p>
-              <p className="flex items-center gap-2 min-w-0"><GmailMark size={20} /><span className="min-w-0 [overflow-wrap:anywhere]">{preview.customerEmail || "No email saved"}</span></p>
-            </div>
+            <SwitchRow label="Text" detail={formatPhone(preview.customerPhone) || "No phone saved"} checked={texting} disabled={isChannelDisabled("sms", preview, request.allowedChannels)} onChange={(on) => setPickedMethod(channelFor(on, emailing))} />
+            <SwitchRow label="Email" detail={preview.customerEmail || "No email saved"} checked={emailing} disabled={isChannelDisabled("email", preview, request.allowedChannels)} onChange={(on) => setPickedMethod(channelFor(texting, on))} />
           </fieldset>
           {method && <div className="space-y-3">
             {method !== "email" && (
@@ -508,7 +495,7 @@ export default function EstimateSendDialog({ request, onClose }) {
           <Field label="Send later"><Input aria-label="Send later in Eastern time" type="datetime-local" disabled={locked} value={scheduledAt} onChange={(e) => { setScheduledAt(e.target.value); if (e.target.value) setOfferTreatToday(false); }} /></Field>
           <OnsiteTreatTodayToggle preview={preview} scheduledAt={scheduledAt} locked={locked} checked={offerTreatToday} onChange={(next) => { setOfferTreatToday(next); setError(""); }} />
           <PhotoAssessmentToggle offer={preview.photoAssessmentOffer} locked={locked} checked={showPhotoAssessment} onChange={(next) => { setShowPhotoAssessment(next); setError(""); }} />
-          {ccOffered && preview.canAttachPdf && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={attachPdf} onChange={(e) => { setAttachPdf(e.target.checked); if (e.target.checked) setAttachServiceGuideKey(""); setError(""); }} /><span>Attach estimate PDF copy (shows price)</span></label>}
+          {ccOffered && preview.canAttachPdf && <SwitchRow label="Attach the estimate" detail="PDF, shows price" disabled={locked} checked={attachPdf} onChange={(on) => { setAttachPdf(on); if (on) setAttachServiceGuideKey(""); setError(""); }} />}
           <ServiceGuideAttachmentSection
             ccOffered={ccOffered}
             preview={preview}
@@ -521,7 +508,7 @@ export default function EstimateSendDialog({ request, onClose }) {
           {ccOffered && <ProductDocsPicker estimateId={request.id} disabled={locked} selected={selectedProductDocs} onChange={(next) => { setSelectedProductDocs(next); setError(""); }} />}
           {ccOffered && <Field label="CC"><Input aria-label="CC" type="text" inputMode="email" autoComplete="off" disabled={locked} placeholder="name@example.com, second@example.com" value={ccInput} onChange={(e) => { setCcInput(e.target.value); setError(""); }} /></Field>}
           {preview.satellitePalmCount != null && <Field label="Palms you counted on the aerial photo" help="The satellite count can be too high. Count a clump or a multi-trunk palm as one palm." required><Input type="text" inputMode="numeric" autoComplete="off" disabled={locked} value={palmCount} onChange={(e) => { setPalmCount(e.target.value.replace(/\D/g, "").slice(0, 4)); setError(""); }} /></Field>}
-          {needsAcknowledgment && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} /><span>{notice} I reviewed this warning and authorize this send.</span></label>}
+          {needsAcknowledgment && <SwitchRow label={`${notice} I reviewed this warning and authorize this send.`} disabled={locked} checked={acknowledged} onChange={setAcknowledged} />}
           {outcome && <EstimateSendOutcome outcome={outcome} preview={preview} />}
           <div className="u-scroll-strip flex gap-2 border-t border-zinc-200 pt-4 [&>*]:shrink-0 max-md:portrait:pb-[140px] max-md:grid-flow-col max-md:auto-cols-fr max-md:[&:not(:has(>button:nth-child(3)))]:!grid max-md:[&>button]:!whitespace-normal">
             {!outcome && <Button loading={busy} disabled={!method || busy || previewLoading || !previewReady || blocked || stale || smsBlocked || (needsAcknowledgment && !acknowledged)} onClick={send}>{busy ? sendingLabel.current : submitLabel}</Button>}

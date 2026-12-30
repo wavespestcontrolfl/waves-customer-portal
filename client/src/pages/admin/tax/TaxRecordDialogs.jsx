@@ -3,10 +3,11 @@ import { useState } from "react";
 import { Button } from "../../../components/ui";
 import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
 import { adminFetch } from "../../../lib/adminFetch";
+import { fmtMoney } from "../../../lib/money";
 import { formatETDateOnly } from "../../../lib/timezone";
 import { SourceDialog } from "../dashboard/LeadSourceDialog";
 
-// Edit for one record on Taxes: a piece of equipment, a trip typed in by hand, a bank rule. The last two have Delete.
+// Edit for one record on Taxes: a piece of equipment, an expense, a trip typed in by hand, a bank rule. All but equipment have Delete.
 
 const T = "/admin/tax";
 const options = (pairs) => pairs.map(([value, label]) => ({ value, label }));
@@ -46,6 +47,36 @@ function EquipmentDialog({ item, onClose, onSaved }) {
     if (Object.keys(changes).length) await send("PUT", `${T}/equipment/${item.id}`, changes);
   };
   return <SourceDialog title="Edit equipment" submit="Save" fields={fields} initial={initial} onDraft={setForm} save={save} onClose={onClose} onSaved={onSaved} />;
+}
+
+function ExpenseDialog({ expense, categories, onClose, onSaved }) {
+  const { ask, dialog } = useAdminDialogs(expense);
+  const [initial] = useState(() => ({
+    ...Object.fromEntries(["description", "vendorName", "amount", "categoryId"].map((key) => [key, text(expense[key])])),
+    expenseDate: text(expense.expenseDate).slice(0, 10),
+  }));
+  const typedIn = !expense.fromBank;
+  const fields = [
+    { key: "description", label: "Description", required: true },
+    { key: "vendorName", label: "Vendor" },
+    typedIn && { key: "amount", label: "Amount ($)", type: "number", required: true },
+    typedIn && { key: "expenseDate", label: "Date", type: "date", required: true },
+    { key: "categoryId", label: "Category", required: !!expense.categoryId, options: categories.map((c) => ({ value: c.id, label: c.name })) },
+  ].filter(Boolean);
+  const path = `${T}/expenses/${expense.id}`;
+  const save = async (form) => {
+    const changes = changesIn(form, initial);
+    if (Object.keys(changes).length) await send("PATCH", path, changes);
+  };
+  const remove = async () => {
+    const what = `Delete the ${fmtMoney(expense.amount)} expense “${expense.description}”?`;
+    const yes = await ask(typedIn ? what : `${what} Its bank charge goes back to the Inbox.`, { confirmLabel: "Delete" });
+    return yes ? send("DELETE", path) : false;
+  };
+  return (
+    <SourceDialog title="Edit expense" submit="Save" fields={fields} initial={initial}
+      save={save} remove={remove} onClose={onClose} onSaved={onSaved}>{dialog}</SourceDialog>
+  );
 }
 
 const TRIP_FIELDS = [
@@ -113,6 +144,9 @@ function EditButton({ name, disabled, children }) {
 }
 export const EditEquipment = ({ item, disabled, onSaved }) => (
   <EditButton name={item.name} disabled={disabled}>{(close) => <EquipmentDialog item={item} onClose={close} onSaved={onSaved} />}</EditButton>
+);
+export const EditExpense = ({ expense, disabled, ...form }) => (
+  <EditButton name={expense.description} disabled={disabled}>{(close) => <ExpenseDialog expense={expense} onClose={close} {...form} />}</EditButton>
 );
 // The tracker would bring its own trip back, so only one typed in by hand opens.
 export const EditTrip = ({ trip, disabled, onSaved }) => trip.source === "manual" && (

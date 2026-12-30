@@ -1,14 +1,14 @@
 /* global document */ // page.evaluate callbacks below run in the browser, not Node
 // Generic Shopify storefront adapter — serves ANY Shopify store (Chemical Warehouse, Seed
-// World USA, SeedBarn, GCI Turf Academy, Intermountain Turf, Golf Course Lawn Store, Gemplers). The store's base URL comes
+// World USA, SeedBarn, GCI Turf Academy, Intermountain Turf, Golf Course Lawn Store, Gemplers, MyPestWarehouse). The store's base URL comes
 // from vendor.website, so one adapter covers them all.
 //
 // Shopify exposes a clean JSON endpoint per product — /products/<handle>.js — listing every
 // variant's size (variant.title), price (in cents), and stock (available). That's more
 // reliable than scraping the DOM, so this adapter searches (/search?q=), picks the best
 // product link, then reads .js and size-matches via the shared pickVariantOffer.
-const { searchQuery, selectSearchCandidates, targetOzOf, vendorIds } = require('./base');
-const { pickVariantOffer, packsOfVariants, withOtherPacks, extractSizeToken, verifyMatch, isSameProduct, isOurProduct } = require('../extract');
+const { searchQuery, selectSearchCandidates, vendorIds, readBotCheckSignals, isBotCheckSignals } = require('./base');
+const { pickVariantOffer, packsOfVariants, withOtherPacks, extractSizeToken, packToken, packOfProduct, basisOf, verifyMatch, isSameProduct, isOurProduct } = require('../extract');
 const { isUnavailable } = require('../compare');
 // Approved storefront hosts — the weekly scan navigates the server browser to this origin,
 // so the adapter MUST anchor the actual hostname to the allowlist before navigating. Shared
@@ -39,10 +39,30 @@ function handleOf(href) {
   return m ? m[1] : null;
 }
 
-// Open a store page. A refusal ("too many requests") or a server error is a failed read, never "not sold here".
+// The stores that turned this run away, kept on the browser context every product's page shares.
+function storesThatRefused(page) {
+  const context = typeof page.context === 'function' && page.context();
+  if (!context) return new Set();
+  context.__shopifyRefused = context.__shopifyRefused || new Set();
+  return context.__shopifyRefused;
+}
+
+function refusedError(host, why) {
+  return Object.assign(new Error(`${host} ${why}: no more of its pages are opened in this run`), { code: 'VENDOR_BLOCKED' });
+}
+
+// Open a store page. A server error is a failed read, never "not sold here". A refusal or a human check ends the store
+// for the whole run, and nothing here tries to get past one.
 async function open(page, url, timeout) {
+  const { host } = new URL(url);
+  const refused = storesThatRefused(page);
+  if (refused.has(host)) throw refusedError(host, 'refused earlier');
   const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout });
   const status = res && typeof res.status === 'function' ? res.status() : 200;
+  if ([403, 429].includes(status) || isBotCheckSignals(await page.evaluate(readBotCheckSignals))) {
+    refused.add(host);
+    throw refusedError(host, `refused (HTTP ${status})`);
+  }
   if (status >= 400 && status !== 404) throw new Error(`store answered HTTP ${status}`);
   return res;
 }
@@ -59,18 +79,19 @@ async function fetchProductJs(page, origin, handle, timeout) {
 // variant's option values, a labelled size in the tags ("Spec:Size:17 oz.") or body ("Size:
 // 10 oz"). A shipping weight (variant grams) is NOT a pack size — it includes packaging and
 // says nothing about fluid vs weight ounces — so a product with no stated size stays unmatched.
-function packSizeOfVariant(data, v) {
-  if (extractSizeToken(v.title)) return v.title;
-  if (extractSizeToken(data.title)) return data.title;
+function packSizeOfVariant(data, v, per = 'oz') {
+  const states = (text) => packToken(text, per);
+  if (states(v.title)) return v.title;
+  if (states(data.title)) return data.title;
   const opts = [v.option1, v.option2, v.option3].filter((o) => o && !/default title/i.test(o));
-  const opt = opts.find((o) => extractSizeToken(o));
+  const opt = opts.find(states);
   if (opt) return opt;
   const tags = Array.isArray(data.tags) ? data.tags : String(data.tags || '').split(',');
-  const tagSize = tags.map((t) => String(t).match(/\bsize\s*:\s*(.+)$/i)).find((m) => m && extractSizeToken(m[1]));
+  const tagSize = tags.map((t) => String(t).match(/\bsize\s*:\s*(.+)$/i)).find((m) => m && states(m[1]));
   if (tagSize) return tagSize[1];
   const text = String(data.description || data.body_html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   const labelled = text.match(/\b(?:size|net\s*(?:wt|weight)|package\s*size|pack\s*size|contents?)\s*[:\-]\s*([^.;|]{1,40})/i);
-  if (labelled && extractSizeToken(labelled[1])) return labelled[1];
+  if (labelled && states(labelled[1])) return labelled[1];
   return null;
 }
 
@@ -102,7 +123,7 @@ function sizeFromPageTitle(pageTitle, grams) {
 // name can be ours, so a search does not open pages for nothing.
 async function addPageTitleSize(page, data, productUrl, product, timeout) {
   const [only, ...more] = (data && data.variants) || [];
-  if (!only || more.length || !targetOzOf(product) || packSizeOfVariant(data, only)) return;
+  if (!only || more.length || packOfProduct(product)?.per !== 'oz' || packSizeOfVariant(data, only)) return;
   if (!isSameProduct({ name: data.title, text: descriptionText(data) }, product)) return;
   await open(page, productUrl, timeout);
   const size = sizeFromPageTitle(await page.title(), only.weight);
@@ -114,10 +135,10 @@ async function addPageTitleSize(page, data, productUrl, product, timeout) {
 // single-variant product) borrows the product title, then option/tag/body (see
 // packSizeOfVariant). With no stated size it keeps the title text, which cannot size-match,
 // so pickVariantOffer returns null rather than guessing.
-function variantsFromShopify(data) {
+function variantsFromShopify(data, per) {
   if (!data || !Array.isArray(data.variants)) return [];
   return data.variants.map((v) => ({
-    size: packSizeOfVariant(data, v) || data.title || v.title,
+    size: packSizeOfVariant(data, v, per) || data.title || v.title,
     price: Number(v.price) / 100,
     availabilityRaw: v.available === false ? 'OutOfStock' : (v.available === true ? 'InStock' : null),
     id: v.id != null ? v.id : null, // Shopify variant id -> variant-specific proof URL
@@ -173,8 +194,7 @@ function restrictedInFlorida(data) {
 const LINK_SOURCES = [
   (page) => page.$$eval('a[href*="/products/"]', (els) => [...new Set(els.map((e) => e.getAttribute('href')).filter(Boolean))]),
   async (page, origin, q, timeout) => {
-    const res = await page.goto(`${origin}/search/suggest.json?q=${encodeURIComponent(q)}&resources%5Btype%5D=product&resources%5Blimit%5D=10`, { waitUntil: 'domcontentloaded', timeout });
-    if (res && typeof res.status === 'function' && res.status() >= 400) throw new Error(`suggest.json HTTP ${res.status()}`);
+    await open(page, `${origin}/search/suggest.json?q=${encodeURIComponent(q)}&resources%5Btype%5D=product&resources%5Blimit%5D=10`, timeout);
     const txt = await page.evaluate(() => (document.body ? document.body.innerText : ''));
     return handlesFromSuggest(JSON.parse(txt)).map((h) => `/products/${h}`);
   },
@@ -187,20 +207,37 @@ function oneLinkPerProduct(links) {
   return [...byHandle.values()];
 }
 
-async function findProductLinks(page, origin, q, timeout) {
+// A page's own links can all be from its menu (Gemplers: "shipping saver" on every page), so links count as the search's
+// answer only once one names the product. Until then the next source is asked too.
+const namesProduct = (link, q) => {
+  const first = (String(q).toLowerCase().match(/[a-z0-9]+/g) || []).find((word) => word.length >= 3);
+  return !first || String(handleOf(link)).split('-').includes(first);
+};
+
+// A failure to remember while the other pages are tried. A human check is not one: it ends the store at once.
+function unlessBlocked(err) {
+  if (err && err.code === 'VENDOR_BLOCKED') throw err;
+  return err;
+}
+
+// The product pages to open, best first: the vendor row's own link, else what a search by name finds.
+async function findProductLinks(page, vendor, product, { origin, q, timeout }) {
+  if (vendor.url) return { links: [vendor.url], error: null };
   await open(page, `${origin}/search?q=${encodeURIComponent(q)}`, timeout);
-  // A source that FAILS (timeout, HTTP error, bad JSON) is not "no results": if nothing found
-  // links, the last source error is thrown so the scan records fetch_error (retry), and only a
-  // search that worked and found zero products returns [] (-> no_candidate).
+  // A source that FAILS (timeout, HTTP error, bad JSON) is not "no results": its error goes back with the links there are,
+  // and is thrown when none of them verifies, so the scan records fetch_error (retry). Only a search that worked and found
+  // zero products is no_candidate.
   let lastError = null;
+  let found = [];
   for (const source of LINK_SOURCES) {
     try {
-      const found = oneLinkPerProduct(await source(page, origin, q, timeout));
-      if (found.length) return found;
-    } catch (e) { lastError = e; }
+      const links = await source(page, origin, q, timeout);
+      if (links.length) lastError = null; // a later source that answers makes up for an earlier failure
+      found = oneLinkPerProduct([...found, ...links]);
+      if (found.some((link) => namesProduct(link, q))) break;
+    } catch (e) { lastError = unlessBlocked(e); }
   }
-  if (lastError) throw lastError;
-  return [];
+  return { links: selectSearchCandidates(found, product, MAX_CANDIDATES), error: lastError };
 }
 
 const descriptionText = (data) => String(data.description || data.body_html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 4000) || null;
@@ -225,13 +262,13 @@ function buildCandidate(data, offer, proofUrl, ctx) {
 
 // A priced page with no size-matched variant: the first variant as an unverified fallback
 // (-> a precise 'unverified' skip), or null when the product lists no variants.
-function fallbackCandidate(data, productUrl, ctx) {
+function fallbackCandidate(data, productUrl, { per, ...ctx }) {
   const first = data.variants && data.variants[0];
-  if (!first) return null;
+  if (!first || !(Number(first.price) > 0)) return null; // $0 is a page without a price
   return {
     price: Number(first.price) / 100, currency: 'USD',
     availability: first.available === false ? 'out_of_stock' : 'unknown',
-    name: data.title || null, quantity: extractSizeToken(data.title) || null,
+    name: data.title || null, quantity: packToken(data.title, per) || null,
     source_url: productUrl, price_type: 'public', ...ctx,
   };
 }
@@ -259,13 +296,12 @@ async function fetchCandidate(page, vendor, product) {
   const timeout = DEFAULT_TIMEOUT;
   const origin = baseOrigin(vendor);
   if (!origin) return null;
-  const targetOz = targetOzOf(product);
+  const target = packOfProduct(product);
+  const per = basisOf(product);
   const q = searchQuery(product);
   if (!vendor.url && !q) return null;
 
-  // Candidate product URLs: an explicit direct URL, else search by name.
-  const links = vendor.url ? [vendor.url]
-    : selectSearchCandidates(await findProductLinks(page, origin, q, timeout), product, MAX_CANDIDATES);
+  const { links, error } = await findProductLinks(page, vendor, product, { origin, q, timeout });
 
   const ctx = vendorIds(vendor);
   // Search is fuzzy/relevance-ranked, so open the top candidates and VERIFY each (name/EPA/
@@ -274,7 +310,7 @@ async function fetchCandidate(page, vendor, product) {
   // but-unbuyable one, then the best priced+size-matched page (a precise 'unverified' skip).
   const picks = {};
   let fallback = null;
-  let candidateError = null; // a per-candidate fetch failure, surfaced only if nothing verifies
+  let candidateError = error; // a failed search or candidate fetch, surfaced only if nothing verifies
   for (const link of links) {
     const handle = handleOf(link);
     let data = null;
@@ -282,12 +318,12 @@ async function fetchCandidate(page, vendor, product) {
     try {
       data = handle ? await fetchProductJs(page, origin, handle, timeout) : null;
       await addPageTitleSize(page, data, productUrl, product, timeout);
-    } catch (e) { candidateError = e; }
+    } catch (e) { candidateError = unlessBlocked(e); }
     if (!data) continue;
-    const variants = variantsFromShopify(data);
-    const offer = targetOz ? pickVariantOffer(variants, { targetOz }) : null;
-    const packs = packsOfVariants(variants).map((other) => buildCandidate(data, other, proofUrlOf(productUrl, other), ctx));
-    if (!offer) { fallback = betterFallback(fallback, withOtherPacks(null, packs) || fallbackCandidate(data, productUrl, ctx), product); continue; }
+    const variants = variantsFromShopify(data, per);
+    const offer = pickVariantOffer(variants, { target });
+    const packs = packsOfVariants(variants, per).map((other) => buildCandidate(data, other, proofUrlOf(productUrl, other), ctx));
+    if (!offer) { fallback = betterFallback(fallback, withOtherPacks(null, packs) || fallbackCandidate(data, productUrl, { ...ctx, per }), product); continue; }
     const cand = withOtherPacks(buildCandidate(data, offer, proofUrlOf(productUrl, offer), ctx), packs);
     const tier = verifyTier(cand, product);
     if (tier === 3) return cand;
@@ -297,9 +333,9 @@ async function fetchCandidate(page, vendor, product) {
   // If NOTHING verified and a candidate's .js fetch threw, surface that error as a precise
   // 'fetch_error': the scan was INCOMPLETE (the candidate that errored might have been the
   // real match), so a priced-but-unverified fallback must not report a clean 'unverified'.
-  // Only a verified match suppresses the error.
+  // Only a verified match suppresses the error, or our product in other sizes: those prices are proven.
   const verified = picks[2] || picks[1];
-  if (!verified && candidateError) throw candidateError;
+  if (!verified && candidateError && !isOurProduct(fallback, product)) throw candidateError;
   return verified || fallback;
 }
 

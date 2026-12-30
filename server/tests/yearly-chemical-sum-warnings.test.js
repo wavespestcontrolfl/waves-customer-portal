@@ -157,6 +157,9 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
       expect(isNonTurfApplicationRow({ application_method: 'perimeter_spray', ss_service_type: 'Lawn & Pest Combo' })).toBe(true);
       expect(isNonTurfApplicationRow({ sp_application_method: 'trench_rod', ss_service_type: 'Termite Liquid' })).toBe(true);
       expect(isNonTurfApplicationRow({ application_method: 'broadcast_spray', service_key_snapshot: 'lawn_care_6wk' })).toBe(false);
+      // A spot recorded by the gallon went on the lawn when the visit is a lawn visit.
+      expect(isNonTurfApplicationRow({ application_method: 'spot_treatment', rate_unit: 'g/gal', service_key_snapshot: 'lawn_care_6wk' })).toBe(false);
+      expect(isNonTurfApplicationRow({ application_method: 'spot_treatment', rate_unit: 'g/gal' })).toBe(true);
     });
   });
 

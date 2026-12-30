@@ -71,6 +71,7 @@ const {
   launchFreshLivePermitLookup,
   finishFreshLivePermitLookup,
 } = require('../services/property-lookup/live-permit-orchestrator');
+const { chooseNewHomeSize, permitMaySizeHome, withNewHomeSizeFlag, resultWithChosenHomeSize } = require('../services/property-lookup/new-home-size');
 const {
   unitScopeGuardrailsEnabled,
   hasPrimaryStreetNumber,
@@ -318,7 +319,7 @@ async function prepareBusinessIdentity({ record, aiAnalysis, address, lat, lng, 
 // plus the identity and the CSR's answer only when an identity arrived (so a
 // gate-off build sees the exact options it always did).
 function profileBuildOptions(options, businessIdentity) {
-  const base = { commercialSuiteSizing: options.commercialSuiteSizing === true };
+  const base = { commercialSuiteSizing: options.commercialSuiteSizing === true, livePermitLookup: options.livePermitLookup === true };
   return businessIdentity ? { ...base, businessIdentity, occupancyAnswer: options.occupancyAnswer || null } : base;
 }
 
@@ -345,7 +346,7 @@ function lookupCoalesceKey(address, options) {
     // full-vision-budget run (background) can outlast the response budget an
     // interactive caller expects, so the two never join each other either.
     return hash
-      ? `${hash}${options.prioritizeAccuracy ? ':full-analysis' : ''}${options.fullVisionBudget === true ? ':full-vision' : ''}${options.commercialSuiteSizing === true ? ':suite-sizing' : ''}${businessIdentityKeySuffix(options)}`
+      ? `${hash}${options.prioritizeAccuracy ? ':full-analysis' : ''}${options.fullVisionBudget === true ? ':full-vision' : ''}${options.commercialSuiteSizing === true ? ':suite-sizing' : ''}${options.livePermitLookup === true ? ':permit-size' : ''}${businessIdentityKeySuffix(options)}`
       : null;
   } catch {
     return null;
@@ -356,7 +357,7 @@ function lookupCoalesceKey(address, options) {
 async function performPropertyLookup(address, options = {}) {
   const { totalBudgetMs, responseMarginMs } = getLookupTimingConfig();
   const deadline = options.prioritizeAccuracy ? null : Date.now() + totalBudgetMs - responseMarginMs;
-  const result = await performSharedPropertyLookup(address, options);
+  const result = resultWithChosenHomeSize(await performSharedPropertyLookup(address, options));
   return require('../services/property-lookup/termite-bait-walls').withTermiteBaitWalls(address, result, options, deadline);
 }
 
@@ -2121,7 +2122,7 @@ function permitJurisdictionLabel(stamped) {
 function permitBuildingFactsEstimate(rc) {
   const stamped = rc?._permitBuildingFacts;
   if (!stamped || !lookupPermitFactsLive()) return null;
-  if (rc.squareFootage) return null;
+  if (!permitMaySizeHome(rc)) return null;
   const positive = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : null);
   const conditionedSqft = positive(stamped.conditionedSqft);
   if (!conditionedSqft || conditionedSqft < PERMIT_PLAN_SQFT_MIN || conditionedSqft > PERMIT_PLAN_SQFT_MAX) return null;
@@ -2142,6 +2143,15 @@ function permitBuildingFactsEstimate(rc) {
     coIssuedAt: stamped.coIssuedAt || null,
     sourceLabel: `${permitJurisdictionLabel(stamped)} building permit${permitNo ? ` ${permitNo}` : ''}${issuedLabel ? `, issued ${issuedLabel}` : ''}`,
   };
+}
+
+// A new home the county has no size for (owner 2026-12-30, new-home-size.js):
+// the record with the chosen size, for callers opted into the permit lookup.
+// Never for one unit, a business or an address the audit could not confirm.
+function recordWithNewHomeSize(rc, estimatesWithheld, lookupAddress, options) {
+  if (options.livePermitLookup !== true || !lookupPermitFactsLive() || !rc) return rc;
+  if (estimatesWithheld || addressMayNameUnit(lookupAddress)) return rc;
+  return chooseNewHomeSize(rc, permitBuildingFactsEstimate({ ...rc, squareFootage: null }));
 }
 
 // Commercial suite sizing (owner ruling 2026-09-25,
@@ -2859,7 +2869,12 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
   // the identity gate live: the shared record carries the parent parcel
   // before the route strips it, and a public profile must not name it.
   const campusParcel = options.commercialSuiteSizing === true && lookupBusinessIdentityLive() ? campusParcelMeta(rc) : null;
-  const fieldVerifyFlags = buildFieldVerifyFlags(rc, ai, addressAudit, { parcelTurfBoundApplies, residentialUnitLookup: unitLookup, commercialProfile, campusParcel });
+  const flagsFor = (record) => withNewHomeSizeFlag(buildFieldVerifyFlags(record, ai, addressAudit, { parcelTurfBoundApplies, residentialUnitLookup: unitLookup, commercialProfile, campusParcel }), record);
+  let fieldVerifyFlags = flagsFor(rc);
+  // No permit or plat-median size for a unit, a business or an unconfirmed address.
+  const estimatesWithheld = unitLookup || commercialProfile || fieldVerifyFlags.some((flag) => flag?.field === 'address');
+  rc = recordWithNewHomeSize(rc, estimatesWithheld, lookupAddress, options);
+  fieldVerifyFlags = flagsFor(rc);
   // A cached listing-size stamp reused on this profile keeps its
   // confirm-on-site flag (the fresh path adds it in applyCommercialSuiteSize).
   if (resolvedCommercialSuiteSize?.source === 'listing_verified_text' && Number(resolvedCommercialSuiteSize.value) > 0) {
@@ -2869,11 +2884,9 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
   // null = withheld (unit lookup, commercial, unconfirmed address, size
   // known, gate off), object = usable estimate. A permit story count fills
   // an EMPTY record count only, so a looked-up or verified count never moves.
-  const permitFacts = rc?._permitBuildingFacts === undefined
-    ? undefined
-    : ((unitLookup || commercialProfile || fieldVerifyFlags.some((flag) => flag?.field === 'address'))
-      ? null : permitBuildingFactsEstimate(rc));
+  const permitFacts = rc?._permitBuildingFacts === undefined ? undefined : (estimatesWithheld ? null : permitBuildingFactsEstimate(rc));
   const permitStories = !(Number(rc?.stories) > 0) && Number(permitFacts?.stories) >= 1 ? Number(permitFacts.stories) : null;
+  const homeStories = rc?.stories || permitStories || 1;
   if (residentialCondoUnitLookup) {
     // One propertyType flag per profile: win/loss tallies every flag, so a
     // source-conflict warning on the same field would double-count (codex
@@ -2978,8 +2991,7 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
 
   const landscapeComplexity = ai?.landscapeComplexity || 'MODERATE';
   const footprintSf = rc?.squareFootage
-    ? Math.round(rc.squareFootage / (rc.stories || 1))
-    : 0;
+    ? Math.round(rc.squareFootage / homeStories) : 0;
   // Rough structure perimeter from the ground-floor footprint — the same
   // 4·√area·layout formula the pricing engine applies for termite bait and
   // the trenching "estimate from footprint" checkbox. Pre-fills the
@@ -3119,20 +3131,20 @@ function buildEnrichedProfile(rc, ai, lat, lng, avm = null, addressAuditParam = 
     // keeps its own direct dig).
     // A commercial profile never carries one either: neighboring HOMES say
     // nothing about a building's area (the UI relabels the field).
-    subdivisionMedian: rc?._subdivisionMedian === undefined
-      ? undefined
-      : ((unitLookup || commercialProfile || fieldVerifyFlags.some((flag) => flag?.field === 'address'))
-        ? null : subdivisionMedianEstimate(rc)),
+    subdivisionMedian: rc?._subdivisionMedian === undefined ? undefined : (estimatesWithheld ? null : subdivisionMedianEstimate(rc)),
     // The home's own building permit (address-match R2-B): same three states
     // and the same withholding as subdivisionMedian. The admin tool prefills
     // from it ahead of the plat median; the engine prices it as a fallback
-    // source (yellow lane). Only ever beside an EMPTY homeSqFt.
+    // source (yellow lane). Beside an EMPTY homeSqFt, or as the homeSqFt that
+    // replaced a web size (homeSizeChoice).
     permitBuildingFacts: permitFacts,
+    // Which source a new home's size came from, and what the web said.
+    homeSizeChoice: rc?._homeSizeChoice,
     // Machine-readable twin of the parkParcel verify flag (multi-situs master
     // parcel — land-lease mobile-home park or similar; the roll vouches for
     // the address but not for any per-unit dimension).
     multiSitusMasterParcel: detectMultiSitusMasterParcel(rc) ? true : undefined,
-    stories: rc?.stories || permitStories || 1,
+    stories: homeStories,
     // Provenance for the `stories` value so the client can decide whether to
     // amber-nudge the estimator to eyeball the photos. 'ai' = verified public
     // record/search source; 'permit' = the home's own building permit filled
@@ -5132,7 +5144,7 @@ function buildFieldVerifyFlags(rc, ai, addressAudit = null, { parcelTurfBoundApp
   // says where the prefill came from. Same gates as the plat median below
   // (unit lookup, unconfirmed address, commercial), and it does not need a
   // lot size — the new-plat miss this serves has no county record at all.
-  const permitPlan = rc && !rc.squareFootage && !residentialUnitLookup
+  const permitPlan = rc && !residentialUnitLookup
     && !flags.some((flag) => flag?.field === 'address') && detectCategory(rc, ai || {}) !== 'COMMERCIAL'
     ? permitBuildingFactsEstimate(rc) : null;
   if (permitPlan) {

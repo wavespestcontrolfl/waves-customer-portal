@@ -63,9 +63,9 @@ function PropertyMeasurement({ field, profile, form, addressIssue, verification 
   const platMedianRaw = field.key === "squareFootage" && !value && !saved && !addressIssue
     ? subdivisionMedianPrefillSqFt(profile) : null;
   // The home's own building permit is a stronger estimate than the plat
-  // median and wins when both are present. Same guards: only while the
-  // record is empty, and never for an unconfirmed address.
-  const permitPlan = field.key === "squareFootage" && !value && !saved && !addressIssue
+  // median and wins when both are present. It shows while the record is empty
+  // or when it replaced a web size, and never for an unconfirmed address.
+  const permitPlan = field.key === "squareFootage" && !saved && !addressIssue
     ? permitPlanPrefillSqFt(profile) : null;
   const platMedian = permitPlan ? null : platMedianRaw;
   // The story count came off the permit (the record had none).

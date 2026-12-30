@@ -125,6 +125,7 @@ const MODULES = [
   ['admin-read-tools', 'ADMIN_READ_TOOLS', 'executeAdminReadTool'],
   ['admin-write-tools', 'ADMIN_WRITE_TOOLS', 'executeAdminWriteTool'],
   ['address-tools', 'ADDRESS_TOOLS', 'executeAddressTool'],
+  ['outside-account-tools', 'OUTSIDE_ACCOUNT_TOOLS', 'executeOutsideAccountTool'],
   ['field-dev-notes-tools', 'FIELD_DEV_NOTES_TOOLS', 'executeFieldDevNotesTool'],
 ];
 

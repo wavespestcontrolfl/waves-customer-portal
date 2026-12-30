@@ -193,8 +193,8 @@ function wantedAmount(plan, key, row, p) {
 // An amount that was said is not the one worked out for the home: that one's gallons and rate go with it.
 const NOT_SIZED = { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false, plannedGallons: null, sprayedGallons: '', gallonsOther: false };
 
-// An amount typed on a spray is no longer what its gallons came to, so it goes without them and without a rate; the gallons can still
-// be tapped after it.
+// An amount typed on a spray is no longer what its gallons came to, so it goes without them; the gallons can still be tapped after it.
+// Its rate box is emptied: the strength on the record is the one the line shows (pest-sheet-rows shownStrength).
 export const typedPatch = (row, totalAmount) => ({ ...NOT_SIZED, rateInput: '', tapGallons: Boolean(houseMixKey(row.name)), amountTyped: totalAmount !== '', totalAmount });
 
 function applyAmount(plan, key, p) {

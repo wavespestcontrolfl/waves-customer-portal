@@ -57,6 +57,7 @@ const OUTSIDE = Object.freeze([
   'get_growthbook_experiments', 'get_growthbook_features', 'get_google_ads_serving_status', 'get_google_ads_disapprovals', 'get_email_suppressions',
   'get_dataforseo_balance', 'get_gbp_status', 'get_ga4_snapshot', 'get_meta_ads_delivery_status', 'get_meta_ads_issues', 'get_truck_status', 'get_truck_trips',
   'get_apify_status', 'get_social_channel_status', 'get_managed_agent_runs',
+  'get_bank_accounts', 'get_mercury_account', 'get_youtube_stats', 'get_local_services_ads_results', 'get_gmail_reputation', 'get_indexnow_status', 'get_sticker_mule_orders',
 ]);
 
 const NEEDS_A_DETAIL = 'needs a customer, visit, product or other detail';

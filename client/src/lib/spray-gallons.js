@@ -12,7 +12,7 @@ import { testedBandRate } from './protocol-completion-defaults';
 import { SPRAYERS } from './protocol-mix-amounts';
 import { isPerBasisUnit, isPerGallonUnit, resolveRatePrefill } from './product-rate-prefill';
 
-const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']);
+export const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']);
 
 export const bandOf = ({ cardDefaults, houseMix, dosageHints }) => cardDefaults?.pestBand || (houseMix && dosageHints?.pestBand) || null;
 

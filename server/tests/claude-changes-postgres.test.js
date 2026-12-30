@@ -354,6 +354,34 @@ suite('a change Claude asks for', () => {
     });
   });
 
+  test('a fix a chat suggests rings the owner; only his tap approves it, once, and then the chat can say it shipped', async () => {
+    const commit = 'c'.repeat(40);
+    const [{ id }] = await db('ai_fix_proposals').insert({ area: 'calls', surface: 'call_records', failure_mode: `synthetic_${owner.slice(0, 8)}`, fix_kind: 'tool', evidence_count: 5, evidence_cutoff_at: new Date(), proposal: 'Sample' }).returning('id');
+    const tool = async (name, args) => { const said = await use(name, args); return said.data || said; };
+    const open = async () => ((await bells())[0].done_at ? 'closed' : 'open');
+    const board = async (as = staff()) => send('GET', '/api/admin/agents/board', as);
+    const approve = (as = staff()) => send('POST', '/api/admin/agents/board/answer', as, { key: `fix:${id}:${commit}`, answer: 'yes' });
+    const said = async () => (await tool('list_fixes', {})).fixes.find((fix) => fix.id === id)?.owner_answer;
+    try {
+      expect(await tool('suggest_fix', { id, title: 'Stop making a second lead?', from: 'A new lead for every call', to: 'One lead', tested: 5, right: 5, pr_number: 12, commit })).toMatchObject({ saved: true });
+      expect((await board()).body.fixes).toEqual([expect.objectContaining({ key: `fix:${id}:${commit}`, title: 'Stop making a second lead?' })]);
+      expect(await open()).toBe('open');
+      expect([(await approve(key)).status, (await approve(staff(other))).status, (await board(staff(other))).status]).toEqual([401, 403, 403]);
+      const byScreen = await tool('make_screen_change', { method: 'POST', endpoint: '/admin/agents/board/answer', body: { key: `fix:${id}:${commit}`, answer: 'yes' }, why: 'Approve it' });
+      expect(byScreen.error).toBeTruthy();
+      expect(await tool('fix_shipped', { id })).toMatchObject({ code: 'not_found' });
+      expect(await said()).toBeNull();
+      const taps = await Promise.all([approve(), approve()]);
+      expect(taps.map(({ status }) => status).sort()).toEqual([200, 404]);
+      expect(await said()).toBe('yes');
+      expect(await open()).toBe('closed');
+      expect(await tool('fix_shipped', { id })).toEqual({ saved: true });
+      expect(await said()).toBeUndefined();
+    } finally {
+      await db('ai_fix_proposals').where({ id }).del();
+    }
+  });
+
   describe('a staff document', () => {
     const paper = crypto.randomUUID();
     const title = `Synthetic letter ${paper.slice(0, 8)}`;

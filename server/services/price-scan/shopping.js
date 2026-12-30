@@ -9,9 +9,10 @@ const dbModule = require('../../models/db');
 const logger = require('../logger');
 const { priceScanShoppingLive } = require('../../config/feature-gates');
 const { etDateString } = require('../../utils/datetime-et');
-const { extractSizeToken, isSameProduct } = require('./extract');
+const { packToken, basisOf, isSameProduct } = require('./extract');
 const { rankCandidates } = require('./compare');
 const { keepPrices } = require('./keep-prices');
+const { markAsked, keepNewPrices } = require('./new-products');
 
 const STORE = 'Google Shopping';
 const MAX_SEARCHES = 240;
@@ -28,9 +29,9 @@ function deliveryOf({ delivery_info: info }) {
   return /^free (?:delivery|shipping)\b(?!.*\bover\b)/i.test(info?.delivery_message || '') ? { amount: 0, basis: 'free' } : null;
 }
 
-function candidateOf(item, vendor) {
+function candidateOf(item, vendor, per) {
   const { title, seller, price, currency } = item;
-  const quantity = extractSizeToken(title);
+  const quantity = packToken(title, per);
   if (!title || !seller || !quantity || !(price > 0) || item.price_multiplier || RESALE_RE.test(seller)) return null;
   return {
     name: title, seller_name: seller, price, currency, quantity, availability: 'unknown', vendor_id: vendor.id, vendor: STORE, shipping: deliveryOf(item),
@@ -38,11 +39,12 @@ function candidateOf(item, vendor) {
   };
 }
 
-/** PURE: the cheapest listings of this product in a results page, delivered, per ounce. */
+/** PURE: the cheapest listings of this product in a results page, delivered, per ounce or per piece. */
 function offersOf(items, product, vendor) {
+  const per = basisOf(product);
   const flat = (items || []).flatMap((item) => (Array.isArray(item.items) ? item.items : [item]));
-  const ours = flat.map((item) => candidateOf(item, vendor)).filter((one) => one && isSameProduct(one, product));
-  return rankCandidates(ours).slice(0, KEPT_A_PRODUCT);
+  const ours = flat.map((item) => candidateOf(item, vendor, per)).filter((one) => one && isSameProduct(one, product));
+  return rankCandidates(ours, { per }).slice(0, KEPT_A_PRODUCT);
 }
 
 const resultsIn = (answer) => (answer?.tasks || []).flatMap((task) => (task.result || []).map((result) => ({ ...result, tag: result.tag || task.data?.tag })));
@@ -56,7 +58,9 @@ async function readAnswers(products, vendor, { client, conn, now }) {
     const [page] = resultsIn(await client.request(`${API}/task_get/advanced/${id}`, null));
     found.push({ product, scan: { verified: offersOf(page?.items, product, vendor) } });
   }
-  return { read: found.length, kept: await keepPrices(found, { conn, now }) };
+  // A product we do not carry (new-products.js) has no catalog row: its prices are kept with its EPA record.
+  const kept = await keepPrices(found.filter(({ product }) => !product.isNew), { conn, now });
+  return { read: found.length, kept: kept + await keepNewPrices(found.filter(({ product }) => product.isNew), { conn, now }) };
 }
 
 // Once a day, also when the check runs again: a search is paid for.
@@ -67,9 +71,10 @@ async function claimDay(conn, day) {
 }
 
 async function ask(products, { client, conn, now }) {
-  const wanted = [...new Map(products.map((product) => [product.product_id, product])).values()].slice(0, MAX_SEARCHES); // a generic can be bought from SiteOne too
+  const wanted = [...new Map(products.filter((product) => product.askToday !== false).map((product) => [product.product_id, product])).values()].slice(0, MAX_SEARCHES); // a generic can be bought from SiteOne too
   if (!client.configured || !wanted.length || !(await claimDay(conn, etDateString(now)))) return 0;
-  const tasks = wanted.map((product) => ({ keyword: product.name, location_code: 2840, language_code: 'en', tag: `${TAG}${product.product_id}` }));
+  const tasks = wanted.map((product) => ({ keyword: product.keyword || product.name, location_code: 2840, language_code: 'en', tag: `${TAG}${product.product_id}` }));
+  await markAsked(wanted, { conn, now }); // before they are sent: one that may be billed is not asked again tomorrow
   let asked = 0;
   for (let i = 0; i < tasks.length; i += TASKS_A_CALL) {
     const answer = await client.request(`${API}/task_post`, tasks.slice(i, i + TASKS_A_CALL), 1); // never sent twice: it may be billed

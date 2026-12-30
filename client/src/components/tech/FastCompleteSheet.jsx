@@ -123,7 +123,7 @@ import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
 import { useVisitMaterials } from './VisitMaterials';
 import PestProductLines from './PestProductLines';
-import { blankRows, inOneUnit, insideSprayRows, pestTankOf, tapPatches } from '../../lib/pest-sheet-rows';
+import { blankRows, inOneUnit, insideSprayRows, pestTankOf, shownStrength, tapPatches } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
 import ValueRow from './ValueRow';
 import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
@@ -398,7 +398,8 @@ function rowRate(row, sprayMethod) {
   // A rate typed for one way of spraying doesn't carry to another (its unit
   // is that way's): the report flow's way can change with the note's read.
   const typed = row.rateInput != null && (row.rateMethod == null || row.rateMethod === rowMethod(row, sprayMethod));
-  return { rate: typed ? row.rateInput : prefill, rateUnit: autoSizedRateUnit(row, typed, rateUnit), max };
+  // An entered amount goes with the strength its line shows.
+  return { rate: typed ? row.rateInput : prefill, rateUnit: autoSizedRateUnit(row, typed, rateUnit), max, ...shownStrength(row, rowMethod(row, sprayMethod)) };
 }
 
 // A product whose stock shows 0 for the unit it was measured in.
@@ -1043,7 +1044,9 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     setRows((prev) => {
       const known = new Set(prev.map((row) => row.productId));
       const kept = prev.filter((row) => !dropped.includes(String(row.productId))).map((row) => (patches[row.productId] ? patchedRow(row, patches[row.productId], ctx) : row));
-      return [...kept, ...added.filter((row) => !known.has(row.productId)).map((row) => ({ ...row, ...mixFor(row.product, ctx) }))];
+      const filled = [...kept, ...added.filter((row) => !known.has(row.productId)).map((row) => ({ ...row, ...mixFor(row.product, ctx) }))];
+      // These lines show each spray's strength, so an amount the note gave goes on the record with it.
+      return slidesProducts(ctx) ? filled.map((row) => ({ ...row, saidOnLine: true })) : filled;
     });
   }, [ctx]);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.

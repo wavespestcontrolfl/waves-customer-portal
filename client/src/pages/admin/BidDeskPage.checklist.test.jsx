@@ -512,7 +512,10 @@ it("preserves parent 409 bid recovery when a checklist refresh runs while recove
   await waitFor(() => expect(resolveRecovery).toBeTypeOf("function"));
 
   // Trigger a checklist refresh while the 409 parent recovery read is still in flight.
-  fireEvent.click(screen.getByLabelText("Line 1"));
+  // The line itself is locked then, a note is not.
+  expect(screen.getByLabelText("Line 1")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Note: Line 1"), { target: { value: "Saved checklist note" } });
+  fireEvent.blur(screen.getByLabelText("Note: Line 1"));
   await waitFor(() => expect(resolveChecklistRefresh).toBeTypeOf("function"));
   resolveChecklistRefresh();
   resolveRecovery();

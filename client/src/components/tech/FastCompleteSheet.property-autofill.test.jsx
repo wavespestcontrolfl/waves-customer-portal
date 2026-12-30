@@ -134,7 +134,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     pickedFeetByStop.clear();
   });
 
-  test('a re-service records the amount typed on a spray, with no gallons and no made-up rate', async () => {
+  test('a re-service records the amount typed on a spray at the strength its line shows, with no gallons (owner 2026-12-30)', async () => {
     const svc = { id: 'svc-typed-re', customerName: 'Pat Jones', serviceType: 'Pest Re-Service', serviceKey: 'pest_re_service', reportFlow: false, laneFlow: false, typedFlow: false, status: 'confirmed', isCallback: true };
     let sent = null;
     const base = mockSheetRequest({ service: svc, dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' } });
@@ -143,6 +143,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     await screen.findByRole('button', { name: 'Taurus SC — How much?' });
     fireEvent.click(within(productLine('Taurus SC')).getByRole('button', { name: 'Change amount' }));
     fireEvent.change(within(productLine('Taurus SC')).getByLabelText('How much?'), { target: { value: '0.45' } });
+    expect(within(productLine('Taurus SC')).getByText(/0\.4 fl oz per gallon/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
@@ -151,7 +152,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     await vi.waitFor(() => expect(sent).toBeTruthy());
     expect(sent.products.map((p) => [p.productId, p.totalAmount, p.amountUnit])).toEqual([['tau', 0.45, 'fl_oz']]);
     expect(sent.products[0]).not.toHaveProperty('sprayedGallons');
-    expect(sent.products[0].rate ?? null).toBeNull();
+    expect(sent.products[0]).toMatchObject({ rate: 0.4, rateUnit: 'fl_oz/gal' });
   });
 
   test('General Pest perimeter_spray preserves fl_oz/gal rate unit on Taurus SC through warning check and submission', async () => {

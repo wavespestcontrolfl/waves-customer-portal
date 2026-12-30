@@ -526,6 +526,8 @@ const READ_ONLY = [
   // field-dev-notes-tools.js (Waves Vision Wave 2C): capture-only Field Dev Inbox reader, owner login only.
   'list_field_dev_notes',
   'read_staff_document',
+  // outside-account-tools.js: bank feed, Mercury, YouTube, Local Services Ads, Postmaster and IndexNow. Reads only; the bank ones owner login only.
+  'get_bank_accounts', 'get_mercury_account', 'get_youtube_stats', 'get_local_services_ads_results', 'get_gmail_reputation', 'get_indexnow_status', 'get_sticker_mule_orders',
 ];
 
 describe('intelligence bar write-gate contract (issue #1568)', () => {

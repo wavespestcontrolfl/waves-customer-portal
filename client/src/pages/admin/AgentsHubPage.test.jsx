@@ -21,7 +21,6 @@ vi.mock("./agents/AgentControlCenterTab", () => ({
   default: ({ areas, view }) => <div>{areas ? `${view === "models" ? "Models" : "Areas"} overview` : "Reading"}</div>,
 }));
 vi.mock("./ApprovalsPage", () => ({ default: () => <div>Waiting workspace</div> }));
-vi.mock("./agents/AgentChecks", () => ({ default: () => <div>Checking workspace</div> }));
 vi.mock("./agents/AgentSubscriptions", () => ({ default: () => <div>Subscriptions workspace</div> }));
 vi.mock("./AgentActivityTab", () => ({
   default: () => <div>Activity workspace</div>,
@@ -258,11 +257,10 @@ describe("Dispatch oversight", () => {
 });
 
 describe("AgentsHubPage for the owner", () => {
-  it("opens on Waiting, one tap from Checking, and keeps Overview and Runs", async () => {
-    renderHub("/admin/agents", true);
+  it.each(["", "?tab=checking"])("opens on Waiting, also from a saved Checking link (%s), and keeps Overview and Runs", async (search) => {
+    renderHub(`/admin/agents${search}`, true);
     expect(await screen.findByText("Waiting workspace")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Checking" }));
-    expect(screen.getByText("Checking workspace")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Checking" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(await screen.findByText("Areas overview")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Runs" })).toBeInTheDocument();

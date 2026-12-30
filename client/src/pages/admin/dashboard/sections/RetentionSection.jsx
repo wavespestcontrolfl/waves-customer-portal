@@ -79,10 +79,11 @@ function RetentionKpiTiles({ kpis, kpiTargets, kpiHistory, reportEngagement }) {
       />
       <KpiTile
         {...tile}
-        label="Retention"
+        label="Plan customers kept"
         metricKey="retention_pct"
+        historyKey="plan_customers_kept_pct"
         value={retention.pct != null ? `${retention.pct}%` : "—"}
-        sub={retention.lost == null ? "unavailable" : `${retention.lost} lost`}
+        sub={retention.of == null ? "unavailable" : `${retention.lost} of ${retention.of} left${kpis.period === "mtd" ? " this month" : ""}`}
         chart={{ kind: "gauge", value: retention.pct, max: 100 }}
       />
       <ReportQualityTile reportEngagement={reportEngagement} />

@@ -274,9 +274,10 @@ function isNonTurfApplicationRow(row) {
     row.ss_service_type,
     row.sr_service_type,
   ]);
-  if (svcText && !TURF_CONTEXT_RE.test(svcText) && NON_TURF_CONTEXT_RE.test(svcText)) return true;
-  if (PER_GALLON_UNIT_RE.test(String(row.rate_unit || '').trim()) && areaSqftOf(row) == null) return true;
-  return false;
+  // A lawn visit's weed or insect spot is recorded by the gallon too (its strength), and still went on the lawn.
+  if (TURF_CONTEXT_RE.test(svcText)) return false;
+  if (NON_TURF_CONTEXT_RE.test(svcText)) return true;
+  return PER_GALLON_UNIT_RE.test(String(row.rate_unit || '').trim()) && areaSqftOf(row) == null;
 }
 
 function per1000Rate(amount, unit, toUnit) {

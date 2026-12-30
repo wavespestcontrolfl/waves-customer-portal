@@ -1342,6 +1342,14 @@ jobs:
             git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
             node scripts/check-ai-fences.js --base "$BEFORE_SHA" --remote "$BEFORE_SHA" --head HEAD --skip-god-file
           fi
+      - name: Static ratchets (compat shims, raw admin alerts, staff screens)
+        # Same script as scripts/hooks/pre-push. The staff screen part compares
+        # each changed file with the base, so it runs on PRs only: a push to
+        # main has nothing new to compare and can never turn main red.
+        if: github.event_name != 'push'
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: node scripts/check-static-ratchets.js --base "origin/${BASE_REF}" --head HEAD
       - name: Changed-function complexity gate
         # Enforces --strict on both PRs and direct pushes to main so new or
         # worsened complexity/nesting/length (15/3/80 new, 20/4 legacy) blocks

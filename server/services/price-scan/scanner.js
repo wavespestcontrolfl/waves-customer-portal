@@ -8,7 +8,7 @@
 // `deps.fetchCandidate`, so this orchestration — and the proof-of-price gating —
 // stay pure and unit-tested. The live browser wiring is in runScan().
 
-const { verifyMatch, isSameProduct, bestPerSize, deriveNormalizedUnitPrice } = require('./extract');
+const { verifyMatch, isSameProduct, bestPerSize, deriveNormalizedUnitPrice, packAmount, basisOf } = require('./extract');
 const { findOpportunity, isUnavailable } = require('./compare');
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 
@@ -50,14 +50,11 @@ function buildReportItem(product, candidate) {
 
   // ONLY the scraped size — never borrow product.quantity (the expected size).
   // A name+EPA match (verifyMatch sizeKnown=false) can be a different pack;
-  // borrowing the expected size would fabricate a $/oz. And without a parseable
-  // size we can't compute normalized_unit_price — the downstream approver then
-  // falls back to TOTAL price for best-price ordering, so a sizeless price could
-  // be approved as products_catalog.best_price. Don't emit it; it stays in
-  // scan.verified (for the Mark email) but out of the /report approval path.
+  // borrowing the expected size would fabricate a unit price. A pack we cannot
+  // read is not reported: only its total could be compared. A count ("12 count")
+  // is a pack too, but has no price per ounce.
   const quantity = candidate.quantity || null;
-  const normalizedUnitPrice = deriveNormalizedUnitPrice(price, quantity);
-  if (normalizedUnitPrice == null) return null;
+  if (!packAmount(quantity)) return null;
 
   return {
     vendor_id: vendorId,
@@ -72,7 +69,7 @@ function buildReportItem(product, candidate) {
     price_type: candidate.price_type || 'public',
     availability_status: availabilityStatus,
     quantity,
-    normalized_unit_price: normalizedUnitPrice,
+    normalized_unit_price: deriveNormalizedUnitPrice(price, quantity),
     source_type: SOURCE_TYPE,
   };
 }
@@ -80,7 +77,8 @@ function buildReportItem(product, candidate) {
 // The other pack sizes of a page that is this product. Only kept (keep-prices.js), for the screens that compare per ounce: the
 // ask to SiteOne's rep stays one item in one size (owner 2026-12-29).
 function provenPacks({ other_packs: packs = [] }, product) {
-  return bestPerSize(packs.filter((pack) => hasProof(pack) && isSameProduct(pack, product)));
+  const per = basisOf(product);
+  return bestPerSize(packs.filter((pack) => hasProof(pack) && packAmount(pack.quantity)?.per === per && isSameProduct(pack, product)));
 }
 
 // Scan one product across vendors. Returns verified candidates, the
@@ -116,7 +114,6 @@ async function scanProduct(product, vendors, deps = {}) {
       skipped.push({ vendor: vendorLabel(vendor), reason: 'no_candidate' });
       continue;
     }
-    otherPacks.push(...provenPacks(candidate, product));
     // Drop non-USD before verification/opportunity so a CAD/EUR number can't be
     // ranked against the USD baseline and printed as a (false) opportunity.
     const currency = (candidate.currency || 'USD').toUpperCase();
@@ -124,6 +121,7 @@ async function scanProduct(product, vendors, deps = {}) {
       skipped.push({ vendor: vendorLabel(vendor), reason: 'non_usd', detail: currency });
       continue;
     }
+    otherPacks.push(...provenPacks(candidate, product));
     const verdict = verifyMatch(
       {
         name: candidate.name,
@@ -135,7 +133,7 @@ async function scanProduct(product, vendors, deps = {}) {
       product,
     );
     if (!verdict.matched) {
-      skipped.push({ vendor: vendorLabel(vendor), reason: 'unverified', signals: verdict.signals, source_url: candidate.source_url });
+      skipped.push({ vendor: vendorLabel(vendor), reason: 'unverified', signals: verdict.signals, source_url: candidate.source_url, price: candidate.price });
       continue;
     }
     if (!hasProof(candidate)) {
@@ -215,6 +213,7 @@ async function runScanMany(specs, opts = {}) {
       }
     };
     for (const spec of specs || []) {
+      if (spec.pauseMs) await new Promise((resolve) => { setTimeout(resolve, spec.pauseMs); });
       try {
         const scan = await scanProduct(spec.product, spec.vendors, { fetchCandidate });
         results.push({ product: spec.product, scan });

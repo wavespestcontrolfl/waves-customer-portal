@@ -9519,8 +9519,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
               product_category: product.category || p.category || null,
               active_ingredient: product.active_ingredient || null,
               moa_group: product.moa_group || null,
-              application_rate: p.rate ? parseFloat(p.rate) : null,
-              rate_unit: p.rateUnit || null,
+              ...require('./lawn-weed-mix').recordedStrength(p, { amount: appliedAmount, unit: appliedAmountUnit, overCeiling }),
               total_amount: appliedAmount,
               amount_unit: appliedAmountUnit,
             };

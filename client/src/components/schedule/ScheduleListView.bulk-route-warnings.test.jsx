@@ -37,7 +37,7 @@ async function reschedule(notify = 'none') {
   render(<ScheduleSaveNotice />);
   const { container } = render(<ScheduleListView technicians={[]} />);
   await screen.findByText('Pat Plan');
-  const boxes = screen.getAllByRole('checkbox');
+  const boxes = screen.getAllByRole('switch');
   fireEvent.click(boxes[1]);
   fireEvent.click(boxes[2]);
   fireEvent.change(screen.getByDisplayValue('Choose action…'), { target: { value: 'reschedule' } });

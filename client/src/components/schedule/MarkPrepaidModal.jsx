@@ -5,7 +5,7 @@
 // your payment" SMS instead of a pay-link SMS.
 
 import { useRef, useState } from 'react';
-import { Button, Checkbox, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Field, Input, UiSurface } from '../ui';
+import { Button, SwitchRow, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Field, Input, UiSurface } from '../ui';
 import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { requestReason } from '../../lib/requestReason';
@@ -263,10 +263,9 @@ export default function MarkPrepaidModal({ service, onClose, onSaved }) {
         </DialogHeader>
         <DialogBody className="flex-1 grid content-start gap-4">
           {isSeries && (
-            <Checkbox
-              id="prepaid-series"
+            <SwitchRow
               checked={applyToSeries}
-              onChange={(e) => toggleApplyToSeries(e.target.checked)}
+              onChange={toggleApplyToSeries}
               label={`Apply to entire ${patternLabel(service?.recurringPattern || service?.recurring_pattern)}`}
             />
           )}
@@ -305,10 +304,9 @@ export default function MarkPrepaidModal({ service, onClose, onSaved }) {
             <Input value={note} onChange={(e) => setNote(e.target.value)} />
           </Field>
           {receiptFlag && !applyToSeries && (
-            <Checkbox
-              id="prepaid-receipt"
+            <SwitchRow
               checked={emailReceipt}
-              onChange={(e) => setEmailReceipt(e.target.checked)}
+              onChange={setEmailReceipt}
               label="Email and text a receipt if this covers the visit"
             />
           )}

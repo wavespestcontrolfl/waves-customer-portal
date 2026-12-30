@@ -7,6 +7,7 @@ import { formatETDate, formatETDateTime } from "../../lib/timezone";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import useKeptRead from "../../hooks/useKeptRead";
 import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
+import { BrandLogo } from "./BrandLogo";
 import { ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle, CloseButton, Input, Switch } from "../ui";
 import { requestReason } from "../../lib/requestReason";
 
@@ -15,23 +16,58 @@ const MOMENT = { month: "short", day: "numeric", hour: "numeric", minute: "2-dig
 const NOT_SAVED = "That was not saved. Try again.";
 const NAME_TAKEN = "A key with that name exists. Renew it, or use another name.";
 
+// Each connection's logos, from public/integrations and public/brands.
+export const CONNECTION_LOGOS = {
+  ai: ["/integrations/claude.svg", "/integrations/openai.svg", "/integrations/google-gemini.png"],
+  app_stores: ["/integrations/apple.svg", "/integrations/google-play.png"],
+  apify: ["/integrations/apify.svg"],
+  bank: ["/integrations/plaid.png", "/integrations/mercury.png"],
+  bouncie: ["/integrations/bouncie.png"],
+  cloudflare: ["/integrations/cloudflare.svg"],
+  dataforseo: ["/integrations/dataforseo.png"],
+  github: ["/integrations/github.svg"],
+  gmail: ["/integrations/gmail.svg"],
+  gmail_postmaster: ["/integrations/gmail.svg"],
+  google_ads: ["/integrations/google-ads.svg"],
+  google_analytics: ["/integrations/google-analytics.svg"],
+  google_business: ["/integrations/google-business-profile.svg"],
+  growthbook: ["/integrations/growthbook.png"],
+  indexnow: ["/integrations/indexnow.png"],
+  linkedin: ["/integrations/linkedin.png"],
+  local_services: ["/integrations/google-ads.svg"],
+  meta: ["/integrations/meta.svg"],
+  railway: ["/integrations/railway.png"],
+  sam_gov: ["/integrations/sam-gov.ico"],
+  search_console: ["/integrations/google-search-console.svg"],
+  sendgrid: ["/integrations/sendgrid.png"],
+  sentry: ["/integrations/sentry.ico"],
+  sticker_mule: ["/brands/sticker-mule.png"],
+  stripe: ["/integrations/stripe.svg"],
+  twilio: ["/integrations/twilio.png"],
+  youtube: ["/integrations/youtube.svg"],
+  zernio: ["/brands/zernio.png"],
+};
+
 async function call(path, options) {
   const response = await adminFetch(path, options);
   if (!response.ok) throw Object.assign(new Error(requestReason("", response.status, options?.method)), { status: response.status });
   return response.json();
 }
 
-function Line({ label, children }) {
+function Line({ label, logos = [], children }) {
   return (
     <div className="flex min-h-11 items-center justify-between gap-4">
-      <span className="min-w-0 text-ink-primary">{label}</span>
+      <span className="flex min-w-0 items-center gap-2 text-ink-primary">
+        {logos.map((logo) => <BrandLogo key={logo} logo={logo} name={label} size="md" />)}
+        <span className="min-w-0">{label}</span>
+      </span>
       {children}
     </div>
   );
 }
 
-const Switches = ({ list = [], disabled, onTurn }) => list.map(({ id, label, on }) => (
-  <Line key={id} label={label}>
+const Switches = ({ list = [], logosOf, disabled, onTurn }) => list.map(({ id, label, on }) => (
+  <Line key={id} label={label} logos={logosOf?.(id)}>
     <Switch aria-label={label} checked={on} disabled={disabled} onChange={(next) => onTurn(id, next)} />
   </Line>
 ));
@@ -145,7 +181,7 @@ function ClaudeAccess({ access, setAccess, ask }) {
       </div>
       <section aria-label="Connections" className="mt-2 border-t border-hairline border-zinc-200 pt-3">
         <strong className="font-semibold text-ink-primary">Connections</strong>
-        <Switches list={access.connections} disabled={busy || !access.on} onTurn={turnConnection} />
+        <Switches list={access.connections} logosOf={(id) => CONNECTION_LOGOS[id]} disabled={busy || !access.on} onTurn={turnConnection} />
       </section>
     </section>
   );

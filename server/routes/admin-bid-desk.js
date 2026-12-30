@@ -586,7 +586,7 @@ router.patch('/:id/draft/answer', draftGate, async (req, res, next) => {
 router.get('/:id/draft/packet', draftGate, async (req, res, next) => {
   try {
     const bid = await draftBid(req.params.id);
-    const pdf = bid && await draftPacket(bid);
+    const pdf = bid && await draftPacket(bid, { prices: req.query.part === 'prices' });
     if (!pdf) return notFound(res);
     return res.set('Cache-Control', 'private, no-store').type('application/pdf').send(pdf);
   } catch (err) {

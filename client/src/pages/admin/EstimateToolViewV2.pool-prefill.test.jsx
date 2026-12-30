@@ -59,7 +59,7 @@ afterEach(() => {
 
 async function pricedPool() {
   render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Pest Control', exact: true }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
   fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
   await screen.findByRole('region', { name: 'Property lookup results' });
   fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
@@ -128,7 +128,7 @@ describe('lookup cage size prefill', () => {
 
   it('with no start size from the lookup, the lookup\'s own size fills and prices (gate off)', async () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Pest Control', exact: true }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
     await lookUp();
     expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('LARGE');
     expect(await pricedProfile()).toMatchObject({ poolCage: 'YES', poolCageSize: 'LARGE' });
@@ -137,7 +137,7 @@ describe('lookup cage size prefill', () => {
   it('the lookup\'s start size fills the box and prices; the other sizes stay; a hand-set size survives the next lookup', async () => {
     lookupMeta = { poolCageStartSize: 'MEDIUM' };
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Pest Control', exact: true }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
     await lookUp();
     const sizeBox = () => screen.getByLabelText('Pool Cage Size');
     expect(sizeBox()).toHaveValue('MEDIUM');
@@ -154,7 +154,7 @@ describe('lookup cage size prefill', () => {
   it('two sizes: the box offers Medium and Large only, and the lookup\'s Large fills and prices', async () => {
     lookupMeta = { poolCageTwoSizes: true };
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Pest Control', exact: true }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
     await lookUp();
     const sizeBox = screen.getByLabelText('Pool Cage Size');
     expect([...sizeBox.options].map((o) => o.value)).toEqual(['MEDIUM', 'LARGE']);
@@ -170,7 +170,7 @@ describe('lookup cage size prefill', () => {
     for (const [filled, expected] of [['OVERSIZED', 'LARGE'], ['SMALL', 'MEDIUM']]) {
       cageSize = filled;
       render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Pest Control', exact: true }));
+      fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
       await lookUp();
       const sizeBox = screen.getByLabelText('Pool Cage Size');
       await waitFor(() => expect(sizeBox).toHaveValue(expected));

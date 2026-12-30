@@ -194,6 +194,18 @@ describe('computeRefundSurcharge', () => {
     expect(first + second).toBe(300);
   });
 
+  test('a second partial refund that still leaves a balance returns only its own share of the fee', () => {
+    const first = computeRefundSurcharge({
+      refundBaseCents: 2500, originalBaseCents: 10000,
+      originalSurchargeCents: 300, totalRefundedBaseCents: 0, alreadyRefundedSurchargeCents: 0,
+    });
+    const second = computeRefundSurcharge({
+      refundBaseCents: 2500, originalBaseCents: 10000,
+      originalSurchargeCents: 300, totalRefundedBaseCents: 2500, alreadyRefundedSurchargeCents: first,
+    });
+    expect([first, second]).toEqual([75, 75]);
+  });
+
   test('no surcharge to refund → 0', () => {
     expect(computeRefundSurcharge({
       refundBaseCents: 5000, originalBaseCents: 10000, originalSurchargeCents: 0,

@@ -84,11 +84,10 @@ function Bring({ card, place, mix, layer }) {
       <Item name="Long sleeves, long pants, socks and shoes" />
     </RowCard>
     <RowCard title="Site">
-      <Item url={pictures.light} name="Headlamp or work light" />
+      <Item url={pictures.light} name="Milwaukee light" />
       {place === "Attic" && <Item url={pictures.ladder} name="Ladder" />}
       {!framing && <Item name="Plastic sheeting" />}
       <Item url={pictures.probe} name="Probe or screwdriver" />
-      <Item url={pictures.meter} name="Moisture meter" />
       <Item url={pictures.tape} name="Tape measure" />
       <Item url={pictures.spillKit} name="Spill kit" />
       <Item name="Clean water" note="To rinse skin or eyes" />
@@ -99,7 +98,7 @@ function Bring({ card, place, mix, layer }) {
   </>;
 }
 
-const LOOK = ["Bare wood only. It cannot soak through paint, stain or sealer", "Take a moisture reading before you spray", "Write down the damage, and any wood you cannot reach"];
+const LOOK = ["Bare wood only. It cannot soak through paint, stain or sealer", "Write down the damage, and any wood you cannot reach"];
 const CHECK = {
   Attic: [
     ["Look", LOOK],
@@ -173,7 +172,7 @@ const Spray = ({ place }) => <>
 </>;
 
 const Finish = ({ place, mix, typed }) => <>
-  <SheetRows title="Photos" lines={["Before, with the moisture reading", "After", "Wood you could not treat", "The posted notice"]} />
+  <SheetRows title="Photos" lines={["Before", "After", "Wood you could not treat", "The posted notice"]} />
   <RowCard title="Complete service">
     {sizeOf(typed.size) > 0 && <OpenRow name={SIZE[place]} value={number(sizeOf(typed.size))} />}
     <OpenRow name="Water to Bora-Care" value={findDilutionOption(mix.strength).label} />

@@ -21,6 +21,7 @@
  * Reads only. The result rides the tech context (plannedProducts.weedMix); no customer payload.
  */
 const logger = require('./logger');
+const { isValidRateUnit } = require('./inventory-units');
 
 // Celsius WG label: no adjuvant at 90 F air temperature or above (lawn-program-scope label checks,
 // 2026-10-01).
@@ -292,6 +293,14 @@ async function reserviceWeedMix(svc, knex) {
 
 // Ten fills of the 4 gallon backpack: anything above is a typing slip.
 const MAX_SPRAYED_GALLONS = 40;
+// The application record's rate column holds nothing above this (decimal(8,4)): a larger one would fail the whole completion.
+const MAX_RECORDED_RATE = 9999;
+
+/** Gallons as sent, a number or its text, else null: anything else (true, a list) is no measurement. */
+function measuredGallons(value) {
+  const gallons = ['number', 'string'].includes(typeof value) ? Number(value) : NaN;
+  return gallons > 0 && gallons <= MAX_SPRAYED_GALLONS ? gallons : null;
+}
 
 /**
  * What the technician measured on a weed spot: `{ lawnSprayedGallons: { v: 1, rows: [{ productId, gallons }] } }` to spread into
@@ -301,8 +310,8 @@ function sprayedGallonsFreeze(products) {
   const rows = new Map();
   for (const row of Array.isArray(products) ? products : []) {
     if (!row?.productId || row.sprayedGallons == null || row.sprayedGallons === '') continue;
-    const gallons = Number(row.sprayedGallons);
-    if (gallons > 0 && gallons <= MAX_SPRAYED_GALLONS) rows.set(String(row.productId).toLowerCase(), gallons);
+    const gallons = measuredGallons(row.sprayedGallons);
+    if (gallons) rows.set(String(row.productId).toLowerCase(), gallons);
     else logger.warn('[lawn-weed-mix] sprayed gallons dropped: not a number from 0 to 40');
   }
   return rows.size ? { lawnSprayedGallons: { v: 1, rows: [...rows].map(([productId, gallons]) => ({ productId, gallons })) } } : {};
@@ -317,6 +326,19 @@ function sprayedGallonsOf(structuredNotes, productId) {
   return Number(row?.gallons) > 0 ? Number(row.gallons) : null;
 }
 
+/**
+ * The rate columns of a product line. The rate that was sent stands. With none, the amount over the gallons it went in is its strength
+ * (0.602 g in half a gallon = 1.204 g/gal). A line with a treated area, no gallons or an amount over its limit gets none: never a guess.
+ */
+function recordedStrength(line, { amount, unit, overCeiling = false }) {
+  const sent = { application_rate: line.rate ? parseFloat(line.rate) : null, rate_unit: line.rateUnit || null };
+  const gallons = measuredGallons(line.sprayedGallons);
+  if (sent.application_rate || overCeiling || Number(line.areaValue) > 0 || !gallons) return sent;
+  // The column keeps three decimals.
+  const strength = Math.round((Number(amount) / gallons) * 1000) / 1000;
+  return strength > 0 && strength <= MAX_RECORDED_RATE && isValidRateUnit(`${unit}/gal`) ? { application_rate: strength, rate_unit: `${unit}/gal` } : sent;
+}
+
 module.exports = {
-  SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, goToAddOns, buildWeedMix, currentTempF, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf,
+  SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, goToAddOns, buildWeedMix, currentTempF, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf, recordedStrength,
 };

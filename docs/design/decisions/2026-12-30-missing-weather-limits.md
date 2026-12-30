@@ -6,6 +6,8 @@
 
 **Reasoning:** The 24 hours is his ruling of 2026-10-09, which until now set only when the customer waters. A ground-boom wind line is used for our sprayers too. Auto-dispatch does not read any of it, so no visit changes its time.
 
-**Left out:** still, foggy mornings, heavy rain in the next 48 hours for the other labels that name it, and lawns under drought stress. The labels of Velista, TriStar and most liquid fertilizers are not read yet.
+**Left out:** still, foggy mornings, heavy rain in the next 48 hours for the other labels that name it, and lawns under drought stress. The labels of most liquid fertilizers are not read yet.
+
+**Added the same day (owner: "Yes."):** Velista warns with rain in 48 hours. TriStar warns with rain in 12 hours for bark sprays only: the job does not say how it goes on, so the line names bark sprays, stays a caution, and says a leaf spray is fine.
 
 **Revisit if:** the 24-hour line shows on most summer days and technicians stop reading it.

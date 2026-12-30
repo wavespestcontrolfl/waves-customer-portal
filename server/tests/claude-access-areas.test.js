@@ -1,18 +1,44 @@
 /** Which area switches each look-up needs (services/claude-access-areas.js), against the real tools and screens. */
-const { AREAS, CONNECTIONS, CONNECTION_PLACES, NOT_FOR_CLAUDE, PLACES, CHANGE_PLACES, SCREEN_PLACES, areasFor } = require('../services/claude-access-areas');
+const { AREAS, CONNECTIONS, CONNECTION_PLACES, SECTION_CONNECTIONS, NOT_FOR_CLAUDE, PLACES, CHANGE_PLACES, SCREEN_PLACES, areasFor, areasForScreenChange } = require('../services/claude-access-areas');
 const policy = require('../services/intelligence-bar/action-policy.json');
 const catalog = require('../services/intelligence-bar/admin-read-catalog.json');
+const openReads = require('../services/intelligence-bar/claude-open-reads.json');
+const openWrites = require('../services/intelligence-bar/claude-open-writes.json');
+const { ADMIN_INTEGRATIONS } = require('../config/integration-registry');
 
 const actions = (Array.isArray(policy) ? policy : policy.actions || Object.entries(policy).map(([id, row]) => ({ id, ...row })));
 const action = (id) => actions.find((row) => row.id === id);
 const EVERY = [...AREAS, ...CONNECTIONS].map(({ id }) => id);
+const EVERY_AREA = AREAS.map(({ id }) => id);
+const screen = (endpoint) => areasFor(action('read_admin_data'), { endpoint: `/admin/${endpoint}` });
 
 const reads = actions.filter((row) => row.kind === 'read' && !row.approval && !NOT_FOR_CLAUDE.has(row.id) && row.id !== 'read_admin_data');
 
-test('a look-up nobody placed needs every area and connection, whatever its group, and so does an unknown screen', () => {
+test('a look-up nobody placed needs every area and connection, whatever its group', () => {
   expect(areasFor({ id: 'made_up_tool', domain: 'procurement' })).toEqual(EVERY);
-  expect(areasFor(action('read_admin_data'), { endpoint: '/admin/made-up' })).toEqual(EVERY);
-  expect(areasFor(action('read_admin_data'), {})).toEqual(EVERY);
+});
+
+test('a screen nobody placed needs every area, and only the connections its section uses', () => {
+  expect(screen('made-up')).toEqual(EVERY_AREA);
+  expect(screen('payroll/runs')).toEqual([...EVERY_AREA, 'bank']);
+  expect(screen('agents/control/usage')).toEqual([...EVERY_AREA, 'ai']);
+  expect(screen('bid-desk/:id')).toEqual([...EVERY_AREA, 'sam_gov']);
+  expect(screen('bid-desks')).toEqual(EVERY_AREA);
+  expect(areasForScreenChange('/admin/pricing-config/:key')).toEqual([...EVERY_AREA, 'gmail', 'sendgrid', 'stripe', 'twilio']);
+});
+
+// Turning Apify off once closed nearly every screen (2026-12-30).
+test('no connection closes most of the screens', () => {
+  for (const { id } of CONNECTIONS) {
+    const shut = openReads.filter(({ endpoint }) => areasFor(action('read_admin_data'), { endpoint }).includes(id));
+    expect({ id, most: shut.length > openReads.length / 6 }).toEqual({ id, most: false });
+  }
+});
+
+test('every section with a connection matches a real screen or change', () => {
+  const real = [...openReads, ...openWrites].map(({ endpoint }) => endpoint.replace('/admin/', ''));
+  expect(SECTION_CONNECTIONS.filter(([starts]) => !real.some((endpoint) => starts.test(endpoint))).map(([starts]) => String(starts))).toEqual([]);
+  expect(SECTION_CONNECTIONS.flatMap(([, ids]) => ids).filter((id) => !CONNECTIONS.some((row) => row.id === id))).toEqual([]);
 });
 
 test('every real look-up is placed by name, once, under real areas', () => {
@@ -46,11 +72,11 @@ test.each([['/admin/invoices/service-records/:customerId', 'schedule'], ['/admin
   expect(areasFor(action('read_admin_data'), { endpoint })).toContain(area);
 });
 
-test('every connection has a look-up or change of its own, each real, placed once and never under an area', () => {
+test('every connection has a look-up, change or section of its own, each real, placed once and never under an area', () => {
   const placed = CONNECTION_PLACES.flatMap(([, ids]) => ids.split(/\s+/));
   expect(placed.filter((id) => !action(id))).toEqual([]);
   expect(new Set(placed).size).toBe(placed.length);
-  expect([...new Set([...CONNECTION_PLACES.flatMap(([ids]) => ids.split(' ')), 'linkedin'])].sort()).toEqual(CONNECTIONS.map(({ id }) => id).sort());
+  expect([...new Set([...CONNECTION_PLACES.flatMap(([ids]) => ids.split(' ')), ...SECTION_CONNECTIONS.flatMap(([, ids]) => ids)])].sort()).toEqual(CONNECTIONS.map(({ id }) => id).sort());
   expect(new Set(EVERY).size).toBe(EVERY.length);
 });
 
@@ -86,7 +112,8 @@ test('a social post needs only the pages it goes to, and a page with no switch n
   const post = (places) => areasFor(action('post_to_social'), { places });
   expect(post(['facebook'])).toEqual(['marketing', 'meta']);
   expect(post(['linkedin', 'google'])).toEqual(['marketing', 'linkedin', 'google_business']);
-  expect(post(['x'])).toEqual(expect.arrayContaining(EVERY));
+  expect(post(['x'])).toEqual(['marketing', 'zernio']);
+  expect(post(['myspace'])).toEqual(expect.arrayContaining(EVERY));
   expect(areasFor(action('post_to_social'))).toEqual(['marketing']);
 });
 
@@ -120,3 +147,41 @@ test.each(['refund_payment', 'accept_estimate', 'send_invoice', 'send_invoice_re
 
 test.each(['apply_account_credit', 'set_customer_bill_to', 'switch_visit_to_annual_prepay', 'delete_duplicate_customer', 'merge_customers', 'void_invoice'])(
   '%s can end an open checkout, so it needs Stripe', (id) => { expect(areasFor(action(id))).toContain('stripe'); });
+
+// A service added to Settings > Integrations gets a switch here, or a reason it has none.
+const SWITCH_OF = {
+  plaid: 'bank', anthropic: 'ai', openai: 'ai', gemini: 'ai', typesafe: 'ai', cloudflare_workers_ai: 'ai', perplexity: 'ai', google_search_console: 'search_console',
+  google_lsa: 'local_services', facebook: 'meta', instagram: 'meta', meta_ads: 'meta', meta_capi: 'meta', meta_audiences: 'meta', google_business_profile: 'google_business',
+  cloudflare_turnstile: 'cloudflare', cloudflare_browser: 'cloudflare', app_store_connect: 'app_stores', google_play: 'app_stores', google_postmaster: 'gmail_postmaster', google_smtp: 'gmail',
+};
+const NO_SWITCH = {
+  google_apis: 'maps, used inside other look-ups', open_meteo: 'weather, used inside other look-ups', aws_s3: 'file storage', posthog: 'the portal has only a key that sends, not one that reads',
+  apns: 'delivers phone alerts', fcm: 'delivers phone alerts', web_push: 'delivers phone alerts', apple_wallet: 'makes passes', google_staff_signin: 'sign-in, closed to Claude',
+};
+// Keys the code reads that Settings > Integrations does not list: the switch each needs, or why it has none.
+const KEY_WITHOUT_A_ROW = {
+  ZERNIO_API_KEY: { on: 'zernio' }, STICKERMULE_API_KEY: { on: 'sticker_mule' }, APIFY_API_TOKEN: { on: 'apify' }, BOUNCIE_API_KEY: { on: 'bouncie' }, MERCURY_API_TOKEN: { on: 'bank' },
+  GOOGLE_AI_API_KEY: { on: 'ai' }, GOOGLE_ADDRESS_VALIDATION_API_KEY: { why: 'addresses, used inside other look-ups' }, GOOGLE_STATIC_MAPS_API_KEY: { why: 'map pictures' },
+  VITE_GOOGLE_MAPS_API_KEY: { why: 'the map in the browser' }, OMEGA_INDEXER_API_KEY: { why: 'only sends, and each one costs money' }, GIPHY_API_KEY: { why: 'picks newsletter pictures' },
+  TWITTER_BEARER_TOKEN: { why: 'X charges for each read' }, AMAZON_LWA_CLIENT_SECRET: { why: 'price search, no key yet' },
+};
+test('every service key the code reads has a switch or a reason it has none', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const known = new Set(ADMIN_INTEGRATIONS.flatMap(({ env = {} }) => Object.values(env).flat()));
+  const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (/^(node_modules|tests|migrations|fixtures|contract-tests)$/.test(entry.name)) return [];
+    const at = path.join(dir, entry.name);
+    return entry.isDirectory() ? files(at) : at.endsWith('.js') ? [at] : [];
+  });
+  const read = files(path.join(__dirname, '..')).flatMap((file) => [...fs.readFileSync(file, 'utf8').matchAll(/\b[A-Z][A-Z0-9_]*_(?:API_KEY|API_TOKEN|CLIENT_SECRET|BEARER_TOKEN)\b/g)].map(([key]) => key));
+  expect([...new Set(read)].filter((key) => !known.has(key) && !KEY_WITHOUT_A_ROW[key])).toEqual([]);
+  const switches = CONNECTIONS.map(({ id }) => id);
+  expect(Object.values(KEY_WITHOUT_A_ROW).filter(({ on, why }) => !(why || switches.includes(on)))).toEqual([]);
+});
+
+test('every service in Settings > Integrations has a switch or a reason it has none', () => {
+  const switches = CONNECTIONS.map(({ id }) => id);
+  const missing = ADMIN_INTEGRATIONS.map(({ id }) => id).filter((id) => !NO_SWITCH[id] && !switches.includes(SWITCH_OF[id] || id));
+  expect(missing).toEqual([]);
+});
