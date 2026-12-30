@@ -39,22 +39,24 @@ describeDb('listPoolCustomers (PostgreSQL)', () => {
   const permit = (id, line1, issued, over = {}) => ({ record_id: id, record_status: 'Permit Issued', issued_date: issued, address_line1: line1, city: 'PARRISH', zip: '34219',
     address_key: addressKey({ address_line1: line1, zip: '34219' }), contractor_name: 'SAMPLE POOLS LLC', ...over });
 
-  test('lists live customers with a permit from the last 12 months, newest first, with what they have now', async () => {
+  test('lists live customers with a permit from the last 12 months, newest first, with what they are booked for', async () => {
     const ann = await customer('Ann', '200 Sample Trail');
     await customer('Bob', '300 Sample Trail');
     await customer('Lead', '400 Sample Trail', { pipeline_stage: 'new_lead' });
+    const cam = await customer('Cam', '700 Sample Trail');
+    await mockPg('customer_properties').where({ customer_id: cam }).del(); // address on the customer record only
     await customer('Old', '500 Sample Trail');
     await customer('Canceled', '600 Sample Trail');
     await mockPg('pool_permit_records').insert([
-      permit('A', '200 SAMPLE TRL', '2026-12-01'), permit('B', '300 SAMPLE TRL', '2026-12-15'), permit('C', '400 SAMPLE TRL', '2026-12-15'),
+      permit('A', '200 SAMPLE TRL', '2026-12-01'), permit('F', '700 SAMPLE TRL', '2026-12-10'), permit('B', '300 SAMPLE TRL', '2026-12-15'), permit('C', '400 SAMPLE TRL', '2026-12-15'),
       permit('D', '500 SAMPLE TRL', '2025-12-01'), permit('E', '600 SAMPLE TRL', '2026-12-15', { record_status: 'Canceled' }),
     ]);
     const visit = (service_type, scheduled_date, status) => ({ id: randomUUID(), customer_id: ann, service_type, scheduled_date, status });
-    await mockPg('scheduled_services').insert([visit('Quarterly Pest Control Service', '2026-11-01', 'completed'), visit('Lawn Care', '2027-01-05', 'cancelled'), visit('Old Service', '2026-01-05', 'completed')]);
+    await mockPg('scheduled_services').insert([visit('Quarterly Pest Control Service', '2027-01-12', 'confirmed'), visit('Lawn Care', '2027-01-05', 'cancelled'), visit('One-Time Service', '2026-12-20', 'completed')]);
     const { dataThrough, customers } = await listPoolCustomers({ now: NOW });
     expect(dataThrough).toBe('2026-12-15');
-    expect(customers.map((c) => [c.name, c.issuedDate, c.sure, c.services])).toEqual([
-      ['Bob Sample', '2026-12-15', true, []], ['Ann Sample', '2026-12-01', true, ['Quarterly Pest Control Service']],
+    expect(customers.map((c) => [c.name, c.issuedDate, c.sure, c.booked])).toEqual([
+      ['Bob Sample', '2026-12-15', true, []], ['Cam Sample', '2026-12-10', true, []], ['Ann Sample', '2026-12-01', true, ['Quarterly Pest Control Service']],
     ]);
   });
 });

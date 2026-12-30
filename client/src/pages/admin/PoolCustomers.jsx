@@ -35,7 +35,7 @@ function CustomerRow({ row }) {
       <TD data-label="Permit" nums className="whitespace-nowrap align-middle">{dayText(row.issuedDate)}</TD>
       <TD data-label="Status" className="align-middle">{row.status || "Not listed"}</TD>
       <TD data-label="Pool builder" className="align-middle">{row.builder || "Not listed"}</TD>
-      <TD data-label="Has now" className="align-middle">{row.services.join(", ") || "No recent visits"}</TD>
+      <TD data-label="Booked" className="align-middle">{row.booked.join(", ") || "Nothing booked"}</TD>
     </TR>
   );
 }
@@ -45,15 +45,18 @@ function Customers({ data }) {
   const count = data.customers.length;
   return (
     <>
-      <p className="mb-3 text-ui-body text-zinc-900">
-        {`${count} ${count === 1 ? "customer home has" : "customer homes have"} a pool permit from the last 12 months. Unincorporated Manatee only, through ${dayText(data.dataThrough)}.`}
-      </p>
+      <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-ui-body text-ink-secondary">
+        <span className="font-medium text-zinc-900">{`${count} ${count === 1 ? "home" : "homes"}`}</span>
+        <span>Last 12 months</span>
+        <span>Unincorporated Manatee</span>
+        <span>{`Through ${dayText(data.dataThrough)}`}</span>
+      </div>
       {count > 0 && (
         <Card>
           <CardBody className="p-0">
             <Table aria-label="Customers with a pool permit" layout="records" className="min-[1101px]:min-w-[640px]">
               <THead>
-                <TR><TH>Customer</TH><TH>Address</TH><TH>Permit</TH><TH>Status</TH><TH>Pool builder</TH><TH>Has now</TH></TR>
+                <TR><TH>Customer</TH><TH>Address</TH><TH>Permit</TH><TH>Status</TH><TH>Pool builder</TH><TH>Booked</TH></TR>
               </THead>
               <TBody>{data.customers.map((row) => <CustomerRow key={row.id} row={row} />)}</TBody>
             </Table>

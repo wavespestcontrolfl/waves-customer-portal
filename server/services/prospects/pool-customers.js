@@ -16,9 +16,10 @@ const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
 const { whereLiveCustomer } = require('../customer-stages');
+const { addressKey } = require('../customer-properties');
+const { UPCOMING_SERVICE_STATUSES } = require('../context-aggregator');
 
 const PERMIT_DAYS = 365;
-const VISITS_BACK_DAYS = 120; // a quarterly customer always has a visit in this window
 
 const words = (text) => String(text || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
 
@@ -49,17 +50,35 @@ function matchHomes(homes, permits) {
   }).filter(Boolean);
 }
 
-async function servicesByCustomer(customerIds, today) {
+// What each customer is booked for from today on. A finished one-time job is history, not something they have.
+async function bookedByCustomer(customerIds, today) {
   if (!customerIds.length) return new Map();
   const rows = await db('scheduled_services').whereIn('customer_id', customerIds)
-    .where('scheduled_date', '>=', etDateString(addETDays(new Date(`${today}T17:00:00Z`), -VISITS_BACK_DAYS)))
-    .whereNotIn('status', ['cancelled', 'skipped'])
+    .where('scheduled_date', '>=', today).whereIn('status', UPCOMING_SERVICE_STATUSES)
     .distinct('customer_id', 'service_type').orderBy('service_type');
   const byCustomer = new Map();
   for (const { customer_id: id, service_type: type } of rows) {
     if (type) byCustomer.set(id, [...(byCustomer.get(id) || []), type]);
   }
   return byCustomer;
+}
+
+const liveCustomers = () => db('customers').modify(whereLiveCustomer);
+const hasAddress = (column) => [`BTRIM(COALESCE(${column}, '')) <> ''`];
+
+// Every home of a live customer: the saved homes, plus the address on the customer record where no main home was saved
+// yet (it is copied over later), unless that address is already one of their saved homes.
+async function customerHomes() {
+  const [saved, unsaved] = await Promise.all([
+    db('customer_properties as p').join(liveCustomers().select('id', 'first_name', 'last_name', 'company_name').as('c'), 'c.id', 'p.customer_id')
+      .where('p.active', true).whereRaw(...hasAddress('p.address_line1'))
+      .select('p.id', 'p.customer_id', 'p.address_line1', 'p.address_line2', 'p.city', 'p.zip', 'p.address_key', 'c.first_name', 'c.last_name', 'c.company_name'),
+    liveCustomers().whereRaw(...hasAddress('address_line1'))
+      .whereNotIn('id', db('customer_properties').where('is_primary', true).whereNotNull('customer_id').select('customer_id'))
+      .select('id', 'id as customer_id', 'address_line1', 'address_line2', 'city', 'zip', 'first_name', 'last_name', 'company_name'),
+  ]);
+  const known = new Set(saved.map((home) => `${home.customer_id}|${home.address_key}`));
+  return [...saved, ...unsaved.map((home) => ({ ...home, address_key: addressKey(home) })).filter((home) => !known.has(`${home.customer_id}|${home.address_key}`))];
 }
 
 async function listPoolCustomers({ now = new Date() } = {}) {
@@ -71,12 +90,10 @@ async function listPoolCustomers({ now = new Date() } = {}) {
       .orderBy([{ column: 'issued_date', order: 'desc' }, { column: 'record_id' }])
       .select('record_id', 'record_status', 'issued_date', 'address_line1', 'zip', 'address_key', 'contractor_name'),
     db('pool_permit_records').where('issued_date', '<=', today).max({ day: 'issued_date' }).first(),
-    db('customer_properties as p').join(db('customers').modify(whereLiveCustomer).select('id', 'first_name', 'last_name', 'company_name').as('c'), 'c.id', 'p.customer_id')
-      .where('p.active', true).whereRaw("BTRIM(COALESCE(p.address_line1, '')) <> ''")
-      .select('p.id', 'p.customer_id', 'p.address_line1', 'p.address_line2', 'p.city', 'p.zip', 'p.address_key', 'c.first_name', 'c.last_name', 'c.company_name'),
+    customerHomes(),
   ]);
   const matches = matchHomes(homes, permits);
-  const services = await servicesByCustomer([...new Set(matches.map(({ home }) => home.customer_id))], today);
+  const booked = await bookedByCustomer([...new Set(matches.map(({ home }) => home.customer_id))], today);
   logger.info(`[pool-customers] ${matches.length} of ${homes.length} homes have a pool permit`);
   const customers = matches.map(({ home, permit, sure }) => ({
     id: home.id,
@@ -89,7 +106,7 @@ async function listPoolCustomers({ now = new Date() } = {}) {
     builder: permit.contractor_name || null,
     sure,
     countyAddress: sure ? null : [permit.address_line1, permit.zip].filter(Boolean).join(' '),
-    services: services.get(home.customer_id) || [],
+    booked: booked.get(home.customer_id) || [],
   })).sort((a, b) => b.issuedDate.localeCompare(a.issuedDate) || a.name.localeCompare(b.name));
   return { dataThrough: dateOnlyString(newest?.day), customers };
 }
