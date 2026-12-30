@@ -1,4 +1,5 @@
 import { ProductPhotoById } from "../../components/ProductPhoto";
+import { byName } from "../../lib/by-name";
 import AdminLink from "../../components/admin/AdminLink";
 import { isAdminLogin } from "../../lib/adminAuth";
 import { useVisitDialogs } from "../../hooks/useVisitDialogs";
@@ -2676,7 +2677,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             d.show_in_invoices &&
             (d.discount_type === "percentage" ||
               d.discount_type === "fixed_amount"),
-        );
+        ).sort(byName);
         setDiscountPresets(filtered);
         // GitHub Codex round 24 P2 (#4657, :2220): a ZERO-value preset (the
         // seeded WaveGuard Bronze 0% tier) was offered here and stayed

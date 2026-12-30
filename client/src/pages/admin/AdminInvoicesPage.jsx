@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
+import { byName } from "../../lib/by-name";
 import {
   ActionFeedback,
   Badge,
@@ -5200,7 +5201,7 @@ function CreateInvoice({
         if (!alive) return;
         const rows = Array.isArray(data) ? data : data.discounts || [];
         setAvailableDiscounts(
-          rows.filter((discount) => discount.is_active && discount.show_in_invoices),
+          rows.filter((discount) => discount.is_active && discount.show_in_invoices).sort(byName),
         );
         setAllDiscountRowById(new Map(rows.map((d) => [String(d.id), d])));
       })
