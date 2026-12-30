@@ -19,6 +19,8 @@ const {
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 const TaxCalculator = require('../services/tax-calculator');
 const { sendCharts } = require('../services/chart-window');
+const { assertSection179Room, updateTaxEquipment } = require('../services/tax-equipment');
+const { tripRow, updateTrip, deleteTrip } = require('../services/tax-trips');
 const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('../services/accounting/stripe-gap-guard');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -480,8 +482,8 @@ function irsClassFromLife(irsClass, usefulLifeYears) {
   const n = parseInt(usefulLifeYears, 10);
   return SUPPORTED_MACRS_CLASSES[n] || null;
 }
-// IRS Section 179 annual election limits. Update each tax year.
-const SECTION_179_LIMITS = { 2024: 1160000, 2025: 1220000, 2026: 1250000 };
+// A refusal carries its own status and words; anything else is a fault.
+const refusedOr = (err, res, next) => (err.status ? res.status(err.status).json({ error: err.message }) : next(err));
 
 router.post('/equipment', async (req, res, next) => {
   try {
@@ -514,22 +516,7 @@ router.post('/equipment', async (req, res, next) => {
     }
 
     const s179 = section179Elected && depreciationMethod === 'section_179';
-    if (s179) {
-      const purchaseYear = new Date(purchaseDate).getFullYear();
-      const limit = SECTION_179_LIMITS[purchaseYear];
-      if (limit) {
-        const existing = await db('equipment_register')
-          .where('section_179_elected', true)
-          .whereRaw("EXTRACT(YEAR FROM purchase_date) = ?", [purchaseYear])
-          .sum('section_179_amount as total').first();
-        const existingTotal = parseFloat(existing?.total || 0);
-        if (existingTotal + parseFloat(purchaseCost) > limit) {
-          return res.status(400).json({
-            error: `Section 179 election would exceed ${purchaseYear} IRS limit ($${limit.toLocaleString()}). Already elected: $${existingTotal.toLocaleString()}. Consider MACRS or bonus depreciation for the excess.`,
-          });
-        }
-      }
-    }
+    if (s179) await assertSection179Room(db, { purchaseDate, purchaseCost });
 
     await db('equipment_register').insert({
       name, description, asset_category: assetCategory,
@@ -549,7 +536,7 @@ router.post('/equipment', async (req, res, next) => {
       serial_number: serialNumber, make_model: makeModel, location, notes,
     });
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) { refusedOr(err, res, next); }
 });
 
 router.put('/equipment/:id', async (req, res, next) => {
@@ -615,9 +602,10 @@ router.put('/equipment/:id', async (req, res, next) => {
     if (fields.usefulLifeYears !== undefined && fields.irsClass === undefined) {
       update.irs_class = irsClassFromLife(null, fields.usefulLifeYears);
     }
-    await db('equipment_register').where({ id: req.params.id }).update(update);
+    const purchaseDay = fields.purchaseDate === undefined ? undefined : (validCalendarDate(fields.purchaseDate) || null);
+    await updateTaxEquipment(db, req.params.id, update, purchaseDay);
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) { refusedOr(err, res, next); }
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -993,57 +981,23 @@ router.get('/mileage', async (req, res, next) => {
 // POST /mileage — manual mileage entry
 router.post('/mileage', async (req, res, next) => {
   try {
-    const { vehicleName, tripDate, startAddress, endAddress, distanceMiles,
-      durationMinutes, purpose, notes } = req.body;
-
-    // A real calendar date and a positive, finite distance. A negative trip
-    // booked a negative deduction and lowered the YTD totals, summaries and
-    // mileage exports; a zero, blank or non-numeric one is no trip at all.
-    const tripDay = validCalendarDate(tripDate);
-    const miles = ['string', 'number'].includes(typeof distanceMiles) && String(distanceMiles).trim() !== ''
-      ? Number(distanceMiles) : NaN;
-    if (!tripDay || !Number.isFinite(miles) || miles <= 0) {
-      return res.status(400).json({ error: 'tripDate (YYYY-MM-DD) and a positive distanceMiles are required' });
-    }
-
-    // A hand-entered trip IS an operator classification — mark it as such so
-    // is_business/purpose/method agree (the schema defaults are is_business=
-    // true + classification_method='auto', which left manual entries looking
-    // auto-classified and mis-attributed). ONLY an explicit business purpose
-    // deducts: commuting (home ↔ regular workplace) and personal trips are
-    // nondeductible, so anything other than 'business' is $0.
-    const resolvedPurpose = purpose || 'business';
-    const isBusiness = resolvedPurpose === 'business';
-    // Date-effective (the IRS changes the rate mid-year).
-    const irsRate = isBusiness ? require('../services/bouncie-mileage').getIrsRate(tripDay) : 0;
-    // REFUSE a business trip with no verified rate (a date past the horizon →
-    // rate 0), same as classifyTrips: persisting $0 would look reviewed and
-    // never self-heal when the rate is added (reports sum persisted values).
-    if (isBusiness && !(irsRate > 0)) {
-      return res.status(422).json({
-        error: 'No verified IRS mileage rate for this trip’s date yet — add the published rate before recording a business trip for it.',
-      });
-    }
-    const deductionAmount = isBusiness ? parseFloat((miles * irsRate).toFixed(2)) : 0;
-
-    const [inserted] = await db('mileage_log').insert({
-      vehicle_name: vehicleName || 'Manual Entry',
-      trip_date: tripDay,
-      start_address: startAddress || null,
-      end_address: endAddress || null,
-      distance_miles: miles,
-      duration_minutes: durationMinutes || null,
-      purpose: resolvedPurpose,
-      is_business: isBusiness,
-      classification_method: 'manual',
-      irs_rate: irsRate,
-      deduction_amount: deductionAmount,
-      source: 'manual',
-      notes,
-    }).returning('*');
-
+    const [inserted] = await db('mileage_log').insert(tripRow(req.body)).returning('*');
     res.json({ success: true, entry: inserted });
-  } catch (err) { next(err); }
+  } catch (err) { refusedOr(err, res, next); }
+});
+
+// PATCH and DELETE /mileage/:id: fix or remove a trip typed in by hand (PUT below marks any trip's purpose)
+router.patch('/mileage/:id', async (req, res, next) => {
+  try {
+    await updateTrip(db, req.params.id, req.body || {}, req.technicianId);
+    res.json({ success: true });
+  } catch (err) { refusedOr(err, res, next); }
+});
+router.delete('/mileage/:id', async (req, res, next) => {
+  try {
+    await deleteTrip(db, req.params.id, req.technicianId);
+    res.json({ success: true });
+  } catch (err) { refusedOr(err, res, next); }
 });
 
 // POST /mileage/sync-bouncie — pull from Bouncie API. With no dates (the Tax
@@ -3428,6 +3382,13 @@ router.put('/bank-import/ledger/rules/:id', async (req, res, next) => {
     if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);
   }
+});
+
+router.delete('/bank-import/ledger/rules/:id', async (req, res, next) => {
+  try {
+    await taxLedgerRules.deleteRule(req.params.id);
+    res.json({ success: true });
+  } catch (err) { refusedOr(err, res, next); }
 });
 
 // Shared bills + home office, tax years and return engine, and worksheets
