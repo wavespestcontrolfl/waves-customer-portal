@@ -395,6 +395,30 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect(await state(id)).toBe(before);
     });
 
+    test('a visit someone is changing right now is a try-again, never a wait that could deadlock', async () => {
+      // Two connections: these rows are committed, then deleted.
+      const { lockOwnCustomer } = require('../services/technician-visit-scope');
+      const rolledBack = trx;
+      trx = database;
+      const staff = await technician();
+      const id = await client(staff);
+      trx = rolledBack;
+      const req = { techRole: 'technician', technicianId: staff.id };
+      const holder = await database.transaction();
+      try {
+        await holder('scheduled_services').where({ customer_id: id }).forUpdate();
+        await expect(database.transaction(async (conn) => { await conn.raw("SET LOCAL statement_timeout = '2s'"); return lockOwnCustomer(conn, req, id); }))
+          .rejects.toMatchObject({ statusCode: 409, code: 'visit_busy' });
+        await holder.rollback();
+        expect(await database.transaction((conn) => lockOwnCustomer(conn, req, id))).toMatchObject({ id });
+      } finally {
+        if (!holder.isCompleted()) await holder.rollback();
+        await database('scheduled_services').where({ customer_id: id }).del();
+        await database('customers').where({ id }).del();
+        await database('technicians').where({ id: staff.id }).del();
+      }
+    });
+
     test('changes no setting the Contacts tab does not show, such as the payment receipt text', async () => {
       const id = await clientWithContacts(mockStaff);
       const before = await state(id);
