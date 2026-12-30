@@ -251,7 +251,7 @@ function usePoll(bidId, reading, setDraft) {
 }
 
 // `onSubmitted(say)` is the page's own save: it answers true once the bid is marked, or says why not.
-export default function BidDraftSection({ bidId, dueAt, bidStatus, initial, onDirtyChange, onSubmitted }) {
+export default function BidDraftSection({ bidId, dueAt, bidStatus, initial, onDirtyChange, onSubmitted, onRead }) {
   const [draft, setDraft] = useState(initial);
   const [writing, setWriting] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -265,7 +265,7 @@ export default function BidDraftSection({ bidId, dueAt, bidStatus, initial, onDi
   // Added files stay on the list until a read of them succeeds, so trying again after a failure reads them too.
   const wasReading = useRef(reading);
   useEffect(() => {
-    if (wasReading.current && draft.status === "ready") files.clear();
+    if (wasReading.current && draft.status === "ready") { files.clear(); onRead?.(); }
     wasReading.current = reading;
   }, [reading]);
   const onDirty = useCallback((id, dirty) => {

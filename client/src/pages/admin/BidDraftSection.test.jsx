@@ -34,7 +34,8 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it("reads only the files left on the list, and shows the draft when the read is done", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  show({ status: "none", files: [...FILES, { id: "a2", name: "flyer.pdf" }] });
+  const onRead = vi.fn();
+  show({ status: "none", files: [...FILES, { id: "a2", name: "flyer.pdf" }] }, undefined, { onRead });
   fireEvent.click(screen.getByRole("button", { name: "Remove flyer.pdf" }));
   const added = new File(["%PDF-"], "scope.pdf", { type: "application/pdf" });
   fireEvent.change(screen.getByLabelText("Bid files"), { target: { files: [added] } });
@@ -44,8 +45,10 @@ it("reads only the files left on the list, and shows the draft when the read is 
   const { body } = adminFetch.mock.calls[0][1];
   expect(body.getAll("attachment_ids")).toEqual(["a1"]);
   expect(body.getAll("files").map((file) => file.name)).toEqual(["scope.pdf"]);
+  expect(onRead).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(4100);
   expect(await screen.findByRole("tab", { name: "Missing 2" })).toBeInTheDocument();
+  expect(onRead).toHaveBeenCalledTimes(1); // the page loads the quote the read started
   expect(screen.queryByRole("button", { name: "Draft" })).not.toBeInTheDocument();
 });
 

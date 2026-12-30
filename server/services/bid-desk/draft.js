@@ -3,7 +3,8 @@
 /**
  * Bid drafting (GATE_BID_DRAFT, dark): one draft per bid, made when a person taps Draft. Each tap is one paid read, so a
  * second tap while one runs is refused. The files are the bid's emailed PDFs plus any the person adds; added files are read
- * and dropped, never stored. Nothing here is sent to anyone, sets a price, signs or submits.
+ * and dropped, never stored. A finished read also starts the bid's unpriced quote (draft-quote.js). Nothing here is sent to
+ * anyone, sets a price, signs or submits.
  */
 const { randomUUID } = require('crypto');
 const db = require('../../models/db');
@@ -16,6 +17,7 @@ const catalog = require('../../../shared/bid-kit-catalog.cjs');
 const { etDateString } = require('../../utils/datetime-et');
 const { readDocuments, DraftReadError, READ_BUDGET_MS } = require('./draft-reader');
 const { buildDraftView, acceptsAnswer, answerName } = require('./draft-view');
+const { startQuote } = require('./draft-quote');
 const { packetOf, buildPacket, packetFileName } = require('./packet');
 
 const TABLE = 'bid_drafts';
@@ -102,14 +104,24 @@ async function claimRead(bidId, actorId) {
   });
 }
 
-const settle = (bidId, readId, patch) => db(TABLE).where({ bid_id: bidId, read_id: readId, status: 'reading' }).update({ ...patch, updated_at: db.fn.now() });
+const settle = (bidId, readId, patch, conn = db) => conn(TABLE).where({ bid_id: bidId, read_id: readId, status: 'reading' }).update({ ...patch, updated_at: db.fn.now() });
+
+// The read and the quote it starts show up together. A quote that cannot be started never loses the paid read, and a read
+// that was replaced starts nothing.
+async function saveRead(bidId, readId, result) {
+  await db.transaction(async (trx) => {
+    await trx('bid_opportunities').where({ id: bidId }).forUpdate().first('id'); // bid, then draft: the order claimRead locks in
+    const saved = await settle(bidId, readId, { status: 'ready', result: JSON.stringify(result), read_at: new Date() }, trx);
+    if (saved) await startQuote(trx, bidId, result.scope).catch((err) => logger.warn(`[bid-draft] quote not started for ${bidId}: ${errorTag(err)}`));
+  });
+}
 
 async function runRead(bidId, readId, emailed, added) {
   try {
     const files = [];
     for (const doc of emailed) files.push({ name: doc.filename || 'attachment.pdf', attachment_id: doc.id, data: await gmailClient.getAttachment(doc.gmail_id, doc.gmail_attachment_id) });
     const result = await readDocuments([...files, ...added]);
-    await settle(bidId, readId, { status: 'ready', result: JSON.stringify(result), read_at: new Date() });
+    await saveRead(bidId, readId, result);
   } catch (err) {
     if (!(err instanceof DraftReadError)) logger.warn(`[bid-draft] read failed for ${bidId}: ${errorTag(err)}`);
     // A row this cannot reach reads as stopped once it is stale (isStale).

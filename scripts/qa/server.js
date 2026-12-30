@@ -54,10 +54,11 @@ S3Client.prototype.send = async function (command) {
 };
 
 const Twilio = require('../../server/services/twilio');
-const allowedPhones = new Set([fixture.phone, fixture.cancelPhone].filter(Boolean));
+const allowedPhones = new Set([fixture.phone, fixture.cancelPhone, fixture.planPhone].filter(Boolean));
 const phoneCustomerIds = new Map([
   [fixture.phone, fixture.customerId],
   ...(fixture.cancelPhone ? [[fixture.cancelPhone, fixture.cancelCustomerId]] : []),
+  ...(fixture.planPhone ? [[fixture.planPhone, fixture.planCustomerId]] : []),
 ]);
 const verifications = new Map();
 Twilio.sendVerificationCode = async (phone) => {

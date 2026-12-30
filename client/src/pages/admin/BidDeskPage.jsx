@@ -484,7 +484,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     <Card data-bid-detail className="scroll-mt-4 md:scroll-mt-40">
       <CardBody>
         <BidSummary bid={bid} headingRef={headingRef} onClose={onClose} />
-        {extras?.draft && <BidDraftSection bidId={bidId} dueAt={bid.due_at} bidStatus={bid.status} initial={extras.draft} onDirtyChange={setDraftDirty} onSubmitted={markSubmitted} />}
+        {extras?.draft && <BidDraftSection bidId={bidId} dueAt={bid.due_at} bidStatus={bid.status} initial={extras.draft} onDirtyChange={setDraftDirty} onSubmitted={markSubmitted} onRead={() => { onChanged(); load({ keepDrafts: true }); }} />}
         <DueDateForm
           bid={bid} busy={busy} value={dueInput} editedAt={dueEditedAt} save={save}
           onType={(value) => { setDueInput(value); setDueEditedAt((at) => at || bid.updated_at); }}

@@ -22,6 +22,11 @@ describe('what is kept from the reply', () => {
     expect(draft('We treat all 14 parks.')).toBe('We treat all 14 parks.');
     expect(draft('We have 20 trucks for 14 parks.')).toBe('');
   });
+  test('the work asked for is kept as written, without a tax ID', () => {
+    const scope = { client_name: 'Sample Pines', property_address: 'FEIN 12-3456789', homes: 192, services: [{ service: 'pest', visits_per_year: null }], other_work: ['Termite pre-treatment', ' '], not_our_work: [] };
+    const kept = normalize({ requirements: [], rules: [], scope }, FILES).scope;
+    expect(kept).toEqual({ ...scope, property_address: '', other_work: ['Termite pre-treatment'] });
+  });
   test('a tax ID in the reply is never kept, and a repeat is listed once', () => {
     const { requirements } = reqs({ label: 'Plan', detail: 'FEIN 12-3456789' }, { label: 'plan' });
     expect(requirements).toHaveLength(1);

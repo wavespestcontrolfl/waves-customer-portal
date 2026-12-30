@@ -86,6 +86,51 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect(readDocuments.mock.calls[0][0]).toHaveLength(25);
   });
 
+  const SCOPE = {
+    client_name: 'Sample Pines', property_address: '1 Sample Way', homes: 192, buildings: 10, turf_sqft: null, building_sqft: 200000, lot_sqft: null,
+    services: [{ service: 'pest', visits_per_year: 12 }, { service: 'termite_bait_monitoring', visits_per_year: null }], other_work: ['Termite pre-treatment'], not_our_work: ['Mowing'],
+  };
+  const bid = () => mockPg('bid_opportunities').where({ id: bidId }).first();
+
+  test('a finished read starts one quote on the bid: unpriced, not sendable, with staff notes', async () => {
+    readDocuments.mockResolvedValue({ ...RESULT, scope: SCOPE });
+    await start();
+    await until('ready');
+    const { estimate_id: quoteId } = await bid();
+    const quote = await mockPg('estimates').where({ id: quoteId }).first();
+    expect(quote).toMatchObject({ status: 'draft', customer_name: 'Sample Pines', address: '1 Sample Way', category: 'COMMERCIAL' });
+    expect([quote.monthly_total, quote.annual_total, quote.onetime_total].every((total) => !Number(total))).toBe(true);
+    const data = typeof quote.estimate_data === 'string' ? JSON.parse(quote.estimate_data) : quote.estimate_data;
+    expect(data.requiresCustomQuote).toBe(true);
+    expect(data.result.recurring.services.map((line) => [line.service, line.requiresManualReview])).toEqual([['commercial_pest', true], ['commercial_termite_bait', true]]);
+    expect(data.commercialProspect.openQuestions).toEqual([
+      'Station setup is a separate one-time price. Add it to the proposal.', 'Also asked for. Add it by hand: Termite pre-treatment.', 'They also ask for work we do not do: Mowing.',
+    ]);
+    await start();
+    await until('ready');
+    expect((await bid()).estimate_id).toBe(quoteId);
+  });
+
+  test('no quote starts on a decided bid or when none of our programs are asked for', async () => {
+    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...SCOPE, services: [] } });
+    await start();
+    await until('ready');
+    expect((await bid()).estimate_id).toBeNull();
+    await mockPg('bid_opportunities').where({ id: bidId }).update({ status: 'no_bid' });
+    readDocuments.mockResolvedValue({ ...RESULT, scope: SCOPE });
+    await start();
+    await until('ready');
+    expect((await bid()).estimate_id).toBeNull();
+  });
+
+  test('a quote that cannot be started keeps the paid read', async () => {
+    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...SCOPE, property_address: 'x'.repeat(5000) } }); // longer than the quote's column
+    await start();
+    await until('ready');
+    expect((await row()).status).toBe('ready');
+    expect((await bid()).estimate_id).toBeNull();
+  });
+
   test('a read that a newer one replaced never saves its late answer', async () => {
     let finish;
     readDocuments.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
