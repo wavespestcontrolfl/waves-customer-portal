@@ -277,6 +277,7 @@ export default function Customer360ContactAccessCard({ customerId, isAdmin, refr
       <div className="text-16 font-semibold mb-2">
         App access (on-location contacts)
       </div>
+      {!isAdmin && <div className="text-14 text-ink-secondary mb-2">The office gives and removes app access.</div>}
       {loadErr && <ActionFeedback error onRetry={retryLoad}>{loadErr}</ActionFeedback>}
       {statusNotice && <div role="status" className="text-14 text-zinc-900 mb-2">{statusNotice}</div>}
       {contacts.map((contact) => (
