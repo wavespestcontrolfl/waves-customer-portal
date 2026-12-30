@@ -32,6 +32,11 @@ describe('checkCallMove', () => {
     expect(check({ verdict: 'none' })).toEqual({ action: 'none' });
   });
 
+  test.each([['afternoon', '14:00:00', 'none'], ['any', '14:00:00', 'none'], ['morning', '14:00:00', 'move'], ['afternoon', '09:00:00', 'move']])(
+    'the same day, "%s", for a visit at %s: %s', (time, start, action) => {
+      expect(check({ time, new_start: null }, [visit({ scheduled_date: '2026-11-10', window_start: start })]).action).toBe(action);
+    });
+
   test.each([
     ['reader_not_sure', { verdict: 'person' }],
     ['visit_not_on_books', { visit_id: 'made-up' }],
@@ -56,6 +61,7 @@ describe('checkCallMove', () => {
     ['visit_too_old', [visit({ scheduled_date: '2026-09-01' })]],
     ['more_than_one_home', [visit(), visit({ id: 'v2', scheduled_date: '2026-11-20', address: '2 Test St' })]],
     ['two_visits_that_day', [visit(), visit({ id: 'v2' })]],
+    ['already_a_visit_that_day', [visit(), visit({ id: 'v2', scheduled_date: '2026-11-10' })]],
   ])('sends it to a person: %s', (reason, visits) => {
     expect(check({}, visits)).toEqual({ action: 'person', reason });
   });

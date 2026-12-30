@@ -89,6 +89,14 @@ async function loadForReading(conn, call, replay) {
   return { transcript, callAt, context, direction: String(call.direction).startsWith('outbound') ? 'outbound' : 'inbound' };
 }
 
+// A spoken gate code, phone or card number is masked before the quotes are kept.
+const QUOTES = ['staff_quote', 'caller_quote', 'day_quote', 'reason'];
+function saved(read) {
+  const { redactSensitiveText } = require('./notification-triggers').__private;
+  const masked = read.answer && Object.fromEntries(QUOTES.map((key) => [key, read.answer[key] && redactSensitiveText(read.answer[key])]));
+  return JSON.stringify({ ...read, answer: read.answer && { ...read.answer, ...masked } });
+}
+
 /**
  * Read one call and save what the readers said. `mode` is 'shadow', 'live' or
  * 'replay'; a replay sees the calendar and the clock as they were at the call.
@@ -99,14 +107,12 @@ async function runCallMoveAgent({ conn, call, mode, now = new Date(), send = dis
   const input = await loadForReading(conn, call, replay);
   if (!input) return null;
   const read = await readCallMove({ ...input, now: replay ? input.callAt : now, send });
-  // A reader that never answered cost nothing and says nothing: a later replay may ask again.
-  if (replay && read.decision.action === 'failed' && !read.first.usage) return read.decision;
   // Today's route says nothing about an old day, so a replay leaves a loose time open.
   const loose = read.decision.action === 'move' && !read.decision.newStart;
   const decision = loose && !replay ? await pickStart(conn, read.decision, input.context, now) : read.decision;
   await conn('call_move_reads').insert({
     call_log_id: call.id, mode, version: VERSION, action: decision.action, reason: decision.reason || null,
-    decision: JSON.stringify(decision), first_read: JSON.stringify(read.first), second_read: read.second && JSON.stringify(read.second),
+    decision: JSON.stringify(decision), first_read: saved(read.first), second_read: read.second && saved(read.second),
   }).onConflict(['call_log_id', 'mode', 'version']).merge();
   return decision;
 }

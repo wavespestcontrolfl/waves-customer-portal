@@ -16,7 +16,6 @@
 const { callMoveAgentMode } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
 const { runCallMoveAgent } = require('./call-move-agent');
-const { redactSensitiveText } = require('./notification-triggers').__private;
 const logger = require('./logger');
 
 const HANDLED = new Set(['already_applied', 'handled_after_call', 'superseded_by_newer_pass', 'already_at_requested_time']);
@@ -28,9 +27,10 @@ function movedFromThisCall(conn, callId) {
 
 /**
  * Read the call before anything moves. Returns { agentMove } for the mover to
- * act on, { settled: true } when the agent says no visit is to change, or {}
- * when the fixed rules decide: agent off or in shadow, call not worth reading,
- * or no answer from the first reader. Never throws.
+ * act on, or {} when the fixed rules decide: agent off or in shadow, call not
+ * worth reading, no answer from the first reader, or one that says no visit is
+ * to change (one reader alone must not drop a move those rules would make).
+ * Never throws.
  */
 async function readForMove({ conn, callId, procGeneration = null, run = runCallMoveAgent }) {
   const mode = callMoveAgentMode();
@@ -40,8 +40,8 @@ async function readForMove({ conn, callId, procGeneration = null, run = runCallM
     const call = await conn('call_log').where({ id: callId })
       .modify((query) => { if (procGeneration != null) query.where('processing_generation', procGeneration); }).first();
     const decision = call ? await run({ conn, call, mode }) : null;
-    if (mode !== 'live' || !decision || decision.action === 'failed') return {};
-    return decision.action === 'none' ? { settled: true } : { agentMove: decision };
+    if (mode !== 'live' || !decision || ['failed', 'none'].includes(decision.action)) return {};
+    return { agentMove: decision };
   } catch (err) {
     logger.warn(`[call-move-agent] call not read: ${err.message}`);
     return {};
@@ -78,7 +78,7 @@ function personAlert({ name, customerId, callId, quotes }) {
   };
 }
 
-const said = (read) => [read?.staff_quote, read?.caller_quote, read?.day_quote].filter(Boolean).map((quote) => `“${redactSensitiveText(quote)}”`).join(' ');
+const said = (read) => [read?.staff_quote, read?.caller_quote, read?.day_quote].filter(Boolean).map((quote) => `“${quote}”`).join(' ');
 
 /** Tell the office what the live agent did with the call. Never throws: a missed bell must not undo a move. */
 async function tellOffice({ conn, callId, agentMove, result, raise = null }) {
@@ -101,8 +101,7 @@ async function tellOffice({ conn, callId, agentMove, result, raise = null }) {
 /** The pipeline's one step for a visit change on a call: read, move or hold, tell the office. */
 async function applyCallMove({ conn, call, procGeneration, appointmentCreated }) {
   const mover = require('./call-reschedule-apply');
-  const { agentMove, settled } = await readForMove({ conn, callId: call.id, procGeneration });
-  if (settled) return { outcome: 'skipped', reason: 'not_a_reschedule' };
+  const { agentMove } = await readForMove({ conn, callId: call.id, procGeneration });
   if (!agentMove) return mover.applyCallReschedule({ conn, call, procGeneration, appointmentCreated });
   const result = await mover.applyCallReschedule({ conn, call, procGeneration, appointmentCreated, rules: mover.agentMoveRules(agentMove) });
   await tellOffice({ conn, callId: call.id, agentMove, result });

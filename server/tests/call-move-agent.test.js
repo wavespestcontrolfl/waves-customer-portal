@@ -100,7 +100,7 @@ describe('off, shadow and live', () => {
   test.each([
     [{ action: 'move', visitId: 'v1' }, { agentMove: { action: 'move', visitId: 'v1' } }],
     [{ action: 'person', reason: 'x' }, { agentMove: { action: 'person', reason: 'x' } }],
-    [{ action: 'none' }, { settled: true }],
+    [{ action: 'none' }, {}],
     [{ action: 'failed' }, {}],
     [null, {}],
   ])('live: %j gives the mover %j', async (decision, expected) => {
@@ -180,9 +180,9 @@ describe('the office is told', () => {
 });
 
 describe('the paid test on old calls', () => {
-  jest.spyOn(require('../services/llm-cost'), 'loadPrices').mockResolvedValue({ map: new Map() });
+  jest.spyOn(require('../services/llm-cost'), 'loadPrices').mockResolvedValue({ map: new Map([['m', {}]]) });
   const cost = jest.spyOn(require('../services/llm-cost'), 'rowCost');
-  const spent = [{ first_read: { usage: { input_tokens: 1 } }, second_read: null }];
+  const spent = [{ first_read: { usage: { input_tokens: 1, output_tokens: 1 } }, second_read: null }];
   const conn = tables({ call_log: [{ id: 'c1' }, { id: 'c2' }], call_move_reads: spent });
   conn.raw = jest.fn();
 
@@ -197,6 +197,22 @@ describe('the paid test on old calls', () => {
     cost.mockReturnValue({ usd: 0, unpricedCalls: 1 });
     const run = jest.fn();
     expect((await runCallMoveReplay({ conn, run })).stopped).toBe('budget');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test('reads with no token count are charged, not free', async () => {
+    const run = jest.fn();
+    const uncounted = Array.from({ length: 80 }, () => ({ first_read: { usage: null }, second_read: null }));
+    const many = tables({ call_log: [{ id: 'c1' }], call_move_reads: uncounted });
+    many.raw = jest.fn();
+    expect((await runCallMoveReplay({ conn: many, run })).stopped).toBe('budget');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test('no price table: nothing is read at all', async () => {
+    require('../services/llm-cost').loadPrices.mockResolvedValueOnce({ map: new Map() });
+    const run = jest.fn();
+    expect((await runCallMoveReplay({ conn, run })).stopped).toBe('no_prices');
     expect(run).not.toHaveBeenCalled();
   });
 

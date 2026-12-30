@@ -145,6 +145,15 @@ function visitProblem(visit, visits, now) {
   return open.some((row) => row.id !== visit.id && dateOnlyString(row.scheduled_date) === day) ? 'two_visits_that_day' : null;
 }
 
+// "Thursday afternoon is fine" about a visit already on Thursday afternoon
+// changes nothing.
+function alreadyThere(answer, from) {
+  if (from.date !== answer.new_date) return false;
+  if (answer.time === 'exact') return from.start === answer.new_start;
+  if (answer.time === 'any' || from.start === 'no time') return answer.time === 'any';
+  return (from.start < '12:00') === (answer.time === 'morning');
+}
+
 /**
  * The code check on the model's answer. Returns { action: 'none' },
  * { action: 'person', reason } or { action: 'move', visitId, from, newDate, time,
@@ -160,7 +169,9 @@ function checkCallMove({ answer, visits = [], transcript = '', now = new Date() 
     || quoteProblem(answer, transcript);
   if (problem) return refuse(problem);
   const from = { date: dateOnlyString(visit.scheduled_date), start: clock(visit.window_start) };
-  if (from.date === answer.new_date && from.start === answer.new_start) return { action: 'none' };
+  if (alreadyThere(answer, from)) return { action: 'none' };
+  // Someone may have put the visit on the new day by hand and left the old one.
+  if (visits.some((row) => row.id !== visit.id && MOVABLE_STATUSES.has(row.status) && dateOnlyString(row.scheduled_date) === answer.new_date)) return refuse('already_a_visit_that_day');
   return { action: 'move', visitId: visit.id, from, newDate: answer.new_date, time: answer.time, newStart: answer.new_start };
 }
 

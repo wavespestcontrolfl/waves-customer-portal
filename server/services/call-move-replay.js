@@ -17,11 +17,15 @@ const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 // The owner approved up to $20 for the test (2026-12-30).
 const BUDGET_USD = 19;
+// More than any one read can cost: a long call and a full answer on the dearer model.
+const UNCOUNTED_USD = 0.25;
 const AT_ONCE = 3;
 const MAX_FAILURES_IN_A_ROW = 5;
 
 function readCost(prices, read) {
-  if (!read?.usage) return 0;
+  if (!read) return 0;
+  // A read that timed out, or came back with no count, may still be billed.
+  if (!Number.isFinite(read.usage?.input_tokens) || !Number.isFinite(read.usage?.output_tokens)) return UNCOUNTED_USD;
   const { usd, unpricedCalls } = llmCost.rowCost({ ...read.usage, provider: read.provider, model: read.model, calls: 1, per_call: true }, prices.map);
   return unpricedCalls ? Infinity : usd;
 }
@@ -42,6 +46,7 @@ async function runCallMoveReplay({ conn, budgetUsd = BUDGET_USD, run = runCallMo
   const prices = await llmCost.loadPrices(conn);
   const queue = await oldCalls(conn);
   const total = { looked: 0, read: 0, failed: 0, stopped: null };
+  if (!prices.map.size) total.stopped = 'no_prices';
   let failuresInARow = 0;
   while (queue.length && !total.stopped) {
     if (await spentSoFar(conn, prices) >= budgetUsd) { total.stopped = 'budget'; break; }

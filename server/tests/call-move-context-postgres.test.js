@@ -55,6 +55,14 @@ postgres('call move look-up', () => {
     expect(context.messages).toEqual(['2026-05-31 customer: see you soon']);
   });
 
+  test('a visit cancelled after the call, with no history row, was still open', async () => {
+    const closed = await addVisit({ scheduled_date: '2026-06-12', status: 'cancelled', cancelled_at: later(3) });
+    const gone = await addVisit({ scheduled_date: '2026-06-13', status: 'cancelled', cancelled_at: later(-3) });
+    await trx('job_status_history').whereIn('job_id', [closed.id, gone.id]).del();
+    const { visits } = await load(CALL_AT);
+    expect(visits.map((row) => [row.id, row.status])).toEqual([[visit.id, 'confirmed'], [closed.id, 'confirmed']]);
+  });
+
   test('two spellings of one address are one home', async () => {
     await addVisit({ scheduled_date: '2026-06-10', status: 'confirmed', service_address_line1: '1 Test Street', service_address_city: 'Testville', service_address_zip: '00000' });
     const { visits } = await load(CALL_AT);
@@ -71,6 +79,13 @@ postgres('call move look-up', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ action: 'move', decision: { visitId: visit.id, newDate: '2026-06-04', newStart: '14:00' }, first_read: { provider: 'anthropic' }, second_read: { provider: 'openai' } });
     expect(await trx('scheduled_services').where({ id: visit.id }).first()).toEqual(before);
+  });
+
+  test('a phone number in a quote is masked before it is kept', async () => {
+    const answer = { verdict: 'none', visit_id: null, new_date: null, time: null, new_start: null, staff_quote: null, caller_quote: 'call me at 941-555-0123', day_quote: null, reason: 'no change' };
+    await runCallMoveAgent({ conn: trx, call, mode: 'replay', send: async () => ({ ok: true, json: answer }) });
+    const row = await trx('call_move_reads').where({ call_log_id: call.id }).first();
+    expect(JSON.stringify(row.first_read)).not.toContain('555-0123');
   });
 
   test('live, "the afternoon": the route picks the start and the visit keeps its technician', async () => {

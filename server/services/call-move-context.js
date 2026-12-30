@@ -33,8 +33,16 @@ function firstPerVisit(rows, key) {
   return first;
 }
 
+// Some closings write no history row: a visit cancelled or finished after
+// `asOf` was still open then.
+function statusBefore(visit, asOf) {
+  const closedAt = visit.status === 'cancelled' ? visit.cancelled_at : visit.completed_at;
+  return closedAt && new Date(closedAt) > asOf && ['cancelled', 'completed'].includes(visit.status) ? 'confirmed' : visit.status;
+}
+
 // The visits as they stood at `asOf`: the first move and the first status
-// change logged after it say what each visit was before.
+// change logged after it say what each visit was before. A move logged with no
+// old time leaves the time unknown: today's would give the answer away.
 async function rewindVisits(conn, visits, asOf) {
   const existing = visits.filter((visit) => new Date(visit.created_at) <= asOf);
   const ids = existing.map((visit) => visit.id);
@@ -51,8 +59,8 @@ async function rewindVisits(conn, visits, asOf) {
     const was = move.get(visit.id);
     return {
       ...visit,
-      status: change.get(visit.id)?.from_status || visit.status,
-      ...(was ? { scheduled_date: was.original_date, window_start: was.original_window ? was.original_window.split('-')[0] : visit.window_start } : {}),
+      status: change.get(visit.id)?.from_status || statusBefore(visit, asOf),
+      ...(was ? { scheduled_date: was.original_date, window_start: was.original_window ? was.original_window.split('-')[0] : null } : {}),
     };
   });
 }
@@ -80,7 +88,7 @@ async function loadVisits(conn, customer, properties, at, asOf) {
     .leftJoin('services', 'services.id', 'scheduled_services.service_id')
     .orderBy('scheduled_services.scheduled_date', 'asc')
     .select('scheduled_services.id', 'scheduled_services.created_at', 'scheduled_services.scheduled_date', 'scheduled_services.window_start',
-      'scheduled_services.status', 'scheduled_services.visit_id', 'scheduled_services.is_recurring', 'scheduled_services.service_type',
+      'scheduled_services.status', 'scheduled_services.cancelled_at', 'scheduled_services.completed_at', 'scheduled_services.visit_id', 'scheduled_services.is_recurring', 'scheduled_services.service_type',
       'scheduled_services.property_id', 'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2',
       'scheduled_services.service_address_city', 'scheduled_services.service_address_zip', 'services.name as service_name');
   const visits = asOf ? await rewindVisits(conn, rows, asOf) : rows;
