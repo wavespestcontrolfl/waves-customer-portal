@@ -4844,9 +4844,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // job_complete notification — the same two suppressions the
     // issued-invoice closeout gets. In-process callers only; strictly `true`.
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
-    // neverMints holds for both invoice deciders below: a formless closeout (issued-invoice or no-treatment),
+    // neverMints holds for both invoice deciders below: an issued-invoice or no-treatment closeout,
     // a bait station inspection only and a system quiet closeout (nobody's bill).
-    const { findingsWaived, formOwed, bannedReportWords, formlessCloseout, neverMints, customerWords, unsentReport } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile, serviceType: svc.service_type });
+    const { findingsWaived, formOwed, bannedReportWords, formlessCloseout, neverMints, customerWords, unsentReport, deliveryMode } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, isBackfill: isBackfillCompletion, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile, serviceType: svc.service_type });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -5208,7 +5208,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       // internal-only posture is the existing "disabled delivery" lane and
       // is frozen on the record (pre-push P1).
       completionMode: issuedInvoiceCloseout ? 'internal_only' : completionProfile?.completionMode,
-      profileDeliveryMode: completionProfile?.deliveryMode,
+      profileDeliveryMode: deliveryMode,
       specialtyDeliveryDisabled: process.env.SPECIALTY_REPORT_DELIVERY_DISABLED === 'true',
       profileCategory: completionProfile?.category,
     });
