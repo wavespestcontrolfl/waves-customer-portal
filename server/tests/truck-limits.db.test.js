@@ -98,6 +98,10 @@ postgres('each truck on its own', () => {
       expect((await splitWithMarks([await trx('products_catalog').where({ id }).first()])).get(id).trucks.map(({ low }) => low)).toEqual([false, false]);
     }
     expect((await withOwnStock(alex, [await row()], trx))[0].inventory_on_hand).toBe(0);
+    await trx('products_catalog').where({ id: product }).update({ inventory_on_hand: null });
+    expect((await withOwnStock(alex, [await row()], trx))[0].inventory_on_hand).toBeNull();
+    await recordTruckCount({ technicianId: alex, truckId: alexTruck, productId: product, quantity: 0, unit: 'fl_oz', actor: { id: alex, role: 'technician' } }, trx);
+    expect((await withOwnStock(alex, [await row()], trx))[0].inventory_on_hand).toBe(0); // counted there: none
   });
 
   test('a visit finished since the visits were read does not make its truck low', async () => {
@@ -271,7 +275,7 @@ postgres('each truck on its own', () => {
     expect(await visits()).toBe(0);
   });
 
-  test('the close-out picker tells a technician whether there is any, not how much', async () => {
+  test("the close-out picker goes by the technician's own truck, and holds only what the company has none of", async () => {
     const dispatch = require('express')().use('/dispatch', require('../routes/admin-dispatch'));
     const listening = await new Promise((resolve) => { const on = dispatch.listen(0, '127.0.0.1', () => resolve(on)); });
     const picker = async () => {
@@ -284,16 +288,18 @@ postgres('each truck on its own', () => {
       expect(await picker()).toEqual([148, 82]);
       await start();
       booked({ [alex]: { need: 48, held: 18 } });
-      expect(await picker()).toEqual([1, 1]);
+      expect(await picker()).toEqual([18, 18]);
       as('technician', sam);
-      expect(await picker()).toEqual([1, 0]);
+      expect(await picker()).toEqual([130, 0]);
+      as('technician', await technician('No Truck', '2026-03-01'));
+      expect(await picker()).toEqual([0.0001, 0]);
       const customer_id = await insert('customers', { first_name: 'Sample', last_name: 'Client', phone: '+12025550199', email: `${randomUUID()}@example.invalid` });
       const visit = await insert('scheduled_services', { customer_id, technician_id: alex, service_type: 'General Pest Control', service_key_snapshot: 'pest_general_quarterly', scheduled_date: weekBounds().fromDate, status: 'confirmed' });
       as('technician', alex);
       const sheet = await fetch(`http://127.0.0.1:${listening.address().port}/dispatch/${visit}/pest-recap/context`);
       expect(sheet.status).toBe(200);
       const { inventory_on_hand: signs, low_stock_threshold: low } = (await sheet.json()).products.find(({ id }) => id === product);
-      expect([signs, low]).toEqual([1, 1]);
+      expect([signs, low]).toEqual([18, 18]);
       // Reassigned while the stock is read: the customer's messages stay back.
       jest.spyOn(require('../services/closeout-handoff'), 'handoffContextField').mockResolvedValue({ customerMessages: [{ body: 'Sample' }] });
       const messages = async () => (await (await fetch(`http://127.0.0.1:${listening.address().port}/dispatch/${visit}/pest-recap/context`)).json()).customerMessages;

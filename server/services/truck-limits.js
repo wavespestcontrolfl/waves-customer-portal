@@ -18,7 +18,7 @@ async function typedMarks(conn, products) {
 }
 
 // A product the company keeps no count of has none on a truck either, unless one was counted there: "Not counted", never "0 left".
-const isKept = (product, truck) => truck.amount > 0 || Boolean(product.inventory_unit && product.inventory_on_hand != null);
+const isKept = (product, truck) => truck.amount > 0 || Boolean(truck.countedAt || product.inventory_unit && product.inventory_on_hand != null);
 
 // `held` is what the truck had when its visits were read: a visit finished since is still in `need`, so the larger of the two counts.
 function withMark(truck, product, typed, booked) {
@@ -72,13 +72,15 @@ async function withOwnStock(technicianId, products, conn = db) {
 }
 
 /**
- * Catalog rows for the close-out forms, which hold what /complete would refuse and never show an amount: with two trucks a
- * technician's say only whether the company has any (1), none (0) or no count (null), and low by their own truck.
+ * Catalog rows for the close-out forms, which hold what /complete would refuse: with two trucks a technician's amount is their
+ * own truck's, 0 only when the company has none (then /complete refuses), and low by their own truck. One the company still has
+ * and their truck does not is a trace above 0, so the forms neither hold it nor prefer it. No form shows the amount.
  */
+const TRACE = 0.0001;
 async function withStockSigns(technicianId, products, conn = db) {
   const own = await ownTruck(technicianId, products, conn);
-  const any = ({ inventory_on_hand: onHand }) => (onHand == null ? null : Number(Number(onHand) > 0));
-  return own ? products.map((product) => ({ ...product, inventory_on_hand: any(product), low_stock_threshold: Number(own.get(product.id).low) })) : products;
+  const sign = ({ id, inventory_on_hand: onHand }) => (onHand == null ? null : Number(onHand) > 0 ? own.get(id).amount || TRACE : 0);
+  return own ? products.map((product) => ({ ...product, inventory_on_hand: sign(product), low_stock_threshold: own.get(product.id).low ? sign(product) : 0 })) : products;
 }
 
 /** What a close-out form is sent, its products read by withStockSigns when a technician opened it. `context`: anything with `products`. */
