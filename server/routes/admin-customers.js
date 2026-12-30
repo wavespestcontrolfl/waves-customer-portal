@@ -4960,8 +4960,7 @@ const customerUpdateHandler = async (req, res, next) => {
         if (e && e.billingRefusal) return res.status(400).json({ error: e.billingRefusal });
         if (e && e.code === '23505') {
           return res.status(409).json({
-            error: 'address_matches_existing_property',
-            message: 'That address already exists as another property on this customer.',
+            error: 'address_matches_existing_property', message: 'That address already exists as another property on this customer.',
           });
         }
         return next(e);
