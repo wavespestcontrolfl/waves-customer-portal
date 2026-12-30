@@ -4,25 +4,29 @@
 // "Camera glasses" and the Offer Letter's "Field photos, video and marketing consent": change those first, then this.
 const CONTENT = `
 ## Before you film
-- Glasses: only if they are set to record with no sound
-- Ask the customer first, inside a home or a fenced yard
+- Ask the customer first, inside a home or a fenced yard. Tell them the video has sound
 - Safety glasses go on when you spray. Meta glasses do not replace them
 
 ## Film
-- Nobody talking, you included
-- What you treated, what you found, before and after
+- Talk only when you are alone and nobody else can be heard
+- Say what you see, what you did and what you used
+- Stop before you talk with anyone, and when anyone comes close enough to be heard
+- Never say a customer's name, address, gate code or alarm code
+- Show what you treated, what you found, before and after
 - Walk slowly and hold on each spot
 - 5 minutes at most. The app reads no further
 - Stop at once if anyone asks
 
 ## Never film
-- People, children or anyone talking
+- People or children
+- Conversations, phone calls or a voice from another room or yard
 - House numbers, license plates, mailboxes or pools
 - Screens, papers, gate codes or alarm keypads
 - While you drive
 
 ## Add it to the visit
 - Wait until the video is in your phone's photos
+- Another person's voice is on it? Delete it and record again
 - On Complete service, tap Video and pick it
 - Read the note and check the pictures
 - Add what the video cannot show under "What did you do?"
