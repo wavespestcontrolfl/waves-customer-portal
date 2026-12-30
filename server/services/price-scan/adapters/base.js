@@ -15,8 +15,9 @@
 const {
   offerFromSnapshot,
   extractSizeToken,
+  packToken,
+  packOfProduct,
   mapAvailability,
-  quantityToOz,
   verifyMatch,
   epaKey,
   isOurProduct,
@@ -24,21 +25,9 @@ const {
   withOtherPacks,
 } = require('../extract');
 const { isUnavailable } = require('../compare');
-const { convertToOz } = require('../../product-costing');
 
 // How many top-ranked search results to actually open + verify before giving up.
 const MAX_SEARCH_CANDIDATES = 4;
-
-// The oz-equivalent of the product we're scanning for, so the JSON-LD parser can
-// pick the matching variant offer on a multi-size page. packSizeValue/Unit are
-// STRUCTURED fields — convert them directly (canonical units like "fl_oz" don't
-// survive being formatted into free text for quantityToOz). Mirrors verifyMatch.
-function targetOzOf(product) {
-  if (product.packSizeValue != null && product.packSizeUnit) {
-    return convertToOz(product.packSizeValue, product.packSizeUnit);
-  }
-  return quantityToOz(product.quantity);
-}
 
 const DEFAULT_TIMEOUT = 20000;
 
@@ -372,8 +361,8 @@ async function collectResultLinks(page, config) {
 // spec text to the title so the downstream size gate (JSON-LD single-offer check) and the
 // quantity read can tie the price to that pack. A title that already states a size is left
 // alone. Mutates and returns the snapshot.
-function applySizeHint(snapshot) {
-  if (snapshot && snapshot.sizeHint && !extractSizeToken(snapshot.title)) {
+function applySizeHint(snapshot, per = 'oz') {
+  if (snapshot && snapshot.sizeHint && !packToken(snapshot.title, per)) {
     snapshot.title = `${snapshot.title || ''} ${snapshot.sizeHint}`.trim();
   }
   return snapshot;
@@ -480,18 +469,20 @@ function makeAdapter(config) {
       variantRows: config.variantRows, // capture DOM size rows (Forestry Distributing)
       sizeHintSelector: config.sizeHintSelector, // spec-table pack size when the title omits it (DIY Pest)
     };
-    const snapshot = applySizeHint(tidySnapshot(await page.evaluate(collectSnapshot, sel)));
+    const target = packOfProduct(product);
+    const per = target ? target.per : 'oz';
+    const snapshot = applySizeHint(tidySnapshot(await page.evaluate(collectSnapshot, sel)), per);
 
     // Size-aware JSON-LD first; DOM fallback only when JSON-LD carried no offers
     // (offerFromSnapshot enforces the size gate so a default variant can't be
     // reported as the requested pack).
-    const offer = offerFromSnapshot(snapshot, { targetOz: targetOzOf(product) });
+    const offer = offerFromSnapshot(snapshot, { target });
     // source_url is the PROOF link: where the price was read. vendor_id is the real vendors.id (UUID), NOT the adapter slug.
     const about = {
       source_url: page.url(), text: snapshot.bodyText || null, price_type: config.priceType || 'public',
       ...vendorIds(vendor),
     };
-    const packs = packsOfSnapshot(snapshot)
+    const packs = packsOfSnapshot(snapshot, per)
       .map(({ competingSameSize, ...pack }) => ({ ...pack, ...about, name: pack.name || snapshot.title, competing_same_size: competingSameSize }));
     if (!offer || offer.price == null) return withOtherPacks(null, packs);
 
@@ -511,8 +502,8 @@ function makeAdapter(config) {
     // size label); trust it over re-parsing the product name/title.
     const quantity = offer.quantity
       || (config.quantityFrom && config.quantityFrom(name, snapshot))
-      || extractSizeToken(name)
-      || extractSizeToken(snapshot.title);
+      || packToken(name, per)
+      || packToken(snapshot.title, per);
 
     return withOtherPacks({
       price: offer.price,
@@ -679,5 +670,5 @@ function makeAdapter(config) {
 
 module.exports = {
   makeAdapter, vendorIds, candidateTier, CANDIDATE_TIER, collectSnapshot, applySizeHint, firstProductLink, rankedMatchingLinks, selectSearchCandidates, bestMatchingLink, searchTokens,
-  searchQuery, targetOzOf, isBotCheckSignals, landedOnProductUrl, shortSearchQuery, BOT_CHECK_BREAKER_LIMIT, priceValue, availabilityValue, PRICE_VALUE_ATTRS, AVAILABILITY_VALUE_ATTRS, DEFAULT_TIMEOUT,
+  searchQuery, isBotCheckSignals, landedOnProductUrl, shortSearchQuery, BOT_CHECK_BREAKER_LIMIT, priceValue, availabilityValue, PRICE_VALUE_ATTRS, AVAILABILITY_VALUE_ATTRS, DEFAULT_TIMEOUT,
 };

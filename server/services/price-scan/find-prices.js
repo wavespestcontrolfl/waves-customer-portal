@@ -11,7 +11,7 @@ const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
 const {
   PRICE_MAX_AGE_DAYS, loadItems, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, namesBrand, beforeTax, isOneContainer, ouncesIn, itemKey, listingKey,
 } = require('./invoice-check');
-const { quantityToOz } = require('./extract');
+const { extractCountToken, packAmount, quantityToOz } = require('./extract');
 const { SOURCE } = require('./keep-prices');
 const { newestByItem } = require('./price-watch');
 const { isUnavailable } = require('./compare');
@@ -66,11 +66,18 @@ async function loadKept(conn, now) {
 
 const isSameSize = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= b * 0.02;
 
+// Sold by the piece, the listing must hold as many pieces as the row: a price for one trap is not the price of our box of 12.
+// A row that states no count says nothing about it.
+function isSameCount(quantity, title) {
+  const saved = packAmount(quantity);
+  return saved?.per !== 'each' || saved.amount === (packAmount(extractCountToken(title))?.amount ?? 1);
+}
+
 // A saved number can be another item's, or cover two sizes: the listing we read must be one container of the row's size,
 // and begin like the row's own link, or name its product when the row has no link.
 function isSameItem(row, { title, uom }, lookup) {
   const [ounces, link] = [ouncesIn(title), listingKey(row.vendor_product_url)];
-  if (ounces == null) return Boolean(link) && link === itemKey(title) && (!uom || uom === 'EA'); // sold by the piece: only the very same listing
+  if (ounces == null) return Boolean(link) && link === itemKey(title) && (!uom || uom === 'EA') && isSameCount(row.quantity, title); // sold by the piece: only the very same listing
   return isSameSize(ounces, quantityToOz(row.quantity)) && isOneContainer({ title, uom, ounces })
     && (link ? link.slice(0, SAME_START) === itemKey(title).slice(0, SAME_START) : productOf(title, lookup)?.id === row.product_id);
 }

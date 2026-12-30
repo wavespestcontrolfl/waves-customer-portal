@@ -15,7 +15,7 @@ const { runScanMany } = require('./scanner');
 const { createDraft, emailOwnerNote, retireDrafts, DRAFTS_CHANGED } = require('./price-match-draft');
 const { loadPastAsks, planAsks, withYearlySaving, answerKey } = require('./asks');
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
-const { quantityToOz } = require('./extract');
+const { quantityToOz, packAmount } = require('./extract');
 const { isUnavailable } = require('./compare');
 const { keepPrices } = require('./keep-prices');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
@@ -27,13 +27,20 @@ const { addETDays, etCalendarDaysUntil, etDateString, etParts } = require('../..
 // size gate and the per-unit ($/oz) comparison need. In practice vendor_pricing.quantity
 // is often the catalog placeholder "Each (1)" (the real size lives in
 // products_catalog.container_size / unit_size_oz; the unit is split into
-// vendor_pricing.unit), and a count like "1 station" is a device, not a measure. None of
-// those can be compared, so they must NOT shadow a real size column. Returns the trimmed
-// string when it parses, else null.
+// vendor_pricing.unit). It cannot be compared, so it must NOT shadow a real size column, and
+// neither may a count (countPack below). Returns the trimmed string when it parses, else null.
 function realPackSize(v) {
   const s = String(v == null ? '' : v).trim();
   if (!s) return null;
   return quantityToOz(s) != null ? s : null;
+}
+
+// The pack of something sold by the piece, compared per trap or station when no column states a weight or a volume. SiteOne's
+// own count only: a bare number or "Each (1)" is the placeholder, and so is one piece when the catalog says a pack has more.
+function countPack({ siteone_quantity: listed, container_size: catalog }) {
+  const label = String(listed ?? catalog ?? '').trim();
+  const pack = /[a-z]/i.test(label) ? packAmount(label) : null;
+  return pack && !(pack.amount === 1 && packAmount(catalog)?.amount > 1) ? label : null;
 }
 
 // How many top-spend products to scan per run. Kept modest — each product is scraped
@@ -152,7 +159,8 @@ function toScanSpec(row, vendors = [], urlByVendorId = null, spend = 0) {
   const siteonePack = realPackSize(row.siteone_quantity);
   const quantity = siteonePack
     || realPackSize(row.container_size)
-    || (row.unit_size_oz ? `${Number(row.unit_size_oz)} oz` : null);
+    || (row.unit_size_oz ? `${Number(row.unit_size_oz)} oz` : null)
+    || countPack(row);
   const product = {
     product_id: row.id,
     name: row.name,
@@ -542,7 +550,7 @@ async function runWeeklyScan(opts = {}) {
 function answeredSellers(results) {
   return new Set(results.flatMap(({ product, scan }) => {
     const { baseline, ranked = [] } = scan?.opportunity || {};
-    const answers = [...(baseline?.landedPerOz != null ? ranked : []), ...(scan?.verified || []).filter((entry) => isUnavailable(entry))];
+    const answers = [...(baseline?.landedPerUnit != null ? ranked : []), ...(scan?.verified || []).filter((entry) => isUnavailable(entry))];
     return answers.map((entry) => answerKey(product?.name, entry.vendor));
   }));
 }

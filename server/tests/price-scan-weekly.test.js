@@ -291,9 +291,9 @@ describe('runWeeklyScan (injected deps)', () => {
       return retired;
     };
     const seller = { vendor: 'DoMyOwn', price: 99 };
-    expect(await run([seller], { baseline: { landedPerOz: 1.2 }, ranked: [] })).toEqual([]); // no size on the page
-    expect(await run([seller], { baseline: { landedPerOz: 1.2 }, ranked: [seller] })).toEqual([4]);
-    expect(await run([{ ...seller, availability: 'out_of_stock' }], { baseline: { landedPerOz: 1.2 }, ranked: [] })).toEqual([4]);
+    expect(await run([seller], { baseline: { landedPerUnit: 1.2 }, ranked: [] })).toEqual([]); // no size on the page
+    expect(await run([seller], { baseline: { landedPerUnit: 1.2 }, ranked: [seller] })).toEqual([4]);
+    expect(await run([{ ...seller, availability: 'out_of_stock' }], { baseline: { landedPerUnit: 1.2 }, ranked: [] })).toEqual([4]);
   });
 
   test('a browser-unavailable batch failure is a clean skip, not a throw', async () => {

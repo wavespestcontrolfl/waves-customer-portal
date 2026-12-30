@@ -7,8 +7,8 @@
 // variant's size (variant.title), price (in cents), and stock (available). That's more
 // reliable than scraping the DOM, so this adapter searches (/search?q=), picks the best
 // product link, then reads .js and size-matches via the shared pickVariantOffer.
-const { searchQuery, selectSearchCandidates, targetOzOf, vendorIds } = require('./base');
-const { pickVariantOffer, packsOfVariants, withOtherPacks, extractSizeToken, verifyMatch, isSameProduct, isOurProduct } = require('../extract');
+const { searchQuery, selectSearchCandidates, vendorIds } = require('./base');
+const { pickVariantOffer, packsOfVariants, withOtherPacks, extractSizeToken, packToken, packOfProduct, verifyMatch, isSameProduct, isOurProduct } = require('../extract');
 const { isUnavailable } = require('../compare');
 // Approved storefront hosts — the weekly scan navigates the server browser to this origin,
 // so the adapter MUST anchor the actual hostname to the allowlist before navigating. Shared
@@ -59,18 +59,19 @@ async function fetchProductJs(page, origin, handle, timeout) {
 // variant's option values, a labelled size in the tags ("Spec:Size:17 oz.") or body ("Size:
 // 10 oz"). A shipping weight (variant grams) is NOT a pack size — it includes packaging and
 // says nothing about fluid vs weight ounces — so a product with no stated size stays unmatched.
-function packSizeOfVariant(data, v) {
-  if (extractSizeToken(v.title)) return v.title;
-  if (extractSizeToken(data.title)) return data.title;
+function packSizeOfVariant(data, v, per = 'oz') {
+  const states = (text) => packToken(text, per);
+  if (states(v.title)) return v.title;
+  if (states(data.title)) return data.title;
   const opts = [v.option1, v.option2, v.option3].filter((o) => o && !/default title/i.test(o));
-  const opt = opts.find((o) => extractSizeToken(o));
+  const opt = opts.find(states);
   if (opt) return opt;
   const tags = Array.isArray(data.tags) ? data.tags : String(data.tags || '').split(',');
-  const tagSize = tags.map((t) => String(t).match(/\bsize\s*:\s*(.+)$/i)).find((m) => m && extractSizeToken(m[1]));
+  const tagSize = tags.map((t) => String(t).match(/\bsize\s*:\s*(.+)$/i)).find((m) => m && states(m[1]));
   if (tagSize) return tagSize[1];
   const text = String(data.description || data.body_html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   const labelled = text.match(/\b(?:size|net\s*(?:wt|weight)|package\s*size|pack\s*size|contents?)\s*[:\-]\s*([^.;|]{1,40})/i);
-  if (labelled && extractSizeToken(labelled[1])) return labelled[1];
+  if (labelled && states(labelled[1])) return labelled[1];
   return null;
 }
 
@@ -102,7 +103,7 @@ function sizeFromPageTitle(pageTitle, grams) {
 // name can be ours, so a search does not open pages for nothing.
 async function addPageTitleSize(page, data, productUrl, product, timeout) {
   const [only, ...more] = (data && data.variants) || [];
-  if (!only || more.length || !targetOzOf(product) || packSizeOfVariant(data, only)) return;
+  if (!only || more.length || packOfProduct(product)?.per !== 'oz' || packSizeOfVariant(data, only)) return;
   if (!isSameProduct({ name: data.title, text: descriptionText(data) }, product)) return;
   await open(page, productUrl, timeout);
   const size = sizeFromPageTitle(await page.title(), only.weight);
@@ -114,10 +115,10 @@ async function addPageTitleSize(page, data, productUrl, product, timeout) {
 // single-variant product) borrows the product title, then option/tag/body (see
 // packSizeOfVariant). With no stated size it keeps the title text, which cannot size-match,
 // so pickVariantOffer returns null rather than guessing.
-function variantsFromShopify(data) {
+function variantsFromShopify(data, per) {
   if (!data || !Array.isArray(data.variants)) return [];
   return data.variants.map((v) => ({
-    size: packSizeOfVariant(data, v) || data.title || v.title,
+    size: packSizeOfVariant(data, v, per) || data.title || v.title,
     price: Number(v.price) / 100,
     availabilityRaw: v.available === false ? 'OutOfStock' : (v.available === true ? 'InStock' : null),
     id: v.id != null ? v.id : null, // Shopify variant id -> variant-specific proof URL
@@ -225,13 +226,13 @@ function buildCandidate(data, offer, proofUrl, ctx) {
 
 // A priced page with no size-matched variant: the first variant as an unverified fallback
 // (-> a precise 'unverified' skip), or null when the product lists no variants.
-function fallbackCandidate(data, productUrl, ctx) {
+function fallbackCandidate(data, productUrl, { per, ...ctx }) {
   const first = data.variants && data.variants[0];
   if (!first) return null;
   return {
     price: Number(first.price) / 100, currency: 'USD',
     availability: first.available === false ? 'out_of_stock' : 'unknown',
-    name: data.title || null, quantity: extractSizeToken(data.title) || null,
+    name: data.title || null, quantity: packToken(data.title, per) || null,
     source_url: productUrl, price_type: 'public', ...ctx,
   };
 }
@@ -259,7 +260,8 @@ async function fetchCandidate(page, vendor, product) {
   const timeout = DEFAULT_TIMEOUT;
   const origin = baseOrigin(vendor);
   if (!origin) return null;
-  const targetOz = targetOzOf(product);
+  const target = packOfProduct(product);
+  const per = target ? target.per : 'oz';
   const q = searchQuery(product);
   if (!vendor.url && !q) return null;
 
@@ -284,10 +286,10 @@ async function fetchCandidate(page, vendor, product) {
       await addPageTitleSize(page, data, productUrl, product, timeout);
     } catch (e) { candidateError = e; }
     if (!data) continue;
-    const variants = variantsFromShopify(data);
-    const offer = targetOz ? pickVariantOffer(variants, { targetOz }) : null;
-    const packs = packsOfVariants(variants).map((other) => buildCandidate(data, other, proofUrlOf(productUrl, other), ctx));
-    if (!offer) { fallback = betterFallback(fallback, withOtherPacks(null, packs) || fallbackCandidate(data, productUrl, ctx), product); continue; }
+    const variants = variantsFromShopify(data, per);
+    const offer = pickVariantOffer(variants, { target });
+    const packs = packsOfVariants(variants, per).map((other) => buildCandidate(data, other, proofUrlOf(productUrl, other), ctx));
+    if (!offer) { fallback = betterFallback(fallback, withOtherPacks(null, packs) || fallbackCandidate(data, productUrl, { ...ctx, per }), product); continue; }
     const cand = withOtherPacks(buildCandidate(data, offer, proofUrlOf(productUrl, offer), ctx), packs);
     const tier = verifyTier(cand, product);
     if (tier === 3) return cand;

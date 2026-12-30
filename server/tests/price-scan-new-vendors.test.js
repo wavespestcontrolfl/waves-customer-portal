@@ -68,10 +68,10 @@ describe('DIY Pest Control adapter (Magento + Klevu)', () => {
     expect(snap.title).toBe('QP Bifenthrin I/T 7.9% F Insecticide');
     applySizeHint(snap);
     expect(snap.title).toMatch(/1 Gallon/);
-    const offer = offerFromSnapshot(snap, { targetOz: GAL });
+    const offer = offerFromSnapshot(snap, { target: { per: 'oz', amount: GAL } });
     expect(offer).toMatchObject({ price: 48.55, availability: 'in_stock' });
     // the other pack size is NOT guessed from this page
-    expect(offerFromSnapshot(snap, { targetOz: PT })).toBeNull();
+    expect(offerFromSnapshot(snap, { target: { per: 'oz', amount: PT } })).toBeNull();
   });
 
   test('applySizeHint leaves a title that already states a size alone', () => {
@@ -104,16 +104,16 @@ describe('Forestry Distributing adapter (nopCommerce)', () => {
   test('product page: one variant per size, matched by size', () => {
     const snap = snapshotOf(read('forestry-product.html'), forestry.config);
     expect(snap.variants.map((v) => v.price)).toEqual([23.95, 34.95, 44.95, 1154.95]);
-    const gal = offerFromSnapshot(snap, { targetOz: GAL });
+    const gal = offerFromSnapshot(snap, { target: { per: 'oz', amount: GAL } });
     expect(gal).toMatchObject({ price: 44.95, fromVariant: true });
     expect(gal.quantity).toMatch(/gal/i);
-    expect(offerFromSnapshot(snap, { targetOz: PT })).toMatchObject({ price: 23.95 });
-    expect(offerFromSnapshot(snap, { targetOz: GAL30 })).toMatchObject({ price: 1154.95 });
+    expect(offerFromSnapshot(snap, { target: { per: 'oz', amount: PT } })).toMatchObject({ price: 23.95 });
+    expect(offerFromSnapshot(snap, { target: { per: 'oz', amount: GAL30 } })).toMatchObject({ price: 1154.95 });
   });
 
   test('a size the page does not list is not guessed (no DOM-price fallback)', () => {
     const snap = snapshotOf(read('forestry-product.html'), forestry.config);
-    expect(offerFromSnapshot(snap, { targetOz: 2.5 * 128 })).toBeNull();
+    expect(offerFromSnapshot(snap, { target: { per: 'oz', amount: 2.5 * 128 } })).toBeNull();
   });
 
   test('shipping is an estimate, with the bulk surcharge at 40 lb+', () => {
@@ -155,8 +155,8 @@ describe('Shopify additions: Golf Course Lawn Store + Gemplers', () => {
     expect(data.variants[0].weight).toBe(11340); // it does carry a shipping weight (25 lb) ...
     const [v] = shopify.variantsFromShopify(data);
     expect(v.size).toBe(data.title); // ... which is not used: the size source falls back to the title text
-    expect(pickVariantOffer([v], { targetOz: 400 })).toBeNull();
-    expect(pickVariantOffer([v], { targetOz: 160 })).toBeNull();
+    expect(pickVariantOffer([v], { target: { per: 'oz', amount: 400 } })).toBeNull();
+    expect(pickVariantOffer([v], { target: { per: 'oz', amount: 160 } })).toBeNull();
     expect(shopify.sizeFromWeightGrams).toBeUndefined(); // the weight-as-size path is gone
   });
 
@@ -164,8 +164,8 @@ describe('Shopify additions: Golf Course Lawn Store + Gemplers', () => {
     const data = { ...JSON.parse(read('golfcourselawn-product.json')), tags: ['Insecticide', 'Size: 25 lb'] };
     const [v] = shopify.variantsFromShopify(data);
     expect(v.size).toBe('25 lb');
-    expect(pickVariantOffer([v], { targetOz: 400 })).toMatchObject({ price: 155.99, quantity: '25 lb' });
-    expect(pickVariantOffer([v], { targetOz: 160 })).toBeNull();
+    expect(pickVariantOffer([v], { target: { per: 'oz', amount: 400 } })).toMatchObject({ price: 155.99, quantity: '25 lb' });
+    expect(pickVariantOffer([v], { target: { per: 'oz', amount: 160 } })).toBeNull();
   });
 
   test('size is also read from variant options, a Size tag and a labelled body line', () => {
@@ -178,8 +178,8 @@ describe('Shopify additions: Golf Course Lawn Store + Gemplers', () => {
   test('no derivable size -> the variant cannot size-match (never guessed)', () => {
     const data = { title: 'Mystery Granular', description: '<p>Mix 1 gallon of water per 1,000 sq ft.</p>', variants: [{ id: 1, title: 'Default Title', price: 1000, available: true, weight: 4536 }] }; // 10 lb shipping weight, not a size
     const [v] = shopify.variantsFromShopify(data);
-    expect(pickVariantOffer([v], { targetOz: 128 })).toBeNull();
-    expect(pickVariantOffer([v], { targetOz: 400 })).toBeNull();
+    expect(pickVariantOffer([v], { target: { per: 'oz', amount: 128 } })).toBeNull();
+    expect(pickVariantOffer([v], { target: { per: 'oz', amount: 400 } })).toBeNull();
   });
 
   test('end to end: fixture product with no stated size gives no sized candidate (unverified skip)', async () => {

@@ -3,7 +3,7 @@
 // browser. The adapters (PR2) pull raw strings off the page with Playwright and
 // hand them to these functions, so the messy parsing logic stays testable.
 
-const { convertToOz, parsePackSize } = require('../product-costing');
+const { convertToOz, countUnitsCompatible, parsePackCount, parsePackSize } = require('../product-costing');
 const { analysesIn } = require('../../utils/fertilizer-analysis');
 
 // Scraped pack sizes are messy ("78 oz jug", "18 lb pail", "1/2 gal",
@@ -17,6 +17,17 @@ function quantityToOz(quantity) {
   const oz = convertToOz(pack.amount, pack.unit);
   return oz == null ? null : Math.round(oz * 100) / 100;
 }
+
+// What one pack holds, on the only two bases a price is compared on: ounces, or pieces when it states no size ("12 count",
+// "10 stations"). { per: 'oz' | 'each', amount }, or null. A case or box of unknown content is neither. The count words are
+// product-costing's, so "Find a better price" (scoreVendorRows) counts a pack the same way.
+function packAmount(quantity) {
+  const ounces = quantityToOz(quantity);
+  if (ounces > 0) return { per: 'oz', amount: ounces };
+  const pack = parsePackCount(quantity);
+  return pack && countUnitsCompatible(pack.unit, 'each') ? { per: 'each', amount: pack.count } : null;
+}
+const amountOf = (quantity) => packAmount(quantity)?.amount ?? null;
 
 // The words a kept price uses for stock.
 const AVAILABILITY = ['in_stock', 'limited', 'out_of_stock', 'backorder', 'unknown'];
@@ -274,9 +285,17 @@ function pickBestOffer(pool) {
   return best;
 }
 
+// Is this pack the one a scan looks for: the same basis and, for ounces, within a few percent. A count is exact.
+const COUNT_TOLERANCE = 1e-9;
+function isTargetPack(quantity, { target, sizeTolerance = 0.05 }) {
+  const pack = packAmount(quantity);
+  if (!pack || pack.per !== target.per) return false;
+  return Math.abs(pack.amount - target.amount) / target.amount <= (target.per === 'each' ? COUNT_TOLERANCE : sizeTolerance);
+}
+
 // Find the best Product/Offer across raw JSON-LD <script> strings and return
 // { price, currency, availability, name } or null.
-//   opts.targetOz: size-specific scan. Match ONLY on per-offer size evidence
+//   opts.target: size-specific scan (packAmount of the pack we want). Match ONLY on per-offer size evidence
 //   (ownName). On a multi-offer page, a nameless/AggregateOffer price can't be
 //   attributed to a size, so we never guess — if nothing substantiates the
 //   target size we return null rather than pairing a wrong-size price with the
@@ -290,12 +309,8 @@ function extractJsonLdOffer(jsonLdStrings, opts = {}) {
   const offers = dedupeExactOffers(collectJsonLdOffers(jsonLdStrings));
   if (!offers.length) return null;
 
-  if (opts.targetOz && opts.targetOz > 0) {
-    const tol = opts.sizeTolerance ?? 0.05;
-    const matchesTarget = (sizeText) => {
-      const oz = quantityToOz(extractSizeToken(sizeText));
-      return !!oz && Math.abs(oz - opts.targetOz) / opts.targetOz <= tol;
-    };
+  if (opts.target) {
+    const matchesTarget = (sizeText) => isTargetPack(packToken(sizeText, opts.target.per), opts);
     // Trustworthy variant matches: the offer's OWN name parses to the size.
     let pool = offers.filter((o) => o.ownName && matchesTarget(o.ownName));
     if (!pool.length && offers.length === 1) {
@@ -376,6 +391,34 @@ function extractSizeToken(text) {
   return `${cleanNum(m[1])} ${cleanUnit(m[2])}`.trim();
 }
 
+// ---- Packs counted in pieces: traps, stations, glue boards, briquets, dunks ----
+// The number must not end a code or a decimal ("M12 Pack", "0.60 each") or be a price.
+const PIECES = '(?<![\\w$./]|\\d-)(\\d[\\d,]*)';
+const BOX = '(?:case|cs|box|bx|carton|bag|pack|package|pkg|set)';
+const COUNT_RES = [
+  new RegExp(`${PIECES}[\\s-]*(?:count|ct|pack|pk|pcs?|pieces?|each|ea)\\b`, 'gi'), // "12 Pack", "72-ct"
+  new RegExp(`\\b${BOX}\\s*(?:of|\\/)\\s*(\\d[\\d,]*)\\b(?!\\.\\d|\\s*(?:${SIZE_UNITS})s?\\b)`, 'gi'), // "Case of 12", "box/12"
+  new RegExp(`${PIECES}\\s*(?:\\/|per\\b)\\s*${BOX}\\b`, 'gi'), // "16/case", "72 per case"
+  new RegExp(`(?<!\\b(?:with|w\\/|holds|fits|covers|treats|includes|including|plus|and|for|to|of)\\s*)${PIECES}\\s+(?:stations|cartridges|traps|boards|blocks|briquets|briquettes|dunks|tablets|stakes|refills|placements)\\b`, 'gi'), // "10 stations"
+];
+const ONE_RE = /(?<!\d\s?)\beach\b|\bsold (?:individually|singly)\b|\(single\)|\bsingle (?:trap|station|unit|piece|board|cartridge)\b/i;
+// Several packs of several pieces: "2 x 12 count", "6 packs of 12". The title does not say what one price buys.
+const PACKS_OF_PACKS_RE = /\d\s*x\s*\d[\d,]*[\s-]*(?:count|ct|pack|pk|pcs?|pieces?)\b|\b(?:packs|cases|boxes|cartons)\b/i;
+
+// How many pieces a store title says one pack holds, as "12 count", or null: none stated, two that differ, or the count of a
+// measured multipack ("pack of 4 x 30 g"). A title that states no count is never taken for one piece unless it says so.
+function extractCountToken(text) {
+  const s = String(text || '');
+  if (PACKS_OF_PACKS_RE.test(s) || MULTIPACK_RE.test(s) || CONTAINER_MULTIPACK_RE.test(s)) return null;
+  const counts = COUNT_RES.flatMap((re) => [...s.matchAll(re)].map((m) => Number(cleanNum(m[1]))));
+  const [count, ...others] = [...new Set([...counts, ...(ONE_RE.test(s) ? [1] : [])])];
+  return count > 0 && !others.length ? `${count} count` : null;
+}
+
+// The pack a text states, read the way our product is sold: `per` is its basis (packAmount). A weight in the title of
+// something we buy by the piece is not its pack, and a count never stands in for ounces.
+const packToken = (text, per) => (per === 'each' ? extractCountToken(text) : extractSizeToken(text));
+
 // A non-USD currency marker: a non-$ symbol, a 3-letter ISO code (not USD), or a
 // letter-prefixed dollar (C$, CA$, AU$ …; US$ / bare $ stay USD).
 function hasNonUsdCurrency(s) {
@@ -445,8 +488,7 @@ function variantsFromOptionCards(texts) {
 // { price, currency, availability, quantity, competingSameSize } offer or null when our
 // size isn't offered.
 function pickVariantOffer(variants, opts = {}) {
-  if (!Array.isArray(variants) || !opts.targetOz || opts.targetOz <= 0) return null;
-  const tol = opts.sizeTolerance ?? 0.05;
+  if (!Array.isArray(variants) || !opts.target) return null;
   const pool = [];
   for (const v of variants) {
     const price = Number(v && v.price);
@@ -456,9 +498,8 @@ function pickVariantOffer(variants, opts = {}) {
     // extractSizeToken) doesn't normalize a space-less multipack — quantityToOz("Pack
     // (4x30gm)")=1.06 (drops the 4x) but quantityToOz("4 x 30 g")=4.23. extractSizeToken
     // yields that canonical "4 x 30 g", so persist it to keep matching + pricing consistent.
-    const token = extractSizeToken(normalizeSizeLabel(v && v.size));
-    const oz = quantityToOz(token);
-    if (!oz || Math.abs(oz - opts.targetOz) / opts.targetOz > tol) continue;
+    const token = packToken(normalizeSizeLabel(v && v.size), opts.target.per);
+    if (!isTargetPack(token, opts)) continue;
     pool.push({ price, availabilityRaw: (v && v.availabilityRaw) || null, size: token, id: (v && v.id != null) ? v.id : null });
   }
   if (!pool.length) return null;
@@ -489,52 +530,53 @@ const sizedVariants = ({ variants, optionCardTexts }) => (Array.isArray(variants
 // Only the same size is one pack here: 24 oz and 25 oz are two.
 const SAME_PACK = 0.005;
 const isSamePack = (a, b) => Math.abs(a - b) / b <= SAME_PACK;
-const sizeOf = (text) => extractSizeToken(normalizeSizeLabel(text));
-const ouncesOf = (text) => quantityToOz(sizeOf(text));
-const distinctSizes = (labels) => labels.map(ouncesOf).filter(Boolean).reduce((sizes, oz) => (sizes.some((known) => isSamePack(oz, known)) ? sizes : [...sizes, oz]), []);
+const sizeOf = (text, per) => packToken(normalizeSizeLabel(text), per);
+const distinctSizes = (labels, per) => labels.map((label) => amountOf(sizeOf(label, per))).filter(Boolean)
+  .reduce((sizes, size) => (sizes.some((known) => isSamePack(size, known)) ? sizes : [...sizes, size]), []);
 
 // A page's offer in every pack size it states, one per size. We buy on cost per ounce (owner 2026-12-29), so a bigger or
 // smaller pack is worth keeping too.
-const packsOfVariants = (variants) => distinctSizes((variants || []).map(({ size }) => size))
-  .map((oz) => pickVariantOffer(variants, { targetOz: oz, sizeTolerance: SAME_PACK })).filter(Boolean);
+const packsOfVariants = (variants, per = 'oz') => distinctSizes((variants || []).map(({ size }) => size), per)
+  .map((amount) => pickVariantOffer(variants, { target: { per, amount }, sizeTolerance: SAME_PACK })).filter(Boolean);
 
 // The same from a scraped page: its size rows, else what its structured offers or its one shown price prove. Several offers
 // can be several products, so each name keeps its own price and the page's EPA number proves none of them. A page with one
 // price is read as when we look for the size it states.
-function packsOfSnapshot(snapshot) {
+function packsOfSnapshot(snapshot, per = 'oz') {
   const variants = sizedVariants(snapshot);
-  if (variants.length) return packsOfVariants(variants);
+  if (variants.length) return packsOfVariants(variants, per);
   const offers = dedupeExactOffers(collectJsonLdOffers(snapshot.jsonLd || []));
-  if (offers.length > 1 || offers[0]?.aggregate) return packsOfOffers(offers);
-  const targetOz = [offers[0]?.ownName, offers[0]?.name, snapshot.title].map(ouncesOf).find(Boolean);
-  const offer = targetOz && offerFromSnapshot(snapshot, { targetOz, sizeTolerance: SAME_PACK });
-  return offer ? [{ ...offer, quantity: sizeOf([offer.name, snapshot.title].find(ouncesOf)), competingSameSize: false }] : [];
+  if (offers.length > 1 || offers[0]?.aggregate) return packsOfOffers(offers, per);
+  const amountIn = (text) => amountOf(sizeOf(text, per));
+  const amount = [offers[0]?.ownName, offers[0]?.name, snapshot.title].map(amountIn).find(Boolean);
+  const offer = amount && offerFromSnapshot(snapshot, { target: { per, amount }, sizeTolerance: SAME_PACK });
+  return offer ? [{ ...offer, quantity: sizeOf([offer.name, snapshot.title].find(amountIn), per), competingSameSize: false }] : [];
 }
 
-function packsOfOffers(offers) {
-  const named = offers.filter(({ aggregate, currency, ownName }) => !aggregate && String(currency).toUpperCase() === 'USD' && ouncesOf(ownName));
+function packsOfOffers(offers, per) {
+  const named = offers.filter(({ aggregate, currency, ownName }) => !aggregate && String(currency).toUpperCase() === 'USD' && sizeOf(ownName, per));
   return [...new Set(named.map(({ ownName }) => ownName))]
     .map((name) => pickBestOffer(named.filter(({ ownName }) => ownName === name)))
-    .map((offer) => ({ ...offer, quantity: sizeOf(offer.name), competingSameSize: true }));
+    .map((offer) => ({ ...offer, quantity: sizeOf(offer.name, per), competingSameSize: true }));
 }
 
 // One pack for each size, the one to buy: in stock first, then the lowest price.
 function bestPerSize(packs) {
   const rankOf = ({ availability }) => AVAIL_RANK[availability] ?? 1;
   const sorted = [...packs].sort((a, b) => rankOf(b) - rankOf(a) || a.price - b.price);
-  return sorted.filter((pack, i) => sorted.findIndex(({ quantity }) => isSamePack(quantityToOz(quantity), quantityToOz(pack.quantity))) === i);
+  return sorted.filter((pack, i) => sorted.findIndex(({ quantity }) => isSamePack(amountOf(quantity), amountOf(pack.quantity))) === i);
 }
 
 // A page's candidate with its other packs beside it. A page without our size (no candidate) still gives its packs: it is then no match itself.
 function withOtherPacks(candidate, packs) {
-  const others = candidate ? packs.filter((pack) => !isSamePack(quantityToOz(pack.quantity), quantityToOz(candidate.quantity) || Infinity)) : packs;
+  const others = candidate ? packs.filter((pack) => !isSamePack(amountOf(pack.quantity), amountOf(candidate.quantity) || Infinity)) : packs;
   return others.length ? { ...(candidate || others[0]), other_packs: others } : candidate;
 }
 
 // Pick the offer from a scraped snapshot { jsonLd, priceTexts, title,
 // availabilityText, variants }. Size-explicit VARIANTS first (authoritative per-size
 // pricing), then size-aware JSON-LD, then a DOM price ONLY when the JSON-LD carried NO
-// offers at all. If JSON-LD HAD offers but none substantiate opts.targetOz, return null —
+// offers at all. If JSON-LD HAD offers but none substantiate opts.target, return null —
 // the structured data is authoritative and simply doesn't list our size, so a DOM price
 // (almost always a different / default variant) must not be reported as the requested pack.
 function offerFromSnapshot(snapshot = {}, opts = {}) {
@@ -578,12 +620,13 @@ function offerFromSnapshot(snapshot = {}, opts = {}) {
   // only trust it when the page TITLE substantiates the target size — otherwise
   // a default / "starting at" price for another variant could be reported as the
   // requested pack. (The same size gate the JSON-LD path applies.)
-  if (opts.targetOz && opts.targetOz > 0) {
-    const tol = opts.sizeTolerance ?? 0.05;
-    const titleOz = quantityToOz(extractSizeToken(dom.name));
-    if (!titleOz || Math.abs(titleOz - opts.targetOz) / opts.targetOz > tol) return null;
-  }
-  return dom;
+  return opts.target && !isTargetPack(packToken(dom.name, opts.target.per), opts) ? null : dom;
+}
+
+// What one ounce or one piece of a pack costs, unrounded: { per, rate }, or null when the pack cannot be read.
+function unitRate(price, quantity) {
+  const pack = packAmount(quantity);
+  return pack && Number(price) > 0 ? { per: pack.per, rate: Number(price) / pack.amount } : null;
 }
 
 // $ per oz-equivalent, matching the inventory pipeline's basis
@@ -855,6 +898,13 @@ function epaConflict(scraped, expectedReg) {
   return !!want && stated.length > 0 && !stated.includes(want);
 }
 
+// The pack we look for: structured fields first (a unit like "fl_oz" does not survive as free text), else the pack label.
+function packOfProduct({ packSizeValue, packSizeUnit, quantity }) {
+  if (packSizeValue == null || !packSizeUnit) return packAmount(quantity);
+  const amount = convertToOz(packSizeValue, packSizeUnit);
+  return amount ? { per: 'oz', amount } : null;
+}
+
 // The trust gate before believing any scraped price for a product.
 // scraped:  { name, text?, quantity }
 // expected: { productName, vendorProductName?, epaReg?, packSizeValue?, packSizeUnit?, quantity? }
@@ -864,12 +914,9 @@ function verifyMatch(scraped = {}, expected = {}, opts = {}) {
   const nameThreshold = opts.nameThreshold ?? 0.5;
   const signals = { name: false, epa: false, packSize: false };
 
-  const scrapedOz = quantityToOz(scraped.quantity);
-  const expectedOz = (expected.packSizeValue != null && expected.packSizeUnit)
-    ? convertToOz(expected.packSizeValue, expected.packSizeUnit)
-    : quantityToOz(expected.quantity);
-  const sizeKnown = !!(scrapedOz && expectedOz);
-  signals.packSize = sizeKnown && Math.abs(scrapedOz - expectedOz) / expectedOz <= sizeTolerance;
+  const target = packOfProduct(expected);
+  const sizeKnown = !!(target && packAmount(scraped.quantity));
+  signals.packSize = sizeKnown && isTargetPack(scraped.quantity, { target, sizeTolerance });
 
   const expName = expected.vendorProductName || expected.productName || expected.name;
   const nameCtx = { expName, expNames: [expName, expected.productName, expected.name], nameThreshold, scraped, epaReg: expected.epaReg };
@@ -930,6 +977,11 @@ module.exports = {
   normalizeSizeLabel,
   offerFromSnapshot,
   extractSizeToken,
+  extractCountToken,
+  packToken,
+  packAmount,
+  packOfProduct,
+  unitRate,
   quantityToOz,
   deriveNormalizedUnitPrice,
   tokenOverlap,
