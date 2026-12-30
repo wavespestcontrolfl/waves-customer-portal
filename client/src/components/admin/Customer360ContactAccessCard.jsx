@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatPhone } from '../../lib/formatPhone';
-import { ActionFeedback, Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input } from '../ui';
+import { ActionFeedback, Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input, Switch, SwitchRow } from '../ui';
 
 const ACCESS_LABELS = {
   none: 'No login',
@@ -95,23 +95,18 @@ function ContactAccessRow({ contact, onEdit }) {
 function VerificationFields({ verificationMethod, note, saving, onMethodChange, onNoteChange }) {
   return (
     <>
-      <fieldset className="border-0 p-0 m-0 space-y-2">
+      <fieldset className="border-0 p-0 m-0">
         <legend className="p-0 text-14 font-medium text-zinc-900 mb-2">
           Primary holder verification
         </legend>
         {VERIFICATION_CHOICES.map((opt) => (
-          <label key={opt.value} className="flex items-center gap-3 text-14 text-zinc-900 cursor-pointer">
-            <input
-              type="radio"
-              name="contact-verification-method"
-              value={opt.value}
-              checked={verificationMethod === opt.value}
-              disabled={saving}
-              onChange={() => onMethodChange(opt.value)}
-              className="h-4 w-4 accent-[color:var(--waves-ocean)]"
-            />
-            <span>{opt.label}</span>
-          </label>
+          <SwitchRow
+            key={opt.value}
+            label={opt.label}
+            checked={verificationMethod === opt.value}
+            disabled={saving}
+            onChange={(on) => onMethodChange(on ? opt.value : '')}
+          />
         ))}
       </fieldset>
       <label className="block">
@@ -155,23 +150,16 @@ function ContactAccessDialog({
                 return (
                   <label
                     key={choice.value}
-                    className={`flex items-start gap-3 p-3 rounded-sm border-hairline ${
+                    className={`flex items-center justify-between gap-3 p-3 rounded-sm border-hairline ${
                       nextLevel === choice.value ? 'border-[color:var(--waves-ocean)] bg-[color:var(--waves-ice)]' : 'border-zinc-200 bg-white'
                     } ${disabledChoice ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
                   >
-                    <input
-                      type="radio"
-                      name="contact-access-level"
-                      value={choice.value}
-                      checked={nextLevel === choice.value}
-                      disabled={disabledChoice}
-                      onChange={() => onLevelChange(choice.value)}
-                      className="mt-1 h-4 w-4 accent-[color:var(--waves-ocean)]"
-                    />
                     <span className="min-w-0">
                       <span className="block text-14 font-medium text-zinc-900">{choice.title}</span>
                       <span className="block text-14 text-ink-secondary">{choice.desc}</span>
                     </span>
+                    {/* A contact always has one level, so only turning one on does something. */}
+                    <Switch aria-label={choice.title} checked={nextLevel === choice.value} disabled={disabledChoice} onChange={() => onLevelChange(choice.value)} />
                   </label>
                 );
               })}

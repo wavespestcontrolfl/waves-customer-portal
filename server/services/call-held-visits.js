@@ -430,6 +430,7 @@ async function callsPromisedATime(since) {
       .where('cl.created_at', '>=', since)
       .whereRaw("cc.human_state IS DISTINCT FROM 'dismissed'")
       .whereRaw(`NOT ${staleAiRowSql('cc')}`)
+      .whereRaw(`NOT ${require('./promise-visit-done').visitBookedSql('cc')}`)
       .distinct('cc.call_log_id');
     return new Set(rows.map((row) => row.call_log_id));
   } catch (err) {

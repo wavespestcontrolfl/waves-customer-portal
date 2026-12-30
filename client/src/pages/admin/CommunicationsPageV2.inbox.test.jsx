@@ -1013,7 +1013,7 @@ it("blocks submit when the selected photos belong to different customers", async
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   // photo-b (newest) starts pre-checked; check photo-a too so the selection
   // spans both customer-aaa and customer-bbb.
-  const checkboxes = screen.getAllByRole("checkbox");
+  const checkboxes = screen.getAllByRole("switch");
   expect(checkboxes).toHaveLength(2);
   fireEvent.click(checkboxes[1]);
   fireEvent.click(screen.getByRole("button", { name: "Run analysis" }));
@@ -1041,7 +1041,7 @@ it("blocks submit when a linked photo is mixed with an UNLINKED one (null custom
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   // photo-unlinked (newest) starts pre-checked; check photo-linked too so
   // the selection spans a linked customer AND an unlinked (null) one.
-  const checkboxes = screen.getAllByRole("checkbox");
+  const checkboxes = screen.getAllByRole("switch");
   expect(checkboxes).toHaveLength(2);
   fireEvent.click(checkboxes[1]);
   fireEvent.click(screen.getByRole("button", { name: "Run analysis" }));

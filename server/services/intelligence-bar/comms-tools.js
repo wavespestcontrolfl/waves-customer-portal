@@ -1273,7 +1273,7 @@ async function getOpenCommitments(input) {
   }
   const limit = Math.min(Math.max(Number(input.limit) || 25, 1), 100);
   // 200 is the most one read returns; the 201st row only says there are more.
-  const read = await listOpenCommitments(db, { party, customerId, limit: 201, includeHints: true });
+  const read = await listOpenCommitments(db, { party, customerId, limit: 201, includeHints: true, withBooked: true });
   const rows = read.slice(0, 200);
   const overdue = selectOverdue(rows);
   const chosen = input.overdue_only ? overdue : rows;
@@ -1294,6 +1294,8 @@ async function getOpenCommitments(input) {
       callback: require('../callback-cards').enabled()
         ? 'four staffed hours after the call, using office hours and blackout dates'
         : "the end of the call's day (Eastern)",
+      money_damage_complaint: `${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours after the call; only the owner clears it`,
+      booked_visit: 'the end of the visit day (Eastern)',
       other_prompts: `${OVERDUE_IMPLICIT_DAYS} days after the call`,
     },
     total_open: atLeast(rows.length, read.length > rows.length),

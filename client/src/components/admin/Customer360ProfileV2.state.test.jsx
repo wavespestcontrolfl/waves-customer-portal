@@ -742,14 +742,14 @@ describe('Customer360ProfileV2 profile state', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Contacts' }));
 
-    const box = await screen.findByRole('checkbox', {
+    const box = await screen.findByRole('switch', {
       name: /Also send appointment texts to the account owner/i,
     });
     expect(box).toBeChecked();
 
     // Same for the service-report sibling (20260725000003) — 3 real accounts
     // were receiving none of their own reports under the old opt-in default.
-    const reportBox = screen.getByRole('checkbox', {
+    const reportBox = screen.getByRole('switch', {
       name: /Also email service reports to the account owner/i,
     });
     expect(reportBox).toBeChecked();
@@ -770,15 +770,15 @@ describe('Customer360ProfileV2 profile state', () => {
       return response({});
     }));
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="contacts" />);
-    const checkbox = await screen.findByRole('checkbox', { name: label });
-    expect(checkbox.checked).toBe(defaultValue);
+    const checkbox = await screen.findByRole('switch', { name: label });
+    expect(checkbox.getAttribute("aria-checked")).toBe(String(defaultValue));
     fireEvent.click(checkbox);
-    expect(checkbox.checked).toBe(!defaultValue);
+    expect(checkbox.getAttribute("aria-checked")).toBe(String(!defaultValue));
     const call = fetch.mock.calls.find(([url]) => String(url).endsWith('/notification-prefs'));
     expect(JSON.parse(call[1].body)).toEqual({ [apiKey]: !defaultValue, [storedKey]: !defaultValue });
     await act(async () => { save.resolve(await response({ error: 'Preference update unavailable' }, 503)); });
     expect(await screen.findByText('Preference update unavailable')).toBeInTheDocument();
-    expect(checkbox.checked).toBe(defaultValue);
+    expect(checkbox.getAttribute("aria-checked")).toBe(String(defaultValue));
   });
 
   it('deduplicates a new payer and assigns the returned payer to this customer', async () => {

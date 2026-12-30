@@ -186,6 +186,11 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
   const staffText = (w, extra = {}) => sms(w, 'manual', { status: 'delivered', metadata: JSON.stringify({ human_authored: true }), ...extra });
   const visit = (w, extra = {}) => addVisit(db('scheduled_services').insert({
     scheduled_date: '2026-12-01', service_type: 'General Pest Control', status: 'pending', customer_id: w.customerId, created_at: later(), ...extra }));
+  // A visit keeps a promise once it is done (promise-visit-done.js); booked, it only sets the date.
+  const doneVisit = (w, extra = {}) => {
+    const created = extra.created_at || later();
+    return visit(w, { status: 'completed', completed_at: new Date(created.getTime() + 60000), ...extra });
+  };
   const estimate = async (w) => {
     const [r] = await db('estimates').insert({
       status: 'sent', customer_id: w.customerId, customer_phone: w.phone, sent_at: later(), created_at: later(),
@@ -304,10 +309,10 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
   });
 
   // Owner 2026-12-27: proof on record means not overdue, but only for the day we promised.
-  test('a technician who arrived on the promised day keeps the promise, though the visit was already on the books', async () => {
+  test('a visit done on the promised day keeps the promise, though it was already on the books', async () => {
     const { etDateString } = require('../utils/datetime-et');
     const arrived = later(24 * 60);
-    const old = { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, scheduled_date: etDateString(arrived) };
+    const old = { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, status: 'completed', completed_at: arrived, scheduled_date: etDateString(arrived) };
     const other = await world({ kind: 'technician_follow_up' });
     await visit(other, old);
     await cc.refreshFulfillment(db, other.call.id);
@@ -327,7 +332,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       const due = new Date(arrived.getTime() + hoursAfterArrival * 3600000);
       if (etDateString(due) !== etDateString(arrived)) return null; // run near midnight: another day, another test
       await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: due, due_type: null });
-      await visit(w, { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, scheduled_date: etDateString(arrived) });
+      await visit(w, { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, status: 'completed', completed_at: arrived, scheduled_date: etDateString(arrived) });
       return (await cc.refreshFulfillment(db, w.call.id)).fulfilled === 1;
     };
     expect([true, null]).toContain(await keptWhenDue(0.5));
@@ -339,7 +344,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     const arrived = later(24 * 60);
     const w = await world({ kind: 'technician_follow_up' });
     await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: arrived, description });
-    await visit(w, { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, scheduled_date: etDateString(arrived), service_type: 'Lawn Care' });
+    await visit(w, { created_at: new Date(Date.now() - 20 * DAY), arrived_at: arrived, status: 'completed', completed_at: arrived, scheduled_date: etDateString(arrived), service_type: 'Lawn Care' });
     expect((await cc.refreshFulfillment(db, w.call.id)).fulfilled).toBe(kept ? 1 : 0);
   });
 
@@ -349,14 +354,14 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     const w = await world({ kind: 'technician_follow_up' });
     await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: arrived, description: 'come back and check' });
     const old = { created_at: new Date(Date.now() - 20 * DAY), scheduled_date: etDateString(arrived) };
-    await visit(w, { ...old, arrived_at: arrived, service_type: 'Lawn Care' });
+    await visit(w, { ...old, arrived_at: arrived, status: 'completed', completed_at: arrived, service_type: 'Lawn Care' });
     await visit(w, { ...old, scheduled_date: etDateString(new Date(arrived.getTime() + 20 * DAY)), service_type: 'Pest Control' });
     expect((await cc.refreshFulfillment(db, w.call.id)).fulfilled).toBe(0);
   });
 
-  test('a visit staff booked while the caller was still on the line keeps a promise to schedule one', async () => {
+  test('a visit staff booked while the caller was still on the line keeps a promise to schedule one, once it is done', async () => {
     const w = await world({ kind: 'schedule_visit' });
-    const v = await visit(w, { created_at: new Date(Date.now() - 3 * DAY + 45 * 1000) }); // 45 s into a 90 s call
+    const v = await doneVisit(w, { created_at: new Date(Date.now() - 3 * DAY + 45 * 1000) }); // 45 s into a 90 s call
     expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1 });
     expect((await row(w.commitment.id)).fulfillment).toMatchObject({ record_id: v.id });
   });
@@ -419,7 +424,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     await db('call_log').where({ id: w.call.id }).update({ ai_extraction_enriched: db.raw("jsonb_set(ai_extraction_enriched::jsonb, '{property,additional_properties}', '{\"note\":\"not a list\"}')") });
     expect(await owed()).toBe(1); // a reading out of shape stops nobody else's check
     // A visit that names no home is at the main one.
-    const here = await visit(w, { property_id: null });
+    const here = await doneVisit(w, { property_id: null, created_at: later(30) });
     await db('customer_properties').where({ customer_id: w.customerId }).update({ is_primary: false });
     await db('customer_properties').where({ id: other }).update({ is_primary: true });
     expect(await owed()).toBe(1);
@@ -443,7 +448,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
 
   test('a callback whose card already placed a call never takes the new evidence (the card attempt early-return is kept)', async () => {
     const w = await world({ kind: 'callback' });
-    await visit(w);
+    await doneVisit(w);
     await db('call_log').insert({
       twilio_call_sid: `CA${'3'.repeat(24)}${w.n}ca`, direction: 'outbound', from_phone: OUR_NUMBER, to_phone: w.phone, status: 'no-answer', duration_seconds: 5,
       created_at: later(5), metadata: JSON.stringify({ relatedCommitmentId: w.commitment.id }),
@@ -461,8 +466,8 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       const w = await world({ kind, channel });
       // The customer's own chase call, later, on which the visit was booked.
       const chase = await inbound(w, { created_at: later(40 * 60) });
-      await visit(w, { created_at: later(40 * 60 + 5), source_call_log_id: chase.id });
-      await visit(w); // and one booked shortly after the promise call
+      await doneVisit(w, { created_at: later(40 * 60 + 5), source_call_log_id: chase.id });
+      await doneVisit(w); // and one booked shortly after the promise call
       await visit(w, { status: 'completed', completed_at: later(60), created_at: new Date(Date.now() - 20 * DAY) });
       expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 0, failed: 0 });
       expect(await row(w.commitment.id)).toMatchObject({ status: 'open', fulfillment: null });
@@ -477,7 +482,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
 
   test('send_estimate waits for the estimate itself: a booking first does not close it, and the estimate sent later does, stored at its own time', async () => {
     const w = await world({ kind: 'send_estimate' });
-    await visit(w, { created_at: later(10) });
+    await doneVisit(w, { created_at: later(10) });
     expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 0 });
     expect(await row(w.commitment.id)).toMatchObject({ status: 'open', fulfillment: null });
     const sent = await estimate(w);
@@ -918,7 +923,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     const [other] = await db('customers').insert({ first_name: 'Relinked', phone: '+15555559999' }).returning('id');
     made.customerIds.push(other.id);
     const kept = await world({ kind: 'schedule_visit' });
-    await visit(kept);
+    await doneVisit(kept);
     const left = await world({ kind: 'other', customerExtra: churnedStage(1) });
     for (const w of [kept, left]) await cc.refreshFulfillment(db, w.call.id);
     expect((await row(kept.commitment.id)).status).toBe('fulfilled');
@@ -939,14 +944,14 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     expect((await allAutoClosed(7)).map((c) => c.id)).not.toContain(w.commitment.id);
     // Its own closes carry the marker.
     const own = await world({ kind: 'schedule_visit' });
-    await visit(own);
+    await doneVisit(own);
     await cc.refreshFulfillment(db, own.call.id);
     expect((await row(own.commitment.id)).fulfillment).toMatchObject({ strength: 'association', closed_by: 'promise_evidence' });
   });
 
   test('a close found through the old customer is not written once the call was relinked meanwhile (the write re-checks the call\'s customer)', async () => {
     const w = await world({ kind: 'schedule_visit' });
-    await visit(w);
+    await doneVisit(w);
     const staleCall = await db('call_log').where({ id: w.call.id }).first();
     const [other] = await db('customers').insert({ first_name: 'RelinkedMeanwhile', phone: '+15555559998' }).returning('id');
     made.customerIds.push(other.id);
@@ -959,7 +964,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
 
   test('a visit cancelled after it closed a promise, or a customer who returned, is found by the periodic scan and the promise reopens', async () => {
     const booked = await world({ kind: 'schedule_visit' });
-    const v = await visit(booked);
+    const v = await doneVisit(booked);
     const left = await world({ kind: 'other', customerExtra: churnedStage(1) });
     for (const w of [booked, left]) await cc.refreshFulfillment(db, w.call.id);
     expect(await cc.listLapsedEvidenceClosedCallIds(db)).not.toEqual(expect.arrayContaining([booked.call.id]));
@@ -974,7 +979,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     expect(await cc.listLapsedEvidenceClosedCallIds(db)).not.toEqual(expect.arrayContaining([booked.call.id, left.call.id]));
     // A lapse on a promise closed more than 30 days ago is history: not listed.
     const old = await world({ kind: 'schedule_visit' });
-    const oldVisit = await visit(old);
+    const oldVisit = await doneVisit(old);
     await cc.refreshFulfillment(db, old.call.id);
     await closedAt(old.commitment.id, new Date(Date.now() - 31 * DAY));
     await db('scheduled_services').where({ id: oldVisit.id }).update({ status: 'cancelled' });
@@ -986,7 +991,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
 
   test('Reopen acts on the version the office was shown: a newer verdict answers 409 and is left standing', async () => {
     const w = await world({ kind: 'schedule_visit' });
-    await visit(w);
+    await doneVisit(w);
     await cc.refreshFulfillment(db, w.call.id);
     const shown = await row(w.commitment.id);
     // Someone marked it done by hand after the list was loaded.
@@ -1000,9 +1005,9 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
 
   test('human-touched promises are never closed: a confirmed one with proof waiting stays open, and a human-dismissed one stays dismissed', async () => {
     const confirmed = await world({ kind: 'schedule_visit', human_state: 'confirmed' });
-    await visit(confirmed);
+    await doneVisit(confirmed);
     const dismissed = await world({ kind: 'schedule_visit', human_state: 'dismissed', status: 'dismissed' });
-    await visit(dismissed);
+    await doneVisit(dismissed);
     for (const w of [confirmed, dismissed]) expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ checked: 0 });
     expect(await row(confirmed.commitment.id)).toMatchObject({ status: 'open', fulfillment: null });
     expect(await row(dismissed.commitment.id)).toMatchObject({ status: 'dismissed' });
@@ -1011,7 +1016,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
   test('reopen sticks: an automatically closed promise a person reopens is not closed again by the same evidence; a callback (cards on) is judged only by evidence after the reopen', async () => {
     // Non-callback: the reopen is a human verdict the refresh leaves alone.
     const w = await world({ kind: 'schedule_visit' });
-    await visit(w);
+    await doneVisit(w);
     await cc.refreshFulfillment(db, w.call.id);
     expect((await row(w.commitment.id)).status).toBe('fulfilled');
     await cc.applyHumanUpdate(db, w.commitment.id, { action: 'reopen' });
@@ -1032,7 +1037,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     gates.callCommitments = true;
     try {
       const cb = await world({ kind: 'callback' });
-      await visit(cb);
+      await doneVisit(cb);
       await cc.refreshFulfillment(db, cb.call.id);
       // A booking keeps no callback: the promise is still open until Waves calls.
       expect((await row(cb.commitment.id)).status).toBe('open');
@@ -1057,23 +1062,23 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
 
   test('an association-closed promise is re-judged on every refresh but, still kept by the same record, left exactly as it was', async () => {
     const w = await world({ kind: 'schedule_visit' });
-    await visit(w);
+    await doneVisit(w);
     await cc.refreshFulfillment(db, w.call.id);
     const closed = await row(w.commitment.id);
-    expect(closed).toMatchObject({ status: 'fulfilled', fulfillment: { basis: 'visit_booked_for_same_customer_within_14_days' } });
+    expect(closed).toMatchObject({ status: 'fulfilled', fulfillment: { basis: 'promised_visit_done' } });
     expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ checked: 1, reopened: 0, fulfilled: 0 });
     expect((await row(w.commitment.id)).updated_at).toEqual(closed.updated_at);
   });
 
   test('listAutoClosedCommitments: association closes and customer-left dismissals in the window, newest first; never direct, manual, human-dismissed, reopened, customer-party or out-of-window rows', async () => {
     const kept = await world({ kind: 'schedule_visit' });
-    await visit(kept);
+    await doneVisit(kept);
     const left = await world({ kind: 'send_report', customerExtra: churnedStage(1) });
     const direct = await world({ kind: 'schedule_visit' });
     const manual = await world({ kind: 'schedule_visit' });
     const humanDismissed = await world({ kind: 'schedule_visit' });
     const old = await world({ kind: 'schedule_visit' });
-    await visit(old);
+    await doneVisit(old);
     for (const w of [kept, left, old]) await cc.refreshFulfillment(db, w.call.id);
     const ids = (r) => r.map((c) => c.id);
     await db('call_commitments').where({ id: direct.commitment.id }).update({ status: 'fulfilled', fulfillment: JSON.stringify({ kind: 'appointment_booked', strength: 'direct', basis: 'visit_booked_from_this_call' }) });
@@ -1087,7 +1092,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     const mine = week.filter((c) => [kept, left, direct, manual, humanDismissed, old].some((w) => w.commitment.id === c.id));
     expect(ids(mine)).toEqual([left.commitment.id, kept.commitment.id]);
     expect(mine[0]).toMatchObject({ status: 'dismissed', customer_first_name: `Evidence${left.n}`, call_log_id: left.call.id, fulfillment: { kind: 'customer_left' } });
-    expect(mine[1].fulfillment).toMatchObject({ strength: 'association', kind: 'appointment_booked' });
+    expect(mine[1].fulfillment).toMatchObject({ strength: 'association', kind: 'visit_completed' });
     expect(ids(await allAutoClosed(30))).toContain(old.commitment.id);
     // A reopened promise drops out.
     await cc.applyHumanUpdate(db, kept.commitment.id, { action: 'reopen' });
@@ -1101,7 +1106,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     try {
       const w = await world({ kind: 'callback', human_state: 'confirmed', customerExtra: churnedStage(1) });
       await inbound(w);
-      await visit(w);
+      await doneVisit(w);
       expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ checked: 1, fulfilled: 0, hinted: 0 });
       expect(await row(w.commitment.id)).toMatchObject({ status: 'open', human_state: 'confirmed', fulfillment: null });
       const back = await outboundCall(w);
@@ -1125,27 +1130,27 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     const statedAt = new Date(Date.now() - 1 * DAY); // two days after the call
     const floored = await world({ kind: 'schedule_visit' });
     await db('call_commitments').where({ id: floored.commitment.id }).update({ due_at: statedAt, due_type: 'floor' });
-    await visit(floored); // booked half an hour after the call: before the stated time
+    await doneVisit(floored); // booked half an hour after the call: before the stated time
     expect(await cc.refreshFulfillment(db, floored.call.id)).toMatchObject({ fulfilled: 0 });
     expect(await row(floored.commitment.id)).toMatchObject({ status: 'open', fulfillment: null });
-    const onTime = await visit(floored, { created_at: new Date(statedAt.getTime() + 60 * 60 * 1000) });
+    const onTime = await doneVisit(floored, { created_at: new Date(statedAt.getTime() + 60 * 60 * 1000) });
     expect(await cc.refreshFulfillment(db, floored.call.id)).toMatchObject({ fulfilled: 1 });
     expect((await row(floored.commitment.id)).fulfillment).toMatchObject({ record_id: onTime.id });
     // Untyped is a floor too.
     const untyped = await world({ kind: 'schedule_visit' });
     await db('call_commitments').where({ id: untyped.commitment.id }).update({ due_at: statedAt });
-    await visit(untyped);
+    await doneVisit(untyped);
     expect(await cc.refreshFulfillment(db, untyped.call.id)).toMatchObject({ fulfilled: 0 });
     // A deadline is the latest moment, not the first.
     const deadline = await world({ kind: 'schedule_visit' });
     await db('call_commitments').where({ id: deadline.commitment.id }).update({ due_at: statedAt, due_type: 'deadline' });
-    const early = await visit(deadline);
+    const early = await doneVisit(deadline);
     expect(await cc.refreshFulfillment(db, deadline.call.id)).toMatchObject({ fulfilled: 1 });
     expect((await row(deadline.commitment.id)).fulfillment).toMatchObject({ record_id: early.id });
     // Direct proof is not held to the stated time.
     const direct = await world({ kind: 'schedule_visit' });
     await db('call_commitments').where({ id: direct.commitment.id }).update({ due_at: statedAt, due_type: 'floor' });
-    const booked = await visit(direct, { source_call_log_id: direct.call.id });
+    const booked = await doneVisit(direct, { source_call_log_id: direct.call.id });
     expect(await cc.refreshFulfillment(db, direct.call.id)).toMatchObject({ fulfilled: 1 });
     expect((await row(direct.commitment.id)).fulfillment).toMatchObject({ record_id: booked.id, strength: 'direct' });
   });
@@ -1154,7 +1159,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     const statedAt = new Date(Date.now() - 1 * DAY); // two days after the call
     // The same rewrite with no refresh after it (the refresh failed, or the switch was off then).
     const s = await world({ kind: 'schedule_visit' });
-    await visit(s);
+    await doneVisit(s);
     await cc.refreshFulfillment(db, s.call.id);
     const restate = (patch) => db('call_commitments').where({ id: s.commitment.id }).update({ ...patch, updated_at: new Date() });
     await restate({ due_at: statedAt, due_type: 'deadline' }); // a deadline never moves where an association counts from
@@ -1170,9 +1175,9 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
 
   test('a relink the refresh never saw is found by the periodic scan whatever evidence closed the promise; a merge that moves the evidence with the call keeps it and stops listing it', async () => {
     const w = await world({ kind: 'schedule_visit' });
-    await visit(w);
+    await doneVisit(w);
     await cc.refreshFulfillment(db, w.call.id);
-    expect((await row(w.commitment.id)).fulfillment).toMatchObject({ kind: 'appointment_booked', judged_customer_id: w.customerId });
+    expect((await row(w.commitment.id)).fulfillment).toMatchObject({ kind: 'visit_completed', judged_customer_id: w.customerId });
     expect(await cc.listLapsedEvidenceClosedCallIds(db)).not.toContain(w.call.id);
     const [other] = await db('customers').insert({ first_name: `Relink${w.n}`, phone: `+1555558${w.n}` }).returning('id');
     made.customerIds.push(other.id);
@@ -1183,7 +1188,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     expect(await cc.listLapsedEvidenceClosedCallIds(db)).not.toContain(w.call.id);
 
     const m = await world({ kind: 'schedule_visit' });
-    const v = await visit(m);
+    const v = await doneVisit(m);
     await cc.refreshFulfillment(db, m.call.id);
     const [survivor] = await db('customers').insert({ first_name: `Survivor${m.n}`, phone: `+1555559${m.n}` }).returning('id');
     made.customerIds.push(survivor.id);
@@ -1199,7 +1204,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     const worlds = [];
     for (let i = 0; i < 3; i += 1) {
       const w = await world({ kind: 'schedule_visit' });
-      await visit(w);
+      await doneVisit(w);
       await cc.refreshFulfillment(db, w.call.id);
       worlds.push(w);
     }
@@ -1220,7 +1225,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     }
   });
 
-  test('a promise for a slot the call confirmed is kept only by a booking for that slot: once it lapses, another visit on the books stays a hint and never closes it again', async () => {
+  test('a promise for a slot the call confirmed is kept only by the visit in that slot: once it lapses, another visit on the books stays a hint and never closes it again', async () => {
     const w = await world({ kind: 'schedule_visit' });
     const { etDateString, parseETDateTime } = require('../utils/datetime-et');
     const day = etDateString(new Date(Date.now() - 2 * DAY));
@@ -1230,9 +1235,9 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       v2_extraction_status: 'valid', ai_extraction_enriched: JSON.stringify({ scheduling: { status: 'confirmed', confirmed_start_at: `${day}T15:00:00${offset}` } }),
     });
     await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: slotAt, due_type: 'floor' });
-    const atSlot = await visit(w, { scheduled_date: day, window_start: '15:00' });
+    const atSlot = await doneVisit(w, { scheduled_date: day, window_start: '15:00' });
     expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1 });
-    expect((await row(w.commitment.id)).fulfillment).toMatchObject({ record_id: atSlot.id, strength: 'direct', basis: 'visit_booked_at_the_promised_time' });
+    expect((await row(w.commitment.id)).fulfillment).toMatchObject({ record_id: atSlot.id, strength: 'direct', basis: 'promised_visit_done' });
     // The slot booking lapses; another visit for the customer, booked after the slot came, is on the books.
     await db('scheduled_services').where({ id: atSlot.id }).update({ status: 'cancelled' });
     const another = await visit(w, { scheduled_date: '2026-12-15', created_at: new Date(Date.now() - 1 * DAY) });
@@ -1273,18 +1278,18 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     const late = await world({ kind: 'schedule_visit' });
     await db('call_commitments').where({ id: late.commitment.id }).update({ due_at: new Date(callEnd(late).getTime() + 13 * DAY), due_type: 'floor' });
     // Day 20 after the call: past the original 14-day window, however late the stated time.
-    await visit(late, { created_at: new Date(callEnd(late).getTime() + 20 * DAY) });
+    await doneVisit(late, { created_at: new Date(callEnd(late).getTime() + 20 * DAY) });
     expect(await cc.refreshFulfillment(db, late.call.id)).toMatchObject({ fulfilled: 0 });
     expect(await row(late.commitment.id)).toMatchObject({ status: 'open', fulfillment: null });
     // Day 13.5: after the stated time and inside the window, it closes.
-    const inside = await visit(late, { created_at: new Date(callEnd(late).getTime() + 13.5 * DAY) });
+    const inside = await doneVisit(late, { created_at: new Date(callEnd(late).getTime() + 13.5 * DAY) });
     expect(await cc.refreshFulfillment(db, late.call.id)).toMatchObject({ fulfilled: 1 });
     expect((await row(late.commitment.id)).fulfillment).toMatchObject({ record_id: inside.id });
   });
 
   test('the closed-automatically list and the lapse scan read when the portal closed a row, not updated_at: a reprocess never makes an old close look new', async () => {
     const w = await world({ kind: 'schedule_visit' });
-    const v = await visit(w);
+    const v = await doneVisit(w);
     await cc.refreshFulfillment(db, w.call.id);
     const closed = await row(w.commitment.id);
     expect(closed.fulfillment.closed_at).toEqual(expect.any(String));
@@ -1296,7 +1301,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     // A re-judge that keeps the row closed on another record keeps its first close time.
     await closedAt(w.commitment.id, new Date(Date.now() - 2 * DAY));
     const firstClose = (await row(w.commitment.id)).fulfillment.closed_at;
-    const other = await visit(w, { scheduled_date: '2026-12-20' });
+    const other = await doneVisit(w, { scheduled_date: '2026-12-20' });
     expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ reopened: 0 });
     expect((await row(w.commitment.id)).fulfillment).toMatchObject({ record_id: other.id, closed_at: firstClose });
   });

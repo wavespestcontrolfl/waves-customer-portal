@@ -13,6 +13,8 @@ import {
   DialogTitle,
   DialogBody,
   DialogFooter,
+  Input,
+  SwitchRow,
   Textarea,
   cn,
   useConfirmDialog,
@@ -919,16 +921,12 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
       ))}
       {isOpenView && isAdmin && (
         <>
-          <label className="flex items-start gap-2 text-14 text-ink-secondary cursor-pointer">
-            <input
-              type="checkbox"
-              aria-label={`Confirm common responsibility for ${itemId}`}
-              checked={!!current.same_responsibility}
-              onChange={(e) => onChange({ ...current, same_responsibility: e.target.checked })}
-              className="mt-0.5"
-            />
-            <span>I confirm these properties share common service and billing responsibility on this customer’s account.</span>
-          </label>
+          <SwitchRow
+            label="I confirm these properties share common service and billing responsibility on this customer’s account."
+            name={`Confirm common responsibility for ${itemId}`}
+            checked={current.same_responsibility}
+            onChange={(on) => onChange({ ...current, same_responsibility: on })}
+          />
           <div>
             <Button
               size="sm"
@@ -974,35 +972,24 @@ export function EmailConfirmForm({ itemId, payload, draft, onChange, onConfirm, 
   return (
     <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2 flex flex-col gap-2">
       <div className="text-14 text-ink-tertiary font-medium">Confirm the correct spelling</div>
-      <div className="flex flex-col gap-1.5">
-        {candidates.map((c, i) => (
-          <label key={i} className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary cursor-pointer">
-            <input
-              type="radio"
-              name={`email-confirm-${itemId}`}
-              checked={selected === c.value}
-              onChange={() => onChange({ selected: c.value })}
-            />
-            {c.value}
-          </label>
+      <div>
+        {[...candidates.map((c) => c.value), "other"].map((value, i) => (
+          <SwitchRow
+            key={i}
+            label={value === "other" ? "Other" : value}
+            checked={selected === value}
+            onChange={(on) => onChange({ selected: on ? value : null, typed })}
+          >
+            {value === "other" && selected === "other" && (
+              <Input
+                aria-label="Correct email"
+                value={typed}
+                onChange={(e) => onChange({ selected: "other", typed: e.target.value })}
+                placeholder="type the correct address"
+              />
+            )}
+          </SwitchRow>
         ))}
-        <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary cursor-pointer">
-          <input
-            type="radio"
-            name={`email-confirm-${itemId}`}
-            checked={selected === "other"}
-            onChange={() => onChange({ selected: "other" })}
-          />
-          Other:
-          <input
-            type="text"
-            value={typed}
-            onFocus={() => onChange({ selected: "other" })}
-            onChange={(e) => onChange({ selected: "other", typed: e.target.value })}
-            placeholder="type the correct address"
-            className="h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 flex-1 min-w-0"
-          />
-        </label>
       </div>
       <Button
         size="sm"
@@ -1125,15 +1112,7 @@ function HoldConfirmDialog({ item, readBack, onReadBackChange, actioning, onClos
             {!view.addressLoaded && (
               <div className="text-14 text-alert-fg mb-2">The visit's current address did not load. Reload the inbox before confirming.</div>
             )}
-            <label className="flex items-start gap-2 text-14 text-zinc-900">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={readBack}
-                onChange={(e) => onReadBackChange(e.target.checked)}
-              />
-              <span>I read this address back to the customer.</span>
-            </label>
+            <SwitchRow label="I read this address back to the customer." checked={readBack} onChange={onReadBackChange} />
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>

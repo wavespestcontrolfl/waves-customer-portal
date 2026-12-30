@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { techMoveRefusal } = require('../services/scheduling/tech-move-permission');
 const logger = require('../services/logger');
 const {
@@ -40,7 +41,11 @@ function forStaffRole(req, body) {
 }
 // The same for a list of promises. Someone who opens the calls reads their words here too; a promise that came by
 // email keeps its quote back, since company email stays with the office.
-async function promisesForLogin(req, body) {
+// Each promise row says whether THIS login is kept from clearing it (promise-owner-only.js).
+const clearable = (req, body) => (body.commitments
+  ? { ...body, commitments: body.commitments.map((c) => ({ ...c, owner_only: Boolean(c.owner_only) && !ibFullAccess(req) })) } : body);
+async function promisesForLogin(req, asRead) {
+  const body = clearable(req, asRead);
   if (!readsAllMessages(req)) return forStaffRole(req, body);
   const row = (c) => (c?.email_id ? redactTechnicianCallWords(c) : c);
   if (body.commitment) return { ...body, commitment: row(body.commitment) };
@@ -384,7 +389,7 @@ router.get('/calls/:id/intelligence', officeMessagesAccess, async (req, res, nex
     // offering buttons that can only 409.
     // The panel renders the admin-only corrections (customer relink,
     // recording adoption) only for admins; staff see them read-only.
-    res.json({ intelligence: callDetailsForLogin(req, intelligence), features: { commitments: isEnabled('callCommitments'), admin: req.techRole === 'admin' } });
+    res.json({ intelligence: clearable(req, callDetailsForLogin(req, intelligence)), features: { commitments: isEnabled('callCommitments'), admin: req.techRole === 'admin' } });
   } catch (err) { next(err); }
 });
 
@@ -587,7 +592,7 @@ router.get('/commitments/open', readCommitmentSearch, async (req, res, next) => 
     // 200-row page passing as the whole worklist (Codex #3725 r17 P2).
     const pageLimit = Math.max(1, Math.min(200, Number(limit) || 100));
     const pageOffset = Number(offset) || 0;
-    const opts = { party: party || null, kind: kind || null, customerId: customerId || null, leadId: leadId || null, limit: pageLimit + 1, offset: pageOffset, includeHints: hints !== '0', prepare: true, customerScope: ownCustomerScope(req), search: req.commitmentSearch };
+    const opts = { party: party || null, kind: kind || null, customerId: customerId || null, leadId: leadId || null, limit: pageLimit + 1, offset: pageOffset, includeHints: hints !== '0', withBooked: true, prepare: true, customerScope: ownCustomerScope(req), search: req.commitmentSearch };
     const { isEnabled } = require('../config/feature-gates');
     const enabled = isEnabled('callCommitments');
     let rows = await listOpenCommitments(db, opts);
@@ -718,6 +723,7 @@ router.patch('/commitments/:id', async (req, res, next) => {
     const { readEnding, withMoveRecord } = require('../services/promise-endings');
     const asked = readEnding(req.body, existing);
     const { action, ending, due_at, due_type } = asked;
+    await require('../services/promise-owner-only').refuseUnlessOwner(db, req.params.id, { action, moved: asked.moved, owner: ibFullAccess(req) });
     const save = (update) => withMoveRecord(db, asked, { id: req.params.id, actorId: req.technicianId || null }, update);
     if (existing.sms_log_id || existing.email_id) {
       if (!UUID_RE.test(String(req.body?.customer_id || ''))) return res.status(400).json({ error: 'customer_id must be a UUID' });

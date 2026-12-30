@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
-import { ActionFeedback, Badge, Button, Card, Checkbox, SearchInput, UiSurface, cn } from "../../components/ui";
+import { ActionFeedback, Badge, Button, Card, SearchInput, SwitchRow, UiSurface, cn } from "../../components/ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
@@ -139,9 +139,9 @@ function Decision({ log, onRefresh, onSavingChange }) {
       {log.current_visit_id && <fieldset data-swipe-free disabled={saving} className="mx-0 my-3 min-w-0 rounded-md border-hairline border-zinc-200 px-3 pb-2 pt-1">
         <legend className="px-1 font-medium text-zinc-900">Current visit protection</legend>
         <p className="my-1">Applies to this occurrence. These controls also protect it from route reordering.</p>
-        <div className="flex flex-col items-start">
-          <Checkbox label="Lock this visit from automation" checked={log.auto_dispatch_locked === true} onChange={(e) => changeProtection("lock", "locked", e.target.checked)} />
-          <Checkbox label="Exclude this visit until re-included" checked={log.auto_dispatch_excluded === true} onChange={(e) => changeProtection("exclusion", "excluded", e.target.checked)} />
+        <div>
+          <SwitchRow label="Lock this visit from automation" checked={log.auto_dispatch_locked === true} onChange={(on) => changeProtection("lock", "locked", on)} />
+          <SwitchRow label="Exclude this visit until re-included" checked={log.auto_dispatch_excluded === true} onChange={(on) => changeProtection("exclusion", "excluded", on)} />
         </div>
       </fieldset>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}

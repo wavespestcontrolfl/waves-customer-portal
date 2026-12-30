@@ -5,7 +5,7 @@
 // (e-signed, or an uploaded paper scan) is required and supplies its date.
 // Saves a draft only: nothing is sent to the customer here.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select } from "../ui";
+import { ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, SwitchRow } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 import {
   NEW_CONSTRUCTION_WARRANTY_TEMPLATE_KEY,
@@ -29,19 +29,19 @@ function issueError(data, fallback) {
 }
 
 // The full warranty text, read before it is created. Create stays off until
-// the box is ticked; the server refuses text that differs from this preview.
+// the switch is on; the server refuses text that differs from this preview.
 function WarrantyPreview({ text, warnings = [], reviewed, onReviewed }) {
   return (
     <>
       {warnings.map((warning) => <div key={warning} role="status">{warning}</div>)}
       <div>Read the full warranty. This is the exact text the customer signs.</div>
       <pre aria-label="Warranty text" className="m-0 whitespace-pre-wrap rounded-[14px] border border-solid border-zinc-200 p-3 font-[inherit] [overflow-wrap:anywhere]">{text}</pre>
-      <Checkbox id="warranty-reviewed" checked={reviewed} onChange={(e) => onReviewed(e.target.checked)} label="I read the full warranty text and it is correct." />
+      <SwitchRow checked={reviewed} onChange={onReviewed} label="I read the full warranty text and it is correct." />
     </>
   );
 }
 
-// Edit → Preview warranty → (read, tick) → Create warranty → done.
+// Edit → Preview warranty → (read, switch on) → Create warranty → done.
 function IssueFooter({ stage, canPreview, canCreate, busy, onClose, onBack, onPreview, onCreate }) {
   if (stage === "done") return <DialogFooter><Button variant="ghost" onClick={onClose}>Done</Button></DialogFooter>;
   if (stage === "edit") {

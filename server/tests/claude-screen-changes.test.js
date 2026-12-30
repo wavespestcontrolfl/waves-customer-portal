@@ -45,7 +45,7 @@ test('only the owner says he read a promise: that tap is never open to Claude', 
   expect(listed.filter((one) => one.endpoint.startsWith('/admin/agents/checks/'))).toEqual([]);
 });
 
-test('a blocked time and a hand-typed trip list the names their save reads, and a bid draft that takes files is not on it', () => {
+test('a blocked time and a hand-typed trip list the names their save reads, and so do the three steps of a bid draft', () => {
   const row = (key) => listed.find((one) => `${one.method} ${one.endpoint}` === key);
   const source = (file) => require('fs').readFileSync(require.resolve(file), 'utf8');
   const block = [...source('../routes/admin-schedule-blocks').matchAll(/req\.body\?\.(\w+)/g)].map((match) => match[1]).sort();
@@ -53,12 +53,24 @@ test('a blocked time and a hand-typed trip list the names their save reads, and 
   expect(row('POST /admin/schedule/blocks').fields).toEqual(block);
   const trip = source('../services/tax-trips').match(/function tripRow\(\{([^}]*)\}/)[1].split(',').map((name) => name.trim()).sort();
   expect(row('PATCH /admin/tax/mileage/:id').fields).toEqual(trip);
-  expect(row('POST /admin/bid-desk/:id/draft')).toBeUndefined();
   expect(row('PUT /admin/agents/subscriptions/:id').fields).toEqual([...new Set([...source('../services/ai-subscriptions').matchAll(/body\?\.(\w+)/g)].map((match) => match[1]))].sort());
   const bid = source('../routes/admin-bid-desk');
   const asked = (schema) => [...bid.match(new RegExp(`const ${schema} = Joi\\.object\\(\\{([\\s\\S]*?)\\}\\)\\.unknown`))[1].matchAll(/(\w+): Joi/g)].map((match) => match[1]).sort();
+  expect(row('POST /admin/bid-desk/:id/draft').fields).toEqual(asked('startDraftSchema'));
   expect(row('PATCH /admin/bid-desk/:id/draft/answer').fields).toEqual(asked('answerSchema'));
   expect(row('POST /admin/bid-desk/:id/draft/approve').fields).toEqual(asked('approveSchema'));
+});
+
+test('of the screens that take a file, only a bid draft is open, and starting one sends just the ids of files on the bid', async () => {
+  for (const shut of ['/admin/invoices/:id/attachments', '/admin/job-expenses/receipt-upload', '/admin/timetracking/documents/upload', '/admin/estimates/:id/walkthrough-photos']) {
+    expect(await make(actor, { method: 'POST', endpoint: shut, params: shut.includes(':id') ? { id: 'x1' } : {}, body: {}, why: 'x' })).toMatchObject({ code: 'unknown_change' });
+  }
+  expect(global.fetch).not.toHaveBeenCalled();
+  answers(202, { ok: true });
+  expect(await make(actor, { method: 'POST', endpoint: '/admin/bid-desk/:id/draft', params: { id: 'b1' }, body: { attachment_ids: ['a1'] }, why: 'Draft this bid' })).toMatchObject({ changed: true });
+  const [url, sent] = global.fetch.mock.calls[0];
+  expect(url).toMatch(/\/api\/admin\/bid-desk\/b1\/draft$/);
+  expect(JSON.parse(sent.body)).toEqual({ attachment_ids: ['a1'] });
 });
 
 test('a service entry can be fixed and removed, by the names its save reads', () => {

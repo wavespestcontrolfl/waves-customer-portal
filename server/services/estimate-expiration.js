@@ -91,6 +91,14 @@ function expiredUpdate(now) {
   };
 }
 
+// A never-sent draft made from a call, or for the caller, that still has an open quote promise. Over `estimates`.
+function promisedUnsentQuoteSql() {
+  const { staleAiRowSql } = require('./call-commitments');
+  return `(estimates.status = 'draft' AND estimates.sent_at IS NULL AND EXISTS (SELECT 1 FROM call_commitments cc JOIN call_log cl ON cl.id = cc.call_log_id
+    WHERE cc.party = 'waves' AND cc.kind = 'send_estimate' AND cc.status = 'open' AND NOT ${staleAiRowSql('cc')}
+      AND (cl.id::text = estimates.estimate_data -> 'estimatorEngine' ->> 'callLogId' OR cl.customer_id = estimates.customer_id)))`;
+}
+
 function getThresholdDays() {
   const raw = parseInt(process.env.ESTIMATE_EXPIRATION_DAYS, 10);
   if (!Number.isFinite(raw) || raw <= 0) return 7;
@@ -325,6 +333,9 @@ async function runEstimateExpiration() {
     // only) and put a phantom "walked away" line in the 6am bell for an
     // estimate no customer ever received (Codex #3395 r9 P1).
     .whereNot({ source: 'one_tap_purchase' })
+    // A quote we promised on a call and never sent stays a draft while that promise is open (owner 2026-12-30): expiring it
+    // hid the unfinished work. Nothing sends it: the automatic send refuses a draft past its date.
+    .whereRaw(`NOT ${promisedUnsentQuoteSql()}`)
     // Same first-booking hold as Rule 1 — an explicit expires_at date set
     // before the customer booked doesn't make expiring their live courtship
     // any less wrong.

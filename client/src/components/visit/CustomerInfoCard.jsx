@@ -5,7 +5,7 @@
 // with the field tokens and their light fallbacks, because it also sits on screens with their own button sizes.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CONTROLLER_BRANDS, CONTROLLER_MODELS, DAY_KEYS } from '@waves/irrigation-runtime';
-import { Button } from '../ui';
+import { Button, SwitchRow } from '../ui';
 import SecondContactSection from './SecondContactSection';
 import { C, FactRows, SectionButton, SectionHead, Labeled, btnRow as rowStyle, frameStyle, headingStyle, inputStyle, isBlank, mutedStyle, onFile, primaryBtn, quietBtn } from './visitCardParts';
 
@@ -103,10 +103,9 @@ function SprinklerEditor({ draft, setDraft, disabled, facts }) {
         <DayPicker value={draft.wateringDays} disabled={disabled} onChange={(days) => set('wateringDays', days)} />
       </div>
       {facts.fromLastHome && facts.canConfirm && (
-        <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
-          <input type="checkbox" checked={Boolean(draft.checkedHere)} disabled={disabled} onChange={(e) => set('checkedHere', e.target.checked)} style={{ width: 22, height: 22, flexShrink: 0 }} />
-          I checked the timer here. The numbers I did not change are right.
-        </label>
+        <div style={{ gridColumn: '1 / -1' }}>
+          <SwitchRow label="I checked the timer here. The numbers I did not change are right." checked={draft.checkedHere} disabled={disabled} onChange={(on) => set('checkedHere', on)} />
+        </div>
       )}
     </div>
   );
@@ -187,10 +186,7 @@ function PetEditor({ draft, setDraft, disabled, facts }) {
       <button type="button" disabled={disabled || draft.pets.length >= 20} onClick={() => setDraft({ ...draft, pets: [...draft.pets, { from: null, added: Date.now(), name: '', type: '' }] })} style={{ ...primaryBtn, marginBottom: 10 }}>Add a pet</button>
       {/* A note with no pets listed has no row to remove. */}
       {!facts.pets.length && !draft.pets.length && facts.petDetails && (
-        <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
-          <input type="checkbox" checked={Boolean(draft.noPets)} disabled={disabled} onChange={(e) => setDraft({ ...draft, noPets: e.target.checked })} style={{ width: 22, height: 22, flexShrink: 0 }} />
-          No pets here
-        </label>
+        <SwitchRow label="No pets here" checked={draft.noPets} disabled={disabled} onChange={(noPets) => setDraft({ ...draft, noPets })} />
       )}
       <Labeled label="Where are the pets on visit day?">
         <textarea rows={2} maxLength={2000} value={draft.petsSecuredPlan} disabled={disabled} placeholder="e.g. Dogs stay inside until we leave" onChange={(e) => setDraft({ ...draft, petsSecuredPlan: e.target.value })} style={{ ...inputStyle, resize: 'vertical' }} />

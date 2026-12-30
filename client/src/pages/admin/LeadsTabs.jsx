@@ -27,7 +27,7 @@ import AppointmentTechnician, { appointmentTechnician, bookedNotice } from "../.
 import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
-import { withPromiseEnding } from "../../components/follow-through/usePromiseEnding";
+import { endingsFor, OwnerOnly, withPromiseEnding } from "../../components/follow-through/usePromiseEnding";
 import PersonRow from "./quotes/PersonRow";
 import { leadInPeriod, leadSearchWords } from "./quotes/estimateSearch";
 import { draftHold, eventTime, groupPeople, isOutWithCustomer, orderPeople, stageWord } from "./quotes/quote-people";
@@ -218,7 +218,7 @@ function LeadOwedPromises({ leadId, end }) {
             {" · call "}
             {owedTime(row.call_started_at)} ET
           </div>
-          {enabled && (
+          <OwnerOnly row={row} />{endingsFor(row, enabled).includes("fulfill") && (
             <div className="grid grid-cols-2 gap-2 md:flex">
               <Button disabled={busyId === row.id} onClick={() => end(row, "fulfill", act)}>Done</Button>
               <Button variant="ghost" disabled={busyId === row.id} onClick={() => end(row, "dismiss", act)}>Dismiss</Button>

@@ -14,6 +14,8 @@ jest.mock('../services/sms-operational-actions', () => ({
 jest.mock('../services/call-reschedule-proposals', () => ({
   listProposals: jest.fn(), previewProposal: jest.fn(), applyProposal: jest.fn(), dismissProposal: jest.fn(),
 }));
+// Its own database test is promise-finish-lines-db.test.js; mockDb's queued rows are the route's, not its.
+jest.mock('../services/promise-owner-only', () => ({ refuseUnlessOwner: jest.fn(async () => {}) }));
 jest.mock('../services/call-intelligence', () => ({ loadCallIntelligence: jest.fn() }));
 jest.mock('../services/callback-cards', () => ({
   enabled: jest.fn(() => false), prepareCallbackCards: jest.fn(), decorateCallbackRows: jest.fn(async (_db, rows) => rows), actOnCallback: jest.fn(),
@@ -60,6 +62,8 @@ const CALL_ID = '11111111-2222-4333-8444-555555555555';
 const CUSTOMER_ID = '66666666-7777-4888-9999-aaaaaaaaaaaa';
 const COMMIT_ID = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
 const SID = 'CA' + '4'.repeat(32);
+// What the route adds to each promise (promise-owner-only.js).
+const shown = (rows) => rows.map((row) => ({ ...row, owner_only: false }));
 
 // Minimal query recorder: `first()` answers from a queue, `update()` records
 // its patch, `where` chains accumulate.
@@ -221,19 +225,19 @@ describe('GET /commitments/open — the Owed queue', () => {
       const res = await fetch(`${base}/admin/call-recordings/commitments/open?party=waves&customer_id=${CUSTOMER_ID}&hints=0&limit=50`);
       expect(res.status).toBe(200);
       const body = await res.json();
-      expect(body.commitments).toEqual([open[0]]);
+      expect(body.commitments).toEqual(shown([open[0]]));
       expect(body.overdue_implicit_days).toBe(3);
       expect(body.enabled).toBe(true);
     });
     // limit + 1: the probe row behind has_more.
-    expect(commitments.listOpenCommitments).toHaveBeenCalledWith(db, { party: 'waves', kind: null, customerId: CUSTOMER_ID, leadId: null, limit: 51, offset: 0, includeHints: false, prepare: true, customerScope: null });
+    expect(commitments.listOpenCommitments).toHaveBeenCalledWith(db, { party: 'waves', kind: null, customerId: CUSTOMER_ID, leadId: null, limit: 51, offset: 0, includeHints: false, prepare: true, withBooked: true, customerScope: null });
     // hints=0: the refresh candidates come from the UNFILTERED page, so a
     // hint the facts no longer support gets cleared instead of hiding the
     // row for good.
     // Undated callbacks are prepared by the FIRST read only; the unfiltered
     // candidate read and any re-list after a refresh must not staff new
     // deadlines that reorder rows ahead of the page already selected.
-    expect(commitments.listOpenCommitments).toHaveBeenCalledWith(db, { party: 'waves', kind: null, customerId: CUSTOMER_ID, leadId: null, limit: 51, offset: 0, includeHints: true, prepare: false, customerScope: null });
+    expect(commitments.listOpenCommitments).toHaveBeenCalledWith(db, { party: 'waves', kind: null, customerId: CUSTOMER_ID, leadId: null, limit: 51, offset: 0, includeHints: true, prepare: false, withBooked: true, customerScope: null });
     expect(commitments.listOpenCommitments.mock.calls.filter(([, o]) => o.prepare)).toHaveLength(1);
     expect(commitments.refreshFulfillment).toHaveBeenCalledWith(db, CALL_ID);
     expect(commitments.listOpenCommitments).toHaveBeenCalledTimes(3);
@@ -302,7 +306,7 @@ describe('GET /commitments/open — the Owed queue', () => {
       const res = await fetch(`${base}/admin/call-recordings/commitments/open`);
       expect(res.status).toBe(200);
       const body = await res.json();
-      expect(body.commitments).toEqual(hinted);
+      expect(body.commitments).toEqual(shown(hinted));
       expect(body.overdue_implicit_estimate_hours).toBe(24);
     });
     expect(commitments.listOpenCommitments).toHaveBeenCalledTimes(2);
@@ -315,7 +319,7 @@ describe('GET /commitments/open — the Owed queue', () => {
     commitments.refreshFulfillment.mockResolvedValueOnce({ checked: 2, fulfilled: 0, hinted: 0, cleared: 0, reopened: 1 });
     await withServer(async (base) => {
       const res = await fetch(`${base}/admin/call-recordings/commitments/open`);
-      expect((await res.json()).commitments).toEqual(reopened);
+      expect((await res.json()).commitments).toEqual(shown(reopened));
     });
     expect(commitments.listOpenCommitments).toHaveBeenCalledTimes(2);
   });
@@ -328,7 +332,7 @@ describe('GET /commitments/open — the Owed queue', () => {
       const res = await fetch(`${base}/admin/call-recordings/commitments/open`);
       expect(res.status).toBe(200);
       const body = await res.json();
-      expect(body.commitments).toEqual(open);
+      expect(body.commitments).toEqual(shown(open));
       expect(body.enabled).toBe(false);
     });
     expect(commitments.refreshFulfillment).not.toHaveBeenCalled();
@@ -432,7 +436,7 @@ describe('GET /commitments/auto-closed — what the portal closed on its own', (
     await withServer(async (base) => {
       const res = await get(base);
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ commitments: closed, days: 7, has_more: false, next: null });
+      expect(await res.json()).toEqual({ commitments: shown(closed), days: 7, has_more: false, next: null });
       expect((await (await get(base, '?days=3')).json()).days).toBe(3);
       expect((await (await get(base, '?days=400')).json()).days).toBe(30);
       expect((await (await get(base, '?days=0')).json()).days).toBe(7);
@@ -516,7 +520,7 @@ describe('customer-profile SMS commitments', () => {
       expect((await fetch(`${base}/admin/call-recordings/commitments/sms`)).status).toBe(400);
       expect((await fetch(`${base}/admin/call-recordings/commitments/sms?customer_id=${CUSTOMER_ID}&offset=-1`)).status).toBe(400);
       const body = await (await fetch(`${base}/admin/call-recordings/commitments/sms?customer_id=${CUSTOMER_ID}&limit=2&offset=4`)).json();
-      expect(body).toEqual({ commitments: [{ id: 'one' }, { id: 'two' }], enabled: true, has_more: true, next_offset: 6 });
+      expect(body).toEqual({ commitments: shown([{ id: 'one' }, { id: 'two' }]), enabled: true, has_more: true, next_offset: 6 });
       expect(sms.listSmsCommitments).toHaveBeenCalledWith(db, { customerId: CUSTOMER_ID, limit: 3, offset: 4 });
       expect(commitments.listOpenCommitments).not.toHaveBeenCalled();
     });
@@ -535,6 +539,16 @@ describe('customer-profile SMS commitments', () => {
       expect(res.status).toBe(200);
       expect(sms.applySmsCommitmentUpdate).toHaveBeenCalledWith(db, COMMIT_ID,
         expect.objectContaining({ customerId: CUSTOMER_ID, action: 'fulfill', reviewedBy: 'tech-1' }));
+      expect(commitments.applyHumanUpdate).not.toHaveBeenCalled();
+    });
+  });
+
+  test('a clear the owner check refuses answers 403 and writes nothing', async () => {
+    require('../services/promise-owner-only').refuseUnlessOwner.mockRejectedValueOnce(Object.assign(new Error('Only Adam can clear this promise'), { status: 403 }));
+    mockDb([{ call_log_id: CALL_ID }]);
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/admin/call-recordings/commitments/${COMMIT_ID}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'dismiss' }) });
+      expect(res.status).toBe(403);
       expect(commitments.applyHumanUpdate).not.toHaveBeenCalled();
     });
   });

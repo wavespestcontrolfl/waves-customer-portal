@@ -85,6 +85,7 @@
   {"endpoint":"/admin/banking/reconciliation","blocked":[],"query":[]},
   {"endpoint":"/admin/banking/stats","blocked":[],"query":[]},
   {"endpoint":"/admin/bid-desk","blocked":[],"query":[]},
+  {"endpoint":"/admin/bid-desk/:id/draft","blocked":[],"query":[]},
   {"endpoint":"/admin/bid-desk/estimates","blocked":[],"query":["limit","page","q"]},
   {"endpoint":"/admin/bid-desk/sites","blocked":[],"query":[]},
   {"endpoint":"/admin/bid-kit","blocked":[],"query":["all"]},

@@ -225,9 +225,9 @@ maybeDescribe('call_commitments (live Postgres)', () => {
       created_at: new Date(Date.now() - 5 * 60 * 1000),
     }).returning('id');
     cleanup.smsIds.push(sms.id);
-    // A visit booked FROM this call: direct linkage.
+    // A visit booked FROM this call and done: direct linkage.
     const [visit] = await db('scheduled_services').insert({
-      scheduled_date: '2026-09-10', service_type: 'General Pest Control', status: 'pending', source_call_log_id: callId,
+      scheduled_date: '2026-09-10', service_type: 'General Pest Control', status: 'completed', completed_at: new Date(), source_call_log_id: callId,
     }).returning('id');
     cleanup.visitIds.push(visit.id);
 
@@ -241,7 +241,7 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     const rows = await cc.listForCall(db, callId);
     const booked = rows.find((r) => r.kind === 'schedule_visit');
     expect(booked.status).toBe('fulfilled');
-    expect(booked.fulfillment).toMatchObject({ kind: 'appointment_booked', record_id: visit.id, strength: 'direct', basis: 'visit_booked_from_this_call' });
+    expect(booked.fulfillment).toMatchObject({ kind: 'visit_completed', record_id: visit.id, strength: 'direct', basis: 'promised_visit_done' });
     // The confirmation text is not linked to this call: status stays open,
     // the match is a hint the office confirms.
     const conf = rows.find((r) => r.kind === 'send_appointment_confirmation');
@@ -349,7 +349,7 @@ maybeDescribe('call_commitments (live Postgres)', () => {
       .toMatchObject({ kind: 'appointment_booked', record_id: booked.id, strength: 'association' });
   });
 
-  test('a visit booked after the call FOR the stated slot the call confirmed keeps schedule_visit (direct); another time that day, a cancelled booking, an unconfirmed slot, a deadline or a technician follow-up stays a hint; a relink reopens it', async () => {
+  test('a visit booked after the call FOR the stated slot the call confirmed keeps schedule_visit (direct) once it is done; another time that day, a cancelled booking, an unconfirmed slot, a deadline or a technician follow-up stays a hint; a relink reopens it', async () => {
     const [cust] = await db('customers').insert({ first_name: 'Slot', phone: '+15555550176' }).returning('id');
     cleanup.customerIds.push(cust.id);
     // "I'll put you on the schedule for around 3" — 3 PM ET a week out (the
@@ -366,7 +366,7 @@ maybeDescribe('call_commitments (live Postgres)', () => {
       v2_extraction_status: 'valid', ai_extraction_enriched: JSON.stringify({ scheduling: { status: 'confirmed', confirmed_start_at: threePmEt } }),
     }).returning('*');
     cleanup.callIds.push(call.id);
-    const promise = { kind: 'schedule_visit', due_at: threePm, due_type: 'floor' };
+    const promise = { kind: 'schedule_visit', party: 'waves', due_at: threePm, due_type: 'floor' };
     const book = async (window_start, extra = {}) => {
       const [v] = await db('scheduled_services').insert({ scheduled_date: day, window_start, service_type: 'Rodent Trapping Service', status: 'pending', customer_id: cust.id, created_at: new Date(Date.now() - 60 * 1000), ...extra }).returning('id');
       cleanup.visitIds.push(v.id);
@@ -380,11 +380,13 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     await book('15:00', { status: 'rescheduled' });
     expect(await cc.resolveFulfillment(db, promise, call)).toMatchObject({ record_id: other.id, strength: 'association' });
     const atSlot = await book('15:00');
+    // Booked, it is still owed until the visit is done (promise-visit-done.js).
     expect(await cc.resolveFulfillment(db, promise, call))
-      .toMatchObject({ kind: 'appointment_booked', record_id: atSlot.id, strength: 'direct', basis: 'visit_booked_at_the_promised_time' });
+      .toMatchObject({ kind: 'appointment_booked', record_id: atSlot.id, awaiting_visit: true, booked_strength: 'direct', basis: 'visit_booked_at_the_promised_time' });
+    await db('scheduled_services').where({ id: atSlot.id }).update({ status: 'completed' });
     expect(await cc.resolveFulfillment(db, { ...promise, due_type: null }, call)).toMatchObject({ record_id: atSlot.id, strength: 'direct' });
     expect(await cc.resolveFulfillment(db, { ...promise, due_type: 'deadline' }, call)).toMatchObject({ strength: 'association' });
-    expect(await cc.resolveFulfillment(db, { ...promise, kind: 'technician_follow_up' }, call)).toMatchObject({ strength: 'association' });
+    expect(await cc.resolveFulfillment(db, { ...promise, id: require('crypto').randomUUID(), call_log_id: call.id, kind: 'technician_follow_up' }, call)).toMatchObject({ strength: 'association' });
     const scheduling = async (s) => db('call_log').where({ id: call.id }).update({ ai_extraction_enriched: JSON.stringify({ scheduling: s }) });
     // "Schedule the follow-up after the 3 PM inspection": the call confirmed
     // no appointment at 3, so the 3 PM booking (the inspection) is only a hint.
@@ -425,7 +427,9 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     const statusOf = async () => (await db('call_commitments').where({ id: kept.id }).first('status', 'fulfilled_at', 'fulfillment'));
     // The sweep lists the call only once the records contradict the proof
     // (a rewritten confirmed slot comes with a reprocess, which refreshes).
+    // Each starts from a row a booking closed before a visit had to be done: this rule still guards those.
     const lapses = async (change, restore, { swept = true } = {}) => {
+      await db('call_commitments').where({ id: kept.id }).update({ fulfillment: JSON.stringify({ kind: 'appointment_booked', record_id: atSlot.id, strength: 'direct', basis: 'visit_booked_at_the_promised_time' }) });
       await change();
       expect(await cc.listSlotKeptCallIds(db)).toEqual(swept ? expect.arrayContaining([call.id]) : expect.not.arrayContaining([call.id]));
       expect(await cc.refreshFulfillment(db, call.id)).toMatchObject({ reopened: 1 });
@@ -434,15 +438,15 @@ maybeDescribe('call_commitments (live Postgres)', () => {
       expect(lapsed.fulfillment?.strength).not.toBe('direct');
       await restore();
       await cc.refreshFulfillment(db, call.id);
-      expect(await statusOf()).toMatchObject({ status: 'fulfilled', fulfillment: expect.objectContaining({ record_id: atSlot.id, basis: 'visit_booked_at_the_promised_time' }) });
+      expect(await statusOf()).toMatchObject({ status: 'fulfilled', fulfillment: expect.objectContaining({ record_id: atSlot.id, basis: 'promised_visit_done' }) });
     };
     expect(await cc.refreshFulfillment(db, call.id)).toMatchObject({ reopened: 0 });
     expect((await statusOf()).status).toBe('fulfilled');
     expect(await cc.listSlotKeptCallIds(db)).not.toContain(call.id);
     const visitTo = (patch) => () => db('scheduled_services').where({ id: atSlot.id }).update(patch);
-    await lapses(visitTo({ status: 'cancelled' }), visitTo({ status: 'pending' }));
-    await lapses(visitTo({ status: 'rescheduled' }), visitTo({ status: 'pending' }));
-    await lapses(visitTo({ status: 'skipped' }), visitTo({ status: 'pending' }));
+    await lapses(visitTo({ status: 'cancelled' }), visitTo({ status: 'completed' }));
+    await lapses(visitTo({ status: 'rescheduled' }), visitTo({ status: 'completed' }));
+    await lapses(visitTo({ status: 'skipped' }), visitTo({ status: 'completed' }));
     const callTo = (patch) => () => db('call_log').where({ id: call.id }).update(patch);
     // Booked while the call was still going keeps the promise (owner 2026-12-22: counted from the call's start);
     // a visit already on the books when the call began does not.
@@ -483,19 +487,19 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     await db('call_log').where({ id: call.id }).update({ customer_id: cust.id });
   });
 
-  test('a refresh racing a relink never keeps the promise with the previous customer\'s booking (pre-push audit P1 on 23ab49bc0f)', async () => {
+  test.each([['done', 'completed', 'fulfilled', '7'], ['still ahead', 'pending', 'open', '9']])('a refresh racing a relink never writes the previous customer\'s visit on the promise, the visit %s (pre-push audit P1 on 23ab49bc0f)', async (_name, visitStatus, promiseStatus, sid) => {
     const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
     const day = etDateString(addETDays(new Date(), 7));
     const threePm = parseETDateTime(`${day}T15:00`).toISOString();
     const [first, second] = await db('customers').insert([{ first_name: 'RaceA', phone: '+15555550175' }, { first_name: 'RaceB', phone: '+15555550174' }]).returning('id');
     cleanup.customerIds.push(first.id, second.id);
     const [call] = await db('call_log').insert({
-      twilio_call_sid: 'CA' + '7'.repeat(30) + 's3', direction: 'inbound', from_phone: '+15555550175', to_phone: OUR_NUMBER,
+      twilio_call_sid: 'CA' + sid.repeat(30) + 's3', direction: 'inbound', from_phone: '+15555550175', to_phone: OUR_NUMBER,
       status: 'completed', customer_id: first.id, created_at: new Date(Date.now() - 10 * 60 * 1000),
       v2_extraction_status: 'valid', ai_extraction_enriched: JSON.stringify({ scheduling: { status: 'confirmed', confirmed_start_at: threePm } }),
     }).returning('*');
     cleanup.callIds.push(call.id);
-    const [visit] = await db('scheduled_services').insert({ scheduled_date: day, window_start: '15:00', service_type: 'Rodent Trapping Service', status: 'pending', customer_id: first.id, created_at: new Date(Date.now() - 60 * 1000) }).returning('id');
+    const [visit] = await db('scheduled_services').insert({ scheduled_date: day, window_start: '15:00', service_type: 'Rodent Trapping Service', status: visitStatus, customer_id: first.id, created_at: new Date(Date.now() - 60 * 1000) }).returning('id');
     cleanup.visitIds.push(visit.id);
     const [promise] = await db('call_commitments').insert({
       call_log_id: call.id, commitment_key: 'waves:schedule_visit:race', party: 'waves', kind: 'schedule_visit', description: 'Put the caller on the schedule for 3',
@@ -519,7 +523,7 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     // Back on the customer whose booking it is, the same refresh keeps it.
     await db('call_log').where({ id: call.id }).update({ customer_id: first.id });
     await cc.refreshFulfillment(db, call.id);
-    expect((await db('call_commitments').where({ id: promise.id }).first('status')).status).toBe('fulfilled');
+    expect(await db('call_commitments').where({ id: promise.id }).first('status', 'fulfillment')).toMatchObject({ status: promiseStatus, fulfillment: { record_id: visit.id } });
   });
 
   test('an invoice on the visit booked from this call counts only when paid AFTER the call', async () => {

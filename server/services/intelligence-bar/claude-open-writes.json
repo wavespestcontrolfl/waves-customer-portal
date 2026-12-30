@@ -123,6 +123,7 @@
   {"method":"PATCH","endpoint":"/admin/bid-desk/:id/checklist/:itemId","fields":[]},
   {"method":"POST","endpoint":"/admin/bid-desk/:id/checklist/reorder","fields":[]},
   {"method":"POST","endpoint":"/admin/bid-desk/:id/checklist/start","fields":[],"query":["add"]},
+  {"method":"POST","endpoint":"/admin/bid-desk/:id/draft","fields":["attachment_ids"]},
   {"method":"PATCH","endpoint":"/admin/bid-desk/:id/draft/answer","fields":["item_id","read_id","value"]},
   {"method":"POST","endpoint":"/admin/bid-desk/:id/draft/approve","fields":["packet"]},
   {"method":"POST","endpoint":"/admin/bid-desk/from-email","fields":[]},

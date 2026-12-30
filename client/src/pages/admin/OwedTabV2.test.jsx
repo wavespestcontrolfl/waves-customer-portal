@@ -68,6 +68,28 @@ vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({ useCusto
 const answer = async (name) => fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name }));
 
 describe("OwedTabV2", () => {
+  it("a promise with a visit on the books says when the visit is, and asks how when staff press Done", async () => {
+    const [first] = rows();
+    const visit = { ...first, kind: "schedule_visit", description: "Come out for the ants", overdue: false,
+      fulfillment: { kind: "appointment_booked", strength: "association", awaiting_visit: true, matched_at: "2026-09-04T14:00:00Z", visit_due_at: "2026-09-09T03:59:00Z" } };
+    fetch.mockImplementation(async (url) => ({ ok: true, status: 200, json: async () => ({ commitments: isAutoClosed(url) ? [] : [visit] }) }));
+    render(<OwedTabV2 />);
+    // The Eastern day, though it is already the 9th in UTC.
+    expect(await screen.findByText("Visit booked for Tue, Sep 8")).toBeInTheDocument();
+    expect(screen.queryByText(/Possibly kept/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
+    expect(await screen.findByText("How was it done?")).toBeInTheDocument();
+  });
+
+  it("a promise only the owner clears offers Move, and neither Done nor Dismiss", async () => {
+    const owed = { ...rows()[0], kind: "other", description: "Refund the July visit", owner_only: true };
+    fetch.mockImplementation(async (url) => ({ ok: true, status: 200, json: async () => ({ commitments: isAutoClosed(url) ? [] : [owed] }) }));
+    render(<OwedTabV2 />);
+    expect(await screen.findByText("Only Adam can clear this")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move" })).toBeInTheDocument();
+    for (const name of ["Done", "Dismiss"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  });
+
   it("paints only the latest response: a filter change while an earlier load is pending is not overwritten when the older reply lands", async () => {
     let releaseFirst;
     const firstReply = new Promise((resolve) => { releaseFirst = resolve; });

@@ -17,7 +17,7 @@ import CallBridgeLink from "../../components/admin/CallBridgeLink";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdminFollowThroughCards from "../../components/admin/AdminFollowThroughCards";
-import { endingsFor, withPromiseEnding } from "../../components/follow-through/usePromiseEnding";
+import { endingsFor, OwnerOnly, possiblyKept, VisitBooked, withPromiseEnding } from "../../components/follow-through/usePromiseEnding";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 
 const KIND_LABEL = {
@@ -482,7 +482,7 @@ function OwedTabV2({ navigation, end }) {
       <ul className="m-0 list-none space-y-2 p-0">
         {rows.map((row) => {
           const due = dueLabel(row, now);
-          const hint = row.status === "open" && row.fulfillment?.strength === "association" ? row.fulfillment : null;
+          const hint = possiblyKept(row);
           return (
             <li key={row.id} className="border-hairline border-zinc-200 rounded-md bg-white p-3 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -507,7 +507,7 @@ function OwedTabV2({ navigation, end }) {
                   <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Done</span>
                 </div>
               )}
-              <PromiseButtons row={row} canCall={canOpenCall} enabled={state.enabled} busy={busyId === row.id} on={{ end: (action) => end(row, action, act), openCall, dismiss }} />
+              <VisitBooked row={row} /><OwnerOnly row={row} /><PromiseButtons row={row} canCall={canOpenCall} enabled={state.enabled} busy={busyId === row.id} on={{ end: (action) => end(row, action, act), openCall, dismiss }} />
             </li>
           );
         })}

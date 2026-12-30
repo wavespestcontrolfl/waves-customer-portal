@@ -6,7 +6,7 @@
  * may make once "Ask me first" is off (owner "Give it access to everything." 2026-12-28; claude-screen-changes.js).
  *
  * Every POST, PUT, PATCH and DELETE under /api/admin is on it but the ones ScreenChanges.closed() refuses (sign-in,
- * credentials, gates, Claude's own access) and the ones that take a file. The fields ownerOnly() keeps for the owner are left out. `fields` are the body names the handler
+ * credentials, gates, Claude's own access) and the ones that take a file, unless FILE_OPTIONAL names them. The fields ownerOnly() keeps for the owner are left out. `fields` are the body names the handler
  * reads, `query` the ones it takes from the address: a hint for the caller, never a check. The screen checks the body itself.
  *
  * Run `npm run claude:open-writes` to add new screens. claude-screen-changes.test.js fails only when a listed change no
@@ -26,6 +26,7 @@ const NOT_A_FIELD = new Set(['hasOwnProperty', 'body', 'length', 'map', 'filter'
 const BLOCK_FIELDS = ['technician_id', 'date', 'start_time', 'end_time', 'title', 'notes', 'reminder_minutes_before']; // blockInput, admin-schedule-blocks.js
 const BY_HAND = {
   '/admin/agents/subscriptions/:id PUT': ['plan', 'account'], // label, ai-subscriptions.js
+  '/admin/bid-desk/:id/draft POST': ['attachment_ids'], // startDraftSchema
   '/admin/bid-desk/:id/draft/answer PATCH': ['read_id', 'item_id', 'value'], // answerSchema, admin-bid-desk.js
   '/admin/bid-desk/:id/draft/approve POST': ['packet'],
   // The service reads these through its own list (ENTRY_COLUMNS, equipment-maintenance.js).
@@ -35,6 +36,9 @@ const BY_HAND = {
   '/admin/schedule/blocks/:id PUT': BLOCK_FIELDS,
   '/admin/tax/mileage/:id PATCH': ['tripDate', 'startAddress', 'endAddress', 'distanceMiles', 'purpose', 'vehicleName', 'durationMinutes', 'notes'], // tripRow, tax-trips.js
 };
+
+// Takes a file, but does its whole job without one. A bid's Draft reads the files already on the bid (owner 2026-12-30).
+const FILE_OPTIONAL = new Set(['/admin/bid-desk/:id/draft POST']);
 
 const stripDefault = (node) => (node?.type === 'LogicalExpression' || node?.type === 'AssignmentPattern' ? node.left : node);
 const listOf = (node) => (node?.type === 'ArrayExpression' ? node.elements.filter((el) => el?.type === 'StringLiteral').map((el) => el.value) : keysOf(node));
@@ -92,7 +96,7 @@ function buildOpenWrites() {
     const endpoint = `/${scan.uniqueParamNames(rules.splitPath(full)).join('/')}`;
     const method = route.method.toUpperCase();
     const key = `${endpoint} ${method}`;
-    if (closed(endpoint) || takesFile(route)) continue;
+    if (closed(endpoint) || (takesFile(route) && !FILE_OPTIONAL.has(key))) continue;
     // One endpoint can have a checking route before its saving one.
     const taken = namesTaken(route);
     const both = (kind, more = []) => [...new Set([...(listed.get(key)?.[kind] || []), ...taken[kind], ...more])].sort();

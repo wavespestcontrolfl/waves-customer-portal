@@ -213,7 +213,7 @@ describe('email-disagreement confirm form', () => {
       email_disagreement: { v1: 'janedoee@example.com', v2: 'janedoe@example.com' },
     }) };
 
-  it('renders candidates as radio choices and no Accept/Deny controls are needed to confirm', async () => {
+  it('renders candidates as switches and no Accept/Deny controls are needed to confirm', async () => {
     adminFetch.mockImplementation(async (url) => (url.startsWith('/admin/triage?')
       ? { items: [disagreementCard], counts: { open: 1, resolved: 0, dismissed: 0 } }
       : { ok: true }));
@@ -260,6 +260,7 @@ describe('email-disagreement confirm form', () => {
     const card = (await screen.findByText('Email Disagree')).closest('.py-4');
     const confirmButton = within(card).getByRole('button', { name: /confirm email/i });
     expect(confirmButton).toBeDisabled();
+    fireEvent.click(within(card).getByRole('switch', { name: 'Other' }));
     fireEvent.change(within(card).getByPlaceholderText(/type the correct address/i), { target: { value: 'correct@example.com' } });
     expect(confirmButton).not.toBeDisabled();
     fireEvent.click(confirmButton);
@@ -339,6 +340,7 @@ describe('typed email confirm on a plain email card', () => {
     render(<TriageInboxTabV2 isAdmin />);
     const card = (await screen.findByText('Email Plain')).closest('.py-4');
     expect(within(card).getByLabelText('heard@example.com')).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('switch', { name: 'Other' }));
     fireEvent.change(within(card).getByPlaceholderText(/type the correct address/i), { target: { value: 'right@example.com' } });
     fireEvent.click(within(card).getByRole('button', { name: /confirm email/i }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/triage/email-2/confirm-email', expect.anything()));

@@ -4,4 +4,4 @@
 
 **How a screen gets in:** The scan opens what it can follow to the end. 200 screens it could not follow were read by hand, and `scripts/claude-read-by-hand.json` keeps what was seen on each and why it is safe. Anything new on such a screen shuts it again.
 
-**Still shut:** screens that change something, call an outside or paid service when opened, or only hand over one file. Sign-ins, passwords, staff permissions, feature switches, the glasses pass, the agent activity screen (it shows approval codes) and Claude's own access. The eighteenth change, starting a bid draft, takes files and pays for an AI read.
+**Still shut:** screens that change something, call an outside or paid service when opened, or only hand over one file. Sign-ins, passwords, staff permissions, feature switches, the glasses pass, the agent activity screen (it shows approval codes) and Claude's own access. The eighteenth change, starting a bid draft, was left out here and [opened later the same day](2026-12-30-claude-can-start-a-bid-draft.md).

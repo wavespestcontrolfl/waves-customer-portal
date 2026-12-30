@@ -64,7 +64,6 @@ import { Textarea,
   CardBody,
   Badge,
   Button, CloseButton,
-  Checkbox,
   buttonStyles,
   UiSurface,
   useUiDensity,
@@ -73,6 +72,7 @@ import { Textarea,
   Input,
   Select,
   Switch,
+  SwitchRow,
   Sheet,
   SheetHeader,
   SheetBody,
@@ -1625,15 +1625,9 @@ function ElectronicAuthorizationContractV2({
                 className="w-full"
               />
             </label>
-            <label className="sm:col-span-2 inline-flex min-h-11 items-center gap-2 text-14 font-medium text-ink-primary">
-              <input
-                type="checkbox"
-                checked={documentAllowUnresolved}
-                onChange={(e) => setDocumentAllowUnresolved(e.target.checked)}
-                className="h-4 w-4 u-focus-ring"
-              />
-              Allow unresolved merge fields
-            </label>
+            <div className="sm:col-span-2">
+              <SwitchRow label="Allow unresolved merge fields" checked={documentAllowUnresolved} onChange={setDocumentAllowUnresolved} />
+            </div>
           </div>
           <div className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3">
             <div className="text-14 text-ink-secondary mb-2">Document link</div>
@@ -4087,22 +4081,14 @@ function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCre
       )}
       {depositCredit && !depositCredit.payerBilled && (
         <div className="sm:col-span-2 text-14 text-ink-primary bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3">
-          <label className="flex items-start gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={applyCredit}
-              onChange={(e) => onToggleCredit(e.target.checked)}
-              className="mt-1 u-focus-ring"
-            />
-            <span>
-              Apply ${Number(depositCredit.amount).toFixed(2)} deposit credit on file
-              {depositCredit.estimateSlug ? ` from estimate ${depositCredit.estimateSlug}` : ""}.
-              Enter the full plan amount — the credit comes off the invoice automatically
-              {applyCredit && Number(amount) > 0
-                ? ` (customer pays $${Math.max(0, estTaxInclusiveTotal - Number(depositCredit.amount)).toFixed(2)})`
-                : ""}.
-            </span>
-          </label>
+          <SwitchRow
+            label={`Apply $${Number(depositCredit.amount).toFixed(2)} deposit credit on file${depositCredit.estimateSlug ? ` from estimate ${depositCredit.estimateSlug}` : ""}`}
+            detail={`Enter the full plan amount — the credit comes off the invoice automatically${applyCredit && Number(amount) > 0
+              ? ` (customer pays $${Math.max(0, estTaxInclusiveTotal - Number(depositCredit.amount)).toFixed(2)})`
+              : ""}.`}
+            checked={applyCredit}
+            onChange={onToggleCredit}
+          />
         </div>
       )}
     </>
@@ -6230,17 +6216,10 @@ function AccessPrefsNewSod({ d, set, setDraft, fieldErrors, sodInfo, hasSavedSod
       <AccessPrefsSubheading>New sod</AccessPrefsSubheading>
       <AccessPrefsTextInput d={d} set={set} fieldErrors={fieldErrors} label="Sod laid on" field="sodLaidOn" type="date" />
       <AccessPrefsField group label="Covers" error={fieldErrors.sodCovers}>
-        <div className="flex flex-wrap gap-4">
+        <div>
+          {/* Sod always covers one of the two, so only turning one on does something. */}
           {[["whole", "Whole lawn"], ["part", "Part of lawn"]].map(([value, label]) => (
-            <label key={value} className="flex items-center gap-2 text-14 text-ink-primary">
-              <input
-                type="radio"
-                name="sod-covers"
-                checked={value === "part" ? part : !part}
-                onChange={() => set("sodCovers")(value)}
-              />
-              {label}
-            </label>
+            <SwitchRow key={value} label={label} checked={value === "part" ? part : !part} onChange={() => set("sodCovers")(value)} />
           ))}
         </div>
       </AccessPrefsField>
@@ -7349,11 +7328,10 @@ function ConfirmSecondPhone({ editForm, initial, setEditForm }) {
   if (editForm.confirmSecondPhone === undefined || editForm.secondaryPhone !== initial.secondaryPhone) return null;
   return (
     <div className="mt-2">
-      <Checkbox
-        id="customer-edit-confirmSecondPhone"
+      <SwitchRow
         label="This is their number, so calls from it show this customer"
         checked={editForm.confirmSecondPhone}
-        onChange={(e) => setEditForm((p) => ({ ...p, confirmSecondPhone: e.target.checked }))}
+        onChange={(confirmSecondPhone) => setEditForm((p) => ({ ...p, confirmSecondPhone }))}
       />
     </div>
   );
@@ -8295,56 +8273,41 @@ function CustomerRecipientDetails({
         )}
         {[
             {
-              id: "c360-appointment-notify-primary",
               name: "appointmentNotifyPrimary",
               key: "appointment_notify_primary",
               defaultOn: true,
               title: "Also send appointment texts to the account owner",
             },
             {
-              id: "c360-service-report-notify-primary",
               name: "serviceReportNotifyPrimary",
               key: "service_report_notify_primary",
               defaultOn: true,
               title: "Also email service reports to the account owner",
             },
             {
-              id: "c360-service-report-notify-billing",
               name: "serviceReportNotifyBilling",
               key: "service_report_notify_billing",
               defaultOn: false,
               title: "Also email service reports to the billing recipient",
             },
             {
-              id: "c360-auto-flip-en-route",
               name: "autoFlipEnRoute",
               key: "auto_flip_en_route",
               defaultOn: true,
               title: "Send the on-the-way text automatically",
             },
           ].map((field) => (
-            <label
+            <SwitchRow
               key={field.key}
-              className="mb-2 flex min-h-11 cursor-pointer items-center gap-3 rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-2 text-14 font-medium text-ink-primary"
-            >
-              <Checkbox
-                id={field.id}
-                name={field.name}
-                disabled={!isAdmin || recipientPrefsSaving}
-                checked={
+              label={field.title}
+              disabled={!isAdmin || recipientPrefsSaving}
+              checked={
                   field.defaultOn
                     ? notificationPrefs[field.key] !== false
                     : notificationPrefs[field.key] === true
-                }
-                onChange={(e) =>
-                  updateNotificationPrefs({
-                    [field.name]: e.target.checked,
-                    [field.key]: e.target.checked,
-                  })
-                }
-              />
-              {field.title}
-            </label>
+              }
+              onChange={(on) => updateNotificationPrefs({ [field.name]: on, [field.key]: on })}
+            />
           ))}
     </div>
   );

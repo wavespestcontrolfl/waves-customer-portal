@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ScanSearch } from "lucide-react";
 import { adminFetch } from "../../utils/admin-fetch";
-import { Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select, Textarea, cn } from "../ui";
+import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select, Switch, Textarea, cn } from "../ui";
 
 const ANALYZE_PHOTOS_MAX = 5;
 // Mirrors MESSAGE_PHOTO_ALLOWED_MIME in server/services/photo-assessment-create.js
@@ -79,7 +79,7 @@ function PhotoPicker({ photos, selectedKeys, onToggle, busy }) {
         <div className="text-14 text-zinc-500">No inbound photos in this thread.</div>
       ) : (
         <div className="grid grid-cols-3 gap-2">
-          {photos.map((p) => {
+          {photos.map((p, index) => {
             const checked = selectedKeys.has(p.key);
             const capped = !checked && selectedKeys.size >= ANALYZE_PHOTOS_MAX;
             return (
@@ -97,8 +97,9 @@ function PhotoPicker({ photos, selectedKeys, onToggle, busy }) {
                   alt="Inbound MMS attachment"
                   className="absolute inset-0 w-full h-full object-cover"
                 />
-                <div className="absolute top-1 left-1">
-                  <Checkbox
+                <div className="absolute top-1 left-1 flex rounded-full bg-white p-1">
+                  <Switch
+                    aria-label={`Photo ${index + 1}`}
                     checked={checked}
                     disabled={capped || busy}
                     onChange={() => onToggle(p.key)}

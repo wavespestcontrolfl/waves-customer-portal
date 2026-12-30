@@ -240,7 +240,7 @@ describe('M5: the promise routes answer 404 for a customer outside the technicia
         call_log: { id: CALL_ID, customer_id: callCustomer },
         triage_items: { call_log_id: CALL_ID },
       }[table];
-      const chain = { where: jest.fn(() => chain), first: jest.fn(async () => row) };
+      const chain = { where: jest.fn(() => chain), whereRaw: jest.fn(() => ({ first: async () => null })), first: jest.fn(async () => row) };
       return chain;
     });
   }

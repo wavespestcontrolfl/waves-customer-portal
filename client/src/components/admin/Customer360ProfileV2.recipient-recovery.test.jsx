@@ -120,10 +120,10 @@ describe("Customer360ProfileV2 recipient preference recovery", () => {
       />,
     );
 
-    const appointment = await screen.findByRole("checkbox", {
+    const appointment = await screen.findByRole("switch", {
       name: appointmentLabel,
     });
-    const billingReport = screen.getByRole("checkbox", {
+    const billingReport = screen.getByRole("switch", {
       name: billingReportLabel,
     });
     fireEvent.click(appointment);
@@ -265,7 +265,7 @@ describe("Customer360ProfileV2 recipient preference recovery", () => {
       />,
     );
     fireEvent.click(
-      await screen.findByRole("checkbox", { name: appointmentLabel }),
+      await screen.findByRole("switch", { name: appointmentLabel }),
     );
 
     view.rerender(
@@ -276,7 +276,7 @@ describe("Customer360ProfileV2 recipient preference recovery", () => {
       />,
     );
     await screen.findAllByText("Blair Customer");
-    const billingReport = screen.getByRole("checkbox", {
+    const billingReport = screen.getByRole("switch", {
       name: billingReportLabel,
     });
     expect(billingReport).toBeChecked();
