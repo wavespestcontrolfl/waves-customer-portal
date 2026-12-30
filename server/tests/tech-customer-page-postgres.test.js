@@ -395,6 +395,18 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       expect(await state(id)).toBe(before);
     });
 
+    test('changes no setting the Contacts tab does not show, such as the payment receipt text', async () => {
+      const id = await clientWithContacts(mockStaff);
+      const before = await state(id);
+      expect((await call(`/${id}/notification-prefs`, 'PUT', { paymentConfirmationSms: false })).status).toBe(400);
+      expect(await state(id)).toBe(before);
+      await call(`/${id}/notification-prefs`, 'PUT', { paymentConfirmationSms: false, autoFlipEnRoute: false });
+      const receipt = async () => trx('notification_prefs').where({ customer_id: id }).first('payment_confirmation_sms', 'auto_flip_en_route');
+      expect(await receipt()).toEqual({ payment_confirmation_sms: true, auto_flip_en_route: false });
+      await asAdmin(() => call(`/${id}/notification-prefs`, 'PUT', { paymentConfirmationSms: false }));
+      expect((await receipt()).payment_confirmation_sms).toBe(false);
+    });
+
     test('never changes who may sign in, and reads it for no one else', async () => {
       const own = await clientWithContacts(mockStaff);
       expect((await call(`/${own}/contact-access`, 'PUT', { phone: TENANT, accessLevel: 'none' })).status).toBe(403);

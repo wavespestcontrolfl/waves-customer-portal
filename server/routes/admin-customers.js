@@ -5200,10 +5200,12 @@ router.put('/:id/notification-prefs', ownCustomerOnly, async (req, res, next) =>
     const existing = await db('notification_prefs')
       .where({ customer_id: req.params.id })
       .first();
-    const { dbUpdates, error } = adminNotificationPrefsDbUpdates(req.body, existing || {});
+    const { dbUpdates: asked, error } = adminNotificationPrefsDbUpdates(req.body, existing || {});
     if (error) {
       return res.status(400).json({ error });
     }
+    const { routingForTechnician, routingOnly } = require('../services/customers/tech-customer-billing');
+    const dbUpdates = isTechnicianRequest(req) ? routingOnly(asked) : asked;
     if (Object.keys(dbUpdates).length === 0) {
       return res.status(400).json({ error: 'No supported fields provided.' });
     }
@@ -5242,7 +5244,7 @@ router.put('/:id/notification-prefs', ownCustomerOnly, async (req, res, next) =>
       .filter((field) => field !== 'updated_at')
       .sort();
     logger.info(`[customers] notification_prefs updated for ${req.params.id}: ${JSON.stringify({ fields: loggedFields })}`);
-    res.json({ success: true, notificationPrefs: isTechnicianRequest(req) ? require('../services/customers/tech-customer-billing').routingForTechnician(prefs) : prefs });
+    res.json({ success: true, notificationPrefs: isTechnicianRequest(req) ? routingForTechnician(prefs) : prefs });
   } catch (err) { next(err); }
 });
 

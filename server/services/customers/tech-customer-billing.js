@@ -90,6 +90,8 @@ function techEstimate(estimate, codes) {
 
 // Who gets which text and email, as the Contacts tab shows it.
 const routingForTechnician = (row) => pick(row || {}, ROUTING_FIELDS);
+// What a technician may change: the same fields, whatever else the request names.
+const routingOnly = (updates) => Object.fromEntries(Object.entries(updates).filter(([field]) => ROUTING_FIELDS.includes(field)));
 
 // A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
 async function techCustomerAccount(req, customer, estimateDeps) {
@@ -117,4 +119,4 @@ const creditForTechnician = ({ balance, ledger }) => ({ balance, ledger: ledger.
 // No charge date: the stored one can outlive a change of billing day or type, or a month already paid.
 const autopayForTechnician = ({ state, paused_until: until }) => ({ state, paused_until: state === 'paused' ? until : null });
 
-module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician };
+module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician, routingOnly };
