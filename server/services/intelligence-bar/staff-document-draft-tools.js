@@ -8,7 +8,7 @@
  */
 const db = require('../../models/db');
 const documents = require('../staff-documents');
-const { hash, checkRelease, renderSource } = require('../staff-document-source');
+const { hash, checkRelease, renderSource, parseListLine } = require('../staff-document-source');
 const { gateEnvValue } = require('../../config/feature-gates');
 const logger = require('../logger');
 
@@ -18,6 +18,8 @@ const ISSUE = 'issue_staff_document';
 const PAGE_CHARS = 20000;
 // More changed words than this do not fit on a card someone reads.
 const CARD_CHARS = 20000;
+// Line pairs one section may compare: about 1,000 changed lines against 1,000.
+const MAX_COMPARED = 1000000;
 const OWNER = { role: 'admin' };
 
 const STAFF_DOCUMENT_DRAFT_TOOLS = [{
@@ -121,10 +123,32 @@ async function draft(input, actionContext) {
   return { success: true, document: row.title, note: 'The draft is saved. It is not issued: the owner reads it and issues it on the Staff documents page.' };
 }
 
-const linesOf = (text) => String(text || '').split('\n').map((line) => line.trim()).filter(Boolean);
+const TOO_LONG = refusal('Too much changed to read on a card. The owner can issue it on the Staff documents page.', 'too_long');
+
+/** A section's lines as they are read. A nested item carries the item it is under, because moving it out changes what it covers. */
+function linesOf(text) {
+  let parent = null;
+  return String(text || '').split('\n').map((raw) => {
+    const line = raw.trim();
+    const item = parseListLine(raw);
+    if (item?.nested && parent) return `${parent} > ${line.replace(/^[-*]\s+/, '')}`;
+    parent = item ? line : null;
+    return line;
+  }).filter(Boolean);
+}
+
+/** Both versions without the lines they start and end with alike. */
+function differingPart(was, now) {
+  let [start, end] = [0, 0];
+  while (start < was.length && start < now.length && was[start] === now[start]) start += 1;
+  while (end < was.length - start && end < now.length - start && was[was.length - 1 - end] === now[now.length - 1 - end]) end += 1;
+  return [was, now].map((lines) => lines.slice(start, lines.length - end));
+}
 
 /** The lines taken out and put in, in order: a line that moved or is there once more counts, however often the words repeat. */
-function lineChanges(before, after) {
+function lineChanges(was, now) {
+  const [before, after] = differingPart(was, now);
+  if (before.length * after.length > MAX_COMPARED) throw Object.assign(new Error(TOO_LONG.error), { status: 422 });
   const same = Array.from({ length: before.length + 1 }, () => new Array(after.length + 1).fill(0));
   for (let i = before.length - 1; i >= 0; i -= 1) {
     for (let j = after.length - 1; j >= 0; j -= 1) same[i][j] = before[i] === after[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
@@ -177,7 +201,7 @@ async function issue(input, actionContext) {
   // The snapshot is what staff read: the shared policy values are already filled in.
   const old = issued && (issued.content_snapshot || renderSource({ title: issued.title, body: issued.body, metadata: issued.staff_metadata }));
   const changes = changesFrom(old, rendered);
-  if (JSON.stringify(changes.changes).length > CARD_CHARS) return refusal('Too much changed to read on a card. The owner can issue it on the Staff documents page.', 'too_long');
+  if (JSON.stringify(changes.changes).length > CARD_CHARS) return TOO_LONG;
   return { preview: true, tool: ISSUE, document: rendered.title, version: row.version_number, signed: row.staff_kind === 'policy' && !changes.first, ...changes,
     _version: version, note: 'PREVIEW ONLY: nothing was issued.' };
 }

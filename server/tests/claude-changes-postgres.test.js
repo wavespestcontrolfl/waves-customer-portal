@@ -448,6 +448,19 @@ suite('a change Claude asks for', () => {
         expect(plain.lines).toEqual(['Anyone who signed the old version has not signed this one.', 'It is in force at once. It cannot be taken back, only replaced.']);
       });
 
+      test('a rule taken out from under another one is on the card, with what it was under', async () => {
+        const plain = await cardFor('## Gear {#gear}\n\n- For drivers\n  - Wear gloves.\n  - Wear boots.', '## Gear {#gear}\n\n- For drivers\n  - Wear boots.\n- Wear gloves.');
+        expect(plain.rows).toEqual([{ label: 'Taken out of Gear', value: 'For drivers > Wear gloves.' }, { label: 'New in Gear', value: 'Wear gloves.' }]);
+      });
+
+      test('one changed line in a very long section makes a card, and thousands make none', async () => {
+        const long = (word, count) => Array.from({ length: 4000 }, (_, i) => `- ${i < count ? word : 'Rule'} ${i}`).join('\n');
+        const plain = await cardFor(`## Long {#long}\n\n${long('Old', 1)}`, `## Long {#long}\n\n${long('New', 1)}`);
+        expect(plain.rows).toEqual([{ label: 'Taken out of Long', value: 'Old 0' }, { label: 'New in Long', value: 'New 0' }]);
+        await save(ready, `## Long {#long}\n\n${long('Other', 4000)}`);
+        expect(JSON.stringify(await issue())).toContain('Too much changed');
+      });
+
       test('a shared policy value is shown as the words staff read, not as its code', async () => {
         const values = { pay_frequency: 'weekly', pay_schedule: 'Fridays, made up', pto_accrual: [{ after_years: 0, hours_per_year: 40 }], paid_holidays: [], unpaid_holidays: [], equipment_deduction_terms: 'Made up terms.' };
         const [policy] = await db('policy_values').insert({ revision: 900000 + Math.floor(Math.random() * 90000), values: JSON.stringify(values), effective_at: new Date(Date.now() - 1000), content_hash: 'a'.repeat(64), approved_by: owner }).returning('id');
