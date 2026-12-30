@@ -10,11 +10,18 @@
 // the newest goes into memory before any write, a write never replaces a newer stored answer (another process's), and
 // the newer of memory and the stored row wins. This module is the only reader of checkEpaSource, so every answer is
 // kept, approval's too; approval itself never uses a kept answer. A database error never fails the check.
+//
+// A reader does not wait for EPA (its record, then the whole label PDF) while the newest answer is under 7 days old: it
+// uses that answer, and EPA is asked again behind it, so the next read has the new one (owner 2026-12-30: "I don't
+// think EPA labels are really changing much. I think we extend 24 hours to probably 7 days."). With no such answer the
+// reader waits. The stored row is read every time, so a change another process found is used here too.
 const { createHash } = require('crypto');
 const db = require('../models/db');
 const { checkEpaSource } = require('./epa-product-label');
 
 const KEEP_MS = 7 * 24 * 3600000;
+// Labels asked at the same time behind the readers; the rest wait their turn.
+const ASKS_AT_ONCE = 4;
 const KEPT = ['current', 'superseded', 'inactive'];
 // A newer 'current' is written again at most once an hour, so the kept age stays within an hour of the last check.
 const SAVE_EVERY_MS = 3600000;
@@ -64,9 +71,8 @@ async function remember(dbh, source, { status, checkedAt }, now) {
   return mine;
 }
 
-// The job card's and Inventory's check: EPA's answer, or when EPA did not answer, the newer of this process's
-// answer and the stored one, up to 7 days old.
-async function keptEpaSourceStatus(source, { dbh = db } = {}) {
+// EPA's answer, or when EPA did not answer, the newer of this process's answer and the stored one, up to 7 days old.
+async function askEpa(source, dbh) {
   const answer = await checkEpaSource(source);
   if (!source?.sha256) return answer.status;
   const now = Date.now();
@@ -74,6 +80,39 @@ async function keptEpaSourceStatus(source, { dbh = db } = {}) {
   if (answer.status !== 'unavailable') return answer.status;
   const kept = newer(await storedAnswer(dbh, keyOf(source), source).catch(() => null), mine);
   return kept && now - kept.at < KEEP_MS && KEPT.includes(kept.status) ? kept.status : answer.status;
+}
+
+// key -> source: labels to ask behind the readers. A label waits once and is asked once at a time.
+const waiting = new Map();
+const asking = new Set();
+
+// Always on the shared pool: a caller's transaction may be over before EPA answers.
+function askWaiting() {
+  for (const [key, source] of waiting) {
+    if (asking.size >= ASKS_AT_ONCE) return;
+    waiting.delete(key);
+    asking.add(key);
+    askEpa(source, db).catch(() => {}).finally(() => { asking.delete(key); askWaiting(); });
+  }
+}
+
+// The status of the newest answer, stored or in memory, when it is under 7 days old; else null. An answer dated in the future is
+// not used. A row that cannot be read throws: it may hold a newer answer than this process has.
+async function lastStatus(dbh, source) {
+  const key = keyOf(source);
+  const last = newer(await storedAnswer(dbh, key, source), seen.get(key));
+  const age = Date.now() - last?.at;
+  return age >= 0 && age < KEEP_MS && KEPT.includes(last.status) ? last.status : null;
+}
+
+// The job card's and Inventory's check: the newest answer under 7 days old, and EPA is asked behind it; else EPA's.
+async function keptEpaSourceStatus(source, { dbh = db } = {}) {
+  const last = source?.sha256 ? await lastStatus(dbh, source).catch(() => null) : null;
+  if (!last) return askEpa(source, dbh);
+  const key = keyOf(source);
+  if (!asking.has(key)) waiting.set(key, source);
+  askWaiting();
+  return last;
 }
 
 // Approval's check: always fresh and never the kept answer; its answer is kept for the reads that follow, so a

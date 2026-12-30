@@ -3,10 +3,12 @@
 // (pre-push audit P1).
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
-jest.mock('../models/db', () => ({}));
+// The check behind a reader uses the shared pool: here it is the test's own transaction.
+let mockTrx;
+jest.mock('../models/db', () => (table) => mockTrx(table));
 jest.mock('../services/epa-product-label', () => ({ checkEpaSource: jest.fn() }));
 const { checkEpaSource } = require('../services/epa-product-label');
-const { keptEpaSourceStatus, _test } = require('../services/epa-label-check-keep');
+const { keptEpaSourceStatus, freshEpaSourceStatus, _test } = require('../services/epa-label-check-keep');
 
 postgres('kept EPA label check against migrated PostgreSQL', () => {
   let database;
@@ -17,6 +19,10 @@ postgres('kept EPA label check against migrated PostgreSQL', () => {
   const stored = async () => JSON.parse((await trx('system_settings').where({ key: _test.keyOf(source) }).first()).value);
   // EPA answers in order, each given at the moment of the call; then no answer.
   const answers = (...statuses) => checkEpaSource.mockImplementation(async () => ({ status: statuses.shift() || 'unavailable', checkedAt: Date.now() }));
+
+  const settled = async () => { for (let i = 0; i < 5; i += 1) { await trx.raw('select 1'); await new Promise((resolve) => setImmediate(resolve)); } };
+  // One read, and what it started behind it.
+  const read = async () => { const status = await keptEpaSourceStatus(source, { dbh: trx }); await settled(); return status; };
 
   beforeAll(() => {
     const connection = process.env.DATABASE_URL;
@@ -29,7 +35,7 @@ postgres('kept EPA label check against migrated PostgreSQL', () => {
   });
 
   beforeEach(async () => {
-    trx = await database.transaction();
+    trx = mockTrx = await database.transaction();
     _test.seen.clear();
     checkEpaSource.mockReset();
     now = Date.parse('2040-01-01T12:00:00Z');
@@ -46,10 +52,15 @@ postgres('kept EPA label check against migrated PostgreSQL', () => {
     expect(await keptEpaSourceStatus(source, { dbh: trx })).toBe('current');
     expect(await stored()).toMatchObject({ status: 'current', checkedAt: '2040-01-01T12:00:00.000Z' });
     now += 60000;
-    expect(await keptEpaSourceStatus(source, { dbh: trx })).toBe('inactive');
+    expect(await read()).toBe('current');
     expect(await stored()).toMatchObject({ status: 'inactive', checkedAt: '2040-01-01T12:01:00.000Z' });
     _test.seen.clear();
-    expect(await keptEpaSourceStatus(source, { dbh: trx })).toBe('inactive');
+    expect(await read()).toBe('inactive');
+    // EPA stays silent: used until 7 days after its last answer (12:01), not a moment longer.
+    now = Date.parse('2040-01-08T12:01:00Z') - 1;
+    expect(await read()).toBe('inactive');
+    now += 1;
+    expect(await read()).toBe('unavailable');
   });
 
   test('a retried older answer from another process never replaces a newer stored one', async () => {
@@ -61,7 +72,36 @@ postgres('kept EPA label check against migrated PostgreSQL', () => {
     _test.seen.clear();
     _test.seen.set(_test.keyOf(source), { status: 'current', at: Date.parse('2040-01-01T12:00:00Z'), savedFor: null, savedAt: null });
     now = Date.parse('2040-01-01T12:10:00Z');
-    expect(await keptEpaSourceStatus(source, { dbh: trx })).toBe('inactive');
+    expect(await read()).toBe('inactive');
     expect(await stored()).toMatchObject({ status: 'inactive', checkedAt: '2040-01-01T12:05:00.000Z' });
+  });
+
+  test('a late "current" from a check behind a reader never replaces the "inactive" approval stored since', async () => {
+    answers('current');
+    await keptEpaSourceStatus(source, { dbh: trx });
+    // Another process: approval finds the registration cancelled at 12:02.
+    _test.seen.clear();
+    now += 120000;
+    answers('inactive');
+    expect(await freshEpaSourceStatus(source, { dbh: trx })).toBe('inactive');
+    // This process still holds 'current' from 12:01 and saves it behind the reader at 12:03.
+    _test.seen.clear();
+    now += 60000;
+    checkEpaSource.mockResolvedValue({ status: 'current', checkedAt: Date.parse('2040-01-01T12:01:00Z') });
+    expect(await read()).toBe('inactive');
+    expect(await stored()).toMatchObject({ status: 'inactive', checkedAt: '2040-01-01T12:02:00.000Z' });
+    expect(await read()).toBe('inactive');
+  });
+
+  test('the answer behind a reader moves the stored date, so a label in use never reaches 7 days', async () => {
+    answers('current');
+    await keptEpaSourceStatus(source, { dbh: trx });
+    for (let week = 0; week < 3; week += 1) {
+      now += 6 * 24 * 3600000;
+      if (week === 1) _test.seen.clear(); // a deploy
+      answers('current');
+      expect(await read()).toBe('current');
+      expect((await stored()).checkedAt).toBe(new Date(now).toISOString());
+    }
   });
 });
