@@ -117,6 +117,6 @@ export function apiCostWords(api, nameOf) {
   const [top] = api.companies;
   return {
     say: `${shareText(top.usd, api.usd)} of the API cost goes to ${nameOf(top.company)}`,
-    sub: `API cost by company, last ${api.days} days, ${dollars(api.usd)} total${paidBy("usd", api)}${unpriced("usd", api)}`,
+    sub: `Estimated API cost by company, last ${api.days} days, ${dollars(api.usd)} total${paidBy("usd", api)}${unpriced("usd", api)}`,
   };
 }

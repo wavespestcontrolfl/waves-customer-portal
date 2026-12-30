@@ -120,6 +120,32 @@ postgres('AI subscriptions (PostgreSQL)', () => {
     expect(await conn('ai_subscription_labels')).toEqual([]);
   });
 
+  test('another price on the same day keeps the account and drops the old plan name; tax does not', async () => {
+    const old = await book('2035-04-07', 'ANTHROPIC* CLAUDE SUB', 100);
+    await label(old, { plan: 'Small', account: 'office@example.com' }, { now: new Date('2035-04-20T15:00:00Z'), conn });
+    await book('2035-05-07', 'ANTHROPIC* CLAUDE SUB', 107);
+    expect((await read(new Date('2035-05-20T15:00:00Z'))).subscriptions).toMatchObject([{ amount: 107, plan: 'Small' }]);
+    await book('2035-06-07', 'ANTHROPIC* CLAUDE SUB', 200);
+    expect((await read()).subscriptions).toMatchObject([{ amount: 200, plan: null, account: 'office@example.com', due: '2035-07-07' }]);
+  });
+
+  test('an upgrade in the middle of the month replaces the old plan once both have the same account', async () => {
+    const old = await book('2035-06-02', 'ANTHROPIC* CLAUDE SUB', 100);
+    const upgrade = await book('2035-06-15', 'ANTHROPIC* CLAUDE SUB', 200);
+    await book('2035-06-03', 'ANTHROPIC* CLAUDE SUB', 100);
+    await label(old, { plan: 'Small', account: 'office@example.com' }, { now: NOW, conn });
+    expect((await read()).subscriptions).toHaveLength(3);
+    await label(upgrade, { plan: 'Big', account: 'Office@example.com' }, { now: NOW, conn });
+    const { subscriptions } = await read();
+    expect(subscriptions).toMatchObject([
+      { amount: 100, account: null }, { id: upgrade, amount: 200, plan: 'Big', due: '2035-07-15', charges: [{ day: '2035-06-15' }, { day: '2035-06-02' }] },
+    ]);
+    // The company went back to the old day: the newest charge still stands for the account.
+    await book('2035-07-02', 'ANTHROPIC* CLAUDE SUB', 200);
+    const july = (await read(new Date('2035-07-05T15:00:00Z'))).subscriptions.filter((s) => s.account);
+    expect(july).toMatchObject([{ amount: 200, plan: null, due: '2035-08-02' }]);
+  });
+
   test('refuses a charge that is not a plan, and names that are too long', async () => {
     const chairs = await book('2035-06-12', 'Office chairs', 200);
     await expect(label(chairs, { account: 'x' }, { now: NOW, conn })).rejects.toMatchObject({ status: 404 });

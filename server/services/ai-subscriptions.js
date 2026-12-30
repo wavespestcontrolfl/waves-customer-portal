@@ -23,6 +23,8 @@ const WAIT_DAYS = 7;
 const STOPPED_DAYS = 45;
 // Google One's storage plans and part-month upgrades cost less than any AI plan it sells.
 const LEAST_PLAN = 15;
+// Tax moves a price by less than this; another plan moves it by more.
+const PRICE_MOVES = 0.15;
 
 const wrong = (message, status) => Object.assign(new Error(message), { status });
 const cents = (v) => Math.round(v * 100) / 100;
@@ -84,6 +86,15 @@ function nextDay(charges) {
   return `${next.slice(0, 8)}${String(Math.min(billDay, Number(monthEnd.slice(8)))).padStart(2, '0')}`;
 }
 
+const labelledCharge = ({ charges }) => charges.findLast((c) => c.label);
+const labelOf = (sub) => labelledCharge(sub)?.label;
+// A plan name goes with its price: after an upgrade or a downgrade the old name would be wrong, and the account is not.
+function planOf(sub) {
+  const named = labelledCharge(sub);
+  const { amount } = sub.charges.at(-1);
+  return named && Math.abs(amount - named.amount) <= named.amount * PRICE_MOVES ? named.label.plan : null;
+}
+
 /** Plan charges → subscriptions: a charge joins the one whose next bill it lands closest to, or starts its own. */
 function subscriptionsOf(charges) {
   const found = [];
@@ -97,19 +108,37 @@ function subscriptionsOf(charges) {
   return found;
 }
 
+// An account holds one plan of a product. When it is charged on a new day (an upgrade, a downgrade, a restart), the owner
+// gives that charge the same account and the newest one stands for both, so the old plan is not counted beside the new.
+function onePerAccount(subs) {
+  const kept = new Map();
+  for (const sub of subs) {
+    const account = labelOf(sub)?.account?.toLowerCase();
+    const key = account ? `${sub.charges[0].kind.name}|${account}` : sub;
+    const other = kept.get(key);
+    if (!other) kept.set(key, sub);
+    else {
+      const [older, newer] = other.charges.at(-1).day <= sub.charges.at(-1).day ? [other, sub] : [sub, other];
+      kept.set(key, { ...newer, before: [...(older.before || []), ...(newer.before || []), ...older.charges] });
+    }
+  }
+  return [...kept.values()];
+}
+
 function stateOf(due, today) {
   if (due >= today) return 'renews';
   return diffDateOnlyDays(due, today) <= WAIT_DAYS ? 'due' : 'stopped';
 }
 
-function subscriptionRow({ charges }, today) {
+function subscriptionRow(sub, today) {
+  const { charges, before = [] } = sub;
   const last = charges.at(-1);
   const due = nextDay(charges);
-  const label = charges.findLast((c) => c.label)?.label;
+  const all = [...before, ...charges].sort((a, b) => a.day.localeCompare(b.day));
   return {
     id: last.ids[0], company: last.kind.company, name: last.kind.name, amount: last.amount,
-    plan: label?.plan || null, account: label?.account || null, due, state: stateOf(due, today), last: last.day,
-    charges: charges.slice(-4).reverse().map(({ day, amount, card }) => ({ day, amount, card })),
+    plan: planOf(sub), account: labelOf(sub)?.account || null, due, state: stateOf(due, today), last: last.day,
+    charges: all.slice(-4).reverse().map(({ day, amount, card }) => ({ day, amount, card })),
   };
 }
 
@@ -139,7 +168,7 @@ async function list({ now = new Date(), conn = db } = {}) {
   const today = etDateString(now);
   const [read, api] = await Promise.all([readCharges(conn, today), apiCost(conn, now)]);
   const charges = withoutDoubles(read);
-  const rows = subscriptionsOf(charges.filter((c) => c.kind.plan)).map((sub) => subscriptionRow(sub, today))
+  const rows = onePerAccount(subscriptionsOf(charges.filter((c) => c.kind.plan))).map((sub) => subscriptionRow(sub, today))
     .sort((a, b) => a.name.localeCompare(b.name) || a.due.localeCompare(b.due));
   return {
     subscriptions: rows.filter((r) => r.state !== 'stopped'),

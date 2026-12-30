@@ -68,6 +68,6 @@ describe("Agents subscriptions", () => {
     expect(subscriptionWords([{ name: "A", amount: 400 }, { name: "B", amount: 400 }, { name: "C", amount: 20 }])).toEqual({ say: "A and B cost the most, $400 each", sub: "Cost a month by company, $820 total" });
     expect(subscriptionWords([{ name: "A", amount: 20 }]).say).toBe("Every subscription is A");
     const api = { days: 30, usd: 10, creditUsd: 6, mainUsd: 4, unpricedCalls: 1, companies: [{ company: "x", usd: 8 }, { company: null, usd: 2 }] };
-    expect(apiCostWords(api, () => "X")).toEqual({ say: "80% of the API cost goes to X", sub: "API cost by company, last 30 days, $10.00 total, $6.00 on free credit, $4.00 on the main key, 1 call not priced" });
+    expect(apiCostWords(api, () => "X")).toEqual({ say: "80% of the API cost goes to X", sub: "Estimated API cost by company, last 30 days, $10.00 total, $6.00 on free credit, $4.00 on the main key, 1 call not priced" });
   });
 });
