@@ -55,16 +55,15 @@ const isDetailsNotRecorded = (body, visitOutcome, isBackfill) => isBackfill === 
 // Its access-code check catches more than the closeout's own (a password with no digits), so that refusal stays, named in words.
 const fullScreen = (text) => customerCopyViolations(text).map((word) => (word === 'access_code' ? 'an access code' : word));
 
-function closeoutWaivers({ body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile = null, serviceType = '', isBackfill = false }) {
+function closeoutWaivers({ body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile = null, serviceType, isBackfill }) {
   const noTreatmentCloseout = isNoTreatment(body, visitOutcome);
   const detailsNotRecorded = isDetailsNotRecorded(body, visitOutcome, isBackfill);
   const unbilledCloseout = !!issuedInvoiceCloseout || noTreatmentCloseout;
   const findingsWaived = visitOutcome === 'incomplete' || noTreatmentCloseout || detailsNotRecorded;
-  const words = reportWords({ body, visitOutcome, serviceType });
   return {
-    ...words,
-    unsentReport: detailsNotRecorded ? { detailsNotRecorded: true } : words.unsentReport,
-    deliveryMode: detailsNotRecorded ? 'disabled' : completionProfile?.deliveryMode,
+    deliveryMode: completionProfile?.deliveryMode,
+    ...reportWords({ body, visitOutcome, serviceType }),
+    ...(detailsNotRecorded && { deliveryMode: 'disabled', unsentReport: { detailsNotRecorded: true } }),
     bannedReportWords: noTreatmentCloseout ? fullScreen : findBannedCustomerCopy,
     findingsWaived,
     formOwed: findingsWaived || issuedInvoiceCloseout ? null : completionProfile?.findingsType || null,
