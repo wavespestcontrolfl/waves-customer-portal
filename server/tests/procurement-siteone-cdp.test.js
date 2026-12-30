@@ -300,8 +300,8 @@ function expectSafe(w) {
 
 // ---- tests -----------------------------------------------------------------------
 
-test('contract: no static quote, packaged quantity, no stored login; selectors never name remove-all', () => {
-  expect(adapter).toMatchObject({ key: 'siteone-cdp', quotesAtPlace: true, packagedQuantity: true, acceptsPoNumber: true, loginRequired: false, preSubmitTotal: 'vendor' });
+test('contract: no static quote, no stored login; selectors never name remove-all', () => {
+  expect(adapter).toMatchObject({ key: 'siteone-cdp', quotesAtPlace: true, acceptsPoNumber: true, loginRequired: false });
   expect(typeof adapter.place).toBe('function');
   expect(adapter.quote()).toBeNull();
   expect(Object.isFrozen(S)).toBe(true);

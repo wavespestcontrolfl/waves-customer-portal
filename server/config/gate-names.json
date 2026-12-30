@@ -70,7 +70,6 @@
   "GATE_AUTO_DISPATCH_SHARED_MODEL": ["Optimizer: better route scoring", "Scores current and new visit times the same way and only proposes times that do not overlap."],
   "GATE_AUTO_ORDER": ["Automatic supply ordering", "Places real supply orders with vendors on its own and spends money, within set spending limits."],
   "GATE_AUTO_ORDER_SITEONE": ["Automatic ordering from SiteOne", "Places real paid orders with SiteOne on its own, when automatic supply ordering is also on."],
-  "GATE_AUTO_ORDER_STICKERMULE": ["Automatic ordering from Sticker Mule", "Places real paid reorders with Sticker Mule on its own, when automatic supply ordering is also on."],
   "GATE_AUTO_PUBLISH_VISUAL_MOMENTS": ["Technician photos on customer reports", "Adds technician-captured photo moments that pass screening to the customer's service report."],
   "GATE_AUTO_REORDER": ["Low stock restock requests", "Creates a restock request and office alert when supplies run low, without placing an order."],
   "GATE_AUTO_WAVEGUARD_TIER": ["Automatic WaveGuard tier", "Sets, lowers or clears a customer's WaveGuard tier from their scheduled repeat services."],

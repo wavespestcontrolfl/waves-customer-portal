@@ -69,7 +69,7 @@ async function checkItem({ line, buys }) {
   const pricing = await require('./auto-reorder').vendorPricingFor(db, line.productId, line.store.id);
   if (!pricing?.vendor_sku) throw refuse('No SKU', 'no_sku');
   // The Mac's adapter orders whole packages (adapters/siteone-cdp.js).
-  const { error } = require('./order-dispatch').vendorOrderQuantity({ adapter: { packagedQuantity: true }, request: { requested_quantity: line.quantity, unit: line.order.orderSize.unit }, pricing });
+  const { error } = require('./order-dispatch').vendorOrderQuantity({ request: { requested_quantity: line.quantity, unit: line.order.orderSize.unit }, pricing });
   if (error) throw refuse('The size does not match', error);
 }
 
