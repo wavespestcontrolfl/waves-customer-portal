@@ -31,7 +31,8 @@ const MAKES_LINK_RE = /^credential_link:(mint|issue|sign)[A-Z]/;
 const NOT_A_FILTER_RE = /^(where\w*|orderBy\w*|select|clone|raw|trim)$/;
 // Calls the scan cannot follow, each read by hand: list checks on a constant, UTC date parts, files shipped with the
 // app, the sign-in check, the 60-second answer cache, savepoints around a read, address and price-row helpers, logging,
-// the text searches that turn an HTML email into text, the AI job list's own settings, the draft scores' tally.
+// the text searches that turn an HTML email into text, the AI job list's own settings, the draft scores' tally, the pool
+// list's own address key.
 const READ_BY_HAND = [
   /#[A-Z][A-Z0-9_]*\.(includes|has|find|filter|some|every|map|get|indexOf)$/, /\.getUTC(Milliseconds|Seconds)$/,
   /#fs\.(readFileSync|readdirSync|existsSync)$/, /^middleware\/admin-auth\.js#jwt\.verify$/,
@@ -40,6 +41,7 @@ const READ_BY_HAND = [
   /^middleware\/staff-call-recording-privacy\.js#json$/, /^middleware\/technician-scope\.js#require\.(info|warn)$/,
   /^services\/newsletter-proof\.js#(bareEnd|closeAt|marker|ends\.<dynamic>)$/,
   /^services\/model-switchboard\.js#(lane\.geminiFoldsSystem|ref\.(allowed|fallbackModel))$/, /^routes\/admin-agents\.js#bucket$/,
+  /^services\/prospects\/pool-customers\.js#keyOf$/,
 ];
 
 const isPlainRead = verdict => Array.isArray(verdict.signals)
