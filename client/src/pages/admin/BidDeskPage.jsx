@@ -407,7 +407,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   }, [state.bid]);
 
   // `say` is where the outcome shows: the page's own line, or beside the button that was tapped.
-  const saveBid = async (body, done, say) => {
+  const save = async (body, done, say = setMessage) => {
     setBusy(true);
     say("");
     const payload = withVersion(body, state.bid);
@@ -459,8 +459,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     }
   };
 
-  const save = (body, done) => saveBid(body, done, setMessage);
-  const markSubmitted = (say) => saveBid(submittedNow(state.bid), "", say).then((ok) => { if (ok) setStatus("submitted"); return ok; });
+  const markSubmitted = (say) => save(submittedNow(state.bid), "", say).then((ok) => { if (ok) setStatus("submitted"); return ok; });
 
   const { bid, emails, extras, readiness } = state;
   const dirty = isBidDetailDirty(bid, dueEditedAt, status, note, checklistDirty || draftDirty);
