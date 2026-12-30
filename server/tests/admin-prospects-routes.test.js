@@ -161,8 +161,8 @@ describe('GET /restaurants', () => {
 
 describe('GET /pool-customers', () => {
   test('is for admins only, and a failure logs no customer detail', async () => {
-    mockPoolCustomers.mockResolvedValue({ dataThrough: '2026-12-15', customers: [] });
-    expect(await get('/api/admin/prospects/pool-customers')).toEqual({ status: 200, body: { dataThrough: '2026-12-15', customers: [] } });
+    mockPoolCustomers.mockResolvedValue({ customers: [] });
+    expect(await get('/api/admin/prospects/pool-customers')).toEqual({ status: 200, body: { customers: [] } });
     mockRole = 'technician';
     expect((await get('/api/admin/prospects/pool-customers')).status).toBe(403);
     mockRole = 'admin';

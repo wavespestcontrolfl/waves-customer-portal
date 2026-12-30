@@ -53,8 +53,7 @@ describeDb('listPoolCustomers (PostgreSQL)', () => {
     ]);
     const visit = (service_type, scheduled_date, status) => ({ id: randomUUID(), customer_id: ann, service_type, scheduled_date, status });
     await mockPg('scheduled_services').insert([visit('Quarterly Pest Control Service', '2027-01-12', 'confirmed'), visit('Lawn Care', '2027-01-05', 'cancelled'), visit('One-Time Service', '2026-12-20', 'completed')]);
-    const { dataThrough, customers } = await listPoolCustomers({ now: NOW });
-    expect(dataThrough).toBe('2026-12-15');
+    const { customers } = await listPoolCustomers({ now: NOW });
     expect(customers.map((c) => [c.name, c.issuedDate, c.sure, c.booked])).toEqual([
       ['Bob Sample', '2026-12-15', true, []], ['Cam Sample', '2026-12-10', true, []], ['Ann Sample', '2026-12-01', true, ['Quarterly Pest Control Service']],
     ]);

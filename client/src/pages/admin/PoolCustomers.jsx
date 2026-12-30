@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { ActionFeedback, Badge, Card, CardBody, Table, THead, TBody, TR, TH, TD, UiSurface } from "../../components/ui";
 import AdminLink from "../../components/admin/AdminLink";
+import { MapsMark } from "../../components/admin/brandMarks";
 import KeptRows from "../../components/admin/KeptRows";
 import useKeptRead from "../../hooks/useKeptRead";
 import { adminFetch } from "../../lib/adminFetch";
@@ -19,46 +20,44 @@ async function readPoolCustomers() {
 
 const dayText = (value) => formatETDateOnly(value, { month: "short", day: "numeric", year: "numeric" });
 
+// Name, permit, what they are booked for, address (contract rule 14). A fact that is missing or normal is left out.
 function CustomerRow({ row }) {
+  const address = [row.address, row.city].filter(Boolean).join(", ");
   return (
     <TR>
-      <TD>
-        <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(row.customerId)}`} className="u-focus-ring inline-flex min-h-11 items-center font-medium text-zinc-900">
-          {row.name}
-        </AdminLink>
-        {!row.sure && <span className="ml-2 inline-flex align-middle"><Badge tone="neutral">Check address</Badge></span>}
+      <TD className="align-middle">
+        <span className="flex flex-wrap items-center gap-x-3">
+          <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(row.customerId)}`} className="u-focus-ring inline-flex min-h-11 items-center font-medium text-zinc-900">
+            {row.name}
+          </AdminLink>
+          {!row.sure && <Badge tone="neutral" className="!px-0">Check address</Badge>}
+        </span>
       </TD>
+      <TD data-label="Permit" nums className="whitespace-nowrap align-middle">{dayText(row.issuedDate)}{row.status === "Closed" && ", closed"}</TD>
+      <TD data-label="Booked" className={`align-middle ${row.booked.length ? "" : "max-[1100px]:!hidden"}`}>{row.booked.join(", ")}</TD>
       <TD data-label="Address" className="align-middle">
-        {[row.address, row.city].filter(Boolean).join(", ")}
+        <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${address}, FL`)}`} target="_blank" rel="noopener noreferrer" className="u-focus-ring inline-flex min-h-11 items-center gap-2 text-zinc-900">
+          <MapsMark size={20} />{address}
+        </a>
         {!row.sure && <div className="text-ink-secondary">County: {row.countyAddress}</div>}
       </TD>
-      <TD data-label="Permit" nums className="whitespace-nowrap align-middle">{dayText(row.issuedDate)}</TD>
-      <TD data-label="Status" className="align-middle">{row.status || "Not listed"}</TD>
-      <TD data-label="Pool builder" className="align-middle">{row.builder || "Not listed"}</TD>
-      <TD data-label="Booked" className="align-middle">{row.booked.join(", ") || "Nothing booked"}</TD>
     </TR>
   );
 }
 
-function Customers({ data }) {
-  if (!data.dataThrough) return <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No permits yet</div>;
-  const count = data.customers.length;
+// The county file covers part of Manatee, so the one line over the list says which part.
+function Customers({ rows }) {
   return (
     <>
-      <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-ui-body text-ink-secondary">
-        <span className="font-medium text-zinc-900">{`${count} ${count === 1 ? "home" : "homes"}`}</span>
-        <span>Last 12 months</span>
-        <span>Unincorporated Manatee</span>
-        <span>{`Through ${dayText(data.dataThrough)}`}</span>
-      </div>
-      {count > 0 && (
+      <div className="mb-3 text-ui-body text-ink-secondary">Unincorporated Manatee, last 12 months</div>
+      {rows.length === 0 ? <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No matches</div> : (
         <Card>
           <CardBody className="p-0">
             <Table aria-label="Customers with a pool permit" layout="records" className="min-[1101px]:min-w-[640px]">
               <THead>
-                <TR><TH>Customer</TH><TH>Address</TH><TH>Permit</TH><TH>Status</TH><TH>Pool builder</TH><TH>Booked</TH></TR>
+                <TR><TH>Customer</TH><TH>Permit</TH><TH>Booked</TH><TH>Address</TH></TR>
               </THead>
-              <TBody>{data.customers.map((row) => <CustomerRow key={row.id} row={row} />)}</TBody>
+              <TBody>{rows.map((row) => <CustomerRow key={row.id} row={row} />)}</TBody>
             </Table>
           </CardBody>
         </Card>
@@ -72,7 +71,7 @@ export default function PoolCustomers() {
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       <KeptRows read={read} what="customers" failed={(why, retry) => <ActionFeedback error onRetry={retry} className="mb-3">{why}</ActionFeedback>}>
-        {read.value && <Customers data={read.value} />}
+        {read.value && <Customers rows={read.value.customers} />}
       </KeptRows>
     </UiSurface>
   );

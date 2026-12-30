@@ -83,13 +83,12 @@ async function customerHomes() {
 
 async function listPoolCustomers({ now = new Date() } = {}) {
   const today = etDateString(now);
-  const [permits, newest, homes] = await Promise.all([
+  const [permits, homes] = await Promise.all([
     db('pool_permit_records')
       .whereBetween('issued_date', [etDateString(addETDays(now, 1 - PERMIT_DAYS)), today])
       .whereRaw("LOWER(COALESCE(record_status, '')) <> 'canceled'")
       .orderBy([{ column: 'issued_date', order: 'desc' }, { column: 'record_id' }])
-      .select('record_id', 'record_status', 'issued_date', 'address_line1', 'zip', 'address_key', 'contractor_name'),
-    db('pool_permit_records').where('issued_date', '<=', today).max({ day: 'issued_date' }).first(),
+      .select('record_id', 'record_status', 'issued_date', 'address_line1', 'zip', 'address_key'),
     customerHomes(),
   ]);
   const matches = matchHomes(homes, permits);
@@ -103,12 +102,11 @@ async function listPoolCustomers({ now = new Date() } = {}) {
     city: home.city || null,
     issuedDate: dateOnlyString(permit.issued_date),
     status: permit.record_status || null,
-    builder: permit.contractor_name || null,
     sure,
     countyAddress: sure ? null : [permit.address_line1, permit.zip].filter(Boolean).join(' '),
     booked: booked.get(home.customer_id) || [],
   })).sort((a, b) => b.issuedDate.localeCompare(a.issuedDate) || a.name.localeCompare(b.name));
-  return { dataThrough: dateOnlyString(newest?.day), customers };
+  return { customers };
 }
 
 module.exports = { listPoolCustomers, matchHomes };
