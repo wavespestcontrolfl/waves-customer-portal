@@ -1,4 +1,5 @@
 const { hasSchedulingIntent, isSmsReaction, customerLikeReaction, isCourtesyOnly, hasRescheduleOrAwayIntent } = require('../services/sms-intent');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 
 describe('SMS intent helpers', () => {
   test('detects scheduling changes and schedule lookups', () => {
@@ -194,7 +195,6 @@ describe('Android emoji tapback shape (no "Reacted")', () => {
 // backtrack cubically — 1600 zero-width joiners then 'x' took ~4.6 s.
 describe('reaction recognizers stay linear on adversarial input', () => {
   const { isQuietSmsReaction, isAffirmativeSmsReaction } = require('../services/sms-intent');
-  const time = (fn) => { const t = process.hrtime.bigint(); const out = fn(); return [out, Number(process.hrtime.bigint() - t) / 1e6]; };
   const units = ['\u200d', '\u200b', '\u200c', '\ufeff', ' ', '\u{1F3FD}', '\ufe0f', '👍', '1\ufe0f\u20e3'];
   const inputs = {
     zwj: '\u200d'.repeat(1600) + 'x',
@@ -208,9 +208,7 @@ describe('reaction recognizers stay linear on adversarial input', () => {
 
   test.each(Object.entries(inputs))('%s returns false quickly', (_name, body) => {
     for (const fn of [isSmsReaction, isQuietSmsReaction, isAffirmativeSmsReaction]) {
-      const [out, ms] = time(() => fn(body));
-      expect(out).toBe(false);
-      expect(ms).toBeLessThan(50);
+      expectCpuUnder(50, () => { expect(fn(body)).toBe(false); });
     }
   });
 

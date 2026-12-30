@@ -3,6 +3,7 @@
  * isolated waves_ib_platform_* database (CI: waves_test). Made-up people only.
  */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const mockModel = jest.fn();
 let mockHour = 14;
 // Every moment of this run counts as the Eastern day it started on, so a run that crosses midnight does not end the requests it made.
@@ -51,7 +52,7 @@ suite('spoken requests wait until the evening (scripted model)', () => {
   async function person(first) {
     const id = crypto.randomUUID();
     made.customers.push(id);
-    await db('customers').insert({ id, first_name: first, last_name: name, phone: `+155507${String(crypto.randomInt(1e5)).padStart(5, '0')}`, address_line1: `${100 + made.customers.length} Example Street`, city: 'Venice', state: 'FL', zip: '34285', active: true });
+    await db('customers').insert({ id, first_name: first, last_name: name, phone: testPhone(), address_line1: `${100 + made.customers.length} Example Street`, city: 'Venice', state: 'FL', zip: '34285', active: true });
     return id;
   }
   async function visit(customerId, date) {
@@ -149,7 +150,7 @@ suite('spoken requests wait until the evening (scripted model)', () => {
 
   test('a text to a number that was said, with no customer, can be reviewed again', async () => {
     // The number has texted the office before, so a reply is allowed.
-    const digits = `555018${String(crypto.randomInt(1e4)).padStart(4, '0')}`;
+    const digits = testPhone().slice(2);
     const [text] = await db('sms_log').insert({ direction: 'inbound', from_phone: `+1${digits}`, to_phone: '+15550100000', message_body: 'Hello' }).returning('id');
     try {
       const { card } = await ask(`Text ${digits} we are on the way`, 'send_sms', { phone: digits, message: 'We are on the way.' });

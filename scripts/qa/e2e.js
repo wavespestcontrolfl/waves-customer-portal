@@ -9,6 +9,7 @@ const { readContext, childEnvironment } = require('../dev/context');
 const { doctor } = require('../dev/doctor');
 const { launchBrowser, evidence, waitForFonts } = require('./browser');
 const { fixtureIdentity, seed, cleanup } = require('./fixtures');
+const { startOfETDay, addETDays } = require('../../server/utils/datetime-et');
 
 // Journeys run in this order and share state through one context object (see ctx in main).
 const journeys = [
@@ -39,6 +40,14 @@ const journeys = [
   // Last: accepting an annual prepay enrolls the saved card in Auto Pay, which earlier journeys' invoices must not see.
   require('./journeys/prepay-at-booking-matches-quoted-total'),
 ];
+
+// The journeys book visits for "today" and look for them there minutes later. A run that would cross midnight in
+// Florida starts just after it instead.
+const LONGEST_RUN_MS = 5 * 60 * 1000;
+function msUntilClearOfMidnight(now = new Date()) {
+  const left = startOfETDay(addETDays(now, 1)).getTime() - now.getTime();
+  return left < LONGEST_RUN_MS ? left + 1000 : 0;
+}
 
 async function main() {
   const context = readContext();
@@ -77,6 +86,7 @@ async function main() {
       });
       if (!fs.existsSync(path.join(context.root, 'client/dist/index.html'))) throw new Error('Frontend QA build did not produce client/dist/index.html.');
     }
+    if (!process.argv.includes('--seed')) await new Promise((resolve) => { setTimeout(resolve, msUntilClearOfMidnight()); });
     fixture = { ...fixtureIdentity(), databaseFingerprint };
     fs.writeFileSync(fixtureFile, JSON.stringify(fixture, null, 2), { mode: 0o600 });
     await seed(db, fixture);

@@ -1,3 +1,4 @@
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const {
   buildDiagnosticReportContract,
   buildWateringPlan,
@@ -735,9 +736,9 @@ describe('lawn diagnostic auto-release ladder', () => {
       `Free of ${'a'.repeat(40)} present`,
       `Free of ${Array(60).fill('word').join(' ')} present`,
     ];
-    const started = Date.now();
-    for (const input of inputs) safeConditionLabel(input, 'high');
-    expect(Date.now() - started).toBeLessThan(200);
+    expectCpuUnder(200, () => {
+      for (const input of inputs) safeConditionLabel(input, 'high');
+    });
   });
 
   test.each([

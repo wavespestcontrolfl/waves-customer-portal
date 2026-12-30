@@ -53,6 +53,7 @@ jest.mock('../services/email-template-library', () => ({
 jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 // The literal line below is the marker the CI "DB-gated suites" step greps for to discover and run this file.
@@ -86,7 +87,7 @@ async function seed({ data = termiteData(), visit = {} } = {}) {
   const { etDateString } = require('../utils/datetime-et');
   const f = { customerId: randomUUID(), techId: randomUUID(), estimateId: randomUUID(), pmId: randomUUID(), rootId: randomUUID(), childId: randomUUID() };
   await mockPg('customers').insert({
-    id: f.customerId, first_name: 'Fixture', last_name: 'Termite', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+    id: f.customerId, first_name: 'Fixture', last_name: 'Termite', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', billing_mode: 'per_application',
     autopay_enabled: true, active: true,
   });

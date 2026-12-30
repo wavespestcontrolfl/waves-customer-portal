@@ -10,6 +10,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/apns', () => ({ ...jest.requireActual('../services/apns'), send: jest.fn(async () => ({ ok: true })) }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const db = require('../models/db');
 const apns = require('../services/apns');
 const logger = require('../services/logger');
@@ -108,7 +109,7 @@ describeDb('handled alerts leave the iPhone screen', () => {
     const minutesAgo = (m) => new Date(Date.now() - m * 60000);
     const phones = [];
     const card = async () => {
-      const [customer, phone] = [randomUUID(), `+1941${String(Math.random()).slice(2, 9)}`];
+      const [customer, phone] = [randomUUID(), testPhone()];
       customers.push(customer);
       phones.push(phone);
       await db('customers').insert({ id: customer, first_name: 'Tom', last_name: 'Placeholder', phone });
@@ -155,7 +156,7 @@ describeDb('handled alerts leave the iPhone screen', () => {
     const tech = await makePhone();
     const [customer, visit] = [randomUUID(), randomUUID()];
     customers.push(customer);
-    await db('customers').insert({ id: customer, first_name: 'Tom', last_name: 'Placeholder', phone: `+1941${String(Math.random()).slice(2, 9)}` });
+    await db('customers').insert({ id: customer, first_name: 'Tom', last_name: 'Placeholder', phone: testPhone() });
     await db('scheduled_services').insert({
       id: visit, technician_id: tech, customer_id: customer, scheduled_date: etDateString(new Date()), service_type: 'Fixture Pest', status: 'on_site', arrived_at: new Date(),
     });

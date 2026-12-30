@@ -53,6 +53,7 @@ jest.mock('../services/email-template-library', () => ({
 jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), pullAskAfterHeldReport: jest.fn(async () => ({ pulled: 0 })), heldReportReplayChannel: jest.fn(() => undefined), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 const connection = process.env.COLLECTION_HOLD_TEST_DATABASE_URL || process.env.REPAIR_TEST_DATABASE_URL;
@@ -91,7 +92,7 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
   async function seed(prices = [100, 60.5, 40]) {
     f = { customerId: randomUUID(), techId: randomUUID(), catalogId: randomUUID(), jobs: prices.map(() => randomUUID()), homes: [randomUUID(), randomUUID()] };
     const type = `Fixture General Pest Control ${f.catalogId.slice(0, 8)}`;
-    await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Linked', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+    await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Linked', phone: testPhone(),
       email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false, billing_mode: 'per_application' });
     await mockPg('customer_properties').insert(f.homes.map((id, i) => ({ id, customer_id: f.customerId, address_line1: ['12 Test Palm Ave', '48 Test Shell St'][i], city: 'Bradenton', state: 'FL', zip: '34208', active: true, is_primary: i === 0 })));
     await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });

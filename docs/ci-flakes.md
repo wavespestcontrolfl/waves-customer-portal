@@ -1,0 +1,32 @@
+# Tests that fail by chance
+
+A scheduled task runs once a week. It finds the tests that failed by chance in CI and fixes the cause of each one.
+
+## Find them
+
+`node scripts/ci-flakes.js` reads the last 8 days (give a number for more). It counts a failure as chance in two cases: the same commit passed on another try, or a test failed on `main` but not in the `main` runs before and after it. Check the second kind yourself, because a quick repair of a real break looks the same.
+
+Read the whole failure with `gh api repos/wavespestcontrolfl/waves-customer-portal/actions/jobs/<job id>/logs`. Then see whether a merge after that date already fixed it.
+
+## Fix the cause
+
+1. Say why it failed, from the log and the code. Make it fail on purpose first (the hour, the slow machine, the unlucky number). Then fix it and show that it passes.
+2. Look for the same mistake in the other tests and fix them all.
+3. Sometimes the test is right and the app has the race. Fix the app.
+4. Never skip a test, run it again until it passes, or only raise a limit. Never loosen what it checks.
+5. If you cannot find the cause, say so and give the job number. Do not guess.
+
+## The usual causes
+
+| What happens | What to do |
+| --- | --- |
+| A random ID, hash or time holds the digits the test says must not appear | `withoutIds()` in `server/tests/helpers/without-ids.js` |
+| A made-up phone number belongs to another test's customer | `testPhone()` in `server/tests/helpers/test-phone.js` (`test-phone.test.js` stops new random ones) |
+| The test passes by day and fails in the evening, at midnight or at a month's end | Hold the clock at a fixed time, or work out both sides from the same Eastern date |
+| A speed limit fails on a busy machine | `expectCpuUnder()` in `server/tests/helpers/cpu-cost.js` measures the work, not the wait |
+| A fixed sleep is too short | Wait for the thing itself, or stop the clock and move it |
+| A check runs one render too early | `findBy` or `waitFor`, and wait for a button to be enabled before the click |
+| All tests pass and the job is red | Work was still running when a file ended. `no-internet.js`, `finish-background-work.js` and `client/src/test-setup.js` stop most of it. Fake the service that started it |
+| A row or lock from another test, or from Postgres' own cleaning, is in the way | Read only the rows the test made. Wait for the lock to be held, not for time to pass |
+
+A pull request that breaks after another one merged is not chance. Leave it out.

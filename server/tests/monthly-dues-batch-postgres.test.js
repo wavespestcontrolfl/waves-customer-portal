@@ -30,6 +30,7 @@ jest.mock('../services/weather-forecast', () => ({
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const {
   MEMBERSHIP_DUES_LINE_KEY,
   monthlyDuesCollected,
@@ -102,7 +103,7 @@ postgres('Batch monthly dues evidence parity and scaling (PostgreSQL)', () => {
       first_name: 'Dues',
       last_name: `Batch-${id.slice(0, 6)}`,
       email: `${id}@example.invalid`,
-      phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`,
+      phone: testPhone(),
       address_line1: '200 Dues Way',
       city: 'Sarasota',
       state: 'FL',

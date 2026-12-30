@@ -39,6 +39,7 @@ jest.mock('../services/sendgrid-mail', () => ({
 }));
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 jest.setTimeout(30000);
 
@@ -73,7 +74,7 @@ run('dispute hold at the dunning send boundaries (postgres)', () => {
 
   async function newCustomer() {
     const [row] = await db('customers').insert({
-      first_name: 'Synthetic', last_name: 'Dunningtest', phone: `+1555${Math.floor(1000000 + Math.random() * 8999999)}`,
+      first_name: 'Synthetic', last_name: 'Dunningtest', phone: testPhone(),
       email: `${randomUUID()}@example.invalid`,
     }).returning('id');
     customers.push(row.id);

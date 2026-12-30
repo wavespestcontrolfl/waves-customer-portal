@@ -1,4 +1,5 @@
 const protocols = require('../config/protocols.json');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const { matchServiceProtocol, followupVisitMatch } = require('../services/protocol-matcher');
 
 function match(serviceType) {
@@ -507,9 +508,7 @@ describe('a later stage named anywhere in a flea, cockroach or bed bug name', ()
   });
 
   test('a long free-text name is read in bounded time', () => {
-    const started = Date.now();
-    expect(stage(`Flea Control Service with ${'a'.repeat(5000)} ${'b '.repeat(3000)}`)).toEqual(['flea', 1, 'flea_service']);
-    expect(Date.now() - started).toBeLessThan(500);
+    expectCpuUnder(500, () => { expect(stage(`Flea Control Service with ${'a'.repeat(5000)} ${'b '.repeat(3000)}`)).toEqual(['flea', 1, 'flea_service']); });
   });
 
   test('a heat name keeps its scope review, and other programs are not read for stage words', () => {

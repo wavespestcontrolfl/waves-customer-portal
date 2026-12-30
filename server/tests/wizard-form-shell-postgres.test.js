@@ -22,6 +22,7 @@ jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const {
   newerWizardQuote, onlyUntouchedWebFormShellsOpen, systemWriteFields, writeFormDraft,
 } = require('../services/estimate-automation-duplicates');
@@ -71,7 +72,7 @@ postgres('untouched web-form shell drafts and the quote wizard (live Postgres)',
   // random +1941555NNNN numbers, and this rule reads every open estimate of a phone.
   async function freshPhone() {
     for (let attempt = 0; attempt < 50; attempt += 1) {
-      const candidate = `941555${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`;
+      const candidate = testPhone().slice(2);
       const used = await trx('estimates')
         .whereRaw("right(regexp_replace(coalesce(customer_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [candidate])
         .first('id');

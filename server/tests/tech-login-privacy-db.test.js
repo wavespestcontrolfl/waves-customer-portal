@@ -7,6 +7,7 @@
  * the 404 wiring, the account-deleted push) is tech-login-privacy.test.js.
  */
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // Read when the gate map loads, so it is set before any require.
 process.env.GATE_CALL_COMMITMENTS = 'true';
@@ -63,8 +64,8 @@ maybeDescribe('technician login privacy (live Postgres)', () => {
     ]);
     made.staff.push(ids.techA, ids.techB, ids.admin);
     await db('customers').insert([
-      { id: customer.a, first_name: `${RUN}A`, last_name: 'Example', phone: `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}` },
-      { id: customer.b, first_name: `${RUN}B`, last_name: 'Example', phone: `+1941556${String(Math.floor(Math.random() * 9000) + 1000)}` },
+      { id: customer.a, first_name: `${RUN}A`, last_name: 'Example', phone: testPhone() },
+      { id: customer.b, first_name: `${RUN}B`, last_name: 'Example', phone: testPhone() },
     ]);
     made.customers.push(customer.a, customer.b);
     // Tech A services customer A; tech B services customer B.

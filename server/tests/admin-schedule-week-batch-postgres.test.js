@@ -29,6 +29,7 @@ jest.mock('../services/weather-forecast', () => ({
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 function parseDisposableConnection(connectionString) {
   const url = new URL(connectionString);
@@ -97,7 +98,7 @@ postgres('GET /api/admin/schedule/week week-wide batching (PostgreSQL)', () => {
       first_name: 'Week',
       last_name: `Test-${id.slice(0, 6)}`,
       email: `${id}@example.invalid`,
-      phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`,
+      phone: testPhone(),
       address_line1: '100 Week St',
       city: 'Sarasota',
       state: 'FL',

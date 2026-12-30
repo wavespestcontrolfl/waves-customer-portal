@@ -17,6 +17,7 @@ jest.mock('../middleware/admin-auth', () => ({
 
 const crypto = require('crypto');
 const express = require('express');
+const { withoutIds } = require('./helpers/without-ids');
 const { technicianMayReach } = require('../middleware/technician-scope');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -127,7 +128,7 @@ describeDb('asks for something not listed', () => {
     expect([await badge('matt'), await badge('office')]).toEqual([before[0], before[1] - 1]);
     const seen = await call('matt', 'GET', '/inventory/restock-requests?status=all&includeUsual=1');
     expect(seen.body.itemAsks.map((row) => row.id)).toContain(id);
-    expect(JSON.stringify(seen.body.itemAsks)).not.toMatch(/price|store|deciding|1347/i);
+    expect(withoutIds(seen.body.itemAsks)).not.toMatch(/price|store|deciding|1347/i);
     const own = await ask('office', { price: '45.99', storeUrl: '', deciding: 'true' });
     expect(await mine('office', own.body.id)).toMatchObject({ priceCents: 4599, storeUrl: null, deciding: true });
   });
@@ -198,7 +199,7 @@ describeDb('asks for something not listed', () => {
     expect(await mine('office', id)).toMatchObject({ onFile: { name, hidden: true } });
     const seen = await call('matt', 'GET', '/inventory/restock-requests?status=all&includeUsual=1');
     expect(JSON.stringify([created.body, seen.body])).not.toContain('Secret');
-    expect(JSON.stringify(seen.body.itemAsks)).not.toMatch(/onFile|hidden|added/);
+    expect(withoutIds(seen.body.itemAsks)).not.toMatch(/onFile|hidden|added/);
   });
 
   test('the first answer stands, closes the alert, and the asker sees it', async () => {

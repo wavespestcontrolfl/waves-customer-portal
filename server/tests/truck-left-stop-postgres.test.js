@@ -20,6 +20,7 @@ jest.mock('../services/push-notifications', () => ({
 }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const PushService = require('../services/push-notifications');
@@ -53,7 +54,7 @@ describeDb('the truck left a stop still marked On site', () => {
   const makeVisit = async (technicianId, extra = {}) => {
     const customerId = randomUUID();
     customerIds.push(customerId);
-    await db('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Placeholder', phone: `+1941${String(Math.random()).slice(2, 9)}`, latitude: STOP.lat, longitude: STOP.lng });
+    await db('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Placeholder', phone: testPhone(), latitude: STOP.lat, longitude: STOP.lng });
     const id = randomUUID();
     await db('scheduled_services').insert({
       id, technician_id: technicianId, customer_id: customerId, scheduled_date: etDateString(new Date(now)), service_type: 'Fixture Pest', status: 'on_site',

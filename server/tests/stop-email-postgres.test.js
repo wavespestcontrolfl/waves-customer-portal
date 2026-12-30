@@ -21,6 +21,7 @@ jest.mock('../services/service-report/dynamic-context', () => ({
 }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 const { etDateString } = require('../utils/datetime-et');
 const sendgrid = require('../services/sendgrid-mail');
@@ -57,7 +58,7 @@ let kindOf;
 
 async function seed(kinds) {
   const f = { customerId: randomUUID(), tech: randomUUID(), visits: {}, records: {}, email: `${randomUUID()}@example.invalid` };
-  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Stop', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`, email: f.email, property_type: 'residential' });
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Stop', phone: testPhone(), email: f.email, property_type: 'residential' });
   await mockPg('technicians').insert({ id: f.tech, name: 'Fixture Technician', role: 'technician', active: true });
   const [home] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('id');
   for (const [i, kind] of kinds.entries()) {

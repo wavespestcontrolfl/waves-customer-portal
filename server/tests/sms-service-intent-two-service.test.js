@@ -7,6 +7,7 @@ jest.mock('../services/llm/call', () => ({ dispatchWithFallback: (...args) => mo
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const { classifyServiceIntent } = require('../services/sms-service-intent');
+const { expectAsyncCpuUnder } = require('./helpers/cpu-cost');
 
 beforeEach(() => {
   mockDispatch.mockReset();
@@ -127,9 +128,7 @@ describe('a long reply cannot stall the event loop', () => {
     // Before, each separator had two ways to match and the regex tried them
     // all: this 147-character reply took several seconds.
     const body = `pest and lawn${' please both'.repeat(11)} x`;
-    const startedAt = Date.now();
-    await classifyServiceIntent(body);
-    expect(Date.now() - startedAt).toBeLessThan(250);
+    await expectAsyncCpuUnder(250, () => { mockDispatch.mockClear(); return classifyServiceIntent(body); });
     expect(mockDispatch).toHaveBeenCalledTimes(1);
   });
 });

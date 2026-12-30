@@ -8,6 +8,7 @@
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const mockSendCustomerMessage = jest.fn();
 jest.mock('../models/db', () => {
@@ -67,7 +68,7 @@ postgres('scheduled text link check at send time (real PostgreSQL)', () => {
   const tag = () => randomUUID().replace(/-/g, '').slice(0, 20);
   async function customer(over = {}) {
     const id = randomUUID();
-    const phone = `+1202555${String(Math.floor(1000 + Math.random() * 8999))}`;
+    const phone = testPhone();
     await database('customers').insert({ id, first_name: 'Fixture', last_name: 'Scheduled', phone, email: `${id}@example.invalid`, property_type: 'residential', ...over });
     customerIds.push(id);
     return { id, phone };

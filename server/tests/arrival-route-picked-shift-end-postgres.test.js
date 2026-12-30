@@ -15,6 +15,7 @@ const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 jest.setTimeout(60000);
 
@@ -74,7 +75,7 @@ postgres('the route check holds a picked block to the shift end (real Postgres)'
     occupancy = require('../services/scheduling/occupancy');
     await db('customers').insert({
       id: made.customerId, first_name: 'Synthetic', last_name: 'ShiftEnd', active: true,
-      email: `synthetic-shift-end-${made.customerId}@example.invalid`, phone: `+1941555${String(1000 + Math.floor(Math.random() * 9000))}`,
+      email: `synthetic-shift-end-${made.customerId}@example.invalid`, phone: testPhone(),
     });
   });
 

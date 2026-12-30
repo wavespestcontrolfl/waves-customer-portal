@@ -8,6 +8,7 @@
 // The new-lead re-alert pass (new-lead-reminder.js) is not this suite's subject. It has no gate, so the sweep run here in
 // office hours would judge, stamp and push every open lead bell in the connected database. Its own suite
 // (new-lead-reminder-postgres.test.js) runs it inside rolled-back transactions with the push mocked.
+const { testPhone } = require('./helpers/test-phone');
 jest.mock('../services/new-lead-reminder', () => ({ runNewLeadReminder: jest.fn(async () => ({ skipped: true, reason: 'not_this_suite' })) }));
 process.env.GATE_CALL_COMMITMENTS = 'true';
 const SKIP = !process.env.DATABASE_URL;
@@ -38,7 +39,7 @@ maybeDescribe('phone-matched alert and promise rules (live Postgres)', () => {
     made[table].push(r.id);
     return r;
   };
-  const phoneOf = () => `+1555${String(Date.now()).slice(-4)}${String((seq += 1) % 1000).padStart(3, '0')}`;
+  const phoneOf = () => testPhone();
 
   describe('promises on vendor, spam and applicant calls', () => {
     const promiseOn = async (callExtra) => {

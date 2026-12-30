@@ -20,6 +20,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // The first test cold-loads the whole payment writer (invoice, Stripe, follow-up services).
 jest.setTimeout(60000);
@@ -74,7 +75,7 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
 
   async function makeInvoice(over = {}) {
     const [customer] = await database('customers')
-      .insert({ first_name: 'Synthetic', last_name: 'Undo', phone: `+1555555${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}`.slice(0, 12) })
+      .insert({ first_name: 'Synthetic', last_name: 'Undo', phone: testPhone() })
       .returning('id');
     customerIds.push(customer.id);
     const [invoice] = await database('invoices').insert({

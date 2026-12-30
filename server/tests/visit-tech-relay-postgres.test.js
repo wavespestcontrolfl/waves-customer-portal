@@ -16,6 +16,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn(async () => ({ sent: 1 })) }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 
 jest.setTimeout(60000);
@@ -58,7 +59,7 @@ postgres('visit tech relay (real Postgres)', () => {
   // already has would fail these cases by chance.
   async function freshPhone() {
     for (;;) {
-      const digits = `202555${Math.floor(1000 + Math.random() * 9000)}`;
+      const digits = testPhone().slice(2);
       const held = await db('customers').where((q) => KNOWN_CALLER_PHONE_COLS.forEach((col) => {
         q.orWhereRaw("regexp_replace(COALESCE(??, ''), '[^0-9]', '', 'g') LIKE ?", [col, `%${digits}`]);
       })).first('id');

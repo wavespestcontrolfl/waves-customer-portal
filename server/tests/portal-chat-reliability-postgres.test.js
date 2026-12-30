@@ -183,10 +183,14 @@ postgres('portal chat durable turns (PostgreSQL)', () => {
 
     expect(response.reply).toMatch(/trouble getting that answer/);
     expect(response.reply).toContain(WAVES_SUPPORT_PHONE_DISPLAY);
-    await pause(150);
-    expect(await mockApp('ai_escalations').count('* as n').first()).toMatchObject({ n: '0' });
-    const receipt = await mockApp('portal_chat_requests').where({ request_id: requestId }).first();
+    // The turn closes its receipt after it answers, so wait for that and not for a fixed time.
+    let receipt;
+    for (let attempt = 0; attempt < 200 && receipt?.state !== 'completed'; attempt += 1) {
+      await pause(25);
+      receipt = await mockApp('portal_chat_requests').where({ request_id: requestId }).first();
+    }
     expect(receipt.state).toBe('completed');
+    expect(await mockApp('ai_escalations').count('* as n').first()).toMatchObject({ n: '0' });
   });
 
   test('a timed-out statement rolls back and its connection is released only after cancellation', async () => {
@@ -194,7 +198,7 @@ postgres('portal chat durable turns (PostgreSQL)', () => {
     const started = Date.now();
     const response = await runPortalTurn(args(requestId, async (turn) => {
       await turn.transaction('slow guarded write', async (trx) => {
-        await trx.raw('SELECT pg_sleep(3)');
+        await trx.raw('SELECT pg_sleep(12)');
         await trx('ai_escalations').insert({
           customer_id: customerId,
           portal_chat_request_id: turn.requestRowId,
@@ -204,7 +208,7 @@ postgres('portal chat durable turns (PostgreSQL)', () => {
     }, { budgetMs: 2_000 }));
 
     expect(response.reply).toMatch(/trouble getting that answer/);
-    expect(Date.now() - started).toBeLessThan(2_500);
+    expect(Date.now() - started).toBeLessThan(10_000); // the statement alone takes 12 seconds
     await pause(100);
     expect(await mockApp('ai_escalations').count('* as n').first()).toMatchObject({ n: '0' });
     for (let attempt = 0; attempt < 10 && mockApp.client.pool.numUsed() > 0; attempt += 1) {

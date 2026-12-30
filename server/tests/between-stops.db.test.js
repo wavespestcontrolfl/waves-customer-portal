@@ -2,6 +2,7 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
@@ -33,7 +34,7 @@ describeDb('list between stops', () => {
   beforeAll(async () => {
     process.env.GATE_OFFICE_CHAT = 'true';
     [tech] = await db('technicians').insert({ name: `Sam ${tag}`, role: 'technician', email: `${tag}@staff.test`, active: true }).returning('*');
-    [customer] = await db('customers').insert({ first_name: 'Robin', last_name: 'Sample', phone: `+1941555${String(Date.now()).slice(-4)}` }).returning('*');
+    [customer] = await db('customers').insert({ first_name: 'Robin', last_name: 'Sample', phone: testPhone() }).returning('*');
   });
   afterAll(async () => {
     if (gate === undefined) delete process.env.GATE_OFFICE_CHAT; else process.env.GATE_OFFICE_CHAT = gate;

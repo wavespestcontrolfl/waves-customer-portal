@@ -3,6 +3,7 @@
  * waves_ib_platform_* database (CI: waves_test). Made-up people only.
  */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const mockModel = jest.fn();
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -37,7 +38,7 @@ suite('spoken commands, short path (scripted model)', () => {
   async function customer(first, last) {
     const id = crypto.randomUUID();
     made.customers.push(id);
-    await db('customers').insert({ id, first_name: first, last_name: last, phone: `+155504${String(Math.floor(Math.random() * 1e5)).padStart(5, '0')}`, address_line1: `${100 + made.customers.length} Example Street`, city: 'Bradenton', state: 'FL', zip: '34202', active: true });
+    await db('customers').insert({ id, first_name: first, last_name: last, phone: testPhone(), address_line1: `${100 + made.customers.length} Example Street`, city: 'Bradenton', state: 'FL', zip: '34202', active: true });
     return id;
   }
   async function visit(customerId, date, service = 'Quarterly Pest Control Service') {

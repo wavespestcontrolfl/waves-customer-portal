@@ -1,4 +1,5 @@
 // Opt-in: real two-connection PostgreSQL pool, synthetic rows, mocked transport.
+const { testPhone } = require('./helpers/test-phone');
 const run = process.env.CALLBACK_BRIDGE_POSTGRES === '1' ? describe : describe.skip;
 jest.setTimeout(30000);
 jest.mock('../models/db', () => jest.fn());
@@ -13,12 +14,12 @@ jest.mock('twilio', () => Object.assign(
 ));
 
 run('callback bridge on PostgreSQL', () => {
-  const { randomUUID, randomBytes, randomInt } = require('node:crypto');
+  const { randomUUID, randomBytes } = require('node:crypto');
   const db = require('../models/db');
   const numbers = require('../config/twilio-numbers');
   const gates = require('../config/feature-gates').gates;
   const phone = '+15555550176', cell = '+15555550177';
-  const from = `+1555555${randomInt(1000, 10000)}`;
+  const from = testPhone();
   const claimKey = () => `callback-card-bridge:${phone}`;
   const callIds = [], commitmentIds = [];
   let conn, handler, customerId, staffId, originalGates, originalFrom;

@@ -21,6 +21,7 @@ jest.mock('../utils/datetime-et', () => {
 });
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // A private clone or CI's own database only: it books visits and signs in fixture phones.
 if (!SKIP) {
@@ -65,7 +66,7 @@ describeDb('technician alerts off', () => {
     const id = randomUUID();
     customerIds.push(customerId);
     visitIds.push(id);
-    await db('customers').insert({ id: customerId, first_name: 'Fixture', last_name: last, phone: `+1941${String(Math.random()).slice(2, 9)}`, address_line1: '100 Test Lane' });
+    await db('customers').insert({ id: customerId, first_name: 'Fixture', last_name: last, phone: testPhone(), address_line1: '100 Test Lane' });
     await db('scheduled_services').insert({
       id, customer_id: customerId, technician_id: technicianId, scheduled_date: date, status: 'confirmed', service_type: 'Fixture Pest', window_start: '09:00', window_end: '11:00',
     });

@@ -28,6 +28,7 @@ jest.mock('@aws-sdk/client-s3', () => {
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn() }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 const episodes = require('../services/admin-alert-episodes');
 const store = require('../services/bid-kit-store');
@@ -77,7 +78,7 @@ describeDb('Bid kit Product List sync (PostgreSQL)', () => {
   let visits;
   const visit = async (daysAgo) => {
     if (!customerId) {
-      customerId = (await mockPg('customers').insert({ first_name: 'Fixture', last_name: 'Customer', phone: `+1555${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}` }).returning('id'))[0].id;
+      customerId = (await mockPg('customers').insert({ first_name: 'Fixture', last_name: 'Customer', phone: testPhone() }).returning('id'))[0].id;
     }
     if (!visits.has(daysAgo)) {
       visits.set(daysAgo, (await mockPg('service_records').insert({
@@ -150,7 +151,7 @@ describeDb('Bid kit Product List sync (PostgreSQL)', () => {
     const [first, ...rest] = INTERNAL_TEST_CUSTOMERS[0].split(' ');
     // The list is kept lowercase; the record's own capitals must not matter.
     const dummy = (await mockPg('customers').insert({
-      first_name: first.toUpperCase(), last_name: rest.join(' '), phone: `+1555${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`,
+      first_name: first.toUpperCase(), last_name: rest.join(' '), phone: testPhone(),
     }).returning('id'))[0].id;
     const dummyVisit = (await mockPg('service_records').insert({
       customer_id: dummy, service_type: 'Fixture visit', service_date: mockPg.raw("(now() AT TIME ZONE 'America/New_York')::date - 10"),

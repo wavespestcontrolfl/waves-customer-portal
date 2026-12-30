@@ -14,6 +14,7 @@
  *      immediately invalidate stamps and preserve 100% behavioral parity.
  */
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const knexLib = require('knex');
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -91,7 +92,7 @@ describePg('Wave 4B access-code receipt verification stamps (PostgreSQL)', () =>
       id,
       first_name: 'Stamp',
       last_name: 'Customer',
-      phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`,
+      phone: testPhone(),
       email: `${RUN}-${id.slice(0, 8)}@example.invalid`,
       ...extra,
     });

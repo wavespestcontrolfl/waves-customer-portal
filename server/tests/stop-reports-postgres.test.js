@@ -52,6 +52,7 @@ jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(asyn
 
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString } = require('../utils/datetime-et');
 const { randomUUID } = require('crypto');
 
@@ -92,7 +93,7 @@ const KINDS = {
 
 async function seedStop(kinds, over = {}) {
   const f = { customerId: randomUUID(), techs: [randomUUID(), randomUUID()], ids: {} };
-  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Stop', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Stop', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false });
   const homes = [];
   for (const line of ['100 Fixture Street', '200 Fixture Street']) {

@@ -14,6 +14,7 @@ jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => ({ id: 'n1' })) }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { dispatchWithFallback } = require('../services/llm/call');
 const NotificationService = require('../services/notification-service');
 const numbers = require('../config/twilio-numbers');
@@ -366,7 +367,7 @@ postgres('text-thread lead reader', () => {
     const customer = async (extra = {}) => {
       const id = randomUUID();
       await trx('customers').insert({
-        id, first_name: 'Robin', last_name: 'Sampleton', phone: `+1239555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+        id, first_name: 'Robin', last_name: 'Sampleton', phone: testPhone(),
         email: `${id}@example.invalid`, address_line1: '7100 Placeholder Loop', city: 'Example City', zip: '34000',
         active: true, pipeline_stage: 'active_customer', ...extra,
       });

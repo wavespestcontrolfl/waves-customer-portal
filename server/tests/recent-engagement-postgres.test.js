@@ -10,7 +10,8 @@ jest.mock('../services/messaging/send-window', () => ({
 }));
 jest.mock('../services/twilio', () => ({ sendSMS: jest.fn() }));
 
-const { randomInt, randomUUID } = require('crypto');
+const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 process.env.JWT_SECRET ||= 'test-only-secret';
 const db = require('../models/db');
 const gates = require('../config/feature-gates').gates;
@@ -21,7 +22,7 @@ const { contactSenderOf } = require('../services/service-contact-events');
 
 jest.setTimeout(60000);
 // A number per run: the lookup is by number, and other suites share this database.
-const PHONE = `+1941${randomInt(2000000, 9999998)}`;
+const PHONE = testPhone();
 const SPOUSE = `+1941${Number(PHONE.slice(5)) + 1}`;
 const EMAIL = 'sample.customer@example.com';
 const hoursAgo = (h) => new Date(Date.now() - h * 60 * 60 * 1000);

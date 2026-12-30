@@ -1,5 +1,6 @@
 const SKIP = !process.env.DATABASE_URL;
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { createLawnVisitDb } = require('./helpers/lawn-visit-db');
 const { reviewRun, loadRun } = require('../services/lawn-visit-runs');
 const { NO_OBSERVATIONS } = require('../services/lawn-visit-customer-copy');
@@ -18,7 +19,7 @@ const finding = (finding_id) => ({ finding_id, name: 'Weed pressure', label: 'we
 
   async function seed(reconciliation = { published_observations: NO_OBSERVATIONS }) {
     const customerId = randomUUID();
-    await db.knex('customers').insert({ id: customerId, first_name: 'Review fixture', phone: `+1555${String(parseInt(customerId.slice(0, 6), 16) % 10000000).padStart(7, '0')}` });
+    await db.knex('customers').insert({ id: customerId, first_name: 'Review fixture', phone: testPhone() });
     const [assessment] = await db.knex('lawn_assessments').insert({ customer_id: customerId, service_date: etDateString(), observations: NO_OBSERVATIONS }).returning('*');
     const [run] = await db.knex('lawn_assessment_runs').insert({
       assessment_id: assessment.id, customer_id: customerId, status: 'complete',

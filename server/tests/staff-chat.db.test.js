@@ -20,6 +20,7 @@ jest.mock('../middleware/admin-auth', () => {
 });
 
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const { technicianMayReach } = require('../middleware/technician-scope');
 
@@ -78,7 +79,7 @@ describeDb('Message office', () => {
       [staff[who]] = await db('technicians').insert({ name: `${who} Tester`, role, email: `${who}-${tag}@staff.test`, active: true }).returning('*');
     }
     process.env.IB_FULL_ACCESS_EMAILS = staff.owner.email;
-    [{ id: customerId }] = await db('customers').insert({ first_name: 'Dana', last_name: 'Sample', phone: `+1941555${String(Date.now()).slice(-4)}` }).returning('id');
+    [{ id: customerId }] = await db('customers').insert({ first_name: 'Dana', last_name: 'Sample', phone: testPhone() }).returning('id');
     [{ id: propertyId }] = await db('customer_properties').insert({ customer_id: customerId }).returning('id');
     [{ id: visitId }] = await db('scheduled_services').insert({
       customer_id: customerId, technician_id: staff.tech.id, scheduled_date: '2030-01-07', service_type: 'Test visit', status: 'pending',

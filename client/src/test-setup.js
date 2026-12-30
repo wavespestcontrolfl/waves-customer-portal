@@ -1,5 +1,19 @@
 // Vitest global setup.
-import { afterEach, beforeAll } from 'vitest';
+import { afterAll, afterEach, beforeAll } from 'vitest';
+
+// A timer a page left running ("Copied" for 1.5 seconds) went off after its test file had ended, found no window, and
+// failed the run with every test green. The last thing each file does is stop the timers it started.
+const startedTimers = new Set();
+for (const name of ['setTimeout', 'setInterval']) {
+  const start = globalThis[name];
+  globalThis[name] = Object.assign((...args) => {
+    const timer = start(...args);
+    startedTimers.add(timer);
+    return timer;
+  }, start);
+}
+const { clearTimeout: stopTimer } = globalThis;
+afterAll(() => { startedTimers.forEach((timer) => stopTimer(timer)); });
 
 beforeAll(async () => {
   const queue = globalThis.__WAVES_TEST_WARMUP__;

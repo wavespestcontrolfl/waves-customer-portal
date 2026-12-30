@@ -60,6 +60,7 @@ jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(asyn
 
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString } = require('../utils/datetime-et');
 const { randomUUID } = require('crypto');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
@@ -87,7 +88,7 @@ const RESERVICE_TYPE = 'Pest Control Re-Service';
 // A free pest re-service (the pest_re_service catalog row) for a customer with a phone.
 async function seedReservice() {
   const f = { customerId: randomUUID(), techId: randomUUID(), serviceId: randomUUID() };
-  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Reservice', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Reservice', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false });
   const [property] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('*');
   await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });
