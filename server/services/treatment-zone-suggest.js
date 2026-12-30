@@ -15,6 +15,8 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { anthropicText, geminiText } = require('./llm/call');
 const logger = require('./logger');
+const { ledgerCall } = require('./llm-dispatch-metrics');
+const { ledgerFetchJson } = require('./llm/ledger-fetch');
 
 let Anthropic = null;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch { /* optional in some test envs */ }
@@ -230,19 +232,14 @@ function orthogonalizePerimeter(points) {
 
 async function geminiSuggest(model, base64Png, prompt) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  const response = await fetch(url, {
+  const data = await ledgerFetchJson('gemini', model, () => fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
     body: JSON.stringify({
       contents: [{ parts: [{ inline_data: { mime_type: 'image/png', data: base64Png } }, { text: prompt }] }],
       generationConfig: { temperature: 0.1, maxOutputTokens: 2048 }, // thinking spend counts against this ceiling (Gemini 3.x)
     }),
-  });
-  if (!response.ok) {
-    logger.warn(`[treatment-zone-suggest] Gemini ${model} HTTP ${response.status}`);
-    return null;
-  }
-  const data = await response.json();
+  }), { laneId: 'treatment_zone' });
   return parseModelJson(geminiText(data));
 }
 
@@ -250,7 +247,7 @@ async function claudeSuggest(base64Png, prompt) {
   if (!Anthropic || !process.env.ANTHROPIC_API_KEY) return null;
   try {
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const response = await anthropic.messages.create({
+    const response = await ledgerCall('anthropic', MODELS.VISION, () => anthropic.messages.create({
       model: MODELS.VISION,
       ...anthropicEffortConfig(MODELS.VISION),
       max_tokens: anthropicMaxTokens(MODELS.VISION, 900),
@@ -261,7 +258,7 @@ async function claudeSuggest(base64Png, prompt) {
           { type: 'text', text: prompt },
         ],
       }],
-    });
+    }), { laneId: 'treatment_zone' });
     return parseModelJson(anthropicText(response));
   } catch (err) {
     logger.warn(`[treatment-zone-suggest] Claude vision failed: ${err.message}`);

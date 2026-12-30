@@ -12,6 +12,7 @@ jest.mock('../services/llm-dispatch-metrics', () => ({
   failCall: jest.fn(),
   recordDispatch: jest.fn(),
   recordedPolicyLabel: jest.fn((policy) => policy?.name || null),
+  ledgerCall: jest.fn((provider, model, fn) => fn()),
 }));
 jest.mock('../services/logger', () => ({
   info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(),

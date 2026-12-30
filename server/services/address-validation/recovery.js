@@ -27,6 +27,7 @@
  */
 
 const logger = require('../logger');
+const { ledgerFetchJson } = require('../llm/ledger-fetch');
 const { validateAddress, STATUSES } = require('./index');
 const { callRouteSpellingRetryLive, sharedAddressResolverMode, sharedAddressResolverLive } = require('../../config/feature-gates');
 const { swflCitiesCorroborate, resolveAddressViaCountyGis } = require('./shared-resolver');
@@ -182,8 +183,9 @@ Transcription errors are PHONETIC — the written words sound like the real stre
 List up to ${MAX_CANDIDATES} plausible real street names (with their suffix, e.g. "Trail", "Drive", "Avenue East") that "${streetName}" could be a mis-hearing of. Include numbered/ordinal streets among the candidates whenever the mis-heard word could plausibly be a spoken number. Order by phonetic closeness. Do NOT include house numbers, cities, or the garbled name itself.
 Return ONLY JSON: {"candidates": ["...", "..."]}`;
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${RECOVERY_MODEL()}:generateContent`,
+    const model = RECOVERY_MODEL();
+    const data = await ledgerFetchJson('gemini', model, () => fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
@@ -193,9 +195,7 @@ Return ONLY JSON: {"candidates": ["...", "..."]}`;
         }),
         signal: AbortSignal.timeout(remainingMs(deadline)),
       }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
+    ), { laneId: 'address_recovery' });
     const text = data?.candidates?.[0]?.content?.parts?.find((p) => p.text)?.text?.trim() || '{}';
     const cleaned = text.replace(/^```json?\n?/i, '').replace(/\n?```$/i, '').trim();
     const parsed = JSON.parse(cleaned);

@@ -32,6 +32,7 @@ const { anthropicText, geminiText, dispatch, rejectCall, openAIVerdict } = requi
 // the published customer_summary (the output is scrubbed again at the public route).
 const { safeConditionLabel, scrubCustomerText, NO_VISIBLE_STRESS_FINDING } = require('./lawn-diagnostic-report');
 const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
+const { ledgerFetchJson } = require('./llm/ledger-fetch');
 const { ISSUE_ROWS } = require('../config/lawn-expectations');
 const { backgroundPrompt } = require('./lawn-assessment-background');
 
@@ -546,17 +547,12 @@ async function perceiveWithGemini(photos, season, background) {
       ...photos.map((photo) => ({ inline_data: { mime_type: photo.mimeType || 'image/jpeg', data: photo.data } })),
       { text: `${PERCEPTION_PROMPT}\n\nReport observations for the ${photos.length} photo(s) above. Season: ${season || 'unknown'}.${backgroundPrompt(background, 'perception')}` },
     ];
-    const resp = await fetch(geminiUrl(LAWN_VISION_MODEL), {
+    const data = await ledgerFetchJson('gemini', LAWN_VISION_MODEL, () => fetch(geminiUrl(LAWN_VISION_MODEL), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
       // Room for a "thinking" Flash model to reason AND emit the observations JSON.
       body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.2, maxOutputTokens: 2048 } }),
-    });
-    if (!resp.ok) {
-      logger.error(`[lawn-diagnostic-prompt] runPerception Gemini ${resp.status}`);
-      return { ok: false, reason: `gemini_${resp.status}` };
-    }
-    const data = await resp.json();
+    }), { laneId: 'lawn_diag_vision' });
     // The shared parser joins every answer part and skips thought parts.
     const text = geminiText(data);
     const parsed = parseLooseJson(text);
@@ -570,7 +566,7 @@ async function perceiveWithGemini(photos, season, background) {
     };
   } catch (err) {
     logger.error(`[lawn-diagnostic-prompt] runPerception failed: ${err.message}`);
-    return { ok: false, reason: 'error' };
+    return { ok: false, reason: err.status ? `gemini_${err.status}` : 'error' };
   }
 }
 

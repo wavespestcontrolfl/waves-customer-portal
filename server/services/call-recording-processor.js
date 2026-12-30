@@ -158,6 +158,7 @@ const { scrubPansDetailed, scrubSegments } = require('../utils/pan-scrub');
 const { buildExtractionPrompt, buildExtractionPromptParts, buildPriorCallBlock, extractionPromptVersion, PROMPT_HASH } = require('./prompts/call-extraction-v1');
 const { appointmentConfirmedRules } = require('./prompts/appointment-confirmed-rules');
 const { dispatchWithFallback } = require('./llm/call');
+const { ledgerFetchJson } = require('./llm/ledger-fetch');
 const { writeLegacyShadowRouteDecision } = require('./call-route-decisions');
 const { stageCustomerFieldCandidates } = require('./call-field-candidates');
 const modelOutputSchema = require('../schemas/call-extraction.model-output.schema.json');
@@ -10125,7 +10126,7 @@ async function labelTranscriptWithOpenAI(transcript, opts = {}) {
   const contactPhone = resolveCallContactPhone(opts.call || {}, opts.contactPhone);
 
   try {
-    const res = await fetch(OPENAI_RESPONSES_API, {
+    const data = await ledgerFetchJson('openai', OPENAI_TRANSCRIPT_LABEL_MODEL, () => fetch(OPENAI_RESPONSES_API, {
       method: 'POST',
       signal: providerTimeoutSignal('transcript_label'),
       headers: {
@@ -10149,15 +10150,7 @@ Rules:
 Transcript:
 ${text}`,
       }),
-    });
-
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      logger.warn(`[call-proc] OpenAI transcript labeling failed: ${res.status} ${errBody.slice(0, 200)}`);
-      return null;
-    }
-
-    const data = await res.json();
+    }), { laneId: 'transcript_label' });
     const labeled = extractOpenAIText(data).trim();
     if (!transcriptHasAgentCallerLabels(labeled)) {
       logger.warn('[call-proc] OpenAI transcript labeling returned no Agent/Caller labels');
@@ -10176,7 +10169,7 @@ ${text}`,
     }
     return labeled;
   } catch (err) {
-    logger.error(`[call-proc] OpenAI transcript labeling error: ${err.message}`);
+    logger.error(`[call-proc] OpenAI transcript labeling error: ${err.message}${err.detail ? ` ${err.detail}` : ''}`);
     return null;
   }
 }
@@ -11279,7 +11272,7 @@ Return ONLY valid JSON.`;
   // One generation attempt: HTTP/timeout failures THROW (the extraction_failed
   // sweep + triage machinery owns those); only the parse verdict is retried.
   const generateOnce = async () => {
-    const res = await fetch(
+    const data = await ledgerFetchJson('gemini', GEMINI_EXTRACTION_V1_MODEL, () => fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_EXTRACTION_V1_MODEL}:generateContent`,
       {
         method: 'POST',
@@ -11293,14 +11286,10 @@ Return ONLY valid JSON.`;
           },
         }),
       }
-    );
-
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      throw new Error(`Gemini HTTP ${res.status}: ${body.slice(0, 240)}`);
-    }
-
-    const data = await res.json();
+    ), { laneId: 'call_extraction_v1' }).catch((err) => {
+      if (err.status) err.message = `Gemini HTTP ${err.status}: ${err.detail}`;
+      throw err;
+    });
     const text = data?.candidates?.[0]?.content?.parts?.find((p) => p.text)?.text?.trim() || '{}';
     // response_mime_type:application/json usually prevents fences, but strip
     // defensively in case the model falls back to markdown.

@@ -12,6 +12,8 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { anthropicText, geminiText } = require('./llm/call');
 const logger = require('./logger');
+const { ledgerCall } = require('./llm-dispatch-metrics');
+const { ledgerFetchJson } = require('./llm/ledger-fetch');
 const db = require('../models/db');
 const photos = require('./photos');
 
@@ -54,7 +56,7 @@ async function callClaudeGaugeOcr(base64Image, mimeType) {
   if (!Anthropic || !process.env.ANTHROPIC_API_KEY) return null;
   try {
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const response = await anthropic.messages.create({
+    const response = await ledgerCall('anthropic', MODELS.VISION, () => anthropic.messages.create({
       model: MODELS.VISION,
       ...anthropicEffortConfig(MODELS.VISION),
       max_tokens: anthropicMaxTokens(MODELS.VISION, 200),
@@ -65,7 +67,7 @@ async function callClaudeGaugeOcr(base64Image, mimeType) {
           { type: 'text', text: GAUGE_OCR_PROMPT },
         ],
       }],
-    });
+    }), { laneId: 'turf_ocr' });
     const parsed = parseGaugeJson(anthropicText(response));
     return { model: 'claude', ...(parsed || { height_in: null, confidence: 0, readable: false }) };
   } catch (err) {
@@ -78,7 +80,7 @@ async function callGeminiGaugeOcr(base64Image, mimeType) {
   if (!GEMINI_KEY) return null;
   try {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_OCR_MODEL}:generateContent`;
-    const response = await fetch(url, {
+    const data = await ledgerFetchJson('gemini', GEMINI_OCR_MODEL, () => fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
       body: JSON.stringify({
@@ -90,9 +92,7 @@ async function callGeminiGaugeOcr(base64Image, mimeType) {
         }],
         generationConfig: { temperature: 0.1, maxOutputTokens: 2048 }, // thinking spend counts against this ceiling (Gemini 3.x)
       }),
-    });
-    if (!response.ok) return null;
-    const data = await response.json();
+    }), { laneId: 'turf_ocr' });
     const parsed = parseGaugeJson(geminiText(data));
     return { model: 'gemini', ...(parsed || { height_in: null, confidence: 0, readable: false }) };
   } catch (err) {
