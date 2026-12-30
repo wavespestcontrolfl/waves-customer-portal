@@ -21,9 +21,16 @@ describeOrSkip('AI credit used up', () => {
     await db('llm_dispatch_log').where({ policy: MARK }).del();
   };
 
-  beforeAll(() => { db = require('../models/db'); });
+  const env = { GATE_LLM_COST_TRACKING: 'true', GATE_LLM_CALL_LEDGER: 'true' };
+  const envBefore = Object.keys(env).map((key) => [key, process.env[key]]);
+
+  beforeAll(() => { Object.assign(process.env, env); db = require('../models/db'); });
   beforeEach(clean);
-  afterAll(async () => { await clean(); await db.destroy(); });
+  afterAll(async () => {
+    envBefore.forEach(([key, value]) => { if (value === undefined) delete process.env[key]; else process.env[key] = value; });
+    await clean();
+    await db.destroy();
+  });
 
   test('rings once, holds while the main key pays, clears on a credit call and rings again', async () => {
     expect(await raiseCreditOut('anthropic', { now: T0 })).toMatchObject({ rang: true });
@@ -39,7 +46,7 @@ describeOrSkip('AI credit used up', () => {
     expect(await settleCreditOut(db, later(120))).toBe(0);
 
     await call(180);
-    expect(await settleCreditOut(db, later(200))).toBe(1);
+    await require('../services/llm-cost').runIntradayLlmCostCheck({ now: later(200), conn: db }); // the hourly job
     expect(await settleCreditOut(db, later(260))).toBe(0);
     expect(await raiseCreditOut('anthropic', { now: later(400) })).toMatchObject({ rang: true });
     expect(await settleCreditOut(db, later(420))).toBe(0); // the call at 180 is older than this ring
