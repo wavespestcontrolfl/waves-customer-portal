@@ -4871,24 +4871,6 @@ export default function TaxPage() {
 
           <MoneySummaryGrid
             items={[
-              worthShowing(d.ytdTaxCollected) && {
-                key: "tax",
-                label: "Tax collected",
-                value: fmtM(d.ytdTaxCollected),
-                sub: d.ytdTaxCollected == null ? "Not recorded" : "This year",
-              },
-              d.expenses?.count > 0 && {
-                key: "expenses",
-                label: "Expenses",
-                value: fmtM(d.expenses?.total),
-                sub: "This year",
-              },
-              d.equipment?.count > 0 && {
-                key: "equipment",
-                label: "Equipment",
-                value: fmtM(d.equipment?.bookValue),
-                sub: "Book value",
-              },
               {
                 key: "ar",
                 label: "Customer invoices",
@@ -4905,6 +4887,24 @@ export default function TaxPage() {
                     </div>
                   ) : null,
                 onClick: () => navigate(UNPAID_INVOICES),
+              },
+              worthShowing(d.ytdTaxCollected) && {
+                key: "tax",
+                label: "Tax collected",
+                value: fmtM(d.ytdTaxCollected),
+                sub: d.ytdTaxCollected == null ? "Not recorded" : "This year",
+              },
+              d.expenses?.count > 0 && {
+                key: "expenses",
+                label: "Expenses",
+                value: fmtM(d.expenses?.total),
+                sub: "This year",
+              },
+              d.equipment?.count > 0 && {
+                key: "equipment",
+                label: "Equipment",
+                value: fmtM(d.equipment?.bookValue),
+                sub: "Not written off",
               },
             ].filter(Boolean)}
           />
