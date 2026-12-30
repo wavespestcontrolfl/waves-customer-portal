@@ -133,7 +133,7 @@ function ShellTopBar({ isTransparent, locked }) {
             hierarchy; absolute positioning keeps the flex layout of the
             in-flow store links + phone CTA unchanged. */}
         <img
-          src="/waves-logo.png"
+          src="/waves-logo-small.png"
           alt="Waves"
           className="waves-shell-logo"
           style={{
