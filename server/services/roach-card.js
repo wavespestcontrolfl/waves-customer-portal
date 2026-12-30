@@ -30,7 +30,7 @@ function productsOf(kind, step) {
   const regulators = kind === 'followup' ? [] : rows.filter(({ perGallon }) => perGallon && !perGallon.amountMax);
   return {
     antapex: { ...pictured(antapex.product), unit: antapex.perGallon.unit, strengths: strengthsOf(antapex.perGallon) },
-    regulators: regulators.map(({ product, perGallon, condition }) => ({ ...pictured(product), amount: perGallon.amount, unit: perGallon.unit, backup: Boolean(condition) })),
+    regulators: regulators.map(({ product, perGallon, sprayVolume, condition }) => ({ ...pictured(product), amount: perGallon.amount, unit: perGallon.unit, sprayVolume, backup: Boolean(condition) })),
     gel: gelOf(rows.find(({ dose }) => dose)),
     sprayVolume: antapex.sprayVolume,
   };

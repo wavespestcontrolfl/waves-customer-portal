@@ -1974,8 +1974,8 @@
             "sprayers": [
               "bg_1_gal"
             ],
-            "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "Same tank as the Antapex. Do not keep the mix overnight",
+            "sprayVolume": "1 gal per 1,500 sq ft",
+            "limit": "Same tank as the Antapex. With Gentrol in it, a gallon covers at least 1,500 sq ft. Do not keep the mix overnight",
             "epa": "2724-351"
           }
         ]
@@ -3844,7 +3844,7 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "German Roach Treatment\nInspect kitchen, baths, hinges, appliance motors, plumbing voids, cabinet seams, food storage\nUse non-repellent crack-and-crevice treatment where label allows\nApply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft",
+        "primary": "German Roach Treatment\nInspect kitchen, baths, hinges, appliance motors, plumbing voids, cabinet seams, food storage\nUse non-repellent crack-and-crevice treatment where label allows\nApply growth regulator as a crack-and-crevice spray, 1 gallon per 1,500 sq ft",
         "secondary": "Vacuum visible clusters before applying, when practical\nBackup growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft\nOptional: apply cockroach gel bait in targeted placements, away from the spray\nOptional: place glue boards and record count/location\nExplain sanitation and follow-up requirements",
         "lineMeta": {
           "Optional: apply cockroach gel bait in targeted placements, away from the spray": {
@@ -3863,7 +3863,7 @@
             ],
             "completionApplicationMethod": "spot_treatment"
           },
-          "Apply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft": {
+          "Apply growth regulator as a crack-and-crevice spray, 1 gallon per 1,500 sq ft": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -3875,7 +3875,7 @@
               "unit": "fl_oz",
               "use": "cockroaches, cracks, crevices and spots",
               "epa": "2724-351",
-              "carrierGalPer1000": 1
+              "carrierGalPer1000": 0.6667
             }
           },
           "Backup growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft": {
@@ -3934,8 +3934,8 @@
             "sprayers": [
               "bg_1_gal"
             ],
-            "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "Same tank as the Antapex. Use the mix within 48 hours",
+            "sprayVolume": "1 gal per 1,500 sq ft",
+            "limit": "Same tank as the Antapex. With Gentrol in it, a gallon covers at least 1,500 sq ft. Use the mix within 48 hours",
             "epa": "2724-351"
           },
           {
