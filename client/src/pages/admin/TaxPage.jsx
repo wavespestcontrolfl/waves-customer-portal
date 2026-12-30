@@ -3074,6 +3074,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState(null);
+  const [editing, setEditing] = useState(null);
   const busyRef = useRef(false);
 
   const load = useCallback(() => {
