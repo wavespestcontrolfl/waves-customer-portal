@@ -33,8 +33,8 @@ export function CaptureButtons({ capture, locked }) {
   if (!capture.enabled) return null;
   return (
     <div className="tech-visit-capture">
-      <div className={capture.video ? 'tech-visit-tile-grid' : 'tech-visit-tile-grid tech-visit-tile-grid--one'}>
-        {capture.video && <Pick label="Video" kind="video" accept="video/mp4,video/quicktime" capture={capture} locked={locked} onFiles={([file]) => capture.addVideo(file)} />}
+      <div className="tech-visit-tile-grid">
+        <Pick label="Video" kind="video" accept="video/mp4,video/quicktime" capture={capture} locked={locked} onFiles={([file]) => capture.addVideo(file)} />
         <Pick label="Photos" kind="photos" accept="image/*" multiple capture={capture} locked={locked} onFiles={capture.addPhotos} />
       </div>
       {capture.error && <ActionFeedback error className="tech-visit-feedback" onRetry={capture.retry || undefined}>{capture.error}</ActionFeedback>}
