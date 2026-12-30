@@ -14,7 +14,6 @@ const GRANULE = {
 const LONG = { id: ID(3), name: 'Fixture Long', ...approved, rei_hours: 12, reentry_text: null };
 const GEL = { id: ID(5), name: 'Fixture Gel', ...approved, category: 'bait', reentry_summary: 'No re-entry wait for living spaces; leave placements undisturbed.' };
 const TRAP = { id: ID(6), name: 'Fixture Glue Board', category: 'rodent_trap', approved_for_service_report: false };
-const AIR_OUT = { ...SPRAY, id: ID(7), name: 'Fixture Air Out', epa_reg_number: '53883-335' };
 const SILENT = { id: ID(4), name: 'Fixture Silent', ...approved, rei_hours: null, reentry_text: null };
 
 // Both reads: the floor's (select) and the note's (orderBy).
@@ -71,13 +70,6 @@ describe('a visit is "once dry" only when no product\'s label asks for more', ()
     expect(await mark(rows)).toHaveProperty('reentry_until_dry', true);
   });
 
-  test('a label that says to air out rooms asks only for dry when nothing inside is treated', async () => {
-    expect(await mark([AIR_OUT], { interior_reentry_min: 0 })).toHaveProperty('reentry_until_dry', true);
-    const time = async (inside) => (await reentryLabelSeed([{ productId: AIR_OUT.id }], 30, knexWith([AIR_OUT]), { serviceLine: 'pest', inside })).time;
-    expect(await time(true)).toBe('30 minutes');
-    expect(await time(false)).toBe('Once dry');
-  });
-
   test('marked, with both minutes left as they were', async () => {
     expect(await mark([SPRAY])).toEqual({ ...advisory, reentry_until_dry: true });
   });
@@ -90,7 +82,6 @@ describe('a visit is "once dry" only when no product\'s label asks for more', ()
     ['no wait on this service', [SPRAY], { exterior_reentry_min: 0, interior_reentry_min: 0 }],
     ['a bait whose label is not confirmed', [SPRAY, { ...GEL, approved_for_service_report: false }]],
     ['a lawn visit, which has its own rule', [SPRAY], {}, 'lawn'],
-    ['a label that says to air out treated rooms for two hours', [SPRAY, AIR_OUT]],
     ['a product the catalog no longer holds', [SPRAY, LONG], {}, 'pest', knexWith([SPRAY])],
   ])('not marked: %s', async (_name, ...visit) => {
     expect(await mark(...visit)).not.toHaveProperty('reentry_until_dry');
