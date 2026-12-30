@@ -4,7 +4,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/components/schedule/ScheduleClientSearch.jsx",
-      "line": 64,
+      "line": 76,
       "handler": "fetchVisits"
     },
     "operation": {
@@ -13,7 +13,7 @@
       "resolution": "literal_or_template"
     },
     "status": "reviewed_unmapped",
-    "reviewedFingerprint": "2hFI-lC9v6g6StbLlDn0hlEcf03PMo0LanJeK-8cbqg",
+    "reviewedFingerprint": "yE9sMPBJsaPj0JWzL03mF38bpUfChcV-_k4O4QwuVJY",
     "tools": [],
     "evidence": [
       "client/src/components/admin/DidYouMean.test.jsx",
@@ -21,7 +21,7 @@
     ],
     "exception": {
       "review": "Schedule client search, moved into fetchVisits and given a page number: exact request reviewed with the screen and database tests listed as evidence.",
-      "reason": "Existing read-only staff schedule search through GET /admin/schedule/list. Show more reads the next page of the same results. It writes nothing. No Intelligence Bar parity is claimed."
+      "reason": "Existing read-only staff schedule search through GET /admin/schedule/list. Show more reads the next page of the same results. It writes nothing. It also asks for names that sound alike, which the screen shows under \"Did you mean\". No Intelligence Bar parity is claimed."
     }
   }
 ]
