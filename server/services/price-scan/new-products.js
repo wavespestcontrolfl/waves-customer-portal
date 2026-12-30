@@ -86,7 +86,7 @@ const COMMON_RE = /^(?:insect|pest|weed|ant|roach|bug|lawn|turf|home|yard|garden
 /** PURE: the first name a shop could sell it under, or null when it only has codes and chemical names. */
 function saleNameOf({ names, ingredients }) {
   const chemicals = words(ingredients.map(({ name }) => name).join(' ')).split(' ');
-  const isBrand = (word) => /^[a-z]{4,}$/.test(word) && !COMMON_RE.test(word) && !chemicals.some((chemical) => chemical.startsWith(word) || word.startsWith(chemical));
+  const isBrand = (word) => /^[a-z]{4,}$/.test(word) && !COMMON_RE.test(word) && !chemicals.some((chemical) => word.startsWith(chemical));
   return names.find((name) => words(name).split(' ').some(isBrand)) || null;
 }
 

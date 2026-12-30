@@ -46,5 +46,6 @@ test.each([
   [{ productname: 'WISDOM (R) TC FLOWABLE' }, 'WISDOM TC FLOWABLE'],
   [{ productname: 'A1111.02', altbrandnames: [{ altbrandname: 'Ternate SC' }] }, 'Ternate SC'],
   [{ productname: 'ZORVEXIN 9.1% FL INSECT CONCENTRATE' }, null], // anybody's
+  [{ productname: 'ZORVEX 9.1SC SELECT' }, 'ZORVEX 9.1SC SELECT'], // a brand cut from the chemical's name
   [{ productname: 'F-2010' }, null],
 ])('the name a shop could sell it under: %j', (fields, name) => { expect(saleNameOf(facts(fields))).toBe(name); });
