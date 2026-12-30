@@ -64,6 +64,8 @@ describe("buildOwnerScorecard", () => {
     expect(row.netCustomers).toMatchObject({ value: "+4", sub: "this month" });
     expect(row.netCustomers.series.map((p) => p.value)).toEqual([4, -1, 4]);
     expect(row.retention).toMatchObject({ label: "Plan revenue kept", value: "88.4%", sub: "last 12 months" });
+    const one = { ...feeds, recurringPlansBridge: { ...feeds.recurringPlansBridge, kept: { pct: 100, customers: 1 } } };
+    expect(byId(buildOwnerScorecard(one).rows).retention.state).toBe("none"); // one plan a year old says nothing
     expect(row.planHousehold).toMatchObject({ value: "$1,043", sub: "a year" });
     expect(row.recurringShare).toMatchObject({ value: "61%", sub: "of revenue · industry 74%" });
     expect(row.grossMargin.sub).toBe("5 of 12 months");

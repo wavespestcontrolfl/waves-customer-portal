@@ -25,7 +25,8 @@ const SNAPSHOT_METRICS = [
   ['response_speed_min', (k) => k.sales?.avgResponseMin],
   // csatAvg is a toFixed(1) string ("8.7") or null — parseFloat it.
   ['csat_avg', (k) => (k.quality?.csatAvg != null ? parseFloat(k.quality.csatAvg) : null)],
-  ['retention_pct', (k) => k.retention?.pct],
+  // Separate key from legacy `retention_pct`, which counted everyone on file: a clean trend, not a step. The target keeps its key.
+  ['plan_customers_kept_pct', (k) => k.retention?.pct],
   ['collection_rate', (k) => k.billing?.collectionRate],
   // Separate key from legacy `autopay_pct` (which tracked all active customers)
   // so recurring-plan autopay starts a clean trend instead of splicing a step-

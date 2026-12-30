@@ -68,7 +68,7 @@ const CORE_KPIS = {
     laborHours: 14,
     activeTechs: 2,
   },
-  retention: { pct: 99.9, lost: 1 },
+  retention: { pct: 99.9, lost: 1, of: 1000 },
   ar: { days: 12, open: 2660, overdueCount: 5 },
   quality: { ratedHighPct: null, csatAvg: null, csatResponses: 0 },
   leaderboard: [],
@@ -517,7 +517,7 @@ describe("DashboardPageV2 sections", () => {
         ...CORE_KPIS,
         momentum: null,
         ar: { days: null, open: null, overdueCount: null },
-        retention: { pct: null, lost: null },
+        retention: { pct: null, lost: null, of: null },
         // 3 techs, so the leaderboard card is live and its failed read shows.
         financial: { ...CORE_KPIS.financial, activeTechs: 3 },
         leaderboard: null,
@@ -548,7 +548,7 @@ describe("DashboardPageV2 sections", () => {
     expect(await screen.findByText("Could not load revenue by city.", {}, { timeout: 20000 })).toBeInTheDocument();
     expect(screen.getByText("Could not load tech leaderboard.")).toBeInTheDocument();
     for (const label of [
-      "Google Reviews", "Call → Booking", "Net Plan Revenue", "Net Customers", "Retention",
+      "Google Reviews", "Call → Booking", "Net Plan Revenue", "Net Customers", "Plan customers kept",
       "Collection Rate", "AR Days", "Autopay Coverage",
     ]) {
       const tile = screen.getAllByText(label).filter((node) => node.tagName !== "H2").map((node) => node.parentElement.textContent)

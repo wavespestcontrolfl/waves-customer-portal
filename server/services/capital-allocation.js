@@ -34,7 +34,7 @@ function round1(n) { return Math.round((Number(n) || 0) * 10) / 10; }
 /**
  * rankCapitalAllocation(attribution, opts)
  * @param {Object} attribution  fetchChannelAttribution output
- *   ({ sources:[{ source, sourceKey, lifetimeValue, adSpend, allInSpend, customers, planCustomers, planLifetimeValue, ... }] })
+ *   ({ sources:[{ source, sourceKey, lifetimeValue, adSpend, allInSpend, customers, planCustomers, planLifetimeValue, planGrossProfit, ... }] })
  * @param {Object} opts.leadsBySource  { '<sourceKey>': leads in the same window }
  * @returns { channels (ranked by profitAfterCost), headline, minConfidentCustomers }
  */
@@ -71,6 +71,8 @@ function rankCapitalAllocation(attribution = {}, { leadsBySource = {}, minConfid
   const paid = channels.filter((c) => spendOf(c) > 0);
   const paidLifetime = paid.reduce((t, c) => t + (Number(c.planLifetimeValue) || 0), 0);
   const paidSpend = paid.reduce((t, c) => t + spendOf(c), 0);
+  const paidSoFar = paid.reduce((t, c) => t + (Number(c.planGrossProfit) || 0), 0);
+  const ads = channels.filter((c) => Number(c.adSpend) > 0);
   const blendedPlanCustomers = paid.reduce((t, c) => t + (Number(c.planCustomers) || 0), 0);
   return {
     channels,
@@ -81,6 +83,10 @@ function rankCapitalAllocation(attribution = {}, { leadsBySource = {}, minConfid
       // First-year profit per paid plan customer, the scorecard's LTV.
       blendedLtv: blendedPlanCustomers > 0 ? Math.round(paidLifetime / blendedPlanCustomers) : null,
       paidSpend: round1(paidSpend),
+      // Beside the forecast: what each marketing dollar brought back so far, and the platform ads alone.
+      backSoFar: paidSpend > 0 ? Math.round((paidSoFar / paidSpend) * 100) / 100 : null,
+      adSpend: round1(ads.reduce((t, c) => t + Number(c.adSpend), 0)),
+      adPlanCustomers: ads.reduce((t, c) => t + (Number(c.planCustomers) || 0), 0),
     },
     minConfidentCustomers,
   };

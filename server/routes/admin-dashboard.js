@@ -565,7 +565,11 @@ async function queryCoreAutopayCoverage() {
 // cancellation (the wind-down clears monthly_rate; recurring-plans-bridge.js reads it this way too).
 const PLAN_RATE_SQL = 'COALESCE(NULLIF(monthly_rate, 0), churn_mrr, 0)';
 
-// Retention — of customers LIVE at the START of the window, how many are STILL live now.
+// On a plan: a live customer with a monthly rate, or one who left with the rate saved at cancellation.
+const ON_PLAN_SQL = "(monthly_rate > 0 OR (pipeline_stage IN ('churned', 'dormant') AND churn_mrr > 0))";
+
+// Who left, of the customers LIVE at the START of the window. The percentage counts plan customers only (owner 2026-12-30):
+// most of the others on file have no visit here and nothing booked, so nobody marks them as gone. `lost` counts everyone, for Net Customers.
 // Cohort = converted before start, not deleted before start, and still active or churned/dormant on/after start.
 async function queryCoreRetention(start) {
   try {
@@ -587,7 +591,8 @@ async function queryCoreRetention(start) {
       });
 
     // A plan sold in the window to a customer from before it is no loss here: queryCoreMomentum counts it on both sides.
-    const planTotals = [db.raw('COUNT(*) as c'), db.raw(`COALESCE(SUM(${PLAN_RATE_SQL}) FILTER (WHERE ${PLAN_SOLD_SQL} < ?), 0) as mrr`, [start])];
+    const planTotals = [db.raw('COUNT(*) as c'), db.raw(`COALESCE(SUM(${PLAN_RATE_SQL}) FILTER (WHERE ${PLAN_SOLD_SQL} < ?), 0) as mrr`, [start]),
+      db.raw(`COUNT(*) FILTER (WHERE ${ON_PLAN_SQL} AND ${PLAN_SOLD_SQL} < ?) as plans`, [start])];
     const baseRow = await cohort().select(planTotals).first();
     const base = parseInt(baseRow?.c || 0);
     const baseMRR = parseFloat(baseRow?.mrr || 0);
@@ -597,11 +602,13 @@ async function queryCoreRetention(start) {
     const retained = parseInt(retainedRow?.c || 0);
     const lost = Math.max(0, base - retained);
     const lostMRR = Math.max(0, baseMRR - parseFloat(retainedRow?.mrr || 0));
-    const retentionPct = base > 0 ? Math.max(0, Math.round((retained / base) * 1000) / 10) : null;
-    return { retentionPct, lost, lostMRR, retentionOk: true };
+    const plans = parseInt(baseRow?.plans || 0);
+    const plansLost = Math.max(0, plans - parseInt(retainedRow?.plans || 0));
+    const retentionPct = plans > 0 ? Math.round(((plans - plansLost) / plans) * 1000) / 10 : null;
+    return { retentionPct, plans, plansLost, lost, lostMRR, retentionOk: true };
   } catch (err) {
     logger.error(`[admin-dashboard] retention failed: ${err.message}`);
-    return { retentionPct: null, lost: null, lostMRR: null, retentionOk: false };
+    return { retentionPct: null, plans: null, plansLost: null, lost: null, lostMRR: null, retentionOk: false };
   }
 }
 
@@ -862,7 +869,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     ]);
     const { collectionRate, collectedCount, issuedCount, collectedTotal, billedTotal, collectionFailed } = collectionState;
     const { autopayPct, autopayCount, customerBase } = autopayState;
-    const { retentionPct, lost, momentum } = retentionMomentumState;
+    const { retentionPct, plans, plansLost, momentum } = retentionMomentumState;
 
     // Run the 3 independent tail KPI queries concurrently under the shared 4-slot pool.
     const [membershipsSold, callBookingState, staleDrafts] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
@@ -955,7 +962,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
         staleDrafts,
         autopayScope: 'recurring_plans',
       },
-      retention: { pct: retentionPct, lost },
+      retention: { pct: retentionPct, lost: plansLost, of: plans },
       momentum,
       leaderboard,
     };

@@ -112,16 +112,17 @@ function planTotal({ months }) {
     ...byMonth(months, (row) => row.monthly, (row) => `${money(row.monthly)} a month in plans`, 'Plan dollars a month')];
 }
 
+const FEW = 5; // the page leaves out a channel, or a year, with fewer plan customers: its average means nothing
+
 function planKept({ kept }) {
   if (kept?.pct == null) return [];
+  if (kept.customers < FEW) return [{ text: `Too early to say: plans that are a year old: ${kept.customers}` }];
   return [
     { text: `Plans a year ago: ${money(kept.monthly)} a month` },
     { text: `Still coming in: ${money(kept.keptMonthly)} a month, ${kept.pct}% of it` },
     { text: `Gone: ${money(kept.monthly - kept.keptMonthly)} a month` },
   ];
 }
-
-const FEW = 5; // the page leaves out a channel with fewer plan customers: its average means nothing
 const plansOf = (row) => row.planCustomers || 0;
 const channelFacts = (rows, amount, text) => ranked(rows, { amount, about: (row) => row.source, text: (row) => `${row.source}: ${text(row)}` });
 
@@ -129,7 +130,8 @@ const channelProfit = ({ channels }) => channelFacts(channels.filter((row) => pl
 function channelValue({ channels, headline }) {
   const each = (row) => row.planLifetimeValue / plansOf(row);
   return [
-    ...(headline.blendedLtv == null ? [] : [{ text: `A paid customer is worth ${money(headline.blendedLtv)} in first-year profit${headline.blendedLtvCac == null ? '' : `, ${headline.blendedLtvCac}x the cost to win one`}` }]),
+    ...(headline.blendedLtv == null ? [] : [{ text: `A paid customer is worth ${money(headline.blendedLtv)} in first-year profit, a forecast${headline.blendedLtvCac == null ? '' : `, ${headline.blendedLtvCac}x the cost to win one`}` }]),
+    ...(headline.backSoFar == null ? [] : [{ text: `Each marketing dollar brought back ${headline.backSoFar} dollars so far` }]),
     ...channelFacts(channels.filter((row) => plansOf(row) >= FEW && row.planLifetimeValue != null), each, (row) => `${money(each(row))} first-year profit a plan customer`),
   ];
 }
