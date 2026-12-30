@@ -502,7 +502,7 @@ function RowActions({ entry, busy, handlers }) {
 function Row({ entry, busy, editing, highlighted, handlers }) {
   const { item, row, status } = entry;
   return (
-    <li id={row ? `bid-kit-${row.id}` : undefined} className={`ui-card rounded-md border-hairline px-4 py-3 ${highlighted ? "border-zinc-900 bg-zinc-50" : "border-zinc-200 bg-white"}`}>
+    <li id={`bid-kit-${row ? row.id : item.key}`} className={`ui-card rounded-md border-hairline px-4 py-3 ${highlighted ? "border-zinc-900 bg-zinc-50" : "border-zinc-200 bg-white"}`}>
       <div className="grid gap-3 md:flex md:items-start md:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2">
@@ -533,7 +533,7 @@ function Section({ section, counts, editing, busy, focusId, handlers }) {
       <ul className="m-0 grid list-none gap-2 p-0">
         {section.entries.map((entry) => {
           const id = entry.row ? entry.row.id : `new:${entry.item.key}`;
-          return <Row key={id} entry={entry} busy={busy} editing={editing === id} highlighted={!!entry.row && entry.row.id === focusId} handlers={handlers} />;
+          return <Row key={id} entry={entry} busy={busy} editing={editing === id} highlighted={(entry.row ? entry.row.id : entry.item.key) === focusId} handlers={handlers} />;
         })}
       </ul>
     </section>

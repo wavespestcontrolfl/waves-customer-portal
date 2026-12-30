@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+// An open bid's draft: what Draft sends, what each tab shows, and what is saved. Synthetic data only.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
+vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
+
+import BidDraftSection from "./BidDraftSection";
+
+const FILES = [{ id: "a1", name: "rfq.pdf" }];
+const ready = (over = {}) => ({
+  status: "ready", files: FILES, read_id: "r1", documents: [{ name: "rfq.pdf", attachment_id: "a1" }], error: null,
+  missing: [
+    { id: "price:visit", name: "Price per visit", fact: "12 visits a year", step: "price", document: 1, page: 9 },
+    { id: "document:ins", name: "Insurance", fact: "They ask for $2. Ours says $1.", alert: true, step: "kit", kit_item: "row-1", document: 1, page: 6 },
+  ],
+  answers: [{ id: "fact:legal_name", name: "Legal name", value: "Sample LLC", source: "kit", document: 1, page: 8 }],
+  rules: [{ label: "Site visit", value: "Jan 8", required: true, document: 1, page: 3 }], ...over,
+});
+const reply = (body, ok = true) => Promise.resolve({ ok, json: async () => body });
+const show = (initial, onDirtyChange = vi.fn()) => { render(<MemoryRouter><BidDraftSection bidId="b1" initial={initial} onDirtyChange={onDirtyChange} /></MemoryRouter>); return onDirtyChange; };
+const tab = (name) => fireEvent.click(screen.getByRole("tab", { name }));
+const saved = () => JSON.parse(JSON.stringify(adminFetch.mock.calls.at(-1)[1].body));
+
+beforeEach(() => adminFetch.mockReset());
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+it("reads only the files left on the list, and shows the draft when the read is done", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  show({ status: "none", files: [...FILES, { id: "a2", name: "flyer.pdf" }] });
+  fireEvent.click(screen.getByRole("button", { name: "Remove flyer.pdf" }));
+  const added = new File(["%PDF-"], "scope.pdf", { type: "application/pdf" });
+  fireEvent.change(screen.getByLabelText("Bid files"), { target: { files: [added] } });
+  adminFetch.mockImplementation((_path, { method } = {}) => reply(method === "POST" ? { ok: true } : { draft: ready() }));
+  fireEvent.click(screen.getByRole("button", { name: "Draft" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Reading");
+  const { body } = adminFetch.mock.calls[0][1];
+  expect(body.getAll("attachment_ids")).toEqual(["a1"]);
+  expect(body.getAll("files").map((file) => file.name)).toEqual(["scope.pdf"]);
+  await vi.advanceTimersByTimeAsync(4100);
+  expect(await screen.findByRole("tab", { name: "Missing 2" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Draft" })).not.toBeInTheDocument();
+});
+
+it("offers Draft again when a new file came in, and warns about a file that was added by hand", () => {
+  show(ready({ files: [...FILES, { id: "a9", name: "addendum.pdf" }], documents: [{ name: "rfq.pdf", pages: 14, attachment_id: "a1" }, { name: "scope.pdf", pages: 2, attachment_id: null }], rules: [{ label: "Turn in", value: "Online", document: 2, page: 1 }] }));
+  expect(screen.getByRole("button", { name: "Draft" })).toBeInTheDocument();
+  expect(screen.getByText("Add scope.pdf again, or the new draft leaves it out.")).toBeInTheDocument();
+  expect(screen.getByText("p. 9")).toBeInTheDocument();
+  tab("Rules");
+  expect(screen.getByText("scope p. 1")).toBeInTheDocument();
+});
+
+it("opens the kit item that is short, and saves a price only when it is a price", async () => {
+  show(ready());
+  expect(screen.getByRole("link", { name: "Kit: Insurance" })).toHaveAttribute("href", "/admin/bids?tab=kit&item=row-1");
+  fireEvent.click(screen.getByRole("button", { name: "Price: Price per visit" }));
+  const dollars = screen.getByLabelText("Dollars");
+  fireEvent.change(dollars, { target: { value: "call me" } });
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  fireEvent.change(dollars, { target: { value: "1,480" } });
+  adminFetch.mockImplementation(() => reply({ draft: ready({ missing: [] }) }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(saved()).toEqual({ read_id: "r1", item_id: "price:visit", value: "$1,480" });
+  expect(screen.getByLabelText("Legal name · p. 8")).toHaveValue("Sample LLC");
+});
+
+it("keeps what was typed when the save fails, and says the bid has unsaved work", async () => {
+  const onDirtyChange = show(ready());
+  tab("Answers");
+  const field = screen.getByLabelText("Legal name · p. 8");
+  fireEvent.change(field, { target: { value: "Sample Two LLC" } });
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+  adminFetch.mockImplementation(() => reply({ error: "This draft changed. Reload and try again." }, false));
+  fireEvent.blur(field);
+  expect(await screen.findByText(/This draft changed/)).toBeInTheDocument();
+  expect(field).toHaveValue("Sample Two LLC");
+  fireEvent.change(field, { target: { value: "" } });
+  adminFetch.mockClear();
+  fireEvent.blur(field);
+  expect(field).toHaveValue("Sample LLC");
+  expect(adminFetch).not.toHaveBeenCalled();
+});
+
+it("shows why a read failed and lets it be tried again", () => {
+  show({ status: "failed", files: FILES, error: "These files have 300 pages." });
+  expect(screen.getByText("These files have 300 pages.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Draft" })).toBeEnabled();
+});

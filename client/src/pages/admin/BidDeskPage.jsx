@@ -15,6 +15,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { etDateString, etDatetimeLocalValue, formatETDate, formatETTime } from "../../lib/timezone";
 import BidChecklistPanel, { UNCONFIRMED_MESSAGE } from "./BidChecklistPanel";
 import { BidEmails, BidSummary, DecisionForm, DueDateForm } from "./BidDetailParts";
+import BidDraftSection from "./BidDraftSection";
 import BidReadinessCard from "./BidReadinessCard";
 import BidWorkflowBanners from "./BidWorkflowBanners";
 import { STATUS_LABEL, SOURCE_LABEL, buyerOf, daysText, dueText, titleOf, tradeOf } from "./bidWords";
@@ -304,6 +305,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   const [status, setStatus] = useState("new");
   const [note, setNote] = useState("");
   const [checklistDirty, setChecklistDirty] = useState(false);
+  const [draftDirty, setDraftDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const headingRef = useRef(null);
@@ -347,6 +349,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
         emails: data.emails,
         extras: extrasSeq === reloadSeqRef.current ? nextExtras : (s.extras || nextExtras),
         readiness: readinessFresh ? (data.readiness || null) : s.readiness,
+        draft: data.draft || null,
       }));
       let dueConflictNote = "";
       if (preserveDueOnConflict && dueEditedAtNow.current) {
@@ -453,7 +456,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   };
 
   const { bid, emails, extras, readiness } = state;
-  const dirty = isBidDetailDirty(bid, dueEditedAt, status, note, checklistDirty);
+  const dirty = isBidDetailDirty(bid, dueEditedAt, status, note, checklistDirty || draftDirty);
   useUnsavedLeaveGuard(dirty, "Leave this bid with unsaved changes?");
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -475,6 +478,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     <Card data-bid-detail className="scroll-mt-4 md:scroll-mt-40">
       <CardBody>
         <BidSummary bid={bid} headingRef={headingRef} onClose={onClose} />
+        {state.draft && <BidDraftSection bidId={bidId} initial={state.draft} onDirtyChange={setDraftDirty} />}
         <DueDateForm
           bid={bid} busy={busy} value={dueInput} editedAt={dueEditedAt} save={save}
           onType={(value) => { setDueInput(value); setDueEditedAt((at) => at || bid.updated_at); }}

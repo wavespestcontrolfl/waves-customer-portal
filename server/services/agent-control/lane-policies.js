@@ -341,6 +341,9 @@ const LANE_RUNTIME = {
   // offline (Codex r16): background email step, one request, continues without parsed data on a miss.
   invoice_pdf: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', expected_duration_ms: 120_000 },
 
+  // draft_for_human + M2: reads a bid's PDFs when an admin taps Draft (one read per tap); the operator checks every answer and submits by hand.
+  bid_draft_read: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction', maturity: 'M2', expected_duration_ms: 330_000 },
+
   // ── Content & SEO ──
   // M3 (Codex r19): a scheduled draft whose 'publishing' claim a crash strands can still auto-merge through pages-poll after the preview + Codex gates (normally it waits for an admin's approval).
   blog_draft: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'offline', eval_family: 'high_stakes_copy', maturity: 'M3', ...LONG_BATCH },

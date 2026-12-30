@@ -1,0 +1,126 @@
+// Bid drafting through PostgreSQL and its routes: the gate, one paid read at a time, a late answer, and typed answers.
+// Synthetic rows only. Skips without DATABASE_URL (CI runs it against the migrated database).
+const SKIP = !process.env.DATABASE_URL;
+let mockPg;
+jest.mock('../models/db', () => {
+  const db = (...args) => mockPg(...args);
+  for (const name of ['raw', 'transaction']) db[name] = (...args) => mockPg[name](...args);
+  Object.defineProperty(db, 'fn', { get: () => mockPg.fn });
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/email/gmail-client', () => ({ getAttachment: jest.fn(async () => Buffer.from('%PDF-')) }));
+jest.mock('../services/bid-desk/draft-reader', () => ({ ...jest.requireActual('../services/bid-desk/draft-reader'), readDocuments: jest.fn() }));
+jest.mock('../middleware/admin-auth', () => ({ adminAuthenticate: (req, _res, next) => { req.technicianId = 'actor-1'; next(); }, requireAdmin: (_req, _res, next) => next() }));
+
+const knex = require('knex');
+const express = require('express');
+const { randomUUID } = require('crypto');
+const { readDocuments, DraftReadError } = require('../services/bid-desk/draft-reader');
+const migration = require('../models/migrations/20261230020000_bid_drafts');
+
+const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_id: null }], rules: [], requirements: [
+  { id: 'price:per-visit', kind: 'price', kit_key: null, label: 'Per visit', detail: '', count: 1, limits: [], draft: '', document: 1, page: 2 },
+  { id: 'reference', kind: 'reference', kit_key: null, label: 'References', detail: '', count: 3, limits: [], draft: '', document: 1, page: 3 },
+] };
+
+(SKIP ? describe.skip : describe)('bid drafts (PostgreSQL)', () => {
+  let database; let server; let base; let bidId; let attachmentId;
+  beforeAll(async () => {
+    const url = new URL(process.env.DATABASE_URL);
+    const isolated = /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname) || (process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname === '/waves_test');
+    if (!isolated) throw new Error('Use a verified, task-private QA database or the isolated CI database');
+    database = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+    const app = express();
+    app.use(express.json());
+    app.use('/b', require('../routes/admin-bid-desk'));
+    app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
+    server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    base = `http://127.0.0.1:${server.address().port}/b`;
+  });
+  afterAll(async () => { await new Promise((resolve) => { server.close(resolve); }); await database.destroy(); });
+  beforeEach(async () => {
+    mockPg = await database.transaction();
+    process.env.GATE_BID_DRAFT = 'true';
+    readDocuments.mockReset().mockResolvedValue(RESULT);
+    const emailId = randomUUID();
+    await mockPg('emails').insert({ id: emailId, gmail_id: `g-${emailId}`, gmail_thread_id: `t-${emailId}`, from_address: 'buyer@fixture.example', subject: 'RFQ', body_text: 'x', received_at: new Date() });
+    [{ id: bidId }] = await mockPg('bid_opportunities').insert({ source: 'manual', status: 'new', first_email_id: emailId }).returning('id');
+    await mockPg('bid_opportunity_emails').insert({ bid_id: bidId, email_id: emailId, kind: 'invite', received_at: new Date() });
+    [{ id: attachmentId }] = await mockPg('email_attachments').insert({ email_id: emailId, filename: 'rfq.pdf', mime_type: 'application/pdf', size_bytes: 10, gmail_attachment_id: 'att' }).returning('id');
+  });
+  afterEach(async () => { delete process.env.GATE_BID_DRAFT; await mockPg.rollback(); });
+
+  const call = async (method, path, body) => {
+    const res = await fetch(`${base}/${bidId}/draft${path}`, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) });
+    return { status: res.status, ...(await res.json()) };
+  };
+  const row = () => mockPg('bid_drafts').where({ bid_id: bidId }).first();
+  const until = async (status) => { for (let i = 0; i < 50 && (await row())?.status !== status; i += 1) await new Promise((r) => { setTimeout(r, 20); }); return row(); };
+  const start = () => call('POST', '', { attachment_ids: [attachmentId] });
+
+  test('off: no draft, no routes, and nothing is read', async () => {
+    delete process.env.GATE_BID_DRAFT;
+    expect((await start()).status).toBe(404);
+    expect((await call('GET', '')).status).toBe(404);
+    expect(readDocuments).not.toHaveBeenCalled();
+  });
+
+  test('a second tap while one read runs is refused, so one tap is one paid read', async () => {
+    let finish;
+    readDocuments.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    expect((await start()).status).toBe(202);
+    expect((await start()).status).toBe(409);
+    finish(RESULT);
+    await until('ready');
+    expect(readDocuments).toHaveBeenCalledTimes(1);
+    expect((await call('GET', '')).draft).toMatchObject({ status: 'ready', missing: [{ name: 'Per visit' }, { name: 'References' }] });
+  });
+
+  test('a read that a newer one replaced never saves its late answer', async () => {
+    let finish;
+    readDocuments.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await start();
+    while (!finish || !readDocuments.mock.calls.length) await new Promise((r) => { setTimeout(r, 10); });
+    await mockPg('bid_drafts').where({ bid_id: bidId }).update({ started_at: new Date(Date.now() - 3600000) });
+    expect((await call('GET', '')).draft).toMatchObject({ status: 'failed', error: expect.stringContaining('stopped') });
+    expect((await start()).status).toBe(202);
+    const second = await until('ready');
+    finish({ ...RESULT, requirements: [] });
+    await new Promise((r) => { setTimeout(r, 60); });
+    expect(await row()).toMatchObject({ read_id: second.read_id, result: { requirements: [{ id: 'price:per-visit' }, { id: 'reference' }] } });
+  });
+
+  test('a failed read shows its reason and keeps the last draft and what was typed', async () => {
+    await start();
+    const { read_id: readId } = await until('ready');
+    await call('PATCH', '/answer', { read_id: readId, item_id: 'price:per-visit', value: '$90' });
+    readDocuments.mockRejectedValue(new DraftReadError('These files have 300 pages.'));
+    await start();
+    await until('failed');
+    expect((await call('GET', '')).draft).toMatchObject({ error: 'These files have 300 pages.', answers: [{ value: '$90' }] });
+  });
+
+  test('an answer is refused when it is a tax ID, belongs to the kit, or was typed on an older draft', async () => {
+    await start();
+    const { read_id: readId } = await until('ready');
+    const save = (over) => call('PATCH', '/answer', { read_id: readId, item_id: 'price:per-visit', value: '$90', ...over });
+    expect((await save({ value: 'EIN 12-3456789' })).status).toBe(400);
+    expect((await save({ item_id: 'reference', value: 'Done' })).status).toBe(400);
+    expect((await save({ read_id: randomUUID() })).status).toBe(409);
+    expect((await save()).draft.answers).toMatchObject([{ value: '$90', source: 'typed' }]);
+    expect((await save({ value: '' })).draft.answers).toEqual([]);
+  });
+
+  test('a file that is not on this bid is refused', async () => {
+    expect((await call('POST', '', { attachment_ids: [randomUUID()] })).status).toBe(409);
+    expect((await call('POST', '', {})).status).toBe(400);
+  });
+
+  test('the migration goes down and up twice', async () => {
+    await migration.down(mockPg); await migration.down(mockPg);
+    expect(await mockPg.schema.hasTable('bid_drafts')).toBe(false);
+    await migration.up(mockPg); await migration.up(mockPg);
+    expect(await mockPg.schema.hasTable('bid_drafts')).toBe(true);
+  });
+});
