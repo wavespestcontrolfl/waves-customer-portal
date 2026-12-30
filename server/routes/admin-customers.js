@@ -4062,13 +4062,13 @@ router.get('/:id', async (req, res, next) => {
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    const [billing, account] = await Promise.all([
+    const [billing, { payerName, ...account }] = await Promise.all([
       billingForTechnician(req, c.id),
       require('../services/customers/tech-customer-billing')
         .techCustomerAccount(req, c, { scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule }),
     ]);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
-    res.json({ ...techPayload, ...billing, ...account, bookFor });
+    res.json({ ...techPayload, ...billing, ...account, customer: { ...techPayload.customer, payerName }, bookFor });
   } catch (err) { next(err); }
 });
 

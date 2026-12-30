@@ -266,7 +266,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const [page, credit, autopay] = await Promise.all(reads(id).map((path) => call(path)));
       expect([page.status, credit.status, autopay.status]).toEqual([200, 200, 200]);
       expect(page.body.cards).toEqual([{ method_type: 'card', card_brand: 'visa', last_four: '4242', exp_month: '4', exp_year: '2029', is_default: true }]);
-      expect(page.body.payerName).toBe('Sample Property Management');
+      expect(page.body.customer.payerName).toBe('Sample Property Management');
       expect(page.body.canOpenEstimates).toBe(false);
       expect(page.body.customer).not.toHaveProperty('payerId');
       expect(page.body.estimates.map((row) => [row.service_interest, row.status, Number(row.onetime_total)])).toEqual([['Mosquito', 'sent', 180]]);
