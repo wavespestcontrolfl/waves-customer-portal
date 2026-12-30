@@ -5848,7 +5848,7 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
 });
 
 // GET /api/admin/customers/:id/new-sod — the read-only hold lines beside the
-// new-sod fields in Customer 360 (office only; no write, no message to anyone):
+// new-sod fields in Customer 360 (the office, and a technician whose customer it is; no write, no message to anyone):
 //   holdLines  the plain hold lines for the saved sod record ([] when none)
 //   lastPreEmergent  [{ line, warning, note }] | null: one entry for each pre-emergent product Waves put on
 //              this home's lawn on the newest day it applied one. `warning` states that product's own label
@@ -5857,7 +5857,7 @@ router.put('/:id/property-preferences', requireAdmin, async (req, res, next) => 
 //              holds no wait for it. Both are null once the sod is confirmed rooted. null = none, or unproven
 // The form's render stamp for confirmedAsOf is the irrigation_home_changed_at
 // that GET /:id already returns on `preferences`.
-router.get('/:id/new-sod', requireAdmin, async (req, res, next) => {
+router.get('/:id/new-sod', ownCustomerOnly, async (req, res, next) => {
   try {
     const customerId = req.params.id;
     const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');

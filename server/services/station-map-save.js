@@ -45,8 +45,8 @@ async function assertRosterSeen(trx, { customerId, program, seen }) {
  *   visit sheet asks for this: it goes on to assert the roster it saved.
  * @returns the counts of what was written; throws a refusal ({ status, code }) otherwise.
  */
-// `onSaved` gets the station id of each entry, by its position in the body, once all of it is saved.
-async function saveStationMap(db, { customerId, body, strict = false, onSaved = () => {} }) {
+// `mayWrite` is asked again inside the save (a visit given away meanwhile). `onSaved` gets the station id of each entry, by its position in the body, once all of it is saved.
+async function saveStationMap(db, { customerId, body, strict = false, onSaved = () => {}, mayWrite = () => true }) {
   const { entries, program } = validated(body || {});
   // The same pre-write cap check as the completion: a silently skipped pin would leave
   // the map claiming a station the registry never got.
@@ -54,6 +54,7 @@ async function saveStationMap(db, { customerId, body, strict = false, onSaved = 
     throw refusal(400, 'termite_stations_cap', `this property is at the ${CAP}-station cap — retire stations before adding more`);
   }
   const { ids, counts: saved } = await db.transaction(async (trx) => {
+    if (!await mayWrite(trx)) throw refusal(404, 'customer_not_found', 'Customer not found');
     if (strict) await assertRosterSeen(trx, { customerId, program, seen: body.seen });
     const { stationIdByIndex, ...counts } = await TermiteStations.upsertStationsForCustomer(trx, { customerId, entries, program });
     // Another save landed between the check above and the lock.

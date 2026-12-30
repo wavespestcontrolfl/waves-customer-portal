@@ -2623,13 +2623,13 @@ function TermiteStationsGate({ customerId }) {
   return <TermiteStationsPanel customerId={customerId} />;
 }
 
-function AdminPropertyTools({ customerId }) {
+function PropertyTools({ customerId, isAdmin }) {
   return (
     <>
       <PropertyZonesPanel customerId={customerId} />
       <TermiteStationsGate customerId={customerId} />
       <Customer360OutlinesSection customerId={customerId} SectionTitle={SectionTitle} />
-      <MistingRecordsPanel customerId={customerId} />
+      {isAdmin && <MistingRecordsPanel customerId={customerId} />}
     </>
   );
 }
@@ -6059,7 +6059,7 @@ function AccessPrefsSodLines({ sodInfo }) {
   return <AccessPrefsSodHoldLines lines={sodInfo?.holdLines} />;
 }
 
-// The saved new-sod record on the read view (admin only): the record and its hold lines.
+// The saved new-sod record on the read view: the record and its hold lines.
 function AccessPrefsSodReadBlock({ p, sodInfo }) {
   if (!p.sod_laid_on) return null;
   const covers = p.sod_covers === "part" ? `Part of lawn${p.sod_area ? `: ${p.sod_area}` : ""}` : "Whole lawn";
@@ -6126,7 +6126,7 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
         ["Mowing Notes", p.mowing_notes],
       ]} />
 
-      {isAdmin && !hideNewSod && <AccessPrefsSodReadBlock p={p} sodInfo={sodInfo} />}
+      {!hideNewSod && <AccessPrefsSodReadBlock p={p} sodInfo={sodInfo} />}
 
       <AccessPrefGroup title="HOA" rows={ACCESS_PREFS_HOA_ROWS.map(([label, key]) => [label, p[key]])} />
 
@@ -6491,14 +6491,15 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
   );
 }
 
-function PropertyNeighborhood({ property, showAddress, onUpdated }) {
+// A technician reads the name (canEdit false): the link is the office's, and its codes stay with the visit and the Gates tab.
+function PropertyNeighborhood({ property, showAddress, onUpdated, canEdit }) {
   const [changing, setChanging] = useState(false);
   const [confirmState, setConfirmState] = useState({});
   const hood = property.neighborhood;
   // A link made from the customer's own words is kept out of the shared gate
   // codes until the office confirms it: the same office pick as Change, with
   // the neighborhood already shown.
-  const fromCustomer = Boolean(hood) && property.neighborhoodSource === "caller";
+  const fromCustomer = canEdit && Boolean(hood) && property.neighborhoodSource === "caller";
   const confirm = () => {
     setConfirmState({ busy: true });
     adminFetch(`/admin/neighborhood-access/properties/${property.id}/neighborhood`, {
@@ -6526,7 +6527,7 @@ function PropertyNeighborhood({ property, showAddress, onUpdated }) {
             <span className="ml-2 text-14 text-ink-secondary">{NEIGHBORHOOD_SOURCE_LABEL[property.neighborhoodSource]}</span>
           )}
         </div>
-        {!changing && (
+        {canEdit && !changing && (
           <span className="flex items-center gap-2">
             {fromCustomer && (
               <Button
@@ -6550,10 +6551,10 @@ function PropertyNeighborhood({ property, showAddress, onUpdated }) {
       {fromCustomer && (
         <div className="py-1 text-14 text-ink-secondary">Confirm the neighborhood to use its gate entries.</div>
       )}
-      {hood && !fromCustomer && property.entries.length === 0 && (
+      {canEdit && hood && !fromCustomer && property.entries.length === 0 && (
         <div className="py-1 text-14 text-ink-secondary">No gate entry on file.</div>
       )}
-      {hood && property.entries.map((e) => (
+      {canEdit && hood && property.entries.map((e) => (
         <div key={e.id} className="flex justify-between gap-2 py-1 text-14 border-b border-hairline border-zinc-200">
           <span className="text-ink-secondary flex-shrink-0">{e.gateLabel}</span>
           <span className="flex flex-wrap items-center justify-end gap-2 text-right max-w-[220px] break-words text-ink-primary">
@@ -6573,7 +6574,7 @@ function PropertyNeighborhood({ property, showAddress, onUpdated }) {
   );
 }
 
-export function CustomerNeighborhoodBlock({ customerId }) {
+export function CustomerNeighborhoodBlock({ customerId, canEdit = true }) {
   const [properties, setProperties] = useState(null);
   const [loadError, setLoadError] = useState("");
   const seq = useRef(0);
@@ -6625,6 +6626,7 @@ export function CustomerNeighborhoodBlock({ customerId }) {
         <PropertyNeighborhood
           key={p.id}
           property={p}
+          canEdit={canEdit}
           showAddress={properties.length > 1}
           onUpdated={(updated) => setProperties((prev) => prev.map((x) => (x.id === updated.id ? updated : x)))}
         />
@@ -6818,7 +6820,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
   const sodSeq = useRef(0);
 
   useEffect(() => {
-    if (!isAdmin || isSecondarySelected) return undefined;
+    if (isSecondarySelected) return undefined;
     const mine = ++sodSeq.current;
     // Not loaded yet is its own state: the lines of the last answer (or none) must not stand beside a newer record.
     setSodInfo({ loading: true });
@@ -6832,7 +6834,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
       .catch(() => { if (mine === sodSeq.current) setSodInfo({ failed: true }); });
     return () => { sodSeq.current += 1; };
   }, [
-    customerId, isAdmin, isSecondarySelected,
+    customerId, isSecondarySelected,
     prefs?.sod_laid_on, prefs?.sod_covers, prefs?.sod_area, prefs?.sod_rooted_on,
   ]);
 
@@ -7008,7 +7010,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
             hideNewSod={isSecondarySelected}
           />
         )}
-        {isAdmin && <CustomerNeighborhoodBlock customerId={customerId} />}
+        <CustomerNeighborhoodBlock customerId={customerId} canEdit={isAdmin} />
         {isAdmin && <CustomerAccessCodesBlock customerId={customerId} onChanged={() => (isSecondarySelected ? loadScopedPrefs(selectedPropertyId) : onSaved?.())} />}
       </>
     );
@@ -7112,12 +7114,10 @@ function CustomerProfileProperty({
       </div>{" "}
       {/* GET /admin/customers/:id/moves is requireAdmin: the card renders nothing until that read succeeds. */}
       {isAdmin && <CustomerMovingCardV2 customerId={customerId} onChanged={reloadCustomer} />}
-      {isAdmin && (
-        <details className="c360-service-records c360-fold">
-          <summary>Maps and tools<ChevronDown size={16} aria-hidden="true" /></summary>
-          <AdminPropertyTools customerId={customerId} />
-        </details>
-      )}
+      <details className="c360-service-records c360-fold">
+        <summary>Maps and tools<ChevronDown size={16} aria-hidden="true" /></summary>
+        <PropertyTools customerId={customerId} isAdmin={isAdmin} />
+      </details>
       {/* A technician reads the homes on their route; the server leaves the others out. */}
       <CustomerPropertiesPanelV2
         key={customerId}
