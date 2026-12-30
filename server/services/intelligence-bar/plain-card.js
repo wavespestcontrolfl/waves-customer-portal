@@ -88,6 +88,9 @@ const COVERED = {
   add_customer: /^(Adds |Phone |Email |Address |Note: |The office is told)/,
   book_visit: /^(Books |At |Starts |Repeats |Price per visit|Visit note|The customer gets|Check: )/,
   change_my_cart: /^(Puts |Changes |Takes |Nothing is ordered yet)/,
+  cancel_my_visit: /^(Cancels |Skips |On |A late-cancel|The late-cancel|\$[\d,.]+ late-cancel|Next visit|Note: |No text goes|The customer|The admins)/,
+  change_visit_price: /^(Changes |On |Price: |Reason: |Only this visit|The admins)/,
+  take_visit_payment: /^(Charges |Records |Paid with|Bill: |Card fee|Account credit used|The customer gets|No receipt|The admins)/,
   order_my_cart: /^(Orders |Asks for |Product: |Pick up at |It is ordered without|The office is asked)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
@@ -360,6 +363,35 @@ WORDS.order_my_cart = ({ preview: card }) => card.preview === true && {
   rows: [...card.products.map((product, i) => ({ label: `Product ${i + 1}`, value: product })), { label: 'Pick up at', value: card.branch }],
   lines: [`${require('./tech-cart-action').cartActions.whoBuys(card)}.`],
   button: card.buys ? 'Order' : 'Ask', done: card.buys ? 'It is on its way to the store.' : 'The office has it.', not_done: 'Nothing was sent.', says: card.buys ? ['undo'] : [],
+};
+WORDS.cancel_my_visit = ({ preview: card }) => card.preview === true && {
+  title: `${card.skip ? 'Skip' : 'Cancel'} ${first(card.name)}'s ${visitName(card.service)}?`,
+  rows: [{ label: 'When', value: slot(card.date, card.start) }, { label: 'Fee', value: card.fee }, { label: 'Next visit', value: card.next_visit && plainDay(card.next_visit) }, { label: 'Note', value: card.visit_note }],
+  lines: [`${require('./tech-visit-actions').visitActions.contactOf(card)}.`],
+  button: card.skip ? 'Skip visit' : 'Cancel visit', done: card.skip ? 'The visit is skipped.' : 'The visit is canceled.', not_done: 'The visit is still on.', says: ['contact', 'price'],
+};
+WORDS.change_visit_price = ({ preview: card }) => {
+  if (card.preview !== true) return false;
+  const { money } = require('./tech-visit-actions').visitActions;
+  return {
+    title: `Change ${first(card.name)}'s ${visitName(card.service)} to ${money(card.price)}?`,
+    rows: [{ label: 'When', value: slot(card.date, card.start) }, { label: 'Now', value: card.was == null ? 'No price' : money(card.was) }, { label: 'New', value: money(card.price) }, { label: 'Reason', value: card.reason }],
+    lines: [card.plan && 'Only this visit changes, not the rest of the plan.'],
+    button: 'Change', done: `The price is now ${money(card.price)}.`, not_done: 'The price did not change.', says: ['price'],
+  };
+};
+WORDS.take_visit_payment = ({ preview: card }) => {
+  if (card.preview !== true) return false;
+  const { money, paidWith, receiptOf, byCredit } = require('./tech-visit-actions').visitActions;
+  const charge = card.how === 'saved_card';
+  return {
+    title: byCredit(card) ? `Use account credit for ${first(card.name)}'s bill?` : `${charge ? 'Charge' : 'Record'} ${money(card.total)} from ${first(card.name)}?`,
+    rows: [{ label: 'Paid with', value: byCredit(card) ? 'Account credit' : paidWith(card) }, { label: 'Bill', value: card.number }, { label: 'Owed', value: money(card.owed) },
+      { label: 'Card fee', value: card.card_fee > 0 ? money(card.card_fee) : null }, { label: 'Credit used', value: card.credit > 0 ? money(card.credit) : null }],
+    lines: [`${receiptOf(card)}.`],
+    button: charge && !byCredit(card) ? 'Charge' : 'Record', done: byCredit(card) ? 'Account credit paid the bill.' : `${money(card.total)} is ${charge ? 'charged' : 'recorded'}.`,
+    not_done: 'No payment was taken.', says: ['contact', 'price'],
+  };
 };
 WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && {
   title: preview.prior_words ? `Forget this decision for ${preview.customer_name}?` : `Remember this for ${preview.customer_name}?`, quote: preview.prior_words || preview.words,

@@ -63,7 +63,7 @@ const PAGES = {
   'day-start': field('Van leaves at'),
   'kpi-targets': () => screen.queryAllByLabelText(/ target$/)[0],
   'operating-costs': field(/^Your office hours/),
-  'service-reports': field(/^Minimum reliable duration/),
+  'service-reports': field(/^Shortest time to show/),
   integrations: text('Synthetic provider'),
   usage: text(/3 page views/),
 };

@@ -425,7 +425,7 @@ function useEditorForm(closeEditor) {
     setForm(values);
   };
   const close = async () => {
-    if (form === opened.current || (await confirm("Close without saving?", { confirmLabel: "Close" }))) closeEditor();
+    if (form === opened.current || (await confirm("Leave without saving?", { confirmLabel: "Leave" }))) closeEditor();
   };
   return { form, setForm, openForm, close, confirmDialog, saving, setSaving };
 }

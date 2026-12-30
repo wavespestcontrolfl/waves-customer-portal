@@ -98,7 +98,7 @@ export default function EntranceForms({ hood: { id, entries: all }, own = false,
   });
 
   // Its empty Name would hold back Save for the others.
-  const dropNew = async () => { if (!added || await ask('Drop the new entrance?', { confirmLabel: 'Drop' })) setDraft(NEW); };
+  const dropNew = async () => { if (!added || await ask('Discard the new entrance?', { confirmLabel: 'Discard' })) setDraft(NEW); };
 
   const failure = (key) => state.failed === key && <ActionFeedback error>{state.why}</ActionFeedback>;
   return (

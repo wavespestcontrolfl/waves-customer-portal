@@ -755,6 +755,28 @@ function SuggestedReply({ lead, activities, onReview }) {
   );
 }
 
+// The box holds what is typed. The address follows at the router's own pace, and a box that waited for it lost letters.
+function LeadSearch({ value, onSearch }) {
+  const [text, setText] = useState(value);
+  const sent = useRef(new Set()); // typed, and still on its way into the address
+  useEffect(() => {
+    if (sent.current.has(value) && value !== text) return;
+    // It arrived, or something else changed the search: a link, All leads.
+    sent.current.clear();
+    setText(value);
+  }, [value]); // not on text: only a new address may change the box
+  return (
+    <SearchInput
+      value={text}
+      onChange={(event) => {
+        sent.current.add(event.target.value);
+        setText(event.target.value);
+        onSearch(event.target.value);
+      }}
+    />
+  );
+}
+
 const NONE = [];
 const emptyWords = (selected, search) => {
   if (selected) return "This estimate is gone.";
@@ -1506,10 +1528,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   const renderPipeline = () => (
     <>
       <div className="mb-3 grid gap-3">
-        <SearchInput
-          value={filters.search}
-          onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value, page: 1 }))}
-        />
+        <LeadSearch value={filters.search} onSearch={(search) => setFilters((current) => ({ ...current, search, page: 1 }))} />
         <LeadFilterSummary
           filters={filters}
           sourcePeriodLabel={sourcePeriodLabel}

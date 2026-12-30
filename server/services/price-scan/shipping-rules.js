@@ -110,7 +110,7 @@ const RULES = [
   { id: 'intermountainturf', type: 'estimated', hosts: ['intermountainturf.com'], names: [/intermountain/i] },
   { id: 'seedworldusa', type: 'estimated', hosts: ['seedworldusa.com'], names: [/seed\s*world/i] },
   { id: 'forestrydistributing', type: 'estimated', hosts: ['forestrydistributing.com'], names: [/forestry\s*distributing/i] },
-  { id: 'keystone', type: 'estimated', hosts: ['keystonepestsolutions.com'], names: [/keystone/i] },
+  { id: 'keystone', type: 'estimated', hosts: ['keystonepestsolutions.com'], names: [/keystone/i], note: 'some items ship free, check the item page' },
   { id: 'walmart', type: 'walmart_policy', hosts: ['walmart.com'], names: [/walmart/i], threshold: WALMART_FREE_OVER_USD },
 ];
 

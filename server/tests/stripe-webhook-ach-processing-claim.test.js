@@ -85,6 +85,7 @@ function resetMockState() {
     piRetrieveError: null,
     paymentsFirst: [], // queued responses for db('payments').first()
     paymentsFirstError: null,
+    claimLost: false, // another event already stamped the claim
     updates: [], // { table, wheres, patch }
   });
 }
@@ -118,6 +119,7 @@ function mockMakeBuilder(table) {
     if (table === 'invoices' && patch.ach_processing_notified_at === null && mockState.failRelease) {
       throw new Error('release boom');
     }
+    if (mockState.claimLost && patch.ach_processing_notified_at instanceof Date) return 0;
     return 1;
   };
   b.insert = async () => {
@@ -167,8 +169,20 @@ test('happy path: claim stamped, SMS + email sent, no release', async () => {
   await dispatchAck(WORKER_INPUT);
 
   expect(claimUpdates()).toHaveLength(1);
+  // The claim is one-shot: this invoice, still processing, still on this payment, not yet acknowledged.
+  expect(claimUpdates()[0].wheres).toEqual(expect.arrayContaining([
+    { id: 'inv-1' }, { status: 'processing' }, { stripe_payment_intent_id: 'pi_1' }, { whereNull: 'ach_processing_notified_at' },
+  ]));
   expect(releaseUpdates()).toHaveLength(0);
   expect(PaymentLifecycleEmail.sendAchProcessing).toHaveBeenCalledTimes(1);
+});
+
+test('a second event that loses the claim sends no text and no email', async () => {
+  mockState.claimLost = true;
+  await dispatchAck(WORKER_INPUT);
+  expect(claimUpdates()).toHaveLength(1);
+  expect(sendCustomerMessage).not.toHaveBeenCalled();
+  expect(PaymentLifecycleEmail.sendAchProcessing).not.toHaveBeenCalled();
 });
 
 test('customerInitiated provenance threads through to the send; absent by default (Codex P1, PR #3598)', async () => {

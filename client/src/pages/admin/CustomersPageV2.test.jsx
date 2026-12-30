@@ -41,7 +41,7 @@ vi.mock('../../components/admin/CustomerGeocodeReviewPanel', () => ({
       <button type="button" onClick={() => { setDraftOpen(true); onDraftActiveChange?.(true); }}>Open queue draft</button>
     </>;
   },
-  DISCARD_DRAFT_MESSAGE: 'This will discard the unsaved address review draft. Continue?',
+  DISCARD_DRAFT_MESSAGE: 'Discard the unsaved address review draft?',
 }));
 vi.mock('../../components/AddressAutocomplete', () => ({
   default: ({ id, value, onChange, onSelect }) => (

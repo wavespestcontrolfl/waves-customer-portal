@@ -38,17 +38,17 @@ async function openAtTheRental() {
   });
   vi.stubGlobal('fetch', fetcher);
   render(<CreateAppointmentModal defaultCustomer={CUSTOMER} defaultDate="2026-12-30" defaultWindowStart="09:00" onClose={vi.fn()} onCreated={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('radio', { name: 'Service address 200 Synthetic Ln' }));
+  fireEvent.click(await screen.findByRole('switch', { name: 'Service address 200 Synthetic Ln' }));
   return () => fetcher.mock.calls.filter(([url]) => String(url).includes('/properties?context=appointment_address')).length;
 }
-const rental = () => screen.queryByRole('radio', { name: 'Service address 200 Synthetic Ln' });
+const rental = () => screen.queryByRole('switch', { name: 'Service address 200 Synthetic Ln' });
 
 it('Keep at a second home leaves the visit booked at that home', async () => {
   const reads = await openAtTheRental();
   fireEvent.click(await screen.findByRole('button', { name: 'Keep 200 Synthetic Ln' }));
   await waitFor(() => expect(reads()).toBe(2));
   await waitFor(() => expect(rental()).not.toBeNull());
-  expect(rental().checked).toBe(true);
+  expect(rental().getAttribute('aria-checked')).toBe('true');
 });
 
 it("Change at a second home stays there and does not put its address on the customer card", async () => {
@@ -58,6 +58,6 @@ it("Change at a second home stays there and does not put its address on the cust
   fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
   await waitFor(() => expect(reads()).toBe(2));
   await waitFor(() => expect(rental()).not.toBeNull());
-  expect(rental().checked).toBe(true);
+  expect(rental().getAttribute('aria-checked')).toBe('true');
   expect(screen.queryByText(/202 Synthetic Ln, Bradenton/)).toBeNull();
 });

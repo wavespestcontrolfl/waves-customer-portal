@@ -20,12 +20,21 @@ const { closed, ownerOnly } = require('../server/services/claude-screen-changes'
 
 const OUT_FILE = path.join(__dirname, '../server/services/intelligence-bar/claude-open-writes.json');
 const FIELD_LIST_RE = /field|allowed|editable|column|keys/i;
-// Names the scan cannot see: the service reads them through its own list (ENTRY_COLUMNS, equipment-maintenance.js).
+const NOT_A_FIELD = new Set(['hasOwnProperty', 'body', 'length', 'map', 'filter']);
+
+// Names the scan cannot see: the handler hands the whole request, or its body, to a function that picks them.
+const BLOCK_FIELDS = ['technician_id', 'date', 'start_time', 'end_time', 'title', 'notes', 'reminder_minutes_before']; // blockInput, admin-schedule-blocks.js
 const BY_HAND = {
+  '/admin/agents/subscriptions/:id PUT': ['plan', 'account'], // label, ai-subscriptions.js
+  '/admin/bid-desk/:id/draft/answer PATCH': ['read_id', 'item_id', 'value'], // answerSchema, admin-bid-desk.js
+  '/admin/bid-desk/:id/draft/approve POST': ['packet'],
+  // The service reads these through its own list (ENTRY_COLUMNS, equipment-maintenance.js).
   '/admin/equipment-maintenance/:id/records/:recordId PUT': ['taskName', 'performedAt', 'vendorName', 'vendorCost', 'partsCost', 'laborCost', 'milesAtService', 'hoursAtService',
     'performedBy', 'description', 'maintenanceType', 'scheduleId', 'downtimeHours', 'followUpNeeded', 'followUpNotes', 'followUpDate', 'warrantyClaim'],
+  '/admin/schedule/blocks POST': BLOCK_FIELDS,
+  '/admin/schedule/blocks/:id PUT': BLOCK_FIELDS,
+  '/admin/tax/mileage/:id PATCH': ['tripDate', 'startAddress', 'endAddress', 'distanceMiles', 'purpose', 'vehicleName', 'durationMinutes', 'notes'], // tripRow, tax-trips.js
 };
-const NOT_A_FIELD = new Set(['hasOwnProperty', 'body', 'length', 'map', 'filter']);
 
 const stripDefault = (node) => (node?.type === 'LogicalExpression' || node?.type === 'AssignmentPattern' ? node.left : node);
 const listOf = (node) => (node?.type === 'ArrayExpression' ? node.elements.filter((el) => el?.type === 'StringLiteral').map((el) => el.value) : keysOf(node));
@@ -75,7 +84,7 @@ function namesTaken(route) {
   return { fields: [...found].filter((name) => name && !NOT_A_FIELD.has(name)), query: [...query].filter(Boolean) };
 }
 
-const takesFile = (route) => route.args.some((arg) => /upload|multer/i.test(arg.callee?.object?.name || arg.callee?.name || arg.name || ''));
+const takesFile = (route) => route.args.some((arg) => /upload|multer|receive\w*Files/i.test(arg.callee?.object?.name || arg.callee?.name || arg.name || ''));
 
 function buildOpenWrites() {
   const listed = new Map();

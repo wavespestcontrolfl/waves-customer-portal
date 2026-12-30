@@ -3296,16 +3296,10 @@ function initScheduledJobs() {
         }
       });
       // A pool-exhausted tick returns {skipped} instead of throwing —
-      // surface it so job_health records the missed daily run (codex r16).
+      // surface it in the log (codex r16); runExclusive has recorded the missed run.
       if (lockRes && lockRes.skipped && lockRes.reason !== 'lease_held') {
         // lease_held = another instance is running this watcher (deploy
         // overlap) — that IS the daily run, not a miss (codex r18).
-        // job_health must record the missed daily run (codex r17) — the
-        // skip path returns before runExclusive's own bookkeeping.
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('promised-estimate-watcher').catch(() => {});
-        await recordJobEnd('promised-estimate-watcher', t0, new Error(`tick skipped: ${lockRes.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`promised-estimate watcher tick skipped: ${lockRes.reason || 'no_connection'}`);
       }
     } catch (err) {
@@ -3324,11 +3318,7 @@ function initScheduledJobs() {
     try {
       const lockRes = await runExclusive('call-commitment-contact-check', () => require('./call-commitment-contact-check').runPromiseContactCheck());
       if (lockRes?.skipped === true && !['lease_held', 'gated_off'].includes(lockRes.reason)) {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`Call contact check tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('call-commitment-contact-check').catch(() => {});
-        await recordJobEnd('call-commitment-contact-check', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3352,11 +3342,7 @@ function initScheduledJobs() {
         }
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`geocode review alert tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('geocode-review-alert').catch(() => {});
-        await recordJobEnd('geocode-review-alert', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3435,11 +3421,7 @@ function initScheduledJobs() {
       });
       // A tick that never ran (no lock connection) is recorded as a failed run, like the geocode-review alert.
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`pin-parked-check tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('pin-parked-check').catch(() => {});
-        await recordJobEnd('pin-parked-check', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3467,11 +3449,7 @@ function initScheduledJobs() {
         if (result.recosted) logger.info(`[job-cost-recost] ${result.recosted} visit(s) re-costed`);
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`job-cost-recost tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('job-cost-recost').catch(() => {});
-        await recordJobEnd('job-cost-recost', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3489,11 +3467,7 @@ function initScheduledJobs() {
         }
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`trip-link tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('trip-link').catch(() => {});
-        await recordJobEnd('trip-link', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3537,10 +3511,7 @@ function initScheduledJobs() {
         if (result.created > 0) logger.info(`[bid-desk] ${result.created} new bid(s)`);
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
         const error = new Error(`bid-desk-intake tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('bid-desk-intake').catch(() => {});
-        await recordJobEnd('bid-desk-intake', Date.now(), error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3564,11 +3535,7 @@ function initScheduledJobs() {
         if (result.refreshFailed) throw new (require('./bid-desk/sam-gov').SamApiError)(result.refreshFailed);
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`bid-desk-sam run skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('bid-desk-sam').catch(() => {});
-        await recordJobEnd('bid-desk-sam', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3588,11 +3555,7 @@ function initScheduledJobs() {
         if (result.filled > 0) logger.info(`[bid-desk-charlotte] ${result.filled} due date(s) filled`);
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`bid-desk-charlotte run skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('bid-desk-charlotte').catch(() => {});
-        await recordJobEnd('bid-desk-charlotte', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3612,11 +3575,7 @@ function initScheduledJobs() {
       const { refreshSmsCommitments } = require('./sms-operational-actions');
       const lockRes = await runExclusive('sms-commitment-fulfillment', () => refreshSmsCommitments());
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`SMS fulfillment tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('sms-commitment-fulfillment').catch(() => {});
-        await recordJobEnd('sms-commitment-fulfillment', startedAt, error).catch(() => {});
         throw error;
       }
     } catch {
@@ -3639,11 +3598,7 @@ function initScheduledJobs() {
       const { refreshEmailCommitments } = require('./email-operational-actions');
       const lockRes = await runExclusive('email-commitment-fulfillment', () => refreshEmailCommitments());
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`Email fulfillment tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('email-commitment-fulfillment').catch(() => {});
-        await recordJobEnd('email-commitment-fulfillment', startedAt, error).catch(() => {});
         throw error;
       }
     } catch {
@@ -3659,10 +3614,6 @@ function initScheduledJobs() {
     try {
       const result = await require('./slot-proof-reconciler').runSlotProofReconciler();
       if (result?.skipped === true && result.reason !== 'gated_off' && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('slot-proof-reconciler').catch(() => {});
-        await recordJobEnd('slot-proof-reconciler', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`Slot proof reconciler tick skipped: ${result.reason || 'no_connection'}`);
       }
       if (result?.reopened > 0) logger.info(`[slot-proof-reconciler] reopened=${result.reopened} of ${result.checked} call(s)`);
@@ -3703,27 +3654,14 @@ function initScheduledJobs() {
       // on its own, gate or no gate (the reconciler itself gates only the
       // forward settlements; its correction half runs through a rollback), so
       // a lost settlement or correction never waits for the daily sweep.
-      const { runExclusive, recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-      const t0 = Date.now();
-      const lockRes = await runExclusive('callback-verdict-reconcile', () => require('./call-recording-processor').reconcileCorrectedCallbackVerdicts())
-        .catch((err) => { logger.warn(`[callback-verdict-reconcile] tick failed: ${err.message}`); return null; });
-      // runExclusive resolves { skipped, reason } instead of throwing: a
-      // no_connection skip is a missed run and is recorded as a failed job,
-      // like the adjacent ticks; a held lease is another pod's run.
-      if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        await recordJobStart('callback-verdict-reconcile').catch(() => {});
-        await recordJobEnd('callback-verdict-reconcile', t0, new Error(`tick skipped: ${lockRes.reason || 'no_connection'}`)).catch(() => {});
-      }
+      await runExclusive('callback-verdict-reconcile', () => require('./call-recording-processor').reconcileCorrectedCallbackVerdicts())
+        .catch((err) => { logger.warn(`[callback-verdict-reconcile] tick failed: ${err.message}`); });
       return;
     }
     try {
       const { runCallCommitmentsWatchdog } = require('./call-commitments-watchdog');
       const result = await runCallCommitmentsWatchdog();
       if (result?.skipped === true && result.reason !== 'gated_off' && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('call-commitments-watchdog').catch(() => {});
-        await recordJobEnd('call-commitments-watchdog', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`Callback reminder tick skipped: ${result.reason || 'no_connection'}`);
       }
     } catch (err) {
@@ -3812,11 +3750,7 @@ function initScheduledJobs() {
       const { runExclusive } = require('../utils/cron-lock');
       const result = await runExclusive('reschedule-link-promises', () => require('./reschedule-link-promises').sweep());
       if (result?.skipped && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`Promised-link tick skipped: ${result.reason || 'no_connection'}`);
-        await recordJobStart('reschedule-link-promises').catch(() => {});
-        await recordJobEnd('reschedule-link-promises', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3836,11 +3770,7 @@ function initScheduledJobs() {
       const { runExclusive } = require('../utils/cron-lock');
       const result = await runExclusive('call-booking-link-text', () => callBookingLinkText.sweep());
       if (result?.skipped && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`Booking-link text tick skipped: ${result.reason || 'no_connection'}`);
-        await recordJobStart('call-booking-link-text').catch(() => {});
-        await recordJobEnd('call-booking-link-text', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3857,11 +3787,7 @@ function initScheduledJobs() {
       const { runExclusive } = require('../utils/cron-lock');
       const result = await runExclusive('call-estimate-link-shadow', () => require('./call-estimate-link-shadow').sweep());
       if (result?.skipped && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`Estimate-link check tick skipped: ${result.reason || 'no_connection'}`);
-        await recordJobStart('call-estimate-link-shadow').catch(() => {});
-        await recordJobEnd('call-estimate-link-shadow', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3897,10 +3823,6 @@ function initScheduledJobs() {
       const { runCallCommitmentsWatchdog } = require('./call-commitments-watchdog');
       const result = await runCallCommitmentsWatchdog();
       if (result?.skipped && result.reason !== 'gated_off' && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('call-commitments-watchdog').catch(() => {});
-        await recordJobEnd('call-commitments-watchdog', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`Hourly overdue-promise tick skipped: ${result.reason || 'no_connection'}`);
       }
     } catch (err) {
@@ -3914,14 +3836,8 @@ function initScheduledJobs() {
     try {
       const { runFollowUpSlaWatcher } = require('./followup-sla-watcher');
       const result = await runFollowUpSlaWatcher();
-      // A skip before runExclusive's own bookkeeping (no_connection: pool
-      // exhausted) is a MISSED tick and job_health must say so, as the
-      // adjacent commitment watchers record it.
+      // no_connection (pool exhausted) is a MISSED tick: runExclusive recorded it, and this puts it in the log.
       if (result?.skipped && result.reason !== 'gated_off' && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('followup-sla-watcher').catch(() => {});
-        await recordJobEnd('followup-sla-watcher', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`Follow-up pager tick skipped: ${result.reason || 'no_connection'}`);
       }
     } catch (err) { logger.error(`[followup-sla] tick failed: ${err.message}`); }
@@ -3959,14 +3875,8 @@ function initScheduledJobs() {
       const result = await runCallCommitmentsWatchdog();
       // gated_off is the expected no-op and lease_held is a peer running
       // the day's tick; anything else (no_connection: pool exhausted) is a
-      // MISSED daily run and job_health must say so — the skip path returns
-      // before runExclusive's own bookkeeping (same rule as the
-      // promised-estimate watcher above).
+      // MISSED daily run: runExclusive recorded it, and this puts it in the log.
       if (result?.skipped && result.reason !== 'gated_off' && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('call-commitments-watchdog').catch(() => {});
-        await recordJobEnd('call-commitments-watchdog', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`call-commitments watchdog tick skipped: ${result.reason || 'no_connection'}`);
       }
       if (!result.skipped && (result.overdue > 0 || result.alerted > 0)) {
@@ -3995,10 +3905,6 @@ function initScheduledJobs() {
           }
         });
         if (lockRes && lockRes.skipped && lockRes.reason !== 'lease_held') {
-          const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-          const t0 = Date.now();
-          await recordJobStart('autopay-sms-digest').catch(() => {});
-          await recordJobEnd('autopay-sms-digest', t0, new Error(`tick skipped: ${lockRes.reason || 'no_connection'}`)).catch(() => {});
           throw new Error(`autopay SMS digest tick skipped: ${lockRes.reason || 'no_connection'}`);
         }
       } catch (err) {
@@ -4036,15 +3942,10 @@ function initScheduledJobs() {
         }
       });
       // A pool-exhausted tick returns {skipped} instead of throwing —
-      // surface it so job_health records the missed daily run (same
-      // contract as the sibling watchers above).
+      // surface it in the log; runExclusive has recorded the missed run.
       if (lockRes && lockRes.skipped && lockRes.reason !== 'lease_held') {
         // lease_held = another instance is running this check (deploy
         // overlap) — that IS the daily run, not a miss.
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('stripe-webhook-health').catch(() => {});
-        await recordJobEnd('stripe-webhook-health', t0, new Error(`tick skipped: ${lockRes.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`stripe-webhook-health tick skipped: ${lockRes.reason || 'no_connection'}`);
       }
     } catch (err) {
@@ -11166,14 +11067,15 @@ function initScheduledJobs() {
   registerDeployKillRetry('accounting-monthly-close-packet', runMonthlyClosePacketTick);
 
   // =========================================================================
-  // MONTHLY, 1st at 7:27 AM ET — Read-only truck GPS vs planned-minutes drift
-  // check ($0, zero customer comms). Minute 27 unused elsewhere at 7 AM.
+  // MONTHLY at 7:27 AM ET — Read-only truck GPS vs planned-minutes drift
+  // check ($0, zero customer comms). Minute 27 unused elsewhere at 7 AM. Ticks
+  // on the 1st to 7th; the month's marker makes every tick after a finished run a no-op.
   // =========================================================================
   const runMonthlyServiceTimeGpsTick = () => runExclusive('service-time-gps-monthly', async () => {
     const res = await require('./scheduling/service-time-gps-check').runMonthlyServiceTimeGpsCheck();
     logger.info(`[service-time-gps-monthly] ${JSON.stringify(res)}`);
   }).catch((err) => logger.error(`[service-time-gps-monthly] failed: ${err.message}`));
-  cron.schedule('27 7 1 * *', runMonthlyServiceTimeGpsTick, { timezone: 'America/New_York' });
+  cron.schedule('27 7 1-7 * *', runMonthlyServiceTimeGpsTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('service-time-gps-monthly', runMonthlyServiceTimeGpsTick);
 
   // EVERY DAY at 6:05 PM ET — alert office if any completed free Waves Assessment

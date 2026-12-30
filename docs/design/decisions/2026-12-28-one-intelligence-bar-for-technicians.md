@@ -15,7 +15,9 @@ show more than the screen.
 add a customer, as New customer does (the app's own save, with the technician's own sign-in, so its rules and the admin bell hold);
 book a visit from a stop, as Book does (the app's price and checks; the card names the reminders and prep messages the customer gets);
 change their own cart and send it, as Cart on Schedule does (the app decides if it is ordered inside the weekly limit or the
-office is asked; no price is shown).
+office is asked; no price is shown);
+cancel or skip one of their own visits, change its price, or take a payment for it (added 2026-12-30, see
+`2026-12-30-technicians-change-their-visit-from-the-bar.md`).
 
 **What stays with the office:** product costs, margins, revenue and pay, saved cards and bank accounts, a bill a third party
 pays, other technicians' work, and customers who are not on their route.

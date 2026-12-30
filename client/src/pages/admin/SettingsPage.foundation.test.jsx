@@ -316,7 +316,7 @@ describe("Settings new UI foundation", () => {
       url === "/api/admin/settings/service-coverage" && options?.method === "PUT");
     expect(JSON.parse(coverageCall[1].body).config.showMap).toBe(false);
 
-    fireEvent.click(screen.getByRole("switch", { name: "Duration when reliable" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Time on site" }));
     fireEvent.click(saveButtons[0]);
     await screen.findByText("Visit timeline settings saved.");
     const timelineCall = fetch.mock.calls.find(([url, options]) =>
@@ -1007,7 +1007,7 @@ describe("Settings hardening (Track 3)", () => {
     await screen.findByText("Service coverage", { exact: true });
     expect(screen.queryByLabelText("Default layout")).not.toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: /Show technician notes/ })).not.toBeInTheDocument();
-    const precision = screen.getByLabelText("Map precision");
+    const precision = screen.getByLabelText("Map");
     expect([...precision.options].map((o) => o.value)).toEqual(["exact", "hidden"]);
 
     expect(screen.getByText("742 Sample Palm Way, Bradenton, FL 34202")).toBeInTheDocument();
@@ -1220,7 +1220,7 @@ describe("Settings function fixes (2026-12-28 audit)", () => {
       },
     });
     mount("service-reports");
-    const box = await screen.findByLabelText("Minimum reliable duration (minutes)");
+    const box = await screen.findByLabelText("Shortest time to show (minutes)");
     expect(box).toHaveValue(5);
     fireEvent.change(box, { target: { value: "" } });
     expect(box).toHaveValue(null);
@@ -1243,7 +1243,7 @@ describe("Settings function fixes (2026-12-28 audit)", () => {
     const held = deferred();
     override({ "/admin/settings/visit-timeline/reset": () => held.promise.then(() => response({ config: visitTimeline })) });
     mount("service-reports");
-    await screen.findByLabelText("Minimum reliable duration (minutes)");
+    await screen.findByLabelText("Shortest time to show (minutes)");
     fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[0]);
     const asked = await screen.findAllByRole("button", { name: "Restore defaults" });
     fireEvent.click(asked[asked.length - 1]);

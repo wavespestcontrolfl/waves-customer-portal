@@ -78,6 +78,10 @@ beforeAll(() => {
   // The technician's cart is dark behind GATE_TECH_CART_ORDERS.
   process.env.GATE_TECH_CART_ORDERS = 'true';
   process.env.GATE_OFFICE_CHAT = 'true';
+  // The technician's own visit: cancel or skip, price and payment are dark behind these.
+  process.env.GATE_TECH_CANCEL_VISITS = 'true';
+  process.env.GATE_TECH_PRICE_CHANGES = 'true';
+  process.env.GATE_TECH_BILLING = 'true';
   process.env.GATE_CONTROLLED_STAFF_DOCUMENTS = 'true';
   // set_learned_price is dark behind GATE_ESTIMATE_LEARNED_PRICES and needs the price raise switch.
   process.env.GATE_ESTIMATE_LEARNED_PRICES = 'true';
@@ -184,6 +188,7 @@ const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'compared-days.js', 'plain
 
 // On their own lines, so that two branches can each add one.
 NON_TOOL_FILES.add('complete-visit-lawn.js');
+NON_TOOL_FILES.add('tech-visit-actions.js');
 NON_TOOL_FILES.add('approvals-bell.js');
 NON_TOOL_FILES.add('report-periods.js');
 NON_TOOL_FILES.add('complete-visit-outcomes.js').add('complete-visit-hold.js');
@@ -250,6 +255,10 @@ const WRITE_TWO_STEP = [
   // tech-cart-action.js: a technician's own cart, technician logins only.
   'change_my_cart',
   'order_my_cart',
+  // tech-visit-actions.js: a technician's own visit (cancel or skip, price, payment), technician logins only.
+  'cancel_my_visit',
+  'change_visit_price',
+  'take_visit_payment',
   'remember_customer_decision',
   'set_learned_price',
   'optimize_all_routes',
@@ -796,6 +805,12 @@ const UNCONFIRMED_CALLS = [
     ['tech-action-tools', 'executeTechActionTool', 'add_customer', { first_name: 'Nia', phone: '9415550142', address: '12 Test Way', city: 'Bradenton', zip: '34205' }],
     ['tech-action-tools', 'executeTechActionTool', 'change_my_cart', { product: 'Fixture Product', count: 2 }],
     ['tech-action-tools', 'executeTechActionTool', 'order_my_cart', {}],
+    ['tech-action-tools', 'executeTechActionTool', 'cancel_my_visit', { service_id: STOPS[0].id, action: 'cancel' }],
+    ['tech-action-tools', 'executeTechActionTool', 'change_visit_price', { service_id: STOPS[0].id, price: 95, reason: 'Small yard' }],
+    ['tech-action-tools', 'executeTechActionTool', 'take_visit_payment', { invoice_id: 'inv-1', how: 'cash' }, {
+      invoices: [{ id: 'inv-1', customer_id: 'cust-1', scheduled_service_id: STOPS[0].id, status: 'sent', invoice_number: 'INV-1', total: 117 }],
+      customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }], technicians: [{ id: 'tech-1', can_manage_billing: true }],
+    }],
     ['tech-action-tools', 'executeTechActionTool', 'message_office', { message: 'The sprayer is leaking' }],
     ['house-note-tools', 'executeHouseNoteTool', 'add_house_note', { customer_id: 'cust-1', note: 'The dog is friendly' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
     ['customer-decision-tools', 'executeCustomerDecisionTool', 'remember_customer_decision', { customer_id: 'cust-1', action: 'keep_visit', words: 'Keep it.' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
@@ -1557,7 +1572,7 @@ const UNCONFIRMED_CALLS = [
     }
     let result;
     // propose_admin_edit and the family link tools are owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES).
-    const ownerContext = ['message_office', 'add_customer', 'book_visit', 'change_my_cart', 'order_my_cart'].includes(toolName)
+    const ownerContext = ['message_office', 'add_customer', 'book_visit', 'change_my_cart', 'order_my_cart', 'cancel_my_visit', 'change_visit_price', 'take_visit_payment'].includes(toolName)
       ? { techRole: 'technician', techId: 'tech-1' }
       : toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
@@ -1566,9 +1581,12 @@ const UNCONFIRMED_CALLS = [
     const fromCart = { products: [{ id: 'prod-1', name: 'Fixture Product', orderSize: { key: 'k', label: '78 fl oz' } }], lines: toolName === 'order_my_cart' ? [{ requestId: 'req-1', name: 'Fixture Product', store: { id: 'st-1', name: 'Fixture Store' } }] : [] };
     const appAnswers = /_my_cart$/.test(toolName) ? jest.spyOn(global, 'fetch').mockImplementation(async () => ({ ok: true, status: 200, json: async () => fromCart }))
       : toolName === 'book_visit' ? jest.spyOn(global, 'fetch').mockImplementation(async (url) => ({ ok: true, status: 200,
-      json: async () => (/services-dropdown/.test(url) ? { groups: [{ items: [{ id: 'svc-1', name: 'Fixture Service', duration: 60 }] }] } : { price: 120, place: {}, results: [{ conflicts: [] }] }) })) : null;
+      json: async () => (/services-dropdown/.test(url) ? { groups: [{ items: [{ id: 'svc-1', name: 'Fixture Service', duration: 60 }] }] } : { price: 120, place: {}, results: [{ conflicts: [] }] }) })) : toolName === 'cancel_my_visit' ? jest.spyOn(global, 'fetch').mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ feeApplies: false }) })) : null;
+    const techBills = toolName === 'take_visit_payment' ? jest.spyOn(require('../services/payer-linkage'), 'loadLivePayerLinkage')
+      .mockResolvedValue({ failed: false, payerInvoiceIds: new Set() }) : null;
     try { result = await executor(toolName, input, ownerContext, { staffAuthorization: 'Bearer synthetic-token' }); } finally {
       appAnswers?.mockRestore();
+      techBills?.mockRestore();
       pricingSync?.mockRestore();
       employmentDates?.mockRestore();
       cartReaders.forEach((spy) => spy.mockRestore());

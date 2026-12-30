@@ -162,6 +162,7 @@ postgres('payroll pay lines', () => {
         ['GET', '/pay-lines'],
         ['GET', '/pay-lines/technicians'],
         ['POST', '/pay-lines', { kind: 'review_bonus', technicianId: id, amountCents: 3000, earnedWeekStart: W1 }],
+        ['PUT', `/pay-lines/${randomUUID()}`, { kind: 'review_bonus', amountCents: 3000, earnedWeekStart: W1 }],
         ['DELETE', `/pay-lines/${randomUUID()}`],
         ['PUT', `/technicians/${id}/flsa-coverage`, { covered: true }],
       ]) {
@@ -211,6 +212,28 @@ postgres('payroll pay lines', () => {
       const gone = await trx('audit_log').where({ action: 'payroll.pay_line_deleted', resource_id: line.id }).first();
       expect(gone.metadata).toEqual({ pay_line_id: line.id, technician_id: id, kind: 'commission' });
       expect((await api('DELETE', `/pay-lines/${line.id}`)).status).toBe(404);
+    });
+
+    it('correct a waiting line, keep its employee, and refuse a paid line and one the portal wrote', async () => {
+      const id = await readyTech('Sample Alpha');
+      const other = await readyTech('Sample Beta');
+      const line = await addLine(id, { kind: 'commission', amountCents: 12345, note: 'Sample note', coversFrom: W1, coversTo: addDays(W1, 6) });
+      expect(line.editable).toBe(true);
+      const next = { kind: 'review_bonus', amountCents: 5000, earnedWeekStart: W2 };
+      const saved = await api('PUT', `/pay-lines/${line.id}`, { body: next });
+      expect(saved.status).toBe(200);
+      // A box left empty is emptied.
+      expect(saved.body.payLine).toMatchObject({ ...next, id: line.id, technicianId: id, coversFrom: null, coversTo: null, note: null, status: 'open' });
+      const audit = await trx('audit_log').where({ action: 'payroll.pay_line_edited', resource_id: line.id }).first();
+      expect(audit.metadata).toEqual({ pay_line_id: line.id, technician_id: id, kind: 'review_bonus' });
+
+      expect((await api('PUT', `/pay-lines/${line.id}`, { body: { ...next, technicianId: other } })).status).toBe(400);
+      expect((await api('PUT', `/pay-lines/${line.id}`, { body: { ...next, amountCents: 0 } })).status).toBe(400);
+      expect((await api('PUT', `/pay-lines/${randomUUID()}`, { body: next })).status).toBe(404);
+      await trx('payroll_pay_lines').where({ id: line.id }).update({ source_type: 'sample_source', source_id: 'sample-1' });
+      expect((await api('PUT', `/pay-lines/${line.id}`, { body: { ...next, amountCents: 9999 } })).status).toBe(409);
+      expect(Number((await lineRow(line.id)).amount_cents)).toBe(5000);
+      expect((await api('GET', `/pay-lines?technicianId=${id}`)).body.payLines[0].editable).toBe(false);
     });
 
     it('refuse a bad kind, amount, week, span, technician and a contractor', async () => {
@@ -607,6 +630,8 @@ postgres('payroll pay lines', () => {
       await approvedWeek(id, W1);
       const line = await addLine(id);
       await draftAndFinalize(W1);
+      const change = await api('PUT', `/pay-lines/${line.id}`, { body: { kind: 'commission', amountCents: 1, earnedWeekStart: W1 } });
+      expect(change.status).toBe(409);
       const response = await api('DELETE', `/pay-lines/${line.id}`);
       expect(response.status).toBe(409);
       expect(response.body.error).toMatch(/not paid yet/);

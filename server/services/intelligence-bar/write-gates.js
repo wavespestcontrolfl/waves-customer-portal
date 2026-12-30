@@ -123,6 +123,10 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // The technician's own cart on Schedule (owner 2026-12-28), technician logins only (tech-cart-action.js).
   'change_my_cart',
   'order_my_cart',
+  // Cancel, price and payment on a technician's own visit (owner 2026-12-30), technician logins only (tech-visit-actions.js).
+  'cancel_my_visit',
+  'change_visit_price',
+  'take_visit_payment',
   'remember_customer_decision',
   'set_learned_price',
   'draft_staff_document',

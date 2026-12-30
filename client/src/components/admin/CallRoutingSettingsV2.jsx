@@ -251,11 +251,11 @@ function CallRoutingSettingsV2({ initial, keep }) {
           )}
 
           {/* Agent connect timeout */}
-          <Row label="Agent answer timeout">
+          <Row label="Wait for AI to answer">
             <div className="flex items-center gap-2">
-              <div className="w-20"><Input type="number" min={5} max={30} value={config.agentTimeoutSec} aria-label="Agent answer timeout, seconds"
+              <div className="w-20"><Input type="number" min={5} max={30} value={config.agentTimeoutSec} aria-label="Wait for AI to answer, seconds"
                 onChange={(e) => setField("agentTimeoutSec", Number(e.target.value))} /></div>
-              <span className="text-14 text-ink-tertiary">s</span>
+              <span className="text-14 text-ink-tertiary">seconds</span>
             </div>
           </Row>
         </div>

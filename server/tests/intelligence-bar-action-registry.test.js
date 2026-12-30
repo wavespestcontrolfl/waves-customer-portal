@@ -520,6 +520,8 @@ const SCOPE_SNAPSHOT = {
     'add_customer',
     // book_visit carries service_id or customer_id: the app books it only for that customer.
     'book_visit',
+    // A technician's own visit: each carries service_id (the payment also invoice_id), bound to its customer (APPOINTMENT_SELECTORS).
+    'cancel_my_visit', 'change_visit_price', 'take_visit_payment',
     // remember_customer_decision carries customer_id, and its targets must be that customer's own (planDecision).
     'remember_customer_decision',
     // The Agent Review draft cards carry decision_id: a decision_id is a task record (validateRecordTarget binds the decision's customer to the task customer).

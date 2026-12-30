@@ -13,13 +13,13 @@ const { taxPeriodFor } = require('../utils/tax-period');
 const featureGates = require('../config/feature-gates');
 const {
   buildPnlReport, getPeriodRange, paidRevenueForWindow, salesTaxCollectedForWindow,
-  rateAsOf, dateCellStr, prorateAssetDepreciation, annotateMidQuarter,
+  rateAsOf, dateCellStr, prorateAssetDepreciation,
   outflowTransactionsQuery, computeQuarterlyEstimate,
 } = require('../services/pnl-report');
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 const TaxCalculator = require('../services/tax-calculator');
 const { sendCharts } = require('../services/chart-window');
-const { assertSection179Room, checkedBusinessUse, updateTaxEquipment } = require('../services/tax-equipment');
+const { activeEquipment, assertSection179Room, checkedBusinessUse, updateTaxEquipment, withWrittenOff } = require('../services/tax-equipment');
 const { tripRow, updateTrip, deleteTrip } = require('../services/tax-trips');
 const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('../services/accounting/stripe-gap-guard');
 
@@ -69,13 +69,8 @@ router.get('/dashboard', async (req, res, next) => {
       ).first().catch(() => ({ total: 0, deductible: 0, count: 0 }));
 
     // Equipment
-    const equipStats = await db('equipment_register').where('active', true)
-      .select(
-        db.raw('COUNT(*) as count'),
-        db.raw('COALESCE(SUM(purchase_cost), 0) as total_cost'),
-        db.raw('COALESCE(SUM(current_book_value), 0) as book_value'),
-        db.raw('COALESCE(SUM(accumulated_depreciation), 0) as total_depreciation'),
-      ).first().catch(() => ({ count: 0, total_cost: 0, book_value: 0, total_depreciation: 0 }));
+    const equipStats = await activeEquipment(db)
+      .catch(() => ({ items: [], totalCost: 0, bookValue: 0, writtenOff: 0 }));
 
     // Every overdue filing, oldest first as on Filings (a cap hid the oldest
     // ones), then the next five upcoming, fetched separately so overdue rows
@@ -118,10 +113,10 @@ router.get('/dashboard', async (req, res, next) => {
         count: parseInt(expenseStats.count),
       },
       equipment: {
-        count: parseInt(equipStats.count),
-        totalCost: parseFloat(equipStats.total_cost),
-        bookValue: parseFloat(equipStats.book_value),
-        totalDepreciation: parseFloat(equipStats.total_depreciation),
+        count: equipStats.items.length,
+        totalCost: equipStats.totalCost,
+        bookValue: equipStats.bookValue,
+        totalDepreciation: equipStats.writtenOff,
       },
       nextDeadlines: nextDeadlines.map(d => ({
         id: d.id, type: d.filing_type, title: d.title,
@@ -440,7 +435,7 @@ router.put('/exemptions/:id', async (req, res, next) => {
 
 router.get('/equipment', async (req, res, next) => {
   try {
-    const equipment = await db('equipment_register').orderBy([{ column: 'active', order: 'desc' }, { column: 'name' }]);
+    const equipment = withWrittenOff(await db('equipment_register').orderBy([{ column: 'active', order: 'desc' }, { column: 'name' }]));
     res.json({
       equipment: equipment.map(e => ({
         id: e.id, name: e.name, description: e.description,
@@ -1523,6 +1518,22 @@ router.get('/export/mileage', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The equipment for a depreciation export, active or sold, with each item's amount for the window. The same proration
+// and mid-quarter check as the P&L, over the whole list, so the period column adds up to pnl.csv's depreciation line.
+async function depreciationSchedule(sd, ed) {
+  try {
+    const equipment = await db('equipment_register')
+      .where(function activeOrDisposed() {
+        this.where('active', true).orWhere('disposed', true).orWhereNotNull('disposal_date');
+      })
+      .orderBy('name');
+    return withWrittenOff(equipment, ed).map(e => ({ ...e, period_depreciation: prorateAssetDepreciation(e, sd, ed) }));
+  } catch (e) {
+    if (e?.code !== '42P01') throw e; // missing table in dev only
+    return [];
+  }
+}
+
 router.get('/export/depreciation', async (req, res, next) => {
   try {
     // Same shape as the tax-package schedule: the export covers a tax YEAR
@@ -1533,21 +1544,7 @@ router.get('/export/depreciation', async (req, res, next) => {
     const year = /^\d{4}$/.test(String(req.query.year || '')) ? String(req.query.year) : String(etParts(new Date()).year);
     const sd = `${year}-01-01`;
     const ed = `${year}-12-31`;
-    let equipment = [];
-    try {
-      equipment = await db('equipment_register')
-        .where(function activeOrDisposed() {
-          this.where('active', true).orWhere('disposed', true).orWhereNotNull('disposal_date');
-        })
-        .orderBy('name');
-      // Annotate mid-quarter years across the WHOLE list first, so this export
-      // reconciles with pnl.csv (which goes through buildPnlReport → same
-      // annotation) instead of reporting half-year where the P&L reports $0.
-      equipment = annotateMidQuarter(equipment).map(e => ({
-        ...e,
-        period_depreciation: prorateAssetDepreciation(e, sd, ed),
-      }));
-    } catch (e) { if (e?.code !== '42P01') throw e; /* missing table in dev only */ }
+    const equipment = await depreciationSchedule(sd, ed);
 
     const csvStr = csv.depreciationToCSV(equipment);
     res.setHeader('Content-Type', 'text/csv');
@@ -1778,21 +1775,7 @@ router.get('/export/tax-package', async (req, res, next) => {
     // so depreciation.csv lists every asset whose prorated depreciation
     // appears in pnl.csv (a disposed-this-year asset previously showed in
     // the P&L but was missing from the supporting schedule).
-    let equipment = [];
-    try {
-      equipment = await db('equipment_register')
-        .where(function activeOrDisposed() {
-          this.where('active', true).orWhere('disposed', true).orWhereNotNull('disposal_date');
-        })
-        .orderBy('name');
-      // Per-asset depreciation for THIS package's year, same proration AND
-      // mid-quarter annotation the P&L uses — the schedule's period column sums
-      // to pnl.csv's depreciation line by construction.
-      equipment = annotateMidQuarter(equipment).map(e => ({
-        ...e,
-        period_depreciation: prorateAssetDepreciation(e, sd, ed),
-      }));
-    } catch (e) { if (e?.code !== '42P01') throw e; /* missing table in dev only */ }
+    const equipment = await depreciationSchedule(sd, ed);
 
     // Time-tracking detail (laborTimeRows, above /export/labor).
     // Guarded: a suite that mocks feature-gates without this reader keeps today's package.

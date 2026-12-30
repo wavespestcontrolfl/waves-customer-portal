@@ -46,6 +46,12 @@ function isSendablePacketStatus(status) {
   return ["approved", "sent", "viewed"].includes(String(status || "").toLowerCase());
 }
 
+// The tick box above the button decides whether the customer's link goes, so the question repeats it.
+function regenerateQuestion(revokesLink) {
+  return "Regenerate this outline from the latest approved content and product facts?" +
+    (revokesLink ? "\n\nThe previous link stops working if the new outline is ready to share." : "");
+}
+
 function regenerationNotice({ packet, sourcePacket }) {
   const message = packet?.status === "draft" ? "New outline saved as a draft." : "New outline generated.";
   if (sourcePacket?.revokedAt || sourcePacket?.status === "revoked") return message + " Previous link is revoked.";
@@ -293,7 +299,7 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
     if (!packet?.id || (confirmJurisdiction && !selectedJurisdiction)) return;
     // Safari does not focus tapped buttons. Give the confirmation an opener to return to.
     event.currentTarget.focus({ preventScroll: true });
-    if (!(await confirm("Regenerate this outline from the latest approved content and product facts?", {
+    if (!(await confirm(regenerateQuestion(revokeOldOnRegenerate && !packet.revokedAt), {
       confirmLabel: "Regenerate",
     }))) return;
     setSaving(true);

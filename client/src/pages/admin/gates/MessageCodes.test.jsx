@@ -79,7 +79,7 @@ it('Dismiss asks first, then drops the code; a refusal is said in its row', asyn
   render(page());
   await card();
   tap('Dismiss the code from Pat Sample');
-  expect(await question()).toHaveTextContent('Dismiss the code from Pat Sample?');
+  expect(await question()).toHaveTextContent("Dismiss the code from Pat Sample? It won't be saved.");
   await answer('Cancel');
   await noQuestion();
   expect(calls('dismiss')).toHaveLength(0);

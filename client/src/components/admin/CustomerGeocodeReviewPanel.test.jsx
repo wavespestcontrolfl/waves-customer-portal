@@ -122,7 +122,7 @@ describe("CustomerGeocodeReviewPanel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Synthetic Customer" }));
     const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
-    expect(dialog).toHaveTextContent("This will discard the unsaved address review draft. Continue?");
+    expect(dialog).toHaveTextContent("Discard the unsaved address review draft?");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onSelectCustomer).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Evidence")).toHaveValue("Do not lose this draft.");
@@ -757,7 +757,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     // link belonging to the row that opened it.
     fireEvent.click(screen.getByRole("button", { name: "Other Queue" }));
     const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
-    expect(dialog).toHaveTextContent("This will discard the unsaved address review draft. Continue?");
+    expect(dialog).toHaveTextContent("Discard the unsaved address review draft?");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onSelectCustomer).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Evidence")).toHaveValue("Keep this row's draft open.");

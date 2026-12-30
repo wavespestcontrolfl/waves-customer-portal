@@ -24,7 +24,7 @@ const SKIP = !process.env.DATABASE_URL;
   beforeAll(async () => {
     db = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 3 } });
     await db.raw('CREATE SCHEMA ??', [schema]);
-    for (const name of ['20261002170000_ai_incidents', '20261002190000_ai_fix_proposals', '20261230180000_ai_fix_suggestions']) await require(`../models/migrations/${name}`).up(db);
+    for (const name of ['20261002170000_ai_incidents', '20261002190000_ai_fix_proposals', '20261230200000_ai_fix_suggestions']) await require(`../models/migrations/${name}`).up(db);
   });
   beforeEach(async () => {
     ring.mockClear();

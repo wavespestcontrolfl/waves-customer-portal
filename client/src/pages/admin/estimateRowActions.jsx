@@ -112,7 +112,7 @@ export function useEstimateToggles({
     if (
       !e.billByInvoice &&
       !(await confirm(
-        "Invoice mode: when the customer accepts, an invoice due immediately will be created and pay-link delivery will be attempted — no onboarding or payment method up front.\n\nContinue?",
+        "Turn on invoice mode? When the customer accepts, an invoice due right away is created and we try to send them the pay link. They aren’t asked for onboarding or a payment method first.",
         { confirmLabel: "Turn on invoice mode" },
       ))
     )
