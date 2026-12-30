@@ -366,7 +366,6 @@ describe('Customer360ProfileV2 profile state', () => {
     const sends = fetch.mock.calls.filter(([url]) => String(url).endsWith('/communications/sms'));
     expect(sends).toHaveLength(1);
     expect(JSON.parse(sends[0][1].body)).toMatchObject({ customerId: 'customer-a', to: '+19415550100', fromNumber: chosenLine, body: 'Service update' });
-    expect(fetch.mock.calls.some(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toBe(false);
     // The technician's thread comes from the SMS log, not the admin-only /comms route; its own unread count is scoped
     // to this customer.
     expect(fetch.mock.calls.some(([url]) => String(url).split('?')[0].endsWith('/comms'))).toBe(false);
@@ -490,16 +489,15 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(screen.getByRole('heading', { name: 'Avery Customer' })).toBeInTheDocument();
   });
 
-  it('does not request or offer admin-only history to a technician', async () => {
-    vi.stubGlobal('fetch', vi.fn((url) => String(url).endsWith('/customer-a')
-      ? response(customerDetail('customer-a', 'Avery'))
-      : response({ error: 'Forbidden' }, 403)));
-    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
-    expect(await screen.findByRole('heading', { name: 'Avery Customer' })).toBeInTheDocument();
-    expect(fetch.mock.calls.some(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toBe(false);
-    expect(screen.queryByText('Could not load customer history.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry customer history' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Timeline (0)')).not.toBeInTheDocument();
+  it('shows a technician the history of their customer (owner 2026-12-30)', async () => {
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      if (String(url).endsWith('/customer-a')) return response(customerDetail('customer-a', 'Avery'));
+      return String(url).split('?')[0].endsWith('/timeline') ? response({ timeline: [{ id: 'sms:1', type: 'sms', title: 'SMS received', description: 'Ants again' }] }) : response({});
+    }));
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="comms" />);
+    const history = await screen.findByRole('region', { name: 'Customer activity history' });
+    expect((await within(history).findAllByText('Ants again')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Account activity' })).not.toBeInTheDocument();
   });
 
   it('does not request the admin-only payer list for a technician', async () => {
@@ -631,7 +629,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('opens Billing for a technician, without the office history or actions', async () => {
+  it('opens Billing for a technician, without the office actions', async () => {
     const detail = customerDetail('customer-a', 'Avery');
     detail.customer.phone = '+19415550100';
     vi.stubGlobal('fetch', vi.fn((url) => String(url).endsWith('/customer-a') ? response(detail) : response({})));
@@ -646,10 +644,9 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(screen.queryByRole('link', { name: 'Invoices', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Prepay invoice' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Customer activity history' })).not.toBeInTheDocument();
-    expect(fetch.mock.calls.some(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toBe(false);
   });
 
-  it('shows SMS follow-up to technicians in the workspace Activity section without the admin history', async () => {
+  it('shows SMS follow-up to technicians in the workspace Activity section', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url);
       if (path.endsWith('/customer-a')) return response(customerDetail('customer-a', 'Avery'));
@@ -662,8 +659,6 @@ describe('Customer360ProfileV2 profile state', () => {
     await screen.findByRole('heading', { name: 'Avery Customer' });
     expect(await screen.findByTestId('sms-followup-summary')).toHaveTextContent('Send the estimate');
     expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Customer activity history' })).not.toBeInTheDocument();
-    expect(fetch.mock.calls.some(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toBe(false);
   });
 
   it.each([{ events: [] }, { events: [{ type: 'interaction', title: 'Recovered fixture note' }] }])(
@@ -859,7 +854,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(screen.getByText('Current customer message')).toBeInTheDocument();
   });
 
-  it('renders the service-addresses panel for admins only (technicians never call the requireAdmin properties endpoint)', async () => {
+  it('shows the service addresses to both roles, and only an admin may add one', async () => {
     const fetchFor = () => vi.fn((url) => {
       const path = String(url);
       if (path.endsWith('/admin/payers')) return response({ payers: [] });
@@ -869,15 +864,13 @@ describe('Customer360ProfileV2 profile state', () => {
       return response({});
     });
 
-    // Technician (beforeEach role): no panel, no properties request.
-    const techFetch = fetchFor();
-    vi.stubGlobal('fetch', techFetch);
+    // Technician (beforeEach role).
+    vi.stubGlobal('fetch', fetchFor());
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     expect(await screen.findByRole('heading', { name: 'Avery Customer' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Property' }));
-    await screen.findByText('Access');
-    expect(screen.queryByTestId('customer-properties-panel')).not.toBeInTheDocument();
-    expect(techFetch.mock.calls.some(([u]) => String(u).endsWith('/properties'))).toBe(false);
+    expect(await screen.findByTestId('customer-properties-panel')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add service address' })).not.toBeInTheDocument();
     cleanup();
 
     // Admin: panel renders and loads the list.

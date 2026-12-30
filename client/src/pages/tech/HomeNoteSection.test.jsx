@@ -27,6 +27,17 @@ describe('HomeNoteSection (office page: reads its own path)', () => {
     expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 
+  it('a note that may only be read shows without the bar or Edit, and with no note there is nothing', async () => {
+    const { unmount } = render(<HomeNoteSection request={vi.fn(async () => ({ note: NOTE, editable: false, customerId: CUSTOMER }))} path={PATH} />);
+    expect(await screen.findByText(NOTE.body)).toBeInTheDocument();
+    expect(bar()).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    unmount();
+    const request = vi.fn(async () => ({ note: null, editable: false, customerId: CUSTOMER }));
+    const { container } = render(<HomeNoteSection request={request} path={PATH} />);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
   it('with no note the empty bar is there to type in, and Enter saves', async () => {
     const request = vi.fn(async (_path, options) => ({ note: options ? { ...NOTE, body: 'Dog bites' } : null, editable: true, customerId: CUSTOMER }));
     render(<HomeNoteSection request={request} path={PATH} />);

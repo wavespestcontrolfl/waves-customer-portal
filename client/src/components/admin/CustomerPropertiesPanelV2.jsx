@@ -70,6 +70,49 @@ function reclaimedHint(p) {
   return `Not checked against the county meters. ${FULL_N}`;
 }
 
+function PropertyMenus({ property: p, disabled, onChoice, onReclaimed }) {
+  return (
+    <>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {ROW_CHOICES.map(({ name, key, options, blank }) => (
+          <Field key={key} label={name}>
+            <Select aria-label={`${name} for ${p.address_line1}`} value={p[key] || blank} disabled={disabled}
+              onChange={(e) => onChoice(p.id, { [key]: e.target.value || null })}>
+              {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </Select>
+          </Field>
+        ))}
+      </div>
+      <div data-testid="reclaimed-water-control">
+        <Field label="Reclaimed water">
+          <Select aria-label={`Reclaimed water for ${p.address_line1}`} value={reclaimedChoice(p)} disabled={disabled}
+            onChange={(e) => onReclaimed(p.id, e.target.value)}>
+            <option value="">Automatic</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </Select>
+        </Field>
+        <p className="mt-1 text-14 text-ink-secondary">{reclaimedHint(p)}</p>
+      </div>
+    </>
+  );
+}
+
+// What a reader who cannot change a home sees in place of the menus. What nobody has recorded is left out.
+function PropertyFacts({ property }) {
+  const facts = ROW_CHOICES.filter(({ key, blank }) => property[key] && property[key] !== blank)
+    .map(({ name, key, options }) => [name, options.find((o) => o.value === property[key])?.label || property[key]]);
+  if (property.label) facts.unshift(["Label", property.label]);
+  if (property.reclaimed_water != null || property.reclaimed_water_checked_at) facts.push(["Reclaimed water", reclaimedHint(property)]);
+  return (
+    <dl className="text-14">
+      {facts.map(([name, value]) => (
+        <div key={name} className="flex gap-2 py-1"><dt className="shrink-0 text-ink-secondary">{name}</dt><dd>{value}</dd></div>
+      ))}
+    </dl>
+  );
+}
+
 /**
  * Service addresses on file for one customer (customer_properties). Reads
  * GET /admin/customers/:id/properties; adds via POST; edits occupancy/label
@@ -326,7 +369,6 @@ export default function CustomerPropertiesPanelV2({
   };
 
   // For a property manager the primary row is the default service address, not a residence.
-  const rowLocked = !canEdit || writeBusy;
   const mayChangePrimary = canEdit && canChangePrimary;
   const primaryCopy = contactRole === "property_manager"
     ? { label: "Default", title: "Default service address" }
@@ -531,7 +573,7 @@ export default function CustomerPropertiesPanelV2({
                       onKeyDown={onLabelKey}
                       className="mt-1 max-w-xs"
                     />
-                  ) : canEdit ? (
+                  ) : canEdit && (
                     <Button
                       variant="ghost"
                       aria-label={`Edit label for ${p.address_line1}`}
@@ -541,37 +583,9 @@ export default function CustomerPropertiesPanelV2({
                     >
                       {p.label ? `Label: ${p.label}` : "Add label"}
                     </Button>
-                  ) : (
-                    p.label && (
-                      <div className="text-14 text-ink-secondary">{p.label}</div>
-                    )
                   )}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {ROW_CHOICES.map(({ name, key, options, blank }) => (
-                    <Field key={key} label={name}>
-                      <Select aria-label={`${name} for ${p.address_line1}`} value={p[key] || blank} disabled={rowLocked}
-                        onChange={(e) => patchRow(p.id, { [key]: e.target.value || null })}>
-                        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                      </Select>
-                    </Field>
-                  ))}
-                </div>
-                <div data-testid="reclaimed-water-control">
-                  <Field label="Reclaimed water">
-                  <Select
-                    aria-label={`Reclaimed water for ${p.address_line1}`}
-                    value={reclaimedChoice(p)}
-                    disabled={rowLocked}
-                    onChange={(e) => putReclaimed(p.id, e.target.value)}
-                  >
-                    <option value="">Automatic</option>
-                    <option value="yes">Yes</option>
-                    <option value="no">No</option>
-                  </Select>
-                  </Field>
-                  <p className="mt-1 text-14 text-ink-secondary">{reclaimedHint(p)}</p>
-                </div>
+                {canEdit ? <PropertyMenus property={p} disabled={writeBusy} onChoice={patchRow} onReclaimed={putReclaimed} /> : <PropertyFacts property={p} />}
                 {mayChangePrimary && !p.is_primary && (
                   <div className="sm:max-w-64">
                     <Button variant="primary" className="w-full sm:w-auto" disabled={writeBusy || !p.primary_change_eligible} onClick={() => previewPrimary(p.id)}>

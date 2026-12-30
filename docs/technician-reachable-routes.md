@@ -68,8 +68,14 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/customers/:id/contact` | admin-customers |
 | GET | `/api/admin/customers/:id/contact-notification-prefs` | admin-customers |
 | GET | `/api/admin/customers/:id/estimates-summary` | admin-customers |
+| GET | `/api/admin/customers/:id/home-note` | admin-customers |
+| PUT | `/api/admin/customers/:id/home-note` | admin-customers |
+| POST | `/api/admin/customers/:id/home-note/photos` | admin-customers |
+| DELETE | `/api/admin/customers/:id/home-note/photos/:photoId` | admin-customers |
 | GET | `/api/admin/customers/:id/latest-scheduled-service` | admin-customers |
+| GET | `/api/admin/customers/:id/properties` | admin-customers |
 | POST | `/api/admin/customers/:id/refund` | admin-customers |
+| GET | `/api/admin/customers/:id/timeline` | admin-customers |
 | GET | `/api/admin/discounts` | admin-discounts |
 | GET | `/api/admin/discounts/stacking` | admin-discounts |
 | GET | `/api/admin/dispatch/:date?` | admin-dispatch |
