@@ -1158,7 +1158,7 @@ function paymentSummary(receipt) {
 // It opens by itself (owner 2026-12-30). `opens` false: a second bill on the same screen waits for its button.
 export function CollectPayment({ result, service = null, onCollected = null, onPaymentOpen = null, opens = true }) {
   const { left, leave } = useContext(BillLeftContext);
-  const settled = left || service?.completionInvoiceAlreadySent === true;
+  const settled = (opens && left) || service?.completionInvoiceAlreadySent === true;
   const bill = useMemo(() => (settled ? null : collectibleBill(result)), [result, settled]);
   const [sheetOpen, setSheetOpen] = useState(Boolean(bill && opens));
   const [paymentMessage, setPaymentMessage] = useState('');
