@@ -98,7 +98,7 @@ async function saveAnswer({ bidId, readId, itemId, value }) {
   if (catalog.detectTaxId(value)) return { status: 400, error: catalog.TAX_ID_REFUSED };
   return db.transaction(async (trx) => {
     const row = await trx(TABLE).where({ bid_id: bidId }).forUpdate().first();
-    if (!row?.result || row.read_id !== readId || row.status === 'reading') return { status: 409, error: 'This draft changed. Reload and try again.' };
+    if (!row?.result || row.read_id !== readId || (row.status === 'reading' && !isStale(row))) return { status: 409, error: 'This draft changed. Reload and try again.' };
     const req = row.result.requirements.find((entry) => entry.id === itemId);
     const kept = row.answers[itemId];
     if (!req && !kept) return { status: 404, error: 'Not found' };

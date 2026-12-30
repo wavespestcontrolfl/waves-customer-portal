@@ -35,7 +35,7 @@ const SCHEMA = object({
       label: text,
       detail: text,
       count: { type: 'integer' },
-      limits: { type: 'array', items: object({ key: { type: 'string', enum: catalog.LIMIT_DOLLAR_KEYS }, dollars: { type: 'integer' } }) },
+      limits: { type: 'array', items: object({ key: { type: 'string', enum: catalog.LIMIT_KEYS }, dollars: { type: 'integer' } }) },
       draft: text,
       ...where,
     }),
@@ -56,7 +56,7 @@ ${catalog.ITEMS.filter((item) => item.kind !== 'reference').map((item) => `  ${i
 - label: a short plain name in sentence case, at most 8 words.
 - detail: what the bidder needs to know to answer it, at most 15 words (for a price: the unit and how often), or "".
 - count: how many are asked for, or 1.
-- limits: for insurance only, every dollar limit the bidder must carry.
+- limits: for insurance only, every dollar limit the bidder must carry. When it must carry statutory workers' compensation and an exemption is not accepted, add workersComp with dollars 0; when an exemption is accepted, leave workersComp out.
 - draft: for a narrative only. Write the answer in "we" form, in short plain sentences, promising only the work these documents require. Never state a fact about the company (its size, history, licenses, products, equipment or past work); you do not know any. Otherwise "".
 rules: due date, required or optional site visit, questions deadline, who may be contacted, how to turn it in, how the winner is picked, contract length and renewals, bonds, and anything else that gets a bid thrown out. value is short: a date and time exactly as written, or at most 12 words. required is true only when missing it gets the bid rejected.
 A later addendum replaces what an earlier document says: list only the rule that now applies, with the addendum's page.
@@ -143,7 +143,7 @@ function normalize(reply, documents) {
     const place = placeOf(entry, documents);
     const req = {
       id, kind: entry.kind, kit_key: kitKey, label, detail, count: Math.min(Math.max(entry.count || 1, 1), 20),
-      limits: entry.limits.filter((limit) => limit.dollars > 0).map((limit) => ({ ...limit, document: place.document, page: place.page })), draft: safeDraft(entry, quoted), ...place,
+      limits: entry.limits.filter((limit) => limit.dollars > 0 || limit.key === 'workersComp').map((limit) => ({ ...limit, document: place.document, page: place.page })), draft: safeDraft(entry, quoted), ...place,
     };
     requirements.set(id, requirements.has(id) ? merged(requirements.get(id), req) : req);
   }

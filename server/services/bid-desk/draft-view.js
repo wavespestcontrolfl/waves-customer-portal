@@ -23,12 +23,16 @@ const gap = (req, fact, step, over = {}) => ({ id: req.id, name: req.label, fact
 const answerName = (req) => (req.kind === 'price' && req.detail ? `${req.label}, ${req.detail}` : req.label);
 const filled = (req, value, source) => ({ id: req.id, name: answerName(req), value, source, long: req.kind === 'narrative', ...place(req) });
 
-// The first limit our certificate does not reach, in the words the row shows and with that limit's page; null when every one is met.
+// How our certificate falls short of one limit, in the words the row shows; null when it is met.
+function shortfall({ key, dollars: asked }, ours) {
+  if (key === 'workersComp') return ours === 'statutory' ? null : `They ask for workers’ comp. Ours says ${ours || 'nothing'}.`;
+  return Number(ours) >= asked ? null : `They ask for ${dollars(asked)}. Ours says ${Number(ours) ? dollars(ours) : 'nothing'}.`;
+}
+
+// The first limit our certificate does not reach, with that limit's page; null when every one is met.
 function shortLimit(req, row) {
-  const short = (req.limits || []).find((limit) => !(Number(row.limits?.[limit.key]) >= limit.dollars));
-  if (!short) return null;
-  const ours = Number(row.limits?.[short.key]);
-  return { fact: `They ask for ${dollars(short.dollars)}. Ours says ${ours ? dollars(ours) : 'nothing'}.`, ...place(short) };
+  const short = (req.limits || []).map((limit) => ({ fact: shortfall(limit, row.limits?.[limit.key]), ...place(limit) }));
+  return short.find((limit) => limit.fact) || null;
 }
 
 function kitEntry(req, kit) {

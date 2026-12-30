@@ -112,6 +112,17 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect((await save({ value: '' })).draft.answers).toEqual([]);
   });
 
+  test('a re-read that stopped for good does not lock the last draft: its answers can still be saved', async () => {
+    await start();
+    await until('ready');
+    const readId = randomUUID();
+    await mockPg('bid_drafts').where({ bid_id: bidId }).update({ status: 'reading', read_id: readId, started_at: new Date() });
+    const save = () => call('PATCH', '/answer', { read_id: readId, item_id: 'price:per-visit', value: '$90' });
+    expect((await save()).status).toBe(409);
+    await mockPg('bid_drafts').where({ bid_id: bidId }).update({ started_at: new Date(Date.now() - 3600000) });
+    expect((await save()).draft).toMatchObject({ status: 'failed', answers: [{ value: '$90' }] });
+  });
+
   test('a revised file with the same name and size is listed beside the first one', async () => {
     const { email_id: emailId } = await mockPg('email_attachments').where({ id: attachmentId }).first();
     await mockPg('email_attachments').insert({ email_id: emailId, filename: 'rfq.pdf', mime_type: 'application/pdf', size_bytes: 10, gmail_attachment_id: 'att-2' });

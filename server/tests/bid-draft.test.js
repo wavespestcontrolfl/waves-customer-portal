@@ -35,6 +35,17 @@ describe('what is kept from the reply', () => {
     const kitRows = [kitRow({ item_key: 'insurance_certificate', kind: 'document', has_file: true, expires_on: '2027-12-01', limits: { glAggregate: 1000000, autoCombinedSingle: 1000000 } })];
     expect(view(asked, { kitRows }).missing[0]).toMatchObject({ alert: true, page: 6, fact: 'They ask for $2,000,000. Ours says $1,000,000.' });
   });
+  test('workers’ comp that must be statutory is missing when ours is exempt, and Done cannot hide it', () => {
+    const paper = reqs({ kind: 'document', kit_key: 'insurance_certificate', label: 'Insurance', limits: [{ key: 'workersComp', dollars: 0 }, { key: 'umbrella', dollars: 0 }] });
+    expect(paper.requirements[0].limits.map((limit) => limit.key)).toEqual(['workersComp']);
+    const ours = (limits) => view(paper, {
+      kitRows: [kitRow({ item_key: 'insurance_certificate', kind: 'document', has_file: true, expires_on: '2027-12-01', limits })],
+      answers: { [paper.requirements[0].id]: { value: 'Done', label: 'Insurance' } },
+    });
+    expect(ours({ workersComp: 'exempt' }).missing[0]).toMatchObject({ alert: true, fact: 'They ask for workers’ comp. Ours says exempt.' });
+    expect(ours({}).missing[0].fact).toBe('They ask for workers’ comp. Ours says nothing.');
+    expect(ours({ workersComp: 'statutory' }).missing).toEqual([]);
+  });
   test('two prices with one label are two lines, and a typed price stays with its own terms in any order', () => {
     const [north, south] = ['North park', 'South park'].map((detail) => ({ kind: 'price', label: 'Per visit', detail }));
     const first = reqs(north, south, south);

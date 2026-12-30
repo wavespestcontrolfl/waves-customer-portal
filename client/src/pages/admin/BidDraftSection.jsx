@@ -210,14 +210,19 @@ function DraftFiles({ files, reading, busy, onDraft }) {
   );
 }
 
-// Asks again while a read runs. One failed look is not an error: the next one may answer.
+// Asks again while a read runs. One failed look is not an error: the next one may answer. A reply
+// that comes after the read ended is dropped, so it cannot undo a save made since.
 function usePoll(bidId, reading, setDraft) {
   useEffect(() => {
     if (!reading) return undefined;
+    let live = true;
     const timer = setInterval(async () => {
-      try { setDraft((await draftApi(bidId)).draft); } catch { /* the next look may answer */ }
+      try {
+        const next = (await draftApi(bidId)).draft;
+        if (live) setDraft(next);
+      } catch { /* the next look may answer */ }
     }, POLL_MS);
-    return () => clearInterval(timer);
+    return () => { live = false; clearInterval(timer); };
   }, [bidId, reading, setDraft]);
 }
 
@@ -229,7 +234,6 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
   const files = useFiles(draft);
   const dirtyIds = useRef(new Set());
   const reading = draft.status === "reading";
-  useEffect(() => { setDraft(initial); }, [initial]);
   usePoll(bidId, reading, setDraft);
   // Added files stay on the list until a read of them succeeds, so trying again after a failure reads them too.
   const wasReading = useRef(reading);
@@ -252,11 +256,12 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
     });
     return queue.current;
   };
-  // A new due date can outlast a kit paper, so what counts as answered is worked out again.
-  const checkedFor = useRef(dueAt);
+  // A new due date can outlast a kit paper, so what counts as answered is worked out again. A page reload is too: it asks in
+  // turn after any save, because the reload's own copy may be older than that save.
+  const checkedFor = useRef({ dueAt, initial });
   useEffect(() => {
-    if (checkedFor.current === dueAt) return;
-    checkedFor.current = dueAt;
+    if (checkedFor.current.dueAt === dueAt && checkedFor.current.initial === initial) return;
+    checkedFor.current = { dueAt, initial };
     run(async () => setDraft((await draftApi(bidId)).draft));
   });
   const start = () => run(async () => {

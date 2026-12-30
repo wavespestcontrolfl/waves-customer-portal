@@ -177,6 +177,20 @@ it("checks the kit again when the due date moves, and keeps unsaved typing", asy
   expect(screen.getByLabelText("Legal name · p. 8")).toHaveValue("Sample Two LLC");
 });
 
+it("drops a slow look that answers after the read ended", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const looks = [];
+  adminFetch.mockImplementation(() => new Promise((resolve) => { looks.push((draft) => resolve({ ok: true, json: async () => ({ draft }) })); }));
+  show({ status: "reading", files: FILES });
+  await vi.advanceTimersByTimeAsync(8200);
+  expect(looks).toHaveLength(2);
+  looks[1](ready());
+  expect(await screen.findByRole("tab", { name: "Missing 2" })).toBeInTheDocument();
+  looks[0]({ status: "reading", files: FILES });
+  await vi.advanceTimersByTimeAsync(50);
+  expect(screen.getByRole("tab", { name: "Missing 2" })).toBeInTheDocument();
+});
+
 it("shows why a read failed and lets it be tried again", () => {
   show({ status: "failed", files: FILES, error: "These files have 300 pages." });
   expect(screen.getByText("These files have 300 pages.")).toBeInTheDocument();
