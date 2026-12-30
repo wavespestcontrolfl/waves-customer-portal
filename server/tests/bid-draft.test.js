@@ -5,7 +5,7 @@ const { dispatchWithFallback } = require('../services/llm/call');
 const { normalize, readDocuments } = require('../services/bid-desk/draft-reader');
 const { buildDraftView, acceptsAnswer } = require('../services/bid-desk/draft-view');
 
-const FILES = [{ name: 'rfq.pdf', pages: 14, attachment_id: 'a1' }, { name: 'addendum.pdf', pages: 1 }];
+const FILES = [{ name: 'rfq.pdf', pages: 14, attachment_ids: ['a1'] }, { name: 'addendum.pdf', pages: 1 }];
 const ask = (over) => ({ kind: 'fact', kit_key: 'none', label: 'Line', detail: '', count: 1, limits: [], draft: '', document: 1, page: 8, quote: 'words', ...over });
 const rule = (over) => ({ kind: 'due', label: 'Due', value: 'Jan 22', required: true, document: 1, page: 2, quote: 'words', ...over });
 const reqs = (...list) => normalize({ requirements: list.map(ask), rules: [] }, FILES);
@@ -82,5 +82,18 @@ describe('before the paid read', () => {
     const [, payload] = dispatchWithFallback.mock.calls[0];
     expect(payload.text).toBe('The files, in order:\n1. rfq.pdf (2 pages)');
     expect(payload.documents).toHaveLength(1);
+  });
+  test('the same bytes are read once; a revision with the same name is read too; a tax ID in a name goes nowhere', async () => {
+    const [first, revised] = [await pdf(2), await pdf(3)];
+    dispatchWithFallback.mockResolvedValue({ ok: true, json: { requirements: [], rules: [rule()] } });
+    const { documents } = await readDocuments([
+      { name: 'rfq.pdf', data: first, attachment_id: 'a1' }, { name: 'rfq.pdf', data: revised, attachment_id: 'a2' },
+      { name: 'rfq.pdf', data: first, attachment_id: 'a3' }, { name: 'W9_12-3456789.pdf', data: await pdf(1) },
+    ]);
+    expect(documents).toEqual([
+      { name: 'rfq.pdf', pages: 2, attachment_ids: ['a1', 'a3'] }, { name: 'rfq.pdf', pages: 3, attachment_ids: ['a2'] }, { name: 'File 3.pdf', pages: 1, attachment_ids: [] },
+    ]);
+    expect(JSON.stringify(dispatchWithFallback.mock.calls[0][1])).not.toContain('3456789');
+    await expect(readDocuments([{ name: 'W9_12-3456789.pdf', data: Buffer.from('nope') }])).rejects.toThrow('File 1.pdf could not be opened');
   });
 });

@@ -13,7 +13,7 @@ import BidDraftSection from "./BidDraftSection";
 
 const FILES = [{ id: "a1", name: "rfq.pdf" }];
 const ready = (over = {}) => ({
-  status: "ready", files: FILES, read_id: "r1", documents: [{ name: "rfq.pdf", attachment_id: "a1" }], error: null,
+  status: "ready", files: FILES, read_id: "r1", documents: [{ name: "rfq.pdf", attachment_ids: ["a1"] }], error: null,
   missing: [
     { id: "price:visit", name: "Price per visit", fact: "12 visits a year", step: "price", document: 1, page: 9 },
     { id: "document:ins", name: "Insurance", fact: "They ask for $2. Ours says $1.", alert: true, step: "kit", kit_item: "row-1", document: 1, page: 6 },
@@ -26,7 +26,7 @@ const show = (initial, onDirtyChange = vi.fn()) => { render(<MemoryRouter><BidDr
 const tab = (name) => fireEvent.click(screen.getByRole("tab", { name }));
 const saved = () => JSON.parse(JSON.stringify(adminFetch.mock.calls.at(-1)[1].body));
 
-beforeEach(() => adminFetch.mockReset());
+beforeEach(() => { adminFetch.mockReset(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it("reads only the files left on the list, and shows the draft when the read is done", async () => {
@@ -47,7 +47,7 @@ it("reads only the files left on the list, and shows the draft when the read is 
 });
 
 it("offers Draft again when a new file came in, and warns about a file that was added by hand", () => {
-  show(ready({ files: [...FILES, { id: "a9", name: "addendum.pdf" }], documents: [{ name: "rfq.pdf", pages: 14, attachment_id: "a1" }, { name: "scope.pdf", pages: 2, attachment_id: null }], rules: [{ label: "Turn in", value: "Online", document: 2, page: 1 }] }));
+  show(ready({ files: [...FILES, { id: "a9", name: "addendum.pdf" }], documents: [{ name: "rfq.pdf", pages: 14, attachment_ids: ["a1"] }, { name: "scope.pdf", pages: 2, attachment_ids: [] }], rules: [{ label: "Turn in", value: "Online", document: 2, page: 1 }] }));
   expect(screen.getByRole("button", { name: "Draft" })).toBeInTheDocument();
   expect(screen.getByText("Add scope.pdf again, or the new draft leaves it out.")).toBeInTheDocument();
   expect(screen.getByText("p. 9")).toBeInTheDocument();
@@ -85,6 +85,43 @@ it("keeps what was typed when the save fails, and says the bid has unsaved work"
   fireEvent.blur(field);
   expect(field).toHaveValue("Sample LLC");
   expect(adminFetch).not.toHaveBeenCalled();
+});
+
+it("keeps an unsaved answer, and its warning, through a tab switch and a new read", async () => {
+  const onDirtyChange = show(ready({ files: [...FILES, { id: "a9", name: "addendum.pdf" }] }));
+  tab("Answers");
+  fireEvent.change(screen.getByLabelText("Legal name · p. 8"), { target: { value: "Sample Two LLC" } });
+  tab("Rules");
+  adminFetch.mockImplementation(() => reply({ ok: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Draft" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Reading");
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+  expect(screen.getByLabelText("Legal name · p. 8")).toHaveValue("Sample Two LLC");
+});
+
+it("never replaces newer typing with the reply to an older save, and saves in order", async () => {
+  const onDirtyChange = show(ready());
+  tab("Answers");
+  const field = screen.getByLabelText("Legal name · p. 8");
+  const type = (value) => fireEvent.change(field, { target: { value } });
+  const answers = [];
+  adminFetch.mockImplementation(() => new Promise((resolve) => { answers.push((value) => resolve({ ok: true, json: async () => ({ draft: ready({ answers: [{ ...ready().answers[0], value, source: "typed" }] }) }) })); }));
+  type("First LLC");
+  fireEvent.blur(field);
+  await waitFor(() => expect(answers).toHaveLength(1));
+  type("Second LLC");
+  fireEvent.blur(field);
+  type("Third LLC");
+  await Promise.resolve();
+  expect(answers).toHaveLength(1);
+  answers[0]("First LLC");
+  await waitFor(() => expect(answers).toHaveLength(2));
+  expect(field).toHaveValue("Third LLC");
+  answers[1]("Second LLC");
+  tab(/Missing/);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Price: Price per visit" })).toBeEnabled());
+  expect(field).toHaveValue("Third LLC");
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true);
 });
 
 it("shows why a read failed and lets it be tried again", () => {

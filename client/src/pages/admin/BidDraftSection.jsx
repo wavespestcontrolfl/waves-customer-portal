@@ -61,17 +61,25 @@ function Missing({ rows, documents, busy, onWrite, onDone }) {
   );
 }
 
-// Saved when the operator leaves the field. What they typed stays in the field if the save fails.
+// Saved when the operator leaves the field. What they typed stays if the save fails, and typing that is newer than the save
+// (neither what the server had nor what was sent) is never replaced by the reply.
 function AnswerField({ row, documents, onSave, onDirty }) {
   const [value, setValue] = useState(row.value);
   const dirty = value !== row.value;
-  useEffect(() => { setValue(row.value); }, [row.value]);
+  const settled = useRef([row.value]);
+  useEffect(() => {
+    const old = settled.current;
+    settled.current = [row.value];
+    setValue((cur) => (old.includes(cur) ? row.value : cur));
+  }, [row.value]);
   useEffect(() => { onDirty(row.id, dirty); return () => onDirty(row.id, false); }, [dirty, onDirty, row.id]);
   const leave = () => {
     // Emptying a field that was not typed by hand puts the kit's (or the draft's) words back.
     const next = value.trim() || (row.source === "typed" ? "" : row.value);
     setValue(next);
-    if (next !== row.value) onSave(row.id, next);
+    if (next === row.value) return;
+    settled.current = [row.value, next];
+    onSave(row.id, next);
   };
   const props = { value, maxLength: 6000, onChange: (event) => setValue(event.target.value), onBlur: leave };
   return (
@@ -151,7 +159,7 @@ function DraftTabs({ draft, busy, onWrite, onSave, onDirty }) {
         <Tab value="rules">Rules</Tab>
       </TabList>
       <TabPanel value="missing"><Missing rows={missing} documents={documents} busy={busy} onWrite={onWrite} onDone={(row) => onSave(row.id, DONE)} /></TabPanel>
-      <TabPanel value="answers"><Answers rows={answers} documents={documents} busy={busy} onSave={onSave} onDirty={onDirty} /></TabPanel>
+      <TabPanel value="answers" keepMounted><Answers rows={answers} documents={documents} busy={busy} onSave={onSave} onDirty={onDirty} /></TabPanel>
       <TabPanel value="rules"><Rules rows={rules} documents={documents} /></TabPanel>
     </Tabs>
   );
@@ -162,9 +170,9 @@ function useFiles(draft) {
   const [added, setAdded] = useState([]);
   const [removed, setRemoved] = useState([]);
   const emailed = draft.files.filter((file) => !removed.includes(file.id));
-  const readBefore = new Set((draft.documents || []).map((doc) => doc.attachment_id));
+  const readBefore = new Set((draft.documents || []).flatMap((doc) => doc.attachment_ids));
   const unread = emailed.some((file) => !readBefore.has(file.id));
-  const lost = (draft.documents || []).filter((doc) => !doc.attachment_id && !added.some((file) => file.name === doc.name));
+  const lost = (draft.documents || []).filter((doc) => !doc.attachment_ids.length && !added.some((file) => file.name === doc.name));
   return {
     added, emailed, lost,
     due: !draft.missing || draft.status === "failed" || added.length > 0 || unread,
@@ -223,10 +231,15 @@ export default function BidDraftSection({ bidId, initial, onDirtyChange }) {
     onDirtyChange(dirtyIds.current.size > 0);
   }, [onDirtyChange]);
 
-  const run = async (work) => {
-    setBusy(true);
-    setError("");
-    try { await work(); } catch (err) { setError(err.message); } finally { setBusy(false); }
+  // One at a time and in order, so an earlier reply can never land on top of a later save.
+  const queue = useRef(Promise.resolve());
+  const run = (work) => {
+    queue.current = queue.current.then(async () => {
+      setBusy(true);
+      setError("");
+      try { await work(); } catch (err) { setError(err.message); } finally { setBusy(false); }
+    });
+    return queue.current;
   };
   const start = () => run(async () => {
     const form = new FormData();
@@ -246,7 +259,7 @@ export default function BidDraftSection({ bidId, initial, onDirtyChange }) {
     <section aria-label="Draft" className="mb-4 border-t-hairline border-zinc-200 pt-3">
       <DraftFiles files={files} reading={reading} busy={busy} onDraft={start} />
       {problem && <ActionFeedback error className="mb-3">{problem}</ActionFeedback>}
-      {draft.missing && !reading && <DraftTabs draft={draft} busy={busy} onWrite={setWriting} onSave={save} onDirty={onDirty} />}
+      {draft.missing && <div hidden={reading}><DraftTabs draft={draft} busy={busy} onWrite={setWriting} onSave={save} onDirty={onDirty} /></div>}
       {writing && <WriteDialog row={writing} busy={busy} onClose={() => setWriting(null)} onSave={save} />}
     </section>
   );

@@ -25,21 +25,15 @@ const FAILED = 'The files could not be read. Try again.';
 
 const isPdf = (doc) => /pdf/i.test(doc.mime_type || '') || /\.pdf$/i.test(doc.filename || '');
 
-/** The emailed PDFs of one bid, oldest first. A file mailed twice is listed once. */
+/** The emailed PDFs of one bid, oldest first. Name and size do not prove two files are the same, so every one is listed; the read drops exact copies. */
 async function emailedPdfs(conn, bidId) {
   const rows = await conn('bid_opportunity_emails as l')
     .join('emails as e', 'e.id', 'l.email_id')
     .join('email_attachments as a', 'a.email_id', 'e.id')
     .where('l.bid_id', bidId).whereNotNull('a.gmail_attachment_id')
     .orderBy([{ column: 'l.received_at' }, { column: 'a.created_at' }, { column: 'a.id' }])
-    .select('a.id', 'a.filename', 'a.mime_type', 'a.size_bytes', 'a.gmail_attachment_id', 'e.gmail_id');
-  const seen = new Set();
-  return rows.filter((row) => {
-    const key = `${row.filename}:${row.size_bytes}`;
-    if (!isPdf(row) || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+    .select('a.id', 'a.filename', 'a.mime_type', 'a.gmail_attachment_id', 'e.gmail_id');
+  return rows.filter(isPdf);
 }
 
 const isStale = (row) => row.status === 'reading' && Date.now() - new Date(row.started_at).getTime() > STALE_MS;

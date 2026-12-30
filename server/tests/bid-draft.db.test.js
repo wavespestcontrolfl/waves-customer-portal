@@ -19,7 +19,7 @@ const { randomUUID } = require('crypto');
 const { readDocuments, DraftReadError } = require('../services/bid-desk/draft-reader');
 const migration = require('../models/migrations/20261230020000_bid_drafts');
 
-const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_id: null }], rules: [], requirements: [
+const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }], rules: [], requirements: [
   { id: 'price:per-visit', kind: 'price', kit_key: null, label: 'Per visit', detail: '', count: 1, limits: [], draft: '', document: 1, page: 2 },
   { id: 'reference', kind: 'reference', kit_key: null, label: 'References', detail: '', count: 3, limits: [], draft: '', document: 1, page: 3 },
 ] };
@@ -110,6 +110,12 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_id: null }]
     expect((await save({ read_id: randomUUID() })).status).toBe(409);
     expect((await save()).draft.answers).toMatchObject([{ value: '$90', source: 'typed' }]);
     expect((await save({ value: '' })).draft.answers).toEqual([]);
+  });
+
+  test('a revised file with the same name and size is listed beside the first one', async () => {
+    const { email_id: emailId } = await mockPg('email_attachments').where({ id: attachmentId }).first();
+    await mockPg('email_attachments').insert({ email_id: emailId, filename: 'rfq.pdf', mime_type: 'application/pdf', size_bytes: 10, gmail_attachment_id: 'att-2' });
+    expect((await call('GET', '')).draft.files.map((file) => file.name)).toEqual(['rfq.pdf', 'rfq.pdf']);
   });
 
   test('a file that is not on this bid is refused', async () => {

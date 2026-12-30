@@ -5,6 +5,7 @@
  * agency's documents, never the Bid kit or any company fact: draft-view.js fills the answers from the kit in code, so an
  * answer is a signed-off kit item or something a person typed, never the model's guess.
  */
+const { createHash } = require('crypto');
 const { PDFDocument } = require('pdf-lib');
 const MODELS = require('../../config/models');
 const { dispatchWithFallback } = require('../llm/call');
@@ -60,6 +61,18 @@ ${catalog.ITEMS.filter((item) => item.kind !== 'reference').map((item) => `  ${i
 rules: due date, required or optional site visit, questions deadline, who may be contacted, how to turn it in, how the winner is picked, contract length and renewals, bonds, and anything else that gets a bid thrown out. value is short: a date and time exactly as written, or at most 12 words. required is true only when missing it gets the bid rejected.
 A later addendum replaces what an earlier document says: list only the rule that now applies, with the addendum's page.
 document is the file's number from the list you are given; page is the page's place in that PDF, counting its first page as 1, never the printed page number. quote is the exact words that show it, at most 25 words. Leave out anything you cannot quote.`;
+
+// Files with the same bytes are read (and paid for) once; two files that only share a name and size are both read. A name
+// that carries a tax ID is replaced before it can be sent, saved or shown.
+function distinct(files) {
+  const byHash = new Map();
+  for (const { name, data, attachment_id: id } of files) {
+    const hash = createHash('sha256').update(data).digest('hex');
+    if (!byHash.has(hash)) byHash.set(hash, { name: catalog.detectTaxId(name, { fileName: true }) ? `File ${byHash.size + 1}.pdf` : name, data, attachment_ids: [] });
+    if (id) byHash.get(hash).attachment_ids.push(id);
+  }
+  return [...byHash.values()];
+}
 
 async function pageCount(file) {
   try {
@@ -119,7 +132,7 @@ function normalize(reply, documents) {
   const rules = reply.rules
     .map((entry) => ({ kind: entry.kind, label: clean(entry.label, 120), value: clean(entry.value, 300), required: entry.required, ...placeOf(entry, documents) }))
     .filter((rule) => rule.label && rule.value);
-  return { documents: documents.map(({ name, pages, attachment_id: id }) => ({ name, pages, attachment_id: id || null })), requirements: [...requirements.values()], rules };
+  return { documents: documents.map(({ name, pages, attachment_ids: ids }) => ({ name, pages, attachment_ids: ids || [] })), requirements: [...requirements.values()], rules };
 }
 
 function rejectReply({ json }) {
@@ -129,7 +142,7 @@ function rejectReply({ json }) {
 
 /** files: [{ name, data: Buffer, attachment_id? }] in reading order. Returns what the row's `result` holds, or throws DraftReadError. */
 async function readDocuments(files) {
-  const documents = await countPages(files);
+  const documents = await countPages(distinct(files));
   const answer = await dispatchWithFallback(MODELS.TEXT_POLICIES.highStakes, {
     laneId: 'bid_draft_read',
     system: SYSTEM,
