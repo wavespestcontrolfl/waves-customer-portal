@@ -43,7 +43,7 @@ const journeys = [
 
 // The journeys book visits for "today" and look for them there minutes later. A run that would cross midnight in
 // Florida starts just after it instead.
-const LONGEST_RUN_MS = 5 * 60 * 1000;
+const LONGEST_RUN_MS = 8 * 60 * 1000; // with the build
 function msUntilClearOfMidnight(now = new Date()) {
   const left = startOfETDay(addETDays(now, 1)).getTime() - now.getTime();
   return left < LONGEST_RUN_MS ? left + 1000 : 0;
@@ -86,7 +86,6 @@ async function main() {
       });
       if (!fs.existsSync(path.join(context.root, 'client/dist/index.html'))) throw new Error('Frontend QA build did not produce client/dist/index.html.');
     }
-    if (!process.argv.includes('--seed')) await new Promise((resolve) => { setTimeout(resolve, msUntilClearOfMidnight()); });
     fixture = { ...fixtureIdentity(), databaseFingerprint };
     fs.writeFileSync(fixtureFile, JSON.stringify(fixture, null, 2), { mode: 0o600 });
     await seed(db, fixture);
@@ -186,4 +185,4 @@ async function main() {
     console.log(`Private QA artifacts: ${artifactDir}`);
   }
 }
-main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+new Promise((resolve) => { setTimeout(resolve, msUntilClearOfMidnight()); }).then(main).catch((error) => { console.error(error.message); process.exitCode = 1; });
