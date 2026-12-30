@@ -38,18 +38,26 @@ function currentData(row) {
   return result ? { ...data, result, engineResult: null } : data;
 }
 
+/** The service families on it. Notes and what the customer asked about are read only when nothing priced is saved: "no termite treatment" sells none. */
+function servicesOf(row, data, sold) {
+  const words = sold.length
+    ? { service_interest: null, notes: null, description: null, estimateData: { ...data, inputs: { ...data.inputs, leadServiceInterest: null }, engineInputs: { ...data.engineInputs, serviceInterest: null } } }
+    : { estimateData: data };
+  const estimate = { ...row, ...words };
+  const keys = new Set([...inferEstimateServiceLines(estimate), ...structuredServiceLinesFromData(estimate)].map((line) => line.key).filter((key) => key && key !== 'unknown'));
+  return keys.size ? keys : new Set(sold.map((one) => one.key).filter((key) => key !== 'other'));
+}
+
 /** `{ count, key, name, visits }`, with no key when it was for more than one, or for one we cannot name. A one-time job is told apart by its own name. */
 function oneServiceOf(row) {
   const data = currentData(row);
   // A proposal written by hand is what the customer was offered, whatever pricing sits behind it. Its one total can cover anything.
   if (proposalIsAuthoritative(data)) return { count: 0 };
-  const estimate = { ...row, estimateData: data, serviceInterest: row.service_interest };
-  const lines = [...inferEstimateServiceLines(estimate), ...structuredServiceLinesFromData(estimate)];
-  const keys = new Set(lines.map((line) => line.key).filter((key) => key && key !== 'unknown'));
-  if (keys.size !== 1) return { count: keys.size };
-  const [key] = keys;
   const plan = Number(row.monthly_total) > 0;
   const sold = soldOn(data, plan);
+  const keys = servicesOf(row, data, sold);
+  if (keys.size !== 1) return { count: keys.size };
+  const [key] = keys;
   // A plan's own line can be missing from an old estimate. The jobs beside it still count.
   const count = Math.max(1, sold.length + (plan && sold.length && !sold.some((one) => one.cadence === 'recurring') ? 1 : 0));
   if (count > 1) return { count };

@@ -63,11 +63,12 @@ postgres('the price check (live Postgres)', () => {
   const many = async (n, ...args) => { for (let i = 0; i < n; i += 1) await estimate(...args); };
   // 20 at $40 (15 won) and 20 at $60 (5 won), all one size.
   const tooDear = async () => { await many(15, 40, 'accepted'); await many(5, 40, 'expired'); await many(5, 60, 'accepted'); await many(15, 60, 'declined'); };
-  const visit = async (customer_id, fields = {}, { is_recurring = true, service_type = 'Quarterly Pest Control Service', source_estimate_id = null } = {}) => {
+  const visit = async (customer_id, fields = {}, { is_recurring = true, service_type = 'Quarterly Pest Control Service', source_estimate_id = null, ...booking } = {}) => {
     const scheduled_service_id = randomUUID();
     const base = { customer_id, service_type };
-    await trx('scheduled_services').insert({ ...base, id: scheduled_service_id, scheduled_date: '2026-12-01', status: 'completed', is_recurring, source_estimate_id });
+    await trx('scheduled_services').insert({ ...base, id: scheduled_service_id, scheduled_date: '2026-12-01', status: 'completed', is_recurring, source_estimate_id, ...booking });
     await trx('job_costs').insert({ ...base, scheduled_service_id, service_date: '2026-12-01', labor_cost: 0, drive_cost: 0, products_cost: 40, total_cost: 40, revenue: 100, products_used: '[]', charged_on_job_minutes: 1, charged_drive_minutes: 0, ...fields });
+    return scheduled_service_id;
   };
   const call = (customer_id, amount_usd, quote, fields = {}) => trx('call_log').insert({
     customer_id, direction: 'inbound', from_phone: '+19415550142', to_phone: '+19415550100', v2_extraction_status: 'valid', processing_status: 'processed', created_at: '2026-12-05T15:00:00Z',
@@ -214,6 +215,24 @@ postgres('the price check (live Postgres)', () => {
     const { services: [{ marginPct, sizes }] } = await study();
     expect(marginPct).toBeGreaterThan(0);
     expect(sizes).toMatchObject([{ key: 'small', marginPct: expect.any(Number) }, { key: 'large', marginPct: null }]);
+  });
+
+  test('goes by what was priced, not by words in the notes', async () => {
+    for (let i = 0; i < 4; i += 1) await job('Rodent Trapping', 395, { notes: 'No termite treatment requested', service_interest: 'Termite and pest control' });
+    expect(await study()).toMatchObject({ bundles: 0, services: [{ name: 'Rodent Trapping', decided: 4 }] });
+  });
+
+  test('an included second visit is a cost of the job it follows', async () => {
+    const own = await customer();
+    const sold = await job('Cockroach Treatment', 300, { customer_id: own });
+    for (let i = 0; i < 3; i += 1) await job('Cockroach Treatment', 300);
+    const treatment = { is_recurring: false, service_type: 'Cockroach Treatment' };
+    const firsts = [];
+    for (let i = 0; i < 10; i += 1) firsts.push(await visit(own, {}, { ...treatment, source_estimate_id: sold }));
+    const { services: [{ marginPct: before }] } = await study();
+    for (const parent_service_id of firsts) await visit(own, { revenue: 0 }, { ...treatment, parent_service_id, followup_source_service_id: parent_service_id, followup_included: true });
+    const { services: [{ marginPct: after }] } = await study();
+    expect(before - after).toBeGreaterThan(35);
   });
 
   test('uses the real margin of the plan visits, and of each size', async () => {

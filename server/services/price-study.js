@@ -203,7 +203,11 @@ function sizeLookup(list) {
 /** Finished visits with what the study adds: whether they belong to a plan, the estimate they came from, and the size. */
 async function sizedVisits(db, from, to, sizeOfVisit) {
   const { visits } = await pricedVisits(db, from, to);
-  const booked = await db('scheduled_services').whereIn('id', visits.map((visit) => visit.visitId).filter(Boolean)).select('id', 'source_estimate_id', db.raw('(COALESCE(is_recurring, false) OR recurring_parent_id IS NOT NULL) AS plan'));
+  // An included second visit has no price and no estimate of its own: it is a cost of the visit it follows.
+  const booked = await db('scheduled_services as ss')
+    .joinRaw('LEFT JOIN scheduled_services AS source ON ss.followup_included AND source.id = COALESCE(ss.followup_source_service_id, ss.parent_service_id)')
+    .whereIn('ss.id', visits.map((visit) => visit.visitId).filter(Boolean))
+    .select('ss.id', db.raw('COALESCE(ss.source_estimate_id, source.source_estimate_id) AS source_estimate_id'), db.raw('(COALESCE(ss.is_recurring, false) OR ss.recurring_parent_id IS NOT NULL OR COALESCE(source.is_recurring, false) OR source.recurring_parent_id IS NOT NULL) AS plan'));
   const byId = new Map(booked.map((visit) => [visit.id, visit]));
   return visits.map((visit) => {
     const { plan = false, source_estimate_id: estimateId = null } = byId.get(visit.visitId) || {};
