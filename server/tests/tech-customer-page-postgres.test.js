@@ -7,7 +7,7 @@ jest.mock('../models/db', () => {
   const db = (...args) => db.connection(...args);
   db.raw = (...args) => db.connection.raw(...args);
   db.transaction = (...args) => db.connection.transaction(...args);
-  Object.defineProperty(db, 'fn', { get: () => db.connection.fn });
+  for (const part of ['fn', 'schema']) Object.defineProperty(db, part, { get: () => db.connection[part] });
   return db;
 });
 let mockStaff;
@@ -169,7 +169,9 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     expect(titles.filter((title) => title === 'Phone call')).toHaveLength(2);
     expect(titles.filter((title) => title === 'Estimate sent')).toHaveLength(1);
     expect(titles.filter((title) => title === 'SMS received')).toHaveLength(1);
-    expect(JSON.stringify(body)).not.toMatch(/SECRET|4111|landlord|declined|777/i);
+    // Random ids and times can hold any run of digits.
+    const words = JSON.stringify(body.timeline).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{4}-\d\d-\d\dT[\d:.]+Z/g, '');
+    expect(words).not.toMatch(/SECRET|4111|landlord|declined|777/i);
 
     const office = await asAdmin(() => call(`/${id}/timeline`));
     expect(JSON.stringify(office.body)).toMatch(/SECRET summary/);
@@ -286,12 +288,17 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     test('a charge date shows only when that charge will run', async () => {
       const id = await billedClient(mockStaff);
       const read = async (fields) => { await trx('customers').where({ id }).update(fields); return (await call(reads(id)[2])).body; };
+      await trx('payment_methods').where({ customer_id: id, method_type: 'card' }).update({ exp_year: 2099, autopay_enabled: true });
       const dues = { billing_mode: 'monthly_membership', monthly_rate: 50, next_charge_date: '2099-02-15' };
       expect(await read({ ...dues, autopay_paused_until: '2020-01-01' })).toEqual({ state: 'active', paused_until: null, next_charge_date: '2099-02-15' });
       expect(await read({ autopay_paused_until: '2099-02-01' })).toEqual({ state: 'paused', paused_until: '2099-02-01', next_charge_date: '2099-02-15' });
       expect(await read({ autopay_paused_until: '2099-02-15' })).toEqual({ state: 'paused', paused_until: '2099-02-15', next_charge_date: null });
-      expect((await read({ autopay_paused_until: null, billing_mode: 'per_application' })).next_charge_date).toBeNull();
-      expect((await read({ ...dues, monthly_rate: null })).next_charge_date).toBeNull();
+      for (const stops of [{ billing_mode: 'per_application' }, { monthly_rate: null }, { service_paused_at: new Date() }, { next_charge_date: '2020-01-15' }]) {
+        expect((await read({ ...dues, service_paused_at: null, autopay_paused_until: null, ...stops })).next_charge_date).toBeNull();
+      }
+      expect((await read({ ...dues, service_paused_at: null })).next_charge_date).toBe('2099-02-15');
+      await trx('payment_methods').where({ customer_id: id }).del();
+      expect((await read(dues)).next_charge_date).toBeNull();
     });
 
     test('a payer switched off by the office no longer pays, so is not named', async () => {
@@ -311,10 +318,11 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         consent_text_version: 'test', consent_text: 'test', consent_phone_normalized: '9415550100', consent_at: new Date(), idempotency_key: randomUUID() });
       await add('Plan or once', { monthly_total: 50, onetime_total: 999, show_one_time_option: true });
       await add('Chose once', { status: 'accepted', monthly_total: 50, onetime_total: 210, show_one_time_option: true, accepted_service_mode: 'one_time' });
+      await add('Chose the plan', { status: 'accepted', monthly_total: 50, onetime_total: 999, show_one_time_option: true, accepted_service_mode: 'recurring' });
       const { estimates } = (await call(`/${id}`)).body;
-      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.oneTimeOffered]).sort()).toEqual([['Chose once', 210, false], ['Mosquito', 180, false], ['Plan or once', null, true]]);
+      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.oneTimeOffered]).sort()).toEqual([['Chose once', 210, false], ['Chose the plan', null, true], ['Mosquito', 180, false], ['Plan or once', null, true]]);
       const history = (await call(`/${id}/timeline?type=estimate`)).body.timeline;
-      expect(history.filter((row) => row.title === 'Estimate created')).toHaveLength(3);
+      expect(history.filter((row) => row.title === 'Estimate created')).toHaveLength(4);
     });
 
     test("a colleague's client is refused on every read; the office still gets everything", async () => {

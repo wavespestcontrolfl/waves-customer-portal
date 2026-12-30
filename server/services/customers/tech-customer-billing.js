@@ -13,7 +13,8 @@
  */
 const db = require('../../models/db');
 const { dateOnlyString } = require('../../utils/date-only');
-const { resolveBillingLane } = require('../billing-lane');
+const { etDateString } = require('../../utils/datetime-et');
+const { monthlyDuesVerdict } = require('../monthly-dues-eligibility');
 const { invoiceAmountDue } = require('../invoice-helpers');
 const { techSafeInvoiceLineItems } = require('../invoice-property-lines');
 const { openBalanceSummary } = require('../open-balance');
@@ -72,9 +73,9 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
   };
 }
 
-// While the customer may still pick one time in place of the plan, their one-time price is not the stored total
-// (tech-own-estimates.js). Once they accept, the total is the price they took.
-const withOneTimeOffer = (estimate) => (estimate.show_one_time_option && !estimate.accepted_service_mode
+// With one time offered in place of the plan, its price is not the stored total (tech-own-estimates.js) unless the customer
+// took it: accepting one time saves the price they took.
+const withOneTimeOffer = (estimate) => (estimate.show_one_time_option && estimate.accepted_service_mode !== 'one_time'
   ? { ...estimate, onetime_total: null, oneTimeOffered: true } : { ...estimate, oneTimeOffered: false });
 
 // A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
@@ -95,13 +96,11 @@ async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps)
 
 // The office's notes on a credit, who made it, and the log of charge attempts stay with the office.
 const creditForTechnician = ({ balance, ledger }) => ({ balance, ledger: ledger.map((row) => pick(row, CREDIT_FIELDS)) });
-// A charge date stays stored after the account leaves monthly billing: it is shown only when that charge will run, as on the
-// customer's own Auto Pay page (routes/customer-autopay.js).
-function autopayForTechnician(answer, customer) {
+// A charge date stays stored after the charge can no longer run, so it is shown only when the monthly run would charge that day.
+async function autopayForTechnician(answer) {
   const day = dateOnlyString(answer.next_charge_date);
-  const pausedUntil = answer.state === 'paused' ? dateOnlyString(answer.paused_until) : null;
-  const billsMonthly = resolveBillingLane(customer).mode === 'monthly_membership' && Number(customer.monthly_rate) > 0;
-  return { state: answer.state, paused_until: pausedUntil, next_charge_date: billsMonthly && day && !(pausedUntil >= day) ? day : null };
+  const runs = day && day >= etDateString() && (await monthlyDuesVerdict(db, answer.customer_id, { now: new Date(`${day}T12:00:00Z`) })).eligible;
+  return { state: answer.state, paused_until: answer.state === 'paused' ? dateOnlyString(answer.paused_until) : null, next_charge_date: runs ? day : null };
 }
 
 module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician };
