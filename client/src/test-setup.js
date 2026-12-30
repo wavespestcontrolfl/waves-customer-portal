@@ -1,6 +1,14 @@
 // Vitest global setup.
 import { afterAll, afterEach, beforeAll } from 'vitest';
 
+// In CI, a file that would start in the last five minutes of the day in Florida starts just after midnight instead: a
+// test that calls a moment ago "today" fails when the day changes under it. The server suites do the same.
+if (typeof process !== 'undefined' && process.env.CI) {
+  const [hours, minutes, seconds] = new Date().toLocaleTimeString('en-GB', { timeZone: 'America/New_York' }).split(':').map(Number);
+  const left = 24 * 60 * 60 - (hours * 60 * 60 + minutes * 60 + seconds);
+  if (left <= 5 * 60) await new Promise((resolve) => { setTimeout(resolve, (left + 1) * 1000); });
+}
+
 // A timer a page left running ("Copied" for 1.5 seconds) went off after its test file had ended, found no window, and
 // failed the run with every test green. The last thing each file does is stop the timers it started.
 const startedTimers = new Set();

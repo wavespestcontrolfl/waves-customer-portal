@@ -31,8 +31,6 @@ const SKIP = !process.env.DATABASE_URL;
   const mine = (rows) => Object.fromEntries(rows.filter((r) => r.name.startsWith('Synthetic')).map((r) => [r.name.slice(10), r]));
 
   beforeAll(async () => {
-    // "Today" stays the day this suite started, also when it runs past midnight. Only Date is held; timers are real.
-    jest.useFakeTimers({ now: new Date(), doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] });
     conn = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
     mockTrx = await conn.transaction();
     await mockTrx('vendors').insert({ id: store, name: 'Synthetic Store', website: 'store.example.com', active: true });
@@ -48,7 +46,6 @@ const SKIP = !process.env.DATABASE_URL;
     await add('Empty', { inventory_on_hand: 0 });
   });
   afterAll(async () => {
-    jest.useRealTimers();
     await mockTrx?.rollback();
     await conn?.destroy();
   });
