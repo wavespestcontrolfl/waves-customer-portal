@@ -102,7 +102,7 @@ import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import { useProductWarnings, useQuiet, useWarned } from '../ProductWarnings';
 import { mixingOnly, withoutLimit } from '../../lib/quiet-notes';
 import CloseoutExtras from './CloseoutExtras';
-import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
 import { TreatmentZoneMapSection } from './LawnFastCloseoutParts';
@@ -147,10 +147,10 @@ import { newSodOf, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { MAX_GALLONS, convertAmount, gallonsDose, gallonsOf, isGallonSpot, withLawnGallons } from '../../lib/lawn-weed-gallons';
-import { inSharedWater, keepTankGallons, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
+import { inSharedWater, keepTankGallons, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod, withTankArea } from '../../lib/lawn-product-tabs';
 import LawnProductTabs from './LawnProductTabs';
 import { areaRateOf, tankRateOf } from '../../lib/spray-gallons';
-import { MOST_LAWN_GALLONS, atLawnSize, dialText, inUsageUnit, lawnRateText, lawnSizeWarnings, lawnTank, rateWorkedOut, spotAmountText, visitLawnSqft } from '../../lib/lawn-sheet-rows';
+import { MOST_LAWN_GALLONS, atLawnSize, dialText, inUsageUnit, lawnRateText, lawnSizeWarnings, lawnTank, rateWorkedOut, spotAmountText, treatedSqftOf, visitLawnSqft } from '../../lib/lawn-sheet-rows';
 import { lawnGallonsPatch, spotGallonsPatch } from './SprayGallons';
 import { spotTargetsOf, targetBodyFields } from '../../lib/lawn-spot-target';
 import { troubleAreasOf } from '../../lib/lawn-trouble-places';
@@ -874,7 +874,7 @@ const onPlannedMethod = (row) => row.planned && row.method === row.plannedMethod
 const areaOf = (row, wholeLawn) => {
   const requirement = requirementOf(row);
   if (requirement?.unit !== 'sqft') return null;
-  return (onPlannedMethod(row) && row.plannedSqft) || wholeLawn || null;
+  return treatedSqftOf(row) || (onPlannedMethod(row) && row.plannedSqft) || wholeLawn || null;
 };
 
 // The amount a row is figured at when nobody typed one and the plan gave none
@@ -895,7 +895,7 @@ function figuringRate(row) {
   // A spot row under the spot rules figures from the rate the program approved (the server
   // sends it on the plan item when the plan gave none); only a row whose protocol line has
   // none falls back to the catalog's. A unit the row cannot express still figures nothing.
-  const program = (row.spotRule || row.sodSwap) && onPlannedMethod(row) && row.plannedRatePer1000 ? { rate: row.plannedRatePer1000, rateUnit: row.plannedRateUnit } : null;
+  const program = (row.spotRule || row.sodSwap || row.treatedSqft) && onPlannedMethod(row) && row.plannedRatePer1000 ? { rate: row.plannedRatePer1000, rateUnit: row.plannedRateUnit } : null;
   const source = program || resolveRatePrefill(row.product, { applicationMethod: row.method, serviceLine: 'lawn' });
   const listed = areaRateOf(source);
   if (!listed) return null;
@@ -1012,11 +1012,18 @@ function withSpotRules(row, { spotRules, weedMix, lawnSqft }) {
   };
   const measured = { ...spot, gallonRate: gallonRateOf(spot) };
   const wholeLawn = row.added && !row.amountEntered && !isGallonSpot(measured);
-  return { ...measured, spotArea: wholeLawn ? positiveNumber(lawnSqft) : null };
+  // The square feet typed for it is the area treated, whatever its amount came from.
+  return { ...measured, spotArea: treatedSqftOf(row) || (wholeLawn ? positiveNumber(lawnSqft) : null) };
 }
 
 // An amount typed or said for a whole-lawn spray replaces the gallons picked for it: gallons still on such a row are what its amount comes from.
 const gallonsReplaced = (row, patch) => ('totalAmount' in patch && !('sprayedGallons' in patch) && normalizeApplicationMethod(row.method) !== 'spot_treatment' ? { sprayedGallons: '', gallonsOther: false } : {});
+
+// A row at this visit's lawn size, then at the square feet typed for what it went down on.
+function atTreatedSize(row, lawnSqft, wholeLawn) {
+  const sized = atLawnSize(row, lawnSqft, wholeLawn);
+  return atLawnSize(sized, treatedSqftOf(sized), sized.plannedSqft || lawnSqft);
+}
 
 // Gallons picked for a tank are every product's in it, one added after the pick too, and each amount follows the tank's water when a product
 // joins or leaves it. An amount the technician entered stands.
@@ -1273,7 +1280,7 @@ const spotAsk = (row) => {
   return isGallonSpot(row) || row.gallonsOther ? `Pick how many gallons of ${row.name} you sprayed.` : amountAsk;
 };
 
-const isMissingSpot = (row) => !hasAmount(row) && (row.spotRule ? !row.spotExempt && !(row.spotArea > 0) : row.gallonsOther);
+const isMissingSpot = (row) => !hasAmount(row) && (row.spotRule ? !row.spotExempt && (row.gallonsOther || !(row.spotArea > 0)) : row.gallonsOther);
 
 function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, photosSkipped, assessed, assessmentId, assessmentReady, ctx, unusable, dictationPending, stockRow }) {
   // A method that needs an area needs a positive one, from the plan.
@@ -1388,9 +1395,9 @@ function completionBody({ newSod = null, form, rows, ctx, assessmentId, gaugeHei
         // A plan product goes on the plan's default areas, as the full form sends it.
         ...(row.planned ? { applicationArea: LAWN_DEFAULT_AREAS.join(', ') } : {}),
         ...(requirement ? { areaValue: areaOf(row, lawnSqft), areaUnit: requirement.unit } : {}),
-        // The whole lawn a spot row with no gallon rate was figured on.
+        // The square feet typed for a spot row, else the whole lawn one with no gallon rate was figured on.
         ...(row.spotRule && row.spotArea > 0 ? { areaValue: row.spotArea, areaUnit: 'sqft' } : {}),
-        // What the tech measured on a spot spray: gallons, never an area worked out from them.
+        // The gallons of a spot spray. No area is ever worked out from them.
         ...(isGallonSpot(row) && gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         // The chinch-find hint of a spot insecticide row the chinch card opened (the server names the target itself).
         ...targetBodyFields(row, ctx.spotTargets),
@@ -1985,7 +1992,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const areas = liveCtx.troubleAreas;
   const rows = useMemo(
     () => {
-      const sized = inSharedWater(withSurfactantMethod(products.rows).map((row) => atLawnSize(row, lawnSqft, propertyAreas.wholeLawn)));
+      const sized = inSharedWater(withTankArea(withSurfactantMethod(products.rows)).map((row) => atTreatedSize(row, lawnSqft, propertyAreas.wholeLawn)));
       const spotted = sized.map((row) => withSpotRules(row, { spotRules: ctx.spotRules, weedMix, lawnSqft }));
       return withLawnGallons(withTankGallons(spotted), lawnSqft).map((row) => withDerivedAmount(row, lawnSqft));
     },
@@ -2076,7 +2083,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={ctx} {...picker.coverProps} showFieldContact
         contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
-        <ClockHeader enabled={phase1} since={onSiteAt} service={service} standardMinutes={20}><TimeOnSite since={onSiteAt} /></ClockHeader>
+        <TimeOnSite since={onSiteAt} />
         <DraftStatusNote testId="lawn-draft-status" restored={Boolean(initialDraft)} saved={draft.hasDraft} />
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
@@ -2152,6 +2159,16 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
 // The technician says how a product they added went down: spots or the whole lawn. A program spot spray stays one, and the plan says for the rest.
 const asksHow = (row) => (row.added || !row.method) && !(row.fromProtocol && isGallonSpot(row));
 
+// What a row's square feet box shows: what was typed, the area its amount is figured on while nothing else was entered, else nothing.
+// A planned spot's size is a guess, so it is not shown. Null: it is not measured in square feet.
+function sqftBoxOf(row, lawnSqft) {
+  if (!row.spotRule && requirementOf(row)?.unit !== 'sqft') return null;
+  if (row.treatedSqft) return row.treatedSqft;
+  const entered = row.amountEntered || row.gallonsOther || (row.sprayedGallons && !row.gallonsFigured);
+  if (entered || (row.spotRule && !row.added)) return '';
+  return String((row.spotRule ? lawnSqft : areaOf(row, lawnSqft)) || '');
+}
+
 // The rows as the tabs read them. `byGallons`: entered in the gallons of its tank. `how`: the ways it may have gone down, when that is asked.
 function entryOf(row, { lawnSqft, methods }) {
   const shown = inUsageUnit(row);
@@ -2167,6 +2184,7 @@ function entryOf(row, { lawnSqft, methods }) {
     most: spot ? MAX_GALLONS : MOST_LAWN_GALLONS,
     rate: [lawnRateText(shown, putDown), dialText(shown, putDown), ownArea].filter(Boolean).join(' · '),
     detail: spotAmountText(shown, null),
+    sqft: sqftBoxOf(row, lawnSqft),
     how: asksHow(row) ? fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method]) : null,
   };
 }
@@ -2208,7 +2226,10 @@ function ProductsSection({ ctx, request, newSod = null, weedMix, gov, rows, prod
   const surfactant = surfactantOf(catalog, monthIds);
   const taps = useProductTaps({ ctx, catalog, products, surfactant });
   const entries = rows.map((row) => entryOf(row, { lawnSqft, methods: ctx.methods }));
-  const onGallons = ({ row, shown: usage, tank }, patch) => updateRow(row.productId, tank ? lawnGallonsPatch(usage, tank, patch) : spotGallonsPatch(row, patch));
+  // Gallons say nothing of the size, so a size typed before them goes. It stays beside an exact amount (Other).
+  const onGallons = ({ row, shown: usage, tank }, patch) => updateRow(row.productId, { ...(tank ? lawnGallonsPatch(usage, tank, patch) : spotGallonsPatch(row, patch)), ...(patch.sprayedGallons && { treatedSqft: '' }) });
+  // Square feet typed take the place of gallons picked, and of an amount entered.
+  const onArea = ({ row }, treatedSqft) => updateRow(row.productId, { treatedSqft, sprayedGallons: '', gallonsOther: false, ...(row.amountEntered && { totalAmount: '', amountPicked: false }) });
   const onAmount = ({ row, shown: usage }, patch) => updateRow(row.productId, { amountUnit: usage.amountUnit, amountPicked: true, ...patch });
   // The server left the surfactant out of this visit's mix, for the heat.
   const surfactantNote = (row) => (shown && weedMix?.surfactant?.included === false && sameId(row.productId, weedMix.surfactant.productId) ? weedMix.surfactant.note : '');
@@ -2220,9 +2241,8 @@ function ProductsSection({ ctx, request, newSod = null, weedMix, gov, rows, prod
         <p className="tech-visit-muted" role="status">The planned products could not be loaded. Add what you applied.</p>
       )}
       {newSod?.noWholeLawn && <p className="tech-visit-muted" role="status">{newSod.noWholeLawn}</p>}
-      <LawnSizeField {...lawnSize} locked={locked} />
       {propertyAreasSlot}
-      <LawnProductTabs request={request} catalog={listed} monthIds={monthIds} entries={entries} surfactant={surfactant} locked={locked} onToggle={taps.toggle} onSurfactant={taps.toggleSurfactant} onGallons={onGallons} onAmount={onAmount} onChange={({ row }, patch) => updateRow(row.productId, patch)} notesOf={notesOf} />
+      <LawnProductTabs request={request} catalog={listed} monthIds={monthIds} heldIds={[...gov.held, ...gov.takeAll]} entries={entries} surfactant={surfactant} locked={locked} onToggle={taps.toggle} onSurfactant={taps.toggleSurfactant} onArea={onArea} onGallons={onGallons} onAmount={onAmount} lawnSqft={lawnSqft} lawnSize={<LawnSizeField {...lawnSize} locked={locked} />} onChange={({ row }, patch) => updateRow(row.productId, patch)} notesOf={notesOf} />
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       {!inlineSearch && <OtherProductButton {...other} popover={popover} />}

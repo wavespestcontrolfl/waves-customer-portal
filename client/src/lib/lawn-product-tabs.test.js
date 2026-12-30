@@ -1,13 +1,35 @@
 import { describe, expect, test } from 'vitest';
-import { PRODUCT_TABS, inSharedWater, keepTankGallons, productSections, productsForTab, stockState, surfactantBoxNote, surfactantOf, tabOf, takesSurfactant } from './lawn-product-tabs';
+import { PRODUCT_TABS, inSharedWater, keepTankGallons, productSections, productsForTab, stockState, surfactantBoxNote, surfactantOf, tabOf, takesSurfactant, tankKeyOf, weedGroupOf, withTankArea } from './lawn-product-tabs';
 
 const product = (id, category, extra = {}) => ({ id, name: id, category, service_lines: ['lawn'], ...extra });
 const stocked = (id, category, onHand, extra = {}) => product(id, category, { inventory_on_hand: onHand, ...extra });
 
-test('a product is in the tab of what it does', () => {
-  const tabs = [['herbicide', 'Herbicide'], ['Pre-Emergent', 'Herbicide'], ['fungicide', 'Fungicide'], ['insecticide', 'Insecticide'], ['fertilizer', 'Fertilizer'], ['micronutrient', 'Fertilizer'], ['pgr', 'Fertilizer']];
+test('a product is in the section of what it does, and the sections are A to Z', () => {
+  const tabs = [['herbicide', 'Herbicide'], ['Pre-Emergent', 'Herbicide'], ['fungicide', 'Fungicide'], ['insecticide', 'Insecticide'], ['fertilizer', 'Fertilizer'], ['pgr', 'Fertilizer']];
   for (const [category, tab] of tabs) expect(tabOf({ category })).toBe(tab);
-  expect(PRODUCT_TABS).toEqual(['Herbicide', 'Fungicide', 'Insecticide', 'Fertilizer']);
+  expect(PRODUCT_TABS).toEqual([...PRODUCT_TABS].sort());
+});
+
+test('the owner\'s own moves: what is not a feed or a weed killer has its own section', () => {
+  const inSection = {
+    Micros: [['LESCO Nutra-TECH T&O Micronutrient Package'], ['LESCO Chelated AM + Micros Turf & Ornamental Liquid Micronutrient', 'micronutrient fertilizer'], ['LESCO Chelated Iron Plus'], ['LESCO Spar-TECH Micro Mix'], ['LESCO Green Flo 6-0-0 10% Ca']],
+    Soil: [['Bloom City Clean Kelp'], ['Blue Planet Nutrients Liquid Seaweed .3-.2-1'], ['LESCO CarbonPro-L w/ MobilEX Biostimulant Liquid Soil Amendment', 'soil_amendment'], ['The Andersons Humic DG', 'soil_amendment'], ['Hydretain Liquid', 'soil moisture management aid'], ['LESCO-Wet Plus Nonionic Wetting Agent', 'adjuvant']],
+    Dyes: [['Endurant PR Turf Colorant', 'adjuvant'], ['LESCO Tracker Green Spray Indicator Dye', 'adjuvant'], ['BRANDT Indicate 5', 'adjuvant']],
+    Fertilizer: [['LESCO 20-0-0 60% CRN Plus Micros Turfgrass Liquid Fertilizer'], ['LESCO Green Flo Phyte Plus 0-0-26 + Micros Liquid Fertilizer'], ['LESCO Spar-TECH 13-0-0']],
+  };
+  for (const [section, products] of Object.entries(inSection)) for (const [name, category = 'fertilizer'] of products) expect([name, tabOf({ name, category })]).toEqual([name, section]);
+});
+
+test('a weed killer is under the kind of weed it is rated for first, and one that kills the lawn is never beside the others', () => {
+  const group = (name, target_pests, subcategory) => weedGroupOf({ name, target_pests, subcategory });
+  expect(group('Celsius WG', ['Dollarweed', 'Doveweed'])).toBe('Broadleaf');
+  expect(group('Atrazine 4L', ['Annual bluegrass (Poa annua)', 'Dollarweed'])).toBe('Broadleaf');
+  expect(group('Certainty Turf Herbicide', ['Purple nutsedge'])).toBe('Sedge');
+  expect(group('Atticus Sertay', null, 'Post-emergent sedge / broadleaf (Certainty generic)')).toBe('Sedge');
+  expect(group('Prodiamine 65 WDG', ['Crabgrass (pre-emergent)'])).toBe('Pre-emergent');
+  expect(group('LESCO Stonewall 0.43% 15-0-15', [])).toBe('Pre-emergent');
+  expect(group('Fusilade II Post Emergent Liquid Herbicide', ['Torpedograss', 'Crabgrass'])).toBe('Grass');
+  expect(group('Roundup QuikPRO Dry', ['Crabgrass', 'Nutsedge', 'Spurge'])).toBe('Non-selective');
 });
 
 test('stock is out at nothing (or less), low at its threshold, and quiet when nobody has counted it', () => {
@@ -21,27 +43,45 @@ describe('the order in a tab', () => {
   ];
   const names = (extra = {}) => productsForTab('Fungicide', { catalog, monthIds: ['Month first', 'Month second'], onIds: [], ...extra }).map(({ id }) => id);
 
-  test('the month first in its own order, then in stock, low, and out; one nobody has counted stays in the search', () => {
-    expect(names()).toEqual(['Month first', 'Month second', 'Ace in stock', 'Zed in stock', 'Low', 'Empty']);
+  test('every lawn product A to Z, the month\'s, what is out and what nobody has counted too', () => {
+    expect(names()).toEqual(['Ace in stock', 'Empty', 'Low', 'Month first', 'Month second', 'Never counted', 'Zed in stock']);
   });
 
-  test('a product found in the search has its card while it is on the visit', () => {
-    expect(names({ onIds: ['Never counted'] })).toContain('Never counted');
+  test('a palm feed nobody has counted is not offered on a lawn, until it is on the visit', () => {
+    const catalog = [product('LESCO 8-0-12 Palm Fertilizer', 'fertilizer'), stocked('LESCO 8-2-12 Palm Fertilizer', 'fertilizer', '40')];
+    const shown = (onIds) => productsForTab('Fertilizer', { catalog, monthIds: [], onIds }).map(({ id }) => id);
+    expect(shown([])).toEqual(['LESCO 8-2-12 Palm Fertilizer']);
+    expect(shown(['LESCO 8-0-12 Palm Fertilizer'])).toHaveLength(2);
   });
 });
 
 test('a soil wetting agent and a dye have their own cards; a surfactant has none until it is on a visit where no box shows it', () => {
   const catalog = [stocked('Dispatch Sprayable Wetting Agent', 'adjuvant', '9'), stocked('LESCO-Wet Plus Nonionic Wetting Agent', 'adjuvant', '9'), stocked('LESCO Tracker Green Spray Indicator Dye', 'adjuvant', '9'), stocked('LESCO 90/10 Nonionic Surfactant', 'adjuvant', '9')];
   const names = (tab, monthIds = [], onIds = []) => productsForTab(tab, { catalog, monthIds, onIds }).map(({ id }) => id);
-  expect(names('Fertilizer')).toEqual(['Dispatch Sprayable Wetting Agent', 'LESCO-Wet Plus Nonionic Wetting Agent']);
-  expect(names('Herbicide', ['LESCO 90/10 Nonionic Surfactant'])).toEqual(['LESCO Tracker Green Spray Indicator Dye']);
-  expect(names('Herbicide', [], ['LESCO 90/10 Nonionic Surfactant'])).toEqual(['LESCO 90/10 Nonionic Surfactant', 'LESCO Tracker Green Spray Indicator Dye']);
+  expect(names('Soil')).toEqual(['Dispatch Sprayable Wetting Agent', 'LESCO-Wet Plus Nonionic Wetting Agent']);
+  expect(names('Dyes')).toEqual(['LESCO Tracker Green Spray Indicator Dye']);
+  expect(names('Herbicide', ['LESCO 90/10 Nonionic Surfactant'])).toEqual([]);
+  expect(names('Herbicide', [], ['LESCO 90/10 Nonionic Surfactant'])).toEqual(['LESCO 90/10 Nonionic Surfactant']);
 });
 
-test('a tab\'s headings: the month\'s own whatever is left of it, in stock with low last, one nobody counted, and out', () => {
+test('a section\'s headings: the month\'s own whatever is left of it, then what is in stock, and what is not apart', () => {
   const products = [stocked('Month', 'fungicide', '0'), stocked('Ace', 'fungicide', '9'), stocked('Low', 'fungicide', '1', { low_stock_threshold: '2' }), stocked('Empty', 'fungicide', '0'), product('Never counted', 'fungicide')];
-  const named = Object.fromEntries(Object.entries(productSections(products, ['month'])).map(([place, list]) => [place, list.map(({ id }) => id)]));
-  expect(named).toEqual({ month: ['Month'], inStock: ['Ace', 'Low'], uncounted: ['Never counted'], out: ['Empty'] });
+  const named = (tab, list, month) => { const { lists, out } = productSections(tab, list, month); return [...lists, ['out', out]].map(([heading, under]) => [heading, under.map(({ id }) => id)]); };
+  expect(named('Fungicide', products, ['month'])).toEqual([['This month', ['Month']], ['In stock', ['Ace', 'Low']], ['out', ['Empty', 'Never counted']]]);
+  const weeds = [stocked('SedgeHammer', 'herbicide', '9', { target_pests: ['Purple nutsedge'] }), stocked('Celsius', 'herbicide', '9', { target_pests: ['Dollarweed'] })];
+  expect(named('Herbicide', weeds, [])).toEqual([['Broadleaf', ['Celsius']], ['Sedge', ['SedgeHammer']], ['out', []]]);
+});
+
+test('a feed, a micronutrient and a soil product share a tank, and a dye goes in with the weed killers', () => {
+  const key = (name, category) => tankKeyOf({ product: { name, category }, method: 'broadcast_spray' });
+  expect(new Set([key('LESCO 20-0-0', 'fertilizer'), key('LESCO Chelated Iron Plus', 'fertilizer'), key('Hydretain Liquid', 'soil moisture management aid')]).size).toBe(1);
+  expect(key('LESCO Tracker Green Spray Indicator Dye', 'adjuvant')).toBe(key('Celsius WG', 'herbicide'));
+});
+
+test('square feet typed for a tank are every product\'s in it, one added later too; gallons picked or an amount entered stand', () => {
+  const row = (productId, category, extra = {}) => ({ productId, product: { category }, method: 'broadcast_spray', ...extra });
+  const rows = withTankArea([row('A', 'herbicide', { treatedSqft: '1500' }), row('B', 'herbicide'), row('C', 'herbicide', { sprayedGallons: 2 }), row('D', 'herbicide', { amountEntered: true }), row('E', 'fungicide')]);
+  expect(rows.map(({ treatedSqft }) => treatedSqft)).toEqual(['1500', '1500', undefined, undefined, undefined]);
 });
 
 describe('the surfactant box', () => {

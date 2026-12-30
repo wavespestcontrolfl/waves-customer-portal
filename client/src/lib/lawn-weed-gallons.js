@@ -43,20 +43,20 @@ export function mixesOf(rows) {
   return [...mixes.values()];
 }
 
-/** The gallons the whole lawn takes at the mix's own carrier rate, to a tenth; null with no carrier or lawn size on file, or above MAX_GALLONS. */
-function lawnGallons(mix, lawnSqft) {
+/** The gallons an area takes at the mix's own carrier rate; null with no carrier or size on file, or above MAX_GALLONS. A whole lawn's is to a tenth, a typed patch's (`parts` 100) to a hundredth. */
+function lawnGallons(mix, sqft, parts = 10) {
   const carrier = mix.map((row) => Number(row.plannedCarrierGalPer1000)).find((gallons) => gallons > 0);
-  const gallons = Math.round((carrier * lawnSqft) / 100) / 10;
+  const gallons = Math.round((carrier * sqft * parts) / 1000) / parts;
   return gallons > 0 && gallons <= MAX_GALLONS ? gallons : null;
 }
 
-/** Each mix, and each other spot spray the technician added, nobody has set gallons for, at the gallons the whole lawn takes (owner 2026-12-26). What the technician picks or types stands. */
+/** Each mix, and each other spot spray the technician added, nobody has set gallons for, at the gallons the whole lawn takes (owner 2026-12-26), or the square feet typed for it (`treatedSqft`). `gallonsFigured` marks them. What the technician picks or types stands. */
 export function withLawnGallons(rows, lawnSqft) {
-  const byGallons = (row) => row.weedGroup || (row.added && !row.amountEntered && isGallonSpot(row));
+  const byGallons = (row) => row.weedGroup || ((row.added || row.treatedSqft) && !row.amountEntered && isGallonSpot(row));
   const unset = (row) => byGallons(row) && !row.gallonsOther && !gallonsOf(row);
   return rows.map((row) => {
-    const gallons = unset(row) ? lawnGallons(row.weedGroup ? rows.filter((other) => other.weedGroup === row.weedGroup) : [row], lawnSqft) : null;
-    return gallons ? { ...row, sprayedGallons: gallons } : row;
+    const gallons = unset(row) ? lawnGallons(row.weedGroup ? rows.filter((other) => other.weedGroup === row.weedGroup) : [row], Number(row.treatedSqft) || lawnSqft, row.treatedSqft ? 100 : 10) : null;
+    return gallons ? { ...row, sprayedGallons: gallons, gallonsFigured: true } : row;
   });
 }
 
