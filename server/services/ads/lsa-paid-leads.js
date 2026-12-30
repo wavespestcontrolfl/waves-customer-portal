@@ -107,7 +107,7 @@ function resultsBy(leads, key) {
 /** The paid leads of the synced account from `days` days ago through yesterday, or null when the sync has no Local Services row. */
 async function loadPaidLeads({ conn = db, now = new Date(), days = 90 } = {}) {
   const [campaigns, job] = await Promise.all([
-    conn('ad_campaigns').where({ platform: 'google_lsa' }).orderBy('created_at').select('id', 'platform', 'metadata'),
+    conn('ad_campaigns').where({ platform: 'google_lsa' }).orderBy('created_at').select('id', 'platform', 'daily_budget_current', 'metadata'),
     conn('job_health').where({ job_name: 'google-lsa-sync' }).first('last_success_at'),
   ]);
   const campaign = campaigns.find(ownsCampaign);
@@ -121,7 +121,8 @@ async function loadPaidLeads({ conn = db, now = new Date(), days = 90 } = {}) {
   const cost = new Map(costs.map((c) => [c.date, Number(c.cost)]));
   const syncedOn = job?.last_success_at ? etDateString(new Date(job.last_success_at)) : null;
   const leads = shapeLeads(rows, (date) => (syncedOn && date < syncedOn && cost.has(date) ? cost.get(date) : null));
-  return { ...range, leads, total: resultsOf(leads), byArea: resultsBy(leads, 'area'), byLine: resultsBy(leads, 'line') };
+  const weekBudget = campaign.daily_budget_current == null ? null : cents(Number(campaign.daily_budget_current) * 7);
+  return { ...range, weekBudget, leads, total: resultsOf(leads), byArea: resultsBy(leads, 'area'), byLine: resultsBy(leads, 'line') };
 }
 
 module.exports = { et, NO_STOP, customerSql, firstSaleSql, oneCustomerOnce, lineOf, shapeLeads, resultsOf, resultsBy, loadPaidLeads };

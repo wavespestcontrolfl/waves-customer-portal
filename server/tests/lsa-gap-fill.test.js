@@ -6,8 +6,11 @@ const mockGoogle = {};
 jest.mock('../services/ads/google-lsa', () => ({ getCustomer: () => mockGoogle.client }));
 jest.mock('../services/ads/google-ads', () => ({ findPostalGeoTargets: async (zips, customer) => customer === mockGoogle.client && !mockGoogle.noZips && Object.fromEntries(zips.map((z) => [z, `9${z}`])) }));
 
+const mockPaid = jest.fn();
+jest.mock('../services/ads/lsa-paid-leads', () => ({ ...jest.requireActual('../services/ads/lsa-paid-leads'), loadPaidLeads: (...args) => mockPaid(...args) }));
+
 const routeAreas = require('../services/ads/route-areas');
-const { ACT_FROM, STATE_KEY, planFor, runLsaGapFill, gapFillLine } = require('../services/ads/lsa-gap-fill');
+const { ACT_FROM, STATE_KEY, planFor, runLsaGapFill, gapFillLine, loadAgentPanel } = require('../services/ads/lsa-gap-fill');
 
 const AREAS = { ranch: ['34202', '34211'], north_river: ['34219', '34221'], university: ['34201'], bradenton_west: ['34205', '34209'], sarasota: ['34231'], venice: ['34285'] };
 const TERRITORY = Object.entries(AREAS).flatMap(([area, zips]) => zips.map((zip) => ({ zip, area })));
@@ -126,6 +129,7 @@ describe('the daily run', () => {
   beforeEach(() => {
     store = new Map();
     perDay = 2;
+    mockPaid.mockReset().mockResolvedValue({ weekBudget: 300, leads: [], total: { leads: 0 }, byArea: [{ area: 'ranch', leads: 1 }, { area: null, leads: 2 }] });
     jest.spyOn(routeAreas, 'loadRouteAreasInput').mockImplementation(async (_conn, _now, { dates }) => input({ dates, stops: dates.flatMap((d) => stops(d, '34202', perDay)) }));
   });
   afterEach(() => jest.restoreAllMocks());
@@ -135,6 +139,33 @@ describe('the daily run', () => {
     await run('2027-01-05', 'shadow');
     expect([g.checks, g.writes, g.places()]).toEqual([1, 0, ['777']]);
     expect(gapFillLine(state(), '2027-01-05')).toMatch(/It would show the ad in Ranch, .* every service you turned on\. It only watches for now\.$/);
+  });
+
+  test('the page gets every day once, in words, with the budget the places are worth', async () => {
+    google();
+    await run('2027-01-05', 'shadow');
+    perDay = 9;
+    await run('2027-01-06', 'shadow');
+    await run('2027-01-06', 'shadow');
+    const now = new Date('2027-01-06T15:00:00Z');
+    expect(await loadAgentPanel({ conn, now })).toBeNull(); // switched off
+    process.env.GATE_LSA_GAP_FILL = 'shadow';
+    try {
+      const panel = await loadAgentPanel({ conn, now });
+      expect(panel.days.map((d) => [d.date, d.areas.includes('Ranch'), d.spend.week, d.spend.wait])).toEqual([['2027-01-05', true, 300, 'calls'], ['2027-01-06', true, 300, null]]);
+      expect([panel.mode, panel.mattOnly, panel.leads.areas.map((a) => a.area)]).toEqual(['shadow', false, ['Ranch', null]]);
+      store.clear();
+      expect(await loadAgentPanel({ conn, now })).toBeNull(); // no first run yet
+    } finally {
+      delete process.env.GATE_LSA_GAP_FILL;
+    }
+  });
+
+  test('paid leads that cannot be read cost the advice, never the change', async () => {
+    const g = google();
+    mockPaid.mockRejectedValue(new Error('timeout'));
+    await run('2027-01-12');
+    expect([g.writes, state().spend, state().problem]).toEqual([1, null, null]);
   });
 
   test('on, but before the $300 test is over: still nothing changes', async () => {

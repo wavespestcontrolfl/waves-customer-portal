@@ -28,7 +28,8 @@ const { areaLabel } = require('../../config/territory-areas');
 const { errorText } = require('./google-ads-config');
 const routeAreas = require('./route-areas');
 const targets = require('./google-lsa-targets');
-const { lineOf } = require('./lsa-paid-leads');
+const { lineOf, loadPaidLeads } = require('./lsa-paid-leads');
+const { spendFor } = require('./lsa-spend-plan');
 
 const STATE_KEY = 'ads.lsa_gap_fill';
 const ACT_FROM = '2027-01-11';
@@ -40,6 +41,7 @@ const MIN_AREAS = 3;
 const GAP_SHARE = 0.8;
 const MIN_DAYS_BETWEEN = 7;
 const HAND_HOLD_DAYS = 14;
+const HISTORY_DAYS = 60;
 
 const weekdayOf = (ymd) => new Date(`${ymd}T12:00:00Z`).getUTCDay();
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
@@ -126,6 +128,20 @@ async function loadPlan(conn, now) {
   const techs = await conn('technicians').whereIn('id', input.techIds).select('id', 'role', 'email');
   const ownerIds = techs.filter(isOwnerTechnician).map((t) => String(t.id));
   return planFor({ ...input, ownerIds }, await workByDate(conn, dates));
+}
+
+/** The budget and bidding the open places ask for, as advice. From his first solo day the open places of Matt decide. */
+async function loadSpend(conn, now, today, plan) {
+  const paid = await loadPaidLeads({ conn, now }).catch((err) => { logger.error(`[lsa-gap-fill] paid leads: ${err.message}`); return null; }); // advice only: the areas do not wait for it
+  if (!paid) return null;
+  return { ...spendFor({ open: today >= MATT_SOLO ? plan.mattOpen : plan.open, weekNow: paid.weekBudget, leads: paid.leads, today }), weekNow: paid.weekBudget };
+}
+
+/** One day of the record the owner judges the agent by; a second run of a day replaces it. Pure. */
+function withToday(history, state) {
+  const { date, mode, outcome, problem, plan, spend } = state;
+  const day = { date, mode, outcome, problem, open: plan?.open ?? null, mattOpen: plan?.mattOpen ?? null, areas: plan?.areas || [], lines: plan?.lines || null, spend: spend || null };
+  return [...(history || []).filter((d) => d.date !== date), day].slice(-HISTORY_DAYS);
 }
 
 // ── What to do about it ──
@@ -225,16 +241,17 @@ async function runLsaGapFill({ now = new Date(), conn = db, mode = lsaGapFillMod
   let state = await readState(conn);
   // The sync runs twice each morning; the second run is only a second try.
   if (state.date === today && state.mode === mode && !state.problem) return state;
-  state = { ...state, date: today, mode, outcome: null, problem: null };
+  state = { ...state, date: today, mode, outcome: null, problem: null, plan: null, spend: null };
   const save = (memory) => writeState(conn, (state = { ...state, ...memory }));
   try {
     const plan = await loadPlan(conn, now);
+    state = { ...state, plan, spend: await loadSpend(conn, now, today, plan) };
     const current = await targets.readTargets();
     if (!current.places.length) throw new Error('Google shows no place for the ad');
     const shown = { places: current.places.map((p) => current.names[p.geoId] || p.geoId), services: current.services.map((s) => s.id) };
     logger.info(`[lsa-gap-fill] now at Google: ${JSON.stringify({ ...shown, excluded: current.excluded.map((id) => current.names[id] || id) })}`);
     const memory = recall(state, current, today);
-    state = { ...state, ...memory, plan, shown };
+    state = { ...state, ...memory, shown };
     const wanted = await settingsWanted(mode, plan, current, memory);
     state.wantedServices = wanted?.services || null;
     const done = await carryOut({ mode, today, current, memory, wanted, save });
@@ -242,8 +259,9 @@ async function runLsaGapFill({ now = new Date(), conn = db, mode = lsaGapFillMod
   } catch (err) {
     state.problem = errorText(err);
   }
+  state.history = withToday(state.history, state);
   await writeState(conn, state);
-  logger.info(`[lsa-gap-fill] ${JSON.stringify({ mode, outcome: state.outcome, problem: state.problem, plan: state.plan, services: state.wantedServices })}`);
+  logger.info(`[lsa-gap-fill] ${JSON.stringify({ mode, outcome: state.outcome, problem: state.problem, plan: state.plan, spend: state.spend, services: state.wantedServices })}`);
   if (state.problem) throw new Error(state.problem);
   return state;
 }
@@ -273,4 +291,21 @@ async function loadGapFillLines({ conn = db, now = new Date() } = {}) {
   return line ? [line] : [];
 }
 
-module.exports = { STATE_KEY, ACT_FROM, planFor, workByDate, remember, wantedSettings, waitReason, runLsaGapFill, gapFillLine, loadGapFillLines };
+// ── The panel on the Ads page, Routes tab ──
+
+const LINE_WORDS = { general: 'Pest', lawn: 'Lawn', mosquito: 'Mosquito', rodent: 'Rodent', termite: 'Termite', tree_shrub: 'Tree & Shrub', wdo: 'WDO' };
+const lineWord = (line) => LINE_WORDS[line] || String(line).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+/** What the agent saw and wanted each day, and what the paid leads cost and brought. null = switched off or no first run yet. */
+async function loadAgentPanel({ conn = db, now = new Date() } = {}) {
+  const mode = lsaGapFillMode();
+  if (mode === 'off') return null;
+  const { history = [] } = await readState(conn);
+  if (!history.length) return null;
+  const paid = await loadPaidLeads({ conn, now });
+  const days = history.map((d) => ({ ...d, areas: d.areas.map(areaLabel), lines: d.lines && d.lines.map(lineWord) }));
+  const areas = paid && paid.byArea.map((a) => ({ ...a, area: a.area && areaLabel(a.area) }));
+  return { mode, mattOnly: etDateString(now) >= MATT_SOLO, days, leads: paid && { total: paid.total, areas } };
+}
+
+module.exports = { STATE_KEY, ACT_FROM, planFor, workByDate, remember, wantedSettings, waitReason, runLsaGapFill, gapFillLine, loadGapFillLines, loadAgentPanel };
