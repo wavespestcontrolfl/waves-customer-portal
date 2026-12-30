@@ -4302,7 +4302,7 @@ function LegacyReport({ data, token, glass = false }) {
           <a href={`tel:${WAVES_PHONE_TEL}`} style={{ color: ESTIMATE_TEXT, fontSize: 16, fontWeight: 600, textDecoration: 'none' }}>
             {WAVES_PHONE_DISPLAY}
           </a>
-          <img src="/waves-logo.png" alt="Waves" style={{ height: 28, display: 'block' }} />
+          <img src="/waves-logo-small.png" alt="Waves" style={{ height: 28, display: 'block' }} />
         </div>
       </header>
       ) : null}
