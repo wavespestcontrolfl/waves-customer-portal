@@ -39,6 +39,15 @@ postgres('GET /admin/invoices/customers/search', () => {
     expect(pages.flatMap((p) => p.customers.map((c) => c.id)).sort()).toEqual(ids.slice(0, 12).sort());
   });
 
+  test('a misspelled name finds the names that sound like it, marked and never counted, and only when asked', async () => {
+    expect(await search({ q: 'Richard Pagingfixcher' })).toEqual({ customers: [], total: 0 });
+    const { customers, total } = await search({ q: 'Richard Pagingfixcher', suggest: '1' });
+    expect(total).toBe(0);
+    expect(customers.length).toBeGreaterThan(0);
+    expect(customers.every((c) => c.approximate && c.last_name === FAMILY && c.phone)).toBe(true);
+    expect(customers.map((c) => c.id)).not.toContain(ids[12]);
+  });
+
   test('a caller that names no page still gets the first ten', async () => {
     const { customers, total } = await search({});
     expect([customers.length, total]).toEqual([10, 12]);

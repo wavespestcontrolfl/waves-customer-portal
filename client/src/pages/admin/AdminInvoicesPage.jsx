@@ -142,6 +142,7 @@ import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn
 import useLastCopy from "../../hooks/useLastCopy";
 import usePagedSearch from "../../hooks/usePagedSearch";
 import { invoiceCustomerFinder } from "../../lib/invoiceCustomerFinder";
+import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import MoreMatches from "../../components/admin/MoreMatches";
 import PageSwipe from "../../components/admin/PageSwipe";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -6758,7 +6759,7 @@ function CreateInvoice({
                   }}
                   className="bg-white rounded-md"
                 >
-                  {customerSearch.results.map((c) => (
+                  {renderWithDidYouMean(customerSearch.results, (c) => (
                     <Button
                       key={c.id}
                       onClick={() => {

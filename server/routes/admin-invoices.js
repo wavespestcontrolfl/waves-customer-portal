@@ -25,6 +25,7 @@ const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
+const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 // 2026-08-25 role lockdown: the invoice workspace is owner-only, with three
@@ -623,6 +624,18 @@ router.get('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Archived (soft-deleted) customers keep active=true — scope on deleted_at like whereLiveCustomer (services/customer-stages.js).
+const billableCustomers = () => db('customers').where({ active: true }).whereNull('deleted_at');
+const PICKER_COLUMNS = ['id', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'address_line1', 'city', 'property_type'];
+
+// Names that sound like the typed one, the best first, when few customers match it exactly. Marked, so a picker sets them apart.
+async function soundAlikeCustomers(search, exact) {
+  if (!shouldSearchSoundAlike(search, exact.length, exact)) return [];
+  const ranked = await findSoundAlikeCustomers(db, search, { scopeQuery: billableCustomers().select('id'), exactIds: exact.map((row) => row.id) });
+  const rows = await billableCustomers().whereIn('id', ranked.map((entry) => entry.id)).select(PICKER_COLUMNS);
+  return ranked.flatMap(({ id }) => rows.filter((row) => row.id === id)).map((row) => ({ ...row, approximate: true }));
+}
+
 // GET /customers/search — quick customer search for invoice creation (admin-only via router guard)
 router.get('/customers/search', async (req, res, next) => {
   try {
@@ -630,20 +643,18 @@ router.get('/customers/search', async (req, res, next) => {
     if (!q) return res.json({ customers: [], total: 0 });
     const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 10), 100);
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    let query = db('customers')
-      .where({ active: true })
-      // Archived (soft-deleted) customers keep active=true — scope on deleted_at like whereLiveCustomer (services/customer-stages.js).
-      .whereNull('deleted_at');
-    query = applyCustomerSearchFilter(query, q, { homes: true, secondaryContacts: true });
+    const query = applyCustomerSearchFilter(billableCustomers(), q, { homes: true, secondaryContacts: true });
     const counted = query.clone().count('* as count').first();
     const [customers, { count }] = await Promise.all([
       applyCustomerNameOrder(query, q, 'asc', { secondaryContacts: true })
-        .select('id', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'address_line1', 'city', 'property_type')
+        .select(PICKER_COLUMNS)
         .limit(limit)
         .offset((page - 1) * limit),
       counted,
     ]);
-    res.json({ customers, total: Number(count) });
+    const total = Number(count);
+    const suggest = req.query.suggest === '1' && page === 1 && customers.length === total;
+    res.json({ customers: suggest ? [...customers, ...await soundAlikeCustomers(q, customers)] : customers, total });
   } catch (err) { next(err); }
 });
 

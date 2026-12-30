@@ -1119,11 +1119,11 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // The search result is a preview, not the record used for edits.
   const handleClientSearchSelect = useCallback((svc) => {
     if (!svc?.scheduledDate || !svc.id) return;
-    const next = new URLSearchParams(searchParams);
-    next.set("date", svc.scheduledDate);
-    next.set("appointment", svc.id);
+    // No day shows a cancelled visit: its customer opens.
+    if (svc.status === "cancelled") { openScheduleCustomer(svc); return; }
+    const next = { ...Object.fromEntries(searchParams), date: svc.scheduledDate, appointment: svc.id };
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, openScheduleCustomer]);
 
   // Reuse the date-scoped lookup for partial records from week and month views.
   const visitDetails = useMemo(() => ({ isAdminRole, date, onOpen: handleClientSearchSelect }),

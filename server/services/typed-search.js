@@ -13,8 +13,8 @@ function wherePeriod(query, column, { from, to }) {
 
 // What one section's search was asked for. `phrases` are that section's own words: [name, pattern].
 // "missed calls last week from pat" -> found.missed, period, text "from pat". Words in quotes are only text.
-function readTypedSearch(raw, phrases, { today = etDateString() } = {}) {
-  const { from, to, words } = readSearchPeriod(cleanSearchInput(raw), today);
+function readTypedSearch(raw, phrases, { today = etDateString(), ahead = false } = {}) {
+  const { from, to, words } = readSearchPeriod(cleanSearchInput(raw), today, { ahead });
   const found = {};
   const quoted = words.match(/"[^"]*"/g) || [];
   let text = words.replace(/"[^"]*"/g, ' ');

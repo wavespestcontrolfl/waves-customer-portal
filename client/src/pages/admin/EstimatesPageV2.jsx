@@ -129,7 +129,7 @@ import {
 } from "./estimateRowActions";
 import { canFollowUp, estimateStage, isOpenEstimate, isOutWithCustomer } from "./quotes/quote-people";
 import QuotesDashboard from "./quotes/QuotesDashboard";
-import { estimateListWords, estimateSearchFinds, readEstimateSearch } from "./quotes/estimateSearch";
+import { estimateListWords, estimateSearchFinds, isTypedAmount, readEstimateSearch } from "./quotes/estimateSearch";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -1398,6 +1398,7 @@ const ESTIMATE_STATUS_SEARCH_WORDS = { accepted: "won", declined: "lost" };
 function estimateMatchesTableSearch(estimate, query) {
   const cleaned = cleanSearchInput(query);
   if (!cleaned) return true;
+  if (isTypedAmount([estimate.monthlyTotal, estimate.annualTotal, estimate.onetimeTotal], cleaned)) return true;
   const fields = [
     estimate.customerName,
     estimate.address,

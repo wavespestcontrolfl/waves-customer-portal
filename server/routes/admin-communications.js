@@ -17,6 +17,7 @@ const { hidePayerHoldsFromNonAdmin } = require('../services/payer-invoice-sms');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingPhone, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { resolveLocation } = require('../config/locations');
 const { applyListSearch } = require('../services/list-search-sql');
+const { readTypedSearch, wherePeriod } = require('../services/typed-search');
 const logger = require('../services/logger');
 const { respellRecordName } = require('../utils/name-spelling');
 const MODELS = require('../config/models');
@@ -2626,7 +2627,8 @@ router.get('/log', async (req, res, next) => {
     const searchTerm = typeof search === 'string' ? search.trim() : '';
     if (searchTerm) {
       const targetQuery = needsResponse === 'true' ? query.clone().clearSelect().clearOrder() : query;
-      const matchingMessages = applyListSearch(targetQuery, searchTerm, {
+      const { period, text } = readTypedSearch(searchTerm, []);
+      const matchingMessages = applyListSearch(wherePeriod(targetQuery, 'messages.created_at', period), text, {
         nameExprs: ['customers.first_name', 'customers.last_name', 'customers.company_name'],
         textExprs: [
           'customers.first_name',
@@ -2636,13 +2638,11 @@ router.get('/log', async (req, res, next) => {
           addressProjection.contactPhoneSql,
           addressProjection.endpointSql,
           'customers.phone',
+          'customers.email',
+          'customers.address_line1',
           'messages.body',
         ],
-        phoneExprs: [
-          addressProjection.contactPhoneSql,
-          addressProjection.endpointSql,
-          'customers.phone',
-        ],
+        phoneExprs: [addressProjection.contactPhoneSql, addressProjection.endpointSql, 'customers.phone'],
         unitExistsSqls: SMS_KIND_SEARCH_SQLS,
       });
       if (needsResponse === 'true') {

@@ -599,11 +599,10 @@ function leadListPath(filters, id, search) {
 // Every page of the leads asked for, newest first, so a person is on the list wherever their estimate puts them.
 const OPEN_LEADS = leadListPath({ status: "open" }, "", "");
 const LEADS_PER_READ = 200;
-const MOST_READS = 5;
 async function readLeads(path) {
   const read = (page) => adminFetch(`${path}${path.endsWith("?") ? "" : "&"}limit=${LEADS_PER_READ}&page=${page}`);
   const first = await read(1);
-  const pages = Math.min(MOST_READS, Math.ceil((first.total || 0) / LEADS_PER_READ));
+  const pages = Math.ceil((first.total || 0) / LEADS_PER_READ);
   const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => read(i + 2)));
   return { ...first, leads: [first, ...rest].flatMap((list) => list.leads || []) };
 }

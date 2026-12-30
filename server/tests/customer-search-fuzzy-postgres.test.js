@@ -126,6 +126,41 @@ jest.setTimeout(120000);
     });
   });
 
+  describe('GET /admin/schedule/list with typed=1', () => {
+    const typed = async (text, headers) => (await get(`/admin/schedule/list?typed=1&search=${encodeURIComponent(text)}`, headers)).body;
+    const statuses = (body) => body.services.map((row) => row.status);
+
+    beforeAll(async () => {
+      const visit = (days, status) => ({ customer_id: ids.brantmoor, technician_id: otherTechId, scheduled_date: futureDate(days), service_type: 'Pest Control', status });
+      await db('scheduled_services').insert([visit(4, 'confirmed'), visit(5, 'cancelled'), visit(-40, 'completed'), visit(-70, 'cancelled'), visit(-100, 'skipped')]);
+    });
+
+    test('a name alone finds what is coming up', async () => {
+      const body = await typed('Zxqvel');
+      expect(statuses(body)).toEqual(['confirmed']);
+      expect(body.upcomingOnly).toBe(true);
+    });
+
+    test('"past", "completed", "cancelled" and days look where they say, newest first', async () => {
+      expect(statuses(await typed('Zxqvel past visits'))).toEqual(['completed', 'skipped']);
+      expect(statuses(await typed('completed Zxqvel'))).toEqual(['completed']);
+      const cancelled = await typed('Zxqvel cancelled');
+      expect(cancelled.services.map((row) => row.scheduledDate.slice(0, 10))).toEqual([futureDate(5), futureDate(-70)]);
+      expect(cancelled.upcomingOnly).toBe(false);
+      expect(statuses(await typed(`Zxqvel ${futureDate(-40)}`))).toEqual(['completed']);
+    });
+
+    test('a technician still finds only their own visits', async () => {
+      expect((await typed('Zxqvel past', { 'x-test-role': 'technician', 'x-test-tech': techId })).services).toEqual([]);
+    });
+
+    test('without typed=1 the words stay words, for the list view', async () => {
+      const { body } = await get('/admin/schedule/list?search=Zxqvel%20cancelled');
+      expect(body.services).toEqual([]);
+      expect(body).not.toHaveProperty('upcomingOnly');
+    });
+  });
+
   describe('GET /admin/customers with suggest=1', () => {
     test('a misspelled search returns approximate rows after nothing, best first', async () => {
       const { body } = await get('/admin/customers?search=Orlan%20damp&suggest=1');
