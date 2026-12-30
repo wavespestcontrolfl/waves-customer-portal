@@ -16646,7 +16646,6 @@ async function completeScheduledService(completionInput, packetContext = null, l
               completionSmsAcceptedSnapshot.reviewCarried = true;
               await mergeRecordNotesKeys(record.id, droppedDelta);
             }
-            // It waits when another job at the stop is still open (GATE_HOLD_STOP_TEXT), unless it carries its own bill.
             let smsResult = throwIfDeliveryUnverified(await StopTextHold.sendOrHold(sendInput, {
               payLink: [invoiceCreated, payUrl, allowCompletionInvoiceLink].every(Boolean),
               send: async () => await sendCustomerMessage(sendInput),

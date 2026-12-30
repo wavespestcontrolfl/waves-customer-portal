@@ -1208,10 +1208,9 @@ async function submitRecap({
     const completionSmsSendingFresh = existingNotes.completionSmsStatus === 'sending'
       && completionSmsAttemptedAtMs
       && Date.now() - completionSmsAttemptedAtMs < 10 * 60 * 1000;
-    completionSmsAlreadySent = existingNotes.completionSmsStatus === 'sent'
-      || existingNotes.completionSmsWaitsForStop === true // saved for the stop's last job (stop-text-hold.js)
-      || !!existingNotes.sentSmsBody
-      || completionSmsSendingFresh;
+    // WaitsForStop: saved for the stop's last job (stop-text-hold.js).
+    completionSmsAlreadySent = [existingNotes.completionSmsStatus === 'sent', existingNotes.completionSmsWaitsForStop,
+      existingNotes.sentSmsBody, completionSmsSendingFresh].some(Boolean);
     // Fast Complete's fixed re-service text is frozen onto the record at
     // insert (completionSmsRecapMode), before /complete writes 'sending':
     // that record's one completion text belongs to /complete, so a recap
