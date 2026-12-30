@@ -126,14 +126,13 @@ describe('same-driveway-siblings (PR 1A)', () => {
       });
     });
 
-    it('with the text still open and the links unreadable, marks nobody', async () => {
-      const markEnRoute = jest.fn(async () => ({ ok: true }));
+    it('with the links unreadable, an En route marks nobody and an arrival the jobs booked close by', async () => {
+      const advance = jest.fn(async () => ({ ok: true }));
       const spy = jest.spyOn(require('../services/linked-day-arrival'), 'linkedIdsToWatch').mockRejectedValue(new Error('down'));
-      const sync = (textOpen) => syncSameDrivewaySiblings(base, 'en_route', {
-        db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute }, textOpen,
+      const sync = (kind) => syncSameDrivewaySiblings(base, kind, {
+        db: dbReturning([base, { ...base, id: 'near', status: 'confirmed' }]), transition: { markEnRoute: advance, markOnProperty: advance },
       });
-      expect((await sync(true)).siblingIds).toEqual([]);
-      expect((await sync(false)).siblingIds).toEqual(['near']);
+      expect([(await sync('en_route')).siblingIds, (await sync('on_site')).siblingIds]).toEqual([[], ['near']]);
       spy.mockRestore();
     });
 

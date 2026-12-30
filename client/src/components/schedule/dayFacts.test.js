@@ -26,6 +26,10 @@ describe('finishTimeOf', () => {
     ], at('10:00'))).toBe('1:10 PM');
   });
 
+  it('waits for that hour when the job it is linked with is not on the list', () => {
+    expect(finishTimeOf([visit('14:00', { displayOrder: 1, linkedBeside: 'gone' })], at('10:00'))).toBe('3:00 PM');
+  });
+
   it('keeps the time of a linked job still open after the one it arrived with is finished', () => {
     const arrived = { checkInTime: at('09:00').toISOString() };
     const first = visit('09:00', { id: 'a', status: 'completed', ...arrived, checkOutTime: at('10:00').toISOString() });

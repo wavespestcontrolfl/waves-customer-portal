@@ -77,7 +77,7 @@ function routeEnd(rows, now) {
     const left = (s.status === 'en_route' && Date.parse(s.enRouteAt)) || clock;
     const drive = Math.abs(place.get(s) - at) * MIN;
     // A job shown beside the one it is linked with is worked in the same stay: no wait for its own hour.
-    const booked = s.linkedBeside ? 0 : midnight + startMinutes(s) * MIN;
+    const booked = s.linkedBeside && visits.some((v) => v.id === s.linkedBeside) ? 0 : midnight + startMinutes(s) * MIN;
     clock = Math.max(clock, left + drive, booked) + plannedMinutes(s) * MIN;
     at = place.get(s);
   }

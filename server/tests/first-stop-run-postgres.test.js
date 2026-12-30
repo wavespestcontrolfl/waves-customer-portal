@@ -583,6 +583,18 @@ postgres('one text for a run of homes', () => {
         expect([await states(rows), sentFor('tech_arrived')]).toEqual([['on_property', 'on_property'], [rows[0].id]]);
       });
 
+      test('a job linked after the text went out was not in it: its own En route texts', async () => {
+        const c = await perVisit(['own_home']);
+        const rows = [await job(c, 0, '08:00')];
+        await enRoute(rows[0]);
+        rows.push(await job(c, 0, '13:00'));
+        await choose(rows, true);
+        await enRoute(rows[0]);
+        expect(await states(rows)).toEqual(['en_route', 'scheduled']);
+        await enRoute(rows[1]);
+        expect(sentFor()).toEqual([rows[0].id, rows[1].id]);
+      });
+
       test('a confirmation card moves only the linked jobs it listed', async () => {
         const rows = await pair();
         await TrackTransitions.markEnRoute(rows[0].id, { actorType: 'admin', actorId: tech, onlySiblingIds: [] });

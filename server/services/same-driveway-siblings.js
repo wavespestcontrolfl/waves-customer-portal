@@ -114,25 +114,32 @@ async function loadSameHomeRows(conn, primaryRow, { excludeHeld = false } = {}) 
   return (await q.select('*')).filter((row) => !row.visit_id && shareRequiredIdentity(primaryRow, row));
 }
 
+// The linked jobs an En route may mark quietly. Its own En route stays for a job with an on-site contact of its own and, with
+// `needsProof`, for one no delivered text covers (the once-a-day rule's own answer): that tap still has somebody to text.
+async function quietEnRoute(conn, primaryRow, rows, needsProof) {
+  const apart = await require('./call-visit-recipient').visitsWithOwnOnSite(primaryRow.id, rows.map((row) => row.id), conn);
+  const together = rows.filter((row) => !apart.includes(row.id));
+  if (!needsProof) return together;
+  const told = await Promise.all(together.map((row) => require('./one-text-per-day').alreadyCovered(row, 'en_route')));
+  return together.filter((_, i) => told[i]);
+}
+
 // The open jobs that go with `primaryRow`: those linked with it and, unless `linkedOnly` (any signal but a technician's own
-// tap), those in its driveway bucket. A failed read of the links leaves the bucket alone.
-// `textOpen`: the first job's on-the-way text was not settled by this tap, so its linked jobs are left out (with the links
-// unreadable, every job): their own En route texts. So does a linked job with an on-site contact of its own.
-async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, textOpen = false } = {}) {
+// tap), those in its driveway bucket. On a failed read an arrival keeps to the bucket and an En route marks nobody.
+async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, needsProof = false } = {}) {
   const rows = await loadSameHomeRows(conn, primaryRow, { excludeHeld: true });
   const near = linkedOnly ? [] : bucketSiblingsOf(primaryRow, rows, statuses);
   const open = rows.filter((row) => String(row.id) !== String(primaryRow.id) && statuses.includes(row.status));
   if (!open.length) return near;
+  const enRoute = statuses === EN_ROUTE_OPEN_STATUSES;
   try {
     const linkedIds = await require('./linked-day-arrival').linkedIdsToWatch(conn, primaryRow.technician_id, primaryRow.id);
-    const linked = open.map((row) => row.id).filter((id) => linkedIds.includes(id));
-    // Contacts unreadable: every linked job keeps its own En route.
-    const apart = statuses === EN_ROUTE_OPEN_STATUSES
-      ? await require('./call-visit-recipient').visitsWithOwnOnSite(primaryRow.id, linked, conn).catch(() => linked) : [];
-    return open.filter((row) => (linked.includes(row.id) ? !textOpen && !apart.includes(row.id) : near.includes(row)));
+    const linked = open.filter((row) => linkedIds.includes(row.id));
+    const goes = enRoute && linked.length ? await quietEnRoute(conn, primaryRow, linked, needsProof) : linked;
+    return open.filter((row) => (linked.includes(row) ? goes : near).includes(row));
   } catch (err) {
     logger.warn(`[same-driveway] linked jobs unreadable for ${primaryRow.id}: ${err.message}`);
-    return textOpen ? [] : near;
+    return enRoute ? [] : near;
   }
 }
 
@@ -167,13 +174,13 @@ const OPEN_STATUSES_BY_KIND = { en_route: EN_ROUTE_OPEN_STATUSES, on_site: ON_SI
 
 // `onlyIds`: the jobs a confirmation card listed; no other one moves.
 async function syncSameDrivewaySiblings(primaryRow, kind, {
-  actorType = 'tech', actorId = null, db = defaultDb, transition = null, linkedOnly, textOpen, onlyIds,
+  actorType = 'tech', actorId = null, db = defaultDb, transition = null, linkedOnly, needsProof, onlyIds,
 } = {}) {
   const statuses = OPEN_STATUSES_BY_KIND[kind];
   if (!primaryRow || primaryRow.visit_id || !statuses) return { siblingIds: [] };
   let found;
   try {
-    found = await openSiblings(db, primaryRow, statuses, { linkedOnly, textOpen });
+    found = await openSiblings(db, primaryRow, statuses, { linkedOnly, needsProof });
   } catch (err) {
     logger.warn(`[same-driveway] candidate lookup failed for ${primaryRow.id}: ${err.message}`);
     return { siblingIds: [] };

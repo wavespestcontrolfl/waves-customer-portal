@@ -465,10 +465,10 @@ async function applyStopFanOutOrDrivewaySync(result, { row, kind, actorType, act
     return;
   }
   if (!row || row.visit_id) return;
-  // Only the tap that settled the text marks linked jobs En route; after any other, their own En route does it all.
-  const textOpen = kind === 'en_route' && !['sent', 'covered', 'suppressed'].includes(smsOutcome);
+  // Unless the customer's settings stopped the text, a linked job is marked En route only once a delivered one covers it.
+  const needsProof = smsOutcome !== 'suppressed';
   const { siblingIds } = await syncSameDrivewaySiblings(row, kind, {
-    actorType, actorId, transition: { markEnRoute, markOnProperty }, linkedOnly: syncSameDriveway !== true, textOpen, onlyIds: onlySiblingIds,
+    actorType, actorId, transition: { markEnRoute, markOnProperty }, linkedOnly: syncSameDriveway !== true, needsProof, onlyIds: onlySiblingIds,
   });
   if (siblingIds.length) result.sameDrivewaySiblingsMoved = siblingIds.length;
 }
