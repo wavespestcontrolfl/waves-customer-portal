@@ -236,6 +236,7 @@ suite('a change Claude asks for', () => {
     const quoteIs = (stamps) => db('estimates').where({ id: quote }).update({ sent_at: null, viewed_at: null, ...stamps });
     beforeAll(() => db('estimates').insert({ id: quote, customer_name: 'Fixture Lead', customer_phone: '+12025550123', token: crypto.randomUUID(), status: 'sent' }));
     beforeEach(async () => {
+      await db('lead_activities').where({ lead_id: lead }).del();
       await db('leads').where({ id: lead }).del();
       await db('leads').insert({ id: lead, first_name: 'Fixture', last_name: 'Lead', phone: '+12025550123', status: 'contacted', estimate_id: quote });
     });
@@ -260,6 +261,25 @@ suite('a change Claude asks for', () => {
       expect((await move(to, more)).data).toMatchObject({ waiting_for_owner: true });
       expect(await stage()).toBe('contacted');
       expect(await waiting()).toHaveLength(1);
+    });
+
+    test.each([
+      ['is won', { status: 'won' }, 'won'],
+      ['gets another quote', { estimate_id: null }, 'contacted'],
+    ])('a lead that %s just after its proof was read is not changed: it asks', async (_what, moved, stays) => {
+      await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+      const bar = require('../routes/admin-intelligence-bar');
+      const propose = bar.proposeForClaude;
+      const spy = jest.spyOn(bar, 'proposeForClaude').mockImplementationOnce(async (...args) => {
+        await db('leads').where({ id: lead }).update(moved);
+        return propose(...args);
+      });
+      const { data } = await move('estimate_viewed');
+      spy.mockRestore();
+      expect(data).toMatchObject({ waiting_for_owner: true });
+      expect(await stage()).toBe(stays);
+      expect(await waiting()).toHaveLength(1);
+      expect(await db('lead_activities').where({ lead_id: lead, activity_type: 'status_change' })).toEqual([]);
     });
 
     test('never moves back, and the row says the status now and the one asked for', async () => {
