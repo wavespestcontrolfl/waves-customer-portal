@@ -12,6 +12,7 @@ const { etDateString } = require('../../utils/datetime-et');
 const { extractSizeToken, isSameProduct } = require('./extract');
 const { rankCandidates } = require('./compare');
 const { keepPrices } = require('./keep-prices');
+const { keepNewPrices } = require('./new-products');
 
 const STORE = 'Google Shopping';
 const MAX_SEARCHES = 240;
@@ -56,7 +57,9 @@ async function readAnswers(products, vendor, { client, conn, now }) {
     const [page] = resultsIn(await client.request(`${API}/task_get/advanced/${id}`, null));
     found.push({ product, scan: { verified: offersOf(page?.items, product, vendor) } });
   }
-  return { read: found.length, kept: await keepPrices(found, { conn, now }) };
+  // A product we do not carry (new-products.js) has no catalog row: its prices are kept with its EPA record.
+  const kept = await keepPrices(found.filter(({ product }) => !product.isNew), { conn, now });
+  return { read: found.length, kept: kept + await keepNewPrices(found.filter(({ product }) => product.isNew), { conn, now }) };
 }
 
 // Once a day, also when the check runs again: a search is paid for.
@@ -67,9 +70,9 @@ async function claimDay(conn, day) {
 }
 
 async function ask(products, { client, conn, now }) {
-  const wanted = [...new Map(products.map((product) => [product.product_id, product])).values()].slice(0, MAX_SEARCHES); // a generic can be bought from SiteOne too
+  const wanted = [...new Map(products.filter((product) => product.askToday !== false).map((product) => [product.product_id, product])).values()].slice(0, MAX_SEARCHES); // a generic can be bought from SiteOne too
   if (!client.configured || !wanted.length || !(await claimDay(conn, etDateString(now)))) return 0;
-  const tasks = wanted.map((product) => ({ keyword: product.name, location_code: 2840, language_code: 'en', tag: `${TAG}${product.product_id}` }));
+  const tasks = wanted.map((product) => ({ keyword: product.keyword || product.name, location_code: 2840, language_code: 'en', tag: `${TAG}${product.product_id}` }));
   let asked = 0;
   for (let i = 0; i < tasks.length; i += TASKS_A_CALL) {
     const answer = await client.request(`${API}/task_post`, tasks.slice(i, i + TASKS_A_CALL), 1); // never sent twice: it may be billed
