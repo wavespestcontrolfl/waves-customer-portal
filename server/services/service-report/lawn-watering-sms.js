@@ -127,7 +127,7 @@ function shortPlan(instruction, forecastLine, morningWindow = null) {
   return windowPhrase ? { ...plan, morningWindow: windowPhrase } : plan;
 }
 
-// The 4-6 AM morning window the text may name (GATE_LAWN_WATERING_TEXT_HOURS, owner 2026-12-20),
+// The morning, starting at 4 AM, the text may name (GATE_LAWN_WATERING_TEXT_HOURS, owner 2026-12-30),
 // or null for deadline wording. Independent of county drought rules.
 function morningWindowFor(instruction, nowMs, { minStartMs = null } = {}) {
   return morningWindowPhrase(instruction, { nowMs, minStartMs });
@@ -186,7 +186,7 @@ async function weedOnlyPlan(planInput, svc, deps, { notes, techFirstName }) {
   return { send: true, keepBody: true, templateKey: VOICE_TEMPLATE_KEY, vars: { watering_lines: body }, steps };
 }
 
-// The plan, with 4-6 AM morning window wording when GATE_LAWN_WATERING_TEXT_HOURS is on,
+// The plan, with the 4 AM morning wording when GATE_LAWN_WATERING_TEXT_HOURS is on,
 // and natural tech-voice + personalized keep-off body when GATE_LAWN_WATERING_TEXT_VOICE is on.
 async function planWithMorningWindow(planInput, svc, deps, extra = {}) {
   const planned = lawnWateringSmsPlan(planInput);

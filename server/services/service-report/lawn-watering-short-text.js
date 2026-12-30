@@ -23,8 +23,9 @@
  * Every sentence is GSM-7 (ASCII apostrophe and fractions).
  */
 
-const { formatInches, _private: { formatWhen, WEEKDAYS } } = require('./lawn-watering-instruction');
+const { formatInches, _private: { formatWhen, WEEKDAYS, runMinutes, MORNING_START, MORNING_LATEST_START } } = require('./lawn-watering-instruction');
 const { etDateString, etParts, parseETDateTime, addETDays } = require('../../utils/datetime-et');
+const { rainFrom } = require('./lawn-watering-forecast');
 const { countSegments } = require('../messaging/segment-counter');
 const { lawnKeepOffLines } = require('../pet-keep-off');
 
@@ -32,10 +33,9 @@ const DRY_LABEL = 'today’s treatment has dried';
 const NONE_TEXT = 'No change. Keep your usual schedule.';
 const ANY_DAY = 'even on an off day';
 const COUNTS = 'Rain and regular watering count.';
-// Owner 2026-12-20: always recommend starting between 4 and 6 AM regardless of drought rules.
-const MORNING_PHRASE = 'morning between 4 and 6 AM';
-const MORNING_START = '04:00';
-const MORNING_END = '06:00';
+// Owner 2026-12-30: "starting at 4 a.m.", in the morning, regardless of drought rules.
+const MORNING_PHRASE = 'morning starting at 4 AM';
+const MORNING_BEST = 'Early morning is the best time to water.';
 const MAX_WEEKDAY_OFFSET = 6;
 
 const ascii = (text) => text.replace(/’/g, "'").replace(/½/g, '1/2').replace(/¼/g, '1/4').replace(/¾/g, '3/4');
@@ -94,7 +94,7 @@ function laterSentence(instruction) {
  * @param {object} instruction  frozen buildWateringInstruction result
  * @param {object} [opts]
  * @param {string|null} [opts.morningWindow]  phrase from morningWindowPhrase (e.g.
- *   'Sat morning between 4 and 6 AM'): replaces
+ *   'Sat morning starting at 4 AM'): replaces
  *   "by <deadline>" on the plain run clause. Default null = deadline wording, byte for byte.
  * @returns {string|null}       the steps for the text, or null (send the full lines)
  */
@@ -131,28 +131,17 @@ function shortWateringText(instruction, { morningWindow = null } = {}) {
   return ascii(parts.join(' '));
 }
 
-// Minimum cycle minutes prescribed by the frozen instruction (0 when amount-only or unknown).
-// When both spray and rotor zones are printed, require at least one of each back-to-back.
-function prescribedCycleMinutes(instruction) {
-  const m = instruction && instruction.minutes;
-  if (!m || typeof m !== 'object') return 0;
-  const measured = posNum(m.measured) || 0;
-  const spray = posNum(m.spray) || 0;
-  const rotor = posNum(m.rotor) || 0;
-  return Math.max(measured, spray + rotor);
-}
-
 /**
  * The morning window the short text may name (owner 2026-12-20, superseding
  * 2026-12-03 rule-gated hours): walks up to 5 ET calendar days after the
  * completion day (6+ days out is ambiguous as a bare weekday and keeps the
- * deadline wording) to find the first 4-6 AM morning start window where:
+ * deadline wording) to find the first morning (4 AM start, 6 AM at the latest) where:
  *   - 04:00 starts at or after `max(holdUntil || completedAt, nowMs, minStartMs)`
  *   - 06:00 finishes by `waterInBy`
  *   - `04:00 + prescribed cycle` finishes by `waterInBy` (so multi-zone rotor
  *     cycles starting at 4 AM fit before the product deadline without being
  *     falsely rejected by the 2-hour start window).
- * Always recommends `<Day> morning between 4 and 6 AM` regardless of county
+ * Always recommends `<Day> morning starting at 4 AM` regardless of county
  * drought rules; never recommends evening watering; same-day deadlines with no
  * qualifying morning return null so the text keeps its "by <deadline>" wording.
  * @returns {string|null}
@@ -172,13 +161,13 @@ function morningWindowPhrase(instruction, opts = {}) {
   const completed = Date.parse(instruction.completedAt);
   const deadline = Date.parse(instruction.waterInBy);
   if (![floor, completed, deadline].every(Number.isFinite) || floor > deadline) return null;
-  const cycleMs = prescribedCycleMinutes(instruction) * 60000;
+  const cycleMs = runMinutes(instruction.minutes) * 60000;
   const completedDate = new Date(completed);
   for (let offset = 0; offset < MAX_WEEKDAY_OFFSET; offset += 1) {
     const day = etDateString(addETDays(completedDate, offset));
     const start = parseETDateTime(`${day}T${MORNING_START}`);
     if (start.getTime() > deadline) return null;
-    const windowEnd = parseETDateTime(`${day}T${MORNING_END}`);
+    const windowEnd = parseETDateTime(`${day}T${MORNING_LATEST_START}`);
     if (start.getTime() >= floor && windowEnd.getTime() + cycleMs <= deadline) {
       return `${WEEKDAYS[etParts(start).dayOfWeek]} ${MORNING_PHRASE}`;
     }
@@ -199,7 +188,7 @@ function shortForecastSentence(instruction, fullLine) {
   const checkpoint = label(forecast.checkpointLabel);
   if (!rain || !amount || !checkpoint) return null;
   if (forecast.afterHold === true) {
-    const from = label(instruction.holdUntilLabel);
+    const from = label(rainFrom(instruction).label);
     if (!from) return null;
     return ascii(`Rain forecast: about ${rain} between ${from} and ${checkpoint}. If ${amount} falls, skip the run. If not, run it.`);
   }
@@ -221,10 +210,14 @@ function cleanTechFirstName(raw) {
   return GSM7_FIRST_NAME_RE.test(first) ? first : null;
 }
 
-function humanWhenPhrase(morningWindow, byLabel, includeOffDay) {
+function humanWhenPhrase(morningWindow, byLabel, includeOffDay, hold) {
   if (morningWindow && morningWindow.endsWith(` ${MORNING_PHRASE}`)) {
     const day = morningWindow.slice(0, -(MORNING_PHRASE.length + 1));
-    return includeOffDay ? `${day} morning (start 4-6 AM, ok on an off day)` : `${day} morning (start 4-6 AM)`;
+    // No clock time right after "dry": it reads as when people may go back on the lawn.
+    if (hold && (hold.dryOnly || hold.waitsForDry)) return includeOffDay ? `${day} morning (ok on an off day)` : `${day} morning`;
+    // The hold sentence has just said "until Fri 4 AM".
+    if (hold && hold.until === `${day} 4 AM`) return includeOffDay ? 'that morning (ok on an off day)' : 'that morning';
+    return includeOffDay ? `${day} morning (start at 4 AM, ok on an off day)` : `${day} morning (start at 4 AM)`;
   }
   if (morningWindow) {
     return includeOffDay ? `${morningWindow} (ok on an off day)` : morningWindow;
@@ -265,7 +258,7 @@ function humanForecastLine(instruction, forecastLine) {
   const checkpoint = label(forecast.checkpointLabel);
   if (!rain || !amount || !checkpoint) return null;
   if (forecast.afterHold === true) {
-    const from = label(instruction.holdUntilLabel);
+    const from = label(rainFrom(instruction).label);
     if (!from) return null;
     return `About ${rain} of rain is forecast between ${from} and ${checkpoint} - if ${amount} falls, skip watering; if not, run it.`;
   }
@@ -300,11 +293,11 @@ function buildHumanActionParts(instruction, opts) {
   if (state === 'none') return ['No watering change today - keep your normal schedule.'];
   const hold = state !== 'water_in' ? parseHoldInfo(instruction) : null;
   if (state !== 'water_in' && !hold) return null;
-  if (state === 'hold') return [humanHoldPrefix(hold)];
+  if (state === 'hold') return [humanHoldPrefix(hold), opts.morningBest];
   const by = label(instruction.waterInByLabel);
   if (!by) return null;
   if (instruction.longWindow === true) return buildHumanLongWindowParts(instruction, hold, by);
-  const when = humanWhenPhrase(opts.morningWindow, by, opts.includeOffDay);
+  const when = humanWhenPhrase(opts.morningWindow, by, opts.includeOffDay, hold);
   const detail = humanRunDetail(instruction, when, opts.preferInches);
   if (!detail) return null;
   const parts = [hold ? `${humanHoldRunLead(hold)} ${detail}.` : `Run ${detail}.`];
@@ -330,6 +323,8 @@ function assembleHumanBody(instruction, opts) {
 }
 
 const TRIM_PASSES = Object.freeze([
+  { keepOffTier: 'primary', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false, morningBest: MORNING_BEST },
+  // The early-morning sentence goes before the pets' names do.
   { keepOffTier: 'primary', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false },
   { keepOffTier: 'primary', shortLead: true, includeOffDay: true, includeRain: true, preferInches: false },
   { keepOffTier: 'countFallback', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false },
@@ -351,7 +346,7 @@ function genericSegmentFloor(instruction, { morningWindow, forecastLine, tech, k
 
 /**
  * Natural, deterministic tech-voice lawn watering text (GATE_LAWN_WATERING_TEXT_VOICE, owner 2026-12-04;
- * personalized pets + 4-6 AM morning window, owner 2026-12-20).
+ * personalized pets, owner 2026-12-20; 4 AM start, owner 2026-12-30).
  * Pure: no db, no clock, no gate. Always GSM-7 ASCII within `maxSegments` (default 2) and never
  * exceeds the unpersonalized generic text's segment count ($0 extra SMS spend).
  * @returns {string|null}

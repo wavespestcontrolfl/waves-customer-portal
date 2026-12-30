@@ -186,8 +186,8 @@ describe('GATE_LAWN_WATERING_TEXT_FORECAST: two sources must agree; after a time
   const nws = (chances, fromIso, extra = {}) => chances.map((rainChance, i) => ({
     startTime: new Date(Date.parse(fromIso) + i * 3600000).toISOString(), rainChance, ...extra,
   }));
-  const heldInstruction = (hold = { mode: 'hold', hold_hours: 24, source: 'owner' }) => JSON.parse(JSON.stringify(buildWateringInstruction({
-    rules: [hold, { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, source: 'label' }],
+  const heldInstruction = () => JSON.parse(JSON.stringify(buildWateringInstruction({
+    rules: [{ mode: 'hold', hold_hours: 24, source: 'owner' }, { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, source: 'label' }],
     completedAt: COMPLETED,
     plainWhenNoSetup: true,
   })));
@@ -222,21 +222,21 @@ describe('GATE_LAWN_WATERING_TEXT_FORECAST: two sources must agree; after a time
 
   test('a timed hold then a water-in: rain is read from the hold end to the checkpoint, and the sentence names both', async () => {
     const instruction = heldInstruction();
-    expect(instruction).toMatchObject({ state: 'hold_then_water_in', holdUntilLabel: 'Wed 3 PM' });
+    expect(instruction).toMatchObject({ state: 'hold_then_water_in', holdUntilLabel: 'Thu 4 AM' });
     const fetchForecast = jest.fn(async () => ok(0.5));
-    const fetchNwsHourly = jest.fn(async () => nws([10, 65], instruction.holdUntil));
+    const fetchNwsHourly = jest.fn(async () => nws([10, 65], instruction.holdEndsAt));
     const out = await resolveWaterInForecast({ instruction, latitude: 27.5, longitude: -82.5, fetchForecast, fetchNwsHourly, afterHold: true });
-    expect(fetchForecast.mock.calls[0][0].from.toISOString()).toBe(instruction.holdUntil);
-    expect(out).toMatchObject({ afterHold: true, windowFrom: instruction.holdUntil, checkpointLabel: 'Thu 9 AM' });
+    expect(fetchForecast.mock.calls[0][0].from.toISOString()).toBe(instruction.holdEndsAt);
+    expect(out).toMatchObject({ afterHold: true, windowFrom: instruction.holdEndsAt, checkpointLabel: 'Thu 9 AM' });
     expect(out.line).toBe('About ½ inch of rain is forecast between Wed 3 PM and Thu 9 AM. If at least ¼ inch falls in that time, it counts as watering in today’s treatment. If it does not, run the watering above right away.');
     expect(copyIsClean(out.line)).toBe(true);
     // Rain likely only inside the hold does not agree.
     expect(await resolve(instruction, async () => nws([95, 95], COMPLETED), { afterHold: true })).toBeNull();
   });
 
-  test('a hold that waits for drying, or the after-hold read not asked for: no sentence and no forecast read', async () => {
+  test('a same-day hold that waits for drying, or the after-hold read not asked for: no sentence and no forecast read', async () => {
     const fetchForecast = jest.fn(async () => ok(0.5));
-    const dry = heldInstruction({ mode: 'hold', hold_until: 'dry', source: 'label' });
+    const dry = { ...heldInstruction(), holdUntil: null, holdEndsAt: null, expiresAt: null };
     expect(dry.state).toBe('hold_then_water_in');
     expect(await resolveWaterInForecast({ instruction: dry, latitude: 27.5, longitude: -82.5, fetchForecast, fetchNwsHourly: jest.fn(), afterHold: true })).toBeNull();
     expect(await resolveWaterInForecast({ instruction: heldInstruction(), latitude: 27.5, longitude: -82.5, fetchForecast })).toBeNull();
@@ -249,7 +249,7 @@ describe('GATE_LAWN_WATERING_TEXT_FORECAST: two sources must agree; after a time
     expect(frozenForecastLine({ ...held, forecast: block(true) })).toBe(block(true).line);
     expect(frozenForecastLine({ ...held, forecast: block(false) })).toBeNull();
     expect(frozenForecastLine({ ...waterIn(), forecast: block(true) })).toBeNull();
-    expect(frozenForecastLine({ ...heldInstruction({ mode: 'hold', hold_until: 'dry', source: 'label' }), forecast: block(true) })).toBeNull();
+    expect(frozenForecastLine({ ...held, holdUntil: null, holdEndsAt: null, expiresAt: null, forecast: block(true) })).toBeNull();
   });
 });
 
@@ -325,10 +325,10 @@ describe('the write gate freezes the sentence (first writer wins, replays identi
         rules: [{ mode: 'hold', hold_hours: 24, source: 'owner' }, { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, source: 'label' }],
         completedAt: COMPLETED,
       })));
-      getHourlyRainOutlook.mockResolvedValue(hours(held.holdUntil, 80));
+      getHourlyRainOutlook.mockResolvedValue(hours(held.holdEndsAt, 80));
       const frozen = await freeze(held);
       expect(frozen.lines).toEqual(held.lines);
-      expect(frozen.forecast).toMatchObject({ afterHold: true, windowFrom: held.holdUntil });
+      expect(frozen.forecast).toMatchObject({ afterHold: true, windowFrom: held.holdEndsAt });
       expect(frozenForecastLine(frozen)).toMatch(/^About ½ inch of rain is forecast between Wed 3 PM and Thu 9 AM\./);
     } finally {
       if (savedText === undefined) delete process.env.GATE_LAWN_WATERING_TEXT_FORECAST; else process.env.GATE_LAWN_WATERING_TEXT_FORECAST = savedText;
