@@ -45,6 +45,7 @@ const ALERT_SOUNDS = Object.freeze({
   estimate_call_today: 'waves-reminder.caf',
   open_visits_nudge: 'waves-reminder.caf',
   bids_undecided: 'waves-reminder.caf',
+  broken_work: 'waves-reminder.caf',
   review_praise_card: 'waves-reminder.caf',
   lead_callback_reminder: 'waves-reminder.caf',
   payment_failed: 'waves-payment-problem.caf',

@@ -1159,6 +1159,16 @@ it lands on a new invoice: headline "Billing — check <name>'s checkout", why "
 
 Since 2026-12-24 (#10858) both are on the quiet list (`LIST_KEYS` in `admin-alert-levels.js`): the row is written already read and does not ring.
 
+**Broken jobs and look-ups** (owner 2026-12-30, "yes, build the alerts that way"). Each night after the failing-jobs check,
+`server/services/broken-lookups-check.js` runs every free look-up of Ask Waves that needs no details, and runs a failure again a minute later. What
+failed twice is one engineering `broken` row for Claude (`ops-digest`, key `broken-lookups-check`, retired on a clean night) and one line in the
+5:30 AM Morning Ops email until it is fixed. A new look-up goes on one of that file's lists; its test fails otherwise. The phone rings only when
+what broke touches customers, money or the schedule: `server/services/broken-work-alert.js`, hourly from 7:05 AM to 10:05 PM ET on the external
+heartbeat cron, reads failing jobs (two failures in a row, or a run that never ended) against its `RING_JOBS` and last night's look-ups against
+`RINGS`. One standing row: category `system` with `bell: true`, banner kind `broken_work` (no banner from 9 PM to 7 AM, then one at 8 AM), dedupeKey
+`broken-work`, who `either`, done-when `count_zero`, link `/admin/agents?tab=queue`. It rings when something new breaks and closes itself. Names
+only, never error text.
+
 **Stripe webhook health** (owner 2026-11-26, "shouldn't these all be admin notifications now"; `server/services/stripe-webhook-health.js`,
 daily 7:04 AM ET, kill `STRIPE_WEBHOOK_HEALTH_DISABLED`). It replaced the daily FIX email to contact@. The check finds Stripe events the app
 failed to apply (a ledger row with an error or an abandoned claim, no time window) and Stripe-side deliveries our ledger does not show; a check

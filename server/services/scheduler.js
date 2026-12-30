@@ -8425,8 +8425,7 @@ function initScheduledJobs() {
   cron.schedule('31 23 * * *', async () => {
     try {
       await runExclusive('failing-jobs-check', async () => {
-        const { runFailingJobsCheck } = require('./failing-jobs-check');
-        const result = await runFailingJobsCheck();
+        const result = await require('./failing-jobs-check').runFailingJobsCheck();
         logger.info(`[failing-jobs-check] cron run: ${JSON.stringify({ failing: result.failing })}`);
         // A finding that could not be delivered must read as a FAILED run in
         // job_health: rethrow so runExclusive records it.
@@ -8437,6 +8436,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Failing jobs check failed: ${err.message}`);
     }
+    await require('./broken-lookups-check').brokenLookupsTick();
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -10859,8 +10859,7 @@ function initScheduledJobs() {
   cron.schedule('5 7-22 * * *', async () => {
     try {
       await runExclusive('external-heartbeat-watch', async () => {
-        const { runExternalHeartbeatWatch } = require('./external-job-heartbeat-watch');
-        const result = await runExternalHeartbeatWatch();
+        const result = await require('./external-job-heartbeat-watch').runExternalHeartbeatWatch();
         if (result.alerted > 0 || result.closed > 0) {
           logger.warn(`[external-heartbeat-watch] alerted=${result.alerted} closed=${result.closed}`);
         }
@@ -10868,6 +10867,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`External heartbeat watch tick failed: ${err.message}`);
     }
+    await require('./broken-work-alert').brokenWorkTick();
   }, { timezone: 'America/New_York' });
 
   // EVERY 10 MIN — the timed bells for a visit the office booked by address

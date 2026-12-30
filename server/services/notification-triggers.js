@@ -1383,6 +1383,21 @@ const TRIGGER_REGISTRY = {
       link: p.alertLink || '/admin/bids',
     }),
   },
+  // The phone banner for a broken job or look-up that touches customers, money or the schedule (owner 2026-12-30).
+  // broken-work-alert.js writes the one standing row, names this kind with notifyAdmin's bannerKind and closes it.
+  broken_work: {
+    label: 'A portal job that touches customers, money or the schedule broke',
+    category: 'system',
+    priority: 'high',
+    group: 'System',
+    rule: { area: 'System', severity: 'needs-you', who: 'either', doneWhen: 'count_zero', closedBy: 'server/services/broken-work-alert.js' },
+    adminRoleOnly: true,
+    build: (p) => ({
+      title: p.alertTitle || 'System — fix a broken job',
+      body: p.alertBody || 'Something that touches customers, money or the schedule stopped working.',
+      link: p.alertLink || '/admin/agents?tab=queue',
+    }),
+  },
   // The phone banner for a phone-yes card (owner 2026-11-18 "ok go", phone-yes step 1; under GATE_CALL_PHONE_YES_ACCEPT):
   // a call booked a visit while the customer's estimate was open, so its card waits for the office, or time runs short
   // on an open card. call-phone-yes-bell.js writes the bell row and names this kind with notifyAdmin's bannerKind;

@@ -164,23 +164,23 @@ function composeDigest(items) {
   };
 }
 
-function postDigest(items, mailer) {
-  const composed = composeDigest(items);
+// One standing engineering row for a nightly check (this one and broken-lookups-check.js).
+function postDigest({ key, composed, itemKeys }, mailer = sendgrid) {
   return deliverOpsDigest({
     fallOff: true, // retired by retireIfClean on the first clean night
-    key: OPS_KEY,
+    key,
     subject: composed.subject,
     headline: composed.headline,
     summary: composed.summary,
     html: composed.html,
     text: composed.text,
     link: QUEUE_LINK,
-    count: items.length,
-    itemKeys: items.map((i) => i.job),
-    // One standing row while jobs keep failing, rewritten when the list
+    count: itemKeys.length,
+    itemKeys,
+    // One standing row while the problem lasts, rewritten when the list
     // changes. No dedupeWindowMs: a retired row drops its dedupeKey, so the
     // next failure opens a new row.
-    dedupeKey: OPS_KEY,
+    dedupeKey: key,
     refreshOnDedupe: true,
     // Fallback only: the in-app feed is off, or the row write failed.
     sendEmail: async () => {
@@ -194,7 +194,7 @@ function postDigest(items, mailer) {
         subject: composed.subject,
         html: composed.html,
         text: composed.text,
-        categories: ['ops', OPS_KEY],
+        categories: ['ops', key],
         suppressErrorLog: true,
       });
     },
@@ -221,14 +221,16 @@ async function runFailingJobsCheck({
   }
   const names = items.map((i) => i.job);
   logger.warn(`[failing-jobs-check] ${names.length} job(s) failing: ${names.join(', ')}`);
-  const delivery = await postDigest(items, mailer);
+  const delivery = await postDigest({ key: OPS_KEY, composed: composeDigest(items), itemKeys: names }, mailer);
   return { failing: names, delivery };
 }
 
 module.exports = {
   runFailingJobsCheck,
+  failingJobs,
+  postDigest,
   OPS_KEY,
   RECENT_RUN_DAYS,
   NO_GOOD_RUN_MS,
-  _private: { failingJobs, composeDigest },
+  _private: { composeDigest },
 };

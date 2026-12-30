@@ -1,0 +1,54 @@
+/**
+ * broken-lookups-check: every free look-up that needs no details is run each night; one that fails twice is listed for
+ * Claude, kept for the morning email, and retired when it works again.
+ */
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/ops-digest', () => ({ deliverOpsDigest: jest.fn(async () => ({ ok: true, channel: 'in_app', id: 'n1' })) }));
+jest.mock('../services/ops-digest-fall-off', () => ({ retireIfClean: jest.fn(async () => 0) }));
+
+const db = require('../models/db');
+const { deliverOpsDigest } = require('../services/ops-digest');
+const { retireIfClean } = require('../services/ops-digest-fall-off');
+const registry = require('../services/intelligence-bar/action-registry');
+const { runBrokenLookupsCheck, OPS_KEY, RINGS, PORTAL, OUTSIDE, LEFT_OUT } = require('../services/broken-lookups-check');
+
+const saved = [];
+beforeEach(() => {
+  jest.clearAllMocks();
+  saved.length = 0;
+  db.mockImplementation(() => ({ insert: (row) => { saved.push(JSON.parse(row.value)); return { onConflict: () => ({ merge: async () => {} }) }; } }));
+});
+afterEach(() => jest.restoreAllMocks());
+const wait = jest.fn(async () => {});
+
+test('every read look-up that needs no details is tested or left out with a reason, once', () => {
+  const free = [...registry.actions.values()]
+    .filter((a) => a.kind === 'read' && a.approval === null && !(a.definition.input_schema.required || []).length).map((a) => a.id).sort();
+  expect([...RINGS, ...PORTAL, ...OUTSIDE, ...Object.keys(LEFT_OUT)].sort()).toEqual(free);
+});
+
+test('a look-up that fails once and then answers is not reported', async () => {
+  const seen = new Set();
+  const ask = async (name) => name !== 'query_leads' || seen.size === seen.add(name).size;
+  expect(await runBrokenLookupsCheck({ ask, wait })).toEqual({ broken: [] });
+  expect(wait).toHaveBeenCalledWith(60000);
+  expect(saved[0].broken).toEqual([]);
+  expect(retireIfClean).toHaveBeenCalledWith(OPS_KEY);
+  expect(deliverOpsDigest).not.toHaveBeenCalled();
+});
+
+test('one that fails twice goes to Claude by name only: an error or a throw counts, a switched-off one does not', async () => {
+  jest.spyOn(registry, 'execute').mockImplementation(async (name) => {
+    if (name === 'get_lost_analysis') return { error: 'no column for Pat Sample 941-555-0100' };
+    if (name === 'get_play_store_status') throw new Error('Unexpected end of JSON input');
+    if (name === 'list_field_dev_notes') return { error: 'Capability is unavailable to this actor', code: 'permission_denied' };
+    return { ok: true };
+  });
+  const result = await runBrokenLookupsCheck({ wait });
+  expect(result.broken).toEqual(['get_lost_analysis', 'get_play_store_status']);
+  expect(saved[0].broken).toEqual(result.broken);
+  const digest = deliverOpsDigest.mock.calls[0][0];
+  expect(digest).toMatchObject({ key: OPS_KEY, dedupeKey: OPS_KEY, refreshOnDedupe: true, fallOff: true, count: 2, itemKeys: result.broken, subject: 'FIX: 2 look-ups broken' });
+  expect(JSON.stringify([digest, saved])).not.toMatch(/Pat Sample|555-0100/);
+});
