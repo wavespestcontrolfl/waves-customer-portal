@@ -248,7 +248,7 @@ it.each([
   });
 });
 
-it.each([[false], [true]])('outside shows Once dry with no buttons when the labels say so, else its minutes post: set by hand=%s', async (setByHand) => {
+it.each([[false], [true]])('no Re-entry box when the labels all say once dry, else the minutes post: set by hand=%s', async (setByHand) => {
   reentryDefaultsFromEvidence = true;
   if (!setByHand) reentryLabel = { labelTime: 'Once dry' };
   completionActions = integrityActionList({ label: 'Sprayed the perimeter.', scope: 'exterior', treatmentApplied: true });
@@ -258,8 +258,7 @@ it.each([[false], [true]])('outside shows Once dry with no buttons when the labe
   if (setByHand) {
     fireEvent.click(await screen.findByRole('button', { name: 'Increase Outside by 5 minutes' }));
   } else {
-    expect(await screen.findByText('Once dry')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Increase Outside by 5 minutes' })).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Re-entry')).toBeNull());
   }
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());

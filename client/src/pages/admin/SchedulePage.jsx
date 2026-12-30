@@ -321,7 +321,7 @@ import { productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
 import { remapRestoredActionLabels } from "../../lib/protocol-action-renames";
 import { tankCoverageLines, tankFillLines } from "./protocolTankOptions";
-import { outsideOnceDry, reentryMoved, reentryProductsOf } from "../../lib/fast-complete-wrap-up";
+import { onceDrySide, reentryMoved, reentryProductsOf, reentryShown } from "../../lib/fast-complete-wrap-up";
 // The marker under "Time on site" on a completed visit (server timeOnSite.evidence).
 const TIME_ON_SITE_SOURCE_LABEL = {
   gps_measured: "Measured by truck GPS",
@@ -21204,9 +21204,7 @@ export function CompletionPanel({
                 </div>
               )}{" "}
               {!isIncompleteVisit &&
-                reentrySeeds &&
-                (reentrySeeds.exteriorMinutes > 0 ||
-                  reentrySeeds.interiorMinutes > 0) && (
+                reentryShown(reentrySeeds, reentryExtMinutes, reentryIntMinutes) && (
                 <div
                   style={{
                     padding: "14px 16px",
@@ -21243,14 +21241,14 @@ export function CompletionPanel({
                   {[
                     reentrySeeds.exteriorMinutes > 0 && {
                       key: "exterior",
-                      label: "Outside", byLabel: outsideOnceDry(reentrySeeds, reentryExtMinutes),
+                      label: "Outside", byLabel: onceDrySide(reentrySeeds, reentryExtMinutes, reentrySeeds.exteriorMinutes),
                       value: reentryExtMinutes ?? reentrySeeds.exteriorMinutes,
                       step: 5,
                       onStep: stepReentryExt,
                     },
                     reentrySeeds.interiorMinutes > 0 && {
                       key: "interior",
-                      label: "Inside",
+                      label: "Inside", byLabel: onceDrySide(reentrySeeds, reentryIntMinutes, reentrySeeds.interiorMinutes),
                       value: reentryIntMinutes ?? reentrySeeds.interiorMinutes,
                       step: 15,
                       onStep: stepReentryInt,
@@ -23279,9 +23277,7 @@ export function CompletionPanel({
             </div>
           )}{" "}
           {!isIncompleteVisit &&
-            reentrySeeds &&
-            (reentrySeeds.exteriorMinutes > 0 ||
-              reentrySeeds.interiorMinutes > 0) && (
+            reentryShown(reentrySeeds, reentryExtMinutes, reentryIntMinutes) && (
             <div style={{ marginBottom: 8 }}>
               {" "}
               <div style={{ fontSize: 14, color: D.text, marginBottom: 2 }}>
@@ -23294,14 +23290,14 @@ export function CompletionPanel({
               {[
                 reentrySeeds.exteriorMinutes > 0 && {
                   key: "exterior",
-                  label: "Outside", byLabel: outsideOnceDry(reentrySeeds, reentryExtMinutes),
+                  label: "Outside", byLabel: onceDrySide(reentrySeeds, reentryExtMinutes, reentrySeeds.exteriorMinutes),
                   value: reentryExtMinutes ?? reentrySeeds.exteriorMinutes,
                   step: 5,
                   onStep: stepReentryExt,
                 },
                 reentrySeeds.interiorMinutes > 0 && {
                   key: "interior",
-                  label: "Inside",
+                  label: "Inside", byLabel: onceDrySide(reentrySeeds, reentryIntMinutes, reentrySeeds.interiorMinutes),
                   value: reentryIntMinutes ?? reentrySeeds.interiorMinutes,
                   step: 15,
                   onStep: stepReentryInt,

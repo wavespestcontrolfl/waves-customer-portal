@@ -4,7 +4,7 @@ const { normalizeAdvisoryForTreatmentScope, parseJsonObject, resolveTracedExteri
 const { isSprayApplicationMethod } = require('./service-line-configs');
 const { typedTreatmentEvidenceForRecord } = require('./activity-indicators');
 const { frozenReentryForRecord, reentryCondition } = require('./lawn-report-facts');
-const { exteriorSetByHand } = require('../reentry-label-seed');
+const { reentrySetByHand } = require('../reentry-label-seed');
 
 function addMinutes(date, minutes) {
   return new Date(date.getTime() + (minutes * 60 * 1000));
@@ -26,7 +26,7 @@ function latestDate(values) {
 const UNTIL_DRY = 'until_dry';
 
 function buildTarget(key, label, anchorDate, durationMin, now) {
-  // The labels say until dry (exterior_until_dry, reentry-label-seed.js): no time, and never "ready" by the clock.
+  // The labels say until dry (reentry_until_dry, reentry-label-seed.js): no time, and never "ready" by the clock.
   if (durationMin === UNTIL_DRY) return { key, label, untilDry: true, statusAtGeneratedAt: 'pending' };
   const readyAt = addMinutes(anchorDate, durationMin);
   return {
@@ -47,6 +47,7 @@ function buildIrrigationReadyAt(anchorDate, irrigationHoldHr) {
 function buildReentrySummary(targets, now, timeZone = DEFAULT_TIME_ZONE) {
   const pending = targets.filter((target) => target.untilDry || Date.parse(target.readyAt) > now.getTime());
   if (!pending.length) return 'Treated areas are ready for normal use.';
+  if (pending.length > 1 && pending.every((target) => target.untilDry)) return `${pending[0].label} and ${pending[1].label.toLowerCase()} ready once dry.`;
   return pending
     .map((target) => (target.untilDry ? `${target.label} ready once dry` : `${target.label} ready at ${formatReadyTime(target.readyAt, timeZone)}`))
     .join('. ') + '.';
@@ -134,9 +135,9 @@ function buildClockContextFromRecord(record, applications, anchorDate, now) {
   const interiorMin = numericMinutes(advisory.interior_reentry_min);
   const targets = [];
 
-  const untilDry = advisory.exterior_until_dry === true && !exteriorSetByHand(advisory.reentry_adjusted);
-  if (exteriorMin > 0) targets.push(buildTarget('exterior', 'Exterior', anchorDate, untilDry ? UNTIL_DRY : exteriorMin, now));
-  if (interiorMin > 0) targets.push(buildTarget('interior', 'Interior', anchorDate, interiorMin, now));
+  const waitFor = (side, minutes) => (advisory.reentry_until_dry === true && !reentrySetByHand(advisory.reentry_adjusted, side) ? UNTIL_DRY : minutes);
+  if (exteriorMin > 0) targets.push(buildTarget('exterior', 'Exterior', anchorDate, waitFor('exterior', exteriorMin), now));
+  if (interiorMin > 0) targets.push(buildTarget('interior', 'Interior', anchorDate, waitFor('interior', interiorMin), now));
   if (!targets.length) return undefined;
 
   const displayTimezone = record?.timezone || record?.property_timezone || DEFAULT_TIME_ZONE;

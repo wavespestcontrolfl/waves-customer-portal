@@ -276,7 +276,7 @@ describe('service report v1', () => {
     expect(context.targets.map((target) => target.key)).toEqual(['exterior']);
   });
 
-  describe('outside marked "until dry" at completion', () => {
+  describe('a visit marked "until dry" at completion', () => {
     const at = (advisory, now = '2026-05-16T13:35:00.000Z') => buildReentryContextFromRecord({
       id: 'service-once-dry',
       ended_at: '2026-05-16T13:20:00.000Z',
@@ -285,23 +285,23 @@ describe('service report v1', () => {
       advisory: { exterior_reentry_min: 30, interior_reentry_min: 120, pet_advisory: 'Keep people and pets off treated areas until sprays have dried.', ...advisory },
     }, new Date(now));
 
-    test('says once dry with no time, and the inside keeps its time', () => {
-      const context = at({ exterior_until_dry: true });
+    test('says once dry outside and inside with no time', () => {
+      const context = at({ reentry_until_dry: true });
       expect(context.targets).toEqual([
         { key: 'exterior', label: 'Exterior', untilDry: true, statusAtGeneratedAt: 'pending' },
-        expect.objectContaining({ key: 'interior', readyAt: '2026-05-16T15:20:00.000Z' }),
+        { key: 'interior', label: 'Interior', untilDry: true, statusAtGeneratedAt: 'pending' },
       ]);
-      expect(context.customerSummary).toBe('Exterior ready once dry. Interior ready at 11:20 AM.');
+      expect(context.customerSummary).toBe('Exterior and interior ready once dry.');
     });
 
-    test('the clock never calls the outside ready', () => {
-      expect(at({ exterior_until_dry: true }, '2026-05-17T13:35:00.000Z').customerSummary).toBe('Exterior ready once dry.');
+    test('the clock never calls it ready', () => {
+      expect(at({ reentry_until_dry: true }, '2026-05-17T13:35:00.000Z').customerSummary).toBe('Exterior and interior ready once dry.');
     });
 
-    test('a record without the mark, or one the office corrected, keeps its time', () => {
+    test('a record without the mark keeps its times, and so does a side a person set', () => {
       const timed = 'Exterior ready at 9:50 AM. Interior ready at 11:20 AM.';
       expect(at({}).customerSummary).toBe(timed);
-      expect(at({ exterior_until_dry: true, reentry_adjusted: { exterior: true, interior: false } }).customerSummary).toBe(timed);
+      expect(at({ reentry_until_dry: true, reentry_adjusted: { exterior: true, interior: false } }).customerSummary).toBe('Exterior ready at 9:50 AM. Interior ready once dry.');
     });
   });
 

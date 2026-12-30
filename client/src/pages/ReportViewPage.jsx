@@ -2938,7 +2938,7 @@ function ReentryReadinessCard({ context, mode, token }) {
               <div className="sr-cell-value">{readiness.precautions}</div>
             </div>
           </div>
-          {targets.length > 0 && (
+          {targets.some((target) => !target.untilDry) && (
             <div className="reentry-target-grid readiness-target-grid" aria-label="Re-entry ready times">
               {targets.map((target) => (
                 <ReentryTargetTile
@@ -3178,12 +3178,14 @@ function addConditionAction(add, data) {
   if (condition) add(condition.text, condition.pets);
 }
 
-// The area still to wait for: the last one counting down, else one that is ready once dry.
+// The area still to wait for: the last one counting down, else what is ready once dry.
 function addPendingAreaAction(add, data, nowMs) {
   const reentry = data.dynamicContext?.reentry;
-  const pendingTarget = latestPendingReentryTarget(reentry?.targets, nowMs) || reentry?.targets?.find((target) => target.untilDry);
-  if (!pendingTarget) return;
-  add(pendingTargetActionLabel(data, String(pendingTarget.label || 'areas').toLowerCase()), reentry.petAdvisory);
+  const counting = latestPendingReentryTarget(reentry?.targets, nowMs);
+  const pending = counting ? [counting] : (reentry?.targets || []).filter((target) => target.untilDry);
+  if (!pending.length) return;
+  const area = pending.length === 1 ? pending[0].label : null;
+  add(pendingTargetActionLabel(data, String(area || 'areas').toLowerCase()), reentry.petAdvisory);
 }
 
 export function customerActionItems({ data = {}, coverage, primaryMove, aiSummary, nowMs } = {}) {

@@ -2067,6 +2067,16 @@ describe('ReportViewPage — outside is ready once dry when every label says so'
     expect(card.textContent).not.toMatch(/lawn/i);
   });
 
+  it('once dry everywhere is not repeated for each area', async () => {
+    const dry = (key, label) => ({ key, label, untilDry: true, statusAtGeneratedAt: 'pending' });
+    const report = reportWith(dry('exterior', 'Exterior'));
+    report.dynamicContext.reentry.targets = [dry('exterior', 'Exterior'), dry('interior', 'Interior')];
+    const { container } = renderReport(report);
+    await screen.findByText('What we found and did');
+    expect(container.querySelector('#re-entry').textContent).toContain('Ready once dry');
+    expect(container.querySelector('#re-entry .readiness-target-grid')).toBeNull();
+  });
+
   it('a report already sent with an outside time keeps it', async () => {
     const { container } = renderReport(reportWith({ key: 'exterior', label: 'Exterior', readyAt: at(24.5), waitMinutes: 30, statusAtGeneratedAt: 'counting_down' }));
     await screen.findByText('What we found and did');

@@ -39721,7 +39721,7 @@
       "baselineFingerprint": "1FoMDFKDsxYnN9oXIlx63XPPhUvkwHljs28rx3b335o",
       "status": "unmapped"
     },
-    {"id":"ee99dde15ab8ee37c5d483f0","module":"SchedulePage.jsx","ui":{"file":"client/src/pages/admin/SchedulePage.jsx","line":13323,"handler":"CompletionPanel"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/reentry-defaults","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ve3z6YXp2zFlDuaghnV52Snje4yQorlpo1arQiPGS-g","exception":{"review":"docs/design/decisions/2026-12-30-outside-re-entry-from-labels.md","reason":"Read only: the re-entry times the full completion form starts from, now with the ids of the products picked on that form. The answer depends on unsaved picks, so it has no meaning outside the form."}},
+    {"id":"ee99dde15ab8ee37c5d483f0","module":"SchedulePage.jsx","ui":{"file":"client/src/pages/admin/SchedulePage.jsx","line":13323,"handler":"CompletionPanel"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/reentry-defaults","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ve3z6YXp2zFlDuaghnV52Snje4yQorlpo1arQiPGS-g","exception":{"review":"docs/design/decisions/2026-12-30-re-entry-from-labels.md","reason":"Read only: the re-entry times the full completion form starts from, now with the ids of the products picked on that form. The answer depends on unsaved picks, so it has no meaning outside the form."}},
     {
       "id": "eeb13a28a0769c7d6bf00b9f",
       "module": "ReferralsPageV2.jsx",

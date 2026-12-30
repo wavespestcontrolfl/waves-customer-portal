@@ -211,17 +211,15 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     });
   });
 
-  test('labels that say until dry show Once dry outside with no buttons; the inside keeps its own', async () => {
+  test('labels that all say until dry leave no Re-entry box, and no minutes post', async () => {
     const request = makeRequest({ seeds: { exteriorMinutes: 30, interiorMinutes: 120, labelTime: 'Once dry' } });
     await openSheet(request);
     await expandWrapUp();
-    expect((await screen.findByText('Outside', { selector: '.tech-wrapup-stepper-text' })).nextSibling.textContent).toBe('Once dry');
-    expect(screen.queryByRole('button', { name: 'Increase Outside by 5 minutes' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Increase Inside by 15 minutes' }));
     await generate();
+    expect(screen.queryByText('Re-entry')).toBeNull();
     const body = await send(request);
     expect(body).not.toHaveProperty('reentryExteriorMinutes');
-    expect(body.reentryInteriorMinutes).toBe(135);
+    expect(body).not.toHaveProperty('reentryInteriorMinutes');
   });
 
   test('outside minutes set by hand win over labels read later, and stay on the screen', async () => {
@@ -235,7 +233,7 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     pickProduct('Example Termite Bait Cartridge');
     fireEvent.change(within(screen.getByRole('group', { name: 'Example Termite Bait Cartridge' })).getByLabelText('How much?'), { target: { value: '1' } });
     await waitFor(() => expect(request.mock.calls.filter(([url]) => url.includes('reentry-defaults')).length).toBeGreaterThan(readsBefore));
-    expect(screen.queryByText('Once dry')).toBeNull();
+    expect((await screen.findByText('Inside', { selector: '.tech-wrapup-stepper-text' })).nextSibling.textContent).toBe('Once dry');
     expect(screen.getByRole('button', { name: 'Increase Outside by 5 minutes' })).toBeTruthy();
     await generate();
     expect((await send(request)).reentryExteriorMinutes).toBe(35);

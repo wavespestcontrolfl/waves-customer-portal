@@ -166,6 +166,8 @@ describe('ReportViewPage report chrome helpers', () => {
     expect(readinessStatusBadge({ targets: [onceDry, passed] }, 'live', Date.parse('2026-05-21T19:00:00.000Z'))).toEqual({ label: 'Re-entry timing', ready: false });
     expect(customerActionItems({ data: { dynamicContext: { reentry: { targets: [onceDry, passed] } } }, nowMs: Date.parse('2026-05-21T19:00:00.000Z') })[0].label)
       .toBe("Follow your technician's timing and keep people and pets off wet treated exterior until dry.");
+    expect(customerActionItems({ data: { dynamicContext: { reentry: { targets: [onceDry, { label: 'Interior', untilDry: true }] } } }, nowMs: Date.parse('2026-05-21T19:00:00.000Z') })[0].label)
+      .toBe("Follow your technician's timing and keep people and pets off wet treated areas until dry.");
 
     const pendingActions = customerActionItems({
       data,

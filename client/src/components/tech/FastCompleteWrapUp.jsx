@@ -37,7 +37,8 @@ import {
   wrapUpBilling,
   wrapUpEarlyProblem,
   wrapUpFields,
-  outsideOnceDry,
+  onceDrySide,
+  reentryShown,
   wrapUpFooterStatus,
 } from '../../lib/fast-complete-wrap-up';
 import { etDateString, startCustomTime } from '../../lib/timezone';
@@ -321,17 +322,17 @@ function LabelTimeRow({ label, time }) {
 
 function ReentryBlock({ stepper }) {
   const { seeds } = stepper;
-  if (stepper.byLabel) return seeds?.labelTime ? <div className="tech-wrapup-block"><LabelTimeRow label="Re-entry" time={seeds.labelTime} /></div> : null;
-  if (!seeds || (seeds.exteriorMinutes <= 0 && seeds.interiorMinutes <= 0)) return null;
+  if (!reentryShown(seeds, stepper.ext, stepper.int)) return null;
+  if (stepper.byLabel) return seeds.labelTime ? <div className="tech-wrapup-block"><LabelTimeRow label="Re-entry" time={seeds.labelTime} /></div> : null;
   return (
     <div className="tech-wrapup-block">
       <span className="tech-product-editor-label">Re-entry</span>
-      {seeds.exteriorMinutes > 0 && (outsideOnceDry(seeds, stepper.ext)
+      {seeds.exteriorMinutes > 0 && (onceDrySide(seeds, stepper.ext, seeds.exteriorMinutes)
         ? <LabelTimeRow label="Outside" time={seeds.labelTime} />
         : <ReentryRow label="Outside" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} onStep={stepper.stepExt} />)}
-      {seeds.interiorMinutes > 0 && (
-        <ReentryRow label="Inside" step={REENTRY_STEPS.interior} value={stepper.int ?? seeds.interiorMinutes} onStep={stepper.stepInt} />
-      )}
+      {seeds.interiorMinutes > 0 && (onceDrySide(seeds, stepper.int, seeds.interiorMinutes)
+        ? <LabelTimeRow label="Inside" time={seeds.labelTime} />
+        : <ReentryRow label="Inside" step={REENTRY_STEPS.interior} value={stepper.int ?? seeds.interiorMinutes} onStep={stepper.stepInt} />)}
     </div>
   );
 }

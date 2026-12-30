@@ -115,9 +115,12 @@ function timingFields(timing, omitAutoTiming) {
   return { reviewTiming: timing.reviewTiming, reviewDelayMinutes: reviewDelayMinutesOf(timing), reviewScheduledFor: reviewScheduledForOf(timing) };
 }
 
-// Off lawn, only the outside follows the labels, and only when every one says until dry (reentry-label-seed.js). Minutes a
-// person set win: they stay on the screen with their buttons, and post.
-export const outsideOnceDry = (seeds, ext) => seeds?.labelTime === 'Once dry' && !reentryMoved(ext, seeds.exteriorMinutes);
+// "Once dry" by the labels (reentry-label-seed.js), unless a person set the minutes: those stay on the screen and post.
+export const onceDrySide = (seeds, value, seed) => seeds?.labelTime === 'Once dry' && !reentryMoved(value, seed);
+
+// Whether the Re-entry box has anything to say or set: never when every side is once dry (owner 2026-12-30).
+export const reentryShown = (seeds, ext, int) => [[ext, seeds?.exteriorMinutes], [int, seeds?.interiorMinutes]]
+  .some(([value, seed]) => seed > 0 && !onceDrySide(seeds, value, seed));
 
 function reentryFields({ ext, int, seeds }) {
   return {

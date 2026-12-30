@@ -21,13 +21,19 @@ const hoursOf = (row) => {
   return Number.isFinite(hours) && hours > 0 ? hours : 0;
 };
 
+// A trap or glue board holds no pesticide; a bait gel, station or wall-void dust says so on its confirmed label.
+const needsNoWait = (row, facts) => row.category === 'rodent_trap' || /^no re-entry wait(?: for living spaces)?;/i.test(facts?.reentrySummary || '');
+
 // The shared condition of the products whose label states no hours, or null when one is not confirmed.
 function conditionOf(rows, picks, serviceLine) {
   const { inferServiceReportApplicationMethod } = require('./complete-scheduled-service');
   const { approvedReportProductFacts } = require('./service-report/report-data');
   const { visitReentry } = require('./service-report/lawn-report-facts');
+  // Off lawn a gel, a station or a trap has nothing that dries, so it never holds the visit back. Only such products: nothing to wait for.
+  const drying = serviceLine === 'lawn' ? rows : rows.filter((row) => !needsNoWait(row, approvedReportProductFacts(row)));
+  if (!drying.length) return ONCE_DRY;
   // The method the completion will save for the pick: a granule with no watering rule is not confirmed.
-  const visit = visitReentry(rows.flatMap((row) => picks.filter((pick) => pick.productId === String(row.id).toLowerCase()).map((pick) => ({
+  const visit = visitReentry(drying.flatMap((row) => picks.filter((pick) => pick.productId === String(row.id).toLowerCase()).map((pick) => ({
     id: row.id, application_method: inferServiceReportApplicationMethod(row, pick, serviceLine), approved_report_product_facts: approvedReportProductFacts(row),
   }))));
   return CONDITION[visit.rule] || null;
@@ -57,26 +63,28 @@ async function reentryLabelSeed(picks, defaultMinutes, knex = db, serviceLine = 
   return rows.length ? { minutes, time: labelTime(rows, picks, minutes, serviceLine) } : null;
 }
 
-const exteriorSetByHand = (adjusted) => adjusted === true || adjusted?.exterior === true;
+const reentrySetByHand = (adjusted, side) => adjusted === true || adjusted?.[side] === true;
+
+const hasWait = (advisory) => Number(advisory.exterior_reentry_min) > 0 || Number(advisory.interior_reentry_min) > 0;
 
 /**
- * A completion's advisory, with `exterior_until_dry` added when the label of every submitted product says until dry, so the
- * report says "once dry" outside and gives no time (reentry.js). Decided once, here: a record without the mark, or with
- * outside minutes a person set, keeps its time. Lawn has its own frozen rule (lawn-report-facts.js). A failed read marks nothing.
+ * A completion's advisory, with `reentry_until_dry` added when no submitted product's label asks for more than dry, so the
+ * report says "once dry" outside and inside and gives no time (reentry.js). Decided once, here: a record without the mark
+ * keeps its times, and so does a side whose minutes a person set. Lawn has its own frozen rule (lawn-report-facts.js). A failed read marks nothing.
  */
-async function withOutsideOnceDry(trx, { advisory, products, serviceLine }) {
+async function withOnceDry(trx, { advisory, products, serviceLine }) {
   const submitted = Array.isArray(products) ? products : [];
-  if (serviceLine === 'lawn' || !submitted.length || !(Number(advisory.exterior_reentry_min) > 0) || exteriorSetByHand(advisory.reentry_adjusted)) return advisory;
+  if (serviceLine === 'lawn' || !submitted.length || !hasWait(advisory)) return advisory;
   const picks = submitted.map((product) => ({ ...product, productId: String(product?.productId || '').toLowerCase() }));
   if (picks.some((pick) => !UUID_RE.test(pick.productId))) return advisory;
   try {
     // A savepoint, so a failed read never aborts the completion.
     const seed = await trx.transaction((sp) => reentryLabelSeed(picks, 0, sp, serviceLine));
-    return seed?.time === ONCE_DRY ? { ...advisory, exterior_until_dry: true } : advisory;
+    return seed?.time === ONCE_DRY ? { ...advisory, reentry_until_dry: true } : advisory;
   } catch (err) {
-    logger.warn(`[reentry-label-seed] label read failed; outside keeps its time: ${err.message}`);
+    logger.warn(`[reentry-label-seed] label read failed; the visit keeps its times: ${err.message}`);
     return advisory;
   }
 }
 
-module.exports = { parseReentryProducts, reentryLabelSeed, withOutsideOnceDry, exteriorSetByHand };
+module.exports = { parseReentryProducts, reentryLabelSeed, withOnceDry, reentrySetByHand };
