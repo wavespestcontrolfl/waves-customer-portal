@@ -7,7 +7,7 @@
  */
 const { SERVICE_LINE_LABELS, inferEstimateServiceLines, parseEstimateData, structuredServiceLinesFromData } = require('./estimate-service-lines');
 const { linesIn } = require('./estimate-pricing-audit');
-const { storedEstimateContainer } = require('./estimate-result-container');
+const { proposalIsAuthoritative, storedEstimateContainer } = require('./estimate-result-container');
 const { serviceKeyOf } = require('./real-margins');
 
 // What starts a plan is part of the plan, not a second thing sold.
@@ -41,6 +41,8 @@ function currentData(row) {
 /** `{ count, key, name, visits }`, with no key when it was for more than one, or for one we cannot name. A one-time job is told apart by its own name. */
 function oneServiceOf(row) {
   const data = currentData(row);
+  // A proposal written by hand is what the customer was offered, whatever pricing sits behind it. Its one total can cover anything.
+  if (proposalIsAuthoritative(data)) return { count: 0 };
   const estimate = { ...row, estimateData: data, serviceInterest: row.service_interest };
   const lines = [...inferEstimateServiceLines(estimate), ...structuredServiceLinesFromData(estimate)];
   const keys = new Set(lines.map((line) => line.key).filter((key) => key && key !== 'unknown'));

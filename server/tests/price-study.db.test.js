@@ -193,6 +193,29 @@ postgres('the price check (live Postgres)', () => {
     expect(pest).toMatchObject({ decided: 30, verdict: 'unsure', sizes: [{ verdict: 'unsure' }] });
   });
 
+  test('counts the palms on a raw engine line', async () => {
+    await estimate(45, 'accepted', { estimate_data: { engineResult: { lineItems: [{ service: 'palm_injection', name: 'Palm Injection', monthly: 45, palmCount: 5 }] } } });
+    expect(await study()).toMatchObject({ services: [{ key: 'palm_injection:month', sizes: [{ name: '4 to 9 palms' }] }] });
+  });
+
+  test('leaves out a proposal written by hand, whatever pricing sits behind it', async () => {
+    const behind = { inputs: { homeSqFt: 2000 }, result: { recurring: { services: [{ name: 'Pest Control', mo: 40 }] } } };
+    await estimate(40, 'accepted', { estimate_data: behind });
+    await estimate(300, 'accepted', { estimate_data: { ...behind, proposal: { enabled: true, programs: [{ name: 'Lawn' }, { name: 'Mosquito' }] } } });
+    expect(await study()).toMatchObject({ services: [{ key: 'pest:month', decided: 1, price: 40 }] });
+  });
+
+  test('gives the margin of each of one customer\'s homes to its own size', async () => {
+    const own = await customer();
+    const small = await estimate(40, 'accepted', { customer_id: own, estimate_data: { inputs: { homeSqFt: 1200 }, result: { recurring: { services: [{ name: 'Pest Control', mo: 40 }] } } } });
+    await estimate(90, 'accepted', { customer_id: own, estimate_data: { inputs: { homeSqFt: 4000 }, result: { recurring: { services: [{ name: 'Pest Control', mo: 90 }] } } } });
+    for (let i = 0; i < 10; i += 1) await visit(own, {}, { source_estimate_id: small });
+    for (let i = 0; i < 10; i += 1) await visit(own);
+    const { services: [{ marginPct, sizes }] } = await study();
+    expect(marginPct).toBeGreaterThan(0);
+    expect(sizes).toMatchObject([{ key: 'small', marginPct: expect.any(Number) }, { key: 'large', marginPct: null }]);
+  });
+
   test('uses the real margin of the plan visits, and of each size', async () => {
     const own = await customer();
     await estimate(40, 'accepted', { customer_id: own });

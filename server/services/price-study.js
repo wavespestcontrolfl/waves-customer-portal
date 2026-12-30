@@ -65,7 +65,8 @@ function middle(prices) {
 /** What the price was built on: the home, the lawn, the beds, or the palms. */
 function measured(row) {
   const data = currentData(row);
-  const injection = data?.result?.results?.injection || data?.result?.injection;
+  const result = data?.result;
+  const injection = result?.results?.injection || result?.injection || (result?.lineItems || []).find((line) => line?.service === 'palm_injection');
   return { ...dimensionsFrom(data), palms: injection?.palms ?? injection?.palmCount };
 }
 
@@ -188,8 +189,19 @@ function serviceRow(own, visits) {
 /** A plan is one row per service. A one-time job is one row per job: an inspection and a treatment are not two prices of one thing. */
 const rowKeyOf = ({ service, name, per }) => (per === 'month' ? `${service}:month` : `${name.toLowerCase()}:once`);
 
+/** The size a visit was for: its own estimate's, or the customer's when all their estimates for that service agree. Two homes of two sizes do not. */
+function sizeLookup(list) {
+  const byEstimate = new Map(list.map((one) => [one.id, one.size]));
+  const byCustomer = new Map();
+  for (const one of list.filter(({ customerId }) => customerId)) {
+    const customer = `${one.customerId}:${one.service}`;
+    byCustomer.set(customer, byCustomer.has(customer) && byCustomer.get(customer) !== one.size ? NO_SIZE : one.size);
+  }
+  return (estimateId, customer) => byEstimate.get(estimateId) || byCustomer.get(customer);
+}
+
 /** Finished visits with what the study adds: whether they belong to a plan, the estimate they came from, and the size. */
-async function sizedVisits(db, from, to, sizeByCustomer) {
+async function sizedVisits(db, from, to, sizeOfVisit) {
   const { visits } = await pricedVisits(db, from, to);
   const booked = await db('scheduled_services').whereIn('id', visits.map((visit) => visit.visitId).filter(Boolean)).select('id', 'source_estimate_id', db.raw('(COALESCE(is_recurring, false) OR recurring_parent_id IS NOT NULL) AS plan'));
   const byId = new Map(booked.map((visit) => [visit.id, visit]));
@@ -197,7 +209,7 @@ async function sizedVisits(db, from, to, sizeByCustomer) {
     const { plan = false, source_estimate_id: estimateId = null } = byId.get(visit.visitId) || {};
     // The Margins screen keeps palms with trees and shrubs. Here they have a price of their own.
     const key = visit.key === 'tree_shrub' && /\bpalm\b/i.test(visit.serviceType) ? 'palm_injection' : visit.key;
-    return { ...visit, key, plan, estimateId, size: sizeByCustomer.get(`${visit.customerId}:${key}`) };
+    return { ...visit, key, plan, estimateId, size: sizeOfVisit(estimateId, `${visit.customerId}:${key}`) };
   });
 }
 
@@ -217,8 +229,7 @@ async function getPriceStudy(db, { now = new Date() } = {}) {
   const [from, to] = [etDateString(addETDays(now, -DAYS)), etDateString(now)];
   const rows = (await resolvedRows(parseETDateTime(`${from}T00:00`).getTime(), { beforeMs: now.getTime(), narrow: realCustomers })).map(studied).filter(Boolean);
   const list = rows.filter((one) => !one.out);
-  const sizeByCustomer = new Map(list.filter((one) => one.customerId && one.size !== NO_SIZE).map((one) => [`${one.customerId}:${one.service}`, one.size]));
-  const visits = await sizedVisits(db, from, to, sizeByCustomer);
+  const visits = await sizedVisits(db, from, to, sizeLookup(list));
   const rowsOf = new Map();
   for (const one of list) rowsOf.set(rowKeyOf(one), [...(rowsOf.get(rowKeyOf(one)) || []), one]);
   // A job done once or twice has nothing to compare, so it is counted and not listed. A plan always has its row.
