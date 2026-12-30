@@ -195,7 +195,7 @@ describe('costUsd', () => {
     expect(llmCost.costUsd('anthropic', { input_tokens: M, cache_write_tokens: 1 }, { input: 3, output: 15 })).toBeNull();
     expect(llmCost.costUsd('anthropic', { input_tokens: M, cache_write_tokens: 0 }, { input: 3, output: 15 })).toBeCloseTo(3, 9);
     expect(llmCost.costUsd('anthropic', { input_tokens: M }, null)).toBeNull();
-    expect(llmCost.costUsd('cloudflare', { input_tokens: M }, p)).toBeNull();
+    expect(llmCost.costUsd('perplexity', { input_tokens: M }, p)).toBeNull();
   });
 });
 
@@ -232,8 +232,13 @@ describe('foldLaneCosts', () => {
   });
 
   test('a pinned decision model is priced as the release the feed lists; another release is not', () => {
-    const feed = { data: [{ id: 'typesafe/jev-1.13', pricing: { prompt: '0.000000042', completion: '0' } }] };
-    const [listed] = llmCost.parseFeed(feed, new Date());
+    const feed = { data: [
+      { id: 'typesafe/jev-1.13', pricing: { prompt: '0.000000042', completion: '0' } },
+      { id: 'cloudflare/clef-flash', pricing: { prompt: '0.000000038', completion: '0' } },
+    ] };
+    const [listed, clef] = llmCost.parseFeed(feed, new Date());
+    expect(clef).toMatchObject({ model_key: 'clef-flash', provider: 'cloudflare', input_per_mtok: 0.038 });
+    expect(llmCost.costUsd('cloudflare', { input_tokens: 1_000_000, output_tokens: 5 }, { input: 0.038, output: 0 })).toBeCloseTo(0.038, 9);
     expect(listed).toMatchObject({ model_key: 'jev-1-13', provider: 'typesafe', input_per_mtok: 0.042, output_per_mtok: 0 });
     const prices = new Map([[listed.model_key, { input: 0.042, output: 0, cacheRead: null }]]);
     const row = (laneId, model) => ({ lane_id: laneId, provider: 'typesafe', model, calls: 1, usage_unknown: 0, input_tokens: 1_000_000, output_tokens: 1_000_000, reasoning_tokens: 0 });

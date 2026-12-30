@@ -38,14 +38,15 @@ const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-
 
 const PRICES = 'llm_model_prices';
 const LEDGER = 'llm_dispatch_log';
-const FEED_URL = 'https://openrouter.ai/api/v1/models';
+// Plain /models lists text models only. Transcription is left out on purpose: some of those are listed per second of sound, not per token.
+const FEED_URL = 'https://openrouter.ai/api/v1/models?output_modalities=text,embeddings,decisions';
 const FEED_TIMEOUT_MS = 20000;
 // A real feed lists hundreds of models; far fewer usable rows means the
 // response changed shape, and writing it would blank good prices.
 const MIN_FEED_ROWS = 20;
 const PRICE_MAX_AGE_DAYS = 7;
 // OpenRouter id prefix → the ledger's provider column.
-const FEED_PROVIDERS = Object.freeze({ anthropic: 'anthropic', openai: 'openai', google: 'gemini', typesafe: 'typesafe' });
+const FEED_PROVIDERS = Object.freeze({ anthropic: 'anthropic', openai: 'openai', google: 'gemini', typesafe: 'typesafe', cloudflare: 'cloudflare' });
 const LIVE_WORKLOAD = "(workload IS NULL OR workload = 'live')";
 // Same rows the hub sums: per-call rows and per-turn session deltas.
 const ROW_KINDS = ['call', 'session_turn'];
@@ -302,7 +303,7 @@ function ratesForCall(p, prompt) {
  * Providers disagree on what the counts contain (llm-dispatch-metrics
  * extractUsage):
  *   anthropic  input EXCLUDES cache reads and writes, which are reported beside it
- *   openai     input INCLUDES cached tokens; output INCLUDES reasoning (typesafe reports neither)
+ *   openai     input INCLUDES cached tokens; output INCLUDES reasoning (the decision providers report neither)
  *   gemini     input INCLUDES cached tokens; thoughts are billed beside output
  * A missing cache-read / reasoning rate bills at the plain input / output
  * rate (an overestimate, never an underestimate); cache writes with no
@@ -335,6 +336,7 @@ function totalTokens(provider, t) {
   return promptTokens(provider, t) + n(t.output_tokens) + (provider === 'gemini' ? n(t.reasoning_tokens) : 0);
 }
 
+const DECISION_PROVIDERS = new Set(['typesafe', 'cloudflare']);
 function costUsd(provider, t, p) {
   if (!p || p.input == null || p.output == null) return null;
   const n = (v) => Math.max(0, Number(v) || 0);
@@ -349,7 +351,7 @@ function costUsd(provider, t, p) {
   let perMillion;
   if (provider === 'anthropic') {
     perMillion = input * p.input + cached * cacheRead + cacheWrite * (p.cacheWrite || 0) + output * p.output;
-  } else if (provider === 'openai' || provider === 'typesafe') {
+  } else if (provider === 'openai' || DECISION_PROVIDERS.has(provider)) {
     perMillion = Math.max(0, input - cached) * p.input + cached * cacheRead + output * p.output;
   } else if (provider === 'gemini') {
     perMillion = Math.max(0, input - cached) * p.input + cached * cacheRead + output * p.output + reasoning * (p.reasoning ?? p.output);
