@@ -107,14 +107,12 @@ it("keeps what was typed when the save fails, and says the bid has unsaved work"
   expect(adminFetch).not.toHaveBeenCalled();
 });
 
-it("keeps an unsaved answer, and its warning, through a tab switch and a new read", async () => {
+it("keeps an unsaved answer, and its warning, through a tab switch, and Draft waits for it", () => {
   const onDirtyChange = show(ready({ files: [...FILES, { id: "a9", name: "addendum.pdf" }] }));
   tab("Answers");
   fireEvent.change(screen.getByLabelText("Legal name · p. 8"), { target: { value: "Sample Two LLC" } });
   tab("Rules");
-  adminFetch.mockImplementation(() => reply({ ok: true }));
-  fireEvent.click(screen.getByRole("button", { name: "Draft" }));
-  expect(await screen.findByRole("status")).toHaveTextContent("Reading");
+  expect(screen.getByRole("button", { name: "Draft" })).toBeDisabled();
   expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   expect(screen.getByLabelText("Legal name · p. 8")).toHaveValue("Sample Two LLC");
 });
@@ -195,4 +193,18 @@ it("shows why a read failed and lets it be tried again", () => {
   show({ status: "failed", files: FILES, error: "These files have 300 pages." });
   expect(screen.getByText("These files have 300 pages.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Draft" })).toBeEnabled();
+});
+
+it("Draft waits while a typed answer is not saved, so a new read cannot drop it", async () => {
+  show(ready({ files: [...FILES, { id: "a2", name: "addendum.pdf" }] }));
+  const draft = () => screen.getByRole("button", { name: "Draft" });
+  expect(draft()).toBeEnabled();
+  tab("Answers");
+  const field = screen.getByLabelText("Legal name · p. 8");
+  fireEvent.change(field, { target: { value: "Other LLC" } });
+  adminFetch.mockReturnValueOnce(reply({ error: "No." }, false));
+  fireEvent.blur(field);
+  await screen.findByText("No.");
+  expect(draft()).toBeDisabled();
+  expect(field).toHaveValue("Other LLC");
 });

@@ -77,6 +77,14 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect((await call('GET', '')).draft).toMatchObject({ status: 'ready', missing: [{ name: 'Per visit' }, { name: 'References' }] });
   });
 
+  test('a bid with more than twenty emailed PDFs can be read', async () => {
+    const { email_id } = await mockPg('email_attachments').where({ id: attachmentId }).first();
+    const more = await mockPg('email_attachments').insert(Array.from({ length: 24 }, (_, n) => ({ email_id, filename: `a${n}.pdf`, mime_type: 'application/pdf', size_bytes: 10, gmail_attachment_id: `att${n}` }))).returning('id');
+    expect((await call('POST', '', { attachment_ids: [attachmentId, ...more.map(({ id }) => id)] })).status).toBe(202);
+    await until('ready');
+    expect(readDocuments.mock.calls[0][0]).toHaveLength(25);
+  });
+
   test('a read that a newer one replaced never saves its late answer', async () => {
     let finish;
     readDocuments.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));

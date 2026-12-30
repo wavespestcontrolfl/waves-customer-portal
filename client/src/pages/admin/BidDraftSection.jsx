@@ -188,14 +188,15 @@ function useFiles(draft) {
   };
 }
 
-function DraftFiles({ files, reading, busy, onDraft }) {
+// Draft waits for typing to be saved: a new read may drop the question it answers, and only saved answers are carried over.
+function DraftFiles({ files, reading, busy, unsaved, onDraft }) {
   const input = useRef(null);
   const count = files.emailed.length + files.added.length;
   if (reading) return <div role="status" className="mb-3"><Badge tone="accent" active>Reading</Badge></div>;
   return (
     <>
       <div className="mb-3 flex gap-2">
-        {files.due && count > 0 && <Button disabled={busy} onClick={onDraft}>Draft</Button>}
+        {files.due && count > 0 && <Button disabled={busy || unsaved} onClick={onDraft}>Draft</Button>}
         <Button disabled={busy} onClick={() => input.current.click()}>Add files</Button>
         <input ref={input} type="file" accept="application/pdf,.pdf" multiple aria-label="Bid files" className="hidden" onChange={(event) => { files.add(Array.from(event.target.files || [])); event.target.value = ""; }} />
       </div>
@@ -230,6 +231,7 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
   const [draft, setDraft] = useState(initial);
   const [writing, setWriting] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
   const [error, setError] = useState("");
   const files = useFiles(draft);
   const dirtyIds = useRef(new Set());
@@ -243,6 +245,7 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
   }, [reading]);
   const onDirty = useCallback((id, dirty) => {
     if (dirty) dirtyIds.current.add(id); else dirtyIds.current.delete(id);
+    setUnsaved(dirtyIds.current.size > 0);
     onDirtyChange(dirtyIds.current.size > 0);
   }, [onDirtyChange]);
 
@@ -279,7 +282,7 @@ export default function BidDraftSection({ bidId, dueAt, initial, onDirtyChange }
   const problem = error || (draft.status === "failed" ? draft.error : "");
   return (
     <section aria-label="Draft" className="mb-4 border-t-hairline border-zinc-200 pt-3">
-      <DraftFiles files={files} reading={reading} busy={busy} onDraft={start} />
+      <DraftFiles files={files} reading={reading} busy={busy} unsaved={unsaved} onDraft={start} />
       {problem && !writing && <ActionFeedback error className="mb-3">{problem}</ActionFeedback>}
       {draft.missing && <div hidden={reading}><DraftTabs draft={draft} busy={busy} onWrite={(row) => { setError(""); setWriting(row); }} onSave={save} onDirty={onDirty} /></div>}
       {writing && <WriteDialog row={writing} busy={busy} error={error} onClose={() => setWriting(null)} onSave={save} onDirty={onDirty} />}
