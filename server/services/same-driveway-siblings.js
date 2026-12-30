@@ -124,22 +124,33 @@ async function quietEnRoute(conn, primaryRow, rows, needsProof) {
   return together.filter((_, i) => told[i]);
 }
 
-// The open jobs that go with `primaryRow`: those linked with it and, unless `linkedOnly` (any signal but a technician's own
-// tap), those in its driveway bucket. On a failed read an arrival keeps to the bucket and an En route marks nobody.
+// `rows` without those the office took apart by hand in the Same-day jobs box; none when `primaryRow` itself was.
+async function notUnlinked(conn, primaryRow, rows) {
+  if (!rows.length) return rows;
+  const apart = await conn('linked_day_choices').whereIn('scheduled_service_id', [primaryRow.id, ...rows.map((row) => row.id)])
+    .where({ service_date: dateOnlyStr(primaryRow.scheduled_date), linked: false }).pluck('scheduled_service_id');
+  return apart.includes(primaryRow.id) ? [] : rows.filter((row) => !apart.includes(row.id));
+}
+
+// The open jobs that go with `primaryRow`: those linked with it, and those in its driveway bucket. The bucket is for a
+// technician's own tap and for any arrival (owner 2026-12-30: annual prepay jobs never link). `linkedOnly` is every other
+// signal: its En route marks linked jobs alone, and its arrival leaves out what the office unlinked. On a failed read a
+// tapped arrival keeps to the bucket and everything else marks nobody.
 async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, needsProof = false } = {}) {
   const rows = await loadSameHomeRows(conn, primaryRow, { excludeHeld: true });
-  const near = linkedOnly ? [] : bucketSiblingsOf(primaryRow, rows, statuses);
-  const open = rows.filter((row) => String(row.id) !== String(primaryRow.id) && statuses.includes(row.status));
-  if (!open.length) return near;
   const enRoute = statuses === EN_ROUTE_OPEN_STATUSES;
+  const bucket = linkedOnly && enRoute ? [] : bucketSiblingsOf(primaryRow, rows, statuses);
+  const open = rows.filter((row) => String(row.id) !== String(primaryRow.id) && statuses.includes(row.status));
+  if (!open.length) return [];
   try {
+    const near = linkedOnly ? await notUnlinked(conn, primaryRow, bucket) : bucket;
     const linkedIds = await require('./linked-day-arrival').linkedIdsToWatch(conn, primaryRow.technician_id, primaryRow.id);
     const linked = open.filter((row) => linkedIds.includes(row.id));
     const goes = enRoute && linked.length ? await quietEnRoute(conn, primaryRow, linked, needsProof) : linked;
     return open.filter((row) => (linked.includes(row) ? goes : near).includes(row));
   } catch (err) {
     logger.warn(`[same-driveway] linked jobs unreadable for ${primaryRow.id}: ${err.message}`);
-    return enRoute ? [] : near;
+    return enRoute || linkedOnly ? [] : bucket;
   }
 }
 

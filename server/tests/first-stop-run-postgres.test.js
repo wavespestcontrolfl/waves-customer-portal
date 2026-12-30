@@ -670,6 +670,51 @@ postgres('one text for a run of homes', () => {
         expect((await read(rows[0])).track_state).toBe('on_property');
       });
 
+      // Owner 2026-12-30: annual prepay jobs bill on their own, so they never link.
+      describe('two prepaid jobs, not linked', () => {
+        const prepaid = async (start = '09:00') => {
+          const c = await makeCustomer(['own_home', 'family_home'], { extra: { billing_mode: 'annual_prepay' } });
+          return Object.assign([await job(c, 0, '08:00'), await job(c, 0, start)], { customer: c });
+        };
+        const tapBoth = (rows) => TrackTransitions.markEnRoute(rows[0].id, { actorType: 'tech', actorId: tech, syncSameDriveway: true });
+
+        test.each([
+          ['GPS', (rows) => truck(at(0), rows[0])],
+          ['the office', (rows) => TrackTransitions.markOnProperty(rows[0].id, { actorType: 'admin', actorId: tech })],
+          ['the job timer', (rows) => onSite(rows[0])],
+        ])('an arrival from %s marks both, with one text each way', async (_, arrive) => {
+          const rows = await prepaid();
+          await tapBoth(rows);
+          await arrive(rows);
+          expect(await states(rows)).toEqual(['on_property', 'on_property']);
+          for (const row of [...rows, ...rows]) await onSite(row);
+          expect([sentFor(), sentFor('tech_arrived')]).toEqual([[rows[0].id], [rows[0].id]]);
+        });
+
+        test.each([
+          ['more than two hours apart', async (rows) => mockPg('scheduled_services').where({ id: rows[1].id }).update({ window_start: '10:30', window_end: '11:30' })],
+          ['at another home', async (rows) => mockPg('scheduled_services').where({ id: rows[1].id }).update({ property_id: rows.customer.props[1] })],
+          ['of another technician', async (rows) => mockPg('scheduled_services').where({ id: rows[1].id }).update({ technician_id: await makeTech() })],
+          ['already completed', async (rows) => mockPg('scheduled_services').where({ id: rows[1].id }).update({ status: 'completed', track_state: 'complete' })],
+          ['on hold', async (rows) => mockPg('scheduled_services').where({ id: rows[1].id }).update({ held_at: new Date() })],
+          ['the office unlinked', async (rows) => choose([rows[1]], false)],
+          ['beside one the office unlinked', async (rows) => choose([rows[0]], false)],
+        ])('a job %s is left alone', async (_, change) => {
+          const rows = await prepaid();
+          await change(rows);
+          const before = (await states(rows))[1];
+          await TrackTransitions.markOnProperty(rows[0].id, { actorType: 'admin', actorId: tech });
+          expect(await states(rows)).toEqual(['on_property', before]);
+        });
+
+        test('driving past marks neither', async () => {
+          const rows = await prepaid();
+          await tapBoth(rows);
+          await TrackTransitions.markOnProperty(rows[0].id, { suppressArrivalSms: true });
+          expect(await states(rows)).toEqual(['on_property', 'en_route']);
+        });
+      });
+
       test('a job the office unlinked is left alone', async () => {
         const rows = await pair();
         await mockPg('linked_day_choices').where({ scheduled_service_id: rows[1].id }).update({ linked: false });
