@@ -80,6 +80,7 @@ const COVERED = {
   complete_visit: /^Completes |\. Comes out of stock$/,
   remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
   draft_staff_document: /^(Saves a draft of|Now: |Draft: |Takes the place of the draft|Nobody works from it)/,
+  set_learned_price: /^(New AI drafts, |Now: |Your edits: |Drafts with a learned)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
   message_office: /^(Sends the office|About the stop|Only the office)/,
   add_customer: /^(Adds |Phone |Email |Address |Note: |The office is told)/,
@@ -363,6 +364,12 @@ WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && 
   rows: [{ label: 'Decision', value: preview.means || null }, { label: 'About', value: preview.about.join('; ') }, { label: 'Replaces', value: preview.replaced_words?.length ? preview.replaced_words.map((words) => `"${words}"`).join('; ') : null }, { label: 'Holds through', value: preview.ends_on ? plainDay(preview.ends_on) : null }],
   lines: ['Agents read it before they tell you what to do. No charge, reminder, text or visit changes.'],
   button: preview.prior_words ? 'Forget it' : 'Remember it', done: preview.prior_words ? 'Forgotten.' : 'Remembered.', not_done: 'Nothing was saved.', says: [],
+};
+WORDS.set_learned_price = ({ preview }) => preview.preview === true && {
+  title: preview.raise_new > 0 ? `Start ${preview.service_name} ${require('../learned-prices').dollars(preview.raise_new)} higher on AI drafts?` : `Stop raising ${preview.service_name} on AI drafts?`,
+  rows: [{ label: 'Your edits', value: preview.edits }, { label: 'Now', value: preview.now }, { label: 'New', value: preview.new }],
+  lines: ['Drafts with a learned price wait for you. Estimates already made stay the same.'],
+  button: preview.raise_new > 0 ? 'Start there' : 'Stop', done: 'New AI drafts use this.', not_done: 'Nothing changed.', says: ['price'],
 };
 WORDS.draft_staff_document = ({ preview }) => preview.preview === true && {
   title: `Save a draft of ${preview.document}?`,

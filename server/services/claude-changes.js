@@ -122,4 +122,4 @@ const MAKE = [
 
 const toolsFor = (actor) => [...FIND, ...(actor.asksFirst ? ASK : MAKE)];
 
-module.exports = { toolsFor, canAsk };
+module.exports = { toolsFor, canAsk, suggestChange };

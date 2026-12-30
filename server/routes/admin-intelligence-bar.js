@@ -1334,6 +1334,8 @@ const VERIFIED_VERSION_PARAMS = {
   save_field_dev_note: '_verified_field_dev_note_version',
   // remember_customer_decision binds the records the card named and the earlier decisions it said it replaces.
   remember_customer_decision: '_verified_customer_decision_version',
+  // set_learned_price binds the raise the card said is in use now.
+  set_learned_price: '_verified_learned_price_version',
   // draft_staff_document binds the version the edits were made to and the whole new text.
   draft_staff_document: '_verified_staff_document_version',
   // compose_email binds the recipient, customer link, From, subject and a digest of the exact body the card showed.

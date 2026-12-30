@@ -60,6 +60,8 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'save_field_dev_note',
   // What the owner decided about a customer (owner 2026-12-26): only his login may write "the owner said", always a card.
   'remember_customer_decision',
+  // What a service starts at on new AI drafts (owner 2026-12-30): a price, so owner login only, always a card.
+  'set_learned_price',
   // A new draft of a staff document (owner "Yes." 2026-12-28): owner login only, always a card; he issues it himself.
   'draft_staff_document',
   // Money actions from the bar (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
@@ -120,6 +122,7 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'change_my_cart',
   'order_my_cart',
   'remember_customer_decision',
+  'set_learned_price',
   'draft_staff_document',
   'optimize_all_routes',
   'optimize_tech_route',
