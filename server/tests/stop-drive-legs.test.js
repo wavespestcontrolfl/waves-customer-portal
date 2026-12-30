@@ -475,3 +475,42 @@ describe('attachDriveLegs on today\'s clock', () => {
     expect(day[3].driveLateMin).toBe(15 * 60 + leg - (11 * 60 + 30));
   });
 });
+
+describe('a job shown beside the one it is linked with', () => {
+  // Pest at 10:00 and its linked termite job at 12:00, one home; another customer at 11:00.
+  const day = (more = {}) => [
+    stop('pest', '10:00', A, { displayOrder: 0, customerName: 'Linked Sample', rawEstimateMinutes: 30 }),
+    stop('termite', '12:00', A, { displayOrder: 1, linkedBeside: 'pest', customerName: 'Linked Sample', rawEstimateMinutes: 30, ...more }),
+    stop('next', '11:00', B, { displayOrder: 2, customerName: 'Next Sample' }),
+  ];
+
+  it('is one stop: one drive line, from it to the next customer, and nobody waits for noon', () => {
+    const services = day();
+    attachDriveLegs(services);
+    const [pest, termite, next] = services;
+    expect([pest.driveInShown, termite.driveInShown, next.driveInShown]).toEqual([false, false, true]);
+    expect(next).toMatchObject({ driveFromPrevMin: driveMin(A, B), drivePrevName: 'Linked Sample', driveLateMin: null });
+  });
+
+  it('stays in that stop when its own pin is missing, and past a reminder booked between', () => {
+    const services = day({ lat: null, lng: null });
+    const reminder = { id: 'r', reminderTime: '11:00', kind: 'drive_by', title: 'Drive-by', status: 'active', ...C };
+    attachDriveLegs(services, { locatedReminders: [reminder] });
+    expect(reminder.driveFromPrevMin).toBe(driveMin(A, C));
+    expect(services[1].driveInShown).toBe(false);
+    expect(services[2].driveFromPrevMin).toBe(driveMin(C, B));
+  });
+
+  it('uses the linked job\'s pin when the first one has none', () => {
+    const services = day();
+    Object.assign(services[0], { lat: null, lng: null });
+    attachDriveLegs(services);
+    expect(services[2].driveFromPrevMin).toBe(driveMin(A, B));
+  });
+
+  it('is on its own when the first job is not on the day any more', () => {
+    const services = day().slice(1);
+    attachDriveLegs(services);
+    expect(services[1].driveFromPrevMin).toBe(driveMin(A, B));
+  });
+});

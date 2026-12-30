@@ -76,10 +76,10 @@ async function messageSetting(visit) {
   return reminders.apptChannel(channels?.en_route_channel) === 'sms' ? 'off' : 'on';
 }
 
-// The other open visits grouped with this one, and whether the page moves each along (visit-groups.js fanOutLiveTransition):
+// The other open visits linked with this one at the same home (same-driveway-siblings.js), or grouped with it, and whether the page moves each along (visit-groups.js fanOutLiveTransition):
 // same technician and place, and not a booking still waiting for the office's approval.
 async function sameStop(visit) {
-  if (!visit.visit_id) return [];
+  if (!visit.visit_id) return require('../same-driveway-siblings').linkedEnRouteSiblings(db, visit);
   const { isPendingOutboundReviewBooking } = require('../call-booking-source-actions');
   const rows = await db('scheduled_services').where({ visit_id: visit.visit_id }).whereNot('id', visit.id).whereIn('status', OPEN_STATUSES).orderBy('id')
     .select('id', 'service_type', 'status', 'source_action', 'customer_confirmed', 'technician_id', 'customer_id', 'property_id', 'scheduled_date');
@@ -168,9 +168,11 @@ function cardAloud(preview) {
     'Press twice to confirm.'].filter(Boolean).join(' ');
 }
 
+const movingIds = (plan) => plan._version.stop.filter(([, moves]) => moves).map(([id]) => id);
+
 // The visits the card said would move along but that did not.
 async function leftBehind(plan) {
-  const ids = plan._version.stop.filter(([, moves]) => moves).map(([id]) => id);
+  const ids = movingIds(plan);
   if (!ids.length) return [];
   const rows = await db('scheduled_services').whereIn('id', ids).orderBy('id').select('id', 'service_type', 'status');
   return rows.filter((row) => row.status !== 'en_route').map((row) => row.service_type);
@@ -212,7 +214,7 @@ async function commit(input, actionContext) {
   }
   let messageOutcome = null;
   try {
-    const result = await require('../../routes/admin-schedule').markEnRouteFromBar({ visitId: plan.appointment_id, actor: actionContext.technicianId || null, approved: approvedVisit(plan._version) });
+    const result = await require('../../routes/admin-schedule').markEnRouteFromBar({ visitId: plan.appointment_id, actor: actionContext.technicianId || null, approved: approvedVisit(plan._version), approvedSiblingIds: movingIds(plan) });
     if (result.status !== 200) return { failed: true, code: 'not_marked', error: `Nothing was changed: ${result.json?.error || 'the visit could not be marked En route'}` };
     messageOutcome = result.messageOutcome;
   } catch (err) {
