@@ -4966,9 +4966,8 @@ const customerUpdateHandler = async (req, res, next) => {
         }
         return next(e);
       }
-      // Refresh the pre-lock audit diff from the authoritative locked
-      // transition. This retains the existing audit/lane behavior while
-      // preventing a stale editor from auditing or messaging a transition
+      // Refresh the pre-lock audit diff from the authoritative locked transition. This retains the existing
+      // audit/lane behavior while preventing a stale editor from auditing or messaging a transition
       // another request already committed.
       changed.splice(0, changed.length, ...Object.keys(updates).filter((field) => committedBefore[field] !== committedAfter[field]));
       // What this save itself changed, for services/tech-customer-contact.js.

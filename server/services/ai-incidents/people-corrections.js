@@ -70,7 +70,7 @@ const recordCustomerFix = ({ before, after, by, now = new Date(), conn = require
 });
 
 const recordRepeatedLead = ({ lead, by, now = new Date(), conn = require('../../models/db') }) => quietly('repeated lead', async () => {
-  if (lead.first_contact_channel !== 'call' || digits(lead.phone).length < 10 || now - new Date(lead.created_at) > COUNTS_FOR_MS) return;
+  if (lead.status !== 'duplicate' || lead.first_contact_channel !== 'call' || digits(lead.phone).length < 10 || now - new Date(lead.created_at) > COUNTS_FOR_MS) return;
   const other = await conn('leads').where({ first_contact_channel: 'call' }).whereNot({ id: lead.id }).whereNull('deleted_at')
     .where('created_at', '>=', new Date(now - COUNTS_FOR_MS)).whereRaw("right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) = ?", [digits(lead.phone)]).first('id');
   if (!other) return;

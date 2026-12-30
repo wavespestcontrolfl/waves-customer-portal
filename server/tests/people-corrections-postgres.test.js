@@ -56,10 +56,12 @@ const SKIP = !process.env.DATABASE_URL;
   });
 
   test('Duplicate counts only when another call from that number has a lead', async () => {
-    const first = await lead();
+    const first = await lead({ status: 'duplicate' });
     await recordRepeatedLead({ lead: first, now, conn });
     expect(await incidents()).toEqual([]);
-    const second = await lead({ phone: '(555) 070-0012' });
+    const second = await lead({ phone: '(555) 070-0012', status: 'duplicate' });
+    await recordRepeatedLead({ lead: { ...second, status: 'lost' }, now, conn });
+    expect(await incidents()).toEqual([]);
     await recordRepeatedLead({ lead: second, now, conn });
     await recordRepeatedLead({ lead: { ...second, first_contact_channel: 'website' }, now, conn });
     await recordOwnerAnswer(conn, { key: 'leads:x', kind: 'repeated_leads', refs: { lead_ids: [first.id, second.id] }, answer: 'wrong' });
