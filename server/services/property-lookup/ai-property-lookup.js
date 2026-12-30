@@ -1760,6 +1760,7 @@ async function lookupPropertyFromOpenAI(address) {
     const text = extractOpenAIText(data);
     const parsed = text ? parsePropertyJSON(text) : null;
     if (!parsed) {
+      ledgerCallRejected(data, text ? 'invalid_json' : 'empty_text');
       logger.warn('[ai-property] OpenAI could not parse JSON', {
         elapsedMs: Date.now() - t0,
         textLength: (text || '').length,
@@ -1837,6 +1838,7 @@ async function lookupPropertyFromGemini(address) {
     const text = extractGeminiText(data);
     const parsed = text ? parsePropertyJSON(text) : null;
     if (!parsed) {
+      ledgerCallRejected(data, text ? 'invalid_json' : 'empty_text');
       logger.warn('[ai-property] Gemini could not parse JSON', {
         elapsedMs: Date.now() - t0,
         textLength: (text || '').length,

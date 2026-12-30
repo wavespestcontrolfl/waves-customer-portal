@@ -12,7 +12,7 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { anthropicText, geminiText } = require('./llm/call');
 const logger = require('./logger');
-const { ledgerCall } = require('./llm-dispatch-metrics');
+const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
 const { ledgerFetchJson } = require('./llm/ledger-fetch');
 const db = require('../models/db');
 const photos = require('./photos');
@@ -69,6 +69,7 @@ async function callClaudeGaugeOcr(base64Image, mimeType) {
       }],
     }), { laneId: 'turf_ocr' });
     const parsed = parseGaugeJson(anthropicText(response));
+    if (!parsed) ledgerCallRejected(response, 'invalid_json');
     return { model: 'claude', ...(parsed || { height_in: null, confidence: 0, readable: false }) };
   } catch (err) {
     logger.warn(`[turf-ocr] Claude gauge read failed: ${err.message}`);
@@ -94,6 +95,7 @@ async function callGeminiGaugeOcr(base64Image, mimeType) {
       }),
     }), { laneId: 'turf_ocr' });
     const parsed = parseGaugeJson(geminiText(data));
+    if (!parsed) ledgerCallRejected(data, 'invalid_json');
     return { model: 'gemini', ...(parsed || { height_in: null, confidence: 0, readable: false }) };
   } catch (err) {
     logger.warn(`[turf-ocr] Gemini gauge read failed: ${err.message}`);

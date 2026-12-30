@@ -15,7 +15,7 @@ const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { anthropicText, geminiText } = require('./llm/call');
 const logger = require('./logger');
-const { ledgerCall } = require('./llm-dispatch-metrics');
+const { ledgerCall, ledgerCallRejected } = require('./llm-dispatch-metrics');
 const { ledgerFetchJson } = require('./llm/ledger-fetch');
 
 let Anthropic = null;
@@ -240,7 +240,9 @@ async function geminiSuggest(model, base64Png, prompt) {
       generationConfig: { temperature: 0.1, maxOutputTokens: 2048 }, // thinking spend counts against this ceiling (Gemini 3.x)
     }),
   }), { laneId: 'treatment_zone' });
-  return parseModelJson(geminiText(data));
+  const parsed = parseModelJson(geminiText(data));
+  if (!parsed) ledgerCallRejected(data, 'invalid_json');
+  return parsed;
 }
 
 async function claudeSuggest(base64Png, prompt) {
@@ -259,7 +261,9 @@ async function claudeSuggest(base64Png, prompt) {
         ],
       }],
     }), { laneId: 'treatment_zone' });
-    return parseModelJson(anthropicText(response));
+    const parsed = parseModelJson(anthropicText(response));
+    if (!parsed) ledgerCallRejected(response, 'invalid_json');
+    return parsed;
   } catch (err) {
     logger.warn(`[treatment-zone-suggest] Claude vision failed: ${err.message}`);
     return null;

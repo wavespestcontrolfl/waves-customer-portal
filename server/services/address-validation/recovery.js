@@ -28,6 +28,7 @@
 
 const logger = require('../logger');
 const { ledgerFetchJson } = require('../llm/ledger-fetch');
+const { ledgerCallRejected } = require('../llm-dispatch-metrics');
 const { validateAddress, STATUSES } = require('./index');
 const { callRouteSpellingRetryLive, sharedAddressResolverMode, sharedAddressResolverLive } = require('../../config/feature-gates');
 const { swflCitiesCorroborate, resolveAddressViaCountyGis } = require('./shared-resolver');
@@ -182,9 +183,10 @@ Transcription errors are PHONETIC — the written words sound like the real stre
 2. A NUMBERED street mis-heard as a word. Many towns are laid out as numbered grids ("4th Avenue East", "72nd Street North"). Callers SPEAK the number ("fourth", "seventy-second"), so the transcriber can write a word that merely sounds like it — "Port"/"Fort"/"Ford" for "Fourth", "Sex" for "Sixth", "Tent" for "Tenth". A suffix carrying a compass direction ("Avenue East", "Street North") is a strong hint the town uses a numbered grid.
 List up to ${MAX_CANDIDATES} plausible real street names (with their suffix, e.g. "Trail", "Drive", "Avenue East") that "${streetName}" could be a mis-hearing of. Include numbered/ordinal streets among the candidates whenever the mis-heard word could plausibly be a spoken number. Order by phonetic closeness. Do NOT include house numbers, cities, or the garbled name itself.
 Return ONLY JSON: {"candidates": ["...", "..."]}`;
+  let data;
   try {
     const model = RECOVERY_MODEL();
-    const data = await ledgerFetchJson('gemini', model, () => fetch(
+    data = await ledgerFetchJson('gemini', model, () => fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
@@ -204,6 +206,8 @@ Return ONLY JSON: {"candidates": ["...", "..."]}`;
       .filter(Boolean)
       .slice(0, MAX_CANDIDATES);
   } catch (err) {
+    // `data` is set only when the provider answered, so what failed is reading its answer.
+    ledgerCallRejected(data, 'invalid_json');
     logger.warn(`[address-recovery] phonetic candidates failed: ${err.message}`);
     return [];
   }

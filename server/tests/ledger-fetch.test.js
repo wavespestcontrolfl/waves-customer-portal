@@ -4,7 +4,10 @@
  */
 const rows = [];
 jest.mock('../models/db', () => {
-  const conn = () => ({ insert: (row) => { rows.push(row); return { returning: async () => [{ id: rows.length }] }; } });
+  const conn = () => ({
+    insert: (row) => { rows.push(row); return { returning: async () => [{ id: rows.length }] }; },
+    where: ({ id }) => ({ update: async (patch) => Object.assign(rows[id - 1], patch) }),
+  });
   conn.fn = { now: () => new Date() };
   return conn;
 });
@@ -29,4 +32,30 @@ test('a refused request throws with its status, keeps the provider text out of t
     .rejects.toMatchObject({ message: 'gemini HTTP 429', status: 429, detail: 'quota for 12 Main St' });
   await flush();
   expect(rows).toEqual([expect.objectContaining({ lane_id: 'address_recovery', ok: false, error_code: 'gemini_429' })]);
+});
+
+describe('an answer the job throws away is a failed call, though the provider sent one', () => {
+  const realFetch = global.fetch;
+  const keys = ['OPENAI_API_KEY', 'GEMINI_API_KEY'];
+  const saved = keys.map((k) => process.env[k]);
+  beforeEach(() => keys.forEach((k) => { process.env[k] = 'test'; }));
+  afterEach(() => {
+    global.fetch = realFetch;
+    keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+  });
+  const answers = (body) => { global.fetch = async () => ({ ok: true, status: 200, json: async () => body }); };
+  const openai = (text) => ({ status: 'completed', output_text: text, output: [{ type: 'message', content: [{ type: 'output_text', text }] }] });
+  const gemini = (text) => ({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] });
+
+  test.each([
+    ['property lookup, OpenAI', openai('not a record'), 'property_trio', () => require('../services/property-lookup/ai-property-lookup').lookupPropertyFromOpenAI('1 Test St')],
+    ['property lookup, Gemini', gemini('not a record'), 'property_trio', () => require('../services/property-lookup/ai-property-lookup').lookupPropertyFromGemini('1 Test St')],
+    ['dictation cleanup', openai('no'), 'dictation_cleanup', () => require('../services/dictation-cleanup').cleanupDictationTranscript('sprayed the whole back yard and both side gates before the rain came in today')],
+  ])('%s', async (_name, body, laneId, run) => {
+    answers(body);
+    await run();
+    await flush();
+    await flush();
+    expect(rows).toEqual([expect.objectContaining({ lane_id: laneId, ok: false, error_code: expect.stringMatching(/^invalid_/) })]);
+  });
 });

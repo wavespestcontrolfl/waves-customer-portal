@@ -557,7 +557,10 @@ async function perceiveWithGemini(photos, season, background) {
     const text = geminiText(data);
     const parsed = parseLooseJson(text);
     const observations = perceptionObservations(parsed);
-    if (!observations.length) return { ok: false, reason: 'no_observations' };
+    if (!observations.length) {
+      ledgerCallRejected(data, 'no_observations');
+      return { ok: false, reason: 'no_observations' };
+    }
     return {
       ok: true,
       observations,

@@ -159,6 +159,7 @@ const { buildExtractionPrompt, buildExtractionPromptParts, buildPriorCallBlock, 
 const { appointmentConfirmedRules } = require('./prompts/appointment-confirmed-rules');
 const { dispatchWithFallback } = require('./llm/call');
 const { ledgerFetchJson } = require('./llm/ledger-fetch');
+const { ledgerCallRejected } = require('./llm-dispatch-metrics');
 const { writeLegacyShadowRouteDecision } = require('./call-route-decisions');
 const { stageCustomerFieldCandidates } = require('./call-field-candidates');
 const modelOutputSchema = require('../schemas/call-extraction.model-output.schema.json');
@@ -10153,6 +10154,7 @@ ${text}`,
     }), { laneId: 'transcript_label' });
     const labeled = extractOpenAIText(data).trim();
     if (!transcriptHasAgentCallerLabels(labeled)) {
+      ledgerCallRejected(data, labeled ? 'invalid_output' : 'empty_text');
       logger.warn('[call-proc] OpenAI transcript labeling returned no Agent/Caller labels');
       return null;
     }
@@ -10164,6 +10166,7 @@ ${text}`,
     // must be identical. Any content drift → discard the labeled version and
     // let callers fall back to the raw transcript (labels lost, words safe).
     if (!labeledTranscriptPreservesWords(text, labeled)) {
+      ledgerCallRejected(data, 'invalid_output');
       logger.warn('[call-proc] OpenAI transcript labeling altered spoken words — discarding labeled version');
       return null;
     }
@@ -11293,7 +11296,7 @@ Return ONLY valid JSON.`;
     const text = data?.candidates?.[0]?.content?.parts?.find((p) => p.text)?.text?.trim() || '{}';
     // response_mime_type:application/json usually prevents fences, but strip
     // defensively in case the model falls back to markdown.
-    return text.replace(/^```json?\n?/i, '').replace(/\n?```$/i, '').trim();
+    return { data, cleaned: text.replace(/^```json?\n?/i, '').replace(/\n?```$/i, '').trim() };
   };
 
   // Invalid JSON gets ONE immediate fresh-request retry before falling back
@@ -11308,24 +11311,25 @@ Return ONLY valid JSON.`;
   const runGemini = async () => {
     if (!process.env.GEMINI_API_KEY) return { why: 'key_missing', error: new Error('GEMINI_API_KEY not configured') };
     for (let attempt = 1; attempt <= V1_PARSE_ATTEMPTS; attempt += 1) {
-      let cleaned;
+      let answer;
       try {
-        cleaned = await generateOnce();
+        answer = await generateOnce();
       } catch (err) {
         return { why: geminiFailureReason(err), error: err };
       }
       try {
-        return { extracted: normalizeCallExtraction(JSON.parse(cleaned), { callerPhone }) };
+        return { extracted: normalizeCallExtraction(JSON.parse(answer.cleaned), { callerPhone }) };
       } catch (e) {
+        ledgerCallRejected(answer.data, 'invalid_json');
         // Fixed message + length ONLY — the raw model output is a call
         // extraction carrying the caller's name/phone/address, and JSON.parse
         // error messages themselves echo a fragment of the rejected input
         // (`Unexpected token 'J', "John Smith"…`), so e.message can't be
         // logged either (AGENTS.md PII-in-logs).
         if (attempt < V1_PARSE_ATTEMPTS) {
-          logger.warn(`[call-proc] Invalid JSON from Gemini (${cleaned.length} chars) — retrying (${attempt + 1}/${V1_PARSE_ATTEMPTS})`);
+          logger.warn(`[call-proc] Invalid JSON from Gemini (${answer.cleaned.length} chars) — retrying (${attempt + 1}/${V1_PARSE_ATTEMPTS})`);
         } else {
-          logger.error(`[call-proc] Invalid JSON from Gemini (${cleaned.length} chars) after ${V1_PARSE_ATTEMPTS} attempts`);
+          logger.error(`[call-proc] Invalid JSON from Gemini (${answer.cleaned.length} chars) after ${V1_PARSE_ATTEMPTS} attempts`);
         }
       }
     }

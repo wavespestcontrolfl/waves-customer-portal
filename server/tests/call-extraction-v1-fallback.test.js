@@ -13,12 +13,14 @@ jest.mock('../services/llm-dispatch-metrics', () => ({
   recordDispatch: jest.fn(),
   recordedPolicyLabel: jest.fn((policy) => policy?.name || null),
   ledgerCall: jest.fn((provider, model, fn) => fn()),
+  ledgerCallRejected: jest.fn(),
 }));
 jest.mock('../services/logger', () => ({
   info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(),
 }));
 
 const logger = require('../services/logger');
+const { ledgerCallRejected } = require('../services/llm-dispatch-metrics');
 const { _test } = require('../services/call-recording-processor');
 const MODELS = require('../config/models');
 const { EXTRACTION_INVALID_JSON_SUMMARY } = require('../utils/extraction-compat');
@@ -166,6 +168,7 @@ describe('backup fallback behavior', () => {
     expect(out.first_name).toBe('Pat');
     expect(out.call_summary).not.toBe(EXTRACTION_INVALID_JSON_SUMMARY);
     expect(geminiCalls()).toHaveLength(2); // the existing two parse attempts still run first
+    expect(ledgerCallRejected.mock.calls.map(([, code]) => code)).toEqual(['invalid_json', 'invalid_json']);
     expect(providerMeta.extraction_v1_fallback_reason).toBe('invalid_json');
   });
 

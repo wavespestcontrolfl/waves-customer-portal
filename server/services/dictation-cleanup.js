@@ -10,6 +10,7 @@
  */
 const logger = require('./logger');
 const { ledgerFetchJson } = require('./llm/ledger-fetch');
+const { ledgerCallRejected } = require('./llm-dispatch-metrics');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
 const modelsConfig = require('../config/models');
 const { normalizeSmsPunctuation, validateProtectedFacts } = require('../utils/dictation-format');
@@ -112,6 +113,7 @@ function acceptCleanupCandidate(data, raw, channel, context = null) {
   const rawCandidate = extractOutputText(data);
   const candidate = channel === 'sms' ? normalizeSmsPunctuation(rawCandidate) : rawCandidate;
   if (!isPlausibleCleanup(raw, candidate, context)) {
+    ledgerCallRejected(data, candidate ? 'invalid_output' : 'empty_text');
     logger.warn(`[dictation-cleanup] rejected output rawChars=${raw.length} outChars=${candidate.length}`);
     return { text: raw, cleaned: false };
   }
