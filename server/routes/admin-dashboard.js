@@ -565,9 +565,6 @@ async function queryCoreAutopayCoverage() {
 // cancellation (the wind-down clears monthly_rate; recurring-plans-bridge.js reads it this way too).
 const PLAN_RATE_SQL = 'COALESCE(NULLIF(monthly_rate, 0), churn_mrr, 0)';
 
-// On a plan: a live customer with a monthly rate, or one who left with the rate saved at cancellation.
-const ON_PLAN_SQL = "(monthly_rate > 0 OR (pipeline_stage IN ('churned', 'dormant') AND churn_mrr > 0))";
-
 // Who left, of the customers LIVE at the START of the window. The percentage counts plan customers only (owner 2026-12-30):
 // most of the others on file have no visit here and nothing booked, so nobody marks them as gone. `lost` counts everyone, for Net Customers.
 // Cohort = converted before start, not deleted before start, and still active or churned/dormant on/after start.
@@ -592,7 +589,7 @@ async function queryCoreRetention(start) {
 
     // A plan sold in the window to a customer from before it is no loss here: queryCoreMomentum counts it on both sides.
     const planTotals = [db.raw('COUNT(*) as c'), db.raw(`COALESCE(SUM(${PLAN_RATE_SQL}) FILTER (WHERE ${PLAN_SOLD_SQL} < ?), 0) as mrr`, [start]),
-      db.raw(`COUNT(*) FILTER (WHERE ${ON_PLAN_SQL} AND ${PLAN_SOLD_SQL} < ?) as plans`, [start])];
+      db.raw(`COUNT(*) FILTER (WHERE ${PLAN_RATE_SQL} > 0 AND ${PLAN_SOLD_SQL} < ?) as plans`, [start])];
     const baseRow = await cohort().select(planTotals).first();
     const base = parseInt(baseRow?.c || 0);
     const baseMRR = parseFloat(baseRow?.mrr || 0);
