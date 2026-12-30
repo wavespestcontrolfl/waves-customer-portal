@@ -107,7 +107,7 @@ test('no report on file is not called "never"', async () => {
 });
 
 describe('reading aloud has its own switch', () => {
-  const read = (tool, data, words) => answerAloud(holder, { status: 200, body: body(tool, data) }, words);
+  const read = (tool, data, words, before) => answerAloud(holder, { status: 200, body: body(tool, data) }, words, before);
   const rate = { name: 'Fixture SC', uses: [{ use: 'Ants', rates: [{ rate: '10 g per gallon of water' }] }] };
   test('off: nothing is said; on: a code-made sentence, also with the stop answers off', async () => {
     expect(await read('get_product_info', rate, 'rate for ants')).toBeNull();
@@ -123,6 +123,11 @@ describe('reading aloud has its own switch', () => {
     const two = { ...rate, uses: [...rate.uses, { use: 'Fleas', rates: [{ rate: '20 g per gallon of water' }] }] };
     expect(await read('get_product_info', two, 'mix rate')).toMatchObject({ outcome: 'answered', asksAloud: true, say: 'Fixture SC has 2 rates. Which one? Ants. Fleas.' });
     expect(await read('get_product_info', two, 'fleas')).toMatchObject({ asksAloud: false });
+  });
+  test('his earlier words come along', async () => {
+    process.env.GATE_GLASSES_READING = 'true';
+    const uses = ['outside', 'lawn'].map((place) => ({ use: `Ants, ${place}`, rates: [{ rate: '10 g per gallon of water' }] }));
+    expect(await read('get_product_info', { ...rate, uses }, 'outside', ['rate for ants'])).toMatchObject({ say: 'Fixture SC, Ants, outside: 10 grams per gallon of water.' });
   });
   test('a staff document and a product nobody found stay on the phone', async () => {
     process.env.GATE_GLASSES_READING = 'true';

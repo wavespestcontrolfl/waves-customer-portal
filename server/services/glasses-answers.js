@@ -156,19 +156,20 @@ const onlyLookedUp = (steps) => steps.every(({ tool }) => tool === DISCOVERY_TOO
 /** The lookups that have a sentence now: his stops and the reading each have a switch. */
 const spokenNow = () => [...(glassesAnswersLive() ? Object.keys(ANSWERS) : []), ...(glassesReadingLive() ? Object.keys(READING) : [])];
 
-/** The answer of the last lookup in code-made words, or null: then the bar's own rules decide what is said. `words` = his. */
-async function answerAloud(holder, { status, body }, words = '') {
+/** The answer of the last lookup in code-made words, or null: then the bar's own rules decide what is said. `words` = his;
+ * `before` = his words earlier in this conversation. */
+async function answerAloud(holder, { status, body }, words = '', before = []) {
   const steps = body?.toolActivity;
   if (status >= 400 || !Array.isArray(steps) || body.modelFailure || body.spokenLimit || body.pendingActions?.length) return null;
   const last = steps.at(-1);
   if (last?.status !== 'done' || !spokenNow().includes(last.tool) || !onlyLookedUp(steps)) return null;
-  return wordsFor(last.tool, body.structuredData, { holder, words });
+  return wordsFor(last.tool, body.structuredData, { holder, words, before });
 }
 
-async function wordsFor(action, result, { holder, words }) {
+async function wordsFor(action, result, { holder, words, before }) {
   if (!result || result.error || result.choices) return null;
   const reads = Object.hasOwn(READING, action);
-  const made = reads ? READING[action](result, words) : await ANSWERS[action](result, holder);
+  const made = reads ? READING[action](result, words, before) : await ANSWERS[action](result, holder);
   const answer = made && !reads ? fitted(made) : made;
   return answer && { outcome: 'answered', asksAloud: false, action, ...answer };
 }

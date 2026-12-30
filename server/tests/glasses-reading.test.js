@@ -1,10 +1,10 @@
 /** Rates, steps, safety gear and pest ID read aloud in the glasses (services/glasses-reading.js). No database. */
 const { READING } = require('../services/glasses-reading');
 
-const product = (over, words) => READING.get_product_info({ name: 'Fixture SC', uses: [], safety: { ppe: 'Gloves and eyewear.', reentry: 'Keep pets off until dry.' }, ...over }, words);
+const product = (over, words, before) => READING.get_product_info({ name: 'Fixture SC', uses: [], safety: { ppe: 'Gloves and eyewear.', reentry: 'Keep pets off until dry.' }, ...over }, words, before);
 const use = (name, rate = '10 g per gallon of water', over = {}) => ({ use: name, rates: [{ rate }], ...over });
 const plan = (visits, over) => ({ protocol: { name: 'Fixture Protocol', visits, ...over } });
-const steps = (result, words) => READING.get_protocol(result, words);
+const steps = (result, words, before) => READING.get_protocol(result, words, before);
 
 describe('a rate', () => {
   test('the start rate first, then the amount asked for, the limits; the other steps when they fit', () => {
@@ -59,6 +59,23 @@ describe('a rate', () => {
     const uses = [use('Fire ants, one mound'), use('Fire ants, whole yard', '1.5 lb per 1,000 sq ft'), use('Dollar spot')];
     expect(product({ uses }, 'fire ants whole yard').say).toBe('Fixture SC, Fire ants, whole yard: 1.5 pounds per 1,000 square feet.');
     expect(product({ uses }, 'rate for dollar spot').say).toBe('Fixture SC, Dollar spot: 10 grams per gallon of water.');
+  });
+  test('how it is applied never stands in for the weed or pest', () => {
+    const uses = [use('Kyllinga', '0.285 fl oz per 1,000 sq ft'), use('Purple nutsedge, first spray'), use('Purple nutsedge, second spray')];
+    expect(product({ uses }, 'mix rate for kyllinga on the second spray').say).toMatch(/^Fixture SC, Kyllinga: 0\.285/);
+    expect(product({ uses }, 'mix rate for crabgrass, second spray').say).toMatch(/has 3 rates\. Which one/);
+    expect(product({ uses }, 'purple nutsedge second spray').say).toMatch(/^Fixture SC, Purple nutsedge, second spray:/);
+    expect(product({ uses: [use('Weed spots, alone'), use('Weed spots, mixed with Certainty')] }, 'mixed with certainty').say).toMatch(/^Fixture SC, Weed spots, mixed with Certainty:/);
+    expect(product({ uses: [use('Aphids, thrips, whiteflies'), use('Scale')] }, 'rate for thrips').say).toMatch(/^Fixture SC, Aphids, thrips, whiteflies:/);
+  });
+  test('a short answer to "Which one?" is read with what he asked, the newest first', () => {
+    const uses = [use('Crickets, outside', '1 oz per gallon of water'), use('Crickets, lawn'), use('Ants, outside', '3 oz per gallon of water'), use('Ants, lawn')];
+    expect(product({ uses }, 'outside', ['mix rate for crickets']).say).toBe('Fixture SC, Crickets, outside: 1 ounce per gallon of water.');
+    expect(product({ uses }, 'the outside one', ['mix rate for crickets', 'ants']).say).toBe('Fixture SC, Ants, outside: 3 ounces per gallon of water.');
+    expect(product({ uses }, 'mix rate for termites', ['crickets outside']).asksAloud).toBe(true);
+    expect(product({ uses }, 'how much do we have outside', ['mix rate for crickets'])).toBeNull();
+    const fleas = plan([{ month: 'Any', primary: 'Flea Treatment 1\nA' }, { month: 'Any', primary: 'Flea Treatment 2\nB' }]);
+    expect(steps(fleas, '2', ['flea treatment steps']).say).toBe('Flea Treatment 2. B.');
   });
   test('a limit that does not fit is told of', () => {
     expect(product({ uses: [use('Ants', undefined, { note: 'x'.repeat(300) })] }, 'ants')).toEqual({ say: 'Fixture SC, Ants: 10 grams per gallon of water. More is on your phone.', ends: 'phone' });
@@ -121,7 +138,8 @@ describe('a pest', () => {
   });
   test('another pest, another question or an article stays on the phone', () => {
     expect(pest([entry], 'what do termites look like')).toBeNull();
-    expect(pest([entry], 'how do I treat german roaches')).toBeNull();
+    for (const words of ['tell me how to treat german roaches', 'what are the steps for german roaches', 'how do I know what kills german roaches', 'how do I tell the customer about german roaches', 'look up german roaches']) expect(pest([entry], words)).toBeNull();
+    for (const words of ['german roach id', 'what does a german roach look like', 'how can you spot german roaches']) expect(pest([entry], words).say).toMatch(/^German Cockroach\. Small/);
     expect(pest([{ ...entry, category: 'facts' }], 'german roach id')).toBeNull();
     expect(pest([], 'german roach')).toBeNull();
   });

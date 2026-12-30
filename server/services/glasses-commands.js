@@ -128,6 +128,9 @@ async function conversation(passId, seq, lateFrom) {
   return saved ? { conversationHistory: asHeard(saved), thread_id: saved.threadId, thread_seq: saved.threadSeq } : {};
 }
 
+/** What he said in it, oldest first. */
+const hisWords = ({ conversationHistory: turns = [] }) => turns.filter(({ role, content }) => role === 'user' && typeof content === 'string').map(({ content }) => content);
+
 /** The saved turns, with the choices he heard after the question, in that order: "the second one" means one of them. */
 function asHeard({ conversationHistory: turns = [], ...saved }) {
   const last = turns[turns.length - 1];
@@ -216,16 +219,18 @@ async function run(holder, { id, words, visitId, photoAt, lateFrom, place }) {
   }
   const earlier = { at: lateFrom, visitId };
   let answered = { status: 500, body: {} };
+  let talk = {};
   const wallet = { lane: FULL_LANE, keepUsd: KEPT_FOR_SHORT_PATH_USD };
   try {
+    talk = await conversation(holder.passId, row.seq, lateFrom);
     answered = await askBar(holder, { prompt: words, context: 'schedule', session_id: holder.passId, request_key: id,
       // Always, whatever the phone sends: this mark puts a card on every change (owner-direct.js, DICTATED WORDS).
       dictation_used: true,
-      pageData: { route: '/admin/schedule', ...(visitId ? { appointment_id: visitId } : {}) }, ...await conversation(holder.passId, row.seq, lateFrom) }, wallet, { spokenEarlier: earlier, spokenPhotoAt: photoAt });
+      pageData: { route: '/admin/schedule', ...(visitId ? { appointment_id: visitId } : {}) }, ...talk }, wallet, { spokenEarlier: earlier, spokenPhotoAt: photoAt });
   } catch (err) {
     logger.error(`[glasses-commands] command failed (${err.code || err.name || 'error'})`);
   }
-  const answer = await require('./glasses-answers').answerAloud(holder, answered, words)
+  const answer = await require('./glasses-answers').answerAloud(holder, answered, words, hisWords(talk))
     .catch((err) => logger.warn(`[glasses-commands] no sentence made (${err.code || err.name || 'error'})`)) || spokenAnswer(answered.body, answered.status);
   const taskId = answered.body.taskId || wallet.taskId;
   if (await cameTooLate(holder, earlier, answer, answered.body.pendingActions)) return sayAgain({ seq: row.seq, words, lateFrom, startedAt, taskId });
