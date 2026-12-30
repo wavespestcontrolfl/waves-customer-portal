@@ -29,7 +29,7 @@ jest.mock('../services/inspection-credit', () => ({
 jest.setTimeout(30000);   // the first test pays the cold module load of the real hook
 postgres('an office-approved street-level hold is activated behind its address witness (real hook, real PostgreSQL)', () => {
   let knex;
-  const created = { customers: [], calls: [], visits: [], techs: [] };
+  const created = { customers: [], calls: [], visits: [], techs: [], leads: [] };
   const ADDRESS = { service_address_line1: '1234 Sample Newbuild Trl', service_address_line2: '', service_address_city: 'Parrish', service_address_state: 'FL', service_address_zip: '34219' };
   const NORM = '1234 sample newbuild trl parrish fl 34219';
   const cardRequest = require('../services/appointment-card-request');
@@ -40,6 +40,7 @@ postgres('an office-approved street-level hold is activated behind its address w
   });
   afterEach(async () => {
     jest.clearAllMocks();
+    await knex('leads').whereIn('id', created.leads).del();
     for (const id of created.visits) {
       await knex('appointment_reminders').where({ scheduled_service_id: id }).del();
       await knex('job_status_history').where({ job_id: id }).del();
@@ -49,7 +50,7 @@ postgres('an office-approved street-level hold is activated behind its address w
     for (const id of created.calls) await knex('call_log').where({ id }).del();
     for (const id of created.customers) await knex('customers').where({ id }).del();
     for (const id of created.techs) await knex('technicians').where({ id }).del();
-    created.visits = []; created.calls = []; created.customers = []; created.techs = [];
+    created.visits = []; created.calls = []; created.customers = []; created.techs = []; created.leads = [];
   });
   afterAll(async () => {
     await knex.destroy();
@@ -88,6 +89,17 @@ postgres('an office-approved street-level hold is activated behind its address w
     expect(reminders.registerAppointment).toHaveBeenCalledTimes(1);
     expect(cardRequest.requestCardForAppointment).toHaveBeenCalledTimes(1);
     expect(await marker(callId)).toBeUndefined();   // the owed-legs marker is cleared once they ran
+  });
+
+  test.each([['a street-level hold', true], ['a booking the AI phone took', false]])('%s: confirming it marks the call\'s lead won', async (_label, isHold) => {
+    const { visitId, callId, customerId, svc } = await seedApprovedHold();
+    const [lead] = await knex('leads').insert({ first_name: 'Fixture', status: 'new', customer_id: customerId }).returning('id');
+    created.leads.push(lead.id);
+    const payload = isHold ? { lead_id: lead.id } : { lead_id: lead.id, street_level_address: false };
+    await knex('triage_items').where({ call_log_id: callId }).update({ payload: knex.raw('payload || ?::jsonb', [JSON.stringify(payload)]) });
+    expect(await runOfficeConfirmActivation(knex, svc, 'admin-dispatch')).toBe(true);
+    expect(await state(visitId, callId)).toEqual({ confirmed: true, card: 'resolved' });
+    expect(await knex('leads').where({ id: lead.id }).first('status', 'customer_id')).toEqual({ status: 'won', customer_id: customerId });
   });
 
   test('a process exit between the stamp and the legs leaves a durable marker, and the sweep resumes the legs', async () => {

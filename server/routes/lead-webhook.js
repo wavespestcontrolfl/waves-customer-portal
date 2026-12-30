@@ -2380,6 +2380,7 @@ async function ringCustomerQuoteFormAlert(customer, { current, serviceInterest }
 
 module.exports = router;
 module.exports.flushPendingLeadFallbacks = flushPendingLeadFallbacks;
+module.exports.applyLeadEstimateAutomationGate = applyLeadEstimateAutomationGate; // email-actions.js: the emailed-enquiry draft
 module.exports._test = {
   refreshLeadTriageDraftEstimate,
   leadCommercialSignalFromReadiness,
@@ -2415,7 +2416,6 @@ module.exports._test = {
   singleFlight,
   createLeadFallbackDeadline,
   LEAD_AGENT_FALLBACK_AFTER_MS,
-  applyLeadEstimateAutomationGate,
   determineLeadSource,
   resolveLeadSourceId,
   isHoneypotTripped,

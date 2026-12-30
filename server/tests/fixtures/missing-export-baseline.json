@@ -1,17 +1,11 @@
 {
-  "_note": "Shrink-only baseline for Rule 26 (no-missing-export), from issue #12119. Two are real bugs that wait for the owner: outbound-review-confirm.js (#12119 B1) and email-actions.js (found by this rule: the function is only on _test). Two are tolerated: dictation-cleanup.js reads a fallback name, and health-alerts.js catches the failed call. Remove an entry when its line is fixed. Never add one.",
+  "_note": "Shrink-only baseline for Rule 26 (no-missing-export), from issue #12119. One is a real bug that waits for the owner: outbound-review-confirm.js (#12119 B1). Two are tolerated: dictation-cleanup.js reads a fallback name, and health-alerts.js catches the failed call. Remove an entry when its line is fixed. Never add one.",
   "files": {
     "server/services/dictation-cleanup.js": {
       "server/config/models.js#MODELS": 1
     },
-    "server/services/email/email-actions.js": {
-      "server/routes/lead-webhook.js#applyLeadEstimateAutomationGate": 1
-    },
     "server/services/health-alerts.js": {
       "server/services/discount-engine.js#applyRetentionDiscount": 1
-    },
-    "server/services/outbound-review-confirm.js": {
-      "server/services/call-recording-processor.js#convertCallLeadOnPhoneBooking": 1
     }
   }
 }
