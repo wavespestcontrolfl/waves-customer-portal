@@ -80,7 +80,6 @@ const EMPTY = {
   is_auto_apply: false,
   show_in_estimates: true,
   show_in_invoices: true,
-  sort_order: "",
 };
 
 function toETDateTimeLocal(value) {
@@ -115,7 +114,6 @@ const NULL_WHEN_BLANK = [
   "min_service_count",
   "min_subtotal",
   "promo_code_max_uses",
-  "sort_order",
 ];
 
 function withBlanksCleared(payload) {
@@ -549,15 +547,6 @@ function DiscountsSection({ opened, saving, setSaving, onNotice }) {
                     value={form.promo_code_max_uses}
                     onChange={(event) =>
                       update("promo_code_max_uses", event.target.value)
-                    }
-                  />
-                </Field>
-                <Field label="Sort order (not used)" help="Discount lists are A to Z.">
-                  <Input
-                    type="number"
-                    value={form.sort_order}
-                    onChange={(event) =>
-                      update("sort_order", event.target.value)
                     }
                   />
                 </Field>
