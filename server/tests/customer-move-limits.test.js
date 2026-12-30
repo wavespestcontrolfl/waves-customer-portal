@@ -4,6 +4,8 @@
  * plan, 2 online moves of a never-serviced customer's visit, and no rule may
  * empty the picker.
  */
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+const logger = require('../services/logger');
 const limits = require('../services/scheduling/customer-move-limits');
 
 const {
@@ -61,8 +63,9 @@ describe('gate', () => {
     expect(database.calls).toEqual([]);
   });
 
-  test('an unreadable history applies no limit', async () => {
+  test('an unreadable history applies no limit, and says so in the log', async () => {
     expect(await loadMoveLimit(visit(), { database: dbFor({ fail: true }), now: NOW })).toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/move limit not applied to visit .*db down/));
   });
 });
 
