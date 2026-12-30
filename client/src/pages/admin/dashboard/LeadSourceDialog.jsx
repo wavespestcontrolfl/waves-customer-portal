@@ -75,7 +75,7 @@ export function SourceDialog({ title, submit: action = title, fields, initial, s
   };
   return (
     <Dialog open onClose={onClose}>
-      <DialogHeader><DialogTitle className="m-0">{title}</DialogTitle></DialogHeader>
+      <DialogHeader onClose={onClose}><DialogTitle className="m-0">{title}</DialogTitle></DialogHeader>
       <DialogBody>
         {top}
         {fields.map((field) => (
