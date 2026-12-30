@@ -299,10 +299,11 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         customer_id: id, customer_was_created: false, submitted_first_name: 'Sample', submitted_last_name: 'Client', submitted_phone_raw: '9415550100', submitted_address: '1 Sample St',
         consent_text_version: 'test', consent_text: 'test', consent_phone_normalized: '9415550100', consent_at: new Date(), idempotency_key: randomUUID() });
       await add('Plan or once', { monthly_total: 50, onetime_total: 999, show_one_time_option: true });
+      await add('Chose once', { status: 'accepted', monthly_total: 50, onetime_total: 210, show_one_time_option: true, accepted_service_mode: 'one_time' });
       const { estimates } = (await call(`/${id}`)).body;
-      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.show_one_time_option]).sort()).toEqual([['Mosquito', 180, false], ['Plan or once', null, true]]);
+      expect(estimates.map((row) => [row.service_interest, row.onetime_total && Number(row.onetime_total), row.oneTimeChoiceOpen]).sort()).toEqual([['Chose once', 210, false], ['Mosquito', 180, false], ['Plan or once', null, true]]);
       const history = (await call(`/${id}/timeline?type=estimate`)).body.timeline;
-      expect(history.filter((row) => row.title === 'Estimate created')).toHaveLength(2);
+      expect(history.filter((row) => row.title === 'Estimate created')).toHaveLength(3);
     });
 
     test("a colleague's client is refused on every read; the office still gets everything", async () => {

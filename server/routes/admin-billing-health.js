@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
-const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const db = require('../models/db');
 const { isTechnicianRequest, ownCustomerOnly } = require('../services/technician-visit-scope');
 const { autopayForTechnician } = require('../services/customers/tech-customer-billing');
@@ -26,7 +26,7 @@ const chargeNowOverrideTrail = (req) => ({
   userAgent: req.get('user-agent') || null, route: 'admin_charge_now',
 });
 
-router.use(adminAuthenticate);
+router.use(adminAuthenticate, requireTechOrAdmin);
 
 /**
  * GET /api/admin/customers/:id/autopay-state — autopay + recent events. The one route here a technician reaches, for a

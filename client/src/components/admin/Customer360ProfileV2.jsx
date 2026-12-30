@@ -3186,7 +3186,7 @@ function AdminAutopayPanelV2({
                   </Button>
               </div>
             )}
-            <AutopayDetails state={state} canTurnOff={canCharge && !loadError} fmtDate={fmtDate} fmtDateOnly={fmtDateOnly}
+            <AutopayDetails state={state} canTurnOff={canCharge && !loadError} fmtDateOnly={fmtDateOnly}
               customerId={customerId} customerName={customerName} onDone={() => { load(); return onCharged(); }} />
           </div>
           {canCharge && (

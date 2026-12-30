@@ -26,6 +26,7 @@ jest.mock('../../services/autopay-log', () => ({ logAutopay: jest.fn(async () =>
 jest.mock('../../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => { req.technicianId = 'admin-1'; req.techRole = 'admin'; return next(); },
   requireAdmin: (_req, _res, next) => next(),
+  requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 jest.mock('../../services/billing-lane', () => ({
   MONTHLY_LANE_SQL: '1=1',

@@ -29,7 +29,7 @@ const TERM_FIELDS = ['id', 'planLabel', 'status', 'termStart', 'termEnd', 'prepa
   'coverageVisitCount', 'lastScheduledServiceDate', 'renewalDecision'];
 const CARD_FIELDS = ['method_type', 'card_brand', 'last_four', 'exp_month', 'exp_year', 'is_default'];
 const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'created_at',
-  'monthly_total', 'annual_total', 'onetime_total', 'show_one_time_option', 'priceReferences'];
+  'monthly_total', 'annual_total', 'onetime_total', 'oneTimeChoiceOpen', 'priceReferences'];
 const CREDIT_FIELDS = ['id', 'delta', 'balance_after', 'source', 'created_at'];
 const AUTOPAY_FIELDS = ['state', 'paused_until', 'next_charge_date'];
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field] ?? null]));
@@ -71,6 +71,11 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
   };
 }
 
+// While the customer may still pick one time in place of the plan, their one-time price is not the stored total
+// (tech-own-estimates.js). Once they accept, the total is the price they took.
+const withOpenChoice = (estimate) => (estimate.show_one_time_option && !estimate.accepted_service_mode
+  ? { ...estimate, onetime_total: null, oneTimeChoiceOpen: true } : { ...estimate, oneTimeChoiceOpen: false });
+
 // A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
 async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps) {
   const [cards, payer, estimates] = await Promise.all([
@@ -82,8 +87,7 @@ async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps)
   return {
     cards: cards.map((card) => pick(card, CARD_FIELDS)),
     payerName: payer.payerId ? payer.snapshot.display_name || 'Someone else (no name saved)' : null,
-    // With a one-time choice on a plan estimate, the customer's one-time price is not this total (tech-own-estimates.js).
-    estimates: estimates.map((estimate) => pick({ ...mapEstimateFor360(estimate, estimateDeps), ...(estimate.show_one_time_option && { onetime_total: null }) }, ESTIMATE_FIELDS)),
+    estimates: estimates.map((estimate) => pick(withOpenChoice(mapEstimateFor360(estimate, estimateDeps)), ESTIMATE_FIELDS)),
     canOpenEstimates: require('./tech-customer-history').mayOpenEstimates(req),
   };
 }
