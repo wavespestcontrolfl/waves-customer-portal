@@ -136,7 +136,7 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
 
   const handleVoid = useCallback(
     async (id) => {
-      if (!(await confirm("Void this entry?", { confirmLabel: "Void entry" }))) return;
+      if (!(await confirm("The day and week totals are worked out again without it. If the technician signed off the week, they must sign again.", { title: "Void this entry?", confirmLabel: "Void entry" }))) return;
       try {
         await adminFetch(`/admin/timetracking/entries/${id}`, {
           method: "DELETE",

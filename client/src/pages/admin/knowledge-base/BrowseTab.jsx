@@ -595,7 +595,7 @@ export default function BrowseTab({
   };
 
   const confirmDelete = async (entry) => {
-    if (!(await confirm(`Delete "${entry.title}"?`, { confirmLabel: "Delete article" }))) return;
+    if (!(await confirm(`Delete "${entry.title}"? This cannot be undone.`, { confirmLabel: "Delete article" }))) return;
     const deleted = await runEntryWrite(
       `delete:${entry.id}`,
       () => adminFetch(`/admin/kb/${entry.id}`, { method: "DELETE" }),

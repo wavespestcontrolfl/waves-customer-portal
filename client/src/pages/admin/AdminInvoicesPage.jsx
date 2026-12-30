@@ -1104,6 +1104,8 @@ export function buildInvoiceListParams({
 }
 // One wording for every way out of a create/edit form with unsaved work.
 const DISCARD_WORK = "Discard your unsaved invoice changes?";
+// What voidInvoice does beside the status (server/services/invoice.js).
+const VOID_EFFECTS = "Its reminders stop, and a payment plan on it is cancelled. Any account credit or deposit used on it can be used again.";
 
 function invoiceHeaderActions({ tab, builderPending, builderDirty, confirm, setEditInvoice, setTab, openCheckModal }) {
   if (tab === "create") {
@@ -1991,7 +1993,7 @@ function InvoiceList({
   const [rowActionBusy, setRowActionBusy] = useState(null);
   const handleVoid = async (id) => {
     if (rowActionBusyRef.current) return;
-    if (!(await confirm("Void this invoice?", { confirmLabel: "Void" }))) return;
+    if (!(await confirm(VOID_EFFECTS, { title: "Void this invoice?", confirmLabel: "Void" }))) return;
     rowActionBusyRef.current = true;
     setRowActionBusy(id);
     try {

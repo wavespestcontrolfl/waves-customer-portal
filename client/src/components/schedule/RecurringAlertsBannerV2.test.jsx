@@ -28,6 +28,7 @@ it('asks before letting a plan lapse', async () => {
   open();
   const dialog = await screen.findByRole('dialog');
   expect(dialog).toHaveTextContent('Sample');
+  expect(dialog).toHaveTextContent('No new visits will be added. Visits already booked stay.');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(fetch).toHaveBeenCalledTimes(1);
