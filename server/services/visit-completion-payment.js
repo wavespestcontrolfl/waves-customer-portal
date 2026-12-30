@@ -397,7 +397,7 @@ function classifyVisitPaymentError(err) {
     return { outcome: 'retry', reason: 'payment_pending', billingHold: false };
   }
   if (err?.code === 'CARD_CHARGE_SKIPPED_AT_CLOSEOUT') {
-    if (require('./closeout-card-skip').isPaidAtVisitReason(err.skipReason)) {
+    if (require('./closeout-card-skip').PAID_AT_VISIT_REASONS.includes(err.skipReason)) {
       return { outcome: undefined, reason: 'office_required', billingHold: true };
     }
     return { outcome: undefined, reason: 'payment_needed', billingHold: false };

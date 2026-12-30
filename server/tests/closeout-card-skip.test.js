@@ -592,7 +592,7 @@ describe('Guard #1 & #4 integration: stripe.js chokepoint & autopay-invoice-hold
     const fs = require('fs');
     const draftSrc = fs.readFileSync(require.resolve('../services/draft-invoice-auto-send'), 'utf8');
     expect(draftSrc).toContain("readCardChargeSkippedAtCloseout(notes)");
-    expect(draftSrc).toContain("isPaidAtVisitReason(cardSkip.reason) || cardSkip.reason === 'invoice_already_sent'");
+    expect(draftSrc).toContain("[...PAID_AT_VISIT_REASONS, 'invoice_already_sent'].includes(cardSkip.reason)");
     const alertSrc = fs.readFileSync(require.resolve('../services/report-only-payment-alert'), 'utf8');
     expect(alertSrc).toContain("visit_completion_packet_items");
     const routeSrc = fs.readFileSync(require.resolve('../routes/admin-invoices'), 'utf8');

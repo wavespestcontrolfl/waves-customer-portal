@@ -32,8 +32,7 @@ const SKIP_REASON_PRIORITY = Object.freeze({ other: 4, check: 4, cash: 4, zelle:
 
 // Paid at the visit, so no pay link is texted and the office is told while the bill stays open. The sheet's one checkbox
 // sends 'other' (owner 2026-12-30); 'check', 'cash' and 'zelle' are what it sent before, and closeouts already stored keep them.
-const PAID_AT_VISIT_REASONS = new Set(['other', 'check', 'cash']);
-const isPaidAtVisitReason = (reason) => PAID_AT_VISIT_REASONS.has(reason);
+const PAID_AT_VISIT_REASONS = Object.freeze(['other', 'check', 'cash']);
 
 const SKIP_REASON_SET = new Set(SKIP_CARD_CHARGE_REASONS);
 const TECH_SKIP_REASON_SET = new Set(TECH_SKIP_CARD_CHARGE_REASONS);
@@ -100,7 +99,7 @@ function parseSkipCardChargeReason(raw, { isAdmin = false } = {}) {
  * Null = preserve the operator's includePayLink choice unchanged.
  */
 function includePayLinkForSkipReason(reason, fallbackIncludePayLink = true) {
-  if (isPaidAtVisitReason(reason)) return false;
+  if (PAID_AT_VISIT_REASONS.includes(reason)) return false;
   if (reason === 'zelle') return true;
   return fallbackIncludePayLink;
 }
@@ -936,7 +935,7 @@ function isCloseoutSkipChargeError(err) {
 async function handleVisitCompletionCloseoutSkip(database, invoice, visit) {
   const skip = await isInvoiceCardChargeSkippedAtCloseout(database, invoice, { failClosed: true });
   if (!skip.skipped) return { skipped: false, reason: null };
-  if (isPaidAtVisitReason(skip.reason)) {
+  if (PAID_AT_VISIT_REASONS.includes(skip.reason)) {
     await database('service_visits').where({ id: visit.id }).update({ billing_hold: true, updated_at: database.fn.now() });
     return { skipped: true, reason: 'office_required' };
   }
@@ -1010,7 +1009,7 @@ async function logCloseoutCardChargeSkipped({ svc, invoice, source, reason, logg
 }
 
 module.exports = {
-  isPaidAtVisitReason,
+  PAID_AT_VISIT_REASONS,
   SKIP_CARD_CHARGE_REASONS,
   TECH_SKIP_CARD_CHARGE_REASONS,
   STORED_SKIP_CARD_CHARGE_REASONS,
