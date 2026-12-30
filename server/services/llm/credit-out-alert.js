@@ -4,7 +4,7 @@
  * The bell for a used-up AI credit. The key pool raises it when a provider's
  * last credit key says its credit is gone, because from then on those calls
  * bill the main key. The hourly spend check (llm-cost.js) clears it once a
- * credit key is answering calls again, so next month's run-out rings anew.
+ * credit key answers a call after the latest run-out, so next month's rings anew.
  */
 const logger = require('../logger');
 
@@ -30,7 +30,11 @@ async function raiseCreditOut(provider, { now = new Date() } = {}) {
     return await require('../admin-alert-episodes').raiseAdminAlertWithReopen(CATEGORY, composed.headline, composed.why, {
       link: composed.link,
       dedupeKey: `${KEY_PREFIX}${provider}`,
-      metadata: { ...composed.metadata, lane: 'llm_cost', kind: 'credit_out', provider, raisedAt: now.toISOString() },
+      // A run-out while the bell stands moves outAt without ringing, so a credit call from before it cannot clear it.
+      dedupeVersion: now.toISOString(),
+      refreshOnDedupe: true,
+      ringOnRefresh: false,
+      metadata: { ...composed.metadata, lane: 'llm_cost', kind: 'credit_out', provider, outAt: now.toISOString() },
     });
   } catch (err) {
     logger.warn(`[credit-keys] ${provider} credit-out alert failed: ${err.message}`);
@@ -38,14 +42,14 @@ async function raiseCreditOut(provider, { now = new Date() } = {}) {
   }
 }
 
-/** Close the bell of every provider whose credit key has answered a call since it rang. */
+/** Close the bell of every provider whose credit key has answered a call since it last ran out. */
 async function settleCreditOut(conn, now = new Date()) {
   const episodes = require('../admin-alert-episodes');
   const back = [];
   for (const item of await episodes.openAdminAlertMetadata(conn, KEY_PREFIX)) {
     const served = await conn('llm_dispatch_log')
       .where({ row_kind: 'call', provider: item.provider, billed_key: 'credit', ok: true })
-      .where('created_at', '>', new Date(new Date(item.raisedAt).getTime() + SETTLE_AFTER_MS))
+      .where('created_at', '>', new Date(new Date(item.outAt).getTime() + SETTLE_AFTER_MS))
       .first('id');
     if (served) back.push(item.dedupeKey);
   }

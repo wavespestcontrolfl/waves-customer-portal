@@ -39,16 +39,21 @@ describeOrSkip('AI credit used up', () => {
     expect(bell).toMatchObject({ category: 'llm_cost', link: '/admin/agents' });
     expect(bell.title).toBe('System — check Claude spend, its free credit is used up');
 
-    await call(2); // was already running when the credit ended
-    await call(60, { billed_key: 'main' });
-    await call(60, { ok: false });
-    await call(60, { provider: 'openai' });
-    expect(await settleCreditOut(db, later(120))).toBe(0);
+    await call(362); // was already running when the credit ended
+    await call(420, { billed_key: 'main' });
+    await call(420, { ok: false });
+    await call(420, { provider: 'openai' });
+    expect(await settleCreditOut(db, later(430))).toBe(0);
 
-    await call(180);
-    await require('../services/llm-cost').runIntradayLlmCostCheck({ now: later(200), conn: db }); // the hourly job
-    expect(await settleCreditOut(db, later(260))).toBe(0);
-    expect(await raiseCreditOut('anthropic', { now: later(400) })).toMatchObject({ rang: true });
-    expect(await settleCreditOut(db, later(420))).toBe(0); // the call at 180 is older than this ring
+    await call(480);
+    expect(await raiseCreditOut('anthropic', { now: later(485) })).toMatchObject({ rang: false }); // back, then out again
+    expect(await settleCreditOut(db, later(500))).toBe(0);
+    expect(await bells()).toHaveLength(1);
+
+    await call(540);
+    await require('../services/llm-cost').runIntradayLlmCostCheck({ now: later(560), conn: db }); // the hourly job
+    expect(await settleCreditOut(db, later(580))).toBe(0);
+    expect(await raiseCreditOut('anthropic', { now: later(700) })).toMatchObject({ rang: true });
+    expect(await settleCreditOut(db, later(720))).toBe(0); // the call at 540 is older than this ring
   });
 });
