@@ -338,6 +338,10 @@ customer's message by this rule.
    `siteone-quotes-not-honored`, done-when `quotes_honored`; owner 2026-12-30): checked daily with the 6 AM price scan, it names every
    item SiteOne's newest invoice or newer signed-in price puts above the rep's quote, also after the quote ended. It rings when an item
    joins or its price moves, and closes by itself when none is left.
+   Saved prices that look wrong are one row (`server/services/price-scan/saved-prices.js`, `dedupeKey` `saved-prices-to-check`,
+   done-when `saved_prices_agree`; owner 2026-12-30): each day the price check compares every saved price with its store, and names the ones it
+   may not correct by itself: a change over 25%, a product that sets customer quotes, sold out, or not surely the same thing. It rings when an
+   item joins or its price moves, keeps an item that could not be read that day, and closes by itself when none is left.
    A standing backlog (overdue promises past five) is a count on its page, never a bell:
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a
    Claude window picks up by itself (an Intelligence Bar gap) goes to the Activity feed

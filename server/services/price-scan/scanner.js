@@ -133,7 +133,7 @@ async function scanProduct(product, vendors, deps = {}) {
       product,
     );
     if (!verdict.matched) {
-      skipped.push({ vendor: vendorLabel(vendor), reason: 'unverified', signals: verdict.signals, source_url: candidate.source_url });
+      skipped.push({ vendor: vendorLabel(vendor), reason: 'unverified', signals: verdict.signals, source_url: candidate.source_url, price: candidate.price });
       continue;
     }
     if (!hasProof(candidate)) {
@@ -213,6 +213,7 @@ async function runScanMany(specs, opts = {}) {
       }
     };
     for (const spec of specs || []) {
+      if (spec.pauseMs) await new Promise((resolve) => { setTimeout(resolve, spec.pauseMs); });
       try {
         const scan = await scanProduct(spec.product, spec.vendors, { fetchCandidate });
         results.push({ product: spec.product, scan });

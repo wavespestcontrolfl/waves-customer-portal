@@ -225,7 +225,7 @@ function noteLines(week, cleared = []) {
 /** Clears matched items and returns the Monday note's lines. */
 async function mondayNote({ conn = dbModule, now = new Date() } = {}) {
   const week = await loadWeek({ conn, now });
-  return noteLines(week, await clearMatched(week, { conn, now }));
+  return [...noteLines(week, await clearMatched(week, { conn, now })), ...await require('./saved-prices').savedPriceLines({ conn, now })];
 }
 
 module.exports = { loadWeek, listEntry, decide, clearMatched, mondayNote, noteLines, STATUSES };

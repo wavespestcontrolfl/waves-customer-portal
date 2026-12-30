@@ -3414,7 +3414,7 @@ function cogsResetFor(product, unitSizeOz) {
 // The stored pair is kept to four decimals in the row's own unit
 // (unit_normalized), so it is compared as stored, with one stored step of
 // slack for a writer that rounded the half the other way.
-const SELF_WRITTEN_SOURCES = new Set(['manual', 'manual_seed']);
+const SELF_WRITTEN_SOURCES = new Set(['manual', 'manual_seed', 'price_check']); // price_check: vendor-price-write.js, which stores the same pair
 const OTHER_DELIVERY_COLUMNS = ['shipping_cost', 'hazmat_fee_estimate', 'rebate_estimate'];
 const STORED_UNIT_STEP = 0.0001;
 // Tax exemption alone says nothing about shipping. Preserve all other checks,

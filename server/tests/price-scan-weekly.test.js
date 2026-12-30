@@ -406,6 +406,40 @@ test('the scheduled run checks the quoted prices every day, also when the scan i
   expect(tellBrokenQuotes).toHaveBeenCalledTimes(1);
 });
 
+describe('the saved prices, read again with the scan', () => {
+  const specs = [{ product: { id: '1', name: 'A' }, vendors: VENDORS, spend: 5000 }];
+  const again = { product: { name: 'B', savedRowId: 'row-1' }, vendors: VENDORS };
+  const cheaper = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price: 60, quantity: '78 oz', source_url: 'https://d/a' } } };
+  const failed = { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'fetch_error' }] };
+  const run = (scanMany, extra) => {
+    const hooks = { savedSpecs: jest.fn(async () => [again]), checkSavedPrices: jest.fn(async () => null), createDraft: jest.fn(async (_db, matches) => ({ id: 7, included_count: matches.length })) };
+    return runWeeklyScan({
+      db: {}, vendorByName: async () => ({ id: 's1', name: 'SiteOne' }), vendors: VENDORS, specs, pastAsks: { open: [], settled: [] },
+      scanMany, keepPrices: async () => 0, emailNote: async () => {}, attachLoginCredentials: async () => {}, ...hooks, ...extra,
+    }).then((result) => ({ result, ...hooks }));
+  };
+
+  test('they are read in the same scan and compared, and are never an ask or a failed scan', async () => {
+    const scanMany = jest.fn(async (list) => list.map(({ product }) => ({ product, scan: product.savedRowId ? failed : cheaper })));
+    const { result, checkSavedPrices, createDraft } = await run(scanMany);
+    expect(scanMany.mock.calls[0][0].map(({ product }) => product.name)).toEqual(['A', 'B']);
+    expect(checkSavedPrices.mock.calls[0][1].map(({ product }) => product.name)).toEqual(['A', 'B']);
+    expect(createDraft.mock.calls[0][1].map(({ product }) => product)).toEqual(['A']);
+    expect(result).toMatchObject({ ok: true, evaluated: 1, scanned: 1 });
+  });
+
+  test('a scan that cannot run still checks what needs no page', async () => {
+    const { checkSavedPrices } = await run(async () => { throw new Error('browserType.launch: Executable gone'); });
+    expect(checkSavedPrices).toHaveBeenCalledWith({}, []);
+  });
+
+  test('a scan by hand reads none of them again', async () => {
+    const scanMany = jest.fn(async (list) => list.map(({ product }) => ({ product, scan: cheaper })));
+    await run(scanMany, { savedSpecs: undefined, checkSavedPrices: undefined });
+    expect(scanMany.mock.calls[0][0]).toHaveLength(1);
+  });
+});
+
 describe('the Monday note', () => {
   const product = { id: '1', name: 'A' };
   const specs = [{ product, vendors: VENDORS, spend: 5000 }];

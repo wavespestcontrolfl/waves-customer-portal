@@ -56,7 +56,12 @@ function scheduledRun(now = new Date()) {
   const { hour } = etParts(now);
   const day = hour < RUN_HOUR ? addETDays(now, -1) : now;
   // The quoted prices are checked by the scheduled run only: a scan started by hand is for new prices.
-  return { day, monday: etParts(day).dayOfWeek === 1, tellBrokenQuotes: require('./quote-alert').tellBrokenQuotes, searchShopping };
+  const { savedSpecs, checkSavedPrices } = require('./saved-prices');
+  return {
+    day, monday: etParts(day).dayOfWeek === 1, tellBrokenQuotes: require('./quote-alert').tellBrokenQuotes, searchShopping,
+    savedSpecs: (db, vendors) => savedSpecs(db, vendors, { isOnHost }),
+    checkSavedPrices: (db, found) => checkSavedPrices({ conn: db, found }),
+  };
 }
 
 // Everything we bought from SiteOne and its approved generics, looked up on Google Shopping (shopping.js). Last, so they only
@@ -502,7 +507,7 @@ function throwIfScanFailed(result) {
 
 // Run one scan. Returns a summary; never throws. deps are injectable for tests:
 //   { db, scanMany, createDraft, keepPrices, selectSpecs, scrapableVendors, vendorByName, specs,
-//     genericSpecs, vendors, pastAsks, limit, selectOnly, day, monday, tellBrokenQuotes, searchShopping }   (day, monday: scheduledRun)
+//     genericSpecs, vendors, pastAsks, limit, selectOnly, day, monday, tellBrokenQuotes, searchShopping, savedSpecs, checkSavedPrices }   (day, monday: scheduledRun)
 async function runWeeklyScan(opts = {}) {
   const db = opts.db || dbModule;
   const scanMany = opts.scanMany || runScanMany;
@@ -609,18 +614,21 @@ async function noteAlone(db, opts) {
 async function whatWasFound(db, results, opts) {
   const { productsMatched, verifiedTotal, vendors: vendorBreakdown } = tallyBreakdown(results);
   const pricesKept = await (opts.keepPrices || keepPrices)(results, { conn: db });
+  await opts.checkSavedPrices?.(db, results);
   await opts.searchShopping?.(db, results.map(({ product }) => product).filter((product) => product?.isGeneric));
   return { productsMatched, verifiedTotal, vendorBreakdown, pricesKept };
 }
 
 async function scanAndStage({ db, scanMany, create, specs, genericSpecs, vendors, opts, interrupt }) {
   // Decrypt + attach login credentials for any login-adapter vendors (Veseris account pricing).
-  await (opts.attachLoginCredentials || attachLoginCredentials)(db, [...specs, ...genericSpecs], opts);
+  const savedAgain = await opts.savedSpecs?.(db, vendors) || [];
+  await (opts.attachLoginCredentials || attachLoginCredentials)(db, [...specs, ...genericSpecs, ...savedAgain], opts);
 
   let found;
   try {
-    found = await scanMany([...specs, ...genericSpecs], { headless: true });
+    found = await scanMany([...specs, ...genericSpecs, ...savedAgain], { headless: true });
   } catch (err) {
+    await opts.checkSavedPrices?.(db, []); // SiteOne's are read without this browser
     if (interrupt.signal) {
       logger.error(`[price-scan] scan interrupted by ${interrupt.signal}: ${err.message}`);
       return { ok: false, reason: 'interrupted', signal: interrupt.signal, evaluated: specs.length, error: err.message };
@@ -632,7 +640,7 @@ async function scanAndStage({ db, scanMany, create, specs, genericSpecs, vendors
       : { ok: false, reason, evaluated: specs.length };
   }
 
-  const results = found.filter(({ product }) => !product?.isGeneric);
+  const results = found.filter(({ product }) => !product?.isGeneric && !product?.savedRowId); // a page read again is no ask
   const summary = { evaluated: specs.length, generics: genericSpecs.length, scanned: 0, opportunities: 0, errors: 0, duplicates: 0 };
   const matches = [];
   const spendOf = new Map(specs.map((spec) => [spec.product.name, spec.spend]));

@@ -95,11 +95,18 @@ function withReading(row, reading, lookup) {
   return { ...row, ...sticker, normalized_unit_price: null, price_per_oz: null, landed_unit_price: null, landed_cost: null, tax_rate: null };
 }
 
-// Puts the newest signed-in reading on SiteOne's rows. Every other store's row stays as it is.
-async function siteOneReader(catalog, { conn, now }) {
+// The newest signed-in reading of a SiteOne row, and what isSameItem needs to know a listing by.
+async function siteOneReadings(catalog, { conn, now }) {
   const [readings, listingKeys] = await Promise.all([newestByItem(conn, 'account', etDateString(now), { answered: true }), loadListingKeys(conn, now)]);
-  const lookup = { catalog, listingKeys, byId: new Map(catalog.products.map((product) => [product.id, product])) };
-  const readingOf = (row) => (String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null);
+  return {
+    lookup: { catalog, listingKeys, byId: new Map(catalog.products.map((product) => [product.id, product])) },
+    readingOf: (row) => (String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null),
+  };
+}
+
+// Puts the newest signed-in reading on SiteOne's rows. Every other store's row stays as it is.
+async function siteOneReader(catalog, options) {
+  const { readingOf, lookup } = await siteOneReadings(catalog, options);
   return (row) => withReading(row, readingOf(row), lookup);
 }
 
@@ -287,4 +294,4 @@ async function findPrices({ q = '', id = null }, { conn = dbModule, now = new Da
   };
 }
 
-module.exports = { findPrices, loadAllPrices, loadListedPrices, siteOneReader, rankOffers, brandPriceOf, isProven, isComparable, isCheaper }; // generic-check.js asks the same of every pair
+module.exports = { findPrices, loadAllPrices, loadListedPrices, siteOneReader, siteOneReadings, isSameItem, isSameSize, otherSeller, rankOffers, brandPriceOf, isProven, isComparable, isCheaper }; // generic-check.js asks the same of every pair

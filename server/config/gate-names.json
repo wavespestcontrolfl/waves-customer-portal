@@ -659,6 +659,7 @@
   "GATE_PREVISIT_CARD_SWEEP": ["Catch-up card request before visits", "Texts, and sometimes emails, one-time customers never asked before to save a card or set up autopay before a visit."],
   "GATE_PRICE_SCAN": ["Daily vendor price check", "Checks vendor websites for prices each day and drafts a price match request for review, without sending it."],
   "GATE_PRICE_SCAN_NEW_PRODUCTS": ["Cheaper products we do not carry", "Looks for products with the same ingredients and strength as what we buy, and names the cheaper ones in the Monday note."],
+  "GATE_PRICE_CORRECTIONS": ["Correct saved prices", "Changes a saved price in Inventory when the store shows the same item at a new price."],
   "GATE_PRICE_SCAN_SHOPPING": ["Google Shopping in the price check", "Looks up what we buy on Google Shopping every day, for about $7 a month at most."],
   "GATE_PROACTIVE_LINETYPE_LOOKUP": ["Landline check before first text", "Pays to check whether a new number is a landline before the first text, and stops texting landlines."],
   "GATE_PROMISE_CHASER_BELL": ["Caller chasing a promise alert", "Alerts the office when someone calls back about something promised on an earlier call that was not booked."],
