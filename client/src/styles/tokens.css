@@ -165,5 +165,7 @@
       animation: slider-fade linear both;
       animation-timeline: scroll(self inline);
     }
+    /* The mask would also cut off the keyboard focus ring. */
+    html.admin-app .u-edge-fade:focus-visible { -webkit-mask-image: none; mask-image: none; }
   }
 }
