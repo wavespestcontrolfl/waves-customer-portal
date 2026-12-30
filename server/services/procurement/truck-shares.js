@@ -23,12 +23,13 @@ function shareCompany(needs) {
  * Two trucks (owner 2026-12-30): each list takes from its own truck first. What is on order, and stock nobody has said which
  * truck got (as far as the total has it over what the trucks were counted at, which may be that same delivery), then goes out
  * once, in order. A list with no truck takes what the trucks have over. What a truck has over is
- * offered to a list that is still short, never promised twice. `splits`: truck-split.js splitOf().
+ * offered to a list that is still short, never promised twice, and less what a truck below zero used that it did not have. `splits`: truck-split.js splitOf().
  */
 function shareTrucks(needs, splits) {
   const loose = ({ onHand }, { trucks, unnamed }) => Math.min(unnamed, Math.max(0, trucks.reduce((left, { amount }) => exact(left - (amount ?? 0)), onHand ?? 0)));
   const stock = new Map(needs.map(({ pid, product }) => [pid, {
     noTruck: { left: loose(product, splits.get(pid)) }, onOrder: { left: product.onOrder },
+    owed: splits.get(pid).trucks.reduce((sum, { raw }) => (raw < 0 ? exact(sum - raw) : sum), 0),
     trucks: splits.get(pid).trucks.map(({ technicianId, name, amount }) => ({ technicianId, name, left: amount ?? 0 })),
   }]));
   const draw = (need, from) => {
@@ -44,6 +45,14 @@ function shareTrucks(needs, splits) {
     const [own = { left: 0 }] = ownOf(need);
     Object.assign(need, { take: 0, onHand: own.left, truck: own.name ?? null, companyNeed: companyNeed.get(need.pid) });
     draw(need, own);
+  }
+  for (const { owed, trucks } of stock.values()) {
+    let rest = owed;
+    for (const truck of trucks) {
+      const taken = Math.min(truck.left, rest);
+      truck.left = exact(truck.left - taken);
+      rest = exact(rest - taken);
+    }
   }
   for (const need of needs) for (const part of ['noTruck', 'onOrder']) need[part] = draw(need, stock.get(need.pid)[part]);
   for (const need of needs.filter(({ truck }) => !truck)) {

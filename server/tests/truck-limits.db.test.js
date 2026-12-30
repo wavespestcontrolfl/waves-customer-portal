@@ -104,6 +104,14 @@ postgres('each truck on its own', () => {
     expect((await withOwnStock(alex, [await row()], trx))[0].inventory_on_hand).toBe(0); // counted there: none
   });
 
+  test("an empty truck reads low in the close-out picker while the company still has some", async () => {
+    await start(0);
+    const { withStockSigns } = require('../services/truck-limits');
+    const signs = async (id) => (await withStockSigns(id, [await row()], trx)).map((r) => [r.inventory_on_hand, r.low_stock_threshold])[0];
+    expect(await signs(alex)).toEqual([0.0001, 0.0001]);
+    expect(await signs(sam)).toEqual([148, 0]);
+  });
+
   test('a visit finished since the visits were read does not make its truck low', async () => {
     await start(40);
     booked({ [alex]: { need: 30, held: 40 } });
@@ -118,6 +126,8 @@ postgres('each truck on its own', () => {
     await trx('products_catalog').where({ id: product }).update({ inventory_unit: 'gal', inventory_on_hand: 148 / 128 });
     mockHeld.outlook = new Map([[product, { unit: 'fl_oz', byTechnician: { [alex]: { need: 128, held: 64 } } }]]);
     expect((await marks())[1]).toMatchObject({ amount: 0.5, lowAt: 1, low: true });
+    await trx('truck_stock_limits').insert({ technician_id: alex, product_id: product, low_at: 0, unit: 'fl_oz' });
+    expect((await marks())[1]).toMatchObject({ amount: 0.5, typedLowAt: 0, lowAt: 0, low: false }); // zero, as the office typed it
   });
 
   test('the office types a mark over the suggested one, and clears it again', async () => {

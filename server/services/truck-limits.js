@@ -9,7 +9,8 @@ const { currentStockOutlook } = require('./procurement/stock-outlook');
 const { convertInventoryQuantity, normalizeInventoryUnit } = require('./inventory-units');
 
 const refuse = (message) => Object.assign(new Error(message), { statusCode: 400, code: 'invalid_truck_limit', isOperational: true });
-const inStockUnit = (quantity, unit, product) => (normalizeInventoryUnit(unit) === normalizeInventoryUnit(product.inventory_unit)
+// None is none in any unit; the conversion has no answer for it.
+const inStockUnit = (quantity, unit, product) => (Number(quantity) === 0 || normalizeInventoryUnit(unit) === normalizeInventoryUnit(product.inventory_unit)
   ? Number(quantity) : convertInventoryQuantity(Number(quantity), unit, product.inventory_unit));
 
 async function typedMarks(conn, products) {
@@ -74,13 +75,14 @@ async function withOwnStock(technicianId, products, conn = db) {
 /**
  * Catalog rows for the close-out forms, which hold what /complete would refuse: with two trucks a technician's amount is their
  * own truck's, 0 only when the company has none (then /complete refuses), and low by their own truck. One the company still has
- * and their truck does not is a trace above 0, so the forms neither hold it nor prefer it. No form shows the amount.
+ * and their truck does not is a trace above 0, so the forms neither hold it nor prefer it, and an empty truck reads low. No form shows the amount.
  */
 const TRACE = 0.0001;
 async function withStockSigns(technicianId, products, conn = db) {
   const own = await ownTruck(technicianId, products, conn);
   const sign = ({ id, inventory_on_hand: onHand }) => (onHand == null ? null : Number(onHand) > 0 ? own.get(id).amount || TRACE : 0);
-  return own ? products.map((product) => ({ ...product, inventory_on_hand: sign(product), low_stock_threshold: own.get(product.id).low ? sign(product) : 0 })) : products;
+  const isLow = ({ low, amount }) => low || amount === 0;
+  return own ? products.map((product) => ({ ...product, inventory_on_hand: sign(product), low_stock_threshold: isLow(own.get(product.id)) ? sign(product) : 0 })) : products;
 }
 
 /** What a close-out form is sent, its products read by withStockSigns when a technician opened it. `context`: anything with `products`. */

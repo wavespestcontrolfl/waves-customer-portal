@@ -233,6 +233,14 @@ describe('demand per technician', () => {
     expect(short.items).toMatchObject([{ needQty: 50, shortQty: 50, onOrder: 0 }]);
   });
 
+  test('two trucks: what a truck below zero used is not offered as spare on the other', () => {
+    const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 0, raw: -10 }, { technicianId: 'b', name: 'Blake', amount: 30, raw: 30 }] }]]);
+    const groups = new Map([['a', group([['p1', demand(50)]])], ['b', group([['p1', demand(10)]])]]);
+    const built = planGroups({ groups, products: new Map([['p1', plan({ onHand: 20 })]]), techs, trucks });
+    expect(built.get('a').items[0].move).toMatchObject({ from: 'Blake', spare: 10, quantity: 10 });
+    expect(built.get('b').covered).toHaveLength(1);
+  });
+
   test('two trucks: the cart, short on two lists, says all there is and all that is needed', () => {
     const { suggestedItems, noteOf } = require('../services/procurement/order-cart');
     const trucks = new Map([['p1', { unnamed: 0, trucks: [{ technicianId: 'a', name: 'Alex', amount: 100 }, { technicianId: 'b', name: 'Blake', amount: 0 }] }]]);
