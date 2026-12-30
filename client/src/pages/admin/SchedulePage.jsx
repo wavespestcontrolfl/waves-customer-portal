@@ -12124,7 +12124,7 @@ export function CompletionPanel({
   const reentrySeedsRef = useRef(null);
   // Dirty per side = the tech moved the stepper off its seed (or a restored
   // draft carries a moved value). Only dirty sides post — see the body build.
-  const reentryExtDirty = !outsideOnceDry(reentrySeeds) && reentryMoved(reentryExtMinutes, reentrySeeds?.exteriorMinutes);
+  const reentryExtDirty = reentryMoved(reentryExtMinutes, reentrySeeds?.exteriorMinutes);
   const reentryIntDirty = reentryMoved(reentryIntMinutes, reentrySeeds?.interiorMinutes);
   const stepReentryMinutes = (setter) => (delta) =>
     setter((cur) => Math.min(1440, Math.max(0, (cur ?? 0) + delta)));
@@ -21243,7 +21243,7 @@ export function CompletionPanel({
                   {[
                     reentrySeeds.exteriorMinutes > 0 && {
                       key: "exterior",
-                      label: "Outside", byLabel: outsideOnceDry(reentrySeeds),
+                      label: "Outside", byLabel: outsideOnceDry(reentrySeeds, reentryExtMinutes),
                       value: reentryExtMinutes ?? reentrySeeds.exteriorMinutes,
                       step: 5,
                       onStep: stepReentryExt,
@@ -23294,7 +23294,7 @@ export function CompletionPanel({
               {[
                 reentrySeeds.exteriorMinutes > 0 && {
                   key: "exterior",
-                  label: "Outside", byLabel: outsideOnceDry(reentrySeeds),
+                  label: "Outside", byLabel: outsideOnceDry(reentrySeeds, reentryExtMinutes),
                   value: reentryExtMinutes ?? reentrySeeds.exteriorMinutes,
                   step: 5,
                   onStep: stepReentryExt,

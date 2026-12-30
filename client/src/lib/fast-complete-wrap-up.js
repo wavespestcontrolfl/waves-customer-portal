@@ -115,12 +115,13 @@ function timingFields(timing, omitAutoTiming) {
   return { reviewTiming: timing.reviewTiming, reviewDelayMinutes: reviewDelayMinutesOf(timing), reviewScheduledFor: reviewScheduledForOf(timing) };
 }
 
-// Off lawn, only the outside follows the labels, and only when every one says until dry (reentry-label-seed.js).
-export const outsideOnceDry = (seeds) => seeds?.labelTime === 'Once dry';
+// Off lawn, only the outside follows the labels, and only when every one says until dry (reentry-label-seed.js). Minutes a
+// person set win: they stay on the screen with their buttons, and post.
+export const outsideOnceDry = (seeds, ext) => seeds?.labelTime === 'Once dry' && !reentryMoved(ext, seeds.exteriorMinutes);
 
 function reentryFields({ ext, int, seeds }) {
   return {
-    ...(!outsideOnceDry(seeds) && reentryMoved(ext, seeds?.exteriorMinutes) ? { reentryExteriorMinutes: ext } : {}),
+    ...(reentryMoved(ext, seeds?.exteriorMinutes) ? { reentryExteriorMinutes: ext } : {}),
     ...(reentryMoved(int, seeds?.interiorMinutes) ? { reentryInteriorMinutes: int } : {}),
   };
 }

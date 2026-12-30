@@ -23,6 +23,7 @@ let planWarnings;
 let delayFlags;
 let flagResolvers;
 let reentryDefaultsFromEvidence;
+let reentryLabel;
 let completionActions;
 let actionsGate;
 let failActions;
@@ -30,6 +31,7 @@ let propertyAreas;
 beforeEach(async () => {
   propertyAreas = null;
   reentryDefaultsFromEvidence = false;
+  reentryLabel = {};
   delayFlags = false;
   flagResolvers = [];
   completionActions = { actions: [] };
@@ -90,7 +92,7 @@ beforeEach(async () => {
     }
     if (url.includes('property-map')) data = { available: false, stationsLoaded: true };
     if (reentryDefaultsFromEvidence && url.includes('reentry-defaults')) data = url.includes('applicationsRecorded=1')
-      ? { exteriorMinutes: 30, interiorMinutes: 120 } : { exteriorMinutes: 0, interiorMinutes: 0 };
+      ? { exteriorMinutes: 30, interiorMinutes: 120, ...reentryLabel } : { exteriorMinutes: 0, interiorMinutes: 0 };
     return { ok: true, json: async () => data };
   }));
   await refetchFlags();
@@ -244,6 +246,24 @@ it.each([
   expect(submit.mock.calls[0][1].protocolActionScopesCompleted).toContainEqual({
     label, scope: 'interior', treatmentApplied: true, ...dryingEvidence,
   });
+});
+
+it.each([[false], [true]])('outside shows Once dry with no buttons when the labels say so, else its minutes post: set by hand=%s', async (setByHand) => {
+  reentryDefaultsFromEvidence = true;
+  if (!setByHand) reentryLabel = { labelTime: 'Once dry' };
+  completionActions = integrityActionList({ label: 'Sprayed the perimeter.', scope: 'exterior', treatmentApplied: true });
+  mountIntegrity();
+  await screen.findByRole('option', { name: 'Sprayed the perimeter.' });
+  fireEvent.change(screen.getByLabelText('Add protocol action'), { target: { value: 'integrity-action' } });
+  if (setByHand) {
+    fireEvent.click(await screen.findByRole('button', { name: 'Increase Outside by 5 minutes' }));
+  } else {
+    expect(await screen.findByText('Once dry')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Increase Outside by 5 minutes' })).toBeNull();
+  }
+  fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  expect(submit.mock.calls[0][1].reentryExteriorMinutes).toBe(setByHand ? 35 : undefined);
 });
 
 it('withdraws spray evidence when a marker-backed application is no longer active', async () => {

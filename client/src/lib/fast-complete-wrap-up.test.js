@@ -6,6 +6,7 @@ import {
   exclusionQuoteHref,
   isRodentInspectionVisit,
   isVisit1RodentTrapping,
+  outsideOnceDry,
   previewRecheckWanted,
   reentrySeedsFrom,
   reviewTimeMissingProblem,
@@ -181,4 +182,11 @@ describe('wrapUpFooterStatus', () => {
       composer: { reviewCustomNote: 'Swept webs', reviewDelayDays: '', reviewChannel: '', reviewFollowupCount: '', followups: [{ id: 'f1', delayDays: '7', text: 'Checking in.' }] },
     })).notes).toEqual(['Estimate: Lawn Care', '1 follow-up text queued', 'Custom review text']);
   });
+});
+
+test('outside is once dry from the labels only while nobody set its minutes', () => {
+  const seeds = { exteriorMinutes: 30, interiorMinutes: 120, labelTime: 'Once dry' };
+  expect([null, 30, 45].map((ext) => outsideOnceDry(seeds, ext))).toEqual([true, true, false]);
+  expect(outsideOnceDry({ ...seeds, labelTime: '30 minutes' }, 30)).toBe(false);
+  expect(outsideOnceDry(null, null)).toBe(false);
 });

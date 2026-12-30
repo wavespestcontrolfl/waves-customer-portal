@@ -326,7 +326,7 @@ function ReentryBlock({ stepper }) {
   return (
     <div className="tech-wrapup-block">
       <span className="tech-product-editor-label">Re-entry</span>
-      {seeds.exteriorMinutes > 0 && (outsideOnceDry(seeds)
+      {seeds.exteriorMinutes > 0 && (outsideOnceDry(seeds, stepper.ext)
         ? <LabelTimeRow label="Outside" time={seeds.labelTime} />
         : <ReentryRow label="Outside" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} onStep={stepper.stepExt} />)}
       {seeds.interiorMinutes > 0 && (
