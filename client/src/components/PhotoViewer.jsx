@@ -4,7 +4,9 @@ import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import useModalFocus from '../hooks/useModalFocus';
 
 // One picture over the whole screen. A tap anywhere, Close or Escape goes back.
-export default function PhotoViewer({ src, alt, onClose }) {
+// `paper`: a shop picture, whose own white is then the whole screen's.
+export default function PhotoViewer({ src, alt, onClose, paper = false }) {
+  const colors = paper ? 'bg-white text-zinc-900' : 'bg-black text-white';
   const dialogRef = useModalFocus(true, onClose);
   useLockBodyScroll(true);
   return createPortal(
@@ -15,7 +17,7 @@ export default function PhotoViewer({ src, alt, onClose }) {
       aria-label={alt}
       // A tap here must not also reach the row under it: React sends it up through the portal.
       onClick={(event) => { event.stopPropagation(); onClose(); }}
-      className="bg-black text-white"
+      className={colors}
       style={{
         position: 'fixed', inset: 0, zIndex: 1200,
         display: 'flex', flexDirection: 'column', gap: 12,
@@ -26,7 +28,7 @@ export default function PhotoViewer({ src, alt, onClose }) {
         type="button"
         onClick={onClose}
         aria-label="Close"
-        className="border border-white/40 bg-black text-white"
+        className={`border ${paper ? 'border-zinc-300' : 'border-white/40'} ${colors}`}
         style={{ alignSelf: 'flex-end', display: 'grid', placeItems: 'center', flexShrink: 0, width: 48, height: 48, padding: 0, borderRadius: 12, cursor: 'pointer' }}
       >
         <X size={20} aria-hidden />

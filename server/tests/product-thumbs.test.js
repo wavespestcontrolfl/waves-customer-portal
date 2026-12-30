@@ -1,6 +1,7 @@
 // The starter pictures: a catalog name gets its own product's picture or none, never another formulation's.
 const fs = require('fs');
 const path = require('path');
+const sharp = require('sharp');
 const { buyListPicture, largeProductPicture, productThumb } = require('../services/product-thumbs');
 
 const DIR = path.join(__dirname, '..', 'assets', 'product-thumbs');
@@ -478,4 +479,28 @@ test('every line loaded on the Buy list has a picture', () => {
   expect(names.filter((name) => !buyListPicture(name))).toEqual([]);
   // A stand-in is for that list alone: the catalog shows a product's own picture or none.
   expect(productThumb('Rain jacket')).toBeNull();
+});
+
+// Owner 2026-12-30: the page's color shows behind a product, never a white box. These six are a sheet of paper or a printed label.
+const PAPER = ['lesco-20-0-0-crn-plus-micros', 'lesco-6-0-0-liquid', 'lesco-chelated-am', 'termidor-foam-label', 'termidor-sc-label', 'wdo-inspection-notice-sticker'];
+
+async function whiteEdge(file) {
+  const { data: px, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width: w, height: h } = info;
+  let white = 0;
+  let all = 0;
+  for (let i = 0; i < w * h; i += 1) {
+    const x = i % w;
+    const y = (i - x) / w;
+    if (x > 0 && x < w - 1 && y > 0 && y < h - 1) continue;
+    all += 1;
+    if (px[i * 4 + 3] > 200 && Math.min(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]) >= 243) white += 1;
+  }
+  return white / all;
+}
+
+test('every picture has its white background cut out', async () => {
+  const ids = fs.readdirSync(DIR).filter((file) => file.endsWith('.webp')).map((file) => file.slice(0, -5)).filter((id) => !PAPER.includes(id));
+  const edges = await Promise.all(ids.map(async (id) => [id, await whiteEdge(path.join(DIR, `${id}.webp`))]));
+  expect(edges.filter(([, white]) => white > 0.1).map(([id]) => id)).toEqual([]);
 });

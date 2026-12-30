@@ -64,3 +64,13 @@ test('enlarging asks for the large picture and shows the small one until it come
   await act(async () => {});
   expect(shown()).toBe(small);
 });
+
+test('nothing white is drawn behind a product, and it opens on white like its large picture', () => {
+  render(<ProductPhoto url="https://signed.example/a" size={40} enlarge="Arena 50 WDG" />);
+  const thumb = screen.getByRole('button', { name: 'Enlarge picture of Arena 50 WDG' });
+  const picture = thumb.querySelector('img');
+  expect(picture).toHaveProperty('style.background', '');
+  expect(picture.className).toContain('product-photo');
+  fireEvent.click(thumb);
+  expect(screen.getByRole('dialog', { name: 'Arena 50 WDG' }).className).toContain('bg-white');
+});
