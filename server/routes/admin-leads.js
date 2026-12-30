@@ -1423,6 +1423,7 @@ router.put('/:id', async (req, res, next) => {
 
     // Existing best-effort funnel settlement runs after the atomic lead/history write.
     if (updates.status && updates.status !== previousStatus) {
+      if (updates.status === 'duplicate') void require('../services/ai-incidents/people-corrections').recordRepeatedLead({ lead: responseLead, by: req.technicianId });
       if (updates.status === 'won') await leadAttribution.settleWonFunnelRow(req.params.id, responseLead.customer_id || null);
       else await bridgeLeadFunnelStage(req.params.id, updates.status);
     }

@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 /** "Waiting" in Agents, for the owner, in one place (owner 2026-12-30): the changes Claude asked for (nothing runs until the button
- * on its card), what chats promised to check (agents/AgentChecks.jsx), Right or Wrong questions and audits that found a problem
+ * on its card) and the fixes it suggests, what chats promised to check (agents/AgentChecks.jsx), Right or Wrong questions and audits that found a problem
  * (agents/AgentBoard.jsx). Every row looks the same and opens the same card. */
 import { useState } from "react";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
@@ -10,7 +10,7 @@ import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
 import { AllDone, promiseItem, RowList, useAgentChecks, when } from "./agents/AgentChecks";
-import { AnswerCard, auditItem, questionItem, useAgentBoard } from "./agents/AgentBoard";
+import { AnswerCard, auditItem, fixItem, questionItem, useAgentBoard } from "./agents/AgentBoard";
 
 // A row with no card to open shows all of its words.
 function Row({ item, busy, onReview }) {
@@ -20,7 +20,7 @@ function Row({ item, busy, onReview }) {
         <span className="block text-16 font-medium text-ink-primary [overflow-wrap:anywhere]">{item.title}</span>
         {item.fact && <span className={`mt-1 text-14 [overflow-wrap:anywhere] ${onReview ? "line-clamp-2" : "block whitespace-pre-wrap"} ${item.late ? "text-alert-fg" : "text-ink-secondary"}`}>{item.fact}</span>}
       </span>
-      {onReview && <Button className="shrink-0" loading={busy === item.id} disabled={Boolean(busy)} aria-label={`Review: ${item.title}`} onClick={() => onReview(item)}>Review</Button>}
+      {onReview && <Button className="shrink-0" loading={busy === item.id} disabled={Boolean(busy) || item.held} aria-label={`Review: ${item.title}`} onClick={() => onReview(item)}>Review</Button>}
     </li>
   );
 }
@@ -74,10 +74,11 @@ const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(check
 const answeredItem = (check) => ({ id: check.id, title: check.what, fact: check.answer });
 const without = (id, key = "id") => (list) => list.filter((one) => one[key] !== id);
 
-// `items` have a Review button; `quiet` ones are only read.
+// `items` have a Review button; `quiet` ones are only read. A suggested fix comes from the board, so it is `held` until that answers.
 function sectionsOf({ requests, checks, board }) {
   return [
-    { title: "Approvals", read: requests, items: requests.value || [] },
+    { title: "Approvals", read: requests, items: [...(requests.value || []), ...(board.value?.fixes || []).map((fix) => ({ ...fixItem(fix), held: !board.known }))],
+      leave: (id) => board.change((was) => ({ ...was, fixes: without(id, "key")(was.fixes) })) },
     { title: "Promises", read: checks, items: (checks.value?.needsYou || []).map(promiseItem), quiet: (checks.value?.waiting || []).map(comingUp),
       leave: (id) => checks.change((was) => ({ ...was, needsYou: without(id)(was.needsYou) })) },
     { title: "Questions", read: board, items: (board.value?.questions || []).map(questionItem),
@@ -123,7 +124,7 @@ export default function ApprovalsPage() {
   const [open, setOpen] = useState(null);
   const [busy, setBusy] = useState("");
   const sections = sectionsOf({ requests, checks, board });
-  const next = open && nextAfter(sections.flatMap(({ read, items }) => (read.known ? items : [])), open.item);
+  const next = open && nextAfter(sections.flatMap(({ read, items }) => (read.known ? items.filter(({ held }) => !held) : [])), open.item);
 
   // A card ends after 10 minutes. One that ended is made again at the tap, from the records as they are now.
   const review = async (item) => {

@@ -4973,6 +4973,7 @@ const customerUpdateHandler = async (req, res, next) => {
       changed.splice(0, changed.length, ...Object.keys(updates).filter((field) => committedBefore[field] !== committedAfter[field]));
       // What this save itself changed, for services/tech-customer-contact.js.
       req.committedSave = { before: committedBefore, after: committedAfter };
+      void require('../services/ai-incidents/people-corrections').recordCustomerFix({ ...req.committedSave, by: req.technicianId });
       if (emailSync?.heldNewsletterResume) {
         // Deferred held-newsletter DOI (2026-07-30 lane) — execute now that
         // the edit committed. Fire-and-forget WITH an owner (Codex #3084

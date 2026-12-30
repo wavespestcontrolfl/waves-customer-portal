@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
-/** Questions and audits in Agents, Waiting (owner "Yes" 2026-12-30): what the AI saved from a call that may be a mix-up, for the
- * owner to say Right or Wrong, and audits that found a problem. GET /admin/agents/board (server/services/agent-board.js). A tap is
- * only saved: it changes no record. */
+/** Suggested fixes, questions and audits in Agents, Waiting (owner "Yes" 2026-12-30): what the AI saved from a call that may be a mix-up, for the
+ * owner to say Right or Wrong, and audits that found a problem. GET /admin/agents/board (server/services/agent-board.js). A tap
+ * changes no record. */
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { PlainQuestion } from "../../../components/admin/PlainActionCard";
@@ -24,6 +24,9 @@ const boardItem = (item, fact, plain, answers) => ({
 });
 
 export const questionItem = (item) => boardItem(item, item.fact, { place: item.place, rows: item.rows }, [["right", "Right"], ["wrong", "Wrong"]]);
+
+// A fix Claude built and tested. Approve lets a chat ship it; Drop ends it.
+export const fixItem = (item) => boardItem(item, item.fact, { from: item.from, to: item.to, rows: item.rows }, [["yes", "Approve"], ["no", "Drop", "ghost"]]);
 
 export function auditItem(item) {
   const fact = [item.fact, item.at && when(item.at)].filter(Boolean).join(" ");
@@ -54,8 +57,8 @@ export function AnswerCard({ item, onAnswered }) {
       <PlainQuestion plain={item.plain} />
       {failed && <ActionFeedback error>{failed}</ActionFeedback>}
       <div className="flex flex-wrap gap-2">
-        {item.answers.map(([answer, label]) => (
-          <Button key={answer} loading={busy === answer} disabled={Boolean(busy)} onClick={() => say(answer)}>{label}</Button>
+        {item.answers.map(([answer, label, variant]) => (
+          <Button key={answer} variant={variant} loading={busy === answer} disabled={Boolean(busy)} onClick={() => say(answer)}>{label}</Button>
         ))}
       </div>
       {item.link && <CardLink link={item.link} />}

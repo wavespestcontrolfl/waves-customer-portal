@@ -107,6 +107,7 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await say(key, 'wrong')).toBe(true);
     expect(await conn('agent_board_answers').where({ technician_id: owner })).toEqual([expect.objectContaining({ item_key: key, kind: 'repeated_leads', answer: 'wrong', refs: { lead_ids: ids } })]);
     expect(await conn('leads').whereIn('id', ids).orderBy('id')).toEqual(before);
+    expect(await conn('ai_incidents').where({ evidence_type: 'owner_answer' }).pluck('incident_key')).toEqual([`lead:${ids[1]}`]);
     expect(await mine('repeated_leads')).toEqual([]);
     expect(await say(key, 'right')).toBe(false);
   });

@@ -184,3 +184,18 @@ test('the last copy shows at once, and nothing in it can be tapped until the ser
   await waitFor(() => expect(review).toBeEnabled());
   localStorage.clear();
 });
+
+test('a suggested fix sits under Approvals; Approve is saved for that commit and Drop is the quiet button', async () => {
+  const fix = { key: 'fix:1:abc', kind: 'fix', title: 'Stop making a second lead for one caller?', fact: '5 mistakes', from: 'A new lead for every call', to: 'The call goes on the open lead', rows: [{ label: 'Old mistakes it now gets right', value: '5 of 5' }] };
+  serve([item(1)], {}, [], { fixes: [fix], questions: [], audits: [] });
+  page();
+  expect((await screen.findAllByRole('heading', { level: 2 })).map((title) => title.textContent)).toEqual(['Approvals']);
+  await press(`Review: ${fix.title}`);
+  expect(screen.getByText('The call goes on the open lead')).toBeInTheDocument();
+  expect(screen.getByText('5 of 5')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Drop' })).toHaveClass('ui-btn-ghost');
+  await press('Approve');
+  expect(await screen.findByRole('button', { name: 'Do it' })).toBeInTheDocument();
+  expect(screen.queryByText(fix.title)).not.toBeInTheDocument();
+  expect(sent()).toEqual([['answer', { key: 'fix:1:abc', answer: 'yes' }]]);
+});

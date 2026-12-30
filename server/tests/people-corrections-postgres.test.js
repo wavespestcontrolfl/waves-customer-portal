@@ -1,0 +1,86 @@
+/** What people correct about a call's records reaches the correction loop, on real Postgres. Needs DATABASE_URL. Made-up people only. */
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const SKIP = !process.env.DATABASE_URL;
+
+(SKIP ? describe.skip : describe)('people correcting what a call saved', () => {
+  const db = require('../models/db');
+  const { recordOwnerAnswer, recordCustomerFix, recordRepeatedLead } = require('../services/ai-incidents/people-corrections');
+  const { proposeFromIncidents } = require('../services/ai-incidents/fix-proposals');
+  const now = new Date();
+  const daysAgo = (days) => new Date(now.getTime() - days * 86400000);
+  let conn;
+  const incidents = () => conn('ai_incidents').where({ surface: 'call_records' }).orderBy('failure_mode');
+  const modes = async () => (await incidents()).map((row) => row.failure_mode);
+  const lead = async (more = {}) => (await conn('leads').insert({ first_name: 'Sample', phone: '+15550700012', first_contact_channel: 'call', status: 'contacted', created_at: daysAgo(1), ...more }).returning('*'))[0];
+  // A customer the way the call pipeline leaves one: the call names the customer it created.
+  const fromCall = async (made = true, days = 1) => {
+    const [customer] = await conn('customers').insert({ first_name: 'Sample', last_name: 'Harper', phone: '+15550700011', address_line1: '6200 Example Lane', city: 'Venice', state: 'FL', zip: '34285', created_at: daysAgo(days) }).returning('*');
+    const [call] = await conn('call_log').insert({ customer_id: customer.id, direction: 'inbound', from_phone: customer.phone, created_at: daysAgo(days), metadata: JSON.stringify(made ? { created_customer_id: customer.id } : {}) }).returning('*');
+    return { customer, call };
+  };
+  const fix = (customer, changes) => recordCustomerFix({ before: customer, after: { ...customer, ...changes }, now, conn });
+
+  beforeEach(async () => { conn = await db.transaction(); });
+  afterEach(() => conn.rollback());
+  afterAll(() => db.destroy());
+
+  test('a phone, name and address staff changed are three mistakes of that call, with no names kept', async () => {
+    const { customer, call } = await fromCall();
+    await fix(customer, { phone: '(555) 070-0099', first_name: 'Dana', address_line1: '12 Sample Ave' });
+    expect(await modes()).toEqual(['wrong_address', 'wrong_name', 'wrong_phone']);
+    const rows = await incidents();
+    expect(rows.every((row) => row.incident_key === String(call.id) && row.disposition === 'confirmed_mistake')).toBe(true);
+    expect(JSON.stringify(rows)).not.toMatch(/Dana|Harper|0700099|Sample Ave/);
+  });
+
+  test('the same words written another way, a filled blank and an untouched record teach nothing', async () => {
+    const { customer } = await fromCall();
+    await fix(customer, { phone: '555-070-0011', first_name: 'SAMPLE ', address_line1: '6200 Example Lane.' });
+    await fix({ ...customer, last_name: null }, { last_name: 'Diaz' });
+    expect(await incidents()).toEqual([]);
+  });
+
+  test.each([['staff made the customer', false, 1], ['the customer is older than a month', true, 31]])('does not count when %s', async (_why, made, days) => {
+    const { customer } = await fromCall(made, days);
+    await fix(customer, { phone: '+15550700099' });
+    expect(await incidents()).toEqual([]);
+  });
+
+  test('a mistake the owner and staff both report counts once', async () => {
+    const { customer, call } = await fromCall();
+    await fix(customer, { phone: '+15550700099' });
+    await recordOwnerAnswer(conn, { key: `caller:${customer.id}`, kind: 'mixed_up_caller', refs: { call_id: call.id }, answer: 'wrong' });
+    await fix({ ...customer, phone: '+15550700099' }, { phone: '+15550700098' });
+    expect(await modes()).toEqual(['wrong_phone']);
+  });
+
+  test('Duplicate counts only when another call from that number has a lead', async () => {
+    const first = await lead();
+    await recordRepeatedLead({ lead: first, now, conn });
+    expect(await incidents()).toEqual([]);
+    const second = await lead({ phone: '(555) 070-0012' });
+    await recordRepeatedLead({ lead: second, now, conn });
+    await recordRepeatedLead({ lead: { ...second, first_contact_channel: 'website' }, now, conn });
+    await recordOwnerAnswer(conn, { key: 'leads:x', kind: 'repeated_leads', refs: { lead_ids: [first.id, second.id] }, answer: 'wrong' });
+    expect((await incidents()).map((row) => row.incident_key)).toEqual([`lead:${second.id}`]);
+  });
+
+  test('Right is kept, and is never counted as a mistake', async () => {
+    await recordOwnerAnswer(conn, { key: 'address:1', kind: 'shared_address', refs: { property_id: 'p-1' }, answer: 'right' });
+    expect((await incidents()).map((row) => row.disposition)).toEqual(['not_a_mistake']);
+  });
+
+  test('five corrections of one kind become a proposal that says people confirmed it', async () => {
+    for (let i = 0; i < 5; i += 1) await fix((await fromCall()).customer, { phone: `+1555070010${i}` });
+    await proposeFromIncidents({ dbi: conn, area: 'calls', promptVersion: null, minEvidence: 5, now: new Date(Date.now() + 1000) });
+    const [proposal] = await conn('ai_fix_proposals').where({ surface: 'call_records' });
+    expect(proposal).toMatchObject({ failure_mode: 'wrong_phone', fix_kind: 'tool', evidence_count: 5 });
+    expect(proposal.proposal).toContain('Confirmed by the owner or staff.');
+  });
+
+  test('a record that cannot be written never reaches the save staff made', async () => {
+    const { customer } = await fromCall();
+    await expect(recordCustomerFix({ before: customer, after: { ...customer, phone: '+15550700099' }, now, conn: () => { throw new Error('down'); } })).resolves.toBeUndefined();
+  });
+});

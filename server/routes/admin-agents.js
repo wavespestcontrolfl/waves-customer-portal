@@ -82,6 +82,7 @@ router.get('/board', ownerOnly, async (req, res, next) => {
 router.post('/board/answer', ownerOnly, async (req, res, next) => {
   try {
     if (!(await AgentBoard.answer(req.technicianId, req.body))) return res.status(404).json({ error: 'That one is not open anymore.' });
+    await ApprovalsBell.settle(req.technicianId);
     return res.json({ saved: true });
   } catch (err) {
     return next(err);
