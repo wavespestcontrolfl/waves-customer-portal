@@ -142,7 +142,7 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
 import AutoDispatchLockSwitch, { lockMoveFields, lockSaveFields, lockSeed } from "../../components/schedule/AutoDispatchLockSwitch";
-import { onSiteMinutesOf, elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
+import { onSiteMinutesOf, elapsedSince, onSiteTimeOf, timeOnSiteText } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
   FIRST_ASK_OPT_OUT_REASONS,
@@ -19649,7 +19649,7 @@ export function CompletionPanel({
                     lineHeight: 1.15,
                   }}
                 >
-                  {elapsed}
+                  {timeOnSiteText(onSiteTime)}
                 </div>{" "}
               </div>
             )}
@@ -21220,7 +21220,7 @@ export function CompletionPanel({
                       marginTop: 6,
                     }}
                   >
-                    Overrides the running timer ({elapsed}) in the recorded
+                    Overrides the running timer ({timeOnSiteText(onSiteTime)}) in the recorded
                     duration — use it when the visit wasn't closed out on
                     time. Leave blank to record the timer.
                   </span>{" "}
@@ -21810,7 +21810,7 @@ export function CompletionPanel({
                     letterSpacing: 1,
                   }}
                 >
-                  {elapsed}
+                  {timeOnSiteText(onSiteTime)}
                 </div>{" "}
               </div>{" "}
             </div>
@@ -23403,7 +23403,7 @@ export function CompletionPanel({
                 style={{ ...inputStyle, fontSize: 14, marginBottom: 4 }}
               />{" "}
               <div style={{ fontSize: 14, color: D.muted }}>
-                Overrides the running timer ({elapsed}) in the recorded
+                Overrides the running timer ({timeOnSiteText(onSiteTime)}) in the recorded
                 duration — use it when the visit wasn't closed out on time.
                 Leave blank to record the timer.
               </div>{" "}

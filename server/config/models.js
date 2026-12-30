@@ -722,6 +722,10 @@ const ROUTES = Object.freeze({
   // fallback: only the Gemini leg of llm/call.js takes audio, and a miss
   // leaves the call without a sound note. Dark behind GATE_CALL_SOUND_CHECK.
   callSoundCheck: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_CALL_SOUND_CHECK }),
+  // Call move agent (owner 2026-12-29 "Claude Opus 5.6 is fine", with a second company checking it; call-move-agent.js).
+  // Each reader is a single leg on purpose: a fallback would let one company answer for both. No answer = a person looks.
+  callMoveReader: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: FLAGSHIP }),
+  callMoveSecondReader: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_BALANCED }),
   // Payday truck photo check (owner 2026-11-27, tech-truck-photo-check.js):
   // Gemini 4 Carbon primary; Claude VISION backs it up in TEXT_POLICIES.truckPhotoCheck.
   truckPhotoCheck: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_TRUCK_PHOTO_CHECK }),

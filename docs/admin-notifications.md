@@ -1332,10 +1332,11 @@ visits to bill by hand, stale visits, edited reviews). It stamps no `doneWhen` u
 
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).
-**Claude asked for a change** (owner 2026-12-28; `server/services/intelligence-bar/approvals-bell.js`). Category `system`, owner login only
-(`ownerOnly`), headline "System — approve or drop what Claude asked for", why "Nothing changes until you tap it.", link `/admin/approvals`,
+**Claude needs the owner** (owner 2026-12-28 and 2026-12-30; `server/services/intelligence-bar/approvals-bell.js`). It rings for a change Claude asked for and
+for a check a chat answered with something he must do (`server/services/agent-checks.js`). Category `system`, owner login only
+(`ownerOnly`), headline "System — see what Claude needs from you", why "It asked for a change, or a check found something for you.", link `/admin/agents?tab=needs-you`,
 done-when `requests_decided`, who `person`, dedupeKey `approvals:<login id>`. One row for the page, not one per request: each new request rings
-on the same row. It closes when the last request is confirmed or dropped, and neither the 3-day nor the 30-day rule closes it. The words name no
+on the same row. It closes when the last request is confirmed or dropped and no check waits on him, and neither the 3-day nor the 30-day rule closes it. The words name no
 request, so nothing on it goes out of date.
 
 **A technician added or changed a gate code** (owner 2026-12-27; `ringGateChange` in `server/services/technician-gates.js`, raised by the `/mine` writes of

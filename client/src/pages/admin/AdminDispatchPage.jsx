@@ -6,6 +6,7 @@
  *   - "Schedule"     — DispatchPageV2's schedule grid
  *   - "Follow-ups"   — what the office still has to settle, with how many (owner-only)
  *   - "Truck"        — what each truck needs today
+ *   - "Program"      — what goes down, by service and month
  *   - "SOPs"         — every service's SOP, by All, Lawn, Tree & Shrub and Pest
  *   - "Gate codes"   — neighborhood gate code directory (owner-only)
  * Auto-Dispatch runs in the background; old diagnostic links still redirect.
@@ -50,6 +51,7 @@ const FieldNotices = lazyPanel(() => import("./FieldNotices"));
 const AlertCards = lazyPanel(() => import("./FieldNotices").then((m) => ({ default: m.AlertCards })));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 const TruckPage = lazyPanel(() => import("./TruckPage"));
+const ProgramPage = lazyPanel(() => import("./ProgramPage"));
 const SopsPage = lazyPanel(() => import("./SopsPage"));
 const NeighborhoodGateCodesPage = lazyPanel(() => import("./NeighborhoodGateCodesPage"));
 const ScoreboardPage = lazyPanel(() => import("./ScoreboardPage"));
@@ -60,6 +62,7 @@ const TABS = {
   BOARD: "board",
   SCHEDULE: "schedule",
   TRUCK: "truck",
+  PROGRAM: "program",
   PROTOCOLS: "protocols",
   GATE_CODES: "gate-codes",
   REPORTS: "reports",
@@ -75,6 +78,8 @@ const TAB_LIST = [
   { key: TABS.FOLLOW_UPS, label: "Follow-ups" },
   // What each truck needs today: a technician sees their own, the office every one (owner 2026-12-24).
   { key: TABS.TRUCK, label: "Truck" },
+  // What goes down, by service and month, for a call or a stop (owner 2026-12-29).
+  { key: TABS.PROGRAM, label: "Program" },
   { key: TABS.PROTOCOLS, label: "SOPs" },
   // The office sees every neighborhood, a technician the ones on their own route now (owner 2026-12-27).
   { key: TABS.GATE_CODES, label: "Gates" },
@@ -92,6 +97,7 @@ const HUB_PAGES = {
   [TABS.BOARD]: DispatchBoardPage,
   [TABS.GATE_CODES]: NeighborhoodGateCodesPage,
   [TABS.TRUCK]: TruckPage,
+  [TABS.PROGRAM]: ProgramPage,
   [TABS.PROTOCOLS]: SopsPage,
   [TABS.SCOREBOARD]: ScoreboardPage,
 };
@@ -139,7 +145,7 @@ function ScheduleHeader({ isAdmin, activeKey, openCreate, actions, ...own }) {
   return (
     <div className="shrink-0">
       <AdminCommandHeader swipe title="Schedule" icon={CalendarDays} activeKey={activeKey} ariaLabel="Schedule section"
-        navGridClassName={isAdmin ? "grid-cols-8" : "grid-cols-7"} {...own}
+        navGridClassName={isAdmin ? "grid-cols-9" : "grid-cols-8"} {...own}
         actions={actions || (activeKey === TABS.SCHEDULE ? [create] : [])} />{" "}
     </div>
   );

@@ -16,7 +16,7 @@ const SKIP_DIRS = new Set(['tests', '__tests__', 'node_modules', 'migrations']);
 // /admin/customers?customerId=...&tab=comms).
 const ACCEPTED_PAGE_TABS = {
   accounting: new Set(['reports', 'coa', 'journal', 'reconcile', 'close']),
-  agents: new Set(['overview', 'activity', 'dispatch', 'drafts', 'shadow', 'models']),
+  agents: new Set(['needs-you', 'checking', 'overview', 'activity', 'dispatch', 'drafts', 'shadow', 'models']),
   banking: new Set(['payouts', 'cashflow', 'reconciliation', 'exports', 'forecast']),
   'billing-recovery': new Set(['visits', 'drafts', 'unpaid', 'at-risk']),
   bids: new Set(['desk', 'kit', 'builders', 'restaurants', 'mail']),

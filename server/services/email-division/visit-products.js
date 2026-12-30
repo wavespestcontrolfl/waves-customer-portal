@@ -77,9 +77,9 @@ const LABELS = {
   },
   gentrol_igr: {
     // "Gentrol IGR" exactly — Gentrol Complete EC3 (its own label below) and
-    // Gentrol Point Source are other labels. This label stays for visit lines
-    // recorded as "Gentrol IGR" before 2026-10-25, when the owner confirmed
-    // the bottle is Gentrol Complete EC3.
+    // Gentrol Point Source are other labels. The bottle in use (owner
+    // 2026-12-29); visits from 2026-10-25 to then may name Gentrol Complete
+    // EC3.
     // Label: "Cockroaches and bedbugs exposed to the GENTROL IGR will become
     // adults incapable of reproducing". Never a claim that it sterilises
     // adults. The label's "4 months" protection is an efficacy timeline,

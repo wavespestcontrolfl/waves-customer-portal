@@ -43,12 +43,14 @@ test('a visit\'s SOP mixes at the tested sprayer\'s strength; the library has ra
 });
 
 test('every find carries the rates, steps and safety of our own protocols, and every picture is there', () => {
-  const { finds, pictures, steps } = pestCard();
+  const { finds, insideTank, pictures, steps } = pestCard();
   expect(Object.entries(pictures).filter(([, url]) => !url)).toEqual([]);
   expect(Object.values(steps).every((page) => page.length)).toBe(true);
   const [ants, roaches, spiders] = finds;
   const rows = (find, title) => find.parts.find((part) => part.title === title).rows.map(({ name, value }) => [name, value]);
   expect(rows(ants, 'Ants')).toEqual([['Atticus Antapex WSG', '10 g'], ['Water', '1 gal'], ['Advion Ant Bait Gel', '0.1 to 1 g']]);
+  expect(insideTank.map(({ name, value }) => [name, value])).toEqual([['Atticus Antapex WSG', '10 g'], ['Gentrol IGR', '1 fl oz'], ['Water', '1 gal']]);
+  expect(insideTank[1].note).toContain('Do not keep the mix overnight');
   expect(rows(roaches, 'German roaches').slice(0, 2)).toEqual([['Atticus Antapex WSG', '10 to 30 g'], ['Gentrol IGR', '1 fl oz']]);
   expect(rows(spiders, 'Spiders')[1]).toEqual(['Demand CS', '0.2 to 0.8 fl oz']);
   const linesIn = (find) => find.parts.flatMap(({ lines = [] }) => lines);

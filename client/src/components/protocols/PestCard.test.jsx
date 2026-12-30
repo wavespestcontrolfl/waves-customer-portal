@@ -15,10 +15,12 @@ const mixRates = [
   { product: "Taurus SC", generic: "Navigator SC", productId: "taurus", perGallon: { amount: 0.4, unit: "fl oz" }, sprayVolume: "2 qt per 160 linear ft" },
   { product: "LESCO 90/10 Nonionic Surfactant", generic: "Surf-AC 910", productId: "surf", perGallon: { amount: 0.0625, unit: "fl oz" } },
   { product: "Atticus Antapex WSG", productId: "ant", perGallon: { amount: 10, unit: "g" } },
+  { product: "Gentrol IGR", productId: "gen", perGallon: { amount: 1, unit: "fl oz" } },
 ];
+const insideTank = [{ name: "Atticus Antapex WSG", value: "10 g" }, { name: "Gentrol IGR", value: "1 fl oz", note: "Do not keep the mix overnight" }];
 const sizing = { linearFtPerimeter: 240, taurusYearly: { count: 2, high: 0, eligible: true, eligibleHigh: true } };
 const finds = [{ see: "Ants", note: "Antapex and ant gel", parts: [{ title: "Ants", rows: [{ name: "Antapex", value: "10 g" }] }, { title: "Do not", lines: ["Use Antapex on Pharaoh ants"] }] }];
-const show = (over) => render(<PestCard card={{ visitId: "v1", sizing, stations: true, mixRates, finds, pictures: {}, steps: {}, ...over }} />);
+const show = (over) => render(<PestCard card={{ visitId: "v1", sizing, stations: true, mixRates, finds, insideTank, pictures: {}, steps: {}, ...over }} />);
 const step = (name) => fireEvent.click(screen.getByRole("tab", { name }));
 const part = (name) => within(screen.getByRole("region", { name }));
 
@@ -34,9 +36,11 @@ it("walks this home's own amounts from Bring to Finish", () => {
   fireEvent.click(screen.getByRole("button", { name: "Outside" }));
   expect(part("2. Foundation").getByText("¾ gal")).toBeInTheDocument();
   expect(part("4. Band").getByText("2 gal")).toBeInTheDocument();
+  expect(part("4. Band").queryByText("Gentrol IGR")).toBeNull();
   expect(part("Keep Crosscheck off").getByText("Never over or around them")).toBeInTheDocument();
   expect(part("Keep Taurus off").getByText("60 ft")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Inside" }));
+  expect(part("Inside tank").getByText("1 fl oz")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /Nothing/ }));
   expect(part("Tell the customer").getByText("Keep people and pets off until it is dry")).toBeInTheDocument();
 });

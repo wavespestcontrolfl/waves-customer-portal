@@ -370,7 +370,7 @@ export default function AdminTwoStepPage() {
     }
     adoptSession(data, authToken);
     if (!response.ok) {
-      throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { status: response.status, code: data.code });
+      throw Object.assign(new Error(data.error || 'Two-step sign-in did not answer. Try again.'), { status: response.status, code: data.code });
     }
     return data;
   };
