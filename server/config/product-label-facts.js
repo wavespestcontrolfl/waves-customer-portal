@@ -10,6 +10,9 @@
 //   never      { an active ingredient: why }     careful   { an active ingredient, 'ec' (an emulsifiable concentrate) or 'any': why }
 //   ec         an emulsifiable concentrate the catalog calls a liquid
 //   worksOn    used only when the product's own list in the catalog is empty
+//
+// A brand shown with its cheaper generic (approved-product-generics.js) carries only what both labels allow: Dismiss lets any product in,
+// Sulfentrazone 4SC Select other herbicides.
 const TURF = ['turf'];
 const PLANTS = ['ornamental'];
 const LAWN_AND_PLANTS = ['turf', 'ornamental'];
@@ -62,7 +65,8 @@ const FACTS = {
   '59639-226': { name: 'Certainty Turf Herbicide', sites: TURF, mixes: ANY, surfactant: 'ok', worksOn: ['Yellow nutsedge', 'Purple nutsedge', 'Kyllinga', 'Annual sedges', 'Globe sedge'] },
   '91234-120': { name: 'Atticus Sertay', sites: TURF, mixes: ANY, surfactant: 'ok', worksOn: ['Yellow nutsedge', 'Purple nutsedge', 'Kyllinga', 'Annual sedges', 'Globe sedge'] },
   '279-3411': { name: 'Blindside Herbicide', sites: TURF, mixes: ANY, careful: PRIMO, worksOn: ['Doveweed', 'Dollarweed', 'Spurge', 'Yellow nutsedge', 'Purple nutsedge', 'Kyllinga'] },
-  '279-3295': { name: 'Dismiss 64 oz', sites: TURF, mixes: ANY, fertilizer: 'ok', worksOn: ['Yellow nutsedge', 'Purple nutsedge', 'Kyllinga'] },
+  '89442-36': { name: 'Sulfentrazone 4SC Select', sites: TURF, mixes: ['herbicide'], fertilizer: 'ok' },
+  '279-3295': { name: 'Dismiss 64 oz', sites: TURF, mixes: ['herbicide'], fertilizer: 'ok', worksOn: ['Yellow nutsedge', 'Purple nutsedge', 'Kyllinga'] },
   '101563-315': { name: 'Dismiss NXT', sites: TURF, mixes: ANY },
   '62719-542': { name: 'Dimension 2EW', sites: LAWN_AND_PLANTS, mixes: ['herbicide'], surfactant: 'ok', fertilizer: 'ok', worksOn: [...PRE_EMERGENT, 'Spurge'] },
   '10404-114': { name: 'LESCO Stonewall 0.37% 18-0-10', worksOn: PRE_EMERGENT },
@@ -80,6 +84,7 @@ const FACTS = {
 
   // Lawn: disease.
   '91234-74': { name: 'Artavia 2 SC', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: NO_SILICONE, careful: EC_BURN, worksOn: ['Large patch', 'Brown patch', 'Gray leaf spot', 'Take-all', 'Fairy ring', 'Pythium'] },
+  '89442-21': { name: 'Azoxy 2SC Select', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: NO_SILICONE, careful: EC_BURN },
   '89442-35': { name: 'Azoxy 50WDG Select', sites: LAWN_AND_PLANTS, mixes: ANY, fertilizer: 'ok' },
   '53883-343': { name: 'Strobe 50WG', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: NO_SILICONE, careful: EC_BURN },
   '53883-418': { name: 'Quali-Pro Strobe Pro SC', sites: TURF, mixes: ANY },

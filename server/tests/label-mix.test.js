@@ -36,6 +36,12 @@ test('a yes needs both labels, and always asks for a jar test', () => {
   expect(said(TAURUS, ANTAPEX)).toEqual([]);
 });
 
+test('a brand shown with its generic allows only what both labels do', () => {
+  const DISMISS = make('Dismiss 64 oz', 'herbicide', '279-3295', 'Sulfentrazone 39.6%');
+  expect(said(DISMISS, VELISTA)).toEqual([]);
+  expect(said(DISMISS, DIMENSION)).toEqual(['ok: Both labels allow it.']);
+});
+
 test('either order gives the same answer', () => {
   for (const [x, y] of [[ARENA, CELSIUS], [TAURUS, BORA], [ACELEPRYN, CELSIUS], [NIS, ARENA], [ARTAVIA, GENTROL]]) {
     expect(verdicts(x, y).sort()).toEqual(verdicts(y, x).sort());
