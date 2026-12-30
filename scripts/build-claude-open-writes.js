@@ -6,7 +6,7 @@
  * may make once "Ask me first" is off (owner "Give it access to everything." 2026-12-28; claude-screen-changes.js).
  *
  * Every POST, PUT, PATCH and DELETE under /api/admin is on it but the ones ScreenChanges.closed() refuses (sign-in,
- * credentials, gates, Claude's own access) and the ones that take a file. `fields` are the body names the handler
+ * credentials, gates, Claude's own access) and the ones that take a file. The fields ownerOnly() keeps for the owner are left out. `fields` are the body names the handler
  * reads, `query` the ones it takes from the address: a hint for the caller, never a check. The screen checks the body itself.
  *
  * Run `npm run claude:open-writes` to add new screens. claude-screen-changes.test.js fails only when a listed change no
@@ -16,7 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const scan = require('./build-ib-admin-read-catalog');
 const rules = require('../server/utils/admin-read-rules');
-const { closed } = require('../server/services/claude-screen-changes');
+const { closed, ownerOnly } = require('../server/services/claude-screen-changes');
 
 const OUT_FILE = path.join(__dirname, '../server/services/intelligence-bar/claude-open-writes.json');
 const FIELD_LIST_RE = /field|allowed|editable|column|keys/i;
@@ -83,7 +83,9 @@ function buildOpenWrites() {
     const taken = namesTaken(route);
     const both = (kind) => [...new Set([...(listed.get(key)?.[kind] || []), ...taken[kind]])].sort();
     const query = both('query');
-    listed.set(key, { method, endpoint, fields: both('fields'), ...(query.length ? { query } : {}) });
+    const fields = both('fields');
+    const kept = new Set(ownerOnly(endpoint, fields));
+    listed.set(key, { method, endpoint, fields: fields.filter((name) => !kept.has(name)), ...(query.length ? { query } : {}) });
   }
   return [...listed.keys()].sort().map((key) => listed.get(key));
 }

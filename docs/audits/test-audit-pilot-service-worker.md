@@ -8,7 +8,7 @@ records the authorized implementation of its eight improvement candidates.
 Audited revision: `c71cbebfe1353aa1ea33e1a85868a6fe117da5c9`.
 The test and production files matched that revision throughout the audit;
 only the new skill, this report, and `CLAUDE.md` authoring guidance changed.
-The pilot used `.claude/skills/waves-test-audit/SKILL.md` with an independent
+The pilot used the `waves-test-audit` skill (retired 2026-12-30) with an independent
 read-only investigation and a focused baseline run.
 
 **Retain all 50 tests.** Seven source-contract tests warrant stronger
