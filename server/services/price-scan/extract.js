@@ -502,25 +502,16 @@ function pickVariantOffer(variants, opts = {}) {
     if (!isTargetPack(token, opts)) continue;
     pool.push({ price, availabilityRaw: (v && v.availabilityRaw) || null, size: token, id: (v && v.id != null) ? v.id : null });
   }
-  if (!pool.length) return null;
-  let best = null;
-  let bestRank = -1;
-  for (const o of pool) {
-    const availability = mapAvailability(o.availabilityRaw);
-    const rank = AVAIL_RANK[availability] ?? 1;
-    if (!best || rank > bestRank || (rank === bestRank && o.price < best.price)) {
-      // variantId: the source variant's id (when the caller supplied one), so an adapter
-      // can build a variant-specific proof URL pointing at the PRICED variant, not the
-      // page default. null for variant sources that have no id (Magento/option-card).
-      best = { price: o.price, currency: 'USD', availability, quantity: o.size, variantId: o.id };
-      bestRank = rank;
-    }
-  }
+  const rankOf = ({ availability }) => AVAIL_RANK[availability] ?? 1;
+  const [best] = pool.map((o) => ({ ...o, availability: mapAvailability(o.availabilityRaw) })).sort((a, b) => rankOf(b) - rankOf(a) || a.price - b.price);
+  if (!best) return null;
   // competingSameSize: more than one variant of our exact size (winner chosen by price),
   // so a page-body EPA can't be assumed to belong to it — same semantics as the JSON-LD path.
   // fromVariant: marks this as variant-derived so callers never promote PAGE-level stock
   // text onto it (its availability is per-child, from the salable map, or honestly unknown).
-  return best && { ...best, competingSameSize: pool.length > 1, fromVariant: true };
+  // variantId: the source variant's id (when the caller supplied one), so an adapter can build a proof URL of the PRICED
+  // variant, not the page default. null for variant sources that have no id (Magento/option-card).
+  return { price: best.price, currency: 'USD', availability: best.availability, quantity: best.size, variantId: best.id, competingSameSize: pool.length > 1, fromVariant: true };
 }
 
 // Size-explicit variants come either from a structured config (Magento jsonConfig ->
