@@ -41,7 +41,7 @@ const FOUND = {
   pictures: [{ frame: 1, caption: 'Trap in the attic', slot: null }, { frame: 2, caption: 'Droppings', slot: 'trapping_signs' }],
 };
 
-function requestWith({ maps = [mapWith()], offer = { enabled: true, video: true, pictures: {} }, photos = async () => ({ capture: FOUND }) } = {}) {
+function requestWith({ maps = [mapWith()], offer = { enabled: true, pictures: {} }, photos = async () => ({ capture: FOUND }) } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options });
@@ -146,12 +146,6 @@ describe('trapping', () => {
 
 describe('the buttons', () => {
   const show = (server, props = {}) => render(<VisitCapture service={{ id: 'svc-1' }} work="lawn" request={server.request} onNote={vi.fn()} {...props} />);
-
-  test('photo-only work has no Video button', async () => {
-    show(requestWith({ offer: { enabled: true, video: false, pictures: {} } }));
-    expect(await screen.findByRole('button', { name: 'Photos' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Video' })).toBeNull();
-  });
 
   test('a video is sent as it is, read, and its pictures fill the named photos', async () => {
     const still = `data:image/jpeg;base64,${btoa('still')}`;

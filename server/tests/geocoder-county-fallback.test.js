@@ -32,7 +32,7 @@ const { refreshScheduleQualityAfterChange } = require('../services/scheduling/qu
 const { emitDispatchJobUpdate } = require('../services/dispatch-assignment');
 const { SNAPSHOT_COLUMNS, persistServicePin } = require('../services/geocoder-service-locations');
 const review = require('../services/customer-geocode-review');
-const { sweepCountyFallback, sweepUnpinnedProperties, sweepPropertyVisitPins, _unresolvedProperties } = require('../services/geocoder-county-fallback');
+const { runCountyPasses, sweepCountyFallback, sweepUnpinnedProperties, sweepPropertyVisitPins, _unresolvedProperties } = require('../services/geocoder-county-fallback');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const db = require('../models/db');
 
@@ -417,5 +417,16 @@ describe('sweepCountyFallback', () => {
     expect(results.properties).toBeUndefined();
     expect(results.visits.pinned).toBe(1);
     expect(refreshScheduleQualityAfterChange).toHaveBeenCalledWith({ customerIds: ['c9'] });
+  });
+});
+
+describe('runCountyPasses', () => {
+  const homeFacts = require('../services/property-county-facts');
+  afterEach(() => jest.restoreAllMocks());
+  test('reads the home facts even while the pin passes are off, and never throws', async () => {
+    jest.spyOn(review, 'reviewEnabled').mockReturnValue(false);
+    const sweep = jest.spyOn(homeFacts, 'sweepCountyFacts').mockRejectedValue(new Error('down'));
+    await expect(runCountyPasses()).resolves.toBeUndefined();
+    expect(sweep).toHaveBeenCalledTimes(1);
   });
 });

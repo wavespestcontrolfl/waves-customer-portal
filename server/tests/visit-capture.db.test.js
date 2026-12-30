@@ -65,6 +65,7 @@ postgres('video and photos on Complete service', () => {
   const { etDateString } = require('../utils/datetime-et');
   const { MAX_BYTES, checkVideo, keepStations } = require('../services/visit-capture');
   const budget = require('../services/visit-capture/budget');
+  const { WORK } = require('../services/visit-capture/work');
   const { saveStationMap } = require('../services/station-map-save');
   const { framesOf, pickFrames, wordsOf } = require('../services/visit-capture/media');
   const app = express();
@@ -256,6 +257,17 @@ postgres('video and photos on Complete service', () => {
     expect(await cost()).toBeGreaterThan(5);
   });
 
+  it('takes a video on every kind of visit, and stops at $25 a month unless another limit is set', async () => {
+    says(NOTHING);
+    for (const work of Object.keys(WORK)) {
+      const { status, body } = await film(work);
+      expect([work, status]).toEqual([work, 200]);
+      expect((await whenRead(body.capture.id)).status).toBe('ready');
+      expect((await call('GET', `/visits/${visitId}?work=${work}`)).body).toMatchObject({ enabled: true, video: true });
+    }
+    expect(budget.capCents()).toBe(2500);
+  });
+
   it('reads the pictures when the talking could not be heard, and says it was not', async () => {
     mockHear.mockRejectedValue(new Error('down'));
     says(NOTHING);
@@ -263,8 +275,7 @@ postgres('video and photos on Complete service', () => {
     expect(await whenRead(id)).toMatchObject({ status: 'ready', heard: false });
   });
 
-  it('refuses a video for photo-only work, a file that is not a video, and one that is too large', async () => {
-    expect((await film('general')).status).toBe(400);
+  it('refuses work it does not know, a file that is not a video, and one that is too large', async () => {
     expect((await film('toString')).status).toBe(400);
     expect((await call('POST', `/visits/${visitId}/video?work=lawn`, { type: 'image/png', body: 'x' })).status).toBe(415);
     expect(() => checkVideo({ contentType: 'video/mp4', bytes: MAX_BYTES + 1 })).toThrow('too large');

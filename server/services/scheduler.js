@@ -1934,14 +1934,14 @@ function initScheduledJobs() {
           logger.error(`[geocoder] service-location backstop failed (${err.code || 'service_sweep_error'}): ${err.message}`);
         }
         // County-roll pins: runs after the existing sweeps, and a
-        // customer sweep failure must not suppress it. It never throws; while GATE_GEOCODE_REVIEW is off it does nothing.
+        // customer sweep failure must not suppress it. It never throws; its gates are named in the module.
         let customerSweepError = null;
         try {
           await sweepUngeocodedCustomers();
         } catch (err) {
           customerSweepError = err;
         }
-        await require('./geocoder-county-fallback').sweepCountyFallback();
+        await require('./geocoder-county-fallback').runCountyPasses();
         if (customerSweepError) throw customerSweepError;
       });
     } catch (err) {

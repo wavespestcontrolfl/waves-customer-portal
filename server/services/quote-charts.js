@@ -126,6 +126,15 @@ function lostReasons(losses, people) {
   return [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
 }
 
+/** The lost reasons alone, for everything lost between two instants: the same people and codes as the chart. */
+async function lostReasonsBetween({ from, before }) {
+  const [leads, { losses }] = await Promise.all([
+    requests({ before }),
+    lossesAndServiceWins({ from, before, narrow: (query) => notInternalTest(query, 'estimates') }),
+  ]);
+  return lostReasons(losses, peopleWhoAsked(leads, { from }));
+}
+
 // The people who first asked in the window, each request with whether one of us answered it.
 function peopleAnswered(leads, answers, window) {
   const answered = new Set(answers.filter((a) => a.at != null).flatMap((a) => a.leads.map((lead) => lead.id)));
@@ -160,4 +169,4 @@ async function quoteCharts(period, now = new Date()) {
   };
 }
 
-module.exports = { quoteCharts, quoteSteps, decidedEstimates, wonAndLost };
+module.exports = { quoteCharts, quoteSteps, lostReasonsBetween, decidedEstimates, wonAndLost };
