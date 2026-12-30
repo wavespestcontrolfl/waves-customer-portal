@@ -212,6 +212,12 @@ postgres('each truck on its own', () => {
     expect(line).toMatchObject({ onHand: 18, unconvertedDemand: 3, unitMismatchCount: 1, conversionConfidence: 'needs_review' });
     // Reassigned while the stock is read: the visit is no longer theirs to see.
     mockHeld.whileReading = () => trx('scheduled_services').where({ id: mine }).update({ technician_id: sam });
+    // 18 on the truck and 10 booked: enough, though the suggested mark is those same 10. A mark the office typed is kept back.
+    booked({ [alex]: { need: 10, held: 18 } });
+    const enough = async () => (await forecastForTechnician({ products: [{ productId: product, productName: 'Sample', appointments: [{ serviceId: mine, scheduledDate: weekBounds().fromDate, inventoryAmount: 10, conversionConfidence: 'exact_unit' }], mismatchAppointments: [] }], errors: [], skippedNonProgram: [] }, { technicianId: alex }, trx)).products[0];
+    expect(await enough()).toMatchObject({ onHand: 18, status: 'ok', projectedRemaining: 8 });
+    await trx('truck_stock_limits').insert({ technician_id: alex, product_id: product, low_at: 9, unit: 'fl_oz' });
+    expect(await enough()).toMatchObject({ status: 'warning', lowStockThreshold: 9, targetStock: 19 });
     const late = await forecastForTechnician({ products: [{ productId: product, productName: 'Sample', appointments: [], mismatchAppointments: [odd(mine, 3)] }], errors: [], skippedNonProgram: [] }, { technicianId: alex }, trx);
     expect(late.products).toEqual([]);
   });

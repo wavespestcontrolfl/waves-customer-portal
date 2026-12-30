@@ -363,9 +363,10 @@ function ownTruckProducts(rows, { own, truck }) {
   const mine = (list) => (list || []).filter((entry) => own.has(String(entry.serviceId)));
   return rows.map((row) => {
     const [appointments, mismatchAppointments] = [mine(row.appointments), mine(row.mismatchAppointments)];
-    const { amount = null, lowAt = null } = truck.get(row.productId) || {};
+    // Only a mark the office typed is kept back: the suggested one is these same visits.
+    const { amount = null, typedLowAt = null } = truck.get(row.productId) || {};
     return {
-      ...row, appointments, mismatchAppointments, onHand: amount, lowStockThreshold: lowAt, firstShortDate: null,
+      ...row, appointments, mismatchAppointments, onHand: amount, lowStockThreshold: typedLowAt, firstShortDate: null,
       committedDemand: exact(appointments.reduce((sum, entry) => sum + Number(entry.inventoryAmount || entry.amount || 0), 0)),
       unconvertedDemand: exact(mismatchAppointments.reduce((sum, entry) => sum + Number(entry.amount || 0), 0)), unitMismatchCount: mismatchAppointments.length,
       conversionConfidence: mismatchAppointments.length ? 'needs_review' : appointments.find((entry) => entry.conversionConfidence !== 'exact_unit')?.conversionConfidence || 'exact_unit',

@@ -23,13 +23,16 @@ function shareCompany(needs) {
  * Two trucks (owner 2026-12-30): each list takes from its own truck first. What is on order, and stock nobody has said which
  * truck got (as far as the total has it over what the trucks were counted at, which may be that same delivery), then goes out
  * once, in order. A list with no truck takes what the trucks have over. What a truck has over is
- * offered to a list that is still short, never promised twice, and less what a truck below zero used that it did not have. `splits`: truck-split.js splitOf().
+ * offered to a list that is still short, never promised twice, and less what a truck below zero used that it did not have,
+ * as far as the company's count shows it gone. `splits`: truck-split.js splitOf().
  */
 function shareTrucks(needs, splits) {
   const loose = ({ onHand }, { trucks, unnamed }) => Math.min(unnamed, Math.max(0, trucks.reduce((left, { amount }) => exact(left - (amount ?? 0)), onHand ?? 0)));
+  const sum = (amounts) => amounts.reduce((total, amount) => exact(total + amount), 0);
+  const owedOf = ({ onHand }, { trucks }) => Math.min(sum(trucks.map(({ raw }) => Math.max(0, -(raw ?? 0)))), Math.max(0, exact(sum(trucks.map(({ amount }) => amount ?? 0)) - (onHand ?? 0))));
   const stock = new Map(needs.map(({ pid, product }) => [pid, {
     noTruck: { left: loose(product, splits.get(pid)) }, onOrder: { left: product.onOrder },
-    owed: splits.get(pid).trucks.reduce((sum, { raw }) => (raw < 0 ? exact(sum - raw) : sum), 0),
+    owed: owedOf(product, splits.get(pid)),
     trucks: splits.get(pid).trucks.map(({ technicianId, name, amount }) => ({ technicianId, name, left: amount ?? 0 })),
   }]));
   const draw = (need, from) => {
