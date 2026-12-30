@@ -6492,15 +6492,14 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
   );
 }
 
-// A technician reads the name (canEdit false): the link is the office's, and its codes stay with the visit and the Gates tab.
-function PropertyNeighborhood({ property, showAddress, onUpdated, canEdit }) {
+function PropertyNeighborhood({ property, showAddress, onUpdated }) {
   const [changing, setChanging] = useState(false);
   const [confirmState, setConfirmState] = useState({});
   const hood = property.neighborhood;
   // A link made from the customer's own words is kept out of the shared gate
   // codes until the office confirms it: the same office pick as Change, with
   // the neighborhood already shown.
-  const fromCustomer = canEdit && Boolean(hood) && property.neighborhoodSource === "caller";
+  const fromCustomer = Boolean(hood) && property.neighborhoodSource === "caller";
   const confirm = () => {
     setConfirmState({ busy: true });
     adminFetch(`/admin/neighborhood-access/properties/${property.id}/neighborhood`, {
@@ -6528,7 +6527,7 @@ function PropertyNeighborhood({ property, showAddress, onUpdated, canEdit }) {
             <span className="ml-2 text-14 text-ink-secondary">{NEIGHBORHOOD_SOURCE_LABEL[property.neighborhoodSource]}</span>
           )}
         </div>
-        {canEdit && !changing && (
+        {!changing && (
           <span className="flex items-center gap-2">
             {fromCustomer && (
               <Button
@@ -6552,10 +6551,10 @@ function PropertyNeighborhood({ property, showAddress, onUpdated, canEdit }) {
       {fromCustomer && (
         <div className="py-1 text-14 text-ink-secondary">Confirm the neighborhood to use its gate entries.</div>
       )}
-      {canEdit && hood && !fromCustomer && property.entries.length === 0 && (
+      {hood && !fromCustomer && property.entries.length === 0 && (
         <div className="py-1 text-14 text-ink-secondary">No gate entry on file.</div>
       )}
-      {canEdit && hood && property.entries.map((e) => (
+      {hood && property.entries.map((e) => (
         <div key={e.id} className="flex justify-between gap-2 py-1 text-14 border-b border-hairline border-zinc-200">
           <span className="text-ink-secondary flex-shrink-0">{e.gateLabel}</span>
           <span className="flex flex-wrap items-center justify-end gap-2 text-right max-w-[220px] break-words text-ink-primary">
@@ -6620,6 +6619,12 @@ export function CustomerNeighborhoodBlock({ customerId, canEdit = true }) {
     );
   }
   if (!properties || properties.length === 0) return null;
+  // A technician reads the name: the link is the office's, and its codes stay with the visit and the Gates tab.
+  if (!canEdit) {
+    return properties.map((p) => (
+      <AccessPrefRow key={p.id} label={properties.length > 1 ? `Neighborhood, ${p.addressLine1}` : "Neighborhood"} value={p.neighborhood?.name} />
+    ));
+  }
   return (
     <div className="mt-3">
       <AccessPrefsSubheading>Neighborhood</AccessPrefsSubheading>
@@ -6627,7 +6632,6 @@ export function CustomerNeighborhoodBlock({ customerId, canEdit = true }) {
         <PropertyNeighborhood
           key={p.id}
           property={p}
-          canEdit={canEdit}
           showAddress={properties.length > 1}
           onUpdated={(updated) => setProperties((prev) => prev.map((x) => (x.id === updated.id ? updated : x)))}
         />

@@ -1460,9 +1460,7 @@ router.get('/customers/:customerId/property-outlines', ownCustomerOnly, async (r
 // IS the primary action, so it runs in its own transaction and fails loudly.
 router.put('/customers/:customerId/property-zones', ownCustomerOnly, async (req, res, next) => {
   try {
-    const customer = await db('customers').where({ id: req.params.customerId }).select('id').first();
-    if (!customer) return res.status(404).json({ error: 'Customer not found' });
-
+    const { customerId } = req.params;
     const zoneShapes = req.body?.zoneShapes;
     if (!Array.isArray(zoneShapes) || !zoneShapes.length) {
       return res.status(400).json({ error: 'zoneShapes must be a non-empty array', code: 'zone_shapes_invalid' });
@@ -1498,7 +1496,7 @@ router.put('/customers/:customerId/property-zones', ownCustomerOnly, async (req,
     }
 
     const existingZones = await db('property_zones')
-      .where({ customer_id: customer.id, is_active: true })
+      .where({ customer_id: customerId, is_active: true })
       .select('label', 'geometry_image', 'service_lines');
 
     // A shape for a label with no existing row CREATES that row — without a
@@ -1530,9 +1528,9 @@ router.put('/customers/:customerId/property-zones', ownCustomerOnly, async (req,
       });
     }
 
-    const summary = await db.transaction(async (trx) => await lockOwnCustomer(trx, req, customer.id)
+    const summary = await db.transaction(async (trx) => await lockOwnCustomer(trx, req, customerId)
       && PropertyZones.upsertZonesForCompletion(trx, {
-        customerId: customer.id,
+        customerId,
         serviceLine,
         areaLabels: [],
         zoneShapes,
