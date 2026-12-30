@@ -12,9 +12,6 @@
  * pays by default, and the estimates. See only: never a Stripe id, a pay link or an estimate's public token.
  */
 const db = require('../../models/db');
-const { dateOnlyString } = require('../../utils/date-only');
-const { etDateString } = require('../../utils/datetime-et');
-const { monthlyDuesVerdict } = require('../monthly-dues-eligibility');
 const { invoiceAmountDue } = require('../invoice-helpers');
 const { techSafeInvoiceLineItems } = require('../invoice-property-lines');
 const { openBalanceSummary } = require('../open-balance');
@@ -32,7 +29,7 @@ const TERM_FIELDS = ['id', 'planLabel', 'status', 'termStart', 'termEnd', 'prepa
   'coverageVisitCount', 'lastScheduledServiceDate', 'renewalDecision'];
 const CARD_FIELDS = ['method_type', 'card_brand', 'last_four', 'exp_month', 'exp_year', 'is_default'];
 const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'created_at',
-  'monthly_total', 'annual_total', 'onetime_total', 'oneTimeOffered', 'priceReferences'];
+  'monthly_total', 'annual_total', 'onetime_total', 'seeOneTimePrice', 'priceReferences'];
 const CREDIT_FIELDS = ['id', 'delta', 'balance_after', 'source', 'created_at'];
 const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field] ?? null]));
 
@@ -75,8 +72,8 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
 
 // With one time offered in place of the plan, its price is not the stored total (tech-own-estimates.js) unless the customer
 // took it: accepting one time saves the price they took.
-const withOneTimeOffer = (estimate) => (estimate.show_one_time_option && estimate.accepted_service_mode !== 'one_time'
-  ? { ...estimate, onetime_total: null, oneTimeOffered: true } : { ...estimate, oneTimeOffered: false });
+const withoutOpenPrice = (estimate) => (estimate.show_one_time_option && estimate.accepted_service_mode !== 'one_time'
+  ? { ...estimate, onetime_total: null, seeOneTimePrice: true } : { ...estimate, seeOneTimePrice: false });
 
 // A declined estimate is left out whole, as it is in the history (tech-customer-history.js).
 async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps) {
@@ -89,18 +86,14 @@ async function techCustomerAccount(req, { id, payer_id: payerId }, estimateDeps)
   return {
     cards: cards.map((card) => pick(card, CARD_FIELDS)),
     payerName: payer.payerId ? payer.snapshot.display_name || 'Someone else (no name saved)' : null,
-    estimates: estimates.map((estimate) => pick(withOneTimeOffer(mapEstimateFor360(estimate, estimateDeps)), ESTIMATE_FIELDS)),
+    estimates: estimates.map((estimate) => pick(withoutOpenPrice(mapEstimateFor360(estimate, estimateDeps)), ESTIMATE_FIELDS)),
     canOpenEstimates: require('./tech-customer-history').mayOpenEstimates(req),
   };
 }
 
 // The office's notes on a credit, who made it, and the log of charge attempts stay with the office.
 const creditForTechnician = ({ balance, ledger }) => ({ balance, ledger: ledger.map((row) => pick(row, CREDIT_FIELDS)) });
-// A charge date stays stored after the charge can no longer run, so it is shown only when the monthly run would charge that day.
-async function autopayForTechnician(answer) {
-  const day = dateOnlyString(answer.next_charge_date);
-  const runs = day && day >= etDateString() && (await monthlyDuesVerdict(db, answer.customer_id, { now: new Date(`${day}T12:00:00Z`) })).eligible;
-  return { state: answer.state, paused_until: answer.state === 'paused' ? dateOnlyString(answer.paused_until) : null, next_charge_date: runs ? day : null };
-}
+// No charge date: the stored one can outlive a change of billing day or type, or a month already paid.
+const autopayForTechnician = ({ state, paused_until: until }) => ({ state, paused_until: state === 'paused' ? until : null });
 
 module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician };

@@ -654,13 +654,13 @@ describe('Customer360ProfileV2 profile state', () => {
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url).split('?')[0];
       if (path.endsWith('/customer-a')) return response(detail);
-      if (path.endsWith('/autopay-state')) return response({ state: 'paused', next_charge_date: '2027-02-15T00:00:00.000Z', paused_until: '2027-02-01T00:00:00.000Z' });
+      if (path.endsWith('/autopay-state')) return response({ state: 'paused', paused_until: '2027-02-01T00:00:00.000Z' });
       if (path.endsWith('/credits')) return response({ balance: 25, ledger: [{ id: 'l1', delta: '25.00', balance_after: '25.00', source: 'manual', created_at: '2026-12-01T12:00:00Z' }] });
       return response({});
     }));
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" embedded />);
     const billing = await screen.findByRole('tabpanel', { name: 'Billing', exact: true });
-    await waitFor(() => expect(billing).toHaveTextContent('Next charge Feb 15, 2027 · Paused until Feb 1, 2027'));
+    await waitFor(() => expect(billing).toHaveTextContent('Paused until Feb 1, 2027'));
     for (const text of ['4242', 'Expires 4/2039', 'Account credit', 'Manual credit', 'Mosquito', '$180.00', 'Per visit']) expect(billing).toHaveTextContent(text);
     expect(within(billing).queryByRole('button')).not.toBeInTheDocument();
     expect(within(billing).queryByRole('combobox')).not.toBeInTheDocument();

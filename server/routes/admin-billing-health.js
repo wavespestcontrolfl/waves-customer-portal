@@ -66,7 +66,7 @@ router.get('/customers/:id/autopay-state', ownCustomerOnly, async (req, res, nex
       monthly_rate: customer.monthly_rate,
       recent_events,
     };
-    res.json(isTechnicianRequest(req) ? await autopayForTechnician({ ...answer, customer_id: customerId }) : answer);
+    res.json(isTechnicianRequest(req) ? autopayForTechnician(answer) : answer);
   } catch (err) { next(err); }
 });
 

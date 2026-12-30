@@ -206,7 +206,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/autopay-state",
-      "reviewed": "Handler + isPaused (autopay-eligibility.js): customers explicit autopay columns (payment method is an internal uuid) and the last 20 autopay_log rows (details is JSON that passes through run-time key redaction); read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged. The route guard also selects the customer, so an archived one is 404 for a technician; an admin passes it at once. A technician's charge date is blank unless resolveBillingLane says monthly dues run (pure text and number checks on the same row, which now also selects billing_mode). Now also reads monthlyDuesVerdict (monthly-dues-eligibility.js) for a technician's charge date, read to the end: selects on customers, payment_methods, annual_prepay_terms with invoices, and collection holds, no write and no Stripe call; the savepoint path runs only inside a caller's transaction, and this route has none. This replaces the lane check named above.",
+      "reviewed": "Handler + isPaused (autopay-eligibility.js): customers explicit autopay columns (payment method is an internal uuid) and the last 20 autopay_log rows (details is JSON that passes through run-time key redaction); read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged. The route guard also selects the customer, so an archived one is 404 for a technician; an admin passes it at once. A technician's answer is the state and, while paused, its end date.",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -217,21 +217,13 @@
         "details": "note"
       },
       "acceptSignals": [
-        "credential_table:customers",
-        "credential_table:invoices",
         "credential_table:scheduled_services"
       ],
       "signals": [
-        "credential_table:customers",
-        "credential_table:invoices",
         "credential_table:scheduled_services"
       ],
-      "unresolved": [
-        "services/autopay-eligibility.js#k",
-        "utils/savepoint-read.js#query",
-        "utils/savepoint-read.js#transactionQueues.delete"
-      ],
-      "hash": "087c75cc31c72a07afd6f86d0d9af61f"
+      "unresolved": [],
+      "hash": "1aff84d708d945f88782da5915916217"
     },
     {
       "endpoint": "/admin/customers/:id/cards",
