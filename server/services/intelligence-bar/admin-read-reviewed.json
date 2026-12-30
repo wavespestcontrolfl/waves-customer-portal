@@ -206,7 +206,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/autopay-state",
-      "reviewed": "Handler + isPaused (autopay-eligibility.js): customers explicit autopay columns (payment method is an internal uuid) and the last 20 autopay_log rows (details is JSON that passes through run-time key redaction); read end to end.",
+      "reviewed": "Handler + isPaused (autopay-eligibility.js): customers explicit autopay columns (payment method is an internal uuid) and the last 20 autopay_log rows (details is JSON that passes through run-time key redaction); read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged.",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -216,9 +216,14 @@
         "pause_reason": "note",
         "details": "note"
       },
-      "signals": [],
+      "acceptSignals": [
+        "credential_table:scheduled_services"
+      ],
+      "signals": [
+        "credential_table:scheduled_services"
+      ],
       "unresolved": [],
-      "hash": "61bc08dcdce811d3171d564b621d6401"
+      "hash": "55fc052f9f6691052a0258604c3909ea"
     },
     {
       "endpoint": "/admin/customers/:id/cards",
@@ -339,7 +344,7 @@
     },
     {
       "endpoint": "/admin/customers/:id/credits",
-      "reviewed": "Handler + CustomerCredit.getBalance / getLedger (customer-credit.js): customers.account_credits and customer_credit_ledger select, limit 100; read end to end.",
+      "reviewed": "Handler + CustomerCredit.getBalance / getLedger (customer-credit.js): customers.account_credits and customer_credit_ledger select, limit 100; read end to end. Re-read 2026-12-30: ownCustomerOnly replaces requireAdmin, so a technician reads this for a customer on their route and gets fewer fields; scheduled_services is read only by that check, for a visit id. An admin's response is unchanged.",
       "scope": "customer",
       "scopeParam": "id",
       "params": {
@@ -348,9 +353,14 @@
       "freeText": {
         "note": "note"
       },
-      "signals": [],
+      "acceptSignals": [
+        "credential_table:scheduled_services"
+      ],
+      "signals": [
+        "credential_table:scheduled_services"
+      ],
       "unresolved": [],
-      "hash": "6326825368d33876d8097e45a1334987"
+      "hash": "a6cff0b2a63e5a6814c32590d22c4c48"
     },
     {
       "endpoint": "/admin/customers/:id/deposit-credit",
