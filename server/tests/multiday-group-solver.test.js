@@ -233,6 +233,10 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
       expect(sameKey.moves).toEqual([]);
       const secondHome = solve([lone, near('a', '2026-12-24', SARASOTA_2), near('b', '2026-12-24', SARASOTA_3, { customerId: 'c-1' })]);
       expect(secondHome.moves).toHaveLength(1);
+      const nextDoor = (propertyId) => solve([{ ...lone, propertyId: 1 }, near('a', '2026-12-24', SARASOTA_2), near('b', '2026-12-24', { ...SARASOTA_1, lat: SARASOTA_1.lat + 0.0005 }, { customerId: 'c-1', propertyId })]);
+      expect(nextDoor(2).moves).toHaveLength(1);
+      expect(nextDoor(1).moves).toEqual([]);
+      expect(nextDoor(null).moves).toEqual([]);
     });
 
     test('Friday takes only south visits, and a south visit stays on its Friday', () => {

@@ -15,7 +15,10 @@ const ROWS = [
 ];
 const move = (serviceId) => ({ serviceId, fromDate: '2027-01-12', toDate: '2027-01-15', fromTechId: 't', toTechId: 't' });
 const MOVES = [move('Mover'), move('Twin')];
-const planner = { status: 'shadow', degraded: false, savedDriveMin: 41, moves: MOVES, picks: describePicks(MOVES, ROWS) };
+const homeKey = (r) => `p:${r.customer_id}:${r.property_id || 1}`;
+const stopsOf = (rows) => rows.map((r) => ({ id: r.id, homeKey: homeKey(r), coVisitKey: r.visit_id ? `v:${r.visit_id}` : homeKey(r) }));
+const snapshot = (rows) => ({ rawRows: rows, stops: stopsOf(rows) });
+const planner = { status: 'shadow', degraded: false, savedDriveMin: 41, moves: MOVES, picks: describePicks(MOVES, snapshot(ROWS)) };
 const LINE = 'Test Mover (Venice), Pest Control and Lawn Care: Tue Jan 12 → Fri Jan 15. Other stops within 5 miles: 1 on the old day, 2 on the new day.';
 
 const compose = (p) => composeNightlyAuditEmail({ todayEt: '2026-12-31', run: null, moves: [], errors: [], overlaps: [], planner: p });
@@ -24,6 +27,15 @@ test('one line for each home, with the stops near it on both days', () => {
   const email = compose(planner);
   expect(email.text).toContain(`Month Planner's Picks, Nothing Moved (1):\n- ${LINE}`);
   expect(email.html).toContain(`<li>${LINE}</li>`);
+});
+
+test('two homes of one customer are two lines, and two services at a neighbor are one stop', () => {
+  const rows = [
+    row('Mover', '2027-01-12'), row('Second', '2027-01-12', { customer_id: 'c-Mover', property_id: 2 }),
+    row('Pest', '2027-01-15', { customer_id: 'c-n' }), row('Lawn', '2027-01-15', { customer_id: 'c-n', service_type: 'Lawn Care' }),
+  ];
+  const picks = describePicks([move('Mover'), move('Second')], snapshot(rows));
+  expect(picks.map((p) => [p.services, p.nearBefore, p.nearAfter])).toEqual([[['Pest Control'], 1, 2], [['Pest Control'], 1, 2]]);
 });
 
 test('no list when the planner is off, failed, could not check a safety rule or found nothing', () => {

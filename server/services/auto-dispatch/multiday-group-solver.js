@@ -98,7 +98,7 @@ function buildUnits(stops = []) {
     return {
       key, ids: members.map((m) => String(m.id)),
       seriesKeys: [...new Set(members.map((m) => m.seriesKey).filter(Boolean).map(String))],
-      customerId: first.customerId == null ? '' : String(first.customerId), homeKey: first.homeKey || null, routeZone: first.routeZone || null,
+      customerId: first.customerId == null ? '' : String(first.customerId), propertyId: first.propertyId == null ? '' : String(first.propertyId), homeKey: first.homeKey || null, routeZone: first.routeZone || null,
       origDate: first.serviceDate, curDate: first.serviceDate,
       origTechId: first.technicianId == null ? '' : String(first.technicianId),
       lat: geoMember ? Number(geoMember.lat) : HQ.lat, lng: geoMember ? Number(geoMember.lng) : HQ.lng,
@@ -131,13 +131,17 @@ function unitAllowedOnDay(unit, day, floorDate, opts) {
   if (day.date < floorDate || day.date < unit.minDate || day.date > unit.maxDate) return false;
   return zoneDayAllowed(unit, day) && dateAllowedByPrefs(unit, day);
 }
+// Two known properties are one home only when they are the same property; else the address, or a spot this close, decides.
+function isSameHome(a, b, maxMiles) {
+  if (a.propertyId && b.propertyId) return a.propertyId === b.propertyId;
+  return (a.homeKey != null && a.homeKey === b.homeKey) || haversine(a.lat, a.lng, b.lat, b.lng) <= maxMiles;
+}
 // Never two services at one home on the same day (owner 2026-12-30). Two that already share a day may move together.
 function sameHomeConflict(unit, nextDate, state, overrides) {
   return (state.customerMap.get(unit.customerId) || []).some((other) => other.key !== unit.key
     && other.origDate !== unit.origDate
     && (overrides.get(other.key) || other.curDate) === nextDate
-    && ((unit.homeKey && unit.homeKey === other.homeKey)
-      || haversine(unit.lat, unit.lng, other.lat, other.lng) <= state.sameHomeMiles));
+    && isSameHome(unit, other, state.sameHomeMiles));
 }
 function siblingConflict(unit, nextDate, siblings, overrides) {
   for (const sib of siblings) {

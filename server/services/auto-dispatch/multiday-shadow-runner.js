@@ -220,7 +220,7 @@ function toSolverStop(row, guards) {
     durationMin: stopPlanningMinutes(row) + rampExtra,
     locked: !geo || unassigned || hasTimePref || isRowLocked(row, guards, bounds),
     minDate: bounds?.minDate || serviceDate, maxDate: bounds?.maxDate || serviceDate,
-    coVisitKey: coVisitKeyOf(row), customerId: row.customer_id, homeKey: homeKeyOf(row), routeZone: routeZoneOf(geo, guards), ...prefFields,
+    coVisitKey: coVisitKeyOf(row), customerId: row.customer_id, propertyId: row.property_id, homeKey: homeKeyOf(row), routeZone: routeZoneOf(geo, guards), ...prefFields,
   };
 }
 
@@ -296,7 +296,7 @@ async function loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed) {
 // The far zones with their own route days (GATE_ZONE_ROUTE_DAYS): none when the switch is off.
 async function loadRouteZones(conn) {
   if (!zoneRouteDaysLive()) return { zones: [], routeDays: {} };
-  const [zones, routeDays] = await Promise.all([conn('service_zones').select('zone_name', 'center_lat', 'center_lng'), readZoneRouteDays(conn)]);
+  const [zones, routeDays] = await Promise.all([conn('service_zones').select('zone_name', 'center_lat', 'center_lng'), readZoneRouteDays(conn, { strict: true })]);
   return { zones, routeDays };
 }
 
@@ -445,7 +445,7 @@ async function runMultidayShadowIfEnabled({ conn = db, now = new Date(), horizon
     + `beforeMin=${result.before.totalDriveMin} afterMin=${result.after.totalDriveMin} savedMin=${result.savedDriveMin} `
     + `moves=${result.moves.length} swaps=${swaps} clearedLightDays=${result.clearedLightDays} ms=${result.elapsedMs}${moved ? ` picks=${moved}` : ''}`,
   );
-  return { status: 'shadow', mode, degraded: snapshot.degraded, ...result, picks: describePicks(result.moves, snapshot.rawRows) };
+  return { status: 'shadow', mode, degraded: snapshot.degraded, ...result, picks: describePicks(result.moves, snapshot) };
 }
 
 module.exports = { runMultidayShadowIfEnabled, loadShadowSnapshot, findHourlyInfeasibleIds };

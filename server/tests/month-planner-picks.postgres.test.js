@@ -49,6 +49,7 @@ maybeDescribe('month planner on real PostgreSQL', () => {
     for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   });
   beforeEach(async () => {
+    process.env.GATE_ZONE_ROUTE_DAYS = 'true';
     mockConn = await database.transaction();
     techId = randomUUID();
     await mockConn('technicians').insert({ id: techId, name: 'Synthetic planner tech', employment_status: 'active', field_dispatchable: true });
@@ -96,6 +97,15 @@ maybeDescribe('month planner on real PostgreSQL', () => {
     expect(plan).toMatchObject({ status: 'shadow', degraded: false });
     expect(plan.picks.map((p) => [p.first_name, p.city, p.toDate]).sort()).toEqual(expected);
     expect(await rows()).toEqual(before);
+  });
+
+  test('no picks when the south Friday setting cannot be read', async () => {
+    await visit(await customer('South', 'Venice'), THURSDAY, 9, VENICE, true);
+    await visit(await customer('SouthStays', 'Venice'), FRIDAY, 9, VENICE);
+    const broken = new Proxy(mockConn, {
+      apply: (target, self, args) => (args[0] === 'system_settings' ? { where: () => ({ first: async () => { throw new Error('down'); } }) } : target(...args)),
+    });
+    expect(await runMultidayShadowIfEnabled({ conn: broken, now: NOW })).toMatchObject({ degraded: true, picks: [] });
   });
 
   test.each([[true, []], [false, [['Twice', FRIDAY]]]])('a home that already has a service on Friday (%s) is not given a second one', async (served, expected) => {
