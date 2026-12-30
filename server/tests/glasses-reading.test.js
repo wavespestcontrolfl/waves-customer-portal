@@ -17,16 +17,28 @@ describe('a rate', () => {
     ['the pest is not named', 'rate for this one'],
     ['the pest is one the label leaves out', 'brown recluse spiders'],
     ['only a general word fits', 'bed bugs'],
+    ['he names another kind of it', 'how much for fire ants'],
   ])('no rate is said when %s', (_label, words) => {
-    const { say, ends } = product({ uses: [use('Ants'), use('Spiders (not brown recluse)', '30 g per gallon of water'), use('Chinch bugs')] }, words);
-    expect(say).toBe('Fixture SC has 3 rates. Ask again and say which. Ants. Spiders (not brown recluse). Chinch bugs. More is on your phone.');
-    expect(ends).toBe('phone');
+    const { say, ends, asksAloud } = product({ uses: [use('Ants'), use('Spiders (not brown recluse)', '30 g per gallon of water'), use('Chinch bugs')] }, words);
+    expect(say).toBe('Fixture SC has 3 rates. Which one? Ants. Spiders (not brown recluse). Chinch bugs.');
+    expect({ ends, asksAloud }).toEqual({ ends: null, asksAloud: true });
   });
   test('the longer name wins, and the place decides between two of one pest', () => {
     expect(product({ uses: [use('Ants'), use('Carpenter ants', '20 g per gallon of water')] }, 'carpenter ants').say).toBe('Fixture SC, Carpenter ants: 20 grams per gallon of water.');
     const both = [use('Fleas, lawn', '1 oz per gallon of water'), use('Fleas, inside', '2 oz per gallon of water')];
     expect(product({ uses: both }, 'fleas inside').say).toBe('Fixture SC, Fleas, inside: 2 ounces per gallon of water.');
-    expect(product({ uses: both }, 'fleas').say).toMatch(/^Fixture SC has 2 rates for that\. Ask again/);
+    expect(product({ uses: both }, 'fleas').say).toMatch(/^Fixture SC has 2 rates for that\. Which one\?/);
+  });
+  test.each([
+    ['how much for white grubs', 'Lawn caterpillars'], ['rate for bermuda grass', 'St. Augustine'], ['rate for brown recluse', 'Spiders (not brown recluse)'],
+  ])('one rate on file is not said for something else: %s', (words, name) => {
+    expect(product({ uses: [use(name)] }, words)).toEqual({ say: `Fixture SC has one rate here, for ${name}. Is that the one?`, ends: null, asksAloud: true });
+  });
+  test.each(['what is the mix rate for fixture', 'how much for termites', '2 gallons please', 'yes'])('one rate on file is said for: %s', (words) => {
+    expect(product({ uses: [use('Termites')] }, words).say).toBe('Fixture SC, Termites: 10 grams per gallon of water.');
+  });
+  test('the pest is enough when the use also names the lawn', () => {
+    expect(product({ uses: [use('Lawn caterpillars'), use('Lawn white grubs (1+ gal/1k)', '1 oz per gallon of water')] }, 'how much for white grubs').say).toMatch(/^Fixture SC, Lawn white grubs .*: 1 ounce per gallon/);
   });
   test('a limit that does not fit is told of', () => {
     expect(product({ uses: [use('Ants', undefined, { note: 'x'.repeat(300) })] }, 'ants')).toEqual({ say: 'Fixture SC, Ants: 10 grams per gallon of water. More is on your phone.', ends: 'phone' });
@@ -49,7 +61,8 @@ describe('a protocol', () => {
     expect(steps(roach, 'german roach steps').say).toBe('German Roach Treatment. Inspect.');
     expect(steps(roach, 'vehicle german roach').say).toBe('Vehicle German Roach Treatment. Ask where it parks.');
     const fleas = plan([{ month: 'Any', primary: 'Flea Treatment 1\nA' }, { month: 'Any', primary: 'Flea Treatment 2 (day 14)\nB', secondary: 'C' }]);
-    expect(steps(fleas, 'flea treatment').say).toMatch(/^Fixture Protocol has 2 visits\. Ask again/);
+    expect(steps(fleas, 'flea treatment').say).toMatch(/^Fixture Protocol has 2 visits\. Which one\?/);
+    expect(steps(fleas, 'flea treatment').asksAloud).toBe(true);
     expect(steps(fleas, 'flea treatment 2')).toEqual({ say: 'Flea Treatment 2 (day 14). B. More is on your phone.', ends: 'phone' });
   });
   test('by month: the one he said, else this month in Florida', () => {
@@ -57,6 +70,9 @@ describe('a protocol', () => {
     const lawn = plan([{ month: 'Jan', primary: 'LESCO 24-0-11 — 2-3 lb/1,000 sq ft ($17.16)' }, { month: 'Feb', primary: 'Nothing' }]);
     expect(steps(lawn, 'lawn steps').say).toBe('Fixture Protocol, January. LESCO 24-0-11, 2 to 3 pounds per 1,000 square feet.');
     expect(steps(lawn, 'lawn in February').say).toBe('Fixture Protocol, February. Nothing.');
+    const may = plan([{ month: 'Jan', primary: 'Cold' }, { month: 'May', primary: 'Warm' }]);
+    for (const words of ['tree shrub in may', 'may lawn steps', 'steps for May']) expect(steps(may, words).say).toBe('Fixture Protocol, May. Warm.');
+    for (const words of ['May I hear the lawn steps', 'what may I spray']) expect(steps(may, words).say).toBe('Fixture Protocol, January. Cold.');
     jest.useRealTimers();
   });
   test('a line with a cost is not said', () => {

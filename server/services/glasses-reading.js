@@ -4,7 +4,7 @@
  * Rates, protocol steps, safety gear and pest ID read aloud in the glasses (owner "Yes, build the reading aloud",
  * 2026-12-29, GATE_GLASSES_READING). As in glasses-answers.js the model only picks the lookup: every word said here comes
  * from what the lookup returned, so a rate the model gets wrong is not heard. The product, the use and the visit are always
- * named. When the question does not say which one, no rate is guessed: he hears what to ask for. Limits come
+ * named. When the question does not say which one, no rate is guessed: he is asked, and can answer. Limits come
  * right after the rate. No line is cut: what does not fit is on the phone, and he hears that too.
  */
 const { etParts } = require('../utils/datetime-et');
@@ -24,7 +24,7 @@ function forTheEar(text) {
     .replace(AMOUNT, (_all, number, unit) => `${number} ${UNITS[unit]}${number === '1' ? '' : 's'}`)
     .replace(/(?<=[a-z])\/(?=\d)/g, ' per ').replace(/\b1k\b/g, '1,000 square feet').replace(/\bsq ft\b/g, 'square feet').replace(/\bft\b/g, 'feet').replace(/\s*—\s*/g, ', ').replace(/\s+/g, ' ').trim();
 }
-const sentence = (text) => `${forTheEar(text).replace(/[.;,:]+$/, '')}.`;
+const sentence = (text) => forTheEar(text).replace(/[.;,:]+$/, '').replace(/(?<!\?)$/, '.');
 const HAS_COST = /\$|\bdollars?\b/i;
 
 /** The first sentence, then as many whole ones as fit. Something left out is told of. Null when the first does not fit. */
@@ -41,6 +41,12 @@ function saidWithin(first, rest, { more = false } = {}) {
   const left = more || count < lines.length;
   if (left) say = `${say} ${MORE}`;
   return say.length <= LONGEST && !HAS_COST.test(say) ? { say, ends: left ? 'phone' : null } : null;
+}
+
+/** A question he can answer: his next words go to the bar with this one, as after any question he heard (glasses-commands.js). */
+function questionWith(first, choices) {
+  const asked = saidWithin(first, choices);
+  return asked && { ...asked, asksAloud: true };
 }
 
 // ── What he asked about ──
@@ -62,15 +68,33 @@ function fit(use, asked) {
   const open = new Set(parts.flat());
   const not = (use.match(/\(not ([^()]*)\)/i)?.[1] || '').replace(/\b(?:and|or)\b/g, ' ');
   if (stems(not).some((word) => !open.has(word) && asked.has(word))) return 0;
-  const named = parts.filter((part) => !part.every((word) => PLACES.has(word)) && part.every((word) => asked.has(word)));
+  const named = parts.map((part) => part.filter((word) => !PLACES.has(word))).filter((part) => part.length && part.every((word) => asked.has(word)));
   if (!named.length) return 0;
   return Math.max(...named.map((part) => part.length)) * 10 + [...open].filter((word) => PLACES.has(word) && asked.has(word)).length;
 }
 
-function usesAsked(uses, words) {
-  if (uses.length === 1) return uses;
-  const asked = new Set(stems(words));
-  const scored = uses.map((use) => ({ use, score: fit(use.use, asked) }));
+// Words that ask for a rate and name no pest, place or grass.
+const ASKING = new Set(stems(`a an and are at can do does for from get give go have how i in into is it its like me mix mixing much my need of on
+  one please put rate read say should start tell tank that the them there this to today up use using want water we what whats when which will with would yard you your
+  against kill killing treat treating some these those any about around by off inside outside indoor outdoor lawn
+  amount dose label ounce fluid gram gallon pound square foot feet thousand hundred per yes yeah yep sure ok okay right product spray hey waves`));
+
+/** With one use on file: is it safe to say? Not when a word of his is unknown here ("white grubs" for a caterpillar rate). */
+function namesNothingElse(name, use, words) {
+  const known = new Set(stems(`${name} ${use}`));
+  return stems(words).every((word) => /^\d/.test(word) || word.length < 2 || known.has(word) || ASKING.has(word));
+}
+
+function usesAsked({ name, uses = [] }, words) {
+  if (uses.length === 1 && namesNothingElse(name, uses[0].use.replace(/\(not [^()]*\)/i, ''), words)) return uses;
+  const said = stems(words);
+  const asked = new Set(said);
+  // "Fire ants" is not on file as "Ants": a word of his right before the pest must be known too.
+  const another = (use) => {
+    const known = new Set(stems(`${name} ${use}`));
+    return said.some((word, i) => i > 0 && known.has(word) && !PLACES.has(word) && !stems(name).includes(word) && !known.has(said[i - 1]) && !ASKING.has(said[i - 1]));
+  };
+  const scored = uses.map((use) => ({ use, score: another(use.use) ? 0 : fit(use.use, asked) }));
   const best = Math.max(...scored.map(({ score }) => score));
   return best > 0 ? scored.filter(({ score }) => score === best).map(({ use }) => use) : [];
 }
@@ -98,11 +122,12 @@ function product(result, words) {
   if (notUsed) return saidWithin(`We no longer use ${name}`, []);
   if (GEAR.test(words)) return safety.ppe ? saidWithin(`${name}: ${safety.ppe}`, [safety.reentry]) : null;
   if (REENTRY.test(words) && !RATE.test(words) && safety.reentry) return saidWithin(`${name}: ${safety.reentry}`, []);
-  const asked = usesAsked(uses, words);
+  const asked = usesAsked(result, words);
   if (asked.length === 1) return rateWords(result, asked[0]);
   if (!uses.length) return null;
   const which = (asked.length ? asked : uses).map(({ use }) => use);
-  return saidWithin(`${name} has ${which.length} rates${asked.length ? ' for that' : ''}. Ask again and say which`, which, { more: true });
+  if (which.length === 1) return questionWith(`${name} has one rate here, for ${which[0]}. Is that the one?`, []);
+  return questionWith(`${name} has ${which.length} rates${asked.length ? ' for that' : ''}. Which one?`, which);
 }
 
 // ── One visit of a protocol ──
@@ -111,9 +136,13 @@ const GENERAL = new Set(['treatment', 'visit', 'service', 'control', 'protocol',
 const linesOf = (visit) => String(visit.primary || '').split('\n').map((line) => line.trim()).filter(Boolean);
 const monthOf = (visit) => MONTHS.findIndex((month) => month.startsWith(String(visit.month).slice(0, 3)));
 
+// Speech has no sure capitals, and "may" is also a verb: it is the month after "in", at the end, or before what a visit is called.
+const MAY = /\b(?:in|for|of|during|next|last)\s+may\b|\bmay\W*$|\bmay(?:'s)?\s+(?:visit|steps?|treatment|lawn|trees?|shrubs?|service|program|protocol|round)\b/i;
+const saysMonth = (month, words) => (month === 'May' ? MAY : new RegExp(`\\b${month}\\b`, 'i')).test(words);
+
 /** By month: the month he said, else this one. */
 function visitByMonth(visits, words) {
-  const said = MONTHS.findIndex((month) => new RegExp(`\\b${month}\\b`, month === 'May' ? '' : 'i').test(words));
+  const said = MONTHS.findIndex((month) => saysMonth(month, words));
   const month = said >= 0 ? said : etParts(new Date()).month - 1;
   return visits.find((visit) => monthOf(visit) === month);
 }
@@ -148,7 +177,7 @@ function protocol({ protocol: plan }, words) {
   }
   const visit = visits.length === 1 ? visits[0] : visitByName(visits, words);
   if (visit) return saidWithin(linesOf(visit)[0], linesOf(visit).slice(1), { more: Boolean(visit.secondary) });
-  return saidWithin(`${plan.name} has ${visits.length} visits. Ask again and say which`, visits.map((each) => linesOf(each)[0]), { more: true });
+  return questionWith(`${plan.name} has ${visits.length} visits. Which one?`, visits.map((each) => linesOf(each)[0]));
 }
 
 // ── A pest ──

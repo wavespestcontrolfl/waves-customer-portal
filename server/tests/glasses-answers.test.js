@@ -118,6 +118,12 @@ describe('reading aloud has its own switch', () => {
     expect(spokenLookups(req)).toEqual(['get_product_info', 'get_protocol', 'search_knowledge_base']);
     expect(lookupNote(req)).toContain('get_protocol (the steps or safety rules of a visit)');
   });
+  test('a question back is marked as one, so his next words answer it', async () => {
+    process.env.GATE_GLASSES_READING = 'true';
+    const two = { ...rate, uses: [...rate.uses, { use: 'Fleas', rates: [{ rate: '20 g per gallon of water' }] }] };
+    expect(await read('get_product_info', two, 'mix rate')).toMatchObject({ outcome: 'answered', asksAloud: true, say: 'Fixture SC has 2 rates. Which one? Ants. Fleas.' });
+    expect(await read('get_product_info', two, 'fleas')).toMatchObject({ asksAloud: false });
+  });
   test('a staff document and a product nobody found stay on the phone', async () => {
     process.env.GATE_GLASSES_READING = 'true';
     expect(await read('search_staff_documents', { results: [{ text: 'Rule' }] }, 'heat rule')).toBeNull();
