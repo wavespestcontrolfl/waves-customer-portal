@@ -146,5 +146,7 @@ postgres('Quotes charts against migrated PostgreSQL', () => {
     expect(lostReasons[0]).toEqual({ reason: 'price', count: 2 });
     expect(lostReasons).toHaveLength(3);
     expect(lostReasons).toEqual(expect.arrayContaining([{ reason: 'no_response', count: 1 }, { reason: 'none', count: 1 }]));
+    // The Intelligence Bar's answer to "why are we losing leads?" is these same rows.
+    expect(await charts.lostReasonsBetween({ from: new Date('2003-06-01T04:00:00Z'), before: new Date('2003-06-21T04:00:00Z') })).toEqual(lostReasons);
   });
 });

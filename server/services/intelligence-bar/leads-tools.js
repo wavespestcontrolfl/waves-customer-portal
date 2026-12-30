@@ -103,7 +103,7 @@ Use for: "which source converts best?", "Google Ads ROI?", "compare referrals vs
   },
   {
     name: 'get_lost_analysis',
-    description: `Analyze why leads are being lost: breakdown by reason, competitor mentions, patterns.
+    description: `Why people who asked for a quote were lost: each reason with its count and share, and the competitors named. Counts lost estimates (declined, or ran out with no answer) and people who never had an estimate and went quiet, the same as Lost reasons on the Quotes dashboard. When most ran out or have no reason, say that the reason is not known.
 Use for: "why are we losing leads?", "top lost reasons", "are we losing to competitors or price?"`,
     input_schema: {
       type: 'object',
@@ -413,36 +413,34 @@ async function getSourcePerformance(days) {
 }
 
 
+// What each code in the lost reasons means, in the words of the Quotes dashboard (client quote-slides.js).
+const LOST_REASON_WORDS = {
+  price: 'Price', competitor: 'Went with someone else', diy: 'Doing it themselves', not_ready: 'Not ready', no_response: 'No response', out_of_area: 'Outside our area',
+  no_need: 'No need', other: 'Other', none: 'No reason given', expired_unviewed: 'Estimate ran out, never opened', expired_viewed: 'Estimate ran out, opened but no answer',
+  archived_unresolved: 'Put away without an answer', declined_by_customer: 'Said no online',
+};
+
+// The same people as "Lost reasons" on the Quotes dashboard (services/quote-charts.js): a lost estimate, or a person who asked, never had one and went quiet.
 async function getLostAnalysis(days) {
-  const since = new Date(Date.now() - days * 86400000).toISOString();
-
-  const reasons = await db('leads')
-    .whereNull('deleted_at')
-    .where('status', 'lost')
-    .where('first_contact_at', '>=', since)
-    .select('lost_reason', db.raw('COUNT(*) as count'), db.raw("string_agg(DISTINCT competitor, ', ') as competitors"))
-    .groupBy('lost_reason').orderByRaw('COUNT(*) DESC');
-
-  const totalLost = reasons.reduce((s, r) => s + parseInt(r.count), 0);
-
-  // Fixable vs unfixable
-  const fixable = ['price', 'no_response', 'not_ready'];
-  const fixableCount = reasons.filter(r => fixable.includes(r.lost_reason)).reduce((s, r) => s + parseInt(r.count), 0);
-
+  const { lostReasonsBetween } = require('../quote-charts');
+  const before = new Date();
+  const from = new Date(before.getTime() - days * 86400000);
+  const [reasons, named] = await Promise.all([
+    lostReasonsBetween({ from, before }),
+    db('leads').whereNull('deleted_at').where('status', 'lost').where('first_contact_at', '>=', from)
+      .whereNotNull('lost_to_competitor').distinct('lost_to_competitor').orderBy('lost_to_competitor'),
+  ]);
+  const totalLost = reasons.reduce((sum, r) => sum + r.count, 0);
   return {
     period_days: days,
     total_lost: totalLost,
-    reasons: reasons.map(r => ({
-      reason: r.lost_reason || 'unknown',
-      count: parseInt(r.count),
-      pct: totalLost > 0 ? Math.round(parseInt(r.count) / totalLost * 100) : 0,
-      competitors: r.competitors || null,
+    reasons: reasons.map((r) => ({
+      reason: r.reason,
+      meaning: LOST_REASON_WORDS[r.reason] || r.reason,
+      count: r.count,
+      pct: Math.round(r.count / totalLost * 100),
     })),
-    fixable_losses: fixableCount,
-    fixable_pct: totalLost > 0 ? Math.round(fixableCount / totalLost * 100) : 0,
-    insight: fixableCount > totalLost / 2
-      ? `${fixableCount} of ${totalLost} lost leads (${Math.round(fixableCount / totalLost * 100)}%) are fixable — price objections, no follow-up, or timing. Focus on faster follow-up and flexible pricing.`
-      : 'Most lost leads are external factors (competitor, DIY, out of area). Pipeline process is solid.',
+    competitors_named: named.map((r) => r.lost_to_competitor),
   };
 }
 
