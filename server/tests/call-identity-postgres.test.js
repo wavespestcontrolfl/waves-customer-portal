@@ -47,6 +47,43 @@ jest.setTimeout(30000);
     await trx('leads').insert(other);
     expect(await lookup('Erik')).toMatchObject({ lead: null, phoneNameConflictLeadId: other.id });
   });
+  describe('a repeat call heard with another surname (owner 2026-12-30)', () => {
+    const roach = 'Cockroach Treatment Service';
+    const open = (extra = {}) => lead('Nora', 6, { last_name: 'Dell', status: 'contacted', service_interest: roach, ...extra });
+    const again = (extra = {}) => lookup('Nora', { lastName: 'Tell', services: [roach], ...extra });
+    test.each([
+      ['the same service', {}],
+      ['the same first service with another added', { service_interest: `${roach} + Lawn Care Service` }],
+    ])('joins the open lead for %s', async (_name, extra) => {
+      const first = open(extra);
+      await trx('leads').insert(first);
+      expect(await again()).toMatchObject({ lead: { id: first.id, last_name: 'Dell' }, matchedVia: 'phone' });
+    });
+    test.each([
+      ['another service', { service_interest: 'Lawn Care Service' }],
+      ['no service on the lead', { service_interest: null }],
+      ['another first name', { first_name: 'Marco' }],
+      ['a won lead', { status: 'won', converted_at: new Date() }],
+      ['a lost lead', { status: 'lost' }],
+      ['another customer', { customer_id: randomUUID() }],
+    ])('stays separate for %s', async (_name, extra) => {
+      await trx('leads').insert(open(extra));
+      expect((await again({ workableUnnamedLead: false, customerId: randomUUID() })).lead).toBeNull();
+    });
+    test('stays separate when the call names no service', async () => {
+      await trx('leads').insert(open());
+      expect((await again({ services: [null] })).lead).toBeNull();
+    });
+    test('stays separate when two open leads both fit', async () => {
+      await trx('leads').insert([open(), open({ last_name: 'Cruz' })]);
+      expect((await again()).lead).toBeNull();
+    });
+    test('an exact surname still wins over a newer respelled one', async () => {
+      const exact = lead('Nora', 60, { last_name: 'Tell', service_interest: roach });
+      await trx('leads').insert([exact, open()]);
+      expect((await again()).lead?.id).toBe(exact.id);
+    });
+  });
   test('spelling support cannot override surname or ownership conflicts', async () => {
     await trx('leads').insert([lead('Jason', 1, { last_name: 'Different' }), lead('Jason', 5, { customer_id: randomUUID() })]);
     expect((await lookup('Jayson', { unclaimedOnly: true })).lead).toBeNull();

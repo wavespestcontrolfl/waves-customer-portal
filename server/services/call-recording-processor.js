@@ -1218,6 +1218,7 @@ const CONFIRM_REASON_TEXT = {
   caller_not_authorized: 'caller is arranging service for someone else — confirm the account holder',
   missing_last_name: "no last name captured — get the account holder's full name",
   missing_first_name: "no first name on file for this customer — get the account holder's first name",
+  last_name_heard_differently: 'this call gave a different last name than the lead has for the same phone, first name and service — confirm the spelling',
   rental_or_tenant_occupied: 'rental / tenant-occupied property — confirm property access and whether to tag it a rental',
   second_service_address: 'service address differs from the one on file — may be a second property (e.g. a rental vs. their home)',
   on_file_house_number_conflict: 'caller gave a different house number on the same street as the address on file — confirm which number before sending the estimate or dispatching',
@@ -2528,6 +2529,42 @@ function extractedNameMatchesCustomer(extracted = {}, customer = {}) {
   const customerLast = normalizeNamePart(customer.last_name);
   if (extractedLast && customerLast && extractedLast !== customerLast) return false;
   return true;
+}
+
+// A repeat call the transcript heard with another surname ("Dell", then "Tell"): same first name, both surnames
+// given, and the lead still open for the service this call asks for. The caller has already matched the phone.
+// Owner 2026-12-30: that is one lead, with the surname flagged. First names keep the fixed list (no sound-alikes).
+const primaryService = (label) => String(label || '').split(' + ')[0].trim().toLowerCase();
+const primaryServices = (labels) => [labels].flat().map(primaryService).filter(Boolean);
+// What a call asks for, as leads.service_interest would lead with it.
+const requestedServices = (extracted, v2) => {
+  const flat = v2 ? flatView(v2) : extracted;
+  return primaryServices([flat.specific_service_name, flat.matched_service]);
+};
+function surnameHeardDifferently(extracted, lead) {
+  const [first, leadFirst] = [extracted.first_name, lead?.first_name].map(normalizeNamePart);
+  const [last, leadLast] = [extracted.last_name, lead?.last_name].map(normalizeNamePart);
+  return Boolean(first && leadFirst && last && leadLast && last !== leadLast && sameSpokenFirstName(first, leadFirst));
+}
+// The lead keeps the surname it has; the office confirms which one is right.
+const surnameConfirmReasons = (extracted, lead) => (surnameHeardDifferently(extracted, lead) ? ['last_name_heard_differently'] : []);
+function isRepeatCallLead(extracted, lead, services) {
+  const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+  return surnameHeardDifferently(extracted, lead)
+    && OPEN_LEAD_STATUSES.includes(lead.status) && !lead.converted_at
+    && primaryServices(services).includes(primaryService(lead.service_interest));
+}
+// The same rule in SQL, for a row whose first name already matched. Two open leads for that first name on the phone
+// are two people until someone says otherwise, so it holds only when the row is the single one.
+function repeatCallSql(variants, services) {
+  const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+  const open = (t) => `${t}.status = ANY(?::text[]) AND ${t}.converted_at IS NULL`;
+  return {
+    sql: `(${open('leads')} AND LOWER(TRIM(SPLIT_PART(leads.service_interest, ' + ', 1))) = ANY(?::text[])
+      AND NOT EXISTS (SELECT 1 FROM leads other WHERE other.phone = leads.phone AND other.id <> leads.id AND other.deleted_at IS NULL
+        AND ${open('other')} AND LOWER(REGEXP_REPLACE(other.first_name, '[^a-zA-Z0-9]', '', 'g')) = ANY(?::text[])))`,
+    bindings: [OPEN_LEAD_STATUSES, primaryServices(services), OPEN_LEAD_STATUSES, variants],
+  };
 }
 
 function customerPhoneMatches(phone, customer = {}) {
@@ -6500,7 +6537,7 @@ function leadFirstContactAt(call, { reprocessOfProcessed = false } = {}) {
   return (Date.now() - callAt.getTime()) <= 24 * 3600 * 1000 ? callAt : new Date();
 }
 
-async function findReusableCallLead(database, { phone, email = null, firstName = null, lastName = null, customerId, workableUnnamedLead, unclaimedOnly, callSid = null, stampedLeadId = null, stampedLeadVia = null }) {
+async function findReusableCallLead(database, { phone, email = null, firstName = null, lastName = null, customerId, workableUnnamedLead, unclaimedOnly, callSid = null, stampedLeadId = null, stampedLeadVia = null, services }) {
   // Same-call retry FIRST, before any contact-based branch: a retry of this
   // call (extraction_failed reprocessing) must reuse the lead an earlier
   // attempt already inserted, and the call SID is the strongest identity
@@ -6616,10 +6653,12 @@ async function findReusableCallLead(database, { phone, email = null, firstName =
     if (extractedLast) {
       // AND-able formulation of "matched firsts require non-conflicting
       // lasts": a blank first already passed above, and a blank last (or a
-      // name-less extraction) never conflicts.
+      // name-less extraction) never conflicts, and neither does a repeat
+      // call for the same service heard with another surname.
+      const repeat = repeatCallSql(variants, services);
       compatQuery.whereRaw(
-        `(first_name IS NULL OR TRIM(first_name) = '' OR last_name IS NULL OR TRIM(last_name) = '' OR ${LAST_NORM} = ?)`,
-        [extractedLast],
+        `(first_name IS NULL OR TRIM(first_name) = '' OR last_name IS NULL OR TRIM(last_name) = '' OR ${repeat.sql} OR ${LAST_NORM} = ?)`,
+        [...repeat.bindings, extractedLast],
       );
     }
     const compatible = await compatQuery.orderBy('created_at', 'desc').first();
@@ -6732,7 +6771,7 @@ function shouldStampCallLeadLinkage({ existingLead, raceRecovered, callTwilioSid
 // an obsolete row. Mirrors the phone branch's own predicate set exactly:
 // phone equality, deleted_at, the workableUnnamedLead lifecycle trio, and
 // the ownership arm.
-function phoneReuseStillValidOnLockedRow(lockedLead, { phone, customerId, unclaimedOnly, workableUnnamedLead, firstName, lastName }) {
+function phoneReuseStillValidOnLockedRow(lockedLead, { phone, customerId, unclaimedOnly, workableUnnamedLead, firstName, lastName, services }) {
   if (!lockedLead) return false;
   if (lockedLead.deleted_at) return false;
   if (String(lockedLead.phone || '') !== String(phone)) return false;
@@ -6748,8 +6787,8 @@ function phoneReuseStillValidOnLockedRow(lockedLead, { phone, customerId, unclai
   // selection and lock, and writing past it re-creates the cross-caller
   // merge the phone-arm check exists to stop. Same contract as the lookup:
   // missing names on either side stay compatible.
-  if (!extractedNameMatchesCustomer({ first_name: firstName, last_name: lastName }, lockedLead)) return false;
-  return true;
+  const caller = { first_name: firstName, last_name: lastName };
+  return extractedNameMatchesCustomer(caller, lockedLead) || isRepeatCallLead(caller, lockedLead, services);
 }
 
 // Derives the authority a stamp records (metadata.lead_link_via) from the
@@ -18708,6 +18747,7 @@ const CallRecordingProcessor = {
           customerId,
           workableUnnamedLead,
           unclaimedOnly: !!(sharedPhoneAmbiguity.candidates || spokenNumberSuggested || familyCardHold),
+          services: requestedServices(extracted, v2ApprovedExtraction),
         };
         applyAiCallerLeadEligibility(sameCallEligibility, skipCustomerForAiOrTollFree, customerId);
         const { lead: existingLead, matchedVia: existingLeadVia, phoneNameConflictLeadId } = await findReusableCallLead(db, {
@@ -18720,6 +18760,7 @@ const CallRecordingProcessor = {
           stampedLeadVia: priorStampedLeadId ? priorStampedLeadVia : null,
           ...sameCallEligibility,
         });
+        bridgeNeedsConfirmation.push(...surnameConfirmReasons(customerExtracted, existingLead));
         // Same-call reuse (a retry found the lead THIS call's earlier attempt
         // inserted, by sid — or already REUSED, by stamp) is strong identity,
         // so the weak-identity write revalidation must not apply its

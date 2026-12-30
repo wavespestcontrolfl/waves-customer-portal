@@ -1062,6 +1062,16 @@ describe('phoneReuseStillValidOnLockedRow — the phone arm revalidated under th
     expect(phoneReuseStillValidOnLockedRow({ ...base, customer_id: 'cust-1' }, { ...args, customerId: 'cust-1' })).toBe(true);
   });
 
+  test('a repeat call heard with another surname keeps the open lead for the same service only', () => {
+    const lead = { ...base, first_name: 'Nora', last_name: 'Dell', status: 'contacted', service_interest: 'Cockroach Treatment Service' };
+    const call = { ...args, firstName: 'Nora', lastName: 'Tell', services: ['Cockroach Treatment Service'] };
+    expect(phoneReuseStillValidOnLockedRow(lead, call)).toBe(true);
+    expect(phoneReuseStillValidOnLockedRow(lead, { ...call, services: ['Lawn Care Service'] })).toBe(false);
+    expect(phoneReuseStillValidOnLockedRow(lead, { ...call, services: undefined })).toBe(false);
+    expect(phoneReuseStillValidOnLockedRow(lead, { ...call, firstName: 'Marco' })).toBe(false);
+    expect(phoneReuseStillValidOnLockedRow({ ...lead, status: 'won' }, call)).toBe(false);
+  });
+
   test('a name conflict landing between selection and lock revokes the reuse (audit 2026-08-30 #1 race)', () => {
     // A concurrent call or admin edit named the row after the lookup's
     // corroboration passed — writing past it is the cross-caller merge.
