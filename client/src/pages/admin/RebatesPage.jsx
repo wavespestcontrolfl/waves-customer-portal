@@ -34,7 +34,7 @@ function productText(products) {
 
 // What can be done with a program, as [label, what it saves]. "Owed", "Paid" and "Redeemed" are about dollars, so they ask.
 function choicesOf({ group, kind, status, claimed }) {
-  if (group === "owed") return claimed ? [["Paid", "paid"]] : [["Paid", "paid"], ["Claimed", "claimed"]];
+  if (group === "owed") return [["Paid", "paid"], ...(claimed ? [] : [["Claimed", "claimed"]]), ["Edit", "owed"]];
   if (group === "skipped") return [["Undo", "new"]];
   if (group === "big" || (group === "later" && status !== "joined")) return [];
   if (status !== "joined") return [["Joined", "joined"], ["Skip", "skipped"]];

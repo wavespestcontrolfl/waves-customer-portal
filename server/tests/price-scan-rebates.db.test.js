@@ -53,7 +53,8 @@ d('the Rebates list', () => {
     expect(await one()).toMatchObject({ group: 'owed', owed: 64.5, claimBy: '2027-02-15' });
     expect((await list()).paid).toEqual([]);
     await decide({ action: 'claimed' });
-    expect(await one()).toMatchObject({ claimed: true });
+    await decide({ action: 'owed', amount: '64.5', on: '2027-02-15' });
+    expect(await one()).toMatchObject({ claimed: true }); // a correction is still claimed
     await decide({ action: 'paid', amount: 64.5, on: '2026-12-30' });
     await expect(decide({ action: 'paid', amount: 64.5, on: '2026-12-30' })).rejects.toMatchObject({ status: 400 });
     const { paid } = await list();

@@ -39,6 +39,20 @@ test("a payment that does not save keeps the box open with what was typed", asyn
   await waitFor(() => expect(adminFetch.mock.calls[2][1].body).toBe(first)); // the same save again, not a second payment
 });
 
+test("an amount owed can be corrected, before and after it is claimed", async () => {
+  await show(list([program({ group: "owed", status: "joined", owed: 64.5, claimed: true, claimBy: "2027-02-15" })]));
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Paid", "Edit"]);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const box = within(screen.getByRole("dialog"));
+  expect([box.getByLabelText("Amount").value, box.getByLabelText("Claim by").value]).toEqual(["64.5", "2027-02-15"]);
+  fireEvent.change(box.getByLabelText("Amount"), { target: { value: "46.5" } });
+  adminFetch.mockResolvedValueOnce(list([program({ group: "owed", status: "joined", owed: 46.5 })]));
+  fireEvent.click(box.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("$46.50")).toBeTruthy();
+  expect(JSON.parse(adminFetch.mock.calls[1][1].body)).toMatchObject({ action: "owed", amount: 46.5, on: "2027-02-15" });
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Paid", "Claimed", "Edit"]);
+});
+
 test("a guess says usually, and a program too big for us has no buttons", async () => {
   await show(list([program({ group: "later", expected: true, opensOn: "2027-09-01" }), program({ id: "b", name: "Big one", group: "big" })]));
   expect(screen.getByText("Usually opens Sep 1")).toBeTruthy();
