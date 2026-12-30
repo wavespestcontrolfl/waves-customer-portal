@@ -5,6 +5,8 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import ApprovalsPage from './ApprovalsPage';
+import AgentChecksTab from './agents/AgentChecks';
+import { keepLastList } from '../../lib/adminReadCache';
 
 const fetch = vi.fn();
 
@@ -104,7 +106,7 @@ test('a list that did not load says so and offers Retry, never All done', async 
 test('a check with no answer says so and links its chat; Done puts it away', async () => {
   serve([], {}, [{ id: 'check-1', what: 'Did the route save?', chat: 'Route chat', chat_link: 'https://claude.ai/code/session_1', due_at: '2027-01-05T11:45:00Z', answer: null }]);
   page();
-  expect(await screen.findByText(/^No answer since Tue, Jan 5, 6:45/)).toBeInTheDocument();
+  expect(await screen.findByText(/^No answer since Jan 5, 6:45/)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Route chat' })).toHaveAttribute('href', 'https://claude.ai/code/session_1');
   expect(screen.queryByText('All done')).not.toBeInTheDocument();
   await press('Done: Did the route save?');
@@ -116,4 +118,35 @@ test('never says All done while the checks did not load', async () => {
   page();
   expect(await screen.findByText('Checks did not load.')).toBeInTheDocument();
   expect(screen.queryByText('All done')).not.toBeInTheDocument();
+});
+
+test('the last copy shows at once, and nothing in it can be tapped until the server answers', async () => {
+  localStorage.setItem('waves_admin_token', 'sample');
+  keepLastList('agents:requests', [item(1)], { anyWidth: true });
+  keepLastList('agents:checks', { needsYou: [], waiting: [], answered: [] }, { anyWidth: true });
+  let reply;
+  vi.stubGlobal('fetch', fetch);
+  fetch.mockImplementation((path) => (String(path).includes('checks')
+    ? Promise.resolve(answer({ needsYou: [], waiting: [], answered: [] }))
+    : new Promise((resolve) => { reply = () => resolve(answer({ waiting: [item(1)] })); })));
+  page();
+  const review = screen.getByRole('button', { name: 'Review: Sample change 1' });
+  expect(review).toBeDisabled();
+  reply();
+  await waitFor(() => expect(review).toBeEnabled());
+  localStorage.clear();
+});
+
+test('Checking links no chat, and says All done when it is empty', async () => {
+  const check = { id: 'a', what: 'Did the backup finish?', chat: 'Backups', chat_link: 'https://claude.ai/code/session_1', due_at: '2027-01-05T11:45:00Z', answered_at: '2027-01-05T12:00:00Z', answer: 'Yes.' };
+  let answered = [check];
+  vi.stubGlobal('fetch', fetch);
+  fetch.mockImplementation(async () => answer({ needsYou: [], waiting: [], answered }));
+  const { unmount } = render(<AgentChecksTab />);
+  expect(await screen.findByText('Yes.')).toBeInTheDocument();
+  expect(screen.queryByText('Backups')).not.toBeInTheDocument();
+  unmount();
+  answered = [];
+  render(<AgentChecksTab />);
+  expect(await screen.findByText('All done')).toBeInTheDocument();
 });

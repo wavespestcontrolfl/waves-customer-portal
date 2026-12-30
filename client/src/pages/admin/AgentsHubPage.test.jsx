@@ -20,7 +20,7 @@ vi.mock("./PendingDraftsTab", () => ({
 vi.mock("./agents/AgentControlCenterTab", () => ({
   default: ({ areas, view }) => <div>{areas ? `${view === "models" ? "Models" : "Areas"} overview` : "Reading"}</div>,
 }));
-vi.mock("./ApprovalsPage", () => ({ default: () => <div>Needs you workspace</div> }));
+vi.mock("./ApprovalsPage", () => ({ default: () => <div>Waiting workspace</div> }));
 vi.mock("./agents/AgentChecks", () => ({ default: () => <div>Checking workspace</div> }));
 vi.mock("./AgentActivityTab", () => ({
   default: () => <div>Activity workspace</div>,
@@ -246,9 +246,9 @@ describe("Dispatch oversight", () => {
 });
 
 describe("AgentsHubPage for the owner", () => {
-  it("opens on Needs you, one tap from Checking, and keeps Overview and Runs", async () => {
+  it("opens on Waiting, one tap from Checking, and keeps Overview and Runs", async () => {
     renderHub("/admin/agents", true);
-    expect(await screen.findByText("Needs you workspace")).toBeInTheDocument();
+    expect(await screen.findByText("Waiting workspace")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Checking" }));
     expect(screen.getByText("Checking workspace")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
@@ -259,7 +259,7 @@ describe("AgentsHubPage for the owner", () => {
   it.each(["needs-you", "checking"])("another admin has no such tab, even by link (%s)", async (tab) => {
     renderHub(`/admin/agents?tab=${tab}`);
     expect(await screen.findByText("Areas overview")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Needs you" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Waiting" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Checking" })).toBeNull();
   });
 });

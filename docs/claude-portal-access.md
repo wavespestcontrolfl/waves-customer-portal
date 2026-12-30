@@ -6,7 +6,7 @@ Each cloud environment has its own key, named after it on that card. Renewing or
 
 It looks things up, and it makes changes in one of two ways. The owner picks which with "Ask me first" on the same card:
 
-- **On** (how it starts): `suggest_change` makes a card under Agents (Needs you), and the change happens only when the owner taps it. One exception: a lead status its own quote proves (sent or opened) is changed at once, and the answer says `changed: true`.
+- **On** (how it starts): `suggest_change` makes a card under Agents (Waiting), and the change happens only when the owner taps it. One exception: a lead status its own quote proves (sent or opened) is changed at once, and the answer says `changed: true`.
 - **Off**: `make_change` and `make_screen_change` change the live portal at once. They can text a customer, move money and delete, and there is no second step.
 
 ```bash
