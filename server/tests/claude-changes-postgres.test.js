@@ -57,8 +57,9 @@ suite('a change Claude asks for', () => {
     await db('ib_pending_actions').where({ requested_by: owner }).del();
     await db('ib_tasks').where({ actor_id: owner }).del();
     await db('claude_access').where({ technician_id: owner }).del();
+    await db('claude_access_keys').where({ technician_id: owner }).del();
     await db('customers').where({ id: customer }).update({ city: 'Venice' });
-    key = (await send('POST', '/api/admin/claude-access/key', staff())).body.key;
+    key = (await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Test place' })).body.key;
   });
   afterAll(async () => {
     if (server) await new Promise((resolve) => { server.close(resolve); });
@@ -197,7 +198,7 @@ suite('a change Claude asks for', () => {
     expect(names).not.toContain('suggest_change');
     expect(await rename()).toEqual({ error: 'unknown tool: suggest_change' });
     expect((await rpc('initialize', {})).instructions).toContain('look-ups only');
-    expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access.changes).toBe(false);
+    expect((await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Second place' })).body.access.changes).toBe(false);
     expect((await access({ changes: 'yes' })).status).toBe(400);
     expect((await access({ asksFirst: 'no' })).status).toBe(400);
     expect((await access({})).body.asksFirst).toBe(true);
@@ -551,7 +552,7 @@ suite('a change Claude asks for', () => {
     test('"Make changes" off takes this away too, and a new key keeps the choice', async () => {
       await access({ changes: false });
       expect(await make()).toEqual({ error: 'unknown tool: make_change' });
-      expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access).toMatchObject({ changes: false, asksFirst: false });
+      expect((await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Second place' })).body.access).toMatchObject({ changes: false, asksFirst: false });
     });
 
     describe('on a screen with no named change', () => {

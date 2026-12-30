@@ -433,6 +433,19 @@ router.put('/equipment/:id', requireAdmin, async (req, res, next) => {
   }
 });
 
+// DELETE /equipment/:id — an item added by mistake; one with saved records is refused (services/equipment-delete.js).
+router.delete('/equipment/:id([0-9a-fA-F-]{36})', requireAdmin, async (req, res, next) => {
+  try {
+    const refusal = await db.transaction((trx) => require('../services/equipment-delete').deleteEquipment(trx, { id: req.params.id, actorId: req.technicianId }));
+    if (refusal) return res.status(refusal.status).json({ error: refusal.error });
+    res.json({ deleted: true });
+  } catch (err) {
+    // A record table added later that blocks the delete itself.
+    if (err.code === '23503') return res.status(409).json({ error: 'Other saved records use this item, so it was not deleted.' });
+    next(err);
+  }
+});
+
 // POST /equipment/:id/maintenance — log maintenance
 router.post('/equipment/:id/maintenance', async (req, res, next) => {
   try {
