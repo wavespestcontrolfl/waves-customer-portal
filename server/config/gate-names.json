@@ -509,6 +509,7 @@
   "GATE_LOOKUP_BUSINESS_IDENTITY": ["Business lookup for commercial pricing", "Looks up which business is at an address so a single storefront is not priced as the whole building."],
   "GATE_LOOKUP_LISTING_SIZE": ["Suite size from public listings", "Prices a commercial suite of unknown size using a size found in public property listings."],
   "GATE_LOOKUP_PERMIT_FACTS": ["Home size from building permits", "Fills in home size from Manatee building permits when county records lack it, flagged to confirm."],
+  "GATE_LSA_GAP_FILL": ["Local Services ad follows the gaps", "Points the Google Local Services ad at the ZIP codes and services that fill open places on the route."],
   "GATE_LSA_LEAD_FEEDBACK": ["Google Local Services lead ratings", "Rates Local Services leads for Google, either as a test run that sends nothing or live."],
   "GATE_MAIL_HOME_PAGE": ["New-home postcard web page", "Opens the public price page that a new-home postcard's QR code points to."],
   "GATE_MAIL_HOME_TEXT_BOOK": ["New-home postcard text reply", "Texts an automatic reply with a home's link when someone texts in the address from a postcard."],

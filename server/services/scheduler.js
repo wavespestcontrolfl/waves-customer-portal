@@ -1341,6 +1341,13 @@ async function runGoogleLsaSyncTick() {
   } catch (err) {
     logger.error(`Google Local Services sync failed: ${err.message}`);
   }
+  // The Local Services agent (GATE_LSA_GAP_FILL, off = nothing runs), before the 5:30 email that tells what it did.
+  if (require('../config/feature-gates').lsaGapFillMode() === 'off') return;
+  try {
+    await runExclusive('lsa-gap-fill', () => require('./ads/lsa-gap-fill').runLsaGapFill());
+  } catch (err) {
+    logger.error(`Local Services agent failed: ${err.message}`);
+  }
 }
 
 function initScheduledJobs() {

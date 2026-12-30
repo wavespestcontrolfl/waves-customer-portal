@@ -520,6 +520,7 @@
  *   GATE_ADS_NEGATIVES=true (owner plan A 2026-11-02: the owner's negative word list goes to Google Ads as phrase negatives on every linked campaign, each ads-advisor word arrives as one bell row with Add and Decline (3 a day at most), and every block can be undone on the Ads page; sends nothing to a customer and moves no money, but changes where the ads can show. Read at call time via adsNegativesLive(), strict 'true', dark by default; off = the /negatives routes answer 404, the bell rows serve no buttons, the advisor writes no rows, the 6 AM sync skips the step and no Google write runs.)
  *   GATE_GOOGLE_ADS_CONVERSION_ADJUSTMENTS=true (live Google Ads ConversionAdjustmentUploadService uploads for offline conversion RETRACTION on cancelled/refunded jobs and RESTATEMENT on one-time to recurring WaveGuard LTV upgrades; named instant kill switch for mutating Google Ads conversion data; strict 'true', read at call time via isGoogleAdsConversionAdjustmentsLive(), dark by default; off = dry-run preview returns the exact adjustment payload without calling Google Ads. Kill = unset.)
  *   GATE_ADS_HEALTH_ALERTS=shadow|true (owner 2026-11-05, "ALERT", after the Ad health card: every 2 hours one standing Leads bell for a person while an enabled Google Ads campaign cannot serve (Google's primary status Not eligible or Misconfigured, for a reason nobody chose: a pause or a date never counts) or an enabled ad in an enabled ad group of an enabled campaign is disapproved; it rings when a campaign or ad joins the set and closes itself at zero; plus one engineering row in Claude's queue while a live Google or Meta conversion upload failed on a try in the last 48 hours or Google's upload check reads Needs attention, retired at the first clean check. `shadow` = the same reads and one audit_log row (ads_health_alert.shadow) when the problems change, no alert; `true` = raise and close. Anything else = off: no query. Reads Google only; changes no ad or budget; sends nothing to a customer. Read at call time via adsHealthAlertsMode(). See services/ads/ads-health-alerts.js.)
+ *   GATE_LSA_GAP_FILL=shadow|true|restore (owner 2026-12-30 "The agent should have authority to change zip codes based on gaps we're trying to fill": the Local Services agent, once a day after the 5:10 AM sync, counts the open places of the next 14 days, Matt's first from Feb 1, and picks the areas and services that fill them. `shadow` = record it and have Google check the change without making it; `true` = also change the ad's ZIPs and services, from Jan 11, at most once a week, never over a change made by hand in the last 14 days; `restore` = put the owner's own ZIPs and services back. Anything else = off. Never changes the budget, bids, hours or on/off. See services/ads/lsa-gap-fill.js)
  *   GATE_LSA_LEAD_FEEDBACK=off|shadow|live (owner 2026-12-03, "build": deterministic Google Local Services Ads lead-quality feedback via LocalServicesLeadService.ProvideLeadFeedback inside server/services/ads/google-lsa-feedback.js, called from the hourly google-lsa-leads sync. `shadow` records booked-customer, 30-day duplicate, and explicit out-of-area geo-mismatch decisions in `lsa_lead_feedback` with zero Google Ads writes; `live` also submits decided ratings to Google (positive wins, 2h/24h/72h settle windows, max 5/run & 20/day, fresh `lead_feedback_submitted` read before each send, stop on first API error). `off`/unset = no queries, no writes, no API calls. Read at call time via lsaLeadFeedbackMode(). Kill = unset.)
  *   GATE_ESTIMATE_APPROVE_PREFERRED_TIME=true (owner 2026-11-23 "do all": under the time picker on a standard recurring estimate, a customer who cannot use any offered time can send a first-visit request: preferred days (Mon to Sat), morning, afternoon or either, and an optional note. It is a request, NOT an acceptance, and it is stateless: the estimate row is not written at all, no visit, invoice, card step, price change or customer text or email is made, and the only effect is ONE office bell (Schedule - book the first visit, with the days, the masked note and the estimate's expiry date), deduped open-only per estimate; the office books it with the existing accept-on-book from the estimate. Adds POST /api/estimates/:token/first-visit-request and estimate.acceptance.preferredTime ({ offered: true }) on GET /:token/data. The settle pass closes the bell once the estimate is no longer open. Read at call time via estimateApprovePreferredTimeLive(), strict `true`, dark by default; off = byte-identical estimate page and routes. Named risk: a request the office misses leaves the customer waiting; kill = unset.)
  *   GATE_ESTIMATE_SOFT_EXIT=true (customer soft exit on a sent estimate: reason-tagged decline, still-deciding signal, change request → service_requests row + admin bell; no customer comms; dev-open, prod dark)
@@ -2721,6 +2722,8 @@ const gates = {
   adsNegatives: process.env.GATE_ADS_NEGATIVES === 'true',
   // GATE_ADS_HEALTH_ALERTS (ads health alerts: a Google Ads serving and disapproval bell, upload faults to Claude's queue; dark). Boot-log entry only; the call-time reader is adsHealthAlertsMode().
   adsHealthAlerts: ['shadow', 'true'].includes(String(process.env.GATE_ADS_HEALTH_ALERTS || '').trim().toLowerCase()),
+  // GATE_LSA_GAP_FILL: read at CALL time via lsaGapFillMode(); this entry is for logGateStatus.
+  lsaGapFill: ['shadow', 'true', 'restore'].includes(process.env.GATE_LSA_GAP_FILL),
   // GATE_LSA_LEAD_FEEDBACK (LSA lead-quality feedback: off | shadow | live; dark). Boot-log entry only; call-time reader is lsaLeadFeedbackMode().
   lsaLeadFeedback: ['shadow', 'live'].includes(String(process.env.GATE_LSA_LEAD_FEEDBACK || '').trim().toLowerCase()),
 
@@ -6165,6 +6168,13 @@ function adsHealthAlertsMode() {
   return value === 'shadow' || value === 'true' ? value : 'off';
 }
 
+// GATE_LSA_GAP_FILL read at CALL time: 'shadow', 'true', 'restore' or 'off' (services/ads/lsa-gap-fill.js, owner 2026-12-30).
+// Exact values only. Unset is the kill: the ad then stays as it is at Google.
+function lsaGapFillMode() {
+  const value = process.env.GATE_LSA_GAP_FILL;
+  return ['shadow', 'true', 'restore'].includes(value) ? value : 'off';
+}
+
 
 // GATE_RESERVICE_FOLD read at CALL time, strict `=== 'true'`, dark (owner 2026-11-17). It has a gate because it texts a customer
 // (the standard "visit moved" notice) and moves a regular plan visit. Off = every re-service booking path is as before. Kill = unset.
@@ -8248,6 +8258,8 @@ module.exports.shortlinkLegacyExpireLive = shortlinkLegacyExpireLive;
 module.exports.adsNegativesLive = adsNegativesLive;
 // GATE_ADS_HEALTH_ALERTS reader, on its own line so gate PRs never conflict.
 module.exports.adsHealthAlertsMode = adsHealthAlertsMode;
+// GATE_LSA_GAP_FILL reader, on its own line so gate PRs never conflict.
+module.exports.lsaGapFillMode = lsaGapFillMode;
 // GATE_DUPLICATES_SAME_ADDRESS reader, on its own line.
 module.exports.duplicatesSameAddressLive = duplicatesSameAddressLive;
 // GATE_DUPLICATES_SAME_NAME reader, on its own line.
