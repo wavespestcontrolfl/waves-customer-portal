@@ -8156,6 +8156,7 @@ function CustomerReminderContacts({ customerId, refreshKey }) {
   );
 }
 
+// A technician's copy has no invoice email or notification choices: the cards below would state "No email" as a fact.
 function CustomerRecipientDetails({
   c,
   payer,
