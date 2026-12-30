@@ -412,7 +412,7 @@ async function readMakerPrograms({ conn, now, since, extraSenders = [] }) {
   const domains = [...SENDER_DOMAINS, ...extraSenders];
   return (await candidateEmailQuery(conn, since, now, { domains }))
     .filter((email) => isAuthenticatedSender(email, domains) && !isHeldBack(email) && !TRANSACTIONAL_SUBJECT.test(email.subject || ''))
-    .map((email) => toLiveDeal(email, { maxDays: PROGRAM_MAX_DAYS }));
+    .map((email) => ({ ...toLiveDeal(email, { maxDays: PROGRAM_MAX_DAYS }), receivedAt: email.received_at }));
 }
 
 /**

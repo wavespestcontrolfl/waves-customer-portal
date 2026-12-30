@@ -171,7 +171,7 @@ d('the Rebates list', () => {
     await email(trx, {});
     await refresh(trx, html(''));
     await trx('rebate_programs').where({ source: 'email' }).update({ status: 'joined', status_until: '2027-01-20' });
-    await email(trx, { received_at: new Date('2026-12-30T15:00:00Z'), body_text: 'Zorvexone SC: extended. Offer ends February 10, 2027.' });
+    await email(trx, { received_at: new Date('2026-12-29T19:00:00Z'), body_text: 'Zorvexone SC: extended. Offer ends February 10, 2027.' }); // the same afternoon
     await refresh(trx, html(''));
     await email(trx, { received_at: new Date('2026-12-31T16:00:00Z'), body_text: 'Zorvexone SC: do not miss it.' });
     await refresh(trx, html(''), new Date('2026-12-31T22:00:00Z'));
