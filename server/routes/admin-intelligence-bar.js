@@ -95,6 +95,7 @@ const OwnerDirect = require('../services/intelligence-bar/owner-direct');
 const LateWords = require('../services/glasses-late-words');
 const PendingActions = require('../services/intelligence-bar/pending-actions');
 const VoiceWaiting = require('../services/intelligence-bar/voice-waiting');
+const { clearAlreadyTrue } = require('../services/claude-already-true');
 const ApprovalsBell = require('../services/intelligence-bar/approvals-bell');
 const { isToolFailure, recordToolOutcome, executionOutcome, TRANSIENT_FROZEN_REASONS } = require('../services/intelligence-bar/outcomes');
 const ActionRegistry = require('../services/intelligence-bar/action-registry');
@@ -4103,10 +4104,10 @@ async function commitForClaude(req, { task, actorId, taskContext, card }) {
 // Agents, Needs you (voice-waiting.js), and only the owner's own tap on it commits. `req` is his login, read fresh there.
 // `direct`: he turned "Ask me first" off, so the card is committed at once through the same commit path (its pins, receipt
 // and action row stay) and the answer carries `direct`, what happened.
-async function proposeForClaude(req, { tool, input, why, context, direct = false }) {
+async function proposeForClaude(req, { tool, input, why, context, dueAt = null, direct = false }) {
   const actorId = getAdminActorId(req);
   const taskContext = TaskContext.ownerDirectContext({});
-  const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude' }, pageContext: {} });
+  const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude', asked: publicCardInput(input), ...(dueAt ? { due_at: dueAt } : {}), ...(direct ? { direct } : {}) }, pageContext: {} });
   if (error) return { failed: true, modelResult: { error } };
   const proposed = await proposePendingWrite({ req, context, task, taskContext, requestStartedAt: Date.now(),
     ownerDirectVerdict: direct ? () => ({ direct: true }) : null,
@@ -5976,8 +5977,22 @@ router.get('/waiting', async (req, res, next) => {
   if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
   try {
     res.set('Cache-Control', 'private, no-store');
-    const waiting = await VoiceWaiting.list(getAdminActorId(req), { from: req.query.from === 'claude' ? 'claude' : 'spoken' });
-    return res.json({ waiting: waiting.map(({ row, ...item }) => ({ ...item, card: item.expiresInMs > 0 ? cardPayload(row) : null })) });
+    const actorId = getAdminActorId(req);
+    const from = req.query.from === 'claude' ? 'claude' : 'spoken';
+    if (from === 'claude' && await clearAlreadyTrue(actorId)) await ApprovalsBell.settle(actorId);
+    const waiting = await VoiceWaiting.list(actorId, { from });
+    return res.json({ waiting: waiting.map(({ row, ...item }) => ({ ...item, card: item.expiresInMs > 0 ? cardPayload(row) : null })),
+      ...(from === 'claude' ? { finished: await VoiceWaiting.finished(actorId) } : {}) });
+  } catch (err) { return next(err); }
+});
+
+// Puts back one of Claude's requests that left the list because the records already showed it as done.
+router.post('/waiting/reopen', async (req, res, next) => {
+  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  const id = String(req.body?.pending_action_id || '');
+  try {
+    if (!UUID_RE.test(id) || !(await VoiceWaiting.reopen(getAdminActorId(req), id))) return res.status(409).json({ error: 'That one cannot be put back.' });
+    return res.json({ reopened: true });
   } catch (err) { return next(err); }
 });
 

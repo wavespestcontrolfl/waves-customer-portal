@@ -162,7 +162,7 @@ const SHOW_AGAIN_TOOLS = new Set(["adjust_stock"]);
 // before its Continue shows. `waiting`: a spoken request still waiting
 // (VoiceWaiting), where every card can be shown again or dropped. Every other
 // card keeps the earlier rule: ask again.
-function ExpiredControls({ tool, reshowing, onShowAgain, onDrop, inTask, waiting }) {
+function ExpiredControls({ tool, reshowing, onShowAgain, onDrop, dropLabel = "Drop it", inTask, waiting }) {
   if (waiting || (!inTask && SHOW_AGAIN_TOOLS.has(tool))) {
     return (
       <div className="mt-2 flex items-center gap-2">
@@ -170,7 +170,7 @@ function ExpiredControls({ tool, reshowing, onShowAgain, onDrop, inTask, waiting
           {reshowing ? "Showing again…" : "Show again"}
         </Button>
         {/* Far from Show again, so a thumb does not drop a request by mistake. */}
-        {waiting && <Button variant="ghost" density="comfortable" type="button" className="ml-auto" disabled={reshowing} onClick={onDrop}>Drop it</Button>}
+        {waiting && <Button variant="ghost" density="comfortable" type="button" className="ml-auto" disabled={reshowing} onClick={onDrop}>{dropLabel}</Button>}
       </div>
     );
   }
@@ -256,7 +256,7 @@ function PickerButtons({ picked, busy, status, onChoose, onCancel }) {
   );
 }
 
-export default function PendingActionsCard({ actions, onResolved, inTask = false, waiting = false, cancelLabel }) {
+export default function PendingActionsCard({ actions, onResolved, inTask = false, waiting = false, why, cancelLabel }) {
   // status per action id: undefined | 'confirming' | 'confirmed' | 'cancelling' | 'cancelled' | 'failed'
   const [statusById, setStatusById] = useState({});
   const [errorById, setErrorById] = useState({});
@@ -496,12 +496,12 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
         const several = shown.length > 1;
         const titleId = `pending-card-title-${action.id}`;
         if (expired) return <ExpiredCard key={action.id} action={action} number={cardIndex + 1} detail={detail} inTask={inTask} waiting={waiting}
-          reshowing={reshowingById[action.id] === true} onShowAgain={() => showAgain(action)} onDrop={() => decide(action, "cancel")} />;
+          reshowing={reshowingById[action.id] === true} onShowAgain={() => showAgain(action)} dropLabel={cancelLabel} onDrop={() => decide(action, "cancel")} />;
         if (showsPlain(action.contract, status)) {
           return (
             <PlainCard key={action.id} plain={action.contract.plain} status={status} detail={detail} receipt={savedReceipt} titleId={titleId}
               remaining={remaining} number={cardIndex + 1} total={shown.length}
-              cancelLabel={cancelLabel} details={<ContractView contract={action.contract} showApproval={!settled} />}
+              why={why} noFold={waiting && Boolean(cancelLabel)} cancelLabel={cancelLabel} details={<ContractView contract={action.contract} showApproval={!settled} />}
               onConfirm={() => decide(action, "confirm")} onCancel={() => decide(action, "cancel")} onCheck={() => checkStatus(action)} />
           );
         }

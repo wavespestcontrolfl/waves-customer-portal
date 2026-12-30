@@ -22,6 +22,8 @@ const FIELDS = ['id', 'what', 'chat', 'chat_link', 'due_at', 'answer', 'needs_yo
 
 const wrong = (error) => ({ error, code: 'invalid_input' });
 const text = (value, max) => (typeof value === 'string' && value.trim() && value.trim().length <= max ? value.trim() : null);
+/** A time with its offset, or null. */
+const exactTime = (value) => (EXACT_TIME.test(String(value)) && !Number.isNaN(new Date(value).getTime()) ? new Date(value) : null);
 const lateBefore = (now) => new Date(now.getTime() - LATE_AFTER_MS);
 const open = (conn) => conn('agent_checks').whereNull('done_at');
 const waitsOnOwner = (now) => (q) => q.where((late) => late.whereNull('answer').where('due_at', '<', lateBefore(now)))
@@ -63,8 +65,8 @@ async function promise(actor, { what, due_at: dueAt, chat, chat_link: link }) {
   const row = { what: text(what, 200), chat: text(chat, 80), chat_link: link || null };
   if (!row.what || !row.chat) return wrong('Say what you will check (200 characters) and the name of this chat (80).');
   if (link && !(CHAT_LINK.test(link) && link.length <= 200)) return wrong('chat_link must be this chat\'s claude.ai address.');
-  const due = EXACT_TIME.test(String(dueAt)) ? new Date(dueAt) : new Date(NaN);
-  const ahead = due.getTime() - Date.now();
+  const due = exactTime(dueAt);
+  const ahead = due ? due.getTime() - Date.now() : NaN;
   if (!(ahead > 0 && ahead <= FURTHEST_MS)) return wrong('due_at must be a time ahead of now, within 180 days, with its offset, such as 2027-01-05T06:45:00-05:00.');
   const [saved] = await db('agent_checks').insert({ ...row, technician_id: actor.id, due_at: due }).returning('id');
   return { saved: true, id: saved.id, next: 'Put this id in the scheduled task that does the check, so its answer can be saved with answer_check.' };
@@ -113,4 +115,4 @@ const TOOLS = [
   },
 ];
 
-module.exports = { list, anyWaitsOnOwner, putAway, lateSection, TOOLS };
+module.exports = { exactTime, list, anyWaitsOnOwner, putAway, lateSection, TOOLS };

@@ -508,6 +508,40 @@ function commonWords({ params, preview, contract }) {
   };
 }
 
+// Cards whose common words left out who or what: those words with a real question, its button and what to say after.
+const named = (words) => (about) => {
+  const own = words(about);
+  return own && { ...commonWords(about), ...own };
+};
+const reminderWords = (question, over) => named(({ preview }) => preview.preview === true && {
+  title: `${question(preview.customer_name || 'this bill')}?`, place: preview.invoice_number ? `Bill ${preview.invoice_number}` : null, ...over,
+});
+WORDS.pause_invoice_reminders = reminderWords((who) => `Pause reminders for ${who}`, { button: 'Pause', done: 'The reminders are paused.', not_done: 'The reminders are still on.' });
+WORDS.resume_invoice_reminders = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders are still off.' });
+WORDS.stop_invoice_reminders = reminderWords((who) => `Stop reminders for ${who} for good`, { button: 'Stop', done: 'The reminders are stopped.', not_done: 'The reminders are still on.' });
+WORDS.unschedule_social_post = named(({ preview }) => preview.preview === true && {
+  title: 'Stop this post?', quote: preview.post, due: preview._version?.at || null, lines: (preview.lines || []).filter((line) => !line.startsWith('The post: ')),
+  button: 'Stop post', done: 'The post does not go out.', not_done: 'The post was not stopped.',
+});
+WORDS.create_customer = named(({ preview: { would_create: person } }) => person && {
+  title: `Add ${[person.first_name, person.last_name].filter(Boolean).join(' ')} as a customer?`, place: [person.address_line1, person.city].filter(Boolean).join(', ') || null,
+  button: 'Add customer', done: 'The customer is added.', not_done: 'Nobody was added.',
+});
+const STOCK = {
+  correction: { ask: (amount, product) => `Set ${product} to ${amount}`, button: 'Save count' },
+  restock: { ask: (amount, product) => `Add ${amount} of ${product}`, button: 'Add stock' },
+  damaged_lost: { ask: (amount, product) => `Take ${amount} of ${product} off the count`, button: 'Take off' },
+};
+WORDS.adjust_stock = named(({ params, preview }) => {
+  // A signed correction changes the count by an amount: only a count sets it.
+  if (!preview.product?.name || !STOCK[preview.movement_type] || (preview.movement_type === 'correction' && params.set_total == null)) return null;
+  const { ask, button } = STOCK[preview.movement_type];
+  return { title: `${ask(`${preview.entered_quantity} ${preview.entered_unit}`, preview.product.name)}?`, button, done: 'The count is saved.', not_done: 'The count did not change.' };
+});
+WORDS.compose_email = named(({ preview }) => preview.preview === true && {
+  title: `Email ${preview.pinned_recipient?.name || preview.pinned_recipient?.email}?`, button: 'Send email', done: 'The email is sent.', not_done: 'Not sent.',
+});
+
 /** A message line with its record numbers cut, but never inside the quoted message itself. */
 const messageLine = (text) => text.replace(/^[^"“]*/, noIds);
 
@@ -554,4 +588,4 @@ function plainCard({ toolName, params, preview, contract, place = null }) {
   return Object.fromEntries(Object.entries(card).filter(([, value]) => value != null && value !== false && !(Array.isArray(value) && !value.length)));
 }
 
-module.exports = { plainCard };
+module.exports = { plainCard, LEAD_STAGE };
