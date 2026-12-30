@@ -5,6 +5,7 @@
  * current_job_id is one of the named visits. So the job condition and the coordinates come out of the same SELECT: a technician whose
  * active job is another visit (a grouped visit's sibling included) yields no fix, with no second read to race. Synthetic data only.
  */
+const { testPhone } = require('./helpers/test-phone');
 const SKIP = !process.env.DATABASE_URL;
 jest.setTimeout(60000);
 jest.mock('../services/logger', () => ({ warn: jest.fn(), error: jest.fn(), info: jest.fn(), debug: jest.fn() }));
@@ -24,7 +25,7 @@ jest.mock('../services/logger', () => ({ warn: jest.fn(), error: jest.fn(), info
   afterAll(async () => { await db.destroy(); });
 
   beforeEach(async () => {
-    [{ id: customerId }] = await db('customers').insert({ first_name: 'Phyllis', last_name: 'Roe', phone: `+1941${String(Math.floor(1e7 + Math.random() * 8e7)).slice(0, 7)}` }).returning('id');
+    [{ id: customerId }] = await db('customers').insert({ first_name: 'Phyllis', last_name: 'Roe', phone: testPhone() }).returning('id');
     [{ id: techId }] = await db('technicians').insert({ name: 'Pat Zztech' }).returning('id');
     [visitA, visitB] = (await db('scheduled_services').insert([
       { customer_id: customerId, scheduled_date: '2031-03-14', service_type: 'Pest Control', status: 'en_route' },

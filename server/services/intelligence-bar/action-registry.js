@@ -104,6 +104,7 @@ const MODULES = [
   ['enter-expense-tools', 'ENTER_EXPENSE_TOOLS', 'executeEnterExpenseTool'],
   ['house-note-tools', 'HOUSE_NOTE_TOOLS', 'executeHouseNoteTool'],
   ['customer-decision-tools', 'CUSTOMER_DECISION_TOOLS', 'executeCustomerDecisionTool'],
+  ['learned-price-tools', 'LEARNED_PRICE_TOOLS', 'executeLearnedPriceTool'],
   ['staff-document-draft-tools', 'STAFF_DOCUMENT_DRAFT_TOOLS', 'executeStaffDocumentDraftTool'],
   ['prepay-switch-tools', 'PREPAY_SWITCH_TOOLS', 'executePrepaySwitchTool'],
   ['schedule-sms-tools', 'SCHEDULE_SMS_TOOLS', 'executeScheduleSmsTool'],
@@ -265,9 +266,11 @@ const GATED_ACTIONS = {
   propose_admin_edit: () => adminWriteLive(),
   save_field_dev_note: () => gateEnvValue('GATE_IB_PLATFORM'),
   remember_customer_decision: () => gateEnvValue('GATE_IB_PLATFORM'),
+  set_learned_price: () => gateEnvValue('GATE_IB_PLATFORM') && require('../learned-prices').live(),
   list_field_dev_notes: () => gateEnvValue('GATE_IB_PLATFORM'),
   read_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
   draft_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
+  issue_staff_document: () => gateEnvValue('GATE_IB_PLATFORM') && gateEnvValue('GATE_CONTROLLED_STAFF_DOCUMENTS'),
   // Per person (the dashboard-ai-charts feature), so the route says it for each question (chart-tools.js request()).
   make_chart: scope => scope.charts === true,
 };

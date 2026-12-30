@@ -1,14 +1,15 @@
 // client/src/lib/lawn-product-tabs.js
 //
-// The lawn sheet's products in four tabs (owner 2026-12-28), and the tank each tab's sprays share.
+// The lawn sheet's products in sections, A to Z (owner 2026-12-30), and the tank a section's sprays share.
 import { surfactantRule } from '@surfactant-rules';
 import { normalizeApplicationMethod } from '@application-method';
 import { hasAmount, lawnProductGroup, productServiceLines } from './fast-complete-products';
-import { MOST_LAWN_GALLONS } from './lawn-sheet-rows';
+import { fieldName } from './field-names';
+import { MOST_LAWN_GALLONS, treatedSqftOf } from './lawn-sheet-rows';
 import { gallonsOf } from './lawn-weed-gallons';
 
 const HERBICIDES = new Set(['herbicide', 'pre-emergent', 'post-emergent']);
-export const PRODUCT_TABS = ['Herbicide', 'Fungicide', 'Insecticide', 'Fertilizer'];
+export const PRODUCT_TABS = ['Dyes', 'Fertilizer', 'Fungicide', 'Herbicide', 'Insecticide', 'Micros', 'Soil'];
 
 const idOf = (value) => String(value ?? '').toLowerCase();
 const onHandOf = (product) => (product.inventory_on_hand == null || product.inventory_on_hand === '' ? null : Number(product.inventory_on_hand));
@@ -16,11 +17,36 @@ const onHandOf = (product) => (product.inventory_on_hand == null || product.inve
 // What the boxes add. A dye or a soil wetting agent is an adjuvant too, never this: it has its own card.
 const isSurfactant = (product) => /surfactant$/i.test(String(product?.name || '').trim());
 
-/** The tab a product is in. Whatever feeds or conditions the lawn, a soil wetting agent too, is with the fertilizers; what else goes in a tank is with the weed killers. */
+// The catalog files these under "fertilizer", "adjuvant" and others, so their names say what they are.
+const NAMED_TABS = [
+  ['Dyes', /\b(dye|colorant|indicator|indicate 5)\b/i],
+  ['Soil', /\b(kelp|seaweed|humic|carbonpro|biostimulant|hydretain|wetting agent|mycorrhizae)\b/i],
+  ['Micros', /\b(micronutrient|micro mix|chelated|sequestar|manganese|green flo 6-0-0)\b/i],
+];
+const CATEGORY_TABS = { fungicide: 'Fungicide', insecticide: 'Insecticide' };
+
+/** The section a product is in. A surfactant is with the weed killers it is mixed with. */
 export function tabOf(product) {
   const category = String(product?.category || '').trim().toLowerCase();
-  if (HERBICIDES.has(category) || (category === 'adjuvant' && !/wetting agent/i.test(product.name)) || isSurfactant(product)) return 'Herbicide';
-  return { fungicide: 'Fungicide', insecticide: 'Insecticide' }[category] || 'Fertilizer';
+  if (HERBICIDES.has(category) || isSurfactant(product)) return 'Herbicide';
+  if (CATEGORY_TABS[category]) return CATEGORY_TABS[category];
+  const named = NAMED_TABS.find(([, words]) => words.test(product?.name));
+  if (named) return named[0];
+  return category === 'adjuvant' ? 'Herbicide' : 'Fertilizer';
+}
+
+const SEDGE = /sedge|kyllinga/i;
+const GRASS = /grass|foxtail|poa annua/i;
+
+/** The heading a weed killer is under, from what it is rated for, the main weed first. */
+export function weedGroupOf(product) {
+  const said = `${product.name} ${product.subcategory || ''}`;
+  const targets = Array.isArray(product.target_pests) ? product.target_pests : [];
+  // One of these kills the lawn too, so it is never listed beside the ones that do not.
+  if (/non-selective|roundup|prosecutor|ranger pro|diquat/i.test(said)) return 'Non-selective';
+  if (SEDGE.test(targets[0] || said)) return 'Sedge';
+  if (/pre-emergent/i.test(targets[0]) || /\bpre-emergent|prodiamine|dithiopyr|stonewall/i.test(said)) return 'Pre-emergent';
+  return targets.length && targets.every((target) => GRASS.test(target)) ? 'Grass' : 'Broadleaf';
 }
 
 /** 'out', 'low' or '' from the counted stock. */
@@ -31,33 +57,41 @@ export function stockState(product) {
   return onHand <= Number(product.low_stock_threshold || 0) ? 'low' : '';
 }
 
+// Palm feeds and trunk injections carry the lawn tag too. One nobody has counted is not offered on a lawn.
+const isPalmProduct = (product) => /\b(palm|arborjet)\b/i.test(product.name);
+const byName = (a, b) => fieldName(a.name).localeCompare(fieldName(b.name), 'en', { numeric: true, sensitivity: 'base' });
+
 /**
- * The products of one tab: this month's own first, in the program's order, then in stock, low and out. A lawn product nobody has ever counted
- * is not one we keep, so it is in the search only, until it is on the visit (`onIds`), and so is a surfactant. `monthIds`: the plan's and the
- * program's, in order.
+ * The products of one section, A to Z: every lawn product, the month's own (`monthIds`: the plan's and the program's) and what is on the visit
+ * (`onIds`). A surfactant is there only while it is on the visit: the boxes add it. One held for this lawn, or for mapped take-all areas only
+ * (`heldIds`), is in the search alone unless it is counted.
  */
-export function productsForTab(tab, { catalog, monthIds, onIds }) {
-  const month = monthIds.map(idOf);
+export function productsForTab(tab, { catalog, monthIds, onIds, heldIds = [] }) {
+  const own = new Set([...monthIds, ...onIds].map(idOf));
   const on = new Set(onIds.map(idOf));
-  const shown = (product) => month.includes(idOf(product.id)) || on.has(idOf(product.id)) || (onHandOf(product) !== null && lawnProductGroup(product) === 'pest');
-  const place = (product) => {
-    const at = month.indexOf(idOf(product.id));
-    return at < 0 ? month.length + ['', 'low', 'out'].indexOf(stockState(product)) : at;
-  };
-  return catalog.filter((product) => tabOf(product) === tab && (isSurfactant(product) ? on.has(idOf(product.id)) : shown(product)))
-    .sort((a, b) => place(a) - place(b) || String(a.name).localeCompare(String(b.name)));
+  const held = new Set(heldIds.map(idOf));
+  const offered = (product) => lawnProductGroup(product) === 'pest' && (onHandOf(product) !== null || !(isPalmProduct(product) || held.has(idOf(product.id))));
+  const shown = (product) => (isSurfactant(product) ? on.has(idOf(product.id)) : own.has(idOf(product.id)) || offered(product));
+  return catalog.filter((product) => tabOf(product) === tab && shown(product)).sort(byName);
 }
 
-/** A tab's products under the headings a technician looks for them by, in their order. One nobody has counted is there only while it is on the visit. */
-export function productSections(products, monthIds) {
+/** A product with none on hand, one nobody has ever counted too. */
+export const notInStock = (product) => onHandOf(product) === null || stockState(product) === 'out';
+
+/** A section's products under their headings: `{ lists: [[heading, products]], out }`, the month's own first and what is not in stock apart. */
+export function productSections(tab, products, monthIds) {
   const month = monthIds.map(idOf);
-  const placeOf = (product) => {
-    if (month.includes(idOf(product.id))) return 'month';
-    if (onHandOf(product) === null) return 'uncounted';
-    return stockState(product) === 'out' ? 'out' : 'in';
+  const isMonth = (product) => month.includes(idOf(product.id));
+  const headingOf = (product) => {
+    if (isMonth(product)) return 'This month';
+    return tab === 'Herbicide' ? weedGroupOf(product) : 'In stock';
   };
-  const under = (place) => products.filter((product) => placeOf(product) === place);
-  return { month: under('month'), inStock: under('in'), uncounted: under('uncounted'), out: under('out') };
+  const listed = products.filter((product) => isMonth(product) || !notInStock(product));
+  const headings = ['This month', ...[...new Set(listed.map(headingOf))].filter((heading) => heading !== 'This month').sort()];
+  return {
+    lists: headings.map((heading) => [heading, listed.filter((product) => headingOf(product) === heading)]).filter(([, list]) => list.length),
+    out: products.filter((product) => !listed.includes(product)),
+  };
 }
 
 /** A product whose label says to add a surfactant, always or on heavy weeds (Celsius). Its row has the box. */
@@ -93,10 +127,24 @@ function waterOf(row) {
   return Number(sites.find((site) => site?.serviceLines?.includes('lawn') && site.carrierGalPer1000 > 0)?.carrierGalPer1000) || null;
 }
 
-/** Which tank a row goes in: its tab's, spots apart from the whole lawn. Null for a granule. */
+// What feeds or conditions the lawn goes in one tank, and a dye goes in with the weed killers.
+const TANKS = { Dyes: 'Herbicide', Micros: 'Fertilizer', Soil: 'Fertilizer' };
+
+/** Which tank a row goes in, spots apart from the whole lawn. Null for a granule. */
 export function tankKeyOf(row) {
   if (isSpread(row)) return null;
-  return `${tabOf(row.product || row)}:${normalizeApplicationMethod(row.method) === 'spot_treatment' ? 'spots' : 'lawn'}`;
+  const tab = tabOf(row.product || row);
+  return `${TANKS[tab] || tab}:${normalizeApplicationMethod(row.method) === 'spot_treatment' ? 'spots' : 'lawn'}`;
+}
+
+/** The rows with the square feet typed for a tank on every product in it, one added later too. Gallons picked or an amount entered stand. */
+export function withTankArea(rows) {
+  const typed = rows.filter((row) => tankKeyOf(row) && treatedSqftOf(row));
+  return rows.map((row) => {
+    if (row.treatedSqft || row.sprayedGallons || row.gallonsOther || row.amountEntered) return row;
+    const mate = typed.find((other) => tankKeyOf(other) === tankKeyOf(row));
+    return mate ? { ...row, treatedSqft: mate.treatedSqft } : row;
+  });
 }
 
 /**
@@ -117,14 +165,21 @@ export const isExact = (row) => !!row.amountEntered && (isSpot(row) || !gallonsO
 /** Whether a spray's own amount box is open: Other was tapped, an exact amount was entered, or it was cleared to enter another. */
 export const isByHand = (row) => !!row.gallonsOther || isExact(row) || (!!row.amountPicked && !hasAmount(row));
 
-const pickedIn = (rows, key) => rows.find((row) => tankKeyOf(row) === key && gallonsOf(row, MOST_LAWN_GALLONS));
+const isMeasured = (row) => !!(gallonsOf(row, MOST_LAWN_GALLONS) || treatedSqftOf(row));
+const pickedIn = (rows, key) => rows.find((row) => tankKeyOf(row) === key && isMeasured(row));
 const sameRow = (rows, row) => rows.find((other) => other.productId === row.productId);
 
 // A row that moved to another tank: the amount its old gallons came to is gone, and gallons already picked there are its own now.
 function moved(row, was, rows) {
-  if (!was || !gallonsOf(row, MOST_LAWN_GALLONS) || tankKeyOf(was) === tankKeyOf(row)) return row;
+  if (!was || !isMeasured(row) || tankKeyOf(was) === tankKeyOf(row)) return row;
   const taken = !tankKeyOf(row) || pickedIn(rows.filter((other) => other !== row), tankKeyOf(row));
-  return { ...row, ...(isSpot(was) ? {} : { totalAmount: '', amountPicked: false, amountEntered: false }), ...(taken ? { sprayedGallons: '', gallonsOther: false } : {}) };
+  return { ...row, ...(isSpot(was) ? {} : { totalAmount: '', amountPicked: false, amountEntered: false }), ...(taken ? { sprayedGallons: '', gallonsOther: false, treatedSqft: '' } : {}) };
+}
+
+// Square feet typed on a product that leaves its tank stay with the products still in it.
+function keepTankArea(before, rows) {
+  const left = before.filter((row) => treatedSqftOf(row) && tankKeyOf(row) && tankKeyOf(sameRow(rows, row) || {}) !== tankKeyOf(row));
+  return left.reduce((kept, gone) => withTankArea([...kept, gone]).slice(0, -1), rows);
 }
 
 /**
@@ -142,5 +197,5 @@ export function keepTankGallons(before, after) {
     if (!key || pickedIn(kept, key)) return kept;
     const takes = (row) => tankKeyOf(row) === key && !row.amountEntered && !row.gallonsOther && (isSpot(row) || !isSurfactant(row.product));
     return kept.map((row) => (takes(row) ? { ...row, sprayedGallons: gone.sprayedGallons, gallonsOther: gone.gallonsOther } : row));
-  }, rows);
+  }, keepTankArea(before, rows));
 }

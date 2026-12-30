@@ -519,7 +519,6 @@ const AdminDispatchPage = lazyWithRetry(() => import('./pages/admin/AdminDispatc
 const AdminInventoryPage = lazyWithRetry(() => import('./pages/admin/InventoryPage'));
 const AdminCommunicationsPage = lazyWithRetry(() => import('./pages/admin/CommunicationsPageV2'));
 const AdminCustomersPage = lazyWithRetry(() => import('./pages/admin/CustomersPageV2'));
-const ApprovalsPage = lazyWithRetry(() => import('./pages/admin/ApprovalsPage'));
 const AdminReferralsPage = lazyWithRetry(() => import('./pages/admin/ReferralsPageV2'));
 const AdminDashboardPage = lazyWithRetry(() => import('./pages/admin/DashboardPageV2'));
 const AdminPipelinePage = lazyWithRetry(() => import('./pages/admin/EstimatesPageV2'));
@@ -891,7 +890,7 @@ export default function App() {
             <Route path="drafts" element={<AdminTabRedirect to="/admin/agents" tab="drafts" />} />
             <Route path="blog" element={<Suspense fallback={<RouteFallback label="Loading blog..." />}><AdminBlogPage /></Suspense>} />
             <Route path="knowledge" element={<Suspense fallback={<RouteFallback label="Loading knowledge..." />}><KnowledgeHubPage /></Suspense>} />
-            <Route path="approvals" element={<Suspense fallback={<RouteFallback label="Loading approvals..." />}><ApprovalsPage /></Suspense>} />
+            <Route path="approvals" element={<AdminTabRedirect to="/admin/agents" tab="needs-you" />} />
             <Route path="referrals" element={<Suspense fallback={<RouteFallback label="Loading referrals..." />}><AdminReferralsPage /></Suspense>} />
             <Route path="social-media" element={<Suspense fallback={<RouteFallback label="Loading social media..." />}><AdminSocialMediaPage /></Suspense>} />
             <Route path="tax" element={<Suspense fallback={<RouteFallback label="Loading tax..." />}><AdminTaxPage /></Suspense>} />

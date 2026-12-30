@@ -163,7 +163,7 @@ describeDb('Bid Desk SAM.gov reader (PostgreSQL)', () => {
   test('a republished notice refreshes the bid: a new deadline replaces an unconfirmed date and rings an addendum', async () => {
     await sam.runSamGovPoll({ now: NOW, fetchImpl: fakeFetch([notice('n-6')]), apiKey: 'test-key' });
     // A filed deadline arrives confirmed; put it back to unconfirmed, the state this test is about.
-    await mockPg('bid_opportunities').where({ external_id: 'n-6' }).update({ due_confirmed: false });
+    await mockPg('bid_opportunities').where({ external_id: 'n-6' }).update({ due_confirmed: false, reminder_7d_sent_at: NOW, reminder_2d_sent_at: NOW });
     raiseAdminAlert.mockClear();
     const moved = notice('n-6', { title: 'Pest Control Services n-6 (amended)', responseDeadLine: '2026-11-12T14:00:00-05:00' });
     const result = await sam.runSamGovPoll({ now: NOW, fetchImpl: fakeFetch([moved]), apiKey: 'test-key' });
@@ -173,6 +173,8 @@ describeDb('Bid Desk SAM.gov reader (PostgreSQL)', () => {
     expect(new Date(bid.due_at).toISOString()).toBe('2026-11-12T19:00:00.000Z');
     expect(bid.due_confirmed).toBe(false);
     expect(bid.needs_date_confirmation).toBe(true);
+    // Reminders start over for the new date.
+    expect(await mockPg('bid_opportunities').where({ id: bid.id }).first('reminder_7d_sent_at', 'reminder_2d_sent_at')).toEqual({ reminder_7d_sent_at: null, reminder_2d_sent_at: null });
     // A date change rings through the reopening path (SAM.gov can move a deadline away and back).
     expect(raiseAdminAlert).not.toHaveBeenCalled();
     const [, headline, why, opts] = raiseAdminAlertWithReopen.mock.calls[0];

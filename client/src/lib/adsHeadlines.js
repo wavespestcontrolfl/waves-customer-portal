@@ -36,6 +36,20 @@ export function openPlacesHeadline(weeks) {
   return { say, sub: "Matt's open places by week" };
 }
 
+// What the Local Services agent wants for the open places. `spend` is its advice (lsa-spend-plan.js), null when there is none.
+// The number of places is in the line below it and in the capacity card, so the sentence says only what they are worth.
+export function lsaAgentHeadline({ open, spend }, mattOnly) {
+  const whose = mattOnly ? "Matt's open places" : "The open places";
+  return { say: spend ? `${whose} are worth ${dollars(spend.week)} a week of ads` : `${whose}: ${count(open)}`, sub: "Open places in the next 14 days" };
+}
+
+// Money per customer only once there is one, and only when the cost of every lead is in: part of the cost would read too low.
+export function lsaLeadsHeadline({ leads, costed, customers, spend }) {
+  const sub = "Paid leads by area, last 90 days";
+  const say = `${count(customers)} of ${count(leads)} paid leads became ${customers === 1 && leads === 1 ? "a customer" : "customers"}`;
+  return { say: customers > 0 && spend > 0 && costed === leads ? `${say}, ${dollars(spend / customers)} each` : say, sub };
+}
+
 const CHANNEL_WORDS = { call: "phone", form: "web form", sms: "text", web: "the website" };
 export function channelHeadline(channels) {
   const name = "Channel mix";

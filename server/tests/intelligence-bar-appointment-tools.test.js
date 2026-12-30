@@ -91,7 +91,11 @@ const { executeTool, ibBookingProposal, ibBookingPropertyProposal } = require('.
 const customerProperties = require('../services/customer-properties');
 
 // Real ET "today" — the date a same-day move targets.
-const TODAY_ET = jest.requireActual('../utils/datetime-et').etDateString();
+// "Today" stays the day this suite started, also when it runs past midnight. Only Date is held; timers are real.
+const SUITE_START = new Date();
+beforeEach(() => { jest.useFakeTimers({ now: SUITE_START, doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] }); });
+afterEach(() => { jest.useRealTimers(); });
+const TODAY_ET = jest.requireActual('../utils/datetime-et').etDateString(SUITE_START);
 
 // A dues-billed member (explicit monthly lane with a rate). create_appointment
 // sets no price, so its billing gate (ADMIN-BUG-R12) only lets through a

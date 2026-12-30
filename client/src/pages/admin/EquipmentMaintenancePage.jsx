@@ -8,6 +8,7 @@ import EquipmentPicture from "../../components/EquipmentPicture";
 import { StaffChatPhotos } from "../../components/admin/StaffChat";
 import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
+import MaintenanceScheduleForm, { useRecordSave } from "./MaintenanceScheduleForm";
 import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
 // admin-ui-standard: v1
 import ChartsTab from "../../components/dashboard/ChartsTab";
@@ -454,38 +455,53 @@ const dueText = s => [
   s.next_due_hours && `${s.next_due_hours} hrs`,
 ].filter(Boolean).join(" / ");
 // One job, visit or trip: what it was and its details on the left, the date or money on the right.
-function Line({ title, sub, right, alert }) {
-  return <li className="flex items-start justify-between gap-3 border-t border-zinc-200 py-2 text-14 first:border-t-0">
-      <span className="min-w-0 text-ink-primary [overflow-wrap:anywhere]">
+function LineText({ title, sub, right, alert }) {
+  return <>
+      <span className="min-w-0 flex-1 text-ink-primary [overflow-wrap:anywhere]">
         {title}
         {sub.some(Boolean) && <span className="flex flex-wrap items-center gap-x-3 text-ink-secondary">{sub.filter(Boolean).map((part, index) => <span key={index}>{part}</span>)}</span>}
       </span>
       {right && <span className={cn("shrink-0 text-right u-nums", alert ? "font-medium text-alert-fg" : "text-ink-primary")}>{right}</span>}
+    </>;
+}
+const Line = props => <li className="flex items-start justify-between gap-3 border-t border-zinc-200 py-2 text-14 first:border-t-0"><LineText {...props} /></li>;
+const URGENT = ["critical", "high"];
+// A line the office taps to fix or delete what it shows.
+function EditLine({ line, readOnly, busy, children }) {
+  const [open, setOpen] = useState(false);
+  if (readOnly) return <Line {...line} />;
+  return <li className="border-t border-zinc-200 first:border-t-0">
+      <button type="button" aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)} className="u-focus-ring flex min-h-[44px] w-full items-start gap-3 border-0 bg-transparent px-0 py-2 text-left text-14">
+        <LineText {...line} />
+        <ChevronRight size={16} aria-hidden="true" className={cn("mt-[3px] shrink-0 text-ink-tertiary transition-transform", open && "rotate-90")} />
+      </button>
+      {open && <div className="pb-4">{children}</div>}
     </li>;
 }
-const URGENT = ["critical", "high"];
-function Schedules({ schedules, readOnly }) {
+
+function Schedules({ schedules, readOnly, editor }) {
   if (!schedules.length) return null;
   return <>
       <Heading>Maintenance Schedules</Heading>
       <ul className="m-0 list-none p-0">
-        {schedules.map(s => <Line key={s.id} title={s.task_name} alert={s.is_overdue} right={[s.is_overdue && "Overdue", dueText(s)].filter(Boolean).join(" ")} sub={[
+        {schedules.map(s => <EditLine key={s.id} readOnly={readOnly} busy={editor.busy} line={{ title: s.task_name, alert: s.is_overdue, right: [s.is_overdue && "Overdue", dueText(s)].filter(Boolean).join(" "), sub: [
           intervalText(s) && `Every ${intervalText(s)}`,
           !readOnly && Number(s.estimated_cost) > 0 && `about ${fmt(s.estimated_cost)}`,
           URGENT.includes(s.priority) && <Badge tone={SEVERITY_TONES[s.priority]}>{plainWords(s.priority)}</Badge>,
-        ]} />)}
+        ] }}><MaintenanceScheduleForm {...editor.form} record={s} /></EditLine>)}
       </ul>
     </>;
 }
 
-function History({ records, readOnly }) {
+const historyLine = (r, readOnly) => ({ title: r.task_name, right: !readOnly && r.total_cost != null && fmt(r.total_cost), sub: [
+  formatETDate(r.performed_at), count(r.miles_at_service, " miles"), r.performed_by || r.vendor_name, r.maintenance_type && r.maintenance_type !== "scheduled" && plainWords(r.maintenance_type),
+] });
+function History({ records, readOnly, editor }) {
   if (!records.length) return null;
   return <>
       <Heading>Maintenance History</Heading>
       <ul className="m-0 list-none p-0">
-        {records.slice(0, 10).map(r => <Line key={r.id} title={r.task_name} right={!readOnly && r.total_cost != null && fmt(r.total_cost)} sub={[
-          formatETDate(r.performed_at), r.performed_by || r.vendor_name, r.maintenance_type && r.maintenance_type !== "scheduled" && plainWords(r.maintenance_type),
-        ]} />)}
+        {records.slice(0, 10).map(r => <EditLine key={r.id} readOnly={readOnly} busy={editor.busy} line={historyLine(r, readOnly)}><MaintenanceForm {...editor.form} record={r} /></EditLine>)}
       </ul>
     </>;
 }
@@ -520,26 +536,30 @@ function MileageLog({ mileage }) {
     </>;
 }
 
-// The office's button and the form it opens.
-function MaintenanceActions({ eq, schedules, busy, onBusy, onSaved }) {
-  const [open, setOpen] = useState(false);
-  const saved = () => {
-    setOpen(false);
-    onSaved("Maintenance recorded");
-  };
+// The office's buttons and the form each opens.
+function MaintenanceActions({ editor }) {
+  const [open, setOpen] = useState(null);
+  const form = { ...editor.form, onDone: message => {
+    setOpen(null);
+    editor.form.onDone(message);
+  } };
+  const button = (key, label) => (!open || open === key) && <EquipmentFormButton onClick={() => setOpen(open ? null : key)} open={!!open} disabled={editor.busy}>{label}</EquipmentFormButton>;
   return <>
       <div className="flex gap-2 [&>*]:flex-1 md:[&>*]:flex-none">
-        <EquipmentFormButton onClick={() => setOpen(!open)} open={open} disabled={busy}>Record maintenance</EquipmentFormButton>
+        {button("entry", "Record maintenance")}
+        {button("schedule", "Add schedule")}
       </div>
-      {open && <MaintenanceForm equipmentId={eq.id} schedules={schedules} onDone={saved} onPendingChange={onBusy} />}
+      {open === "entry" && <MaintenanceForm {...form} />}
+      {open === "schedule" && <MaintenanceScheduleForm {...form} />}
     </>;
 }
 
-function EquipmentDetail({ detail, readOnly, actions, mileage }) {
+function EquipmentDetail({ detail, readOnly, editorFor, mileage }) {
   const { equipment, costOfOwnership } = detail;
   const schedules = detail.schedules || [];
+  const editor = editorFor(schedules);
   return <>
-      {!readOnly && actions(schedules)}
+      {!readOnly && <MaintenanceActions editor={editor} />}
       <ReadRetry what="mileage" error={mileage.error} onRetry={mileage.reload} className="mt-4" />
       <Facts items={[
         ["Tag", equipment.asset_tag], ["Model", model(equipment)], ["Serial", equipment.serial_number], ["VIN", equipment.vin], ["Plate", equipment.license_plate],
@@ -547,8 +567,8 @@ function EquipmentDetail({ detail, readOnly, actions, mileage }) {
         ["Warranty until", formatETDateOnly(equipment.warranty_expiration)], ["Engine", equipment.engine_type], ["Kept", equipment.location && plainWords(equipment.location)],
         !readOnly && ["Depreciation", equipment.depreciation_method && plainWords(equipment.depreciation_method)],
       ]} />
-      <Schedules schedules={schedules} readOnly={readOnly} />
-      <History records={detail.recentRecords || []} readOnly={readOnly} />
+      <Schedules schedules={schedules} readOnly={readOnly} editor={editor} />
+      <History records={detail.recentRecords || []} readOnly={readOnly} editor={editor} />
       {!readOnly && <OwnershipCost cost={costOfOwnership} />}
       {!readOnly && <MileageLog mileage={mileage.value} />}
     </>;
@@ -580,7 +600,7 @@ function EquipmentRow({ eq, isExpanded, onToggle, showToast, loadFleet, readOnly
     loadFleet();
     showToast(message);
   };
-  const actions = schedules => <MaintenanceActions eq={eq} schedules={schedules} busy={busy} onBusy={setBusy} onSaved={onSaved} />;
+  const editorFor = schedules => ({ busy, form: { equipmentId: eq.id, vehicle: eq.category === "vehicle", schedules, onDone: onSaved, onPendingChange: setBusy } });
   return <li className="border-t border-zinc-200 first:border-t-0">
       <button type="button" aria-expanded={isExpanded} aria-controls={`equipment-detail-${eq.id}`} disabled={busy} onClick={onToggle} className="u-focus-ring flex min-h-[88px] w-full items-center gap-3 border-0 bg-transparent px-3 py-3 text-left">
         <EquipmentPicture item={eq} />
@@ -592,7 +612,7 @@ function EquipmentRow({ eq, isExpanded, onToggle, showToast, loadFleet, readOnly
       </button>
       {isExpanded && <div id={`equipment-detail-${eq.id}`} className="px-3 pb-4">
           {detail.value
-            ? <EquipmentDetail detail={detail.value} readOnly={readOnly} actions={actions} mileage={mileage} />
+            ? <EquipmentDetail detail={detail.value} readOnly={readOnly} editorFor={editorFor} mileage={mileage} />
             : <ReadRetry what="equipment details" error={detail.error} onRetry={detail.reload} pending={<div className="text-14 text-ink-secondary">Loading equipment details…</div>} />}
         </div>}
     </li>;
@@ -631,38 +651,37 @@ const MAINTENANCE_FIELDS = [
   ["partsCost", "Parts ($)", DOLLARS], ["laborCost", "Labor ($)", DOLLARS], ["vendorCost", "Vendor bill ($)", DOLLARS],
   ["downtimeHours", "Hours out of use", { type: "number", step: "0.5" }],
 ];
+const NEW_ENTRY = {
+  scheduleId: "", maintenanceType: "scheduled", taskName: "", description: "", performedBy: "", vendorName: "", milesAtService: "", hoursAtService: "",
+  partsCost: "0", laborCost: "0", vendorCost: "0", downtimeHours: "0", followUpNeeded: false, followUpNotes: "", followUpDate: "", warrantyClaim: false,
+};
+// The form's fields for a saved entry, or for a new one.
+const entryForm = record => {
+  if (!record) return { ...NEW_ENTRY, performedAt: etDateString() };
+  const saved = Object.keys(NEW_ENTRY).map(key => [key, record[key.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`)] ?? NEW_ENTRY[key]]);
+  const form = Object.fromEntries(saved);
+  return { ...form, performedAt: etDateString(new Date(record.performed_at)), followUpDate: String(form.followUpDate).slice(0, 10) };
+};
+// What a save sends: a blank text or reading is nothing, a blank cost is zero.
+const BLANK_IS_NOTHING = ["scheduleId", "description", "performedBy", "vendorName", "followUpNotes", "followUpDate"];
+const BLANK_IS_ZERO = ["partsCost", "laborCost", "vendorCost", "downtimeHours"];
+const entryBody = form => ({
+  ...form,
+  ...Object.fromEntries(BLANK_IS_NOTHING.map(key => [key, form[key] || null])),
+  ...Object.fromEntries(BLANK_IS_ZERO.map(key => [key, parseFloat(form[key]) || 0])),
+  milesAtService: parseInt(form.milesAtService) || null,
+  hoursAtService: parseFloat(form.hoursAtService) || null,
+});
 export function MaintenanceForm({
+  record,
   equipmentId,
   schedules,
   onDone,
   onPendingChange
 }) {
-  const actionRef = useRef(false);
-  const [actionError, setActionError] = useState("");
-  const [form, setForm] = useState({
-    scheduleId: "",
-    maintenanceType: "scheduled",
-    taskName: "",
-    description: "",
-    performedAt: etDateString(),
-    performedBy: "",
-    vendorName: "",
-    milesAtService: "",
-    hoursAtService: "",
-    partsCost: "0",
-    laborCost: "0",
-    vendorCost: "0",
-    downtimeHours: "0",
-    followUpNeeded: false,
-    followUpNotes: "",
-    followUpDate: "",
-    warrantyClaim: false
-  });
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    onPendingChange?.(saving);
-    return () => onPendingChange?.(false);
-  }, [saving, onPendingChange]);
+  const { error: actionError, saving, send } = useRecordSave({ onDone, onPendingChange });
+  const [form, setForm] = useState(() => entryForm(record));
+  const [confirm, confirmDialog] = useConfirmDialog();
   const set = (k, v) => setForm(p => ({
     ...p,
     [k]: v
@@ -672,48 +691,15 @@ export function MaintenanceForm({
     if (s) set("taskName", s.task_name);
     set("scheduleId", id);
   };
-  const submit = async () => {
-    if (actionRef.current) return;
-    actionRef.current = true;
-    setActionError("");
-    try {
-      if (!form.taskName.trim()) return;
-      setSaving(true);
-      try {
-        await af(`/admin/equipment-maintenance/${equipmentId}/records`, {
-          method: "POST",
-          body: JSON.stringify({
-            scheduleId: form.scheduleId || null,
-            maintenanceType: form.maintenanceType,
-            taskName: form.taskName,
-            description: form.description || null,
-            performedAt: form.performedAt,
-            performedBy: form.performedBy || null,
-            vendorName: form.vendorName || null,
-            milesAtService: form.milesAtService ? parseInt(form.milesAtService) : null,
-            hoursAtService: form.hoursAtService ? parseFloat(form.hoursAtService) : null,
-            partsCost: parseFloat(form.partsCost) || 0,
-            laborCost: parseFloat(form.laborCost) || 0,
-            vendorCost: parseFloat(form.vendorCost) || 0,
-            downtimeHours: parseFloat(form.downtimeHours) || 0,
-            followUpNeeded: form.followUpNeeded,
-            followUpNotes: form.followUpNotes || null,
-            followUpDate: form.followUpDate || null,
-            warrantyClaim: form.warrantyClaim
-          })
-        });
-        onDone();
-      } catch (e) {
-        setActionError(`Save failed: ${e.message || "Request failed"}`);
-      }
-      setSaving(false);
-    } finally {
-      actionRef.current = false;
-    }
+  const path = `/admin/equipment-maintenance/${equipmentId}/records${record ? `/${record.id}` : ""}`;
+  const submit = () => form.taskName.trim() && send(record ? "PUT" : "POST", path, entryBody(form), record ? "Entry saved" : "Maintenance recorded");
+  const remove = async () => {
+    if (await confirm(`Delete “${record.task_name}” from ${formatETDate(record.performed_at)}?`, { confirmLabel: "Delete" })) send("DELETE", path, undefined, "Entry deleted");
   };
   return <div {...swipeHold(true)} className="mt-4">
       {actionError && <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>}
-      <h2 className="mb-3 text-18 font-medium text-ink-primary">Record maintenance</h2>
+      {confirmDialog}
+      {!record && <h2 className="mb-3 text-18 font-medium text-ink-primary">Record maintenance</h2>}
       <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
         <Field label="Schedule (optional)" className="min-w-0">
           <Select value={form.scheduleId} onChange={e => selectSchedule(e.target.value)} disabled={saving}>
@@ -735,6 +721,9 @@ export function MaintenanceForm({
         {MAINTENANCE_FIELDS.map(([key, label, number]) => <Field key={key} label={label} className="min-w-0">
           <Input {...number} value={form[key]} onChange={e => set(key, e.target.value)} disabled={saving} />
         </Field>)}
+        <Field label="Notes" className="min-w-0 md:col-span-2">
+          <Input value={form.description} onChange={e => set("description", e.target.value)} disabled={saving} />
+        </Field>
         <div className="flex flex-wrap items-center gap-4 md:col-span-2">
           <label className="ui-choice-label flex items-center gap-1 text-14 text-ink-primary">
             <Checkbox type="checkbox" checked={form.followUpNeeded} onChange={e => set("followUpNeeded", e.target.checked)} disabled={saving} />
@@ -754,9 +743,12 @@ export function MaintenanceForm({
           </Field>
         </>}
       </div>
-      <Button onClick={submit} disabled={saving || !form.taskName.trim() || (form.followUpNeeded && !form.followUpDate)} type="button" variant="primary" loading={saving} className="mt-3 w-full md:w-auto">
-        Save
-      </Button>
+      <div className="mt-3 flex gap-2 [&>*]:flex-1 md:[&>*]:flex-none">
+        <Button onClick={submit} disabled={saving || !form.taskName.trim() || (form.followUpNeeded && !form.followUpDate)} type="button" variant="primary" loading={saving}>
+          Save
+        </Button>
+        {record && <Button type="button" variant="ghost" disabled={saving} onClick={remove}>Delete</Button>}
+      </div>
     </div>;
 }
 

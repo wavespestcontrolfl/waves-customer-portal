@@ -32,7 +32,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | --- | --- | --- |
 | The full list of services no longer sold is `REMOVED_SERVICES` and `RETIRED_SALE_SERVICE_KEYS`. Check there, not a doc. | 2026-12-28 | `server/services/pricing-engine/retired-sale-catalog.js` |
 | Lawn plans are sold at 9 or 12 visits a year. 4 and 6 are retired. | 2026-09-24 | `server/services/pricing-engine/constants.js` |
-| Tree and shrub is sold at 4 or 6 visits a year. Every new home quote shows both and the customer picks. 9, 12 and the old Light plan are retired. | 2026-12-29 | `docs/design/decisions/2026-12-29-every-new-shrub-quote-offers-4-and-6.md` |
+| Tree and shrub is sold at 4 or 6 visits a year. Every new home quote shows both and the customer picks, and so does adding it in the customer portal. The phone agent names both and leaves the price to the office. 9, 12 and the old Light plan are retired. | 2026-12-30 | `docs/design/decisions/2026-12-30-portal-and-phone-offer-4-and-6-shrub-visits.md` |
 | A home buys one Cockroach Treatment for any roach. German Roach Cleanout is not sold to homes. | 2026-12-27 | `docs/design/decisions/2026-12-27-one-cockroach-treatment.md` |
 | Termite Trenching is sold. It came off the list and went back on the same day. Termite Liquid Treatment stays off. | 2026-12-28 | `docs/design/decisions/2026-12-28-termite-trenching-back-on-sale.md` |
 | Termite stations are Trelona. HexPro is not a backup, whatever a 2026-12-28 page says. A quote that says Advance still gets Advance. | 2026-12-29 | `docs/design/decisions/2026-12-29-hexpro-is-not-a-backup.md` |
@@ -86,10 +86,15 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | Quotes is one list of people. There is no separate Leads and Estimates work list to rebuild. | 2026-12-25 | `docs/design/decisions/2026-12-25-quotes-are-one-list-of-people.md` |
 | No explaining sentences on admin screens, and no Refresh buttons. | 2026-12-28 | `docs/design/decisions/2026-12-24-no-explanatory-text.md`, `docs/design/decisions/2026-12-28-screens-reload-instead-of-refresh.md` |
 | Technicians have the same Intelligence Bar as the office, limited to what the app lets them do. "Field Coach" is gone. | 2026-12-28 | `docs/design/decisions/2026-12-28-one-intelligence-bar-for-technicians.md` |
+| Approvals is a tab of Agents, Waiting (owner only). A lead status its quote proves no longer asks. | 2026-12-30 | `docs/design/decisions/2026-12-30-approvals-moves-into-agents.md` |
+| A staff document's draft can be issued from a card in Agents, Waiting, not only on its page. | 2026-12-30 | `docs/design/decisions/2026-12-30-issue-a-staff-document-from-a-card.md` |
+| A chat that says "I'll check later" saves the check and its answer in the portal; Adam does not reopen finished chats. | 2026-12-30 | `docs/claude-portal-access.md` |
+| Claude's portal key cannot change a staff email, Google sign-in, voice line PIN, hiring, permission switch or vendor password. Only Adam can, on the screen. | 2026-12-30 | `docs/claude-portal-access.md` |
 | Send to Claude is gone from the portal. | 2026-12-24 | `docs/design/decisions/2026-12-24-send-to-claude-removed.md` |
 | Knowledge base copies of live data and the lawn wiki writer are retired. | 2026-11-29 | PR #8996 |
 | Hermes is not in use. Its doors into the portal are removed. The files in `docs/hermes/` are history, apart from the uptime check. | 2026-12-28 | PR #11696 |
 | Model choices live in `server/config/models.js`. | 2026-12-28 | `docs/design/decisions/2026-12-28-every-model-moves-to-its-newest-version.md` |
+| The automatic Friday SiteOne order is retired and never bought anything. Orders now start on the Order screen. `GATE_FULL_AUTO_INVENTORY` being on does not mean it runs. | 2026-12-22 | PR #10240, `server/services/scheduler.js` |
 
 ## How we work
 

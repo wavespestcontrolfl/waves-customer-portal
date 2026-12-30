@@ -9,6 +9,7 @@
 jest.mock('googleapis', () => ({ google: {} }));
 
 const { parseMessage } = require('../services/email/gmail-client');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 
 const msgWith = (replyTo) => ({
   id: 'g1',
@@ -67,11 +68,11 @@ describe('parseMessage Reply-To validation', () => {
     expect(quotedAngle.reply_to_invalid).toBe(false);
 
     // Linear-time guard: adversarial dotted domain must reject quickly without ReDoS backtracking.
-    const t0 = Date.now();
-    const evilDotted = parseMessage(msgWith(`a@${'a.'.repeat(500)}!`));
-    expect(evilDotted.reply_to).toBeNull();
-    expect(evilDotted.reply_to_invalid).toBe(true);
-    expect(Date.now() - t0).toBeLessThan(100);
+    expectCpuUnder(100, () => {
+      const evilDotted = parseMessage(msgWith(`a@${'a.'.repeat(500)}!`));
+      expect(evilDotted.reply_to).toBeNull();
+      expect(evilDotted.reply_to_invalid).toBe(true);
+    });
   });
 
   test('rejects non-mailbox junk and stays null when absent', () => {

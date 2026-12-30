@@ -6,7 +6,7 @@
  * — so a normal weekly/monthly series with genuine prior-year continuity
  * could never reach the JS first-of-year check (isFirstOccurrenceOfYear /
  * filterRepeatedDateIdentities) at all, in EVERY consumer of this shared SQL
- * gate (buildCurationCandidateQuery, the rescore pass, buildDigestPlan, the
+ * gate (the rescore pass, buildDigestPlan, the
  * admin planner, draft loading).
  *
  * These tests build a real (unconnected) knex query — `.toSQL()` compiles
@@ -18,7 +18,6 @@
 
 const db = require('../models/db');
 const { excludeRoutineRecurringFromQuery, buildRoutineFirstOfYearAdmission } = require('../services/event-freshness');
-const { buildCurationCandidateQuery } = require('../services/event-curation');
 
 function baseQuery() {
   return db('events_raw as e').select('e.id').where('e.admin_status', 'pending');
@@ -70,11 +69,5 @@ describe('excludeRoutineRecurringFromQuery admits a genuine first-of-year routin
     const { sql } = excludeRoutineRecurringFromQuery(db('events_raw').select('id'), '').toSQL();
     expect(sql).not.toMatch(/not exists/i);
     expect(sql).toMatch(/"event_type" not in/i);
-  });
-
-  test('buildCurationCandidateQuery (the real consumer) carries the new admission clause through', () => {
-    const { sql } = buildCurationCandidateQuery(25).toSQL();
-    expect(sql).toMatch(/not exists/i);
-    expect(sql).toContain('routine_sibling');
   });
 });

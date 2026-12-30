@@ -59,9 +59,12 @@ export function MoneySectionNav({
   );
 }
 
+// Three or more boxes are one line that swipes on a phone, the next box cut off at the edge (owner 2026-12-30).
+// List a box that can turn red first: moved there once it loads, it would push itself off the screen.
 export function MoneySummaryGrid({ items, className }) {
+  const slides = items.length > 2;
   return (
-    <div className={cn("money-stats", className)}>
+    <div className={cn("money-stats", slides && "money-stats-slide", className)} data-own-swipe={slides || undefined}>
       {items.map((item) => {
         const content = (
           <>

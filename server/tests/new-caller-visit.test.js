@@ -363,7 +363,7 @@ maybeDescribe('new-caller booking on Postgres', () => {
   });
 
   test('Link gives the visit its customer, adds the booked address beside the customer\'s own home and points the visit at it; a second Link is refused', async () => {
-    const svc = await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+    const svc = await db('services').where({ service_key: 'pest_general_quarterly' }).first('id');
     const customerId = require('crypto').randomUUID();
     await db('customers').insert({
       id: customerId, first_name: 'Synthetic', last_name: 'Caller', phone: '+15555550142',
@@ -390,7 +390,7 @@ maybeDescribe('new-caller booking on Postgres', () => {
   });
 
   test('Link refuses a booked address the customer\'s account removed, and writes nothing', async () => {
-    const svc = await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+    const svc = await db('services').where({ service_key: 'pest_general_quarterly' }).first('id');
     const customerId = require('crypto').randomUUID();
     await db('customers').insert({
       id: customerId, first_name: 'Synthetic', last_name: 'Removed', phone: '+15555550143',
@@ -413,7 +413,7 @@ maybeDescribe('new-caller booking on Postgres', () => {
   });
 
   test('Link refuses a customer merged into another account, and adds no property', async () => {
-    const svc = await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+    const svc = await db('services').where({ service_key: 'pest_general_quarterly' }).first('id');
     const customerId = require('crypto').randomUUID();
     await db('customers').insert({
       id: customerId, first_name: 'Synthetic', last_name: 'Merged', phone: '+15555550144',
@@ -470,7 +470,7 @@ maybeDescribe('new-caller booking on Postgres', () => {
     const arrivalRoute = require('../services/scheduling/arrival-route');
     const placeSpy = jest.spyOn(arrivalRoute, 'placeMovedVisit').mockResolvedValue([1]);
     const saved = { windows: process.env.GATE_ADMIN_ARRIVAL_WINDOWS };
-    const svc = await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+    const svc = await db('services').where({ service_key: 'pest_general_quarterly' }).first('id');
     const book = async (date) => {
       const result = await service.bookNewCallerVisit({ input: validInput({ serviceId: svc.id, scheduledDate: date, windowStart: '13:00' }) });
       made.visitIds.push(result.visit.id);
@@ -493,7 +493,7 @@ maybeDescribe('new-caller booking on Postgres', () => {
   });
 
   test('a call that already has a visit is refused with a 409: a repeated Book (the processor stamps its own booking the same way)', async () => {
-    const svc = await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+    const svc = await db('services').where({ service_key: 'pest_general_quarterly' }).first('id');
     const callId = await insertCall();
     const input = validInput({ serviceId: svc.id, callLogId: callId, scheduledDate: '2031-03-06', windowStart: '11:00' });
     const first = await service.bookNewCallerVisit({ input });
@@ -504,7 +504,7 @@ maybeDescribe('new-caller booking on Postgres', () => {
   });
 
   test('a call that is no longer pickable is refused with a 409 and writes nothing', async () => {
-    const svc = await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+    const svc = await db('services').where({ service_key: 'pest_general_quarterly' }).first('id');
     const stale = await insertCall({ status: 'completed', acceptedMinutesAgo: 120, createdMinutesAgo: 121, durationSeconds: 300 });
     const before = await db('scheduled_services').where({ source_call_log_id: stale }).count({ n: '*' }).first();
     await expect(service.bookNewCallerVisit({ input: validInput({ serviceId: svc.id, callLogId: stale, scheduledDate: '2031-03-05' }) }))

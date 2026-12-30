@@ -153,7 +153,7 @@ async function getAppStoreStatus() {
 // googleapis is required lazily so unit tests can mock it and the module
 // stays cheap to load for the (default) unconfigured case.
 function getGoogleapis() {
-  // eslint-disable-next-line global-require
+   
   return require('googleapis').google;
 }
 
@@ -189,8 +189,7 @@ async function getPlayStoreStatus() {
     scopes: ['https://www.googleapis.com/auth/androidpublisher'],
   });
   const client = await auth.getClient();
-  const tokenResp = await client.getAccessToken();
-  const token = typeof tokenResp === 'string' ? tokenResp : tokenResp?.token;
+  const { token } = await client.getAccessToken();
   if (!token) throw new Error('Could not obtain a Google Play access token from PLAY_SERVICE_ACCOUNT_JSON.');
 
   // No edit context: read each known track's release summaries directly. A
@@ -208,7 +207,9 @@ async function getPlayStoreStatus() {
     if (res.status === 404) continue;
     if (!res.ok) throw new Error(`Google Play API returned HTTP ${res.status} for track ${track}`);
     anyTrackFound = true; // a 2xx means the track exists (releases may be empty)
-    const data = await res.json();
+    // Google can answer 200 with no body at all: read that as a track with no releases.
+    const body = await res.text();
+    const data = body.trim() ? JSON.parse(body) : {};
     const releases = (data.releases || []).map(r => ({
       name: r.releaseName || null,
       lifecycle_state: r.releaseLifecycleState || null,
@@ -231,7 +232,7 @@ async function getPlayStoreStatus() {
   // If several releases are PUBLISHED at once (e.g. an old fully-rolled-out
   // build plus a newer staged rollout), the newest by version code is "live".
   const published = prodReleases.filter(r => r.lifecycle_state === PLAY_LIVE_STATE);
-  const liveRelease = published.sort((a, b) => maxVersionCode(b) - maxVersionCode(a))[0] || null;
+  const liveRelease = published.sort((a, b) => maxVersionCode(b) - maxVersionCode(a))[0];
   const pendingRelease = prodReleases.find(r => r.lifecycle_state && r.lifecycle_state !== PLAY_LIVE_STATE) || null;
   return {
     package: packageName,

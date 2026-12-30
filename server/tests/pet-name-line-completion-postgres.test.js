@@ -53,6 +53,7 @@ jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(asyn
 
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString } = require('../utils/datetime-et');
 const { randomUUID } = require('crypto');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
@@ -81,7 +82,7 @@ const LAWN_TYPE = 'Every 6 Weeks Lawn Care Service';
 async function seedLawnVisit(pets, { tier = 'Gold', stampedLine1 = null, stampedLine2 = null, homeLine2 = null } = {}) {
   const today = etDateString(new Date());
   const f = { customerId: randomUUID(), techId: randomUUID(), catalogId: randomUUID(), serviceId: randomUUID(), serviceKey: `fixture_lawn_${randomUUID().slice(0, 8)}` };
-  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Petline', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Petline', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false, waveguard_tier: tier,
     address_line1: '100 Fixture Street', address_line2: homeLine2, city: 'Fixture City', zip: '34201' });
   const [property] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('*');

@@ -18,6 +18,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/customer-email-fanout', () => ({ EMAIL_FANOUT_DISCLOSURE: '' }));
 const db = require('../models/db');
+const { expectCpuUnder, expectAsyncCpuUnder } = require('./helpers/cpu-cost');
 const { executeTool } = require('../services/intelligence-bar/tools');
 const { rankNameMatches, phoneticKey, isNameLikeSearch, tokenize } = require('../services/intelligence-bar/name-match');
 
@@ -420,9 +421,7 @@ describe('name match v2 work budget (Codex #6367 security P2)', () => {
 
   test('a long candidate name and long words finish fast', () => {
     const big = [{ id: 'b', first_name: 'Richard', last_name: Array(500).fill('stompf').join(' '), company_name: 'y'.repeat(5000) }];
-    const started = Date.now();
-    rankNameMatches('richard stompf', big);
-    expect(Date.now() - started).toBeLessThan(200);
+    expectCpuUnder(200, () => { rankNameMatches('richard stompf', big); });
   });
 
   test('a normal spoken name still matches', () => {
@@ -505,14 +504,13 @@ describe('name match v2 work cap (Codex #6367 perf)', () => {
     };
     const candidateReads = () => db.__queries.filter((q) => q.sql.includes('"customers"."company_name"') && !q.sql.includes('"customers"."email"')).length;
 
-    test('an unscoped book is read once, then served from the cache; a call is under 150 ms', async () => {
+    test('an unscoped book is read once, then served from the cache; a call costs under 150 ms', async () => {
       mockBook([{ customer_id: 'stompf-r' }]);
       const first = await executeTool('query_customers', { search: 'richard dump' });
       expect(first.alternatives[0]).toMatchObject({ id: 'stompf-r' });
       expect(candidateReads()).toBe(1);
-      const started = process.hrtime.bigint();
-      const second = await executeTool('query_customers', { search: 'richard dump' });
-      expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(150);
+      let second;
+      await expectAsyncCpuUnder(150, async () => { second = await executeTool('query_customers', { search: 'richard dump' }); });
       expect(second.alternatives[0]).toMatchObject({ id: 'stompf-r', match: { score: 1, reasons: ['visit_soon'] } });
       expect(candidateReads()).toBe(1);
       // A filter set shares the one cached book: the database applies it to the survivors.

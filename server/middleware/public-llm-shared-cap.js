@@ -16,7 +16,7 @@
  * fallback models inside the paid call do not call it again.
  *
  * Gate off: allowed at once, no DB call. A DB error fails open (logged at most
- * once a minute); the per-IP limiter still applies. Sends nothing to a customer.
+ * once a minute per bucket); the per-IP limiter still applies. Sends nothing to a customer.
  *
  * A `failClosed` budget (BUG_ID_EXTENSION_CAP: the Chrome extension's
  * anonymous, worldwide, Turnstile-less route) is the exception on both
@@ -29,12 +29,12 @@ const logger = require('../services/logger');
 const { etDateString } = require('../utils/datetime-et');
 
 const WARN_EVERY_MS = 60 * 1000;
-let lastWarnAt = 0;
+const lastWarnAt = new Map(); // by bucket: one budget's warning must not hide another's
 
 function warnOncePerMinute(err, bucket, failClosed = false) {
   const now = Date.now();
-  if (now - lastWarnAt < WARN_EVERY_MS) return;
-  lastWarnAt = now;
+  if (now - (lastWarnAt.get(bucket) ?? -Infinity) < WARN_EVERY_MS) return;
+  lastWarnAt.set(bucket, now);
   const outcome = failClosed ? 'failing closed (refusing until it is back)' : 'failing open (per-IP limiter still applies)';
   logger.warn(`[public-llm-shared-cap] ${bucket}: counter unavailable, ${outcome}: ${err && err.message}`);
 }

@@ -2110,6 +2110,7 @@ router.post('/:id/dictation', async (req, res, next) => {
     const result = await transcribeWithOpenAI(req.file.buffer, {
       model: process.env.OPENAI_DICTATION_MODEL || 'gpt-transcribe',
       prompt: DICTATION_TRANSCRIPTION_PROMPT,
+      laneId: 'tech_dictation',
       mimeType: baseType,
       filename,
     });

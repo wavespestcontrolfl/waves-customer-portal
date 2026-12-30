@@ -11,6 +11,8 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
+const AgentChecks = require('../services/agent-checks');
+const ApprovalsBell = require('../services/intelligence-bar/approvals-bell');
 const { applyListSearch } = require('../services/list-search-sql');
 
 router.use(adminAuthenticate, requireAdmin);
@@ -43,6 +45,26 @@ router.get('/activity', async (req, res, next) => {
     res.json(feed);
   } catch (err) {
     next(err);
+  }
+});
+
+// What chats promised the owner they would check, and what they found (services/agent-checks.js). His login only.
+const ownerOnly = (req, res, next) => (ibFullAccess(req) ? next() : res.status(403).json({ error: 'Owner access required' }));
+router.get('/checks', ownerOnly, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await AgentChecks.list(req.technicianId));
+  } catch (err) {
+    next(err);
+  }
+});
+router.post('/checks/:id/done', ownerOnly, async (req, res, next) => {
+  try {
+    if (!(await AgentChecks.putAway(req.technicianId, req.params.id))) return res.status(404).json({ error: 'That one is not open anymore.' });
+    await ApprovalsBell.settle(req.technicianId);
+    return res.json({ done: true });
+  } catch (err) {
+    return next(err);
   }
 });
 

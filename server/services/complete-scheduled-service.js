@@ -8988,6 +8988,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
                   Number(lineAdvisoryDefaults?.exterior_reentry_min) || 0,
                   productReentryMin,
                 ),
+                // The label's hours hold inside too, on a visit that has an inside wait at all.
+                interior_reentry_min: lineAdvisoryDefaults?.interior_reentry_min
+                  && Math.max(Number(lineAdvisoryDefaults.interior_reentry_min) || 0, productReentryMin),
               }
               : lineAdvisoryDefaults;
             // Tech re-entry steppers (owner rule 2026-08-11): an adjusted
@@ -9022,7 +9025,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
                     ? { exterior_reentry_min: Math.max(techExterior, productReentryMin || 0) }
                     : {}),
                   ...(techInterior !== undefined
-                    ? { interior_reentry_min: techInterior }
+                    ? { interior_reentry_min: Math.max(techInterior, productReentryMin || 0) }
                     : {}),
                   reentry_adjusted: {
                     exterior: techExterior !== undefined,

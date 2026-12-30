@@ -18,6 +18,7 @@ const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 jest.setTimeout(60000);
 
@@ -90,7 +91,7 @@ postgres('the plan\'s other visits, told from the rows an Edit save leaves (real
     weekMorning = await makeTech('Synthetic Weekmorning', { work_days: MON_THU, shift_start: '08:00', shift_end: '12:00' });
     await db('customers').insert({
       id: made.customerId, first_name: 'Synthetic', last_name: 'Plan', active: true,
-      email: `synthetic-plan-${made.customerId}@example.invalid`, phone: `+1941555${String(1000 + Math.floor(Math.random() * 9000))}`,
+      email: `synthetic-plan-${made.customerId}@example.invalid`, phone: testPhone(),
     });
   });
 

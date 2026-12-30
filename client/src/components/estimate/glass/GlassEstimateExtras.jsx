@@ -1,5 +1,5 @@
 /**
- * Glass estimate components (docs/design/estimate-glass-plan.md, PR C) —
+ * Glass estimate components (docs/archive/estimate-glass-plan.md, PR C) —
  * real React components for the behaviors the approved blueprint prototyped
  * with DOM injection (injected nodes kept getting teleported by re-renders).
  * Every component here no-ops or is simply not rendered unless the page is

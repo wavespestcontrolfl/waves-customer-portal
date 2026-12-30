@@ -79,6 +79,9 @@ beforeAll(() => {
   process.env.GATE_TECH_CART_ORDERS = 'true';
   process.env.GATE_OFFICE_CHAT = 'true';
   process.env.GATE_CONTROLLED_STAFF_DOCUMENTS = 'true';
+  // set_learned_price is dark behind GATE_ESTIMATE_LEARNED_PRICES and needs the price raise switch.
+  process.env.GATE_ESTIMATE_LEARNED_PRICES = 'true';
+  process.env.GATE_ESTIMATE_PRICE_RAISE = 'true';
   // book_plan_visits is dark behind GATE_IB_BOOK_PLAN_VISITS; off, its preview refuses.
   process.env.GATE_IB_BOOK_PLAN_VISITS = 'true';
   // quick_move is dark behind GATE_IB_QUICK_MOVE; off, its preview refuses.
@@ -248,6 +251,7 @@ const WRITE_TWO_STEP = [
   'change_my_cart',
   'order_my_cart',
   'remember_customer_decision',
+  'set_learned_price',
   'optimize_all_routes',
   'optimize_tech_route',
   'assign_technician',
@@ -324,6 +328,7 @@ const WRITE_TWO_STEP = [
   'unlink_customer_family',
   'save_field_dev_note',
   'draft_staff_document',
+  'issue_staff_document',
   'update_lead_contact',
   // propose_admin_edit (owner ruling 2026-10-12, GATE_IB_GENERAL_EDIT): one reviewed small internal
   // edit, owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES), replayed through the screen's own
@@ -1171,9 +1176,15 @@ const UNCONFIRMED_CALLS = [
     }],
     // save_field_dev_note preview validates inputs and writes nothing without confirmed.
     ['field-dev-notes-tools', 'executeFieldDevNotesTool', 'save_field_dev_note', { category: 'bug', target_lane: 'neon', title: 'Fix map pin label on narrow screens' }, {}],
+    ['learned-price-tools', 'executeLearnedPriceTool', 'set_learned_price', { service: 'lawn_care', raise_per_visit: 6 }, {}],
     ['staff-document-draft-tools', 'executeStaffDocumentDraftTool', 'draft_staff_document', { document: 'Phones', edits: [{ old_text: 'Hands free.', new_text: 'Hands free only.' }] }, {
       document_templates: [{ id: 'doc-1', staff_kind: 'policy' }],
       document_template_versions: [{ template_id: 'doc-1', version_id: 'ver-1', version_number: 1, title: 'Phones', body: 'Hands free.', staff_metadata: {}, published_at: null }],
+    }],
+    ['staff-document-draft-tools', 'executeStaffDocumentDraftTool', 'issue_staff_document', { document: 'Phones' }, {
+      document_templates: [{ id: 'doc-1', staff_kind: 'policy', audience: 'staff', staff_access: 'staff' }],
+      document_template_versions: [{ id: 'ver-1', template_id: 'doc-1', version_id: 'ver-1', version_number: 1, title: 'Phones', body: '## Phones {#phones}\n\nHands free.',
+        staff_metadata: { owner_role: 'Owner', review_on: new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10), citations: [], fields: [] }, published_at: null }],
     }],
     // Outside-service writes (IB scope expansion item 1) build their preview
     // from a live third-party API call, never the DB — OUTSIDE_WRITE_FIXTURES
@@ -1550,7 +1561,7 @@ const UNCONFIRMED_CALLS = [
       ? { techRole: 'technician', techId: 'tech-1' }
       : toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
-      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'draft_staff_document', 'remember_customer_decision', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social', 'unschedule_social_post'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
+      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'draft_staff_document', 'issue_staff_document', 'remember_customer_decision', 'set_learned_price', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social', 'unschedule_social_post'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
     // book_visit asks the app's own routes for the service list, the price and the time check.
     const fromCart = { products: [{ id: 'prod-1', name: 'Fixture Product', orderSize: { key: 'k', label: '78 fl oz' } }], lines: toolName === 'order_my_cart' ? [{ requestId: 'req-1', name: 'Fixture Product', store: { id: 'st-1', name: 'Fixture Store' } }] : [] };
     const appAnswers = /_my_cart$/.test(toolName) ? jest.spyOn(global, 'fetch').mockImplementation(async () => ({ ok: true, status: 200, json: async () => fromCart }))

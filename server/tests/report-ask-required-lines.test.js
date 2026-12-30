@@ -25,6 +25,7 @@ const {
   answerReportQuestionWithAI,
 } = require('../services/service-report/report-ask-ai');
 const { routeServiceReportQuestion } = require('../services/service-report/report-assistant');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 
 const route = (question, data, nextAppointment = null) => routeServiceReportQuestion({ question, data, nextAppointment });
 // requiredLines entries are { text, source }: 'system' for text the portal
@@ -1926,11 +1927,11 @@ test('a time or count noun does not borrow a score value (pre-push audit)', () =
 });
 
 test('the spoken-email mask stays fast on hostile input (pre-push audit P0)', () => {
-  const started = Date.now();
-  for (const text of [`x at ${'adot'.repeat(120)}!`, `x at ${'a dot '.repeat(80)}!`, `${'a.'.repeat(240)} at b`]) {
-    buildReportAskFacts({ data: { serviceLine: 'pest', applications: [], customerConcern: text } });
-  }
-  expect(Date.now() - started).toBeLessThan(1000);
+  expectCpuUnder(1000, () => {
+    for (const text of [`x at ${'adot'.repeat(120)}!`, `x at ${'a dot '.repeat(80)}!`, `${'a.'.repeat(240)} at b`]) {
+      buildReportAskFacts({ data: { serviceLine: 'pest', applications: [], customerConcern: text } });
+    }
+  });
 });
 
 test('swallowing sprayed material gets the medical answer (pre-push audit)', () => {

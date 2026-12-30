@@ -58,99 +58,45 @@ environment that carries the row (prod does), **editing
 
 ## Standing owner rulings (dated — don't relitigate)
 
-- **Pricing floors** (2026-07-17 disarmed every margin/program floor):
-  residential recurring lawn prices off the market table
-  (`GATE_LAWN_COST_PLUS_LIST` is OFF in production, owner 2026-11-06; the
-  switch was removed 2026-11-29, #8934, and only saved quotes still replay
-  that list), and
-  the lawn 35% margin is a review line only: discounts apply in full (owner
+- **The prices in this table are code rules, each with its own stamp.** Every
+  other price, the `pest_footprint` brackets included, follows the checklist
+  above (constants.js plus a `pricing_config` migration).
+  The table's rules are CODE constants, not Settings rows, so no Settings edit
+  can move a link already sent. Quotes made before a rule replay the old price
+  through the stamp in `pricingMetadata`; a priced estimate with no stamp reads
+  as made before. The numbers and the owner's words are in the comment at each
+  constant: read them there. To change one of these numbers, add a new constant
+  and a new stamp. The matching Settings row, where one exists, prices only the
+  older quotes, with two exceptions: `onetime_pest` still prices apartment and
+  condo (bedroom-priced) quotes, and `onetime_lawn.floor` ($115) is live for all.
+  A browser-priced save naming a rodent guarantee, lawn care, one-time lawn or
+  lawn pest row is refused (409): only the server follows the live price.
+
+  | Rule (new quotes only) | Constant | Stamp |
+  | --- | --- | --- |
+  | One-time pest: 1.8x quarterly, first visit + 10%, $199 minimum (owner 2026-11-26) | `ONE_TIME.pest.newRule` | `legacyOneTimePestBuffer` |
+  | Pest above 5,500 sq ft: +$8 a visit per 1,000 sq ft (owner 2026-11-26) | `PEST.aboveTablePer1000`, `PEST.aboveTableStartSqFt` | `legacyPestAboveTable` |
+  | Bed bug and rodent guarantee sized on the whole home; first-visit roach fee, one-time pest and recurring pest stay on the ground floor (owner 2026-11-26, 2026-11-27) | `estimate-engine.js` | `legacyWholeHomeSizing` |
+  | One lawn price lane: Bermuda and Zoysia read the St. Augustine rows, Bahia keeps its own; one-time lawn 1.8x (owner 2026-11-26) | `LAWN_ONE_LANE`, `ONE_TIME.lawn.newRule` | `legacyLawnOneLane` |
+  | Bed bug added room $349, mosquito above 2 acres, stinging insect level 2 $275 (owner 2026-11-26) | `BED_BUG.chemical.addedRoomPrice`, `SPECIALTY.wasp.tiers` | `legacySpecialty1126` |
+  | Bed bug heat by size, first chemical room $549, powderpost beetles (owner 2026-12-28) | `BED_BUG.newPrices`, `POWDERPOST_BEETLE` | `legacyBedBugPrices1228` |
+  | Plan customer's one-time pest or mosquito minimum $149 (owner 2026-12-28) | `one-time-minimum.js` | `legacyOneTimePestMin199`, `legacyOneTimeMosquitoMin199` |
+
+  A stand-alone cockroach treatment is $350 for 2 visits on every new home
+  quote (owner 2026-12-27, `SPECIALTY.germanRoach.price`).
+- **Pricing floors** (2026-07-17 disarmed every margin/program floor): the lawn
+  35% margin is a review line only and discounts apply in full (owner
   2026-11-02). **Lawn $55 minimum after discounts** (owner 2026-11-06,
-  `lawn_pricing_v2.minimumPerVisitAfterDiscount`, live since 2026-11-11; a
-  value of 0 turns it off with no deploy): every 9x/12x lawn
-  customer pays at least $55 an application after the WaveGuard tier % and a
-  typed percent or dollar discount; the LIST (crossed-out) price is raised
-  so the full discount still shows. New quotes only:
-  saved quotes replay with the stamped `pricingMetadata` value (0 when
-  unstamped). The cost-plus list-side $55 minimum is retired (0). The owner
-  ruled a 35% floor for T&S; it is not built (it waits on the T&S protocol).
-  Every other margin/program floor stays disarmed and report-only: do not
-  flag "below floor" outside lawn, and do not add a floor without an owner
-  ruling. The owner-set one-time list minimums stay
-  live and re-apply after the 15% recurring-customer perk. **A customer already
-  on a plan stops at $149 instead** on quotes made from 2026-12-28 (a CODE
-  constant in `one-time-minimum.js`, stamps `legacyOneTimePestMin199` and
-  `legacyOneTimeMosquitoMin199`). For everyone else: one-time mosquito
-  $199 (`ONE_TIME.mosquito.floor`, owner 2026-10-25) and, for quotes made
-  BEFORE 2026-11-26, one-time pest $199 (`ONE_TIME.pest.floor`, the live
-  `onetime_pest.floor`). **New one-time pest quotes are the exception**
-  (owner 2026-11-26, "only new estimtes"): their 1.8x multiple, 10% first-visit
-  minimum and $199 floor are CODE constants (`ONE_TIME.pest.newRule`), not
-  Settings, so an edit can never move the price on a link already sent; a
-  change of those numbers is a new code rule with its own stamp
-  (`pricingMetadata.legacyOneTimePestBuffer`). The `onetime_pest` row's
-  `floor` and `multiplier` now price only quotes made before 11-26 and
-  apartment/condo (bedroom-priced) quotes; new house quotes use a fixed
-  $199 / 1.8x / 10% minimum.
-- **Pest above the 5,500 sq ft footprint table** (owner 2026-11-26, new quotes
-  only): +$8 per visit at quarterly for each 1,000 sq ft above 5,500,
-  pro-rated, no cap (8,000 = $148, 10,000 = $164); bi-monthly, monthly and
-  one-time pest follow the quarterly price. The $8 and the 5,500 start
-  point are CODE constants (`PEST.aboveTablePer1000`, `PEST.aboveTableStartSqFt`),
-  not Settings rows, so an edit of the `pest_footprint` table never moves the
-  premium on a sent quote; a change of it is a new code rule with its own stamp. Quotes
-  made before it keep the flat top (`pricingMetadata.legacyPestAboveTable`,
-  an unstamped priced estimate reads the same). The `pest_footprint` row still
-  ends at 5,500; editing it does not change the above-table step.
-- **Whole-home sizing** (owner 2026-11-26 "whole home", new quotes only; no
-  gate, ships live): the bed bug size step and the rodent guarantee tier read
-  the home's TOTAL living area, as flea does, not the ground-floor footprint.
-  A stand-alone cockroach treatment is $350 for 2 visits on every new home quote
-  (owner 2026-12-27, `SPECIALTY.germanRoach.price`; a saved quote keeps its price).
-  The first-visit roach fee a pest plan adds stays on the ground-floor footprint
-  (owner 2026-11-27 "skip the cockroach"; two-story 2,800 sq ft: $119), as do
-  one-time pest and the recurring pest plan. No Settings row changed: the bed
-  bug size modifiers and the guarantee tiers are the same tables read with a
-  larger size. Quotes made before it keep the footprint
-  (`pricingMetadata.legacyWholeHomeSizing`; an unstamped priced estimate, or
-  inputs-only asking for bed bug or the guarantee, reads the same). Plan-wide
-  stamp: a service added to a legacy estimate stays on the footprint. A
-  browser-priced save naming a guarantee row is always refused (409: the
-  browser has no guarantee price, the server must price it). Homes only: a
-  commercial property keeps the footprint path for both. An unmeasured rodent
-  guarantee (2,000 fallback) goes to review.
-- **One lawn price lane** (owner 2026-11-26 "make these one type of grass",
-  new quotes only; no gate, ships live): a Bermuda or Zoysia plan reads the
-  St. Augustine rows of `lawn_pricing_brackets` (`LAWN_ONE_LANE`), so the
-  Bermuda and Zoysia tables in Settings price only quotes made before the
-  rule; Bahia keeps its own rows. Grass type still picks the program, the
-  products, the Bermuda add-ons and the cost floor. One-time lawn is 1.8x
-  the St. Augustine 6-visit per-application price for every grass, +20% for
-  insect or fungus work; the 1.8 and the factors (1.00 / 1.00 / 1.20 / 1.20)
-  are CODE constants (`ONE_TIME.lawn.newRule`), not Settings, so
-  `onetime_lawn.recurringPerAppMultiplier` (2.2) and `treatment_multipliers`
-  price only quotes made before the rule. The `onetime_lawn.floor` ($115)
-  stays live for both. Quotes made before it keep their price
-  (`pricingMetadata.legacyLawnOneLane`; an unstamped priced estimate, or
-  inputs-only asking for lawn, reads the same). Plan-wide stamp: a lawn
-  service added to a legacy estimate stays on the old rule. A browser-priced
-  save naming a lawn care, one-time lawn or lawn pest row is always refused,
-  for every grass (409: the browser's lawn grid is hard-coded, so only the
-  server's price follows the live tables).
-- **Specialty prices of 2026-11-26 (evening, new quotes only; no gate, ships live)**: three CODE constants, not
-  Settings, behind ONE estimate stamp `pricingMetadata.legacySpecialty1126` (true = priced before; a priced
-  estimate with no stamp, or inputs-only asking for bed bug, mosquito or a stinging insect, reads true and keeps
-  its old price). (1) Bed bug chemical: room 1 as before (cost ratio or the $400 minimum, with the severity, prep,
-  occupancy, story, footprint and urgency factors), each added room a flat $349
-  (`BED_BUG.chemical.addedRoomPrice`) on that FINAL price; added rooms take no factor. (2) Mosquito above 2 acres (87,120 sq ft): priced, the 2-acre
-  per-visit price plus $85 per added acre, pro-rated, no cap; monthly keeps its ratio to seasonal; one-time
-  mosquito keeps its own ladder. (3) Wasp / hornet / yellow jacket level 2 is $275 (`SPECIALTY.wasp.tiers`, was
-  $250; `legacyTiers` keeps it): level 2 plus the $75 small removal = $350. Yellow jackets price through the
-  same `priceStingingInsect` levels as every species. A change of these numbers is a new code rule with its own stamp.
-- **Bed bug and beetle prices of 2026-12-28** (new quotes only; no gate, ships live; CODE constants `BED_BUG.newPrices` and
-  `POWDERPOST_BEETLE`, not Settings; stamp `pricingMetadata.legacyBedBugPrices1228`): our own heat by sq ft heated: up to 200 $1,295,
-  300 $1,395, 400 $1,495, 500 $1,595, 600 $1,695, over 600 a custom quote; heat with spray + $250; first chemical room at least $549,
-  added rooms still $349. Beetle heat uses the same sizes; beetle work on bare wood is the Bora-Care price + $100 (Bora-Care by itself
-  is unchanged). Furniture that costs less than twice our price to replace: staff are told to recommend replacing it.
+  `lawn_pricing_v2.minimumPerVisitAfterDiscount`; 0 turns it off with no
+  deploy): every 9x/12x lawn customer pays at least $55 an application after
+  the WaveGuard tier % and a typed discount, and the LIST price is raised so
+  the full discount still shows. New quotes only: a saved quote replays the
+  value stamped in `pricingMetadata` (0 when unstamped). The owner ruled a 35% floor for T&S; it is
+  not built (it waits on the T&S protocol). Every other margin/program floor
+  stays disarmed and report-only: do not flag "below floor" outside lawn, and
+  do not add a floor without an owner ruling. The owner-set one-time list
+  minimums stay live and re-apply after the 15% recurring-customer perk
+  (mosquito $199, `ONE_TIME.mosquito.floor`, owner 2026-10-25).
 - **One-time mosquito ladder** (owner 2026-10-25): starts at $199 and each
   extra 5,000 sq ft adds a little less than the one before. Keep the
   per-segment slope non-increasing, over-acre step included, when repricing.

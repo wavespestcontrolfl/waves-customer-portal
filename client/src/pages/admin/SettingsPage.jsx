@@ -1431,6 +1431,35 @@ const readBlackoutDays = async () => {
   return { blackouts: d.blackouts || [], weeklyDaysOff: d.weeklyDaysOff || [], holidays: d.holidays || [] };
 };
 
+const fmtDay = (d) => {
+  try {
+    const [y, m, day] = d.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, day, 12)).toLocaleDateString("en-US", {
+      weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+    });
+  } catch { return d; }
+};
+
+function BlockedDayRows({ days, busy, onEdit, onRemove }) {
+  if (!days.length) return null;
+  return (
+    <div className="divide-y divide-zinc-200">
+      {days.map((b) => (
+        <div key={b.id} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
+          <div>
+            <div className="font-medium text-ink-primary u-nums">{fmtDay(b.date)}</div>
+            {b.reason && <div className="text-ui-caption text-ink-secondary">{b.reason}</div>}
+          </div>
+          <div className="flex shrink-0">
+            <Button variant="ghost" aria-label={`Edit ${fmtDay(b.date)}`} onClick={() => onEdit(b)} disabled={busy}>Edit</Button>
+            <Button variant="ghost" className="min-w-11 shrink-0 px-3" aria-label={`Unblock ${fmtDay(b.date)}`} onClick={() => onRemove(b)} disabled={busy}><X size={16} aria-hidden /></Button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function BlackoutDaysTab({ initial, keep }) {
   const { ask, dialog } = useAdminDialogs();
   const [blackouts, setBlackouts] = useState(initial.blackouts);
@@ -1446,6 +1475,14 @@ function BlackoutDaysTab({ initial, keep }) {
   // The day being unblocked: a double-click used to send a second DELETE,
   // whose "Not found" showed as an error after the day was already gone.
   const [removingId, setRemovingId] = useState(null);
+  const [editingId, setEditingId] = useState(null); // the blocked day in the form, or none for a new one
+  const formRef = useRef(null);
+  const fillForm = (day) => {
+    setEditingId(day?.id || null);
+    setDate(day?.date || "");
+    setReason(day?.reason || "");
+    setError(null);
+  };
   // A date or a reason typed and not yet blocked: leaving the tab asks first.
   useUnsavedLeaveGuard(Boolean(date || reason));
   // Only the newest read may land. A read that started before a write
@@ -1537,8 +1574,8 @@ function BlackoutDaysTab({ initial, keep }) {
     setSaving(true);
     setError(null);
     try {
-      const d = await adminFetch("/admin/schedule/blackout-dates", {
-        method: "POST",
+      const d = await adminFetch(`/admin/schedule/blackout-dates${editingId ? `/${editingId}` : ""}`, {
+        method: editingId ? "PUT" : "POST",
         body: JSON.stringify({ date, reason: reason || null }),
       });
       if (d.error) throw new Error(d.error);
@@ -1548,8 +1585,7 @@ function BlackoutDaysTab({ initial, keep }) {
         setBlackouts((prev) => [...prev.filter((b) => b.id !== d.blackout.id && b.date !== d.blackout.date), d.blackout]
           .sort((a, b) => String(a.date).localeCompare(String(b.date))));
       }
-      setDate("");
-      setReason("");
+      fillForm(null);
       load();
     } catch (e) {
       setError({ at: "days", text: e.message });
@@ -1571,21 +1607,13 @@ function BlackoutDaysTab({ initial, keep }) {
       const d = await adminFetch(`/admin/schedule/blackout-dates/${id}`, { method: "DELETE" });
       if (d?.error) throw new Error(d.error);
       setBlackouts((prev) => prev.filter((b) => b.id !== id));
+      if (editingId === id) fillForm(null);
       rereadIfStale();
     } catch (e) {
       setError({ at: "days", text: e.message });
     } finally {
       setRemovingId(null);
     }
-  };
-
-  const fmtDay = (d) => {
-    try {
-      const [y, m, day] = d.split("-").map(Number);
-      return new Date(Date.UTC(y, m - 1, day, 12)).toLocaleDateString("en-US", {
-        weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
-      });
-    } catch { return d; }
   };
 
   // Errors show where the tap was: under the form, under the weekday chips, or in the holiday's own row.
@@ -1595,28 +1623,20 @@ function BlackoutDaysTab({ initial, keep }) {
     <Card>
       <CardHeader><CardTitle>Blackout days</CardTitle></CardHeader>
       <CardBody>
-      <div className="mb-4 grid items-end gap-3 md:grid-cols-[minmax(180px,0.6fr)_minmax(240px,1fr)_auto]">
+      <div ref={formRef} className="mb-4 grid items-end gap-3 md:grid-cols-[minmax(180px,0.6fr)_minmax(240px,1fr)_auto]">
         <Field label="Blackout date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         <Field label="Reason (optional)"><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} /></Field>
-        <Button onClick={add} loading={saving} disabled={!date}>Block day</Button>
+        <div className="flex gap-2 [&>*]:flex-1">
+          {editingId && <Button variant="ghost" disabled={saving} onClick={() => fillForm(null)}>Cancel</Button>}
+          <Button onClick={add} loading={saving} disabled={!date}>{editingId ? "Save" : "Block day"}</Button>
+        </div>
       </div>
 
       {errorLine("days")}
       {loadError && <ActionFeedback error onRetry={load} className="mb-3">Could not refresh blackout days. {loadError}</ActionFeedback>}
 
-      {blackouts.length > 0 && (
-        <div className="divide-y divide-zinc-200">
-          {blackouts.map((b) => (
-            <div key={b.id} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
-              <div>
-                <div className="font-medium text-ink-primary u-nums">{fmtDay(b.date)}</div>
-                {b.reason && <div className="text-ui-caption text-ink-secondary">{b.reason}</div>}
-              </div>
-              <Button variant="ghost" className="min-w-11 shrink-0 px-3" aria-label={`Unblock ${fmtDay(b.date)}`} onClick={() => remove(b)} disabled={removingId !== null}><X size={16} aria-hidden /></Button>
-            </div>
-          ))}
-        </div>
-      )}
+      <BlockedDayRows days={blackouts} busy={saving || removingId !== null} onRemove={remove}
+        onEdit={(day) => { fillForm(day); formRef.current?.scrollIntoView?.({ block: "center" }); }} />
 
       <h4 className="mt-6 text-ui-body font-medium text-ink-primary">Weekly days off</h4>
       <div className="my-4 grid grid-cols-7 gap-0.5 md:flex md:gap-2">

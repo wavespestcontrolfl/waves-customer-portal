@@ -19,6 +19,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
 const NOW = new Date();
@@ -78,7 +79,7 @@ postgres('planStartBlocker (live Postgres)', () => {
     const tag = hex(4);
     const [row] = await trx('customers').insert({
       first_name: 'Jordan', last_name: 'Example', email: `jordan.${tag}@example.test`,
-      phone: `+1941${String(parseInt(tag, 16) % 10000000).padStart(7, '0')}`,
+      phone: testPhone(),
       address_line1: `${(parseInt(tag, 16) % 9000) + 100} Example Test Ln`, city: 'Parrish', state: 'FL', zip: '34219',
       active: true, pipeline_stage: 'won', ...change,
     }).returning('*');

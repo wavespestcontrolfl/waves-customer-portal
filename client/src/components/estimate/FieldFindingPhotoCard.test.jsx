@@ -106,9 +106,12 @@ describe('FieldFindingSendSection & FieldFindingPreviewCard gated admin controls
       '/api/admin/estimates/est-77/field-finding-photo',
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ showPhotoToCustomer: true }) }),
     ));
-    expect(onUpdated).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onUpdated).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove photo from customer view' }));
+    // Off until the first save has finished.
+    const removePhoto = screen.getByRole('button', { name: 'Remove photo from customer view' });
+    await waitFor(() => expect(removePhoto).toBeEnabled());
+    fireEvent.click(removePhoto);
     await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
       '/api/admin/estimates/est-77/field-finding-photo',
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ removePhoto: true }) }),

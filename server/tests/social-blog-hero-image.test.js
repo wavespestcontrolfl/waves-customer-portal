@@ -167,19 +167,6 @@ describe('blogHeroSocialImageUrl', () => {
     expect(social.BLOG_HERO_SOURCES.has('blog')).toBe(true);
   });
 
-  test("the content agent's distribute_to_social tool (source 'content_agent') is a blog lane too (Codex rounds 4+5)", () => {
-    // distribute_to_social shares live blog_posts through publishToAll — its
-    // shares must get the same blog treatment (FB /feed link post, IG caption
-    // URL, LinkedIn hero) as every other blog lane, not the brand-card format.
-    // The hero path is additionally gated on noAiImage, so the caller must
-    // pass it or LinkedIn posts pictureless and IG/GBP AI-generate an image.
-    const fs = require('fs');
-    const src = fs.readFileSync(require.resolve('../services/content/content-agent-tools.js'), 'utf8');
-    expect(src).toContain("source: 'content_agent'");
-    expect(src).toContain('noAiImage: true');
-    expect(social.BLOG_HERO_SOURCES.has('content_agent')).toBe(true);
-  });
-
   test('the emoji-first article CTA is scoped to blog-share GBP copy — non-blog GBP keeps the service CTA (Codex round 5)', () => {
     // generateContent('gbp') also serves the manual composer and studio
     // fallbacks, whose links are service/campaign pages — forcing "point at

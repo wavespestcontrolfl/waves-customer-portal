@@ -45,6 +45,7 @@ import { taxSlides } from "./tax-slides";
 import ReturnTab from "./tax/ReturnTab";
 import SalesTaxTab from "./tax/SalesTaxTab";
 import Form1099Tab from "./tax/Form1099Tab";
+import { EditEquipment, EditTrip } from "./tax/TaxRecordDialogs";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 import KeptRows from "../../components/admin/KeptRows";
 import KeptRoom from "../../components/KeptRoom";
@@ -827,13 +828,13 @@ export function EquipmentTab() {
       <TaxRows read={read} what="equipment">
       {equipment.some((e) => e.active) && (
         <MoneySummaryGrid items={[
-          { label: "Cost", value: fmtM(totalCost) },
-          { label: "Book value", value: fmtM(totalBookVal) },
-          { label: "Depreciated", value: fmtM(totalDepr) },
+          { label: "Paid", value: fmtM(totalCost) },
+          { label: "Written off", value: fmtM(totalDepr) },
+          { label: "Not written off", value: fmtM(totalBookVal) },
         ]} />
       )}
       {equipment.some((e) => e.active) && (
-        <MoneySectionCard title="Book value">
+        <MoneySectionCard title="Not written off">
           {equipment.filter((e) => e.active).map((e) => (
             <ListRow
               key={e.id}
@@ -845,7 +846,7 @@ export function EquipmentTab() {
                 e.assetCategory === "vehicle" && e.businessUseConfirmed && e.luxuryAutoExempt
                   && `${e.businessUsePct}% business · §280F-exempt`,
               ]}
-              right={<RowValue>{fmtM(e.currentBookValue)}</RowValue>}
+              right={<div className="text-right"><RowValue>{fmtM(e.currentBookValue)}</RowValue><div><EditEquipment item={e} disabled={!!pendingAction} onSaved={reload} /></div></div>}
             >
               {e.assetCategory === "vehicle" && !(e.businessUseConfirmed && e.luxuryAutoExempt) && (
                 <Button
@@ -2513,7 +2514,7 @@ export function MileageTab() {
                     {fmtM(e.deductionAmount ?? e.deduction_amount)}
                   </TD>
                   <TD data-label="Source" className="max-[1100px]:col-span-2">
-                    <Badge tone="neutral">{humanize(e.source || "manual")}</Badge>
+                    <Badge tone="neutral">{humanize(e.source || "manual")}</Badge> <EditTrip trip={e} disabled={!!pendingAction} onSaved={load} />
                   </TD>
                 </TR>
               ))}
@@ -4871,24 +4872,6 @@ export default function TaxPage() {
 
           <MoneySummaryGrid
             items={[
-              worthShowing(d.ytdTaxCollected) && {
-                key: "tax",
-                label: "Tax collected",
-                value: fmtM(d.ytdTaxCollected),
-                sub: d.ytdTaxCollected == null ? "Not recorded" : "This year",
-              },
-              d.expenses?.count > 0 && {
-                key: "expenses",
-                label: "Expenses",
-                value: fmtM(d.expenses?.total),
-                sub: "This year",
-              },
-              d.equipment?.count > 0 && {
-                key: "equipment",
-                label: "Equipment",
-                value: fmtM(d.equipment?.bookValue),
-                sub: "Book value",
-              },
               {
                 key: "ar",
                 label: "Customer invoices",
@@ -4905,6 +4888,24 @@ export default function TaxPage() {
                     </div>
                   ) : null,
                 onClick: () => navigate(UNPAID_INVOICES),
+              },
+              worthShowing(d.ytdTaxCollected) && {
+                key: "tax",
+                label: "Tax collected",
+                value: fmtM(d.ytdTaxCollected),
+                sub: d.ytdTaxCollected == null ? "Not recorded" : "This year",
+              },
+              d.expenses?.count > 0 && {
+                key: "expenses",
+                label: "Expenses",
+                value: fmtM(d.expenses?.total),
+                sub: "This year",
+              },
+              d.equipment?.count > 0 && {
+                key: "equipment",
+                label: "Equipment",
+                value: fmtM(d.equipment?.bookValue),
+                sub: "Not written off",
               },
             ].filter(Boolean)}
           />

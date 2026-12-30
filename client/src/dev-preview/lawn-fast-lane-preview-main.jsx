@@ -121,7 +121,7 @@ const FUNGUS_ITEMS = [['77777777-7777-4777-8777-000000000004', 'Velista', 0.5, '
 const ARENA = { productId: '77777777-7777-4777-8777-000000000001', name: 'Arena 50 WDG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.147, rateUnit: 'oz', carrierGalPer1000: 4, gateNotes: [] };
 const TETRINO = {
   productId: '77777777-7777-4777-8777-000000000008', name: 'Tetrino Insecticide', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'fl_oz', ratePer1000: 0.367, rateUnit: 'fl_oz', carrierGalPer1000: 2,
-  gateNotes: ['Keep 25 ft from ponds, lakes and canals; skip that strip.', 'Spray it from FlowZone #2 or #3, never the hose.', 'Apply alone: no other product in the tank.'],
+  gateNotes: ['Keep 25 ft from ponds, lakes and canals; skip that strip.', 'Spray it from FlowZone #2 or #3, never the hose.'],
 };
 const CHINCH_RUNGS = [ARENA.productId, TETRINO.productId];
 const CHINCH = new URLSearchParams(window.location.search).get('arena') === 'used'

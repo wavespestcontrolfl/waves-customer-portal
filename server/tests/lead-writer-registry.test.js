@@ -2942,7 +2942,6 @@ describe('lead-writer registry (#3137 groundwork)', () => {
     // PENDING_RULING_REASON — is a policy violation, not a fix for a red run
     // (a rewrite is a re-review; a new writer brings its own justification).
     const FROZEN_PENDING_KEYS = new Set([
-      "routes/admin-leads.js :: const [lead] = await db('leads').insert({",
       "routes/public-lawn-assessment.js :: const [lead] = await trx('leads').insert({",
       "routes/public-lawn-diagnostic.js :: const [lead] = await trx('leads').insert({",
       "routes/public-pest-identifier.js :: const [lead] = await trx('leads').insert({",

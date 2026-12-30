@@ -33,7 +33,8 @@ const REQUEST_TIMEOUT_MS = 15000;
 const DEFAULT_ERROR_MINUTES = 60;
 const MAX_ERROR_MINUTES = 24 * 60;
 const MAX_ZONES = 50;
-const MAX_PAGES_PROJECTS = 25;
+const PAGES_PROJECTS_PER_PAGE = 10; // Cloudflare answers 400 to more than 10
+const MAX_PAGES_PROJECT_PAGES = 5;
 
 const CLOUDFLARE_OPS_TOOLS = [
   {
@@ -165,11 +166,21 @@ async function getCloudflareZones(input) {
   return { zones, total: zones.length };
 }
 
+async function listPagesProjects(accountId) {
+  const projects = [];
+  for (let page = 1; page <= MAX_PAGES_PROJECT_PAGES; page += 1) {
+    const json = await cfRequest(`/accounts/${accountId}/pages/projects?per_page=${PAGES_PROJECTS_PER_PAGE}&page=${page}`);
+    const found = json.result || [];
+    projects.push(...found);
+    if (found.length < PAGES_PROJECTS_PER_PAGE) break;
+  }
+  return projects;
+}
+
 async function getCloudflarePagesBuilds(input) {
   const accountId = process.env.CF_ACCOUNT_ID;
   if (!accountId) throw new Error('CF_ACCOUNT_ID is not set — required for Pages project lookups.');
-  const json = await cfRequest(`/accounts/${accountId}/pages/projects?per_page=${MAX_PAGES_PROJECTS}`);
-  let projects = (json.result || []).map(p => {
+  let projects = (await listPagesProjects(accountId)).map(p => {
     const dep = p.latest_deployment || null;
     return {
       project: p.name,
@@ -310,10 +321,10 @@ async function retryCloudflarePagesBuild(input) {
   if (input.confirmed !== true) {
     const accountId = process.env.CF_ACCOUNT_ID;
     if (!accountId) throw new Error('CF_ACCOUNT_ID is not set — required for Pages project lookups.');
-    const json = await cfRequest(`/accounts/${accountId}/pages/projects?per_page=${MAX_PAGES_PROJECTS}`);
-    const project = resolveExactOrRefuse(json.result || [], projectName, { label: 'Pages project', getName: (p) => p.name });
-    const dep = project.latest_deployment || null;
+    const project = resolveExactOrRefuse(await listPagesProjects(accountId), projectName, { label: 'Pages project', getName: (p) => p.name });
+    const dep = project.latest_deployment;
     if (!dep) throw new Error(`Project "${project.name}" has no deployment to retry.`);
+    const status = dep.latest_stage?.status || 'NONE';
     return {
       preview: true,
       tool: 'retry_cloudflare_pages_build',
@@ -324,13 +335,13 @@ async function retryCloudflarePagesBuild(input) {
         // the fingerprint bound to nothing distinguishing WHICH deployment
         // is "latest": a new push landing between preview and confirm would
         // go undetected as drift (codex r3 P1 on #5275).
-        id: dep.id || null,
+        id: dep.id,
         latest_stage: dep.latest_stage?.name || null,
-        latest_status: dep.latest_stage?.status || 'NONE',
+        latest_status: status,
         branch: dep.deployment_trigger?.metadata?.branch || null,
         deployed_at: dep.created_on || null,
       },
-      note: `Retry the latest Cloudflare Pages deployment for "${project.name}" (currently ${dep.latest_stage?.status || 'NONE'}).`,
+      note: `Retry the latest Cloudflare Pages deployment for "${project.name}" (currently ${status}).`,
     };
   }
   // Confirmed: act ONLY on the pinned project name + deployment id

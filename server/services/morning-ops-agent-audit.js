@@ -6,6 +6,7 @@
  *   did not run   a daily agent on DAILY_AGENTS with no good run since it was last due;
  *   undone        what a person took back within 48 hours, only where a record proves it;
  *   the ad        yesterday's real Local Services dollars and calls (ads/lsa-simulation.js), never a practice number;
+ *   its agent     where the Local Services agent points that ad and why (ads/lsa-gap-fill.js), while its switch is on;
  *   acted         what each agent did on its own, names first, from the record that agent writes.
  * Read-only, $0. Each part is its own check, so a failed read prints CHECK BROKE and never looks clean.
  * Not here: the alert agent (morning-ops-alert-audit.js grades it), and the web lead quote sender's own missed runs (it
@@ -16,6 +17,7 @@ const { etDateString, addETDays, parseETDateTime, formatETDayDate, formatETTime 
 const { fullName, nameOnFileForPhone } = require('./admin-alert-names');
 const { NIGHT_WORKER_KEY } = require('./night-worker-lines');
 const { loadRealAdYesterday } = require('./ads/lsa-simulation');
+const { loadGapFillLines } = require('./ads/lsa-gap-fill');
 
 const MINUTE_MS = 60 * 1000;
 const MAX_LINES = 8;
@@ -26,7 +28,7 @@ const LATE_AFTER_MINUTES_ROUND_THE_CLOCK = 60; // an all-day job may lose a tick
 const UNDO_WINDOW = "interval '48 hours'";
 const FIXED_CUSTOMER = `LEFT JOIN customers c
       ON c.id::text = COALESCE(CASE WHEN a.metadata->>'scope_type' = 'customer' THEN a.metadata->>'scope_id' END, CASE WHEN a.resource_type = 'customer' THEN a.resource_id::text END)`;
-const CHECK_KEYS = ['agents_missed', 'agents_undone', 'real_ad', 'agents_acted'];
+const CHECK_KEYS = ['agents_missed', 'agents_undone', 'real_ad', 'lsa_agent', 'agents_acted'];
 
 /**
  * The agents that must run. `at` = due once a day at this Eastern time; `every` = due all day long, in minutes.
@@ -234,20 +236,21 @@ async function checkUndone(conn, nowDate) {
 
 // ── The section ──
 
-/** The four checks, in the shape of every other Morning Ops check. */
+/** The five checks, in the shape of every other Morning Ops check. */
 async function runAgentAuditChecks(conn, nowDate, runCheck) {
   return [
     await runCheck('agents_missed', 'Agents that did not run', () => checkMissed(conn, nowDate)),
     await runCheck('agents_undone', 'What a person undid', () => checkUndone(conn, nowDate)),
     await runCheck('real_ad', 'Local Services ad, yesterday', async () => ({ meta: { lines: await loadRealAdYesterday({ conn, now: nowDate }) } })),
+    await runCheck('lsa_agent', 'Local Services agent', async () => ({ meta: { lines: await loadGapFillLines({ conn, now: nowDate }) } })),
     await runCheck('agents_acted', 'What agents did on their own', () => checkActed(conn, nowDate)),
   ];
 }
 
 /** The section's lines, at most MAX_LINES. A failed check adds nothing here: the email prints it as CHECK BROKE. Pure. */
 function agentAuditLines(checks) {
-  const [missed, undone, ad, acted] = CHECK_KEYS.map((key) => checks.find((c) => c.key === key && c.ok)?.meta);
-  const first = [missed, undone, ad].flatMap((meta) => meta?.lines || []);
+  const [missed, undone, ad, adAgent, acted] = CHECK_KEYS.map((key) => checks.find((c) => c.key === key && c.ok)?.meta);
+  const first = [missed, undone, ad, adAgent].flatMap((meta) => meta?.lines || []);
   const did = acted?.lines || [];
   const room = MAX_LINES - 1 - first.length;
   const shown = did.length > room + 1 ? [...did.slice(0, room), `Also: ${did.slice(room).map((l) => l.split(':')[0].toLowerCase()).join('; ')}.`] : did;

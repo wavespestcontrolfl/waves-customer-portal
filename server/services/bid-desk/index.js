@@ -491,7 +491,7 @@ async function runBidDeskTick({ now = new Date(), limit = BATCH_LIMIT } = {}) {
 // ---------- reminders ----------
 
 /**
- * One reminder per bid per window, only for a confirmed due date on an open, non-historical bid. A 14-day window comes
+ * One reminder per bid per window, on an open, non-historical bid whose due date is confirmed or that is marked Bid. A 14-day window comes
  * before the 7-day one, and the questions and job-walk dates get their own reminders (sendDateReminders).
  */
 async function sendDueReminders({ now = new Date() } = {}) {
@@ -499,8 +499,9 @@ async function sendDueReminders({ now = new Date() } = {}) {
   const sevenDays = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   const twoDays = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000);
   const candidates = await db('bid_opportunities')
-    // A date waiting on an addendum check is not reminded until it is confirmed again.
-    .where({ due_confirmed: true, historical: false, needs_date_confirmation: false })
+    .where({ historical: false })
+    // A date not confirmed, or waiting on an addendum check, reminds only a bid marked Bid (rules.reminderDue).
+    .where((q) => q.where({ due_confirmed: true, needs_date_confirmation: false }).orWhere({ status: 'bid' }))
     // A notice closed on SAM.gov never reminds (email bids have no source_active, NULL).
     .whereRaw('source_active IS DISTINCT FROM false')
     .whereIn('status', ['new', 'bid'])

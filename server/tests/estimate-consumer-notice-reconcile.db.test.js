@@ -24,6 +24,7 @@ jest.mock('../services/admin-alert-compose', () => ({
 }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 const { CONSUMER_NOTICE_TEMPLATE_KEY } = require('../services/consumer-notices');
 const { raiseAdminAlert } = require('../services/admin-alert-compose');
@@ -76,7 +77,7 @@ describeDb('Mark accepted consumer notice catch-up (PostgreSQL)', () => {
   // ---- fixtures ----
   const customer = async (extra = {}) => (await mockPg('customers').insert({
     first_name: 'Pat', last_name: `Fixture${randomUUID().slice(0, 8)}`, email: `fixture-${randomUUID().slice(0, 8)}@example.com`,
-    phone: `+1555${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`, ...extra,
+    phone: testPhone(), ...extra,
   }).returning('id'))[0].id;
   const accepted = async (customerId, acceptedAt, { lockedBy = 'manual_accept', data = TERMITE } = {}) => (await mockPg('estimates').insert({
     customer_id: customerId, status: 'accepted', price_locked_by: lockedBy, accepted_at: acceptedAt,

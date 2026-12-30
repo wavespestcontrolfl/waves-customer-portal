@@ -212,7 +212,7 @@ describe('pest frequency review and confirm', () => {
     await vi.waitFor(() => expect(api.confirmPestFrequency).toHaveBeenLastCalledWith({ frequency: 'bimonthly', version: 'v-8' }));
   });
 
-  it('a 429 shows the server sentence; any other failure shows the generic one', async () => {
+  it('a 429 shows the server sentence; a confirm with no clear answer says to check the plan first', async () => {
     api.getPestFrequency.mockResolvedValue(available());
     api.previewPestFrequency.mockResolvedValue(PREVIEW);
     api.confirmPestFrequency.mockRejectedValueOnce(apiError('You can change your plan again tomorrow.', { status: 429 }));
@@ -223,7 +223,7 @@ describe('pest frequency review and confirm', () => {
 
     api.confirmPestFrequency.mockRejectedValueOnce(apiError('boom', { status: 500 }));
     fireEvent.click(within(dialog).getByText('Confirm change'));
-    expect(await within(dialog).findByText('Something went wrong — please try again.')).toBeInTheDocument();
+    expect(await within(dialog).findByText("We couldn't confirm the change. Check your plan before you try again.")).toBeInTheDocument();
   });
 });
 

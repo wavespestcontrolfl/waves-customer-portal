@@ -5,6 +5,7 @@
  * notification queries, the invoice baseline, the commit fence. Fixtures are fake.
  */
 process.env.GATE_SERIES_PRICE_GUARDS = 'true';
+const { testPhone } = require('./helpers/test-phone');
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
 
@@ -43,7 +44,7 @@ maybeDescribe('series price bell closes itself (live Postgres)', () => {
 
   // A cancelled root, a completed child whose own paid invoice is `paid`, and the open bell.
   async function series({ paid = 117, refusedDate = DATE, bellExtra = {} } = {}) {
-    const customer = await insert('customers', { first_name: 'Closer', last_name: 'Example', phone: `+1555555${Math.floor(1000 + Math.random() * 8999)}` });
+    const customer = await insert('customers', { first_name: 'Closer', last_name: 'Example', phone: testPhone() });
     const root = await insert('scheduled_services', {
       customer_id: customer.id, scheduled_date: '2030-01-01', service_type: 'Quarterly Pest Control', status: 'cancelled',
       is_recurring: true, recurring_pattern: 'quarterly', estimated_price: 333.45,

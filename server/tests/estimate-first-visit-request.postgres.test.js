@@ -14,6 +14,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret';
 jest.setTimeout(60000);
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // The customer-wide adoption lookup is behind this gate (read at boot); the suite needs it live to pin that refusal.
 process.env.GATE_ESTIMATE_EXISTING_APPT_CUSTOMER_WIDE = 'true';
@@ -139,7 +140,7 @@ suite('first-visit request (GATE_ESTIMATE_APPROVE_PREFERRED_TIME)', () => {
       status: 'sent',
       token,
       customer_name: 'Synthetic Requestperson',
-      customer_phone: `+1941555${String(parseInt(tag, 16)).slice(-4).padStart(4, '0')}`,
+      customer_phone: testPhone(),
       customer_email: `qa-${tag}@example.test`,
       address: '123 Synthetic Ave, Bradenton, FL 34205',
       monthly_total: 15,

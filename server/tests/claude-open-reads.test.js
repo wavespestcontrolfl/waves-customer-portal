@@ -1,4 +1,4 @@
-/** The screens the owner's full Claude key may open besides the reviewed catalog (scripts/build-claude-open-reads.js). */
+/** The screens the owner may open, in the bar and by the full Claude key, besides the reviewed catalog (scripts/build-claude-open-reads.js). */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -44,21 +44,42 @@ test('a call the scan cannot follow keeps a screen off the list; a secret-lookin
   expect(isPlainRead({ reason: 'denied_prefix' })).toBe(false);
 });
 
+test('AI spend, models and draft scores are open; the price pull is not', () => {
+  const open = new Set(listed.map(entry => entry.endpoint));
+  expect(['/admin/agents/control/usage', '/admin/agents/models', '/admin/agents/shadow-scores'].filter(screen => !open.has(screen))).toEqual([]);
+  expect(isPlainRead({ signals: ['outside_service:llm-cost'], unresolved: [] })).toBe(true);
+  expect(isPlainRead({ signals: ['outside_service:llm-cost', 'write:insert'], unresolved: [] })).toBe(false);
+});
+
 test('sign-in, credential and file paths are never listed', () => {
   expect(extra.length).toBeGreaterThan(200);
   expect(listed.filter(entry => rules.denyReason(entry.endpoint))).toEqual([]);
 });
 
-test('only the Claude key opens and finds the extra screens', async () => {
-  expect(await read({ endpoint: PLAIN.endpoint })).toMatchObject({ status: 200, data: { ok: true } });
+test('the owner opens and finds the extra screens, by Claude key or in the bar; no other login does', async () => {
+  const find = context => executeAdminReadTool('find_admin_reads', { query: PLAIN.endpoint.replace(/[/-]/g, ' ') }, context);
+  for (const context of [claude, owner]) {
+    expect(await read({ endpoint: PLAIN.endpoint }, context)).toMatchObject({ status: 200, data: { ok: true } });
+    expect(JSON.stringify(await find(context))).toContain(`"${PLAIN.endpoint}"`);
+  }
   global.fetch.mockClear();
-  for (const context of [owner, { claudeKey: true, isAdmin: true, staffAuthorization: AUTH }]) {
-    expect(await read({ endpoint: PLAIN.endpoint }, context)).toHaveProperty('error');
+  const office = { isAdmin: true, staffAuthorization: AUTH };
+  const technician = { ...office, isAdmin: false };
+  for (const context of [office, { ...office, claudeKey: true }, technician, { ...technician, fullAccess: true }]) {
+    for (const { endpoint } of extra) expect(await read({ endpoint }, context)).toHaveProperty('error');
+    expect(JSON.stringify(await find(context))).not.toContain(`"${PLAIN.endpoint}"`);
   }
   expect(global.fetch).not.toHaveBeenCalled();
-  const find = context => executeAdminReadTool('find_admin_reads', { query: PLAIN.endpoint.replace(/[/-]/g, ' ') }, context);
-  expect(JSON.stringify(await find(claude))).toContain(`"${PLAIN.endpoint}"`);
-  expect(JSON.stringify(await find(owner))).not.toContain(`"${PLAIN.endpoint}"`);
+});
+
+test('passwords, bank, card and Social Security numbers never reach the bar from these screens', async () => {
+  global.fetch = jest.fn(async () => answer({
+    id: 'a1', employee: 'Pat Sample', ssn: '123456789', routing_number: '063100277', password: 'hunter2x', hours: 38.5, last_four: '6789',
+    note: 'Account number 000123456789, SSN 123-45-6789, card 4242 4242 4242 4242',
+  }));
+  const { data } = await read({ endpoint: PLAIN.endpoint }, owner);
+  expect(data).toMatchObject({ id: 'a1', employee: 'Pat Sample', hours: 38.5, last_four: '6789' });
+  expect(JSON.stringify(data)).not.toMatch(/123456789|063100277|hunter2x|123-45-6789|4242 4242 4242/);
 });
 
 test('a screen on neither list stays shut, and a value cannot spell another screen', async () => {
@@ -87,6 +108,7 @@ test('the Claude key gets up to 200,000 characters, the bar still 12,000, and se
   const bar = await read({ endpoint }, owner);
   expect(bar.truncated).toBe(true);
   expect(size(bar)).toBeLessThanOrEqual(12000);
+  expect(size(await read({ endpoint: PLAIN.endpoint }, owner))).toBeLessThanOrEqual(12000);
   global.fetch = jest.fn(async () => answer(rows(5000)));
   const cut = await read({ endpoint: PLAIN.endpoint });
   expect(cut.truncated).toBe(true);

@@ -20,6 +20,7 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const { randomUUID } = require('crypto');
 const migration = require('../models/migrations/20261026210000_trip_link');
@@ -77,7 +78,7 @@ describeDb('trip link (PostgreSQL)', () => {
   async function customer(spot = PIN) {
     const id = randomUUID();
     await mockPg('customers').insert({
-      id, first_name: 'Fixture', last_name: `Customer ${id.slice(0, 4)}`, phone: `+1202555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      id, first_name: 'Fixture', last_name: `Customer ${id.slice(0, 4)}`, phone: testPhone(),
       address_line1: '100 Fixture Rd', city: 'Fixture City', state: 'FL', zip: '34201',
       latitude: spot ? spot.lat : null, longitude: spot ? spot.lng : null,
     });

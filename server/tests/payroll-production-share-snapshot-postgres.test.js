@@ -9,6 +9,7 @@ const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const productionShare = require('../services/production-share');
 const productionSharePay = require('../services/payroll-production-share');
 
@@ -34,7 +35,7 @@ postgres('production share credit snapshot (two real connections)', () => {
   const stop = async (technicianId, date, price, sameCustomer = null) => {
     const customerId = sameCustomer || randomUUID();
     if (!sameCustomer) {
-      await database('customers').insert({ id: customerId, first_name: 'Sample', phone: `+1941${Math.floor(1e6 + Math.random() * 8e6)}` });
+      await database('customers').insert({ id: customerId, first_name: 'Sample', phone: testPhone() });
       made.customers.push(customerId);
     }
     const id = randomUUID();
@@ -164,7 +165,7 @@ postgres('production share credit snapshot (two real connections)', () => {
     const b = await tech('Sample Bravo');
     const [first, second] = [a, b].sort();
     const customerId = randomUUID();
-    await database('customers').insert({ id: customerId, first_name: 'Sample', phone: `+1941${Math.floor(1e6 + Math.random() * 8e6)}` });
+    await database('customers').insert({ id: customerId, first_name: 'Sample', phone: testPhone() });
     made.customers.push(customerId);
     const v1 = await stop(first, W, '1000.00', customerId);
     const v2 = await stop(second, W, '1000.00', customerId);

@@ -638,7 +638,7 @@ function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDelet
   };
 
   const remove = async () => {
-    if (!(await ask("Delete this step?", { confirmLabel: "Delete step" }))) return;
+    if (!(await ask("Anyone who has not been sent this step will not get it. This cannot be undone.", { title: "Delete this step?", confirmLabel: "Delete step" }))) return;
     try {
       await adminFetch(`/admin/automations/steps/${step.id}`, {
         method: "DELETE",

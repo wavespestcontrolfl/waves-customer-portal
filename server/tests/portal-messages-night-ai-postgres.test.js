@@ -13,6 +13,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'portal-messages-night-ai-pos
 process.env.ANTHROPIC_API_KEY = 'test-key';
 
 const { randomUUID, randomBytes } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -58,7 +59,7 @@ maybeDescribe('portal messages: after-hours Waves AI (live Postgres)', () => {
   let PushService;
 
   const actor = { technicianId: null, role: 'admin' };
-  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  const phone = testPhone;
   const answer = (words) => ({ content: [{ type: 'text', text: words }], usage: {} });
   const toolUse = (name, input) => ({ content: [{ type: 'tool_use', id: `t-${randomUUID().slice(0, 6)}`, name, input }], usage: {} });
   const toolUses = (calls) => ({ content: calls.map(([name, input]) => ({ type: 'tool_use', id: `t-${randomUUID().slice(0, 6)}`, name, input })), usage: {} });

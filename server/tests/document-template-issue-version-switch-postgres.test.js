@@ -272,21 +272,19 @@ async function countRows(db, table) {
   return Number((await db(table).count('* as n').first()).n);
 }
 
-// Polls until the in-flight issuer has either PARKED on a lock (a backend of
-// this database waiting on a lock inside a query on the customer, template
-// or contract table) or INSERTED a contract. `waitingOn` tells WHERE it
+// Polls until the in-flight issuer has either PARKED on a lock `holder` has
+// (other suites wait on locks in this database too) or INSERTED a contract. `waitingOn` tells WHERE it
 // parked: the revalidating `... from "document_templates" ... for update`
 // read (`template_read`), the customer-row lock (`customer_row`), or its
 // contract insert's own FK checks (`insert` — the pre-fix route, which then
 // inserts the stale render once the holder commits).
-async function waitForIssuer(db) {
+async function waitForIssuer(db, holder) {
+  const holderPid = (await holder.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid;
   let inserted = 0;
   for (let i = 0; i < 400; i++) {
     const { rows } = await db.raw(`
       SELECT query FROM pg_stat_activity
-       WHERE datname = current_database()
-         AND wait_event_type = 'Lock'
-         AND (query ILIKE '%"document_templates"%' OR query ILIKE '%"customer_contracts"%' OR query ILIKE '%"customers"%')`);
+       WHERE ? = ANY(pg_blocking_pids(pid))`, [holderPid]);
     inserted = await countRows(db, 'customer_contracts');
     if (rows.length || inserted) {
       const [{ query = '' } = {}] = rows;
@@ -335,7 +333,7 @@ describeOrSkip('issuing while the active version switches — real Postgres', ()
         // The request has read v1 (unlocked), rendered it, entered its
         // transaction and is parked — nothing inserted while the rollout is
         // in flight.
-        parked = await waitForIssuer(db);
+        parked = await waitForIssuer(db, rollout);
         expect(parked.inserted).toBe(0);
         // The rollout activates v2 and commits — the parked request wakes
         // holding a v1 render it must not insert.
@@ -378,7 +376,7 @@ describeOrSkip('issuing while the active version switches — real Postgres', ()
     try {
       await holder('document_templates').where({ template_key: LAWN_KEY }).forUpdate().first('id');
       pending = invokeIssue(LAWN_KEY, { customerId: customer.id, values: CONTEXT_VALUES });
-      expect(await waitForIssuer(db)).toEqual({ parked: true, waitingOn: 'template_read', inserted: 0 });
+      expect(await waitForIssuer(db, holder)).toEqual({ parked: true, waitingOn: 'template_read', inserted: 0 });
       await holder.commit();
     } catch (err) {
       await holder.rollback();
@@ -405,7 +403,7 @@ describeOrSkip('issuing while the active version switches — real Postgres', ()
     try {
       await peer('customers').where({ id: customer.id }).forUpdate().first('id');
       pending = invokeIssue(LAWN_KEY, { customerId: customer.id, values: CONTEXT_VALUES });
-      parked = await waitForIssuer(db);
+      parked = await waitForIssuer(db, peer);
       expect(parked.inserted).toBe(0);
       // Template-first issuance deadlocks HERE (40P01 on one side or the
       // other); customer-first issuance holds nothing the peer needs.

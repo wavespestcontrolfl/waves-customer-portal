@@ -7,6 +7,7 @@
  * queried customers.billing_email, which lives on notification_prefs) fails
  * here with 42703 instead of being masked by a hand-made table.
  */
+const { testPhone } = require('./helpers/test-phone');
 const SKIP = !process.env.DATABASE_URL;
 jest.setTimeout(60000);
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -32,7 +33,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
   }
   const sup = (trx, row) => trx('email_suppressions').insert({ status: 'active', group_key: null, ...row });
   async function customer(trx, fields = {}) {
-    const [row] = await trx('customers').insert({ first_name: 'Test', phone: `+1555${String(Math.random()).slice(2, 9)}`, ...fields }).returning('id');
+    const [row] = await trx('customers').insert({ first_name: 'Test', phone: testPhone(), ...fields }).returning('id');
     return row.id || row;
   }
   const dncCall = (trx, customerId) => trx('call_log').insert({

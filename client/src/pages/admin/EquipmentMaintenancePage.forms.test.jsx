@@ -56,3 +56,40 @@ describe('EquipmentMaintenancePage forms surface a failed save', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body).performedAt).toBe('2026-07-24');
   });
 });
+
+describe('a saved service entry', () => {
+  const record = {
+    id: 'rec-1', task_name: 'Oil change', maintenance_type: 'repair', performed_at: '2026-12-30T02:52:15.239Z', miles_at_service: 33560,
+    parts_cost: '40.00', labor_cost: '0.00', vendor_cost: '0.00', total_cost: '40.00', vendor_name: 'Synthetic Lube', follow_up_date: null,
+  };
+  function open() {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onDone = vi.fn();
+    render(<MaintenanceForm equipmentId="eq-1" schedules={[]} record={record} onDone={onDone} />);
+    return { fetchMock, onDone };
+  }
+
+  it('opens filled in with its Eastern day and saves to the same entry', async () => {
+    const { fetchMock, onDone } = open();
+    expect(inputAfter('Date done')).toHaveValue('2026-12-29');
+    expect(inputAfter('Miles at service')).toHaveValue(33560);
+    fireEvent.change(inputAfter('Miles at service'), { target: { value: '33570' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('Entry saved'));
+    const [url, request] = fetchMock.mock.calls[0];
+    expect([url, request.method]).toEqual(['/api/admin/equipment-maintenance/eq-1/records/rec-1', 'PUT']);
+    expect(JSON.parse(request.body)).toMatchObject({ taskName: 'Oil change', maintenanceType: 'repair', milesAtService: 33570, partsCost: 40, vendorName: 'Synthetic Lube', performedAt: '2026-12-29' });
+  });
+
+  it('deletes only after the question is answered', async () => {
+    const { fetchMock, onDone } = open();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Delete' })).pop());
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith('Entry deleted'));
+    expect([fetchMock.mock.calls.length, fetchMock.mock.calls[0][1].method]).toEqual([1, 'DELETE']);
+  });
+});

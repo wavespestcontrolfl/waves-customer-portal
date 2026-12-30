@@ -25,6 +25,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 function parseDisposableConnection(connectionString) {
   const url = new URL(connectionString);
@@ -93,7 +94,7 @@ postgres('GET /api/admin/dispatch/:date? day batching (PostgreSQL)', () => {
       first_name: 'Disp',
       last_name: `Test-${id.slice(0, 6)}`,
       email: `${id}@example.invalid`,
-      phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`,
+      phone: testPhone(),
       address_line1: '200 Dispatch Ave',
       city: 'Bradenton',
       state: 'FL',

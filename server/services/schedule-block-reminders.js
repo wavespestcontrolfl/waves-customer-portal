@@ -81,15 +81,13 @@ function parseReminderMinutes(raw) {
   return parsed;
 }
 
-function validateBlockInput({ technicianId, date, startTime, endTime, title, notes, reminderMinutesBefore }) {
+// `keepsStart`: an edit that leaves the start alone, so a block that has begun can still get a new end or title.
+function validateBlockInput({ technicianId, date, startTime, endTime, title, notes, reminderMinutesBefore }, keepsStart = false) {
   if (!UUID_RE.test(String(technicianId || ''))) {
     throw new ScheduleBlockError(400, 'Please pick a valid staff member.');
   }
   if (!validDateOnly(date)) {
     throw new ScheduleBlockError(400, 'Please enter a valid date (YYYY-MM-DD).');
-  }
-  if (date < etDateString(new Date())) {
-    throw new ScheduleBlockError(400, 'Cannot create a schedule block in the past.');
   }
   const startMin = parseTimeToMinutes(startTime);
   const endMin = parseTimeToMinutes(endTime);
@@ -97,7 +95,7 @@ function validateBlockInput({ technicianId, date, startTime, endTime, title, not
     throw new ScheduleBlockError(400, 'End time must be after start time.');
   }
   const normStart = normalizeTime(startTime);
-  if (parseETDateTime(`${date}T${normStart}`) <= new Date()) {
+  if (!keepsStart && parseETDateTime(`${date}T${normStart}`) <= new Date()) {
     throw new ScheduleBlockError(400, 'Start time must be in the future.');
   }
   const cleanTitle = String(title || '').trim();
@@ -116,6 +114,43 @@ function validateBlockInput({ technicianId, date, startTime, endTime, title, not
   };
 }
 
+async function activeStaffMember(trx, technicianId) {
+  const tech = await trx('technicians')
+    .where({ id: technicianId, active: true })
+    .first('id', 'name', 'role');
+  if (!tech) {
+    throw new ScheduleBlockError(404, 'Active staff member not found.');
+  }
+  return tech;
+}
+
+async function refuseOverVisits(trx, tech, date, { startMin, endMin }) {
+  const conflictCount = await countOverlappingVisits(trx, tech.id, date, startMin, endMin);
+  if (conflictCount > 0) {
+    throw new ScheduleBlockError(
+      409,
+      `${tech.name} already has ${conflictCount} scheduled ${conflictCount === 1 ? 'visit' : 'visits'} during this window. Move or reschedule first.`,
+      { code: 'OVERLAPS_SCHEDULED_VISITS', conflictCount },
+    );
+  }
+}
+
+// The columns a create and an edit both write.
+const blockColumns = (trx, { technicianId, date }, { normStart, normEnd, cleanTitle, cleanNotes, remMins }) => ({
+  technician_id: technicianId,
+  date,
+  start_time: normStart,
+  end_time: normEnd,
+  title: cleanTitle,
+  notes: cleanNotes,
+  reminder_minutes_before: remMins,
+  reminder_at: remMins === null
+    ? null
+    : trx.raw("((?::date + ?::time) AT TIME ZONE 'America/New_York') - make_interval(mins => ?)", [date, normStart, remMins]),
+});
+
+const blockAnswer = (row, tech) => ({ ...row, date: dateOnlyString(row.date), technician_name: tech.name, technician_role: tech.role });
+
 async function createBlock({
   technicianId,
   date,
@@ -126,7 +161,7 @@ async function createBlock({
   reminderMinutesBefore = 15,
   actorId = null,
 }, conn = db) {
-  const { startMin, endMin, normStart, normEnd, cleanTitle, cleanNotes, remMins } = validateBlockInput({
+  const clean = validateBlockInput({
     technicianId, date, startTime, endTime, title, notes, reminderMinutesBefore,
   });
 
@@ -134,38 +169,11 @@ async function createBlock({
     if (typeof conn.transaction === 'function') {
       await acquireOccupancyLock(trx, date);
     }
-    const tech = await trx('technicians')
-      .where({ id: technicianId, active: true })
-      .first('id', 'name', 'role');
-    if (!tech) {
-      throw new ScheduleBlockError(404, 'Active staff member not found.');
-    }
-
-    const conflictCount = await countOverlappingVisits(trx, technicianId, date, startMin, endMin);
-    if (conflictCount > 0) {
-      throw new ScheduleBlockError(
-        409,
-        `${tech.name} already has ${conflictCount} scheduled ${conflictCount === 1 ? 'visit' : 'visits'} during this window. Move or reschedule first.`,
-        { code: 'OVERLAPS_SCHEDULED_VISITS', conflictCount },
-      );
-    }
-
-    const reminderExpr = remMins === null
-      ? null
-      : trx.raw("((?::date + ?::time) AT TIME ZONE 'America/New_York') - make_interval(mins => ?)", [date, normStart, remMins]);
+    const tech = await activeStaffMember(trx, technicianId);
+    await refuseOverVisits(trx, tech, date, clean);
 
     const [inserted] = await trx('tech_schedule_blocks')
-      .insert({
-        technician_id: technicianId,
-        date,
-        start_time: normStart,
-        end_time: normEnd,
-        block_type: 'blocked',
-        title: cleanTitle,
-        notes: cleanNotes,
-        reminder_minutes_before: remMins,
-        reminder_at: reminderExpr,
-      })
+      .insert({ ...blockColumns(trx, { technicianId, date }, clean), block_type: 'blocked' })
       .returning('*');
 
     return { inserted, tech };
@@ -181,15 +189,38 @@ async function createBlock({
     action: 'schedule_block.created',
     resource_type: 'tech_schedule_block',
     resource_id: inserted.id,
-    metadata: { technician_id: technicianId, date, start_time: normStart, end_time: normEnd, reminder_minutes_before: remMins },
+    metadata: { technician_id: technicianId, date, start_time: clean.normStart, end_time: clean.normEnd, reminder_minutes_before: clean.remMins },
   });
 
-  return {
-    ...inserted,
-    date: dateOnlyString(inserted.date),
-    technician_name: tech.name,
-    technician_role: tech.role,
-  };
+  return blockAnswer(inserted, tech);
+}
+
+const blockTimes = (row) => ({ technician_id: row.technician_id, date: dateOnlyString(row.date), start_time: row.start_time, end_time: row.end_time, reminder_minutes_before: row.reminder_minutes_before });
+
+// Saves an edited block. A booked callback's row follows the callback itself, so it is not edited here.
+async function updateBlock({ id, actorId = null, ...input }, conn = db) {
+  if (!UUID_RE.test(String(id || ''))) throw new ScheduleBlockError(400, 'Invalid block ID.');
+  return conn.transaction(async (trx) => {
+    // The day's lock before the row, as every other writer of the day takes them.
+    if (validDateOnly(input.date)) await acquireOccupancyLock(trx, input.date);
+    const saved = await trx('tech_schedule_blocks').where({ id }).whereNotNull('title').forUpdate().first();
+    if (!saved) throw new ScheduleBlockError(404, 'Schedule block not found.');
+    if (saved.block_type !== 'blocked') throw new ScheduleBlockError(409, 'This is a booked callback. Change the callback instead.');
+    const before = blockTimes(saved);
+    const clean = validateBlockInput(input, input.date === before.date && normalizeTime(input.startTime) === before.start_time);
+    const tech = await activeStaffMember(trx, input.technicianId);
+    const columns = blockColumns(trx, input, clean);
+    const changed = (...keys) => keys.some((key) => columns[key] !== before[key]);
+    if (changed('technician_id', 'date', 'start_time', 'end_time')) await refuseOverVisits(trx, tech, input.date, clean);
+    // A new time, person or lead time alerts again; anything else leaves a sent alert sent.
+    if (changed('technician_id', 'date', 'start_time', 'reminder_minutes_before')) columns.reminder_sent_at = null;
+    const [row] = await trx('tech_schedule_blocks').where({ id }).update({ ...columns, updated_at: trx.fn.now() }).returning('*');
+    await recordAuditEvent({
+      actor_type: 'admin', actor_id: actorId, action: 'schedule_block.updated', resource_type: 'tech_schedule_block', resource_id: id,
+      metadata: { before, after: blockTimes(row) }, critical: true, trx,
+    });
+    return blockAnswer(row, tech);
+  });
 }
 
 async function listBlocks({ from, to, technicianId } = {}, conn = db) {
@@ -268,10 +299,13 @@ async function claimDueBlocks(conn = db) {
   return result.rows || [];
 }
 
+// One alert per person and time: a retry is the same alert, a block moved after it alerted is a new one.
+const alertKey = (block) => `schedule-block-reminder:${block.id}:${block.technician_id}:${new Date(block.reminder_at).getTime()}`;
+
 // A technician's own reminder while technician alerts are off (tech-alerts.js): the office is told instead.
 async function tellOfficeOfBlock(tech, block) {
   const told = await require('./tech-alerts').tellOffice({
-    technicianId: tech.id, key: `schedule-block-reminder:${block.id}`, detail: block.notes,
+    technicianId: tech.id, key: alertKey(block), detail: block.notes,
     say: (_who, name) => `${name}, ${block.title} at ${formatTime12(block.start_time)}`,
     why: (name) => `${name}'s route is blocked ${formatTime12(block.start_time)} to ${formatTime12(block.end_time)}`,
   });
@@ -296,7 +330,7 @@ async function deliverBlockReminder(block, deps = {}) {
   const pushTitle = `${block.title} at ${startLabel}`;
   const pushBody = `${startLabel}–${endLabel} ET${block.notes ? ` · ${block.notes}` : ''}`;
   const link = '/admin/dispatch?tab=schedule';
-  const tag = `schedule-block-reminder:${block.id}`;
+  const tag = alertKey(block);
 
   const { alertRef } = require('./shown-alerts');
   let ref;
@@ -502,6 +536,7 @@ module.exports = {
   CALLBACK_BLOCK_DURATION_MIN,
   ScheduleBlockError,
   createBlock,
+  updateBlock,
   listBlocks,
   listActiveStaff,
   deleteBlock,

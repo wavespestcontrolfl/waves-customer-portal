@@ -135,8 +135,13 @@
  *      baseline `scripts/doc-references-baseline.json`). Correct the doc in the
  *      PR that removes the thing. Not run on Railway.
  *
+ *  26. no-missing-export — a name taken from a relative `require` that the
+ *      module does not export (`scripts/lib/missing-export-guards.js`, shrink-only
+ *      baseline `server/tests/fixtures/missing-export-baseline.json`). A mock
+ *      that invents the name keeps the tests green (issue #12119).
+ *
  * Scope: runtime server/ + client/src (.js/.jsx/.ts/.tsx) for rules 1–4, 9–12,
- * 17–21, 23, 24; server/tests/ and client/src/ `*.test.*` for rules 13–16.
+ * 17–21, 23, 24; runtime server/ for rule 26; server/tests/ and client/src/ `*.test.*` for rules 13–16.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -190,6 +195,7 @@ const {
   reportPrelaunchFenceViolations,
   reportStalePrelaunchFenceBaseline,
 } = require('./lib/prelaunch-fences');
+const { reportMissingExports } = require('./lib/missing-export-guards');
 
 // =========================================================================
 // What to scan
@@ -1005,6 +1011,7 @@ function main() {
   violations += reportStalePaidSdkBaseline(paidSdkBaseline, paidSdkScanned);
   violations += reportStaleDirectVisitMoveBaseline(directMoveBaseline, directMoveScanned);
   violations += reportStalePrelaunchFenceBaseline(prelaunchBaseline, prelaunchScanned);
+  violations += reportMissingExports(files.filter((file) => rel(file).startsWith('server/')));
 
   // Rules 13–16 — test hygiene & anti-gaming guards (owner 2026-12-04).
   const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);

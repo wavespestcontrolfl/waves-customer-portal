@@ -1,4 +1,5 @@
 import { ProductPhotoById } from "../../components/ProductPhoto";
+import { byName } from "../../lib/by-name";
 import AdminLink from "../../components/admin/AdminLink";
 import { isAdminLogin } from "../../lib/adminAuth";
 import { useVisitDialogs } from "../../hooks/useVisitDialogs";
@@ -142,7 +143,7 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
 import AutoDispatchLockSwitch, { lockMoveFields, lockSaveFields, lockSeed } from "../../components/schedule/AutoDispatchLockSwitch";
-import { onSiteMinutesOf, elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
+import { onSiteMinutesOf, elapsedSince, onSiteTimeOf, timeOnSiteText } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
   FIRST_ASK_OPT_OUT_REASONS,
@@ -2674,7 +2675,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             d.show_in_invoices &&
             (d.discount_type === "percentage" ||
               d.discount_type === "fixed_amount"),
-        );
+        ).sort(byName);
         setDiscountPresets(filtered);
         // GitHub Codex round 24 P2 (#4657, :2220): a ZERO-value preset (the
         // seeded WaveGuard Bronze 0% tier) was offered here and stayed
@@ -19626,7 +19627,7 @@ export function CompletionPanel({
                     lineHeight: 1.15,
                   }}
                 >
-                  {elapsed}
+                  {timeOnSiteText(onSiteTime)}
                 </div>{" "}
               </div>
             )}
@@ -21197,7 +21198,7 @@ export function CompletionPanel({
                       marginTop: 6,
                     }}
                   >
-                    Overrides the running timer ({elapsed}) in the recorded
+                    Overrides the running timer ({timeOnSiteText(onSiteTime)}) in the recorded
                     duration — use it when the visit wasn't closed out on
                     time. Leave blank to record the timer.
                   </span>{" "}
@@ -21677,7 +21678,7 @@ export function CompletionPanel({
                     letterSpacing: 1,
                   }}
                 >
-                  {elapsed}
+                  {timeOnSiteText(onSiteTime)}
                 </div>{" "}
               </div>{" "}
             </div>
@@ -23270,7 +23271,7 @@ export function CompletionPanel({
                 style={{ ...inputStyle, fontSize: 14, marginBottom: 4 }}
               />{" "}
               <div style={{ fontSize: 14, color: D.muted }}>
-                Overrides the running timer ({elapsed}) in the recorded
+                Overrides the running timer ({timeOnSiteText(onSiteTime)}) in the recorded
                 duration — use it when the visit wasn't closed out on time.
                 Leave blank to record the timer.
               </div>{" "}

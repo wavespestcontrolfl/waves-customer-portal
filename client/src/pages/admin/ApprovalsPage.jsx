@@ -1,12 +1,14 @@
 // admin-ui-standard: v1
-/** Every change Claude asked for that waits on the owner, one row each. Nothing runs until the button on its card. */
-import { useCallback, useEffect, useState } from "react";
-import { ListChecks } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+/** "Waiting" in Agents, for the owner: every change Claude asked for, one row each (nothing runs until the button on its card), then
+ * the checks a chat never answered or answered with something for him (agents/AgentChecks.jsx). */
+import { useState } from "react";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
-import { ActionFeedback, Button, Card, CloseButton, Dialog, DialogBody, UiSurface } from "../../components/ui";
+import { ActionFeedback, Button, CloseButton, Dialog, DialogBody, UiSurface } from "../../components/ui";
+import useKeptRead from "../../hooks/useKeptRead";
+import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
+import { AllDone, CheckRow, RowList, useAgentChecks } from "./agents/AgentChecks";
 
 function ApprovalRow({ item, busy, onReview }) {
   return (
@@ -57,21 +59,60 @@ function ApprovalDialog({ open, next, onClose, onDecided, onNext }) {
   );
 }
 
-export default function ApprovalsPage() {
-  const [items, setItems] = useState(null);
+function CheckForYou({ check, onDone }) {
+  const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
+  const done = async () => {
+    setBusy(true);
+    try {
+      await adminFetch(`/admin/agents/checks/${check.id}/done`, { method: "POST" });
+      onDone();
+    } catch (err) { setFailed(err.message || "That was not saved."); setBusy(false); }
+  };
+  return (
+    <>
+      <CheckRow check={check}>
+        <Button className="shrink-0" loading={busy} aria-label={`Done: ${check.what}`} onClick={done}>Done</Button>
+      </CheckRow>
+      {failed && <li className="px-4 pb-3"><ActionFeedback error>{failed}</ActionFeedback></li>}
+    </>
+  );
+}
+
+async function readRequests() {
+  const { waiting } = await adminFetch("/admin/intelligence-bar/waiting?from=claude");
+  const receivedAt = Date.now();
+  return waiting.map((item) => (item.card ? { ...item, card: { ...item.card, receivedAt } } : item));
+}
+
+// Both lists are drawn together, so a late one never moves a button of the other.
+function WaitingLists({ requests, checks, busy, onReview }) {
+  const items = requests.value || [];
+  const mine = checks.value?.needsYou || [];
+  if (!requests.answered || !checks.answered) return <PhoneListLoading>Loading requests…</PhoneListLoading>;
+  if (!items.length && !mine.length) return requests.known && checks.known && !requests.error && !checks.error ? <AllDone /> : null;
+  return (
+    <>
+      {items.length > 0 && (
+        <HoldUntilFresh held={!requests.known}>
+          <RowList>{items.map((item) => <ApprovalRow key={item.id} item={item} busy={busy} onReview={onReview} />)}</RowList>
+        </HoldUntilFresh>
+      )}
+      {mine.length > 0 && (
+        <HoldUntilFresh held={!checks.known} noted={!requests.known}>
+          <RowList>{mine.map((check) => <CheckForYou key={check.id} check={check} onDone={checks.reread} />)}</RowList>
+        </HoldUntilFresh>
+      )}
+    </>
+  );
+}
+
+export default function ApprovalsPage() {
+  const checks = useAgentChecks();
+  const requests = useKeptRead("agents:requests", readRequests, { anyWidth: true });
+  useVisiblePageRefresh(requests.reread, { intervalMs: 120_000 });
   const [open, setOpen] = useState(null);
   const [busy, setBusy] = useState("");
-  const load = useCallback(async () => {
-    try {
-      const { waiting } = await adminFetch("/admin/intelligence-bar/waiting?from=claude");
-      const receivedAt = Date.now();
-      setItems(waiting.map((item) => (item.card ? { ...item, card: { ...item.card, receivedAt } } : item)));
-      setFailed("");
-    } catch { setFailed("Approvals did not load."); }
-  }, []);
-  useEffect(() => { load(); }, [load]);
-  useVisiblePageRefresh(load, { intervalMs: 120_000 });
 
   // A card ends after 10 minutes. One that ended is made again at the tap, from the records as they are now.
   const review = async (item) => {
@@ -83,24 +124,14 @@ export default function ApprovalsPage() {
     } catch (err) { setOpen({ item, problem: err.message || "That did not open." }); }
     setBusy("");
   };
-  const decided = (item) => setItems((was) => was.filter(({ taskId }) => taskId !== item.taskId));
+  const decided = (item) => requests.change((was) => was.filter(({ taskId }) => taskId !== item.taskId));
 
   return (
-    <UiSurface density="comfortable">
-      <AdminCommandHeader title="Approvals" icon={ListChecks} />
-      <div className="grid grid-cols-1 gap-4">
-        {failed && <ActionFeedback error onRetry={load}>{failed}</ActionFeedback>}
-        {!items && !failed && <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">Loading approvals...</p>}
-        {items?.length === 0 && <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">All done</p>}
-        {items?.length > 0 && (
-          <Card className="overflow-hidden">
-            <ul className="m-0 list-none divide-x-0 divide-y divide-solid divide-zinc-200 p-0">
-              {items.map((item) => <ApprovalRow key={item.id} item={item} busy={busy} onReview={review} />)}
-            </ul>
-          </Card>
-        )}
-      </div>
-      {open && <ApprovalDialog key={open.card?.id || open.item.id} open={open} next={items.find(({ taskId }) => taskId !== open.item.taskId)} onClose={() => { setOpen(null); load(); }} onDecided={decided} onNext={review} />}
+    <UiSurface density="comfortable" className="grid grid-cols-1 gap-4 pb-6">
+      {requests.error && <ActionFeedback error onRetry={requests.reread}>What Claude asked for did not load.</ActionFeedback>}
+      {checks.error && <ActionFeedback error onRetry={checks.reread}>Checks did not load.</ActionFeedback>}
+      <WaitingLists requests={requests} checks={checks} busy={busy} onReview={review} />
+      {open && <ApprovalDialog key={open.card?.id || open.item.id} open={open} next={requests.value?.find(({ taskId }) => taskId !== open.item.taskId)} onClose={() => { setOpen(null); requests.reread(); }} onDecided={decided} onNext={review} />}
     </UiSurface>
   );
 }

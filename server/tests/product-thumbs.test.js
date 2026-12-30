@@ -393,7 +393,7 @@ test.each([
   ['Udor KAPPA-18/12-HP Volt Diaphragm Pump', 'udor-kappa-18-12-hp'], ['Hannay Powered Hose Reel', 'hannay-electric-hose-reel'],
   ['Hannay Reel #1 + 300ft Line', 'hannay-electric-hose-reel'], ['FlowZone Typhoon 2.5 #1', 'flowzone-typhoon-2-5'], ['FlowZone Typhoon 3.0 #1', 'flowzone-typhoon-3'],
   ['110-Gallon Spray Tank #2', '110-gallon-spray-tank'], ['LESCO Lawn Spray Gun', 'lesco-lawn-spray-gun'],
-  ['Ford Transit 250 AWD', 'ford-transit-250-awd'], ['Arborjet QUIK-jet Air', 'arborjet-quik-jet-air'],
+  ['Ford Transit 250 AWD', 'ford-transit-250-awd'], ['Ford Transit 250 RWD', 'ford-transit-250-awd'], ['Arborjet QUIK-jet Air', 'arborjet-quik-jet-air'],
   ['LESCO MAG1 Original Spray Gun', 'lesco-mag1-original-spray-gun'],
   ['Invatech Italia Mister Duster backpack mist sprayer (2-cycle)', 'invatech-italia-mister-duster'],
 ])('%s shows its machine', (name, id) => { expect(productThumb(name)).toBe(link(id)); });

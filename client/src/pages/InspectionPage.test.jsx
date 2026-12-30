@@ -192,6 +192,17 @@ describe('InspectionPage terminal states', () => {
     expect(await screen.findByText(/you.re on the list/i)).toBeInTheDocument();
   });
 
+  it.each([
+    ['a refusal says the customer is not on the list', 400, "We couldn't add you to the list."],
+    ['a server failure does not, because the signup may be saved', 500, 'Something went wrong.'],
+  ])('waitlist signup: %s', async (_name, status, words) => {
+    stubFetch({ get: jsonResponse({ state: 'out_of_area', county: 'Hardee' }), waitlist: jsonResponse({}, status) });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Email address'), { target: { value: 'pat@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /Notify me/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+  });
+
   it('service_area_unavailable (GET): a recoverable retry message where the calendar would be, never an empty-times card', async () => {
     const fetchMock = stubFetch({
       get: jsonResponse({
@@ -2084,7 +2095,7 @@ describe('InspectionPage: a search keeps a pick it still offers', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await screen.findByText(/Open Monday morning/i);
     expect(screen.getByRole('button', { name: /Choose 10:00 AM on Monday, July 13/i })).toHaveAttribute('aria-pressed', 'false');
-    expect(emailCard()).toBeNull();
+    await waitFor(() => expect(emailCard()).toBeNull()); // the pick clears just after the results show
     expect(screen.queryByRole('button', { name: /^Book /i })).toBeNull();
   });
 });

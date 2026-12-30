@@ -4,6 +4,7 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const {
   ScheduleBlockError,
   createBlock,
+  updateBlock,
   listBlocks,
   listActiveStaff,
   deleteBlock,
@@ -27,20 +28,20 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-router.post('/', async (req, res, next) => {
+const blockInput = (req) => ({
+  technicianId: req.body?.technician_id,
+  date: req.body?.date,
+  startTime: req.body?.start_time,
+  endTime: req.body?.end_time,
+  title: req.body?.title,
+  notes: req.body?.notes,
+  reminderMinutesBefore: req.body?.reminder_minutes_before,
+  actorId: req.technicianId || req.user?.id || null,
+});
+
+const saveRoute = (status, save) => async (req, res, next) => {
   try {
-    const body = req.body || {};
-    const block = await createBlock({
-      technicianId: body.technician_id,
-      date: body.date,
-      startTime: body.start_time,
-      endTime: body.end_time,
-      title: body.title,
-      notes: body.notes,
-      reminderMinutesBefore: body.reminder_minutes_before,
-      actorId: req.technicianId || req.user?.id || null,
-    });
-    res.status(201).json({ block });
+    res.status(status).json({ block: await save(req) });
   } catch (err) {
     if (err instanceof ScheduleBlockError) {
       return res.status(err.status).json({
@@ -51,7 +52,10 @@ router.post('/', async (req, res, next) => {
     }
     return next(err);
   }
-});
+};
+
+router.post('/', saveRoute(201, (req) => createBlock(blockInput(req))));
+router.put('/:id', saveRoute(200, (req) => updateBlock({ id: req.params.id, ...blockInput(req) })));
 
 router.delete('/:id', async (req, res, next) => {
   try {

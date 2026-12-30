@@ -19,7 +19,7 @@ const logger = require('../logger');
 const { toPrice } = require('../prospects/mail-list');
 const { printedPriceOf, heldUntilOf } = require('./mailed-record');
 
-const LIST_KEY = 'new_home'; // services/mail/new-home-list.js LIST_KEY
+const LIST_KEY = 'new_home'; // mail_prospects.list_key of the new-home list
 const LIVE_STATUSES = ['eligible', 'held_back'];
 const TOKEN_RE = /^[0-9a-f]{32}$/;
 const PLAN = 'pest_quarterly';

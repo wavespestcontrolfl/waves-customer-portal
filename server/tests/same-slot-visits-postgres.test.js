@@ -17,6 +17,7 @@ jest.mock('../services/short-url', () => ({ shortenOrPassthrough: jest.fn(async 
 jest.mock('../services/weather-forecast', () => ({ getDailyRainOutlookBounded: jest.fn(async () => null) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const express = require('express');
 const { randomUUID } = require('node:crypto');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
@@ -79,7 +80,7 @@ postgres('several services booked at one time', () => {
     made.customers.push(id);
     await mockPg('customers').insert({
       id, first_name: 'Jordan', last_name: 'Synthetic', email: `${id}@example.invalid`, active: true, property_type: 'residential',
-      phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`, address_line1: '1 Example Court', city: 'Parrish', state: 'FL', zip: '34219',
+      phone: testPhone(), address_line1: '1 Example Court', city: 'Parrish', state: 'FL', zip: '34219',
       pipeline_stage: 'active_customer', autopay_enabled: false, line_type: 'mobile',
     });
     const [home] = await mockPg('customer_properties').insert({ customer_id: id, is_primary: true, active: true, address_line1: '1 Example Court', city: 'Parrish', state: 'FL', zip: '34219', source: 'manual' }).returning('id');

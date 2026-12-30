@@ -14,7 +14,7 @@
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { redactAccessCodes } = require('./context-aggregator');
-const { openVisitPromises } = require('./service-report/visit-promises');
+const { loadVisitPromises } = require('./service-report/visit-promises');
 const truckKit = require('./truck-kit');
 
 const PHONE_RE = /\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g;
@@ -31,9 +31,9 @@ function sanitizeFieldLine(text, max = 180) {
 
 // The open promises for this stop, newest first, codes and phone numbers removed. Throws when they cannot be read.
 async function openArrivalPromises(conn, stop) {
-  const promises = await openVisitPromises(conn, { customerId: stop.customer_id });
-  return (Array.isArray(promises) ? promises : [])
-    .map((p) => sanitizeFieldLine(p && p.description, 160))
+  const { promises } = await loadVisitPromises(conn, { customerId: stop.customer_id, forTechnician: true });
+  return promises
+    .map((p) => sanitizeFieldLine(p.description, 160))
     .filter(Boolean)
     .slice(0, 5);
 }

@@ -1,14 +1,11 @@
 #!/usr/bin/env node
 /**
- * Stale route-order cleanup — the manual companion to the nightly
- * canonicalization mode in server/services/route-reorder.js (owner-approved
+ * Stale route-order cleanup — the only caller of the canonicalization
+ * mode in server/services/route-reorder.js (owner-approved
  * 2026-09-26: "kill the stale June numbers"; "a driveable order beats a
- * stale one"). Runs the SAME code path the nightly pass uses when
- * GATE_ROUTE_REORDER_STALE_ORDER is on — canonicalizeStale:true — over a
- * wider, operator-chosen date range (default D+3..D+30 ET; the nightly
- * band, D+1..D+6, is unaffected by this script), so an operator can clear
- * a backlog of stale numbering without waiting for the band to reach it or
- * flipping the gate for the fleet.
+ * stale one"). Passes canonicalizeStale:true over an operator-chosen date
+ * range (default D+3..D+30 ET), so an operator can clear a backlog of stale
+ * numbering.
  *
  * Dry-run by default (no writes, no ledger row — see runRouteReorder's
  * opts.dryRun): prints the plan exactly as the real run would compute it.

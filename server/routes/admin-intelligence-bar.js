@@ -289,6 +289,7 @@ const ADMIN_ONLY_TOOL_NAMES = new Set([
   'save_field_dev_note', // owner fullAccess capture-only Field Dev Inbox
   'list_field_dev_notes', // owner fullAccess capture-only Field Dev Inbox
   'read_staff_document', 'draft_staff_document', // mirror requireAdmin POST /api/admin/staff-documents/drafts
+  'issue_staff_document', // mirrors requireAdmin + requireFullAccess POST /api/tech/staff-documents/:id/issue
   // Billing readers show invoices, balances and payment evidence: admin only,
   // like the requireAdmin invoice routes they mirror.
   ...BILLING_READER_TOOLS.map(t => t.name),
@@ -1190,6 +1191,7 @@ const PINNED_DISPLAY_BUILDERS = {
   link_customer_family: (params, preview) => require('../services/intelligence-bar/family-link-tools').pinnedDisplay('link_customer_family', preview),
   unlink_customer_family: (params, preview) => require('../services/intelligence-bar/family-link-tools').pinnedDisplay('unlink_customer_family', preview),
   draft_staff_document: (params, preview) => (preview?.preview === true ? { document: preview.document } : null),
+  issue_staff_document: (params, preview) => (preview?.preview === true ? { document: preview.document, version: preview.version } : null),
   save_field_dev_note: (params, preview) => require('../services/intelligence-bar/field-dev-notes-tools').pinnedDisplay('save_field_dev_note', preview),
   // Feature switches (Codex r1 on #5489): the card must show the live facts
   // the preview read — current → new, what it means, the target and the
@@ -1334,8 +1336,12 @@ const VERIFIED_VERSION_PARAMS = {
   save_field_dev_note: '_verified_field_dev_note_version',
   // remember_customer_decision binds the records the card named and the earlier decisions it said it replaces.
   remember_customer_decision: '_verified_customer_decision_version',
+  // set_learned_price binds the raise the card said is in use now.
+  set_learned_price: '_verified_learned_price_version',
   // draft_staff_document binds the version the edits were made to and the whole new text.
   draft_staff_document: '_verified_staff_document_version',
+  // issue_staff_document binds the draft and the exact wording the card showed.
+  issue_staff_document: '_verified_staff_document_issue',
   // compose_email binds the recipient, customer link, From, subject and a digest of the exact body the card showed.
   compose_email: '_verified_compose_email_version',
   cancel_queued_message: '_verified_message_version',
@@ -4087,7 +4093,7 @@ async function commitForClaude(req, { task, actorId, taskContext, card }) {
 }
 
 // A change Claude asks for with the owner's key (services/claude-changes.js): one request, one card, no model. It waits in
-// Approvals (voice-waiting.js) and only the owner's own tap on it commits. `req` is his login, read fresh there.
+// Agents, Needs you (voice-waiting.js), and only the owner's own tap on it commits. `req` is his login, read fresh there.
 // `direct`: he turned "Ask me first" off, so the card is committed at once through the same commit path (its pins, receipt
 // and action row stay) and the answer carries `direct`, what happened.
 async function proposeForClaude(req, { tool, input, why, context, direct = false }) {
@@ -5958,7 +5964,7 @@ router.post('/show-again', async (req, res, next) => {
 });
 
 // Requests with no decision yet: today's spoken ones ("Waiting for you"), or with ?from=claude what Claude asked for
-// (the Approvals page). A live card comes along; an ended one is asked for again through /show-again.
+// (Agents, Needs you). A live card comes along; an ended one is asked for again through /show-again.
 router.get('/waiting', async (req, res, next) => {
   if (!VoiceWaiting.live()) return res.status(404).json({ error: 'Not found' });
   if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });

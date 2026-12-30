@@ -33,7 +33,7 @@
       "unresolved": [
         "routes/admin-sms-templates.js#db.update"
       ],
-      "hash": "ac4d5c95883e2fa038785b5b75b0db7f"
+      "hash": "c98e4b345b2b690a230e4937fccb4928"
     },
     {
       "method": "PUT",

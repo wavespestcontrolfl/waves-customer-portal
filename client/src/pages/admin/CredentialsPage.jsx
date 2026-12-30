@@ -88,7 +88,7 @@ function CredentialForm({ initial, onSave, onCancel, saving, error }) {
         <Field label="Jurisdictions"><Input value={form.jurisdictions} onChange={(event) => set("jurisdictions", event.target.value)} placeholder="FL, GA" /></Field>
         <Field label="Issued date"><Input type="date" value={form.issuedDate} onChange={(event) => set("issuedDate", event.target.value)} /></Field>
         <Field label="Expiration date"><Input type="date" value={form.expirationDate} onChange={(event) => set("expirationDate", event.target.value)} /></Field>
-        <Field label="Sort order"><Input type="number" value={form.sortOrder} onChange={(event) => set("sortOrder", event.target.value)} /></Field>
+        <Field label="Website order"><Input type="number" value={form.sortOrder} onChange={(event) => set("sortOrder", event.target.value)} /></Field>
         <div className="flex items-end"><Checkbox id="credential-public" label="Public: customers see it on our sites and service reports" checked={form.isPublic} onChange={(event) => set("isPublic", event.target.checked)} /></div>
       </div>
       <Field label="Short format (customers see it)"><Input value={form.displayFormatShort} onChange={(event) => set("displayFormatShort", event.target.value)} placeholder="License #JB351547" /></Field>

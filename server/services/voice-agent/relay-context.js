@@ -1710,9 +1710,11 @@ async function pricingText(input = {}, { practiceLine = false } = {}) {
   const { generateEstimate } = require('../pricing-engine');
   const est = generateEstimate(engineInput);
   const line = (est && est.lineItems || []).find((l) => l && l.service === service);
-  if (!line || line.requiresManualReview || line.quoteRequired || line.requiresQuote
-    || engineLineIsLowConfidence(line)) {
-    return customQuote(
+  // A missing line reads as low confidence.
+  if (engineLineIsLowConfidence(line) || line.requiresManualReview || line.quoteRequired || line.requiresQuote) {
+    // Both visit counts are always offered (owner 2026-12-30). A caller's bed size is never known
+    // here, so the engine marks every shrub price medium and this answer is the usual one.
+    return (service === 'tree_shrub' ? 'Tree and shrub care comes at 4 or 6 visits a year, and the caller picks. Tell them that. ' : '') + customQuote(
       'This one needs a custom quote — do not state a price. Tell the caller a Waves team member will go over exact pricing on the follow-up call.',
       'This one needs a custom quote — do not state a price. This is a practice line: tell the caller to call or text the Waves office for exact pricing. Do not promise a callback.',
     );

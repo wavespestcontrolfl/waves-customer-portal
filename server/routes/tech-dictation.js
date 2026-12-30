@@ -188,6 +188,7 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         keywords,
         mimeType: baseType,
         filename,
+        laneId: 'voice_fill_transcription',
         // silence is an answer ({ text: '' }), not a provider failure
         emptyOk: true,
       });

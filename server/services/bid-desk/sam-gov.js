@@ -21,6 +21,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString, addETDays, parseETDateTime, validCalendarDate } = require('../../utils/datetime-et');
 const { deliverOwedAlerts } = require('./index');
+const { closeDoneAlerts } = require('./close-alerts');
 const { OPEN_STATUSES, notOurWork, NOT_OUR_WORK_NOTE } = require('./rules');
 const { remindSamKeyExpiry } = require('./sam-key-expiry');
 
@@ -228,7 +229,7 @@ const sameInstant = (a, b) => (a == null ? null : new Date(a).getTime()) === (b 
  * What a republished notice changes on its bid. SAM.gov keeps the notice id and serves only the latest version, so
  * a new deadline replaces an UNCONFIRMED date (still unconfirmed); a date the operator confirmed is never
  * overwritten. A moved or removed deadline, a notice that turned inactive, or one active again, flags the bid for
- * confirmation (which pauses its reminders) and owes one addendum bell for that change.
+ * confirmation (which pauses its reminders, unless it is marked Bid) and owes one addendum bell for that change.
  */
 // What changed on SAM.gov since it was last read: { what, line } for the bell key and the source line, or null. A
 // closure wins over a deadline move, which wins over a reopening. Compared with what SAM.gov last showed, not with
@@ -259,7 +260,8 @@ function refreshPatch(bid, row) {
   if (!sameInstant(bid.source_due_at, row.due_at)) {
     patch.source_due_at = row.due_at;
     // A removed deadline clears an unconfirmed date too, so no reminder runs for a date SAM.gov no longer shows.
-    if (!bid.due_confirmed) patch.due_at = row.due_at;
+    // Reminders start over for the new date.
+    if (!bid.due_confirmed) Object.assign(patch, { due_at: row.due_at, reminder_14d_sent_at: null, reminder_7d_sent_at: null, reminder_2d_sent_at: null });
   }
   const change = sourceChange(bid, row);
   if (!change) return patch;
@@ -302,6 +304,7 @@ async function upsertNotice(row, { block = null } = {}) {
     if (!Object.keys(patch).length) return { outcome: 'already_filed' };
     // clock_timestamp(), not now(): the version the page fences a date save on must move.
     await trx('bid_opportunities').where({ id: bid.id }).update({ ...patch, updated_at: trx.raw('clock_timestamp()') });
+    await closeDoneAlerts(trx, bid.id, bid, { ...bid, ...patch }); // a moved date retires the reminder for the old one
     return { outcome: 'refreshed' };
   });
 }

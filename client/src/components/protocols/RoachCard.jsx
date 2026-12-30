@@ -110,8 +110,10 @@ const VEHICLE_NEVER = ["Wiring, switches, screens or anything electrical", "Unti
 const VEHICLE_NO_BAIT = ["Where a child or pet can reach", "On the dash, in a vent or in direct sun", "On a surface that touches food"];
 const Gel = ({ gel, note }) => <RowCard title="Gel bait, optional"><Product of={gel} note={note} value={`${gel.each} a spot`} /></RowCard>;
 
-const GermanTreat = ({ gel, sprayVolume }) => <>
-  <Amount sprayVolume={sprayVolume} name="Cracks, crevices and spots" />
+const GermanTreat = ({ gel, regulators }) => <>
+  <RowCard title="Amount, cracks, crevices and spots">
+    {regulators.map(({ name, sprayVolume }) => <OpenRow key={name} name={`With ${name}`} value={sprayVolume} />)}
+  </RowCard>
   <SheetRows title="Where" lines={["Cabinet seams and around hinges", "Around pipes, inside the walls", "Cracks where you found them"]} />
   <SheetRows title="Do not spray" lines={[...HOME_NEVER, NO_SPRAY_ON_BAIT]} />
   <Gel gel={gel} note={gel.spots} />

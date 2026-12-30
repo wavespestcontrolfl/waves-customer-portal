@@ -12,6 +12,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { createIsolatedSchema } = require('./helpers/check-deposit-schema');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
@@ -47,7 +48,7 @@ jest.setTimeout(60000);
 
   async function makeBill(total, { first = 'Avery', last = 'Example', customerId = null, ...over } = {}) {
     const id = customerId || randomUUID();
-    if (!customerId) await knex('customers').insert({ id, first_name: first, last_name: last, phone: `+1555555${String(Math.floor(Math.random() * 1e4)).padStart(4, '0')}` });
+    if (!customerId) await knex('customers').insert({ id, first_name: first, last_name: last, phone: testPhone() });
     const [invoice] = await knex('invoices').insert({ id: randomUUID(), token: randomUUID(), invoice_number: `WPC-TEST-${randomUUID().slice(0, 6)}`, customer_id: id, status: 'sent', subtotal: total, total, sent_at: new Date(), ...over }).returning('*');
     return invoice;
   }

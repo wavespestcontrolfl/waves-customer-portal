@@ -22,6 +22,8 @@ test('a German roach treatment has Antapex at the cup\'s three marks and Gentrol
   expect(card).toMatchObject({ kind: 'german', nextDay: '2026-06-24', sprayVolume: '1 gal per 1,000 sq ft' });
   expect(card.antapex).toMatchObject({ name: 'Atticus Antapex WSG', unit: 'g', strengths: [{ name: 'Low', amount: 10 }, { name: 'Moderate', amount: 20 }, { name: 'High', amount: 30 }] });
   expect(regulators(card)).toEqual([['Gentrol IGR', 1, 'fl oz', false], ['Tekko Pro IGR', 2, 'fl oz', true]]);
+  // Each growth regulator at its own label's area for a gallon (owner 2026-12-30).
+  expect(card.regulators.map(({ sprayVolume }) => sprayVolume)).toEqual(['1 gal per 1,500 sq ft', '1 gal per 1,000 sq ft']);
   expect(card.gel).toMatchObject({ each: '0.5 g', spots: '1 to 3 spots per 10 linear ft, 3 to 5 when heavy' });
 });
 

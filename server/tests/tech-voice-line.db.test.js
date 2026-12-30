@@ -8,6 +8,7 @@
 const SKIP = !process.env.DATABASE_URL;
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 const LINE = '+19415550188';
@@ -60,7 +61,7 @@ describeDb('tech voice admission vs the final status callback (PostgreSQL)', () 
     statusDb = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
   });
   beforeEach(async () => {
-    cell = `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    cell = testPhone();
     [{ id: techId }] = await database('technicians')
       .insert({ name: 'Voice Admission Test', phone: cell, employment_status: 'active', field_dispatchable: true })
       .returning('id');

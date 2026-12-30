@@ -1,7 +1,7 @@
 /* Liquid-glass theme for the customer estimate page (PR A — visual only).
    Active only when EstimateGlassTheme is mounted (?glass=1); every rule is
    scoped under html[data-glass-theme] so nothing leaks when the gate is off.
-   Spec: docs/design/estimate-glass-plan.md (owner-approved 2026-07-04). */
+   Spec: docs/archive/estimate-glass-plan.md (owner-approved 2026-07-04). */
 
 html[data-glass-theme] {
   --glass-bg: rgba(255, 255, 255, 0.32);

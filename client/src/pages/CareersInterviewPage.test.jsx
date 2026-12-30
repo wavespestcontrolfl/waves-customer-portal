@@ -248,11 +248,11 @@ describe('CareersInterviewPage — withdraw', () => {
     renderPage();
 
     fireEvent.click(await screen.findByText(/no longer interested/i));
-    expect(screen.getByText(/Are you sure/i)).toBeInTheDocument();
+    expect(screen.getByText('Withdraw your application?')).toBeInTheDocument();
 
     // Cancel backs out without calling withdraw.
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByText(/Are you sure/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Withdraw your application?')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText(/no longer interested/i));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, withdraw' }));

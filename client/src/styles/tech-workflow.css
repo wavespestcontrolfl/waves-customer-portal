@@ -764,10 +764,6 @@
 }
 
 /* Phase 1A Fast vs. Modified closeout speed primitives */
-.tech-clock-head { display: flex; align-items: baseline; gap: 6px; }
-.tech-clock-head > .tech-visit-on-site { flex: 1; }
-.tech-clock-badge { color: var(--tech-muted); font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.tech-clock-badge--over { padding: 2px 8px; border-radius: 6px; background: var(--tech-warn-bg); color: var(--tech-warn-text); font-weight: 600; }
 .tech-speed-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1085,11 +1081,11 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .report-box .ui-action.report-answer { border: 1px solid var(--border-strong); background: var(--surface-primary); color: var(--text-primary); font-weight: 500; }
 .report-box .ui-action.report-answer[aria-pressed='true'] { border-color: var(--waves-ocean); background: var(--surface-active); font-weight: 700; }
 
-/* The lawn sheet's product tabs (LawnProductTabs.jsx, owner 2026-12-29): a list with pictures, Order at the end of each row, the surfactant
-   box under a picked row, and what is out folded. */
+/* The lawn sheet's product tabs (LawnProductTabs.jsx, owner 2026-12-29): sections that slide, each a list with pictures,
+   photos of what a product treats, Order on what is out, the surfactant box under a picked row, and what is not in stock folded. */
 .tech-product-tabs { margin-top: 20px; }
-.tech-product-tabs [role="tablist"] { justify-content: space-between; gap: 0; }
-.tech-product-tabs [role="tab"] { min-height: 48px; padding-inline: 0; }
+.tech-product-tabs [role="tablist"] { gap: 22px; overflow-x: auto; scrollbar-width: none; }
+.tech-product-tabs [role="tab"] { flex: none; min-height: 48px; padding-inline: 0; }
 .tech-product-tabs [role="tabpanel"] { padding-top: 0; }
 .tech-product-list-title { margin: 16px 0 8px; color: var(--tech-muted); font-size: 14px; font-weight: 500; }
 .tech-product-list { overflow: hidden; border: 1px solid var(--tech-border); border-radius: 14px; background: var(--tech-card); }
@@ -1113,6 +1109,14 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-row--out .tech-visit-product-tile img { filter: grayscale(1); opacity: .45; }
 .tech-product-row > .ui-action.tech-order-button { min-width: 76px; }
 .tech-product-row > .ui-action.tech-order-button:disabled { opacity: 1; color: var(--tech-text); }
+/* The picture's white is the row's blue while the product is picked. On dark it stays white, or a dark label could not be read. */
+.tech-product-row--on .tech-visit-product-tile img { background: transparent !important; mix-blend-mode: multiply; }
+html[data-admin-theme="dark"] .tech-product-row--on .tech-visit-product-tile img { background: #fff !important; mix-blend-mode: normal; }
+/* What it treats: under the name, in the same column. */
+.tech-target-photos { display: flex; grid-column: 1; justify-self: start; gap: 6px; min-height: 44px; margin: -8px 0 4px 116px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.tech-target-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; margin: 0; padding: 0; list-style: none; font-size: 16px; font-weight: 500; }
+.tech-target-grid li > span { display: block; margin-top: 6px; }
+.tech-target-named { grid-column: 1 / -1; }
 .tech-product-row-box { display: flex; grid-column: 1 / -1; align-items: center; justify-self: start; gap: 12px; min-height: 48px; margin-left: 48px; padding: 0 12px 8px 0; font-size: 16px; cursor: pointer; }
 .tech-product-row-box small { display: block; font-size: 14px; }
 .tech-product-row-box input { width: 24px; height: 24px; margin: 0; }

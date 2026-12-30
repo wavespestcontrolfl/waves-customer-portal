@@ -95,6 +95,7 @@ const OFFICE = [
       alert('estimate_call_today', 'Estimates to call today', { ringOnly: true }),
       alert('regulatory_email_alert', 'Tax and government mail'),
       alert('twilio_failure', 'Texts or calls not sending'),
+      alert('broken_work', 'Portal job broken'),
       alert('credential_expiring_soon', 'License expiring'),
       alert('newsletter_autopilot_draft', 'Newsletter ready'),
       alert('newsletter_proof_blocked', 'Newsletter blocked'),

@@ -94,7 +94,7 @@ Use for: "any errors in the logs?", "show me the last 100 log lines", "search th
   {
     name: 'get_railway_variable_names',
     description: `List the NAMES of environment variables configured on a Railway service — values are never returned. Useful to check whether a variable (e.g. a model override or feature gate) is set in production.
-Use for: "is MODEL_DEEP set in prod?", "what env vars does the server have?", "is the GATE_IB_UI_CONFIRM flag configured?"`,
+Use for: "is MODEL_DEEP set in prod?", "what env vars does the server have?", "is the GATE_IB_COMPOSE_EMAIL flag configured?"`,
     input_schema: {
       type: 'object',
       properties: {

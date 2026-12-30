@@ -34,6 +34,7 @@ jest.mock('../services/sendgrid-mail', () => ({
 }));
 
 const fs = require('fs');
+const { testPhone } = require('./helpers/test-phone');
 const path = require('path');
 const { randomUUID } = require('crypto');
 
@@ -49,7 +50,7 @@ run('live payment-failure notices under a dispute hold (postgres)', () => {
 
   async function newCustomer() {
     const [row] = await db('customers').insert({
-      first_name: 'Synthetic', last_name: 'Noticetest', phone: `+1555${Math.floor(1000000 + Math.random() * 8999999)}`,
+      first_name: 'Synthetic', last_name: 'Noticetest', phone: testPhone(),
       email: `${randomUUID()}@example.invalid`,
     }).returning('id');
     customers.push(row.id);

@@ -7,6 +7,8 @@
 // not always the one the lane is set to: a fallback leg counts under its own
 // model. Cost comes from services/llm-cost.js and is null while
 // GATE_LLM_COST_TRACKING is off, no price has been pulled, or the price read fails.
+// `creditUsd` and `mainUsd` are the parts of it on the free-credit and main keys;
+// the rest is calls recorded before the key was.
 
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -35,24 +37,28 @@ async function pricesOrNull(conn) {
   }
 }
 
+const cents = (v) => Number(v.toFixed(6));
+
 // Pure: ledger rows → usage rows, adding up rows that share lane, model and bucket.
 function foldUsage(rows, prices) {
   const out = new Map();
   for (const r of rows) {
     const model = catalogId(r.model);
     const key = JSON.stringify([r.lane_id, model, r.bucket]);
-    const row = out.get(key) || { lane: r.lane_id, model, provider: r.provider, t: r.bucket, calls: 0, errors: 0, tokens: 0, usd: prices ? 0 : null, unpricedCalls: 0 };
+    const row = out.get(key) || { lane: r.lane_id, model, provider: r.provider, t: r.bucket, calls: 0, errors: 0, tokens: 0, usd: prices ? 0 : null, creditUsd: 0, mainUsd: 0, unpricedCalls: 0 };
     row.calls += Number(r.calls);
     row.errors += Number(r.errors);
     row.tokens += totalTokens(r.provider, r);
     if (prices) {
       const cost = rowCost(r, prices.map);
       row.usd += cost.usd;
+      if (r.billed_key === 'credit') row.creditUsd += cost.usd;
+      if (r.billed_key === 'main') row.mainUsd += cost.usd;
       row.unpricedCalls += cost.unpricedCalls;
     }
     out.set(key, row);
   }
-  return [...out.values()].map((r) => (r.usd == null ? r : { ...r, usd: Number(r.usd.toFixed(6)) }));
+  return [...out.values()].map((r) => (r.usd == null ? r : { ...r, usd: cents(r.usd), creditUsd: cents(r.creditUsd), mainUsd: cents(r.mainUsd) }));
 }
 
 /** GET /control/usage */

@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
@@ -115,7 +116,7 @@ postgres('automatic truck GPS clock-out on PostgreSQL (GATE_TRUCK_CLOCK_OUT)', (
 
   async function seedTechAndShift({ clockIn = et('08:00') } = {}) {
     const id = randomUUID();
-    const imei = `999${String(Date.now()).slice(-7)}${Math.floor(Math.random() * 10000)}`;
+    const imei = `${testPhone().slice(1)}000`;
     techIds.push(id);
     imeis.push(imei);
     mockAgreementCompletedAt.set(id, new Date('2026-12-01T12:05:00Z'));

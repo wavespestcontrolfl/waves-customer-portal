@@ -128,7 +128,7 @@ const { etDateString, addETDays, etParts, parseETDateTime } = require('../utils/
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { acceptedScheduledSms, markScheduledSmsSent, dispatchScheduledSms } = require('./scheduled-sms-delivery');
 const { isEnabled, gateEnvValue, aioGapSweepMonthlyLive } = require('../config/feature-gates');
-const { runExclusive, recordMissedTick, recordLeaseFreeJobEnd } = require('../utils/cron-lock');
+const { runExclusive, recordMissedTick, recordLeaseFreeJobEnd, runWithHealth } = require('../utils/cron-lock');
 const { registerDeployKillRetry, retryDeployKilledJobs, deployKillRetryPending } = require('../utils/deploy-kill-retry');
 const { REPRICE_PENDING_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 // Required HERE, at scheduler init (= process boot), not lazily inside the
@@ -1341,6 +1341,21 @@ async function runGoogleLsaSyncTick() {
   } catch (err) {
     logger.error(`Google Local Services sync failed: ${err.message}`);
   }
+  // The Local Services agent (GATE_LSA_GAP_FILL, off = nothing runs), before the 5:30 email that tells what it did.
+  if (require('../config/feature-gates').lsaGapFillMode() === 'off') return;
+  try {
+    await runExclusive('lsa-gap-fill', () => require('./ads/lsa-gap-fill').runLsaGapFill());
+  } catch (err) {
+    logger.error(`Local Services agent failed: ${err.message}`);
+  }
+}
+
+// After each bid intake the portal reads one new bid by itself (GATE_BID_AUTO_READ, dark; paid AI under a monthly limit, once
+// per bid). Its own lock, so a long read never holds the next intake. It sends nothing.
+async function readNewBid() {
+  if (!gateEnvValue('GATE_BID_AUTO_READ')) return;
+  await runExclusive('bid-auto-read', () => require('./bid-desk/auto-read').runBidAutoRead())
+    .catch((err) => logger.error(`[bid-auto-read] run failed: ${require('./bid-kit-log').errorTag(err)}`));
 }
 
 function initScheduledJobs() {
@@ -2319,7 +2334,7 @@ function initScheduledJobs() {
     await runExclusive('permit-sync', () => require('./property-lookup/permit-sync-run').runPermitSyncSteps({ afterKill }))
       .catch((err) => logger.error(`Permit sync lease failed: ${err.message}`));
   };
-  cron.schedule('41 7 * * 1', () => runPermitSyncTick(), { timezone: 'America/New_York' });
+  cron.schedule('41 7 * * 1', () => Promise.all([runPermitSyncTick(), require('./county-photo-check').weeklyTick()]), { timezone: 'America/New_York' });
   registerDeployKillRetry('permit-sync', () => runPermitSyncTick({ afterKill: true }));
   // Catch-up: when this week's report step has not committed (2026-11-09:
   // the county refused both downloads with HTTP 403 and the tables stayed a
@@ -3099,11 +3114,11 @@ function initScheduledJobs() {
   // estimate-actuals reconcile maintains; sends to the internal ops inbox.
   // =========================================================================
   cron.schedule('5 7 * * 1', async () => {
+    require('./learned-prices-weekly').learnedPricesTick();
     try {
       // runExclusive: a deploy-overlap tick must not double-send the email.
       await runExclusive('turf-variance-digest', async () => {
-        const { runTurfVarianceDigest } = require('./turf-variance-digest');
-        const result = await runTurfVarianceDigest();
+        const result = await require('./turf-variance-digest').runTurfVarianceDigest();
         logger.info(`[turf-variance] cron run: ${JSON.stringify({ sent: result.sent || false, skipped: result.skipped || null, avg: result.avgDeltaPct ?? null, samples: result.samples ?? null })}`);
         // A swallowed failure must still read as a FAILED run in job_health
         // (codex #3230 P2, both rounds) — rethrow so runExclusive records it
@@ -3514,9 +3529,7 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 15 MIN — Bid Desk intake: files bid invites found in new `emails` rows as
-  // bid opportunities and sends the 7-day and 2-day reminders for due dates the operator confirmed. No AI call; it
-  // posts admin notifications only and sends nothing to a buyer, contractor or customer. runExclusive records the job health.
+  // EVERY 15 MIN — Bid Desk intake: files bid invites found in new `emails` rows, sends due-date reminders, then runs readNewBid.
   cron.schedule('0 3,18,33,48 * * * *', async () => {
     try {
       const lockRes = await runExclusive('bid-desk-intake', async () => {
@@ -3525,15 +3538,15 @@ function initScheduledJobs() {
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
         const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`bid-desk-intake tick skipped: ${lockRes.reason || 'no_connection'}`);
         await recordJobStart('bid-desk-intake').catch(() => {});
-        await recordJobEnd('bid-desk-intake', startedAt, error).catch(() => {});
+        await recordJobEnd('bid-desk-intake', Date.now(), error).catch(() => {});
         throw error;
       }
     } catch (err) {
       logger.error(`[bid-desk] tick failed: ${err.message}`);
     }
+    await readNewBid();
   }, { timezone: 'America/New_York' });
 
   // DAILY 7:25 AM ET — Bid Desk SAM.gov reader (needs SAM_GOV_API_KEY):
@@ -4207,8 +4220,8 @@ function initScheduledJobs() {
   // row's email_sent_at is the second guard).
   // =========================================================================
   cron.schedule('20 6 1-7 * *', async () => {
-    const { rateReviewLive } = require('../config/feature-gates');
-    if (!rateReviewLive()) return;
+    require('./price-study-monthly').priceStudyTick();
+    if (!require('../config/feature-gates').rateReviewLive()) return;
     logger.info('Running: rate review monthly batch');
     try {
       await runExclusive('rate-review-monthly', async () => {
@@ -4931,19 +4944,7 @@ function initScheduledJobs() {
     logger.info('Running: SMS suggestion recovery + expiry sweep');
     try {
       const { runExclusive } = require('../utils/cron-lock');
-      const { recoverSuggestionHoldingStates, expireStaleSuggestions, expireLegacyShadowDecisions } = require('./sms-suggest-mode');
-      const { reconcileAutoSendClaims } = require('./sms-auto-send');
-      const { enforceAutoSendDemotions } = require('./sms-graduation');
-      await runExclusive('sms-suggest-expiry', async () => {
-        await recoverSuggestionHoldingStates();
-        if (isEnabled('smsSuggestMode')) await expireStaleSuggestions();
-        await expireLegacyShadowDecisions();
-        // UNGATED like the suggestion recovery: an auto-send claim left in
-        // 'sending' by a crash must be reconciled even if the gate was since
-        // turned off (a turned-off gate just stops NEW claims).
-        await reconcileAutoSendClaims();
-        await enforceAutoSendDemotions();
-      });
+      await runExclusive('sms-suggest-expiry', runSuggestionExpiry);
     } catch (err) {
       logger.error(`SMS suggestion recovery/expiry sweep failed: ${err.message}`);
     }
@@ -6317,7 +6318,7 @@ function initScheduledJobs() {
     try {
       await runExclusive('card-spend-daily-digest', async () => {
         const result = await require('./card-spend-alerts').runCardSpendDailyDigest();
-        logger.info(`Card spend daily digest: ${result.count ?? 0} charge(s) (${result.skipped || (result.sent ? 'sent' : 'deduped')})`);
+        logger.info(`Card spend daily digest: ${result.count ?? 0} charge(s) (${result.skipped || (result.sent ? 'sent' : (result.deduped ? 'deduped' : 'not written'))})`);
       });
     } catch (err) {
       logger.error(`Card spend daily digest failed: ${err.message}`);
@@ -6361,7 +6362,7 @@ function initScheduledJobs() {
     if (!isEnabled('smsGratitudeReplies') || gratitudeSweepRunning) return;
     gratitudeSweepRunning = true;
     try {
-      const result = await require('./sms-auto-send').processGratitudeAutoSendCandidates();
+      const result = await runWithHealth('sms-gratitude-replies', () => require('./sms-auto-send').processGratitudeAutoSendCandidates());
       if (result?.attempted) logger.info(`[sms-gratitude] delayed send sweep: ${result.sent} sent of ${result.attempted} attempted`);
     } catch (err) {
       logger.warn(`[sms-gratitude] delayed send sweep failed: ${err.message}`);
@@ -6388,7 +6389,7 @@ function initScheduledJobs() {
     if (!unanswered.unansweredClaimsPossible() || unansweredSweepRunning) return;
     unansweredSweepRunning = true;
     try {
-      const result = await unanswered.processUnansweredReplyCandidates();
+      const result = await runWithHealth('sms-unanswered-replies', () => unanswered.processUnansweredReplyCandidates());
       // Every run that read anything, refusals included: the rollout is judged
       // on what was held back and why (docs/sms-unanswered-reply.md).
       if (result?.scanned || result?.attempted) {
@@ -6416,7 +6417,7 @@ function initScheduledJobs() {
     if (!require('../config/feature-gates').portalMessagesDayAiLive?.() || portalDayAiRunning) return;
     portalDayAiRunning = true;
     try {
-      const counts = await require('./portal-messages-day-ai').answerWaitingMessages();
+      const counts = await runWithHealth('portal-messages-day-ai', () => require('./portal-messages-day-ai').answerWaitingMessages());
       if (counts?.scanned > 0) {
         logger.info(`[portal-day-ai] sweep: scanned=${counts.scanned} answered=${counts.answered} silent=${counts.silent} leftForTeam=${counts.leftForTeam} capped=${counts.capped} superseded=${counts.superseded} failed=${counts.failed}`);
       }
@@ -8425,8 +8426,7 @@ function initScheduledJobs() {
   cron.schedule('31 23 * * *', async () => {
     try {
       await runExclusive('failing-jobs-check', async () => {
-        const { runFailingJobsCheck } = require('./failing-jobs-check');
-        const result = await runFailingJobsCheck();
+        const result = await require('./failing-jobs-check').runFailingJobsCheck();
         logger.info(`[failing-jobs-check] cron run: ${JSON.stringify({ failing: result.failing })}`);
         // A finding that could not be delivered must read as a FAILED run in
         // job_health: rethrow so runExclusive records it.
@@ -8437,6 +8437,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Failing jobs check failed: ${err.message}`);
     }
+    await require('./broken-lookups-check').brokenLookupsTick();
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -9608,7 +9609,7 @@ function initScheduledJobs() {
     try {
       // The checks and the owner's alert row (was an internal text to the owner's phone, silenced since
       // 2026-09: services/owner-alerts.js) are in token-health.js runDailyCheck.
-      const { failures, total } = await require('./token-health').runDailyCheck();
+      const { failures, total } = await runWithHealth('token-health', () => require('./token-health').runDailyCheck());
       logger.info(`Token health check done: ${failures} failure(s) out of ${total}`);
     } catch (err) {
       logger.error(`Token health check failed: ${err.message}`);
@@ -9682,8 +9683,6 @@ function initScheduledJobs() {
         if (result.reason === 'alert_not_persisted') throw new Error('spend spike item was not persisted');
       });
     } catch (e) { logger.error(`[llm-cost] daily spend check failed: ${e.message}`); }
-    // Same tick, its own job: newly released AI models (no tokens spent, not gated).
-    await runExclusive('model-release-check', () => require('./model-releases').runModelReleaseCheck()).catch((e) => logger.error(`[model-releases] daily check failed: ${e.message}`));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -9700,6 +9699,8 @@ function initScheduledJobs() {
         if (result.reason === 'alert_not_persisted') throw new Error('intraday spend spike item was not persisted');
       });
     } catch (e) { logger.error(`[llm-cost] intraday spend check failed: ${e.message}`); }
+    // Same tick, its own job: newly released AI models (no tokens spent, not gated).
+    await runExclusive('model-release-check', () => require('./model-releases').runModelReleaseCheck()).catch((e) => logger.error(`[model-releases] hourly check failed: ${e.message}`));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -10859,8 +10860,7 @@ function initScheduledJobs() {
   cron.schedule('5 7-22 * * *', async () => {
     try {
       await runExclusive('external-heartbeat-watch', async () => {
-        const { runExternalHeartbeatWatch } = require('./external-job-heartbeat-watch');
-        const result = await runExternalHeartbeatWatch();
+        const result = await require('./external-job-heartbeat-watch').runExternalHeartbeatWatch();
         if (result.alerted > 0 || result.closed > 0) {
           logger.warn(`[external-heartbeat-watch] alerted=${result.alerted} closed=${result.closed}`);
         }
@@ -10868,6 +10868,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`External heartbeat watch tick failed: ${err.message}`);
     }
+    await require('./broken-work-alert').brokenWorkTick();
   }, { timezone: 'America/New_York' });
 
   // EVERY 10 MIN — the timed bells for a visit the office booked by address
@@ -11220,15 +11221,43 @@ function runDuplicatesEmailTick() {
 // even when GATE_CRON_JOBS is off — matching the behavior of the legacy
 // 15-min setInterval that previously lived in server/index.js.
 function initBankingSync() {
+  // Also ungated by GATE_CRON_JOBS: the one-time call move test has its own gate and does nothing without it.
+  require('./call-move-replay').startCallMoveReplay();
   cron.schedule('0 8,20 * * *', async () => {
     try {
       const StripeBanking = require('./stripe-banking');
-      const result = await StripeBanking.syncPayouts(50);
+      const result = await runWithHealth('stripe-payout-sync', () => StripeBanking.syncPayouts(50));
       logger.info(`[stripe-banking] Scheduled sync: ${result.synced} payouts`);
     } catch (err) {
       logger.error(`[stripe-banking] Scheduled sync failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
+}
+
+// The nightly suggestion clean-up. Every step runs even when an earlier one
+// fails: the last two are the auto-send safety checks.
+async function runSuggestionExpiry() {
+  const { recoverSuggestionHoldingStates, expireStaleSuggestions, expireLegacyShadowDecisions } = require('./sms-suggest-mode');
+  const steps = [
+    ['suggestion recovery', recoverSuggestionHoldingStates],
+    ['suggestion expiry', () => isEnabled('smsSuggestMode') && expireStaleSuggestions()],
+    ['old shadow expiry', expireLegacyShadowDecisions],
+    // UNGATED like the suggestion recovery: an auto-send claim left in
+    // 'sending' by a crash must be reconciled even if the gate was since
+    // turned off (a turned-off gate just stops NEW claims).
+    ['auto-send claims', require('./sms-auto-send').reconcileAutoSendClaims],
+    ['auto-send demotions', require('./sms-graduation').enforceAutoSendDemotions],
+  ];
+  const failed = [];
+  for (const [name, run] of steps) {
+    try {
+      await run();
+    } catch (err) {
+      failed.push(name);
+      logger.error(`[sms-suggest-expiry] ${name} failed: ${err.message}`);
+    }
+  }
+  if (failed.length) throw new Error(`${failed.length} step(s) failed (${failed.join(', ')})`);
 }
 
 // One SMS profile-capture recovery tick. runExclusive returns

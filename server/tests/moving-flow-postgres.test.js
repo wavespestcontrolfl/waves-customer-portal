@@ -10,6 +10,8 @@
  * property or visit. It refuses any database but a private QA one or CI's.
  */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
+const { withoutIds } = require('./helpers/without-ids');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -71,6 +73,7 @@ maybeDescribe('moving flow (live Postgres)', () => {
   let shortenOrPassthrough;
   let express;
   let customerId;
+  let phone;
   let propertyId;
 
   const inArea = (over = {}) => ({
@@ -93,8 +96,9 @@ maybeDescribe('moving flow (live Postgres)', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    phone = testPhone();
     const [customer] = await db('customers').insert({
-      first_name: 'Pat', last_name: 'Synthetic', phone: `+1941555${String(Math.floor(1000 + Math.random() * 8999))}`,
+      first_name: 'Pat', last_name: 'Synthetic', phone,
     }).returning('id');
     customerId = customer.id;
     const [prop] = await db('customer_properties').insert({
@@ -155,7 +159,8 @@ maybeDescribe('moving flow (live Postgres)', () => {
     expect(Object.keys(view).sort()).toEqual(['addressOnFile', 'addressVersion', 'firstName', 'moveInDate', 'moveOutDate', 'newCity', 'services', 'status', 'verdict']);
     expect(view.firstName).toBe('Pat');
     expect(view.services).toEqual(['Lawn Care Service', 'Monthly Pest Control Service']);
-    expect(JSON.stringify(view)).not.toMatch(/Old Street|Bradenton|555|@|\$/);
+    expect(withoutIds(view)).not.toMatch(/Old Street|Bradenton|@|\$/);
+    expect(withoutIds(view)).not.toContain(phone.slice(-7));
   });
 
   test('check: one paid call per typed text per 24 hours, the verdict mapping, and a failed answer is not kept', async () => {
@@ -355,7 +360,8 @@ maybeDescribe('moving flow (live Postgres)', () => {
     const submit = await request(app).post(`/api/public/moving/${move.token}/submit`).send({ checkId: check.body.checkId, moveOutDate: soon, moveInDate: '' });
     expect(submit.status).toBe(200);
     expect(submit.body.receipt).toEqual(['Thanks, Pat. We have your move. We will price your new home and send it to you to review. Nothing changes until you approve it.']);
-    expect(JSON.stringify(submit.body)).not.toMatch(/Old Street|Bradenton|555|\$/);
+    expect(withoutIds(submit.body)).not.toMatch(/Old Street|Bradenton|\$/);
+    expect(withoutIds(submit.body)).not.toContain(phone.slice(-7));
   });
 
   test('move dates keep their calendar day: a UTC-midnight DATE (Railway) and a page round trip', async () => {
