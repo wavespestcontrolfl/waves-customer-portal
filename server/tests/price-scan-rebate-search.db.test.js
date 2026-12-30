@@ -20,7 +20,7 @@ d('the monthly web search for rebates', () => {
     posts: [],
     async request(path, body) {
       if (body) { this.posts.push(body); return { tasks: body.map(({ tag }) => ({ id: `id-${tag}`, status_code: 20100, data: { tag } })) }; }
-      return { tasks: [{ result: items && [{ items: path.endsWith('id-Nisus') ? items : [] }] }] };
+      return { tasks: [{ result: items && [{ items: (items || []).filter(({ brand = 'Nisus' }) => path.endsWith(`id-${brand}`)) }] }] };
     },
   });
   const clean = (fn) => expect(db.transaction(async (trx) => {
@@ -67,6 +67,23 @@ d('the monthly web search for rebates', () => {
   test('one we have already is not added again', () => clean(async ({ trx, run }) => {
     await trx('rebate_programs').insert({ slug: 'nisus', name: 'Nisus spring savings', opens_on: '2026-03-05', closes_on: '2026-05-05' });
     const client = clientWith([RESULT]);
+    await run(client);
+    expect(await run(client, week(1))).toMatchObject({ added: 0 });
+  }));
+
+  test('two brands on one site with deadlines close together are two programs, and a store keeps its name', () => clean(async ({ trx, run }) => {
+    const url = 'https://google.com/goto?url=';
+    const client = clientWith([{ ...RESULT, url: `${url}a` }, { ...RESULT, brand: 'Clarke', title: 'Clarke mosquito rebate', url: `${url}b` }, { ...RESULT, brand: 'SiteOne', title: 'SiteOne lawn rebate', url: `${url}c` }]);
+    await run(client);
+    await run(client, week(1));
+    expect(await trx('rebate_programs').select('name', 'store').orderBy('name')).toEqual([
+      { name: 'Clarke mosquito rebate', store: null }, { name: 'Nisus spring rebate', store: null }, { name: 'SiteOne lawn rebate', store: 'SiteOne' },
+    ]);
+  }));
+
+  test('a maker our list calls by another name is known', () => clean(async ({ trx, run }) => {
+    await trx('rebate_programs').insert({ slug: 'csi', name: 'CSI spring savings', opens_on: '2027-03-09', closes_on: '2027-04-30' });
+    const client = clientWith([{ ...RESULT, brand: 'Control Solutions', title: 'Control Solutions spring rebate' }]);
     await run(client);
     expect(await run(client, week(1))).toMatchObject({ added: 0 });
   }));

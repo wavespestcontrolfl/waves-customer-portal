@@ -18,15 +18,20 @@ const SAME_WINDOW_DAYS = 45;
 const OFFER_RE = /\brebates?\b|\bearly[- ]order|\brewards?\b|\badvance(?:d)? order|\bsavings\b|\bpallet (?:deal|program|promo)/i;
 const TRADE_RE = /\b(?:pest|termite|rodent|insecticide|herbicide|fungicide|fertilizer|turf|lawn|landscap\w*|irrigation|sprayers?|ornamental|PMPs?)\b/i;
 
-// Pest makers, lawn and tree makers, tool makers, then stores. A brand we do not buy is here on purpose.
+// Stores: what is found keeps the store's name, so its deadline counts for us without a product (rebates.js groupOf).
+const STORES = [
+  'SiteOne', 'Target Specialty', 'Veseris', 'Forshaw', 'Oldham Chemicals', 'Ewing', 'Heritage Landscape', 'Helena', 'Nutrien', 'DoMyOwn', 'Keystone Pest Solutions', 'Sprayer Depot',
+];
+// Pest makers, lawn and tree makers, then tool makers. A brand we do not buy is here on purpose.
 const BRANDS = [
+  ...STORES,
   'Control Solutions', 'Envu', 'BASF', 'Syngenta', 'Corteva', 'MGK', 'Zoecon', 'AMGUARD', 'Ensystex', 'Neogen', 'Liphatech', 'Bell Laboratories',
   'Rockwell Labs', 'Nisus', 'Catchmaster', 'Victor', 'JT Eaton', 'Atticus', 'Douglas Products', 'Clarke', 'Birchmeier', 'B&G Equipment',
   'Nufarm', 'PBI-Gordon', 'Albaugh', 'Quali-Pro', 'SePRO', 'Sipcam', 'Aquatrols', 'Arborjet', 'Rainbow Ecoscience', 'Mauget', 'UPL', 'Gowan',
   'Lebanon Turf', 'Andersons', 'ICL', 'Koch Turf', 'Milorganite', 'Harrell\'s', 'BioSafe', 'Brandt', 'Certis',
   'Hunter Industries', 'Rain Bird', 'K-Rain', 'Toro', 'Rachio', 'Echo', 'Stihl', 'Husqvarna', 'Exmark', 'PermaGreen', 'Steel Green',
-  'SiteOne', 'Target Specialty', 'Veseris', 'Forshaw', 'Oldham Chemicals', 'Ewing', 'Heritage Landscape', 'Helena', 'Nutrien', 'DoMyOwn', 'Keystone Pest Solutions', 'Sprayer Depot',
 ];
+const LISTED_AS = { 'Control Solutions': 'CSI', 'Heritage Landscape': 'Heritage' }; // where our list uses another name
 
 const words = (text) => ` ${String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
 const names = (text, brand) => words(text).includes(words(brand));
@@ -38,7 +43,8 @@ function isKnown({ brand, url, closesOn }, programs) {
   return programs.some((row) => {
     if (row.url === url) return true;
     const end = dateOnlyString(row.closes_on);
-    const sameMaker = compact(`${row.name} ${row.store || ''}`).includes(compact(brand)) || (row.url && new URL(row.url).host === new URL(url).host);
+    const listed = compact(`${row.name} ${row.store || ''}`);
+    const sameMaker = [brand, LISTED_AS[brand]].some((name) => name && listed.includes(compact(name)));
     return sameMaker && end && (near(end, closesOn) || near(end, addMonthsSameDay(closesOn, -12)));
   });
 }
@@ -62,7 +68,7 @@ async function add(found, { conn, now }) {
     if (isKnown(one, programs)) continue;
     const slug = `search:${crypto.createHash('sha256').update(words(one.brand) + one.closesOn).digest('hex').slice(0, 32)}`;
     const rows = await conn('rebate_programs').insert({
-      slug, name: one.name, url: one.url, opens_on: one.opensOn, closes_on: one.closesOn, window_at: now, yearly: false, source: 'search', products: JSON.stringify(one.products),
+      slug, name: one.name, url: one.url, opens_on: one.opensOn, closes_on: one.closesOn, window_at: now, yearly: false, source: 'search', store: STORES.includes(one.brand) ? one.brand : null, products: JSON.stringify(one.products),
     }).onConflict('slug').ignore().returning('id');
     added += rows.length;
   }
