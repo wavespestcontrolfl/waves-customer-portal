@@ -58,15 +58,15 @@ describe("EstimateToolViewV2 rodent cards", () => {
     expect(trappingCard).not.toBeNull();
     expect(exclusionCard).not.toBeNull();
 
-    const deadAnimalCheckbox = await within(trappingCard).findByRole("checkbox", {
+    const deadAnimalCheckbox = await within(trappingCard).findByRole("switch", {
       name: "Dead Rodent Removal",
     });
     expect(deadAnimalCheckbox).toBeInTheDocument();
-    expect(within(exclusionCard).queryByRole("checkbox", {
+    expect(within(exclusionCard).queryByRole("switch", {
       name: "Dead Rodent Removal",
     })).not.toBeInTheDocument();
 
-    expect(within(exclusionCard).getByRole("checkbox", {
+    expect(within(exclusionCard).getByRole("switch", {
       name: "Rodent Guarantee Service",
     })).toBeInTheDocument();
 

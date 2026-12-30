@@ -45,7 +45,15 @@ async function nameFiles(ids, known, fetchImpl) {
 async function downloadFile(id, maxBytes) {
   const res = await fetch(addressOf(id), { signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok || Number(res.headers.get('content-length')) > maxBytes) throw new Error(`SAM.gov file: HTTP ${res.status}`);
-  return Buffer.from(await res.arrayBuffer());
+  // The size is not always announced, so it is counted as it arrives. Leaving the loop closes the download.
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.length;
+    if (size > maxBytes) throw new Error('SAM.gov file: over the size limit');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 module.exports = { fileIds, nameFiles, downloadFile };

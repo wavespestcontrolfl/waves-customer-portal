@@ -94,7 +94,7 @@ async function lookUp() {
 
 const openGroup = () => screen.findByTestId("area-addons-group");
 
-const box = (name) => screen.getByRole("checkbox", { name });
+const box = (name) => screen.getByRole("switch", { name });
 async function generate() {
   const before = calculateBodies().length;
   fireEvent.click(screen.getByRole("button", { name: /^(Generate Estimate|Regenerate)$/ }));
@@ -125,7 +125,7 @@ describe("add-on treatments group: availability and catalog", () => {
     ]);
     renderNew();
     const group = await openGroup();
-    expect(within(group).getAllByRole("checkbox").map((el) => el.closest("label").textContent))
+    expect(within(group).getAllByRole("switch").map((el) => el.closest("label").textContent))
       .toEqual(["Server-Named Bed Job", "Server-Named Sweep"]);
     fireEvent.click(box("Server-Named Bed Job"));
     const tier = screen.getByLabelText("Bed area");
@@ -145,7 +145,7 @@ describe("what a checked row sends", () => {
   it("sends nothing when no add-on is checked", async () => {
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     const body = await generate();
     expect("areaAddOns" in body.options).toBe(false);
@@ -155,7 +155,7 @@ describe("what a checked row sends", () => {
     lookupEnriched = { ...lookupEnriched, estimatedBedAreaSf: 450 };
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     fireEvent.click(box("Bed Pre-Emergent Weed Control"));
     fireEvent.click(box("Web Sweep"));
@@ -184,7 +184,7 @@ describe("what a checked row sends", () => {
     calculateReply = () => Promise.resolve(jsonResponse({ error: message }, 400));
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     fireEvent.click(box("Web Sweep"));
     fireEvent.change(screen.getByLabelText("Visit"), { target: { value: "sameTripAddOn" } });
@@ -212,7 +212,7 @@ describe("add-on-only quotes need no property data (Codex round 5 P2)", () => {
   it("still asks for a home or lot size when a footprint-priced service is selected beside the add-on", async () => {
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     fireEvent.click(box("Web Sweep"));
     fireEvent.click(screen.getByRole("button", { name: /^(Generate Estimate|Regenerate)$/ }));
     expect(await screen.findByText("Enter home sq ft or lot size.")).toBeInTheDocument();
@@ -261,9 +261,9 @@ describe("same-visit choice", () => {
     expect(screen.getByLabelText("Visit")).toHaveValue("sameTripAddOn");
     expect(screen.getByText("Same visit needs a one-time service on this estimate. Sell the add-on on its own visit, or on its own estimate.")).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Same visit as a one-time service on this estimate" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     expect(screen.getByText("Same visit needs a one-time service on this estimate. Sell the add-on on its own visit, or on its own estimate.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox", { name: "One-Time Pest Control Service", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "One-Time Pest Control Service", exact: true }));
     expect(screen.queryByText("Same visit needs a one-time service on this estimate. Sell the add-on on its own visit, or on its own estimate.")).not.toBeInTheDocument();
   });
 });
@@ -300,7 +300,7 @@ describe("tier pre-fill", () => {
     lookupEnriched = { ...lookupEnriched, estimatedBedAreaSf: 5200 };
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     fireEvent.click(box("Bed Pre-Emergent Weed Control"));
     expect(screen.getByLabelText("Bed area")).toHaveValue("larger");
@@ -313,7 +313,7 @@ describe("tier pre-fill", () => {
     lookupEnriched = { ...lookupEnriched, estimatedBedAreaSf: 450 };
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Tree & Shrub", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Tree & Shrub", exact: true }));
     await lookUp();
     fireEvent.click(box("Bed Pre-Emergent Weed Control"));
     fireEvent.change(screen.getByLabelText("Bed area"), { target: { value: "3500" } });
@@ -357,7 +357,7 @@ describe("a grass-bound add-on takes its own grass (Codex round 5 P1)", () => {
   it("sends an explicit unknown grass until the rep chooses, even with Lawn Care and its default grass selected", async () => {
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Lawn Care", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Lawn Care", exact: true }));
     await lookUp();
     fireEvent.click(box("Lawn Insect Spot Treatment"));
     const body = await generate();
@@ -370,7 +370,7 @@ describe("a grass-bound add-on takes its own grass (Codex round 5 P1)", () => {
   it("sends the grass the rep chose on the row and keeps it", async () => {
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     fireEvent.click(box("Lawn Insect Spot Treatment"));
     fireEvent.change(grassSelect(), { target: { value: "bermuda" } });
@@ -384,7 +384,7 @@ describe("a grass-bound add-on takes its own grass (Codex round 5 P1)", () => {
   it("starts the row on a grass the rep chose elsewhere on the screen and says where it came from; the untouched default never does", async () => {
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Lawn Care", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Lawn Care", exact: true }));
     fireEvent.click(box("Lawn Insect Spot Treatment"));
     expect(grassSelect()).toHaveValue("");
     fireEvent.click(box("Lawn Insect Spot Treatment"));
@@ -470,7 +470,7 @@ describe("saved estimates", () => {
       engineRequest: { profile: {}, selectedServices: ["PEST"], options: { areaAddOns: SAVED_LIST } },
     });
     const group = await screen.findByTestId("area-addons-group");
-    expect(await within(group).findAllByText("Add-on treatments are currently unavailable. Uncheck this one to calculate.")).toHaveLength(2);
+    expect(await within(group).findAllByText("Add-on treatments are currently unavailable. Turn this one off to calculate.")).toHaveLength(2);
     expect(within(group).queryByLabelText("Visit")).not.toBeInTheDocument();
     // The selection is still forwarded: the server's gate refuses it loudly.
     const body = await generate();
@@ -505,7 +505,7 @@ describe("preview rows", () => {
     }));
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     await generate();
     expect((await screen.findAllByText("Fire Ant Yard Treatment")).length).toBeGreaterThan(0);
@@ -527,7 +527,7 @@ describe("preview rows", () => {
     calculateReply = () => Promise.resolve(jsonResponse({ ...RESULT, hasOneTime: true, oneTime: { total: 0, otSubtotal: 0, items: [], specItems: [row] }, specItems: [row] }));
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     await generate();
     expect((await screen.findAllByText(new RegExp(`Last on 2026-09-19. The next one is allowed on 2026-11-18`))).length).toBeGreaterThan(0);
@@ -538,7 +538,7 @@ describe("preview rows", () => {
   it("the estimate request names the treated property for the add-ons' yearly limits", async () => {
     renderNew();
     await openGroup();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     await generate();
     await waitFor(() => expect(calculateBodies().length).toBeGreaterThan(0));

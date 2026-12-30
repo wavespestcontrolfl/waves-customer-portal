@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { ProductPhotoById } from "../ProductPhoto";
 import React, { useEffect, useMemo, useState } from "react";
-import { ActionFeedback, Button, Checkbox, SearchInput } from "../ui";
+import { ActionFeedback, Button, SearchInput, SwitchRow } from "../ui";
 import { adminLoginUrl } from "../../utils/admin-fetch";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -20,9 +20,12 @@ function matchesSearch(product, query) {
   return hay.includes(query);
 }
 
+const DOC_TYPES = [
+  { type: "label", label: "Label", has: "hasLabel" },
+  { type: "sds", label: "SDS", has: "hasSds" },
+];
+
 function ProductDocRow({ product, suggested, selectedKeys, atCap, disabled, onToggle }) {
-  const labelChecked = selectedKeys.has(docKey(product.id, "label"));
-  const sdsChecked = selectedKeys.has(docKey(product.id, "sds"));
   const subParts = [
     product.epaRegNumber ? `EPA #${product.epaRegNumber}` : "",
     product.activeIngredient || "",
@@ -46,37 +49,20 @@ function ProductDocRow({ product, suggested, selectedKeys, atCap, disabled, onTo
         )}
       </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 shrink-0">
-        {product.hasLabel && (
-          <label
-            className={`inline-flex items-center gap-1.5 min-h-11 px-2.5 py-1 rounded-sm border text-14 cursor-pointer select-none ${
-              labelChecked ? "border-zinc-900 bg-zinc-100 font-medium" : "border-zinc-200 bg-white"
-            } ${(disabled || (!labelChecked && atCap)) ? "opacity-50 cursor-not-allowed" : ""}`}
-          >
-            <Checkbox
-              aria-label={`Attach ${product.name} Label`}
-              checked={labelChecked}
-              disabled={disabled || (!labelChecked && atCap)}
-              onChange={() => onToggle(product, "label")}
+      <div className="shrink-0 sm:w-48">
+        {DOC_TYPES.filter(({ has }) => product[has]).map(({ type, label }) => {
+          const on = selectedKeys.has(docKey(product.id, type));
+          return (
+            <SwitchRow
+              key={type}
+              label={label}
+              name={`Attach ${product.name} ${label}`}
+              checked={on}
+              disabled={disabled || (!on && atCap)}
+              onChange={() => onToggle(product, type)}
             />
-            <span>Label</span>
-          </label>
-        )}
-        {product.hasSds && (
-          <label
-            className={`inline-flex items-center gap-1.5 min-h-11 px-2.5 py-1 rounded-sm border text-14 cursor-pointer select-none ${
-              sdsChecked ? "border-zinc-900 bg-zinc-100 font-medium" : "border-zinc-200 bg-white"
-            } ${(disabled || (!sdsChecked && atCap)) ? "opacity-50 cursor-not-allowed" : ""}`}
-          >
-            <Checkbox
-              aria-label={`Attach ${product.name} SDS`}
-              checked={sdsChecked}
-              disabled={disabled || (!sdsChecked && atCap)}
-              onChange={() => onToggle(product, "sds")}
-            />
-            <span>SDS</span>
-          </label>
-        )}
+          );
+        })}
       </div>
     </div>
   );

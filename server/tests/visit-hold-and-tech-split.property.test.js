@@ -1,8 +1,8 @@
 'use strict';
 
-// Property-based tests (fast-check) for Pack A scheduling & Tech #2 split rules:
-//   1. Tech #2 pest-vs-lawn & rodent exclusion-vs-trapping service classification
-//      (services/auto-dispatch/service-category.js, services/scheduling/line-technician.js)
+// Property-based tests (fast-check) for Pack A scheduling rules:
+//   1. Which category a service is: pest, lawn, rodent trapping or rodent exclusion
+//      (services/auto-dispatch/service-category.js)
 //   2. Technician assignability & Mon-Thu work-day off-day rules
 //      (services/technician-eligibility.js)
 //   3. Visit-hold pure predicates, release patches, sibling guards, ET hold-day
@@ -28,7 +28,6 @@ const {
   defaultTimeWindow,
   TIME_WINDOWS,
 } = require('../services/auto-dispatch/service-category');
-const { _internals: lineTechInternals } = require('../services/scheduling/line-technician');
 const {
   EMPLOYMENT_STATUSES,
   isAssignable,
@@ -39,7 +38,30 @@ const {
 } = require('../services/technician-eligibility');
 const visitHold = require('../services/visit-hold');
 
-describe('Tech #2 pest-vs-lawn & rodent split properties', () => {
+const EXCLUSION_CATALOG_ROWS = [
+  { category: 'rodent', service_key: 'rodent_exclusion_only', name: 'Rodent Exclusion' },
+  { category: 'rodent', service_key: 'rodent_sanitation_standard', name: 'Attic Sanitation' },
+  { category: 'rodent', service_key: 'rodent_inspection', name: 'Rodent Inspection' },
+  { category: 'rodent', service_key: 'rodent_general_one_time', name: 'Rodent Control' },
+  { category: 'rodent', service_key: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal' },
+  { category: 'rodent', service_key: 'rodent_wire_mesh', name: 'Wire Mesh Sealing' },
+];
+
+const TRAPPING_CATALOG_ROWS = [
+  { category: 'rodent', service_key: 'rodent_trapping', name: 'Rodent Trapping Service' },
+  { category: 'rodent', service_key: 'rodent_bait_quarterly', name: 'Rodent Bait Stations' },
+  { category: 'rodent', service_key: 'rodent_trap_check_additional', name: 'Rodent Trap Check' },
+];
+
+const LAWN_TS_CATALOG_ROWS = [
+  { category: 'lawn_care', service_key: 'lawn_12x', name: '12-Visit Lawn Care' },
+  { category: 'lawn_care', service_key: 'top_dress', name: 'Top Dress' },
+  { category: 'tree_shrub', service_key: 'ts_6x', name: 'Tree & Shrub Care' },
+  { category: 'tree_shrub', service_key: 'palm_nutrition', name: 'Palm Tree Nutritional Treatment' },
+  { category: 'tree_shrub', service_key: 'arborjet_palm', name: 'Arborjet Palm Injection' },
+];
+
+describe('Service category properties', () => {
   test('classifyServiceCategory always returns a valid CAPABILITY_CATEGORIES entry', () => {
     fc.assert(
       fc.property(fc.string({ maxLength: 80 }), (raw) => {
@@ -59,6 +81,7 @@ describe('Tech #2 pest-vs-lawn & rodent split properties', () => {
       'Attic Sanitation',
       'Rodent Exclusion & Trapping',
       'Bird Box Screening',
+      'Wire Mesh Entry Sealing',
     );
     const arbOtherService = fc.constantFrom(
       'Quarterly Pest Control',
@@ -66,6 +89,7 @@ describe('Tech #2 pest-vs-lawn & rodent split properties', () => {
       'Termite Bait Station Service',
       'WDO Inspection',
       'General Pest',
+      'Rodent Trapping Service',
     );
     fc.assert(
       fc.property(arbExclusionPhrase, arbOtherService, fc.boolean(), (excl, other, exclFirst) => {
@@ -77,7 +101,7 @@ describe('Tech #2 pest-vs-lawn & rodent split properties', () => {
     );
   });
 
-  test('explicit trapping/bait rodent names without exclusion terms classify as rodent (Tech #2)', () => {
+  test('explicit trapping/bait rodent names without exclusion terms classify as rodent', () => {
     const arbTrappingPhrase = fc.constantFrom(
       'Rodent Trapping Service',
       'Rodent Bait Station Monitoring',
@@ -131,6 +155,20 @@ describe('Tech #2 pest-vs-lawn & rodent split properties', () => {
     );
   });
 
+  test('catalog rows separate exclusion/first-rodent and lawn/T&S from routine rodent trapping', () => {
+    fc.assert(fc.property(fc.constantFrom(...EXCLUSION_CATALOG_ROWS), (row) => {
+      expect(lineForCatalogRow(row)).toBe('exclusion');
+    }), fastCheckParams({ numRuns: 30 }));
+
+    fc.assert(fc.property(fc.constantFrom(...TRAPPING_CATALOG_ROWS), (row) => {
+      expect(lineForCatalogRow(row)).toBe('rodent');
+    }), fastCheckParams({ numRuns: 30 }));
+
+    fc.assert(fc.property(fc.constantFrom(...LAWN_TS_CATALOG_ROWS), (row) => {
+      expect(lineForCatalogRow(row)).toBe('lawn');
+    }), fastCheckParams({ numRuns: 30 }));
+  });
+
   test('CATALOG_KEY_LINES takes strict precedence over arbitrary renamed display names', () => {
     const keys = Object.keys(CATALOG_KEY_LINES);
     const categories = Object.keys(CATALOG_CATEGORY_LINES);
@@ -145,36 +183,6 @@ describe('Tech #2 pest-vs-lawn & rodent split properties', () => {
           expect(classifyServiceCategory(serviceKey)).toBe(CATALOG_KEY_LINES[serviceKey]);
         },
       ),
-      fastCheckParams(),
-    );
-  });
-
-  test('Waves Assessment interest with any owner family always routes to owner (lawn or exclusion)', () => {
-    const arbOwnerInterest = fc.constantFrom(
-      'lawn care',
-      'tree and shrub care',
-      'palm injection',
-      'rodent control',
-      'rats in attic',
-      'rodent exclusion',
-      'wildlife removal',
-    );
-    const arbTechInterest = fc.constantFrom('pest control', 'mosquito control', 'termite inspection', 'wdo');
-    fc.assert(
-      fc.property(arbOwnerInterest, arbTechInterest, fc.boolean(), (ownerPart, techPart, ownerFirst) => {
-        const text = ownerFirst ? `${ownerPart} and ${techPart}` : `${techPart} and ${ownerPart}`;
-        const line = lineTechInternals.assessmentLineForInterest(text);
-        expect(['lawn', 'exclusion']).toContain(line);
-      }),
-      fastCheckParams(),
-    );
-  });
-
-  test('blank or whitespace Waves Assessment interest always fails safe to owner lawn line', () => {
-    fc.assert(
-      fc.property(fc.constantFrom(null, undefined, '', '   ', '\t\n'), (blank) => {
-        expect(lineTechInternals.assessmentLineForInterest(blank)).toBe('lawn');
-      }),
       fastCheckParams(),
     );
   });

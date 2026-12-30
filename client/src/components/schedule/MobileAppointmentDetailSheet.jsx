@@ -38,7 +38,7 @@ import { OnSiteContactSection } from './OnSiteContactRow';
 import MobileCustomerDetailSheet from './MobileCustomerDetailSheet';
 import RainOutSheet from './RainOutSheet';
 import { formatTimeWindow } from './timeWindow';
-import { Badge, buttonStyles, SearchInput } from '../ui';
+import { Badge, buttonStyles, SearchInput, SwitchRow } from '../ui';
 import { toldBadgeText } from './dayOnlyPromise';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
@@ -1318,10 +1318,7 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
           )}
           {picked && (
             <>
-              <label className="flex items-center text-zinc-900" style={{ fontSize: 14, gap: 8, minHeight: 44 }}>
-                <input type="checkbox" checked={sendConfirmation} onChange={(e) => setSendConfirmation(e.target.checked)} style={{ width: 18, height: 18 }} />
-                Send the confirmation text
-              </label>
+              <SwitchRow label="Send the confirmation text" checked={sendConfirmation} onChange={setSendConfirmation} />
               <button
                 type="button"
                 disabled={busy}

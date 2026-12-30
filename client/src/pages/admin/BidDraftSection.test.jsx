@@ -72,6 +72,18 @@ it("keeps an added file on the list when its read fails, and drops it when one s
   expect(screen.queryByText("scope.pdf")).not.toBeInTheDocument();
 });
 
+it("keeps naming a file it could not open after the read, until that file is added as a PDF", () => {
+  const warning = "Draft cannot open Old Specs.doc. Add it as a PDF.";
+  show(ready({ unreadable: ["Old Specs.doc"] }));
+  expect(screen.queryByRole("button", { name: "Draft" })).toBeNull();
+  expect(screen.getByText(warning)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Bid files"), { target: { files: [new File(["%PDF-"], "old specs.pdf")] } });
+  expect(screen.queryByText(warning)).toBeNull();
+  cleanup();
+  show(ready({ unreadable: ["Old Specs.doc"], documents: [{ name: "rfq.pdf", attachment_ids: ["a1"] }, { name: "Old specs.pdf", attachment_ids: [] }] }));
+  expect(screen.queryByText(warning)).toBeNull();
+});
+
 it("lists the email with the files, names what it cannot open, and cites a Word file by name", () => {
   show({ status: "none", files: [{ id: "e1", name: "Email, Dec 21.txt" }, { id: "w1", name: "PWS.docx" }], unreadable: ["plans.zip"] });
   expect(screen.getByRole("button", { name: "Remove Email, Dec 21" })).toBeInTheDocument();
@@ -243,6 +255,17 @@ it("Approve waits for what is missing and for typing to be saved", async () => {
   fireEvent.blur(field);
   await screen.findByText("No.");
   expect(button("Approve")).toBeDisabled();
+});
+
+it("Prices opens the second file, only when the agency wants prices apart", async () => {
+  show(complete({ packet: packet() }));
+  expect(screen.queryByRole("button", { name: "Prices" })).toBeNull();
+  cleanup();
+  show(complete({ packet: packet({ prices_file_name: "Prices - Parks.pdf" }) }));
+  adminFetch.mockReturnValueOnce(Promise.resolve({ ok: true, blob: async () => new Blob(["%PDF-"]) }));
+  fireEvent.click(screen.getByRole("button", { name: "Prices" }));
+  expect(await screen.findByRole("dialog", { name: "Prices" })).toHaveTextContent("Prices - Parks.pdf");
+  expect(adminFetch.mock.calls.at(-1)[0]).toBe("/admin/bid-desk/b1/draft/packet?part=prices");
 });
 
 it("Approve sends the packet on the page, then says it is not turned in and what is not in it", async () => {

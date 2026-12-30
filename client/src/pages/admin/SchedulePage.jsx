@@ -142,6 +142,7 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
+import { InvoiceOnCompletion, MoveStopChoice, RepeatSwitch } from "../../components/schedule/VisitEditChoices";
 import AutoDispatchLockSwitch, { lockMoveFields, lockSaveFields, lockSeed } from "../../components/schedule/AutoDispatchLockSwitch";
 import { onSiteMinutesOf, elapsedSince, onSiteTimeOf, timeOnSiteText } from "../../lib/on-site-time";
 import {
@@ -6033,14 +6034,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     This stop has {comboCount} services
                     {Array.isArray(comboVisit.serviceTypes) && comboVisit.serviceTypes.length === comboCount ? ` (${comboVisit.serviceTypes.join(", ")})` : ""}.
                   </div>
-                  <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer" }}>
-                    <input type="radio" name="combo-move" checked={comboMove === "together"} onChange={() => setComboMove("together")} disabled={saving} />
-                    Move all of them together
-                  </label>
-                  <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, cursor: "pointer" }}>
-                    <input type="radio" name="combo-move" checked={comboMove === "separate"} onChange={() => setComboMove("separate")} disabled={saving} />
-                    Separate: move only this service
-                  </label>
+                  <MoveStopChoice value={comboMove} disabled={saving} onChange={setComboMove} />
                   {comboTogether && (service.isRecurring ?? service.is_recurring) ? (
                     <div data-testid="combo-move-scope" style={{ color: D.muted }}>
                       Only this visit moves{comboTechChanged ? " and changes technician" : ""}. Later visits in the plan stay where they are{comboTechChanged ? ", with their technician" : ""}.
@@ -6242,28 +6236,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               ) : (
                 <AutoDispatchLockSwitch service={service} checked={locked} onChange={setLocked} disabled={saving} />
               )}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  marginBottom: recurringControlsActive ? 14 : 0,
-                }}
-              >
-                {" "}
-                <input
-                  type="checkbox"
-                  checked={recurringControlsActive}
-                  onChange={(e) => setIsRecurring(e.target.checked)}
-                  disabled={serviceHasSeries}
-                  style={{ width: 17, height: 17, accentColor: D.teal }}
-                />{" "}
-                <div>
-                  {" "}
-                  <div style={{ fontSize: 14, fontWeight: 500 }}>
-                    Repeat
-                  </div>{" "}
-                </div>{" "}
+              <div style={{ marginBottom: recurringControlsActive ? 14 : 0 }}>
+                <RepeatSwitch on={recurringControlsActive} disabled={serviceHasSeries} onChange={setIsRecurring} />
               </div>
               {recurringControlsActive && (
                 <div
@@ -6530,10 +6504,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <label style={labelStyle}>Appointment notes</label>{" "}
               <ScheduleAppointmentNoteField value={form.notes} service={service} disabled={saving} onChange={(v) => update("notes", v)} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} hintClassName="" hintStyle={{ fontSize: 14, color: D.muted, marginTop: 4 }} />{" "}
               <div style={{ marginTop: 14 }}><OnSiteContactFields value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(customer)} autoTextsEnabled={Boolean(service.onsiteContactAutoTextsEnabled)} mode="edit" disabled={saving} idPrefix="edit-appt-onsite" /></div>
-              <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", marginTop: 14, minHeight: 44, padding: "10px 12px", background: D.subtle, border: `1px solid ${D.border}`, borderRadius: 10 }}>{" "}
-                <input type="checkbox" checked={createInvoice} onChange={(e) => setCreateInvoice(e.target.checked)} style={{ width: 16, height: 16, accentColor: D.teal }} />{" "}
-                <span style={{ fontSize: 14, color: D.text, fontWeight: 500 }}>Create invoice on completion</span>{" "}
-              </label>
+              <div style={{ marginTop: 14, padding: "0 12px", background: D.subtle, border: `1px solid ${D.border}`, borderRadius: 10 }}><InvoiceOnCompletion on={createInvoice} onChange={setCreateInvoice} /></div>
               <div style={{ marginTop: 14 }}>
                 <label style={labelStyle}>Bill to (third-party payer)</label>
                 <select

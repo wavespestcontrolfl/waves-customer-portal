@@ -4960,19 +4960,18 @@ const customerUpdateHandler = async (req, res, next) => {
         if (e && e.billingRefusal) return res.status(400).json({ error: e.billingRefusal });
         if (e && e.code === '23505') {
           return res.status(409).json({
-            error: 'address_matches_existing_property',
-            message: 'That address already exists as another property on this customer.',
+            error: 'address_matches_existing_property', message: 'That address already exists as another property on this customer.',
           });
         }
         return next(e);
       }
-      // Refresh the pre-lock audit diff from the authoritative locked
-      // transition. This retains the existing audit/lane behavior while
-      // preventing a stale editor from auditing or messaging a transition
+      // Refresh the pre-lock audit diff from the authoritative locked transition. This retains the existing
+      // audit/lane behavior while preventing a stale editor from auditing or messaging a transition
       // another request already committed.
       changed.splice(0, changed.length, ...Object.keys(updates).filter((field) => committedBefore[field] !== committedAfter[field]));
       // What this save itself changed, for services/tech-customer-contact.js.
       req.committedSave = { before: committedBefore, after: committedAfter };
+      void require('../services/ai-incidents/people-corrections').recordCustomerFix({ ...req.committedSave, by: req.technicianId });
       if (emailSync?.heldNewsletterResume) {
         // Deferred held-newsletter DOI (2026-07-30 lane) — execute now that
         // the edit committed. Fire-and-forget WITH an owner (Codex #3084

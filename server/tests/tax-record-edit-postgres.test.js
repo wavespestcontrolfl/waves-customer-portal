@@ -1,5 +1,5 @@
 /**
- * Edit and delete on Taxes: equipment, trips typed in by hand and bank rules, over the real router on migrated PostgreSQL.
+ * Edit and delete on Taxes: equipment, expenses, trips typed in by hand and bank rules, over the real router on migrated PostgreSQL.
  * Synthetic rows only; removed in afterEach.
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
@@ -31,6 +31,8 @@ describeOrSkip('edit and delete on Taxes', () => {
     await db('equipment_register').where('name', 'like', `${NAME}%`).del();
     await db('mileage_log').where({ notes: NAME }).del();
     await db('tax_ledger_rules').where({ note: NAME }).del();
+    await db('bank_transactions').where({ source_file: NAME }).del();
+    await db('expenses').where({ notes: NAME }).del();
   });
   afterAll(async () => {
     await new Promise((r) => server.close(r));
@@ -43,6 +45,126 @@ describeOrSkip('edit and delete on Taxes', () => {
     const res = await fetch(baseUrl + path, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
     return [res.status, await res.json()];
   };
+
+  describe('expenses', () => {
+    let meals; let insurance;
+    let undo = [];
+    afterEach(async () => {
+      for (const step of undo) await step();
+      undo = [];
+    });
+    beforeAll(async () => {
+      [meals, insurance] = await Promise.all([db('expense_categories').where('name', 'ilike', '%meals%').first(), db('expense_categories').where('name', 'ilike', '%insurance%').first()]);
+    });
+    const add = async (values) => (await db('expenses').insert({
+      description: 'Lunch', vendor_name: 'Deli', amount: 100, tax_deductible_amount: 50, category_id: meals.id, expense_date: '2024-05-10', tax_year: '2024', quarter: 'Q2', notes: NAME, ...values,
+    }).returning('id'))[0].id;
+    const bankLine = (values) => db('bank_transactions').insert({
+      source: 'csv', source_file: NAME, row_hash: `${NAME} ${Math.random()}`, account_label: 'Test', account_type: 'card', txn_date: '2024-05-10', description: 'DELI', amount: 100, direction: 'debit', status: 'created_expense', ...values,
+    });
+    const saved = async (id) => {
+      const row = await db('expenses').where({ id }).first(db.raw('*, expense_date::text as day'));
+      return row && [row.description, row.vendor_name, row.amount, row.tax_deductible_amount, row.day, row.tax_year, row.quarter];
+    };
+
+    test('a new amount and date carry the deductible, the tax year and the quarter with them', async () => {
+      const id = await add();
+      expect(await call('PATCH', `/expenses/${id}`, { amount: '80.50', expenseDate: '2023-12-31', vendorName: '' })).toEqual([200, { success: true }]);
+      expect(await saved(id)).toEqual(['Lunch', null, '80.50', '40.25', '2023-12-31', '2023', 'Q4']);
+      const [kept] = await db('audit_log').where({ resource_id: id, action: 'finance.expense.update' });
+      expect(kept.metadata.before).toMatchObject({ amount: '100.00', expense_date: '2024-05-10', vendor_name: 'Deli' });
+    });
+
+    test('a deductible set by hand stays, and never goes above the charge', async () => {
+      const id = await add({ tax_deductible_amount: 30 });
+      await call('PATCH', `/expenses/${id}`, { amount: 90 });
+      expect((await saved(id)).slice(2, 4)).toEqual(['90.00', '30.00']);
+      await call('PATCH', `/expenses/${id}`, { amount: 20 });
+      expect((await saved(id)).slice(2, 4)).toEqual(['20.00', '20.00']);
+    });
+
+    test('a new category and amount in one save use the new category', async () => {
+      const id = await add();
+      expect((await call('PATCH', `/expenses/${id}`, { amount: 60, categoryId: insurance.id }))[0]).toBe(200);
+      expect((await saved(id)).slice(2, 4)).toEqual(['60.00', '60.00']);
+    });
+
+    test('a deductible set by hand stays when the amount and category change together', async () => {
+      const id = await add({ tax_deductible_amount: 30 });
+      expect((await call('PATCH', `/expenses/${id}`, { amount: 60, categoryId: insurance.id }))[0]).toBe(200);
+      expect((await saved(id)).slice(2, 4)).toEqual(['60.00', '30.00']);
+    });
+
+    test('a charge with no deductible saved never deducts more than it cost', async () => {
+      const id = await add({ tax_deductible_amount: null });
+      expect((await call('PATCH', `/expenses/${id}`, { amount: 80 }))[0]).toBe(200);
+      expect((await saved(id)).slice(2, 4)).toEqual(['80.00', null]);
+      expect((await call('PATCH', `/expenses/${id}`, { amount: 60, categoryId: insurance.id }))[0]).toBe(200);
+      expect((await saved(id)).slice(2, 4)).toEqual(['60.00', '60.00']);
+    });
+
+    test('a charge already in the books keeps its date, and takes a new amount', async () => {
+      const id = await add();
+      const { postJournalEntry } = require('../services/accounting/ledger');
+      const accounts = await db('gl_accounts').limit(2).select('id');
+      await postJournalEntry({
+        entryDate: '2024-05-10', sourceType: 'expense', sourceId: id, idempotencyKey: `${NAME} ${id}`, memo: NAME,
+        lines: [{ accountId: accounts[0].id, debitCents: 10000, creditCents: 0 }, { accountId: accounts[1].id, debitCents: 0, creditCents: 10000 }],
+      });
+      undo.push(() => db('gl_journal_entries').where({ source_id: id }).del());
+      const [status, { error }] = await call('PATCH', `/expenses/${id}`, { amount: 90, expenseDate: '2024-06-10' });
+      expect([status, error]).toEqual([409, 'This charge is in the books under its old date. Delete it, then add it again with the right date.']);
+      expect((await saved(id)).slice(2, 5)).toEqual(['100.00', '50.00', '2024-05-10']);
+      expect((await call('PATCH', `/expenses/${id}`, { amount: 90 }))[0]).toBe(200);
+    });
+
+    test('a bank charge keeps its amount and date, takes new words, and Delete frees its bank line', async () => {
+      const id = await add();
+      await bankLine({ matched_expense_id: id });
+      const listed = (await call('GET', '/expenses?year=2024'))[1].expenses.find((e) => e.id === id);
+      expect(listed.fromBank).toBe(true);
+      expect((await call('PATCH', `/expenses/${id}`, { amount: 1 }))[0]).toBe(409);
+      expect((await call('PATCH', `/expenses/${id}`, { expenseDate: '2024-05-11' }))[0]).toBe(409);
+      expect((await call('PATCH', `/expenses/${id}`, { description: 'Crew lunch' }))[0]).toBe(200);
+      expect((await saved(id)).slice(0, 3)).toEqual(['Crew lunch', 'Deli', '100.00']);
+      expect(await call('DELETE', `/expenses/${id}`)).toEqual([200, { success: true }]);
+      expect((await db('bank_transactions').where({ source_file: NAME }).first()).matched_expense_id).toBeNull();
+    });
+
+    test('a charge with a refund taken off it stays', async () => {
+      const id = await add();
+      await bankLine({ direction: 'credit', status: 'refund_applied', suggestion: { refundAppliedTo: id } });
+      expect((await call('PATCH', `/expenses/${id}`, { amount: 1 }))[0]).toBe(409);
+      expect((await call('DELETE', `/expenses/${id}`))[0]).toBe(409);
+      expect((await saved(id))[2]).toBe('100.00');
+    });
+
+    test('a closed month refuses an edit, a delete and a date moved into it', async () => {
+      // A month no real charge is in, so a developer's own closed months are never touched.
+      const [closed] = await db('gl_periods').insert({ period_month: '1999-02', status: 'locked' }).returning('id');
+      undo.push(() => db('gl_periods').where({ id: closed.id }).del());
+      const inside = await add({ expense_date: '1999-02-10' });
+      const outside = await add();
+      expect(await call('PATCH', `/expenses/${inside}`, { description: 'x' })).toEqual([409, { error: 'That month is closed, so its charges cannot change' }]);
+      expect((await call('DELETE', `/expenses/${inside}`))[0]).toBe(409);
+      expect((await call('PATCH', `/expenses/${outside}`, { expenseDate: '1999-02-11' }))[0]).toBe(409);
+      expect((await saved(outside))[4]).toBe('2024-05-10');
+    });
+
+    test.each([{ amount: '' }, { amount: -1 }, { amount: 'x' }, { description: ' ' }, { expenseDate: '2024-02-31' }, { description: 'x', categoryId: '' }])('refuses %j', async (body) => {
+      const id = await add();
+      expect((await call('PATCH', `/expenses/${id}`, body))[0]).toBe(400);
+      expect(await saved(id)).toEqual(['Lunch', 'Deli', '100.00', '50.00', '2024-05-10', '2024', 'Q2']);
+    });
+
+    test('a technician changes nothing, and a charge that is gone says so', async () => {
+      const id = await add();
+      expect((await call('PATCH', `/expenses/${id}`, { amount: 1 }, 'technician'))[0]).toBe(403);
+      expect((await call('DELETE', `/expenses/${id}`, null, 'technician'))[0]).toBe(403);
+      expect((await call('DELETE', '/expenses/nope'))[0]).toBe(404);
+      expect(await saved(id)).toBeTruthy();
+    });
+  });
 
   describe('equipment', () => {
     const add = async (values) => {

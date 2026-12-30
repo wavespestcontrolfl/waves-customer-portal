@@ -24,7 +24,6 @@ import AgentShadowDraftsPage from "./AgentShadowDraftsPage";
 import ApprovalsPage from "./ApprovalsPage";
 import PendingDraftsTab from "./PendingDraftsTab";
 import AgentActivityTab from "./AgentActivityTab";
-import AgentChecksTab from "./agents/AgentChecks";
 import AgentSubscriptionsTab from "./agents/AgentSubscriptions";
 import AgentControlCenterTab from "./agents/AgentControlCenterTab";
 import AutoDispatchPage from "./AutoDispatchPage";
@@ -37,7 +36,6 @@ const TAB_KEY = "tab";
 const AREAS_KEY = "agents:areas";
 const TABS = {
   NEEDS_YOU: "needs-you",
-  CHECKING: "checking",
   SUBSCRIPTIONS: "subscriptions",
   OVERVIEW: "overview",
   ACTIVITY: "activity",
@@ -60,12 +58,9 @@ const TAB_LIST = [
 // reachable via direct links; Typed, Hygiene, and Queue are retired to terminal.
 const VISIBLE_AGENT_TABS = new Set([TABS.OVERVIEW, TABS.ACTIVITY]);
 const VISIBLE_TABS = TAB_LIST.filter((t) => VISIBLE_AGENT_TABS.has(t.key));
-const OWNER_TABS = [
-  { key: TABS.NEEDS_YOU, label: "Waiting" },
-  { key: TABS.CHECKING, label: "Checking" },
-];
+const WAITING_TAB = { key: TABS.NEEDS_YOU, label: "Waiting" };
 const SUBSCRIPTIONS_TAB = { key: TABS.SUBSCRIPTIONS, label: "Subscriptions" };
-const OWNER_SECTIONS = [...OWNER_TABS, ...VISIBLE_TABS, SUBSCRIPTIONS_TAB];
+const OWNER_SECTIONS = [WAITING_TAB, ...VISIBLE_TABS, SUBSCRIPTIONS_TAB];
 const VALID_TABS = [...TAB_LIST.map((t) => t.key), TABS.MODELS];
 // Overview's two views, in the header's second row. Models keeps its own ?tab= key, so links to it still open it.
 const OVERVIEW_VIEWS = [
@@ -97,7 +92,6 @@ function tabFor(param, owner) {
 
 const TAB_PAGES = {
   [TABS.NEEDS_YOU]: ApprovalsPage,
-  [TABS.CHECKING]: AgentChecksTab,
   [TABS.ACTIVITY]: AgentActivityTab,
   [TABS.SUBSCRIPTIONS]: AgentSubscriptionsTab,
   [TABS.DISPATCH]: AutoDispatchPage,
@@ -169,7 +163,7 @@ export default function AgentsHubPage() {
         activeKey={onOverview ? TABS.OVERVIEW : tab}
         onSectionChange={openView}
         ariaLabel="Agents section"
-        navGridClassName={owner ? "grid-cols-5" : "grid-cols-2"}
+        navGridClassName={owner ? "grid-cols-4" : "grid-cols-2"}
         secondarySections={onOverview ? OVERVIEW_VIEWS : []}
         secondaryActiveKey={tab}
         onSecondaryChange={openView}

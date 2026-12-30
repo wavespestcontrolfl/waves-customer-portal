@@ -1708,7 +1708,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                     className={cn(
                       "py-4 first:pt-0 last:pb-0 pl-3 border-l-[3px]",
                       isOpenView && item.severity === "blocking"
-                        ? "border-l-alert-fg bg-alert-bg/30"
+                        ? "border-l-alert-fg"
                         : "border-l-transparent"
                     )}
                   >

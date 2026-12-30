@@ -22,7 +22,7 @@ const { formatOf, cannotRead, emailWords } = require('./draft-files');
 const { downloadFile } = require('./sam-files');
 const { buildDraftView, acceptsAnswer, answerName } = require('./draft-view');
 const { startQuote } = require('./draft-quote');
-const { packetOf, buildPacket, packetFileName } = require('./packet');
+const { packetOf, buildPacket, buildPrices, packetFileName, pricesFileName } = require('./packet');
 
 const TABLE = 'bid_drafts';
 const OPEN = ['new', 'bid'];
@@ -85,18 +85,18 @@ async function loadDraft(bid) {
   const { view, packet } = row.result ? await stateOf(bid, row, found.files) : {};
   return {
     status, ...list, read_id: row.read_id, documents: row.result?.documents || [], ...view,
-    packet: packet ? { id: packet.id, file_name: packetFileName(packet), by_hand: packet.byHand, approved: isApproved(row, packet) } : null,
+    packet: packet ? { id: packet.id, file_name: packetFileName(packet), prices_file_name: pricesFileName(packet), by_hand: packet.byHand, approved: isApproved(row, packet) } : null,
     error: status === 'failed' ? (isStale(row) ? STOPPED : row.error || FAILED) : null,
   };
 }
 
 const isApproved = (row, packet) => !packet.missing.length && row.approved_packet === packet.id;
 
-/** The packet as it stands now, as a PDF, or null when there is no draft. Nothing is stored. */
-async function draftPacket(bid) {
+/** The packet as it stands now, or its prices when they go in their own file, as a PDF. Null when there is none. Nothing is stored. */
+async function draftPacket(bid, { prices = false } = {}) {
   const row = await db(TABLE).where({ bid_id: bid.id }).first();
   if (!row?.result) return null;
-  return buildPacket((await stateOf(bid, row, (await bidFiles(db, bid.id)).files)).packet);
+  return (prices ? buildPrices : buildPacket)((await stateOf(bid, row, (await bidFiles(db, bid.id)).files)).packet);
 }
 
 /** Approves exactly the packet the person had on the page; anything that changed since is refused. It sends nothing. */

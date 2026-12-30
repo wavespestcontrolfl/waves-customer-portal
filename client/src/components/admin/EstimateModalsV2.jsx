@@ -9,7 +9,6 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ActionFeedback,
   Button,
-  Checkbox,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -17,7 +16,7 @@ import {
   DialogFooter,
   Field,
   Input,
-  Radio,
+  SwitchRow,
   Textarea,
   cn,
 } from "../ui";
@@ -202,24 +201,14 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
             const selected = reason === r.code;
             return (
               <React.Fragment key={r.code}>
-                <label
-                  className={cn(
-                    "flex min-h-11 items-center gap-2 px-3 py-2 rounded-sm cursor-pointer",
-                    "text-ui-body border-hairline transition-colors",
-                    selected
-                      ? "bg-[var(--waves-ice)] border-[var(--waves-ocean)] text-[var(--waves-navy)]"
-                      : "bg-white border-zinc-300 text-ink-secondary hover:bg-zinc-50",
-                  )}
-                >
-                  {" "}
-                  <Radio
-                    type="radio"
-                    name="declineReason"
-                    checked={selected}
-                    onChange={() => setReason(r.code)}
-                  />{" "}
-                  {r.label}
-                </label>
+                <div
+                    className={cn(
+                      "px-3 rounded-sm border-hairline transition-colors",
+                      selected ? "bg-[var(--waves-ice)] border-[var(--waves-ocean)]" : "bg-white border-zinc-300",
+                    )}
+                  >
+                    <SwitchRow label={r.label} checked={selected} onChange={(on) => setReason(on ? r.code : "")} />
+                  </div>
                 {selected && r.fields === "competitor" && (
                   <div className="grid grid-cols-2 gap-2 ml-6 mb-1">
                     <Input
@@ -394,22 +383,11 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
             </span>
           </div>
         )}{" "}
-        <label className="flex items-start gap-2 text-ui-body text-ink-secondary cursor-pointer">
-          {" "}
-          <Checkbox
+        <SwitchRow
+            label={`Skip the customer SMS (just extend silently — Waves voice text is sent by default${hasPhone ? "" : "; no phone on file so this would be skipped anyway"}).`}
             checked={silent}
-            onChange={(ev) => setSilent(ev.target.checked)}
-            className="mt-1"
+            onChange={setSilent}
           />{" "}
-          <span>
-            Skip the customer SMS (just extend silently — Waves voice text is
-            sent by default
-            {hasPhone
-              ? ""
-              : "; no phone on file so this would be skipped anyway"}
-            ).
-          </span>{" "}
-        </label>{" "}
       </DialogBody>{" "}
       <EstimateActionFooter error={actionError} onClose={onClose} busy={sending}>
         <Button

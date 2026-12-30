@@ -227,7 +227,7 @@ describe('Pool Cage Size automatic conversion keeps its provenance', () => {
     gateRead = new Promise((resolve) => { release = resolve; });
     startupRow = { poolCageTwoSizes: true };
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Pest Control', exact: true }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
     return release;
   };
 

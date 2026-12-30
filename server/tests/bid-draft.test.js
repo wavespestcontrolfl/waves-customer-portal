@@ -72,6 +72,21 @@ describe('what is kept from the reply', () => {
   });
 });
 
+describe('the order the agency set', () => {
+  const part = (over) => ({ title: 'Licenses', asks: 'Copies of every license', points: '20', signed: false, document: 1, page: 9, quote: 'words', ...over });
+  const read = (packet, ...list) => normalize({ requirements: list.map(ask), rules: [], packet }, FILES);
+  test('a part nothing was listed for is asked for by its own name, so it cannot go out blank', () => {
+    const { requirements, packet } = read({ sections: [part(), part({ title: 'Training' })], separate_price: true }, { label: 'License number', section: 1 }, { label: 'Fax', section: 0 }, { label: 'Pager', section: 7 });
+    expect(packet).toMatchObject({ separate_price: true, sections: [{ number: 1, title: 'Licenses', points: '20', page: 9 }, { number: 2, title: 'Training' }] });
+    expect(requirements.map((req) => [req.label, req.section])).toEqual([['License number', 1], ['Fax', undefined], ['Pager', undefined], ['Training', 2]]);
+    expect(view({ requirements, rules: [] }).missing.find((gap) => gap.name === 'Training')).toMatchObject({ step: 'write', fact: 'Copies of every license' });
+  });
+  test('a bid that sets no order keeps nothing about one', () => {
+    expect(read({ sections: [], separate_price: false }, { label: 'Fax', section: 0 })).not.toHaveProperty('packet');
+    expect(read({ sections: [], separate_price: true }, { label: 'Fax', section: 0 }).packet).toEqual({ sections: [], separate_price: true });
+  });
+});
+
 describe('how the kit answers', () => {
   const name = reqs({ kit_key: 'legal_name', label: 'Legal name' });
   test('only a signed-off item answers; an unsigned one is missing and says why', () => {

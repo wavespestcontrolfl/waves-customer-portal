@@ -35,10 +35,10 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 const field = (name) => document.getElementById(`estimate-${name}`);
 const type = (name, value) => fireEvent.change(field(name), { target: { value } });
-const review = () => screen.queryByRole("checkbox", { name: /Owner reviewed this heat price/ });
+const review = () => screen.queryByRole("switch", { name: /Owner reviewed this heat price/ });
 const open = (props = {}) => {
   render(<MemoryRouter><EstimateToolViewV2 initialAddress="400 Example Court, Venice, FL 34285" {...props} /></MemoryRouter>);
-  fireEvent.click(screen.getByRole("checkbox", { name: "Powderpost Beetle Treatment Service" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Powderpost Beetle Treatment Service" }));
 };
 
 describe("the beetle fields", () => {
@@ -98,7 +98,7 @@ it("shows the replace advice on furniture only, and sends the replacement cost",
 
 it("shows the three bed bug prices side by side after pricing", async () => {
   open();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Bed Bug Treatment Service" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Bed Bug Treatment Service" }));
   fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home Sq Ft")[0], { target: { value: "1400" } });
   fireEvent.click(screen.getAllByRole("button", { name: "Generate Estimate" })[0]);
   expect(await screen.findByText("Chemical $449 · Heat $1,150 · Hybrid by quote")).toBeInTheDocument();

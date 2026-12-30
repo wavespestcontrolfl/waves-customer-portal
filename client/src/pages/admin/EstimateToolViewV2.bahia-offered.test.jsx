@@ -25,7 +25,7 @@ function findCheckboxByLabel(container, re) {
   const label = Array.from(container.querySelectorAll("label")).find((el) =>
     re.test(el.textContent || ""),
   );
-  return label ? label.querySelector('input[type="checkbox"]') : null;
+  return label ? label.querySelector('[role="switch"]') : null;
 }
 
 function grassOptions(container) {

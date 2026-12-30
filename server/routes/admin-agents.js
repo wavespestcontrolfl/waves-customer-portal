@@ -12,6 +12,8 @@ const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
 const AgentChecks = require('../services/agent-checks');
+const AgentBoard = require('../services/agent-board');
+const AiCredits = require('../services/ai-credits');
 const AiSubscriptions = require('../services/ai-subscriptions');
 const ApprovalsBell = require('../services/intelligence-bar/approvals-bell');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -69,6 +71,25 @@ router.post('/checks/:id/done', ownerOnly, async (req, res, next) => {
   }
 });
 
+// Teaching questions, and audits that found a problem (services/agent-board.js). His login only.
+router.get('/board', ownerOnly, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await AgentBoard.list(req.technicianId));
+  } catch (err) {
+    next(err);
+  }
+});
+router.post('/board/answer', ownerOnly, async (req, res, next) => {
+  try {
+    if (!(await AgentBoard.answer(req.technicianId, req.body))) return res.status(404).json({ error: 'That one is not open anymore.' });
+    await ApprovalsBell.settle(req.technicianId);
+    return res.json({ saved: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // The owner's AI subscriptions and API cost (services/ai-subscriptions.js). His login only.
 router.get('/subscriptions', ownerOnly, async (_req, res, next) => {
   try {
@@ -78,14 +99,19 @@ router.get('/subscriptions', ownerOnly, async (_req, res, next) => {
     return next(err);
   }
 });
-router.put('/subscriptions/:id', ownerOnly, async (req, res, next) => {
+const saves = (work) => async (req, res, next) => {
   try {
-    return res.json(await AiSubscriptions.label(req.params.id, req.body));
+    return res.json(await work(req));
   } catch (err) {
     if (err.status === 400 || err.status === 404) return res.status(err.status).json({ error: err.message });
     return next(err);
   }
-});
+};
+router.put('/subscriptions/:id', ownerOnly, saves((req) => AiSubscriptions.label(req.params.id, req.body)));
+// The credit left on each account, which he reads on the company's page (services/ai-credits.js).
+router.post('/credits', ownerOnly, saves((req) => AiCredits.add(req.body)));
+router.put('/credits/:id', ownerOnly, saves((req) => AiSubscriptions.changeCredit(req.params.id, req.body)));
+router.delete('/credits/:id', ownerOnly, saves((req) => AiCredits.remove(req.params.id)));
 
 // Models tab: every AI lane resolved against the live registry
 // (config/models.js + the per-lane env pins), plus the model catalog the

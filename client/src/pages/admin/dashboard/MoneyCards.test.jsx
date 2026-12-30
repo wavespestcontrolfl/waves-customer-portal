@@ -81,6 +81,14 @@ describe("buildMoneyCards", () => {
     expect(Kept.rows.map((row) => row.value)).toEqual(["$9,901", "$1,299"]);
   });
 
+  it("waits for five plans that are a year old before it says what was kept", () => {
+    const kept = (customers) => slides({ ...values, recurringPlansBridge: { ...values.recurringPlansBridge, kept: { pct: 100, monthly: 50, keptMonthly: 50, customers } } }).recurring.Kept;
+    expect(kept(1)).toMatchObject({ say: "Too early to say who stays a year", sub: "Only 1 plan is a year old. This needs 5." });
+    expect(kept(4).sub).toBe("Only 4 plans are a year old. This needs 5.");
+    expect(kept(1).rows).toBeUndefined();
+    expect(kept(5).say).toBe("You kept 100% of last year’s plan dollars");
+  });
+
   it("calls equal adds and losses even, and says when what was kept is missing", () => {
     const { Changes, Kept } = slides({ ...values, recurringPlansBridge: { months: [plan("12", 12000, 200, 200, true)] } }).recurring;
     expect([Changes.say, Kept.say]).toEqual(["Added and lost plans are even", "No data yet"]);

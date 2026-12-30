@@ -1063,6 +1063,10 @@ function cautionAction(check, level) {
   return level === 'warning' ? 'Skip it today and note why, or plan a re-treat.' : 'Spray after the rain, or skip it today and note why.';
 }
 
+const needs = (hours) => `Needs ${dryWords(hours)}.`;
+// What a label asks of its bark sprays (`barkDry`), said after the leaf-spray hours or alone.
+const barkNeeds = (rule) => (rule?.barkDry ? ` Bark sprays need ${dryWords(rule.barkDry.hours)}.` : '');
+
 function buildSprayCheck({ products = [], hourly = null, now = new Date(), labelSources = {}, rainRules = { waves: {}, services: {} } } = {}) {
   const start = now.getTime();
   const window = Array.isArray(hourly)
@@ -1157,7 +1161,6 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
   // A label's heavy-rain line judges the start hour only when its forecast words say so (no row or no words: no storm);
   // its gap is not "unknown".
   const startStorm = HEAVY_RAIN_WORDS.test(String(startRow?.shortForecast));
-  const needs = (hours) => `Needs ${dryWords(hours)}.`;
   const rainRuleChecks = (product, limits) => {
     const rule = labelRainRuleFor(product);
     const dry = labelDry(rule);
@@ -1176,8 +1179,10 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
       // A label's own dry time reaches the Warning level above 80%, like every other rain rule (owner page 2026-10-29;
       // label audit 2026-10-30: it was capped at a caution while the Waves rule could warn).
       dry && rainCheck({ hours: dry, source: 'label advice', gapIsUnknown: false, text: needs(dry) }),
-      limits.rainFreeHours != null && rainCheck({ hours: limits.rainFreeHours, source: 'product limit', text: needs(limits.rainFreeHours) }),
-      waves && rainCheck({ hours: waves.hours, source: 'Waves rule', text: needs(waves.hours) }),
+      limits.rainFreeHours != null && rainCheck({ hours: limits.rainFreeHours, source: 'product limit', text: needs(limits.rainFreeHours) + barkNeeds(rule) }),
+      waves && rainCheck({ hours: waves.hours, source: 'Waves rule', text: needs(waves.hours) + barkNeeds(rule) }),
+      // After the leaf-spray lines, which say it too, and never the Warning level: a leaf spray can still go on.
+      rule?.barkDry && rainCheck({ hours: rule.barkDry.hours, source: 'label advice', gapIsUnknown: false, holdAbove: 100, text: barkNeeds(rule).trim(), action: 'A leaf spray is fine. Do a bark spray on a drier day.' }),
     ].filter((c) => c && !rainRules.exempt?.[product.id]?.[c.kind]);
   };
 

@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { Checkbox, Field, Input, Select } from "../ui";
+import { Field, Input, Select, SwitchRow } from "../ui";
 import {
   LARGER_TIER,
   SAME_VISIT,
@@ -136,13 +136,12 @@ function OfferedRow({ item, entry, knownAreas, grassChoices, pickedGrass, value,
   return (
     <div>
       <div className="mb-1">
-        <Checkbox
-          id={`estimate-areaAddOn-${item.key}`}
+        <SwitchRow
           label={item.name}
           checked={!!entry}
-          onChange={(e) => {
+          onChange={(on) => {
             const next = { ...value };
-            if (e.target.checked) next[item.key] = newAddOnEntry(item, known, pickedGrass);
+            if (on) next[item.key] = newAddOnEntry(item, known, pickedGrass);
             else delete next[item.key];
             onChange(next);
           }}
@@ -164,13 +163,12 @@ function OfferedRow({ item, entry, knownAreas, grassChoices, pickedGrass, value,
 
 // A selection the screen can no longer offer (the gate is off, or the server
 // dropped the add-on). It stays visible so a saved estimate does not lose it
-// silently; the rep unchecks it to go on.
+// silently; the rep turns it off to go on.
 function UnavailableRow({ addOnKey, name, enabled, value, onChange }) {
   return (
     <div>
       <div className="mb-1">
-        <Checkbox
-          id={`estimate-areaAddOn-${addOnKey}`}
+        <SwitchRow
           label={name}
           checked
           onChange={() => {
@@ -182,8 +180,8 @@ function UnavailableRow({ addOnKey, name, enabled, value, onChange }) {
       </div>
       <div className={`${PANEL} ${NOTE}`}>
         {enabled
-          ? "This add-on is no longer offered. Uncheck it to calculate."
-          : "Add-on treatments are currently unavailable. Uncheck this one to calculate."}
+          ? "This add-on is no longer offered. Turn it off to calculate."
+          : "Add-on treatments are currently unavailable. Turn this one off to calculate."}
       </div>
     </div>
   );

@@ -54,4 +54,4 @@ async function loadAgentLines(conn, nowDate = new Date()) {
   return late ? [...saved, late] : saved;
 }
 
-module.exports = { PREFIX, loadAgentLines };
+module.exports = { PREFIX, savedLines, loadAgentLines };

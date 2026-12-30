@@ -50,7 +50,7 @@ afterEach(() => {
 describe('ScheduleListView bulk cancel — recurring plan notice', () => {
   it('names the recurring visits and says the plan continues when one is selected', async () => {
     await renderWithRows();
-    const boxes = screen.getAllByRole('checkbox');
+    const boxes = screen.getAllByRole('switch');
     fireEvent.click(boxes[1]); // svc-plan (boxes[0] is select-all)
     fireEvent.click(boxes[2]); // svc-once
     chooseCancel();
@@ -60,7 +60,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('counts a plan-linked booster even though it is not itself recurring', async () => {
     await renderWithRows();
-    const boxes = screen.getAllByRole('checkbox');
+    const boxes = screen.getAllByRole('switch');
     fireEvent.click(boxes[2]); // svc-once
     fireEvent.click(boxes[3]); // svc-boost
     chooseCancel();
@@ -69,7 +69,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('counts a legacy recurring-pattern row with no isRecurring flag', async () => {
     await renderWithRows();
-    const boxes = screen.getAllByRole('checkbox');
+    const boxes = screen.getAllByRole('switch');
     fireEvent.click(boxes[2]); // svc-once
     fireEvent.click(boxes[4]); // svc-legacy
     chooseCancel();
@@ -78,7 +78,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('disables Apply while the list is refreshing', async () => {
     const view = await renderWithRows({ refreshKey: 0 });
-    fireEvent.click(screen.getAllByRole('checkbox')[2]);
+    fireEvent.click(screen.getAllByRole('switch')[2]);
     chooseCancel();
     expect(screen.getByRole('button', { name: 'Cancel visits' })).not.toBeDisabled();
     let release;
@@ -91,7 +91,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('ignores a slower earlier fetch that lands after the save-driven refresh', async () => {
     const view = await renderWithRows({ refreshKey: 0 });
-    fireEvent.click(screen.getAllByRole('checkbox')[2]); // svc-once, one-time
+    fireEvent.click(screen.getAllByRole('switch')[2]); // svc-once, one-time
     chooseCancel();
     const pending = [];
     global.fetch = vi.fn(() => new Promise((resolve) => { pending.push(resolve); }));
@@ -111,7 +111,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('re-reads a selected row when the host bumps refreshKey after an edit', async () => {
     const view = await renderWithRows({ refreshKey: 0 });
-    fireEvent.click(screen.getAllByRole('checkbox')[2]); // svc-once, one-time at select time
+    fireEvent.click(screen.getAllByRole('switch')[2]); // svc-once, one-time at select time
     chooseCancel();
     expect(screen.queryByText(/recurring plan/)).not.toBeInTheDocument();
     // The Edit modal made it recurring; the host page bumps the key.
@@ -122,7 +122,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('drops the saved row from the selection when the save-driven refresh no longer returns it', async () => {
     const view = await renderWithRows({ refreshKey: 0, lastSave: null });
-    const boxes = screen.getAllByRole('checkbox');
+    const boxes = screen.getAllByRole('switch');
     fireEvent.click(boxes[1]); // svc-plan stays selected (other-page semantics)
     fireEvent.click(boxes[2]); // svc-once, then saved out of the window
     expect(screen.getByText('2 selected')).toBeInTheDocument();
@@ -134,7 +134,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('keeps a selected row absent from a generic refresh (no save signal)', async () => {
     const view = await renderWithRows({ refreshKey: 0, lastSave: null });
-    fireEvent.click(screen.getAllByRole('checkbox')[2]); // svc-once
+    fireEvent.click(screen.getAllByRole('switch')[2]); // svc-once
     ROWS = ROWS.filter((r) => r.id !== 'svc-once');
     view.rerender(<ScheduleListView technicians={[]} refreshKey={1} lastSave={null} />);
     await waitFor(() => expect(screen.queryByText('Sam Once')).not.toBeInTheDocument());
@@ -143,7 +143,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('re-verifies the saved row on each save, not only the first', async () => {
     const view = await renderWithRows({ refreshKey: 0, lastSave: null });
-    const boxes = screen.getAllByRole('checkbox');
+    const boxes = screen.getAllByRole('switch');
     fireEvent.click(boxes[1]); // svc-plan
     fireEvent.click(boxes[2]); // svc-once
     // Mark prepaid saves inside the modal: row still on the page → kept.
@@ -158,7 +158,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('still verifies the saved row when a filter fetch supersedes the save-driven refresh', async () => {
     const view = await renderWithRows({ refreshKey: 0, lastSave: null });
-    const boxes = screen.getAllByRole('checkbox');
+    const boxes = screen.getAllByRole('switch');
     fireEvent.click(boxes[1]); // svc-plan
     fireEvent.click(boxes[2]); // svc-once, saved out of the window
     const pending = [];
@@ -178,14 +178,14 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('shows nothing for a selection with no recurring visit', async () => {
     await renderWithRows();
-    fireEvent.click(screen.getAllByRole('checkbox')[2]); // svc-once only
+    fireEvent.click(screen.getAllByRole('switch')[2]); // svc-once only
     chooseCancel();
     expect(screen.queryByText(/recurring plan/)).not.toBeInTheDocument();
   });
 
   it('asks before posting when a recurring visit is in the batch, and posts nothing on decline', async () => {
     await renderWithRows();
-    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    fireEvent.click(screen.getAllByRole('switch')[1]);
     chooseCancel();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel visits' }));
     const dialog = await screen.findByRole('dialog');
@@ -197,7 +197,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('posts a plain (one-row-per-id) cancel when confirmed', async () => {
     await renderWithRows();
-    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    fireEvent.click(screen.getAllByRole('switch')[1]);
     chooseCancel();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel visits' }));
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/bulk-action'))).toBe(false);
@@ -215,7 +215,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('does not submit an old cancellation after a list refresh', async () => {
     const view = await renderWithRows({ refreshKey: 0 });
-    fireEvent.click(screen.getAllByRole('checkbox')[2]);
+    fireEvent.click(screen.getAllByRole('switch')[2]);
     chooseCancel();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel visits' }));
     const dialog = await screen.findByRole('dialog');
@@ -228,7 +228,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
 
   it('also asks before cancelling a one-time visit without the recurring warning', async () => {
     await renderWithRows();
-    fireEvent.click(screen.getAllByRole('checkbox')[2]);
+    fireEvent.click(screen.getAllByRole('switch')[2]);
     chooseCancel();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel visits' }));
     const dialog = await screen.findByRole('dialog');

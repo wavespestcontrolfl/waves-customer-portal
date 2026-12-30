@@ -59,9 +59,9 @@ function searchQuery(product) {
 //     to an anchor (`<a class="price" href="/p-89.html">`) would otherwise feed the
 //     URL's digits to parsePriceText as a bogus $89.
 //   AVAILABILITY — href, because schema.org marks stock state as a text-less
-//     `<link itemprop="availability" href="https://schema.org/OutOfStock">`.
+//     `<link itemprop="availability" href="https://schema.org/OutOfStock">`; alt, for a stock button that is a picture.
 const PRICE_VALUE_ATTRS = ['content', 'value', 'data-price', 'data-price-amount', 'data-product-price-without-tax'];
-const AVAILABILITY_VALUE_ATTRS = ['content', 'href', 'value'];
+const AVAILABILITY_VALUE_ATTRS = ['content', 'href', 'value', 'alt'];
 
 // Read an element's value from `attrs` (in order), falling back to textContent.
 // Pure + node-testable; collectSnapshot inlines the same rule for the browser
@@ -90,7 +90,7 @@ function collectSnapshot(sel) {
   // uses `<link itemprop="availability" href=".../OutOfStock">` with no text.
   // (Inlined — collectSnapshot runs in page.evaluate and can't see Node scope.)
   const PRICE_VALUE_ATTRS = ['content', 'value', 'data-price', 'data-price-amount', 'data-product-price-without-tax'];
-  const AVAILABILITY_VALUE_ATTRS = ['content', 'href', 'value'];
+  const AVAILABILITY_VALUE_ATTRS = ['content', 'href', 'value', 'alt'];
   const readValue = (el, attrs) => {
     if (!el) return '';
     if (el.getAttribute) {
@@ -457,6 +457,7 @@ const vendorIds = (vendor) => ({ vendor_id: vendor.vendor_id || vendor.id, vendo
 
 function makeAdapter(config) {
   const timeout = config.timeout || DEFAULT_TIMEOUT;
+  const tidySnapshot = config.tidySnapshot || ((snapshot) => snapshot); // a store's own clean-up of what was read
 
   // Open ONE product URL, snapshot it, and shape a candidate (or null if no usable
   // priced offer at the target size). domcontentloaded (NOT networkidle — ad chatter
@@ -479,8 +480,7 @@ function makeAdapter(config) {
       variantRows: config.variantRows, // capture DOM size rows (Forestry Distributing)
       sizeHintSelector: config.sizeHintSelector, // spec-table pack size when the title omits it (DIY Pest)
     };
-    const snapshot = await page.evaluate(collectSnapshot, sel);
-    applySizeHint(snapshot);
+    const snapshot = applySizeHint(tidySnapshot(await page.evaluate(collectSnapshot, sel)));
 
     // Size-aware JSON-LD first; DOM fallback only when JSON-LD carried no offers
     // (offerFromSnapshot enforces the size gate so a default variant can't be
@@ -567,7 +567,7 @@ function makeAdapter(config) {
     // page carries related-product links that are not search results).
     if (config.searchMayLandOnProduct && typeof page.url === 'function') {
       const here = page.url();
-      if (landedOnProductUrl(here, searchUrl)) return { landedUrl: here, links: [] };
+      if ((config.isProductUrl || landedOnProductUrl)(here, searchUrl)) return { landedUrl: here, links: [] };
     }
     // OPT-IN wait: only adapters whose results are injected by a client-side widget set
     // searchWaitMs (DoMyOwn's Reflektion search). For server-rendered adapters the
@@ -679,5 +679,5 @@ function makeAdapter(config) {
 
 module.exports = {
   makeAdapter, vendorIds, candidateTier, CANDIDATE_TIER, collectSnapshot, applySizeHint, firstProductLink, rankedMatchingLinks, selectSearchCandidates, bestMatchingLink, searchTokens,
-  searchQuery, targetOzOf, isBotCheckSignals, landedOnProductUrl, shortSearchQuery, BOT_CHECK_BREAKER_LIMIT, priceValue, availabilityValue, PRICE_VALUE_ATTRS, AVAILABILITY_VALUE_ATTRS, DEFAULT_TIMEOUT,
+  searchQuery, targetOzOf, readBotCheckSignals, isBotCheckSignals, landedOnProductUrl, shortSearchQuery, BOT_CHECK_BREAKER_LIMIT, priceValue, availabilityValue, PRICE_VALUE_ATTRS, AVAILABILITY_VALUE_ATTRS, DEFAULT_TIMEOUT,
 };

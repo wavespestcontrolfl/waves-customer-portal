@@ -18,6 +18,7 @@ const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 const { quantityToOz } = require('./extract');
 const { isUnavailable } = require('./compare');
 const { keepPrices } = require('./keep-prices');
+const { recordRun } = require('./scan-runs');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { invoiceSpendByProduct } = require('./invoice-check');
 const { genericsToScan } = require('./generic-check');
@@ -52,12 +53,15 @@ function scheduledRun(now = new Date()) {
   return { day, monday: etParts(day).dayOfWeek === 1, tellBrokenQuotes: require('./quote-alert').tellBrokenQuotes, searchShopping };
 }
 
-// Everything we bought from SiteOne and its approved generics, looked up on Google Shopping (shopping.js).
+// Everything we bought from SiteOne and its approved generics, looked up on Google Shopping (shopping.js). Last, so they only
+// take the searches that are left: products we do not carry with the same ingredients (new-products.js).
 async function searchShopping(db, generics) {
   const { runShopping, MAX_SEARCHES } = require('./shopping');
   const siteone = await vendorByName(db, 'SiteOne');
   const bought = await selectScanProducts(db, { limit: MAX_SEARCHES, siteoneId: siteone.id });
-  return runShopping([...generics, ...bought.map(({ product }) => product)], { conn: db });
+  const loadSpend = async () => rankingSpendByProduct(db, await db('products_catalog').where('active', true).pluck('id'));
+  const newOnes = await require('./new-products').toLookUp(loadSpend, { conn: db });
+  return runShopping([...generics, ...bought.map(({ product }) => product), ...newOnes], { conn: db });
 }
 
 // Every day checks the ten products we spend most on, and a share of the others: over four days, all of them, or
@@ -379,20 +383,17 @@ function opportunityToMatch(product, scan) {
 // — so a 0-opportunity run is explainable ("DoMyOwn matched 3, none cheaper" vs
 // "Solutions matched 0 — search isn't resolving" vs "Keystone blocked").
 function tallyBreakdown(results) {
+  const scans = (results || []).filter((r) => r && !r.error).map((r) => ({ verified: [], otherPacks: [], skipped: [], ...r.scan }));
   const vendors = {};
-  let productsMatched = 0;
-  let verifiedTotal = 0;
-  const bump = (name) => { vendors[name] = vendors[name] || { verified: 0, skipped: {} }; return vendors[name]; };
-  for (const r of results || []) {
-    if (!r || r.error) continue;
-    const scan = r.scan || {};
-    const verified = scan.verified || [];
-    const skipped = scan.skipped || [];
-    if (verified.length) productsMatched += 1;
-    for (const v of verified) { bump(v.vendor || 'unknown').verified += 1; verifiedTotal += 1; }
-    for (const s of skipped) { const b = bump(s.vendor || 'unknown'); b.skipped[s.reason] = (b.skipped[s.reason] || 0) + 1; }
-  }
-  return { vendors, productsMatched, verifiedTotal };
+  const of = ({ vendor = 'unknown' }) => { vendors[vendor] ||= { verified: 0, skipped: {} }; return vendors[vendor]; };
+  const add = (tally, key) => { tally[key] = (tally[key] || 0) + 1; };
+  scans.flatMap((scan) => scan.verified).forEach((v) => add(of(v), 'verified'));
+  // A product with no size of its own has its first pack in both lists: one offer, one price.
+  const isListed = (scan, pack) => scan.verified.some((v) => v.source_url === pack.source_url && v.quantity === pack.quantity);
+  scans.flatMap((scan) => scan.otherPacks.filter((pack) => !isListed(scan, pack))).forEach((p) => add(of(p), 'otherPacks'));
+  scans.flatMap((scan) => scan.skipped).forEach((s) => add(of(s).skipped, s.reason));
+  const matched = scans.filter((scan) => scan.verified.length);
+  return { vendors, productsMatched: matched.length, verifiedTotal: matched.reduce((sum, scan) => sum + scan.verified.length, 0) };
 }
 
 // Heuristic: did the batch fail because the headless browser isn't available in this
@@ -598,6 +599,7 @@ async function noteAlone(db, opts) {
 async function whatWasFound(db, results, opts) {
   const { productsMatched, verifiedTotal, vendors: vendorBreakdown } = tallyBreakdown(results);
   const pricesKept = await (opts.keepPrices || keepPrices)(results, { conn: db });
+  await (opts.recordRun || recordRun)(vendorBreakdown, { conn: db });
   await opts.searchShopping?.(db, results.map(({ product }) => product).filter((product) => product?.isGeneric));
   return { productsMatched, verifiedTotal, vendorBreakdown, pricesKept };
 }

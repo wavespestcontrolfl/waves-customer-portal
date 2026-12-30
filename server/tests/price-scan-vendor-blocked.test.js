@@ -91,7 +91,7 @@ describe('veseris adapter opts in; the others do not', () => {
     expect(veseris.config.shortQueryFallback).toBe(true);
     expect(domyown.config.searchMayLandOnProduct).toBeFalsy();
     expect(domyown.config.shortQueryFallback).toBeFalsy();
-    expect(keystone.config.shortQueryFallback).toBeFalsy();
+    expect(keystone.config.shortQueryFallback).toBe(true);
   });
 });
 

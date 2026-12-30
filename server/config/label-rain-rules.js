@@ -15,6 +15,8 @@
 //   dryWarnOnly    the same dry time, read in the label audit of 2026-12-26 (owner: "these are only warnings for the
 //                  tech"). The spray check and the storm alert read it as dryBeforeRain; auto-dispatch
 //                  (dry-time.js) does not, so it never changes a visit's start time.
+//   barkDry        the dry time a label asks for its bark (trunk) sprays only (TriStar, owner 2026-12-30). The job does not say
+//                  how the product goes on, so the line names bark sprays and stays a caution. Auto-dispatch does not read it.
 //   waterIn        rain or irrigation after the application helps (granules, root-zone products). No
 //                  rain check.
 //   heat           a label temperature line (owner 2026-10-29, plan page "Spray Weather Warnings",
@@ -500,6 +502,17 @@ const LABEL_RAIN_RULES = Object.freeze({
   '53883-343': { product: 'Strobe 50WG', label: '053883-00343-20140624.pdf', wind: { mph: 15, page: 8, quote: 'Do not apply when winds are greater than 10-15 mph to avoid drift or wind skips.' } },
   '53883-363': { product: 'Quali-Pro PPZ 14.3', label: '053883-00363-20230822.pdf', wind: { mph: 15, page: 6, quote: 'DO NOT apply at wind speeds greater than 15 mph.' } },
   '100-1543': { product: 'Mainspring GNL', label: '000100-01543-20230927.pdf', wind: { mph: 15, page: 10, quote: 'DO NOT apply when wind speeds exceed 15 mph at the application site.' } },
+  '100-1534': {
+    product: 'Velista',
+    label: '000100-01534-20240418.pdf',
+    dryWarnOnly: { hours: 48, page: 5, quote: 'Runoff of this product will be reduced by avoiding applications when rainfall is forecasted to occur within 48 hours.' },
+  },
+  // Its 10 mph line is for aircraft only, so it is not a wind line here.
+  '8033-106': {
+    product: 'TriStar 8.5 SL',
+    label: '008033-00106-20241210.pdf',
+    barkDry: { hours: 12, page: 13, quote: 'Do not apply to wet bark, or during rainfall, or if rain is expected within 12 hours after application.' },
+  },
   '2724-496': {
     product: 'Extinguish Plus',
     label: '002724-00496-20240313.pdf',
@@ -548,6 +561,7 @@ const SAME_REGISTRATION = Object.freeze({
   '432-1514': '101563-143', // Suspend PolyZone
   '432-1591': '101563-196', // Tetrino
   '279-3612': '101563-363', // Scion
+  '8033-106-1001': '8033-106', // TriStar 8.5 SL, the number on the Cleary jug and in the catalog
   '101563-36': '432-1217', // Topchoice: Envu's 101563-36 label prints the same wind sentence
 });
 

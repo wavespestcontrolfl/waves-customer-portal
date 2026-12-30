@@ -44,6 +44,7 @@ describe('buildChannelAttribution', () => {
     const g = buildChannelAttribution(completed, { google_ads: 100 }).sources.find((s) => s.sourceKey === 'google_ads');
     expect(g.customers).toBe(2);
     expect(g.planCustomers).toBe(1);
+    expect(g.planGrossProfit).toBe(120); // what c1's finished visits made, never c2's
   });
 
   test('recurring row with no projection falls back to realized GP', () => {

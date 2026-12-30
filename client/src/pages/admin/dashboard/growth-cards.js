@@ -33,11 +33,20 @@ function profitByChannel(channels) {
   };
 }
 
-function valueByChannel(channels, { blendedLtv: ltv, blendedLtvCac: times }) {
+const dollars = (n) => `$${Number(n).toFixed(Number.isInteger(Number(n)) ? 0 : 2)}`;
+
+// The headline is a forecast, so the money that is already in stands under it, and what the ads alone won.
+function backSoFar({ backSoFar: back, adSpend, adPlanCustomers: won }) {
+  const ads = adSpend > 0 && `Ads alone: ${money(adSpend)} spent, ${won > 0 ? `${won} plan ${won === 1 ? "customer" : "customers"}` : "no plan customer"}.`;
+  return ["Forecast.", back != null && `${dollars(back)} so far.`, ads].filter(Boolean).join(" ");
+}
+
+function valueByChannel(channels, headline) {
+  const back = headline.blendedLtv == null ? null : headline.blendedLtvCac;
   const each = (c) => c.planLifetimeValue / plans(c);
   const rows = channels.filter((c) => plans(c) >= FEW && c.planLifetimeValue != null).sort((a, b) => each(b) - each(a));
   return {
-    name: "LTV", say: ltv == null ? "No paid customers yet" : `A paid customer is worth ${money(ltv)}${times == null ? "" : `, ${times}x the cost`}`, sub: "First-year profit per plan customer, last 90 days",
+    name: "LTV", say: back == null ? "No paid customers yet" : `$1 of marketing should bring back ${dollars(back)} in a year`, sub: back == null ? "First-year profit per plan customer, last 90 days" : backSoFar(headline),
     rows: rows.map((c) => channelRow(c, each(c), money(each(c)))), note: channelsLeftOut(channels),
   };
 }

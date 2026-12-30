@@ -114,3 +114,17 @@ describe('SAM.gov files', () => {
     expect(await nameFiles([ID], [], jest.fn().mockRejectedValue(new Error('down')))).toEqual([]);
   });
 });
+
+describe('a file from SAM.gov', () => {
+  const { downloadFile } = require('../services/bid-desk/sam-files');
+  afterEach(() => jest.restoreAllMocks());
+  test('that never says its size is stopped once it is over the limit, not read to the end', async () => {
+    let sent = 0;
+    const body = () => new ReadableStream({ pull(stream) { sent += 1; if (sent > 100) stream.close(); else stream.enqueue(new Uint8Array(10)); } });
+    jest.spyOn(global, 'fetch').mockImplementation(async () => new Response(body()));
+    await expect(downloadFile('a'.repeat(32), 50)).rejects.toThrow('over the size limit');
+    expect(sent).toBeLessThan(20);
+    sent = 98;
+    expect(await downloadFile('a'.repeat(32), 50)).toHaveLength(20);
+  });
+});
