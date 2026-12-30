@@ -18,9 +18,9 @@ const EARLY_DAYS = 3;
 const LATE_DAYS = 6;
 // A receipt that came by email and the same charge from the bank, both booked.
 const SAME_CHARGE_DAYS = 4;
-// How long after its due day a subscription with no new charge still counts, and how long after that it is worth showing.
-const WAIT_DAYS = 7;
-const STOPPED_DAYS = 45;
+// Days past its due day: until here a subscription with no new charge still counts, then it shows as not charged again, then it is gone.
+const WAIT_DAYS = 4;
+const GONE_DAYS = 7;
 // Google One's storage plans and part-month upgrades cost less than any AI plan it sells.
 const LEAST_PLAN = 15;
 // Tax moves a price by less than this; another plan moves it by more.
@@ -172,7 +172,7 @@ async function list({ now = new Date(), conn = db } = {}) {
     .sort((a, b) => a.name.localeCompare(b.name) || a.due.localeCompare(b.due));
   return {
     subscriptions: rows.filter((r) => r.state !== 'stopped'),
-    stopped: rows.filter((r) => r.state === 'stopped' && diffDateOnlyDays(r.last, today) <= STOPPED_DAYS),
+    stopped: rows.filter((r) => r.state === 'stopped' && diffDateOnlyDays(r.due, today) <= GONE_DAYS),
     other: otherRows(charges, today),
     api,
   };

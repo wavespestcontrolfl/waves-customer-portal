@@ -87,10 +87,12 @@ postgres('AI subscriptions (PostgreSQL)', () => {
   test('a late charge is due, then the plan leaves the list', async () => {
     await book('2035-05-18', 'GOOGLE*ONE 04M', 250);
     expect((await read()).subscriptions).toMatchObject([{ company: 'gemini', due: '2035-06-18', state: 'due' }]);
-    const later = await read(new Date('2035-06-26T15:00:00Z'));
+    expect((await read(new Date('2035-06-22T15:00:00Z'))).subscriptions).toHaveLength(1);
+    const later = await read(new Date('2035-06-23T15:00:00Z'));
     expect(later.subscriptions).toEqual([]);
     expect(later.stopped).toMatchObject([{ last: '2035-05-18' }]);
-    expect((await read(new Date('2035-07-20T15:00:00Z'))).stopped).toEqual([]);
+    expect((await read(new Date('2035-06-25T15:00:00Z'))).stopped).toHaveLength(1);
+    expect((await read(new Date('2035-06-26T15:00:00Z'))).stopped).toEqual([]);
   });
 
   test('credit, API top-ups and storage are not plans, and are added up over 30 days', async () => {
