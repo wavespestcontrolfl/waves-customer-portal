@@ -1934,22 +1934,14 @@ function initScheduledJobs() {
           logger.error(`[geocoder] service-location backstop failed (${err.code || 'service_sweep_error'}): ${err.message}`);
         }
         // County-roll pins: runs after the existing sweeps, and a
-        // customer sweep failure must not suppress it. It never throws; while GATE_GEOCODE_REVIEW is off it does nothing.
+        // customer sweep failure must not suppress it. It never throws; its gates are named in the module.
         let customerSweepError = null;
         try {
           await sweepUngeocodedCustomers();
         } catch (err) {
           customerSweepError = err;
         }
-        await require('./geocoder-county-fallback').sweepCountyFallback();
-        // Free public-record facts (sizes, floors, year built...) for homes not checked yet or due again, 40 a run. Last, so
-        // a home pinned above is read in the same run. Does nothing while GATE_COUNTY_HOME_FACTS is off.
-        try {
-          const facts = await require('./property-county-facts').sweepCountyFacts();
-          if (facts.checked) logger.info(`[county-facts] checked=${facts.checked} matched=${facts.matched} partial=${facts.partial} no_match=${facts.no_match} no_answer=${facts.outages}`);
-        } catch (err) {
-          logger.error(`[county-facts] pass failed (${err.code || err.name})`);
-        }
+        await require('./geocoder-county-fallback').runCountyPasses();
         if (customerSweepError) throw customerSweepError;
       });
     } catch (err) {
