@@ -7071,7 +7071,6 @@ function CustomerProfileProperty({
   onCustomerMutation,
   prefs,
   awayWatchEnabled,
-  countyHomes,
 }) {
   const [loadedProperties, setLoadedProperties] = useState([]);
   useEffect(() => {
@@ -7094,9 +7093,7 @@ function CustomerProfileProperty({
   return (
     <div className="c360-details-content">
       <div className="c360-property-grid grid grid-cols-2 gap-5">
-        {" "}
         <div>
-          {" "}
           {propertyFacts.length > 0 && <SectionTitle>Property Details</SectionTitle>}
           {propertyFacts.map(([label, val]) => (
             <div key={label} className="flex justify-between py-1 text-14 border-b border-hairline border-zinc-200">
@@ -7104,7 +7101,7 @@ function CustomerProfileProperty({
               <span className="text-zinc-900 u-nums">{val}</span>
             </div>
           ))}
-          <HomePublicRecord homes={countyHomes} onFile={{ lot: c.property?.lotSqft, pool: prefs.has_pool }} SectionTitle={SectionTitle} />
+          <HomePublicRecord homes={c.property?.countyHomes} onFile={{ lot: c.property?.lotSqft, pool: prefs.has_pool }} SectionTitle={SectionTitle} />
         </div>{" "}
         <div>
           {" "}
@@ -10031,7 +10028,6 @@ export default function Customer360ProfileV2({
         onCustomerMutation={onCustomerMutation}
         prefs={prefs}
         awayWatchEnabled={!!data?.awayWatchEnabled}
-        countyHomes={data?.countyHomes}
       />
     ),
     compliance: (

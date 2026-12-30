@@ -117,8 +117,8 @@ describe('customerHomeFacts', () => {
   });
   test('a technician gets the main home only: the other addresses on the account are office only', () => {
     const { techSafe360Payload } = require('../routes/admin-customers')._private;
-    expect(techSafe360Payload({ customer: {}, countyHomes: [{ isPrimary: true, propertyId: 'p1' }, { isPrimary: false, propertyId: 'p2' }] }).countyHomes)
-      .toEqual([{ isPrimary: true, propertyId: 'p1' }]);
+    expect(techSafe360Payload({ customer: { property: { type: 'x', countyHomes: [{ isPrimary: true, propertyId: 'p1' }, { isPrimary: false, propertyId: 'p2' }] } } }).customer.property)
+      .toEqual({ type: 'x', countyHomes: [{ isPrimary: true, propertyId: 'p1' }] });
   });
 });
 

@@ -327,14 +327,18 @@ async function customerScheduledHistory(dbConn, customerId, { today = etDateStri
   return focus ? [...rows, focus] : rows;
 }
 
+// Every other address on the account is office only (GET /:id/properties), so a technician gets the main home's facts.
+function techSafeProperty(property) {
+  if (!property?.countyHomes) return {};
+  return { property: { ...property, countyHomes: property.countyHomes.filter((home) => home.isPrimary) } };
+}
+
 function techSafe360Payload(payload, { technicianId = null } = {}) {
   const { collectStoredAccessCodes, redactFreeTextAccessCodes } = require('../services/technician-visit-scope');
   const knownCodes = collectStoredAccessCodes(payload.preferences, payload.customer);
   const out = { ...payload };
   for (const key of TECH_360_STRIPPED_KEYS) delete out[key];
-  // Every other address on the account is office only (GET /:id/properties), so a technician gets the main home's facts.
-  out.countyHomes = (payload.countyHomes || []).filter((home) => home.isPrimary);
-  out.customer = { ...payload.customer };
+  out.customer = { ...payload.customer, ...techSafeProperty(payload.customer?.property) };
   for (const field of TECH_360_STRIPPED_CUSTOMER_FIELDS) delete out.customer[field];
   // Away Watch (GATE_AWAY_WATCH): the leave and back days say when a home stands empty. The assigned visit's job card
   // carries what the tech needs ("member away until ..."), so the 360 view never shows the window to a technician.
