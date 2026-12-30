@@ -105,6 +105,18 @@ describe('a product of the program, opened', () => {
     expect(worksOn).toContain('Twospotted spider mites');
   });
 
+  test('a tree product found keeps its label limits, and its most is not rounded up', () => {
+    const found = programByMonth().services.find(({ key }) => key === 'trees').visits.flatMap(({ sections }) => sections.flatMap(({ title, rows: all }) => (/If found/.test(title) ? all : [])));
+    const first = (name, see) => found.find((row) => row.name === name && row.note === see);
+    expect(first('Merit 2F', 'Borers').limits).toContain('A year, per 1,000 sq ft: 0.59 fl oz at most. Lawn imidacloprid counts');
+    const tristar = first('TriStar 8.5 SL', 'Whitefly');
+    expect(tristar.value).toBe('0.085 to 0.165 fl oz');
+    expect(tristar.limits).toEqual(['Mix per 1,000 sq ft: 3.5 gal at most', 'A year, per 1,000 sq ft: 2.12 fl oz at most', 'At most 4 sprays a year, 7 days apart']);
+    expect(first('TriTek 1%', 'Mites').value).toBe('1.28 fl oz');
+    expect(first('Reliant Systemic Fungicide', 'Root rot on file').value).toBe('0.33 to 0.66 fl oz');
+    for (const row of found.filter(({ name }) => !/Manganese/.test(name))) expect(row.limits).not.toEqual([]);
+  });
+
   test('a soil drench on a tree has no tank, and a product not on the visit is refused', async () => {
     const month = programByMonth().services.find(({ key }) => key === 'trees').visits.find(({ sections }) => sections.some(({ rows: all }) => all.some(({ name }) => name === 'Merit 2F')));
     expect((await programProduct({ service: 'trees', visit: month.key, name: 'Merit 2F' })).pairs).toEqual([]);

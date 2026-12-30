@@ -104,7 +104,9 @@ function monthPlan({ fieldGuide }) {
   const row = (key, note) => ({ name: named(key).name, picture: pictureOf(key), note, rates: named(key).mixRates, how: HOW[key] || [], stop: STOP[key] || [] });
   return {
     spread: keys.filter((key) => SPREAD[key]).map((key) => row(key, SPREAD[key])),
-    finds: findsOf(keys, new Map()).map(({ see, key, rates, how, stop }) => ({ ...row(key, see), rates, how, stop })),
+    // `most` is the year's and the area's ceiling; `limit` is what the label says of these rates.
+    finds: findsOf(keys, new Map()).map(({ see, key, rates, how, stop, most }) => ({ ...row(key, see), rates, how, stop, most,
+      limit: named(key).mixRates.filter(({ where }) => rates.some((rate) => rate.where === where)).map(({ limit }) => limit) })),
   };
 }
 

@@ -77,16 +77,24 @@ function lawnMonth(month) {
 }
 
 // Trees and shrubs. A dose by the size of the plant has no one amount: its own words are inside.
+// The amount is the guide's own, never rounded up past the most a label allows. A third of an ounce is cut to two places.
+const exact = (amount) => (Number(amount?.toFixed(4)) === amount ? amount : Math.floor(amount * 100) / 100);
 const BY_AREA = /^([\d.]+)(?:, [\d.]+)* or ([\d.]+) lb per 1,000 sq ft/;
 function treeRow({ name, picture, note, rates, how, stop, limits }) {
   const spray = rates.find(({ perGallon }) => perGallon)?.perGallon;
   const doses = rates.map(({ dose }) => dose).filter(Boolean);
   const [, low, high] = doses[0]?.match(BY_AREA) || [];
-  const value = spray ? range(Number(spray.amount.toPrecision(2)), spray.amountMax && Number(spray.amountMax.toPrecision(2)), spray.unit) : low && range(low, high, 'lb');
+  const value = spray ? range(exact(spray.amount), spray.amountMax && exact(spray.amountMax), spray.unit) : low && range(low, high, 'lb');
   return { name, picture, note: low ? `${note}, per 1,000 sq ft` : note, value: value || 'By size', amount: rulesOf(...doses), how, stop, limits };
 }
+// The ceilings first; a label line that gives the same number is not said twice.
+const treeLimits = ({ most, limit }) => [
+  ...most.map(([what, amount, also]) => `${what}: ${amount} at most${also ? `. ${also}` : ''}`),
+  ...new Set(rulesOf(...limit).filter((rule) => !most.some(([, amount]) => rule.includes(amount)))),
+];
 function treeMonth(step) {
-  const { spread, finds } = monthPlan(step);
+  const { spread, finds: found } = monthPlan(step);
+  const finds = found.map((find) => ({ ...find, limits: treeLimits(find) }));
   return { key: step.month, sections: filled([
     { title: 'If due', rows: spread.map((row) => treeRow({ ...row, limits: rulesOf(...row.rates.map(({ limit }) => limit)) })) },
     { title: 'If found, per gallon', rows: finds.filter(({ rates }) => rates.some(({ perGallon }) => perGallon)).map(treeRow) },
