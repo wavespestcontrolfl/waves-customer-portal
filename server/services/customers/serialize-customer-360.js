@@ -195,6 +195,7 @@ function buildCustomer360Payload({ c, currentYear, sources, deps }) {
     tags: sources.tags.map((t) => t.tag),
     ...(AwayWatch.awayWatchOpenFor(c) ? { awayWatchEnabled: true } : {}),
     interactions: sources.interactions,
+    countyHomes: sources.countyHomes,
     preferences: AwayWatch.awayWatchFieldsFor(c, sources.prefs),
     services: sources.services,
     payments: sources.payments,

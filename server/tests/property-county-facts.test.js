@@ -20,7 +20,7 @@ const { lookupWaterGisByParcel } = require('../services/property-lookup/swfwmd-w
 const { findSyncedPoolPermit } = require('../services/property-lookup/manatee-permit-sync');
 const { fetchStarterFootprint } = require('../services/exclusion-starter-footprint');
 const { addressKey } = require('../services/customer-properties');
-const { collectCountyFacts, savedCountyFacts, sweepCountyFacts } = require('../services/property-county-facts');
+const { collectCountyFacts, savedCountyFacts, customerHomeFacts, sweepCountyFacts } = require('../services/property-county-facts');
 
 const NOW = new Date('2026-12-30T12:00:00Z');
 const home = (over = {}) => {
@@ -97,6 +97,28 @@ describe('savedCountyFacts', () => {
     expect(savedCountyFacts(saved({ status: 'no_match' }))).toBeNull();
     process.env.GATE_COUNTY_HOME_FACTS = '';
     expect(savedCountyFacts(saved())).toBeNull();
+  });
+});
+
+describe('customerHomeFacts', () => {
+  const rows = [
+    { ...home({ county_facts: { status: 'matched', addressKey: home().address_key, homeSqft: 2010, county: 'Manatee', checkedAt: 'x' } }), is_primary: true },
+    { ...home({ id: 'p2', address_line1: '9 New Road' }), is_primary: false },
+  ];
+  const conn = jest.fn(() => { const chain = { where: () => chain, orderBy: () => chain, select: async () => rows }; return chain; });
+  test('gives each home its shown facts and nothing else, and reads nothing while the switch is off', async () => {
+    expect(await customerHomeFacts('c1', conn)).toEqual([
+      { propertyId: 'p1', isPrimary: true, address: '104 Sample Way', homeSqft: 2010 }, { propertyId: 'p2', isPrimary: false, address: '9 New Road' },
+    ]);
+    process.env.GATE_COUNTY_HOME_FACTS = '';
+    conn.mockClear();
+    expect(await customerHomeFacts('c1', conn)).toEqual([]);
+    expect(conn).not.toHaveBeenCalled();
+  });
+  test('a technician gets the main home only: the other addresses on the account are office only', () => {
+    const { techSafe360Payload } = require('../routes/admin-customers')._private;
+    expect(techSafe360Payload({ customer: {}, countyHomes: [{ isPrimary: true, propertyId: 'p1' }, { isPrimary: false, propertyId: 'p2' }] }).countyHomes)
+      .toEqual([{ isPrimary: true, propertyId: 'p1' }]);
   });
 });
 
