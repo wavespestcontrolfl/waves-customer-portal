@@ -114,7 +114,8 @@ it("lists the documents and links an estimate to its proposal", async () => {
       estimate: linked ? { id: "e1", slug: "EST-1001", name: "Fixture Build Co", status: "draft", proposal_path: "/admin/estimates/e1/proposal" } : null,
       documents: [{ id: "a1", name: "bid-form.pdf", size: 2048, email_id: "m1", email_subject: "Invite", gmail_attachment_id: "g1" }],
     })),
-    "GET /admin/bid-desk/estimates?q=EST-1001": () => reply({ estimates: [{ id: "e1", slug: "EST-1001", name: "Fixture Build Co", proposal_path: "/admin/estimates/e1/proposal" }] }),
+    "GET /admin/bid-desk/estimates?q=EST-1001&limit=100&page=1": () => reply({ estimates: [{ id: "e0", slug: "EST-10010", name: "Other Fixture" }], total: 101 }),
+    "GET /admin/bid-desk/estimates?q=EST-1001&limit=100&page=2": () => reply({ estimates: [{ id: "e1", slug: "EST-1001", name: "Fixture Build Co", proposal_path: "/admin/estimates/e1/proposal" }], total: 101 }),
     "PATCH /admin/bid-desk/b1": (options) => { linked = true; return link(options); },
   });
   renderPage();
@@ -123,8 +124,10 @@ it("lists the documents and links an estimate to its proposal", async () => {
   expect(screen.getByRole("button", { name: "Download bid-form.pdf" })).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText("Estimate number or customer"), { target: { value: "EST-1001" } });
-  fireEvent.click(screen.getByRole("button", { name: "Search" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Link" }));
+  await screen.findByText("EST-10010 · Other Fixture");
+  fireEvent.click(screen.getByRole("button", { name: "Load" }));
+  await screen.findByText("EST-1001 · Fixture Build Co");
+  fireEvent.click(screen.getAllByRole("button", { name: "Link" })[1]);
   await waitFor(() => expect(link).toHaveBeenCalled());
   expect(link.mock.calls[0][0].body).toEqual({ estimateId: "e1", expected_updated_at: "2026-10-02T12:00:00.000Z" });
   const open = await screen.findByRole("link", { name: "Open proposal" });

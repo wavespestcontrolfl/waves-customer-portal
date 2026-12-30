@@ -63,7 +63,7 @@ function useDrop({ selectedJobId, refreshTechs }) {
 
 // What is said above the map. It comes and goes between drags only.
 function BoardLines({ board, arrivals, storms, dropped: { dragging, said } }) {
-  const late = useBetweenDrags(useLasting(board.boardStatus !== "live", LATE_MS), dragging);
+  const late = useBetweenDrags(useLasting(!board.loading && board.boardStatus !== "live", LATE_MS), dragging);
   const unread = useBetweenDrags(arrivals.failed, dragging);
   const unwarned = useBetweenDrags(storms.failed, dragging);
   const warned = useBetweenDrags(storms.lines.join("\n"), dragging);
@@ -93,9 +93,10 @@ function BoardParts({ board, routes, roads, arrivals, shown, onShow, dropped, wi
           <DispatchMap routes={one ? [one] : routes} roads={roads} storms={storms.areas} done={done} loose={loose} shown={shown} gestureHandling={wide ? "auto" : "greedy"}
             onOpenTech={onShow} onOpenJob={setSelectedJobId} drag={wide && !one ? { start, end, drop } : undefined} />
         </Card>
-        {one
+        {board.loading && <ActionFeedback>Loading</ActionFeedback>}
+        {!board.loading && (one
           ? <TechnicianSheet key={shown} route={one} onOpenJob={setSelectedJobId} onAbsenceChanged={refreshTechs} />
-          : <BoardRoster routes={routes} jobs={jobs} jobsById={jobsById} dragging={dragging} onOpenTech={onShow} onOpenJob={setSelectedJobId} />}
+          : <BoardRoster routes={routes} jobs={jobs} jobsById={jobsById} dragging={dragging} onOpenTech={onShow} onOpenJob={setSelectedJobId} />)}
       </div>
       <JobDrawer jobId={selectedJobId} onClose={() => setSelectedJobId(null)} refetchSignal={saved} />
     </>
@@ -109,7 +110,7 @@ function BoardNotRead({ board }) {
     await board.refreshTechs();
     setAsking(false);
   };
-  if (board.loading || asking) return <ActionFeedback>Loading</ActionFeedback>;
+  if (asking) return <ActionFeedback>Loading</ActionFeedback>;
   return <ActionFeedback error onRetry={again}>The board did not load.</ActionFeedback>;
 }
 
@@ -135,7 +136,8 @@ export default function DispatchBoardPage({ renderHubHeader }) {
   return (
     <UiSurface density="comfortable" className="flex min-h-full flex-1 flex-col text-14 text-zinc-900 pb-36 md:pb-6">
       {renderHubHeader(routes.length ? views : {})}
-      {board.loading || board.error
+      {/* The map opens with the page, before the routes are known. */}
+      {board.error && !board.loading
         ? <BoardNotRead board={board} />
         : <BoardParts board={board} routes={routes} roads={roads} arrivals={arrivals} shown={shown} onShow={show} dropped={dropped} wide={wide} />}
     </UiSurface>

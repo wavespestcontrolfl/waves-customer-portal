@@ -133,8 +133,8 @@ function NoReplyNote({ email }) {
   return email.no_reply && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary"><Clock size={14} aria-hidden />Sent {timeAgo(email.received_at)}. No reply yet</span>;
 }
 
-// Who the row is about: the sender, or who we wrote to when it waits for their answer.
-const rowName = (email) => (email.no_reply ? `To: ${email.to_address}` : email.from_name || email.from_address);
+// Who the row is about: the sender, or who we wrote to.
+const rowName = (email) => (email.to_address && (email.no_reply || wentOut(email)) ? `To: ${email.to_address}` : email.from_name || email.from_address);
 
 function StarButton({ email, mailbox, className }) {
   const { handleStar, pendingAction } = mailbox;

@@ -5,7 +5,7 @@ const source = fs.readFileSync(path.join(__dirname, '../routes/admin-leads.js'),
 
 describe('admin leads source evidence contract', () => {
   test('list and detail both add the same source_evidence and quote path presentation', () => {
-    expect(source).toMatch(/leads:\s*withSourceEvidence\(await withQuotePath\(await withServiceDisplay\(leads\)\)\)/);
+    expect(source).toMatch(/leads:\s*withSourceEvidence\(await withQuotePath\(await withServiceDisplay\(await withLastCalled\(db, leads\)\)\)\)/);
     expect(source).toMatch(/lead:\s*withSourceEvidence\(await withQuotePath\(await withServiceDisplay\(\[lead\]\)\)\)\[0\]/);
   });
 

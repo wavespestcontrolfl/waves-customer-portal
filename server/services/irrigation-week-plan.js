@@ -24,9 +24,10 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const WATERING_COPY = require('../../shared/watering-copy.json');
-const { buildWeekPlan, defaultEventMinutes, HEAD_LABELS, normalizeRuntimeInputs, WEEK_PLAN_CONSTANTS } = require('@waves/irrigation-runtime');
+const { defaultEventMinutes, HEAD_LABELS, normalizeRuntimeInputs, WEEK_PLAN_CONSTANTS } = require('@waves/irrigation-runtime');
 const { resolveRateTable, ratesForTable, rateTableInputs } = require('./irrigation-rates');
 const { waterSavedForDecision, waterSavedSentence } = require('./irrigation-water-saved');
+const { countTreatment, priorEventsWithTreatment, buildPlanWithTreatment, treatmentKeys, treatmentCard, countedVisit } = require('./irrigation-treatment-watering');
 const { queuedRowInFlight, QUEUED_IN_FLIGHT_MS, ABORTED_BEFORE_DISPATCH } = require('./email-template-library');
 const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const { wateringTimeLine } = require('./lawn-watering-time-line');
@@ -138,7 +139,7 @@ function decideWeekPlan({
   // the block is computed from this decision's inputs. A replay passes the snapshot's stored
   // block (or null for a row without one), so a lawn-size edit never re-decides it.
   waterSaved = undefined,
-  now = new Date(),
+  treatmentWatering, now = new Date(),
 } = {}) {
   const table = resolveRateTable(rateTable);
   const restriction = currentRestrictionPolicy(now, { county, horizonEnd: planWeekEnd });
@@ -180,10 +181,11 @@ function decideWeekPlan({
       ? Math.max(0, Math.round((Number(priorWeekPrescribedInches) - priorWeekSkippedRunInches) * 100) / 100)
       : Number(priorWeekPrescribedInches))
     : null;
-  const lastWeekAppliedInches = priorWeekCreditedInches != null
+  const countedInches = priorWeekCreditedInches != null
     ? Math.round((priorWeekCreditedInches + (rainKnown && lastWeekRain != null ? lastWeekRain : 0)) * 100) / 100
     : (advice?.appliedInchesPerWeek ?? null);
-  const plan = buildWeekPlan({
+  const { credit: treatmentCreditInches, applied: lastWeekAppliedInches } = countTreatment(treatmentWatering, { counted: countedInches, priorInches: priorWeekPrescribedInches, priorEvents, creditedInches: priorWeekCreditedInches });
+  const plan = buildPlanWithTreatment({
     targetInchesPerWeek,
     lastWeekAppliedInches,
     lastWeekRainInches,
@@ -197,11 +199,10 @@ function decideWeekPlan({
     explicitInchesPerWeek,
     rainSensor,
     rainKnown,
-    priorWeekEvents,
-    rainOnlyCarryover,
+    priorWeekEvents: priorEventsWithTreatment(priorWeekEvents, treatmentWatering), rainOnlyCarryover,
     // One head rate table for every reader; a stored legacy row passes 'package'.
     rates: ratesForTable(table),
-  });
+  }, treatmentWatering);
   const runtime = normalizeRuntimeInputs({ runMinutes, wateringDays, systemType });
   const waterSavedBlock = waterSaved !== undefined
     ? (waterSaved || null)
@@ -253,7 +254,7 @@ function decideWeekPlan({
     ...rateTableInputs(table),
     // The "water you saved" gallons, frozen with the decision (key only while the gate is live AND a lawn area is on
     // file, so every other snapshot is byte-identical to before).
-    ...(waterSavedBlock ? { waterSaved: waterSavedBlock } : {}),
+    ...(waterSavedBlock ? { waterSaved: waterSavedBlock } : {}), ...treatmentKeys(treatmentWatering, treatmentCreditInches),
   };
   return { plan, restriction, decisionInputs };
 }
@@ -746,6 +747,7 @@ async function loadPriorWeekPlan({ customerId, weekEnding, home = null } = {}) {
     return {
       events: Number.isFinite(events) ? events : null,
       prescribedInches: ran && Number.isFinite(depth) ? Math.round(events * depth * 100) / 100 : 0,
+      ...countedVisit(plan),
     };
   } catch (err) {
     logger.warn(`[irrigation-week-plan] prior-week lookup failed for ${customerId}/${weekEnding}: ${err.message}`);
@@ -1048,7 +1050,7 @@ module.exports = {
   samePolicy,
   decideWeekPlan,
   renderWeekPlanEmail,
-  renderWeekPlanReport,
+  renderWeekPlanReport: (plan, options) => treatmentCard(plan, renderWeekPlanReport(plan, options)),
   renderWeekPlanAfterTreatment,
   renderWeekPlanNotBefore,
   HOLD_UNTIL_TOKEN,

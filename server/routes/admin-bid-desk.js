@@ -12,6 +12,8 @@ const { loadBidPacketReadiness } = require('../services/bid-desk/packet-readines
 const { parseETDateTime, validCalendarDate, etParts, etWallClockOccurrences } = require('../utils/datetime-et');
 const { closeDoneAlerts } = require('../services/bid-desk/close-alerts');
 const { errorTag } = require('../services/bid-kit-log');
+const { applyListSearch } = require('../services/list-search-sql');
+const { cleanSearchInput } = require('../../shared/search-query.cjs');
 
 // Scrub raw DB error messages (which can quote buyer names/emails or notes) before handing to errorHandler.
 function scrubBidDeskError(err) {
@@ -224,21 +226,22 @@ router.post('/from-email', async (req, res, next) => {
   }
 });
 
-// Estimates the operator can link to a bid, by estimate number (slug), id or customer name.
+// Estimates the operator can link to a bid, by estimate number (slug), id, customer name or address, one page at a time.
 // Registered before '/:id'. Lightweight rows only; the proposal itself opens on its own page.
 router.get('/estimates', async (req, res, next) => {
   try {
-    const q = String(req.query.q || '').trim().slice(0, 100);
-    if (q.length < 2) return res.json({ estimates: [] });
-    const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
-    const rows = await db('estimates')
-      .whereNull('archived_at')
-      .where((w) => {
-        w.whereILike('estimate_slug', like).orWhereILike('customer_name', like);
-        if (UUID.test(q)) w.orWhere({ id: q });
-      })
-      .orderBy('created_at', 'desc').limit(10).select('id', 'estimate_slug', 'customer_name', 'status');
-    res.json({ estimates: rows.map(estimateSummary) });
+    const q = cleanSearchInput(req.query.q).slice(0, 100);
+    if (q.length < 2) return res.json({ estimates: [], total: 0 });
+    const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 10), 100);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const live = db('estimates').whereNull('archived_at');
+    const found = UUID.test(q) ? live.where({ id: q })
+      : applyListSearch(live, q, { nameExprs: ['customer_name'], textExprs: ['estimate_slug', 'customer_name', 'address'] });
+    const [rows, { count }] = await Promise.all([
+      found.clone().orderBy('created_at', 'desc').orderBy('id').limit(limit).offset((page - 1) * limit).select('id', 'estimate_slug', 'customer_name', 'status'),
+      found.clone().count('* as count').first(),
+    ]);
+    res.json({ estimates: rows.map(estimateSummary), total: Number(count) });
   } catch (err) {
     next(err);
   }

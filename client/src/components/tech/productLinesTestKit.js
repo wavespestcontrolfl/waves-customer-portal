@@ -83,13 +83,15 @@ export async function lawnSizeRead(request) {
   await act(async () => { await Promise.allSettled(reads()); });
 }
 /** The names a tab shows, in order. */
-export const productNames = () => [...document.querySelectorAll('.tech-product-card .tech-visit-product-name')].map((el) => el.textContent);
-const cardNow = (name) => [...document.querySelectorAll('.tech-product-card')].find((el) => el.querySelector('.tech-visit-product-name').textContent === fieldName(name)) || null;
+export const productNames = () => [...document.querySelectorAll('.tech-product-row .tech-visit-product-name')].map((el) => el.textContent);
+const cardNow = (name) => [...document.querySelectorAll('.tech-product-row')].find((el) => el.querySelector('.tech-visit-product-name').textContent === fieldName(name)) || null;
 /** The card of a product in whichever tab it is in (its tab stays open), or null. */
 export function productCard(name) {
   for (const tab of within(screen.getByRole('tablist', { name: 'Products' })).getAllByRole('tab')) {
     if (cardNow(name)) break;
     fireEvent.click(tab);
+    const fold = cardNow(name) ? null : screen.queryByRole('button', { name: /^Out of stock/ });
+    if (fold?.getAttribute('aria-expanded') === 'false') fireEvent.click(fold);
   }
   return cardNow(name);
 }
@@ -99,7 +101,7 @@ export const surfactantBox = (name) => within(productCard(name)).queryByRole('ch
 /** Whether the lawn visit has the product: its card is picked. */
 export const onLawnVisit = (name) => !!productCard(name) && cardTile(name).getAttribute('aria-pressed') === 'true';
 /** What a picked card says went down: "6.4 fl oz", or "How much?". */
-export const cardAmount = (name) => productCard(name).querySelector('.tech-product-card-amount').textContent;
+export const cardAmount = (name) => productCard(name).querySelector('.tech-product-row-amount').textContent;
 /** The block with a product's exact amount, in its tab. A spray's opens with Other on its tank's gallons. */
 export function amountBlock(name) {
   productCard(name);

@@ -180,6 +180,49 @@ jest.setTimeout(30000);
     expect(names).toEqual({ [mail.id]: ['b.pdf', 'a.pdf'], [other.id]: [] });
   });
 
+  test('a search reads all mail but spam, trash and held mail, newest first; "unread" stays in the inbox', async () => {
+    const mail = (gmailId, day, over = {}) => ({ gmail_id: gmailId, subject: 'zebraall', from_name: 'Lee Sample', from_address: 'lee@example.invalid', received_at: `2026-11-${day}T15:00:00Z`, ...over });
+    const labels = (...names) => ({ is_archived: true, label_ids: JSON.stringify(names) });
+    const rows = await database('emails').insert([
+      mail('a-inbox', 10), mail('a-put-away', 12, { is_archived: true }), mail('a-sent', 14, labels('SENT')),
+      mail('a-spam', 15, labels('SPAM')), mail('a-trash', 16, labels('TRASH')), mail('a-held', 17, { is_archived: true, auto_action: 'spam_quarantined' }),
+      // Trashed here, and Gmail's TRASH label is not read back yet.
+      ...['blocked_sender_trashed', 'spam_trashed_block_pending', 'spam_trashed_after_quarantine'].map((action, at) => mail(`a-swept-${at}`, 18, { is_archived: true, auto_action: action })),
+    ]).returning('id');
+    const order = async (search) => (await read({ search })).emails.map((email) => email.gmail_id);
+    expect(await order('zebraall')).toEqual(['a-sent', 'a-put-away', 'a-inbox']);
+    expect(await order('zebraall unread')).toEqual(['a-inbox']);
+    expect(await order('zebraall sent')).toEqual(['a-sent']);
+    expect(await order('archived subject:zebraall 11/14/2026')).toEqual(['a-sent']);
+    await database('emails').whereIn('id', rows.map((row) => row.id)).del();
+  });
+
+  test('who, which file and when are understood as typed', async () => {
+    const mail = (gmailId, receivedAt, over = {}) => ({ gmail_id: gmailId, from_name: 'Pat Sample', from_address: 'pat@example.invalid', subject: 'zebrawho', received_at: receivedAt, ...over });
+    const rows = await database('emails').insert([
+      mail('q-richard', '2026-11-10T15:00:00Z', { from_name: 'Richard Sample', from_address: 'rs@example.invalid' }),
+      // Our own website form: the customer is the reply-to.
+      mail('q-form', '2026-11-11T15:00:00Z', { from_address: 'office@example.invalid', reply_to: 'richard.two@example.invalid' }),
+      mail('q-about', '2026-11-12T15:00:00Z', { body_text: 'Richard called', cc_address: 'dana@example.invalid', to_address: 'kim@example.invalid' }),
+      mail('q-file', '2026-11-13T15:00:00Z', { has_attachments: true }),
+      // The last minute of November 20 in Florida is already the 21st in UTC.
+      mail('q-late', '2026-11-21T04:59:30Z'), mail('q-next', '2026-11-21T05:00:00Z'),
+    ]).returning(['id', 'gmail_id']);
+    await database('email_attachments').insert({ email_id: rows.find((row) => row.gmail_id === 'q-file').id, filename: 'Signed-WDO_report.pdf' });
+    for (const [search, found] of [
+      ['zebrawho from richard', ['q-form', 'q-richard']],
+      ['emails from "rs@example.invalid"', ['q-richard']],
+      ['zebrawho richard', ['q-about', 'q-form', 'q-richard']],
+      ['zebrawho cc dana', ['q-about']], ['zebrawho dana', ['q-about']], ['zebrawho to:kim', ['q-about']],
+      ['zebrawho has attachment', ['q-file']], ['signed-wdo', ['q-file']], ['wdo_report.pdf', ['q-file']],
+      ['zebrawho 11/20/2026', ['q-late']], ['zebrawho nov 20 2026', ['q-late']],
+      ['zebrawho after 11/20/2026', ['q-next']], ['zebrawho 11/10/2026 to 11/11/2026', ['q-form', 'q-richard']],
+      ['subject:zebrawho from richard before 11/11/2026', ['q-richard']],
+      ['richard%', []],
+    ]) expect([search, await list({ search })]).toEqual([search, found]);
+    await database('emails').whereIn('id', rows.map((row) => row.id)).del();
+  });
+
   test('typed words find what the old filter buttons found', async () => {
     const mail = (gmailId, over = {}) => ({ gmail_id: gmailId, subject: 'zebrawords', from_address: 'pat@example.invalid', is_read: true, ...over });
     await database('emails').insert([
@@ -252,6 +295,7 @@ jest.setTimeout(30000);
     // An open page sets its timer by this.
     expect(Math.abs((await stats()).snooze_back_in_ms - (new Date(morningIso) - Date.now()))).toBeLessThan(60000);
     expect(await list({ search: 'zebranap' })).toEqual(['later']);
+    expect(await list({ search: 'unread subject:zebranap' })).toEqual(['later']);
     expect(await list({ search: 'snoozed' })).toEqual(['later']);
     // Its time has come: first in the list, though it is years old.
     await database('emails').where({ id }).update({ snoozed_until: database.raw("now() + interval '0 seconds'") });

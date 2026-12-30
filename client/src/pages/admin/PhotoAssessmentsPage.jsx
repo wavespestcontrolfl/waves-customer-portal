@@ -47,6 +47,7 @@ import { formatPhone } from "../../lib/formatPhone";
 import { etDateString } from "../../lib/timezone";
 import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import MoreMatches from "../../components/admin/MoreMatches";
 import PhotoAssessmentDetailSheet from "./PhotoAssessmentDetailSheet";
 import { LawnFacts } from "./PhotoAssessmentCardFields";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
@@ -129,7 +130,7 @@ const LABEL = "block text-[14px] font-medium text-zinc-500 mb-1";
 // contact details. Otherwise the contact is typed in for a prospect.
 function AssessmentContact({ customer, onCustomer, contact, onContact }) {
   const [query, setQuery] = useState("");
-  const { results, failed } = useCustomerSuggestions(query, !customer);
+  const { results, failed, paging } = useCustomerSuggestions(query, !customer);
   const field = (key) => ({ value: contact[key], onChange: (e) => onContact((c) => ({ ...c, [key]: e.target.value })) });
 
   if (customer) {
@@ -153,13 +154,14 @@ function AssessmentContact({ customer, onCustomer, contact, onContact }) {
         <SearchInput aria-label="Search customers by name, phone, email…" value={query} onChange={(e) => setQuery(e.target.value)} />
         {failed ? <div role="status" className="mt-1 text-[14px] text-zinc-500">Couldn&rsquo;t search customers. Try again.</div> : null}
         {results.length ? (
-          <div className="mt-2 border border-hairline border-zinc-200 rounded-[14px] overflow-hidden divide-y divide-zinc-100">
+          <div className="mt-2 max-h-60 overflow-y-auto border border-hairline border-zinc-200 rounded-[14px] divide-y divide-zinc-100">
             {renderWithDidYouMean(results, (r) => (
               <button key={r.id} type="button" onClick={() => onCustomer(r)} className="w-full min-h-[44px] text-left px-3 py-2.5 text-[14px] text-zinc-900 hover:bg-zinc-50">
                 {customerName(r)}
                 <span className="text-zinc-500"> {customerDetail(r)}</span>
               </button>
             ))}
+            <MoreMatches {...paging} />
           </div>
         ) : null}
       </div>

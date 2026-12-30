@@ -250,3 +250,16 @@ describe('when the board cannot be read', () => {
     await waitFor(() => expect(screen.getByText('Drawn map')).toBeInTheDocument());
   });
 });
+
+it('opens the map with the page, before the routes are known, and says nothing is late or missing', async () => {
+  const known = board.now;
+  board.now = { ...known, techs: [], jobs: [], loading: true, boardStatus: 'stale' };
+  const { rerender } = open();
+  expect(screen.getByText('Drawn map')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Loading');
+  const drawn = screen.getByText('Drawn map');
+  board.now = known;
+  rerender(page());
+  expect(screen.getByText('Drawn map')).toBe(drawn);
+  expect(screen.queryByRole('status')).toBeNull();
+});

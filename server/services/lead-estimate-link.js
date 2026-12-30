@@ -547,7 +547,8 @@ function leadOriginatedOnOrBefore(lead, cutoff) {
   return new Date(t).getTime() <= new Date(cutoff).getTime();
 }
 
-// unlinked. Returns { leads, rescued, estimate }.
+// unlinked, or linked only to a quote that never went out (preferLinkable).
+// Returns { leads, rescued, estimate }.
 //
 // opts.originatingNotAfter (Date|null): when set, the FUZZY contact fallback only
 // matches a lead first-contacted on/before that instant — never the authoritative
@@ -556,6 +557,21 @@ function leadOriginatedOnOrBefore(lead, cutoff) {
 // one-off backfill passes the estimate's send time so replaying an OLD estimate
 // can't grab a NEWER same-contact inquiry that post-dates it (mirrors the
 // `enforceOriginating` guard convertLeadFromEvent uses for its backfill).
+// A quote that never went out does not hold its lead: the one the customer
+// has does (owner 2026-12-29). A scheduled or sending one still holds it.
+const UNSENT_QUOTE = ['draft', 'send_failed', 'expired'];
+const neverSent = (query) => query.whereNull('sent_at').whereIn('status', UNSENT_QUOTE);
+
+// Of the matched leads, the ones this estimate may link: those with no
+// estimate, else those whose own estimate was never sent.
+async function preferLinkable(database, leads) {
+  const unlinked = leads.filter((lead) => !lead.estimate_id);
+  if (unlinked.length || !leads.length) return unlinked;
+  const rows = await neverSent(database('estimates').whereIn('id', leads.map((lead) => lead.estimate_id))).select('id');
+  const unsent = new Set(rows.map((row) => String(row.id)));
+  return leads.filter((lead) => unsent.has(String(lead.estimate_id)));
+}
+
 async function resolveEstimateEventLeads(database, estimateId, { originatingNotAfter = null } = {}) {
   // The linkage check deliberately INCLUDES soft-deleted rows: any linkage row
   // — even a deleted one — means this estimate's originating lead is accounted
@@ -581,8 +597,8 @@ async function resolveEstimateEventLeads(database, estimateId, { originatingNotA
     if (
       live
       && !lead.deleted_at
-      && !lead.estimate_id
       && leadMatchesEstimateContact(lead, estimate)
+      && (await preferLinkable(database, [lead])).length
     ) {
       return { leads: [lead], rescued: true, estimate };
     }
@@ -592,11 +608,10 @@ async function resolveEstimateEventLeads(database, estimateId, { originatingNotA
   // 2. Contact fallback — a single open, never-linked, never-converted lead whose
   //    normalized phone/email matches the estimate's contact. `findUnconverted-
   //    LeadsByContact` already restricts to `customer_id IS NULL` + not-closed;
-  //    the extra `!estimate_id` guard ensures we never steal a lead already tied
-  //    to a different estimate.
-  const matches = (await findUnconvertedLeadsByContact(database, estimate.customer_phone, estimate.customer_email))
-    .filter((lead) => !lead.estimate_id && !CLOSED_LEAD_STATUSES.has(lead.status))
-    .filter((lead) => leadOriginatedOnOrBefore(lead, originatingNotAfter));
+  //    `preferLinkable` ensures we never steal a lead whose own estimate went out.
+  const matches = await preferLinkable(database, (await findUnconvertedLeadsByContact(database, estimate.customer_phone, estimate.customer_email))
+    .filter((lead) => !CLOSED_LEAD_STATUSES.has(lead.status))
+    .filter((lead) => leadOriginatedOnOrBefore(lead, originatingNotAfter)));
   if (matches.length === 1) return { leads: matches, rescued: true, estimate };
   if (matches.length > 1) {
     logger.warn(`[lead-estimate-link] estimate ${estimateId} send/view: ambiguous contact match (${matches.length} open leads) — not advancing`, {
@@ -616,15 +631,15 @@ async function resolveEstimateEventLeads(database, estimateId, { originatingNotA
   //    acceptance path's exact guards so we never advance an established customer's
   //    unrelated add-on inquiry: a single such lead, the customer has no prior WON
   //    lead, and the lead was first contacted on/before they became a customer.
-  const linkedMatches = (await findCustomerLinkedLeadsByContact(database, estimate.customer_phone, estimate.customer_email))
-    .filter((lead) => !lead.estimate_id && !CLOSED_LEAD_STATUSES.has(lead.status))
+  const linkedMatches = await preferLinkable(database, (await findCustomerLinkedLeadsByContact(database, estimate.customer_phone, estimate.customer_email))
+    .filter((lead) => !CLOSED_LEAD_STATUSES.has(lead.status))
     .filter((lead) => leadOriginatedOnOrBefore(lead, originatingNotAfter))
     // These leads carry a customer_id, so when the estimate ALSO has one,
     // leadMatchesEstimateContact requires the two customers to be the SAME — a
     // shared phone/email between two customers (spouses, roommates) must never
     // let this estimate advance the OTHER customer's lead. (When the estimate has
     // no customer_id it falls back to the phone/email match the query already did.)
-    .filter((lead) => leadMatchesEstimateContact(lead, estimate));
+    .filter((lead) => leadMatchesEstimateContact(lead, estimate)));
   if (linkedMatches.length === 1) {
     const lead = linkedMatches[0];
     const established = await customerHasWonLead(database, lead.customer_id);
@@ -645,7 +660,8 @@ async function resolveEstimateEventLeads(database, estimateId, { originatingNotA
 }
 
 // Stamp `leads.estimate_id` onto a lead rescued by contact/mirror match and log
-// the link. Scoped to `estimate_id IS NULL` so a concurrent linker can't be
+// the link. Scoped to `estimate_id IS NULL`, or to the never-sent estimate it
+// was read with while that is still unsent, so a concurrent linker can't be
 // clobbered, and to the identity the lead was read with — customer link,
 // phone, email — so a root the resolver validated as this estimate's contact
 // and staff then re-assigned or re-contacted loses the stamp instead of
@@ -669,13 +685,21 @@ async function linkRescuedLead(database, lead, estimate, performedBy) {
   // resolveEstimateEventLeads read it no-ops rather than linking a
   // closed/converted lead to this standalone estimate and logging
   // estimate_created/sent for it (which would corrupt attribution).
-  const linked = await database('leads')
-    .where({ id: lead.id })
-    .whereNull('estimate_id')
+  const claim = database('leads').where({ id: lead.id });
+  const held = lead.estimate_id
+    ? claim.whereIn('estimate_id', neverSent(database('estimates').where({ id: lead.estimate_id })).select('id'))
+    : claim.whereNull('estimate_id');
+  const linked = await held
     .whereIn('status', OPEN_LEAD_STATUSES)
     .where(identityOf(lead))
     .update({ estimate_id: estimate.id, updated_at: new Date() });
   if (linked) {
+    // The quote it leaves behind keeps the lead's name on it, so it closes with that lead in Quotes
+    // (leadByEstimateId). updated_at stays: the draft sweep reads it as "nobody touched this".
+    if (lead.estimate_id) {
+      await database('estimates').where({ id: lead.estimate_id })
+        .update({ estimate_data: database.raw("jsonb_set(COALESCE(estimate_data, '{}'::jsonb), '{replacedForLeadId}', to_jsonb(?::text))", [lead.id]) });
+    }
     await database('lead_activities').insert({
       lead_id: lead.id,
       activity_type: 'estimate_created',

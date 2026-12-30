@@ -2188,11 +2188,7 @@ function useProductTaps({ ctx, catalog, products, surfactant }) {
     if (surfactant && takesSurfactant(rows.find((row) => sameId(row.productId, id))) && !others && has(surfactant.id)) removeRow(surfactant.id);
   };
   const toggle = (product) => (has(product.id) ? remove(product.id) : add(product));
-  const toggleSurfactant = (product) => {
-    if (!has(product.id)) add(product);
-    else if (has(surfactant.id)) { removeRow(surfactant.id); return; }
-    if (!has(surfactant.id)) add(surfactant);
-  };
+  const toggleSurfactant = () => (has(surfactant.id) ? removeRow(surfactant.id) : add(surfactant));
   return { toggle, toggleSurfactant };
 }
 

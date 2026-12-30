@@ -471,7 +471,9 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     const toInput = await screen.findByLabelText("Search by name or enter phone number");
     fireEvent.change(toInput, { target: { value: "ja" } });
+    await waitFor(() => expect(resolveFirst).toBeTruthy());
     fireEvent.change(toInput, { target: { value: "jan" } });
+    await waitFor(() => expect(resolveSecond).toBeTruthy());
     resolveSecond({ ok: true, json: async () => ({ customers: [{ id: "c2", firstName: "Janet", lastName: "New", phone: "+19415550002" }] }) });
     expect(await screen.findByText("Janet New")).toBeInTheDocument();
     resolveFirst({ ok: true, json: async () => ({ customers: [{ id: "c1", firstName: "Jack", lastName: "Stale", phone: "+19415550001" }] }) });

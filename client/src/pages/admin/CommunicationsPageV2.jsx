@@ -1,4 +1,6 @@
 // admin-ui-standard: v1
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { usePhoneInbox, useReplyPages, useReplyLayout, requestInboxPreview, unpackInboxPage } from "../../hooks/usePhoneInbox";
 import { HoldUntilFresh, useKeepLastList, usePhoneListReturn, usePhoneListPosition, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { readLastList, warmLastList } from "../../lib/adminReadCache";
@@ -66,7 +68,6 @@ import AiDraftMetaPanel, {
 } from "./AiDraftMetaPanel";
 import {
   describeMatchedRecipient,
-  fetchRecipientMatches,
   isPhoneLikeRecipient,
   normalizeDirectPhoneInput,
   recipientSearchQuery,
@@ -1435,7 +1436,10 @@ export function SmsTab({
       : normalizeDirectPhoneInput(new URLSearchParams(window.location.search).get("phone") || ""),
   );
   const [toSearch, setToSearch] = useState("");
-  const [toResults, setToResults] = useState([]);
+  // The words the To box searches for: empty once a recipient is picked. While a name gets longer its rows stay on screen.
+  const [toLookup, setToLookup] = useState("");
+  const toFound = useCustomerSuggestions(toLookup, true, { keepRows: !isPhoneLikeRecipient(toLookup) });
+  const toResults = toFound.results;
   const previousSenderRef = useRef(null);
   const automaticCustomerSenderRef = useRef(null);
   // The inbox row a "Text" answers — sent as replyToMessageId so the
@@ -1581,10 +1585,6 @@ export function SmsTab({
   const [smsLoadingMore, setSmsLoadingMore] = useState(false);
   const smsSearchRef = useRef(smsSearch.trim());
   const smsLoadSeqRef = useRef(0);
-  // Latest "To" box action: a search reply applies only if no keystroke or pick came after it.
-  const toSearchSeqRef = useRef(0);
-  const toSearchAbortRef = useRef(null);
-  useEffect(() => () => toSearchAbortRef.current?.abort(), []);
   const smsRequestRef = useRef(null);
   const deepLinkRequestRef = useRef(0);
   const toInputRef = useRef(null);
@@ -1612,8 +1612,7 @@ export function SmsTab({
   const selectSmsRecipient = (contactPhone, ourNumber, customerId, replyTo) => {
     if (sending || uploading || hearing) return;
     deepLinkRequestRef.current += 1;
-    toSearchAbortRef.current?.abort();
-    toSearchSeqRef.current += 1;
+    setToLookup("");
     const selectedDraft = setDraftForRecipient(contactPhone ? smsThreadKey(contactPhone) : "", (draft) => {
       const hasDraft = draft.msgBody.trim() || draft.attachments.length || draft.loadedMessageDraft;
       if (hasDraft && (draft.selectedCustomerId || null) !== (customerId || null)) {
@@ -2272,9 +2271,7 @@ export function SmsTab({
   // else it starts over. Only the answered text's reference keeps a second
   // text to a job applicant on the recruiting rail.
   const resetComposer = (applicantContext) => {
-    toSearchAbortRef.current?.abort();
-    toSearchSeqRef.current += 1;
-    setToResults([]);
+    setToLookup("");
     setToSearch("");
     if (customer) {
       setToNumber(customer.phone || "");
@@ -3573,39 +3570,16 @@ export function SmsTab({
           aria-label="Search by name or enter phone number"
           disabled={sending || uploading || hearing}
           value={toSearch || toNumber}
-          onChange={async (e) => {
+          onChange={(e) => {
             const val = e.target.value;
-            toSearchAbortRef.current?.abort();
-            const searchSeq = ++toSearchSeqRef.current;
-            const phoneLike = isPhoneLikeRecipient(val);
-            const wasPhoneLike = Boolean(toNumber && !toSearch);
-            const refiningSameName =
-              !phoneLike &&
-              !wasPhoneLike &&
-              Boolean(toSearch) &&
-              val.toLowerCase().startsWith(toSearch.toLowerCase());
-            if (phoneLike) {
+            if (isPhoneLikeRecipient(val)) {
               setToNumber(normalizeDirectPhoneInput(val));
               setToSearch("");
             } else {
               setToSearch(val);
               setToNumber("");
             }
-            const lookup = recipientSearchQuery(val);
-            if (!lookup || !refiningSameName) setToResults([]);
-            if (!lookup) return;
-            const controller = new AbortController();
-            toSearchAbortRef.current = controller;
-            try {
-              const customers = await fetchRecipientMatches({
-                apiBase: API_BASE,
-                query: lookup,
-                signal: controller.signal,
-              });
-              if (searchSeq === toSearchSeqRef.current) setToResults(customers || []);
-            } catch {
-              if (searchSeq === toSearchSeqRef.current) setToResults([]);
-            }
+            setToLookup(recipientSearchQuery(val));
           }}
           className={cn(
             "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
@@ -3627,14 +3601,12 @@ export function SmsTab({
                   aria-disabled={!selectable}
                   onClick={() => {
                     if (sending || uploading || hearing || !selectable) return;
-                    toSearchAbortRef.current?.abort();
-                    toSearchSeqRef.current += 1;
                     const name = getCustomerOptionName(c);
                     const selectedDraft = selectSmsRecipient(selection.phone, null, selection.customerId);
                     if ((selectedDraft?.selectedCustomerId || null) === (selection.customerId || null)) {
                       setToSearch(`${name} — ${selection.phone}`);
                     }
-                    setToResults([]);
+                    setToLookup("");
                   }}
                   className={cn(
                     "px-3 py-2 border-b border-hairline border-zinc-200 text-ui-body text-zinc-900",
@@ -3656,6 +3628,7 @@ export function SmsTab({
                 </div>
               );
             })}
+            <MoreMatches {...toFound.paging} />
           </div>
         )}
         {activeThread &&

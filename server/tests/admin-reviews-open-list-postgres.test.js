@@ -65,4 +65,18 @@ describeOrSkip('Reviews list views', () => {
     expect(await listed('&missing=true')).toEqual(['removedAnswered', 'removedUnanswered']);
     expect(await listed('')).toEqual(['answered', 'removedAnswered', 'removedUnanswered', 'waiting']);
   });
+
+  test('the search understands stars, answered or not, the location and the day', async () => {
+    const typed = (words) => listed(encodeURIComponent(` ${words}`));
+    await db('google_reviews').where('google_review_id', `${tag}-answered`)
+      .update({ star_rating: 1, location_id: 'bradenton', review_created_at: '2026-07-01T03:59:30.000Z' });
+    expect(await typed('5 star')).toEqual(['removedAnswered', 'removedUnanswered', 'waiting']);
+    expect(await typed('one-star reviews')).toEqual(['answered']);
+    expect(await typed('unanswered')).toEqual(['waiting']);
+    expect(await typed('answered')).toEqual(['answered', 'removedAnswered']);
+    expect(await typed('lakewood ranch')).toEqual(['answered']);
+    expect(await typed('june 2026')).toEqual(['answered']);
+    expect(await typed('5 star august 2026 sarasota')).toEqual(['removedAnswered', 'removedUnanswered', 'waiting']);
+    expect(await typed('2 star')).toEqual([]);
+  });
 });

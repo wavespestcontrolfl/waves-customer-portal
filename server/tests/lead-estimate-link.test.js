@@ -3155,6 +3155,8 @@ describe('estimate sent/viewed — standalone-estimate contact rescue', () => {
         }
         return Promise.resolve([]);
       },
+      // preferLinkable: every linked quote in these fixtures went out (the unsent ones run on PostgreSQL).
+      whereIn: () => ({ whereNull: () => ({ whereIn: () => ({ select: async () => [] }) }) }),
       whereNotIn() {
         // First guard picks the resolver branch (whereNull('customer_id') =
         // unconverted; whereNotNull('customer_id') = customer-linked); each

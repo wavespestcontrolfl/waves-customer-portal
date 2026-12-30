@@ -711,6 +711,60 @@ async function addonServiceKeys(scheduledServiceId) {
   }
 }
 
+// A lawn visit's tips are ranked by what the tech has CONFIRMED on this
+// visit's CURRENT assessment (nothing until they confirm; the sheet asks
+// again once it does). The newest row is read whatever its state: after a
+// retake the new row is unconfirmed, and an older confirmed row it
+// superseded must not keep lifting tips (lawnFindingsFromAssessment
+// answers nothing for an unconfirmed row). Ranking only; a failed read
+// just loses the lift.
+async function lawnFindingsForVisit(svc, serviceLine) {
+  if (registryLineFor(serviceLine) !== 'lawn' || !svc.customer_id) return [];
+  const lawnAssessment = await db('lawn_assessments')
+    .where({ service_id: svc.id, customer_id: svc.customer_id })
+    .orderBy('created_at', 'desc')
+    .first('id', 'confirmed_by_tech', 'fungus_control', 'thatch_level', 'weed_suppression', 'stress_flags')
+    .catch(() => null);
+  // The named findings the technician kept on that same confirmed
+  // assessment's run (one run per assessment row, so a superseded row's run
+  // is never read). A failed read loses only these keys.
+  const lawnRun = lawnAssessment?.confirmed_by_tech === true && lawnAssessment.id
+    ? await db('lawn_assessment_runs')
+      .where({ assessment_id: lawnAssessment.id, customer_id: svc.customer_id })
+      .first('reviewed_findings', 'added_details')
+      .catch(() => null)
+    : null;
+  return [...lawnFindingsFromAssessment(lawnAssessment), ...lawnFindingsFromRun(lawnRun)];
+}
+
+// Every tip and blog post this customer was ever sent, with no cut-off, and
+// the day each last went (tips by id, posts by url): neither repeats until all
+// were seen (owner 2026-12-24, 2026-12-29). A failed read is an empty history.
+async function tipsAndPostsSent(customerId) {
+  const rows = await db('service_records')
+    .where({ customer_id: customerId })
+    .whereRaw("(structured_notes->'techTips' IS NOT NULL OR structured_notes->'blogPost' IS NOT NULL)")
+    // "sent" means the customer could open it: typedReportDelivery is
+    // frozen only for non-auto_send postures (review_only /
+    // internal_only / disabled), which reports-public 404s.
+    .whereRaw("COALESCE(structured_notes->>'typedReportDelivery', 'auto_send') = 'auto_send'")
+    // an incomplete closeout freezes its picks but delivers no report
+    .whereRaw("COALESCE(structured_notes->>'visitOutcome', '') <> 'incomplete'")
+    .orderBy('service_date', 'desc')
+    .select('service_date', db.raw("structured_notes->'techTips' AS tech_tips"), db.raw("structured_notes->'blogPost'->>'url' AS blog_post_url"))
+    .catch(() => []);
+  // Newest first, so reversed, the most recent send of each wins. Values are
+  // YYYY-MM-DD calendar days (service_date is a DATE column; pg hands it back
+  // as a Date at UTC midnight) — the client formats the day from its
+  // components, never through new Date().
+  const dated = rows.map((row) => ({ ...row, day: dateOnlyString(row.service_date) || '' })).filter((row) => row.day).reverse();
+  const tipsOf = (row) => (Array.isArray(row.tech_tips) ? row.tech_tips : []).filter((tip) => tip?.id);
+  return {
+    lastSent: Object.fromEntries(dated.flatMap((row) => tipsOf(row).map((tip) => [tip.id, row.day]))),
+    lastSentPosts: Object.fromEntries(dated.filter((row) => row.blog_post_url).map((row) => [row.blog_post_url, row.day])),
+  };
+}
+
 router.get('/:serviceId/tech-tips', async (req, res, next) => {
   try {
     const completionChoicesEnabled = gateEnvValue('GATE_SERVICE_REPORT_COMPLETION_CHOICES');
@@ -786,29 +840,6 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
       addonServiceKeys(svc.id),
     ]);
     const serviceLine = detectServiceLine(svc.service_type);
-    // A lawn visit's tips are ranked by what the tech has CONFIRMED on this
-    // visit's CURRENT assessment (nothing until they confirm; the sheet asks
-    // again once it does). The newest row is read whatever its state: after a
-    // retake the new row is unconfirmed, and an older confirmed row it
-    // superseded must not keep lifting tips (lawnFindingsFromAssessment
-    // answers nothing for an unconfirmed row). Ranking only; a failed read
-    // just loses the lift.
-    const lawnAssessment = registryLineFor(serviceLine) === 'lawn' && svc.customer_id
-      ? await db('lawn_assessments')
-        .where({ service_id: svc.id, customer_id: svc.customer_id })
-        .orderBy('created_at', 'desc')
-        .first('id', 'confirmed_by_tech', 'fungus_control', 'thatch_level', 'weed_suppression', 'stress_flags')
-        .catch(() => null)
-      : null;
-    // The named findings the technician kept on that same confirmed
-    // assessment's run (one run per assessment row, so a superseded row's run
-    // is never read). A failed read loses only these keys.
-    const lawnRun = lawnAssessment?.confirmed_by_tech === true && lawnAssessment.id
-      ? await db('lawn_assessment_runs')
-        .where({ assessment_id: lawnAssessment.id, customer_id: svc.customer_id })
-        .first('reviewed_findings', 'added_details')
-        .catch(() => null)
-      : null;
     // Tips with facts: the picker shows the words the completion freezes and
     // only the tips that fit this yard (grass, irrigation, the visit
     // address's county and city).
@@ -824,50 +855,26 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
       serviceLine,
       serviceKey,
       serviceKeys: addonKeys,
-      findings: [...lawnFindingsFromAssessment(lawnAssessment), ...lawnFindingsFromRun(lawnRun)],
+      findings: await lawnFindingsForVisit(svc, serviceLine),
       date: /^\d{4}-\d{2}-\d{2}$/.test(visitDay || '') ? visitDay : new Date(),
       yard,
     });
-    // Every tip this customer was ever sent, with no cut-off: the picker
-    // repeats none until all were seen (owner 2026-12-24).
-    let sentRows = [];
-    let prefs = null;
-    if (svc.customer_id) {
-      [sentRows, prefs] = await Promise.all([
-        db('service_records')
-          .where({ customer_id: svc.customer_id })
-          .whereRaw("structured_notes->'techTips' IS NOT NULL")
-          // "sent" means the customer could open it: typedReportDelivery is
-          // frozen only for non-auto_send postures (review_only /
-          // internal_only / disabled), which reports-public 404s.
-          .whereRaw("COALESCE(structured_notes->>'typedReportDelivery', 'auto_send') = 'auto_send'")
-          // an incomplete closeout freezes its picks but delivers no report
-          .whereRaw("COALESCE(structured_notes->>'visitOutcome', '') <> 'incomplete'")
-          .orderBy('service_date', 'desc')
-          .select('service_date', db.raw("structured_notes->'techTips' AS tech_tips"))
-          .catch(() => []),
+    const [{ lastSent, lastSentPosts }, prefs] = svc.customer_id
+      ? await Promise.all([
+        tipsAndPostsSent(svc.customer_id),
         // The real settings, never irrigation_system (defaults on since
         // 20260828000002 — proves nothing about the schedule the tip asks for).
         db('property_preferences').where({ customer_id: svc.customer_id })
           .first('watering_days', 'irrigation_run_minutes', 'irrigation_inches_per_week', 'irrigation_system_type', 'irrigation_zones', 'rain_sensor', 'irrigation_confirmed_fields')
           .catch(() => null),
-      ]);
-    }
-    // Newest first, so the first date seen per id is the most recent send.
-    // Values are YYYY-MM-DD calendar days (service_date is a DATE column;
-    // pg hands it back as a Date at UTC midnight) — the client formats the
-    // day from its components, never through new Date().
-    const lastSent = Object.fromEntries(sentRows.flatMap((row) => {
-      const day = dateOnlyString(row.service_date) || '';
-      return (Array.isArray(row.tech_tips) ? row.tech_tips : [])
-        .filter((tip) => tip?.id && day)
-        .map((tip) => [tip.id, day]);
-    }).reverse());
+      ])
+      : [{ lastSent: {}, lastSentPosts: {} }, null];
     res.json({
       available: true,
       completionChoicesEnabled,
       ...library,
       lastSent,
+      lastSentPosts,
       conditions: { irrigation_on_file: irrigationSettingsOnFile(prefs) },
       ...(completionChoicesEnabled ? { previousRecommendations } : {}),
       // Tips with facts: what the tips were matched to, for the picker's

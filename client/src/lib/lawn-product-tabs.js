@@ -48,8 +48,23 @@ export function productsForTab(tab, { catalog, monthIds, onIds }) {
     .sort((a, b) => place(a) - place(b) || String(a.name).localeCompare(String(b.name)));
 }
 
-/** A product whose label takes a surfactant that is not already in it. */
+/** A tab's products under the headings a technician looks for them by, in their order. One nobody has counted is there only while it is on the visit. */
+export function productSections(products, monthIds) {
+  const month = monthIds.map(idOf);
+  const placeOf = (product) => {
+    if (month.includes(idOf(product.id))) return 'month';
+    if (onHandOf(product) === null) return 'uncounted';
+    return stockState(product) === 'out' ? 'out' : 'in';
+  };
+  const under = (place) => products.filter((product) => placeOf(product) === place);
+  return { month: under('month'), inStock: under('in'), uncounted: under('uncounted'), out: under('out') };
+}
+
+/** A product whose label says to add a surfactant, always or on heavy weeds (Celsius). Its row has the box. */
 export const takesSurfactant = (product) => ['needs', 'heat'].includes(surfactantRule(product?.name)?.use);
+
+/** When the label wants it, beside the box. Celsius (EPA 432-1507): "where weed pressure is high", never above 90°F, and it can hurt a stressed lawn. */
+export const surfactantBoxNote = (product) => (surfactantRule(product?.name)?.use === 'heat' ? 'For heavy weeds. Not above 90°F or on a stressed lawn.' : '');
 
 /** The surfactant the boxes add: the month's own, else the one with the most in stock. */
 export function surfactantOf(catalog, monthIds) {

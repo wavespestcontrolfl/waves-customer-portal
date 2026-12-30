@@ -107,7 +107,9 @@ function homeSize({ measurements: m } = {}) {
   ].filter(Boolean).join(", ");
 }
 
-function LeadRequest({ lead, extracted }) {
+/** What a lead asked for. */
+export function LeadRequest({ lead }) {
+  const extracted = parseLeadExtractedData(lead.extracted_data);
   const quiz = quizAnswerLine(extracted.quiz);
   const quote = [
     extracted.quote_requested && "Quote requested on call",
@@ -151,13 +153,12 @@ function LeadSourceDetail({ evidence }) {
 }
 
 export default function LeadDetails({ lead, saveHeardAbout, read, onWarranty }) {
-  const extracted = parseLeadExtractedData(lead.extracted_data);
   return (
     <section className="space-y-4 text-ui-body text-ink-secondary">
-      <LeadPlaces lead={lead} extracted={extracted} />
+      <LeadPlaces lead={lead} extracted={parseLeadExtractedData(lead.extracted_data)} />
       <div className="space-y-2">
         <h4 className="m-0 text-zinc-900 text-ui-body">Details</h4>
-        <LeadRequest lead={lead} extracted={extracted} />
+        <LeadRequest lead={lead} />
         <div>
           <LeadSourceDetail evidence={lead.source_evidence} />
           <LeadHeardAbout key={`heard-${lead.id}`} lead={lead} save={saveHeardAbout} />

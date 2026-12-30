@@ -5,6 +5,7 @@ import React, { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
 import { renderWithDidYouMean } from "../../../components/admin/DidYouMean";
+import MoreMatches from "../../../components/admin/MoreMatches";
 import { Badge, Card, CardBody, CardHeader, CardTitle, Field, Input, SearchInput, Select, Table, TBody, TD, TH, THead, TR } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { etDateString } from "../../../lib/timezone";
@@ -131,9 +132,9 @@ export function LimitsResult({ result }) {
 const customerLabel = (customer) => [customer.firstName, customer.lastName].filter(Boolean).join(" ") || customer.companyName || "Customer";
 
 // Customers the lawn list does not hold (it lists open lawn visits only): any of them can be checked too.
-export function OtherCustomers({ customers, failed, onPick }) {
+export function OtherCustomers({ customers, failed, paging, onPick }) {
   if (failed) return <p role="status" className="text-ui-body text-ink-secondary">Couldn't search customers. Try again.</p>;
-  if (!customers.length) return null;
+  if (!customers.length && paging.shown >= paging.total) return null;
   return <Card>
     <CardHeader><CardTitle>Other customers</CardTitle></CardHeader>
     <CardBody className="divide-y divide-zinc-200 p-0">
@@ -142,6 +143,7 @@ export function OtherCustomers({ customers, failed, onPick }) {
         <span className="font-medium text-[color:var(--waves-ocean)] underline underline-offset-2">{customerLabel(customer)}</span>
         <span className="text-ink-secondary"> {[customer.address, customer.city].filter(Boolean).join(", ")}</span>
       </button>)}
+      <MoreMatches {...paging} />
     </CardBody>
   </Card>;
 }

@@ -2371,6 +2371,20 @@ describe('the plan\'s opt-in products', () => {
     });
   });
 
+  test('what is out is folded to one line, opens with a tap, and stays in sight while it is on the visit', async () => {
+    const feed = (id, name, onHand) => ({ id, name, category: 'fertilizer', formulation: 'granular', service_lines: ['lawn'], inventory_on_hand: onHand });
+    const catalog = [feed('bbbbbbbb-0000-4000-8000-0000000000b1', 'Ace Feed', 9), feed('bbbbbbbb-0000-4000-8000-0000000000b2', 'Empty Feed', 0), feed('bbbbbbbb-0000-4000-8000-0000000000b3', 'Gone Feed', 0)];
+    await openSheet({ request: makeRequest({ ctx: context({ plannedProducts: { source: null, items: [], addOns: [] } }) }), props: { catalog } });
+    productCard('Ace Feed');
+    const fold = () => screen.getByRole('button', { name: /^Out of stock/ });
+    expect([fold().textContent, productNames()]).toEqual(['Out of stock2 ›', ['Ace Feed']]);
+    fireEvent.click(fold());
+    expect(productNames()).toEqual(['Ace Feed', 'Empty Feed', 'Gone Feed']);
+    tapCard('Gone Feed');
+    fireEvent.click(fold());
+    expect(productNames()).toEqual(['Ace Feed', 'Gone Feed']);
+  });
+
   test('a product\'s note stays in sight when another tab is open', async () => {
     await openSheet({ request: makeRequest({ ctx: withAddOns() }) });
     tapCard('Green Granules');
@@ -2460,29 +2474,45 @@ describe('weed spots and the spot area', () => {
   });
 
   test('the surfactant box saves its product with the surfactant, is one surfactant for the tank, and leaves with the last product that takes it', async () => {
-    const named = { [P_LEAD]: 'Celsius WG', [P_CERT]: 'Certainty Turf Herbicide', [P_SURF]: 'LESCO 90/10 Nonionic Surfactant' };
+    const named = { [P_LEAD]: 'Recognition Post Emergent Herbicide', [P_CERT]: 'Certainty Turf Herbicide', [P_BLIND]: 'Celsius WG', [P_SURF]: 'LESCO 90/10 Nonionic Surfactant' };
     const rename = (item, id) => ({ ...item, name: named[id] || item.name });
     const ctx = weedContext(MIX(), { plannedProducts: { source: 'plan', items: [PLANNED[0]], addOns: ADD_ONS.map((item) => rename(item, item.productId)), month: 10, weedMix: MIX() } });
     await openSheet({ request: makeRequest({ ctx }), props: { catalog: WEED_CATALOG.map((item) => rename(item, item.id)) } });
     // One line under the gallons, never a card of its own, and its tab counts the weed killers only.
     const surfactant = () => !!document.querySelector('.tech-tank-surfactant');
-    expect(surfactantBox('Blind Herbicide')).toBeNull();
-    fireEvent.click(surfactantBox('Celsius WG'));
-    expect(onLawnVisit('Celsius WG') && surfactant()).toBe(true);
+    // Celsius takes one on heavy weeds: its box starts off, with when to use it beside it.
+    tapCard('Celsius WG');
+    expect(surfactantBox('Celsius WG').checked).toBe(false);
+    expect(productCard('Celsius WG').textContent).toContain('For heavy weeds. Not above 90°F or on a stressed lawn.');
+    tapCard('Celsius WG');
+    expect(surfactantBox('Recognition Post Emergent Herbicide')).toBeNull();
+    tapCard('Recognition Post Emergent Herbicide');
+    fireEvent.click(surfactantBox('Recognition Post Emergent Herbicide'));
+    expect(onLawnVisit('Recognition Post Emergent Herbicide') && surfactant()).toBe(true);
     expect(productCard('LESCO 90/10 Nonionic Surfactant')).toBeNull();
     expect(screen.getByRole('tab', { name: 'Herbicide 1' })).toBeTruthy();
     tapCard('Certainty Turf Herbicide');
     expect(surfactantBox('Certainty Turf Herbicide').checked).toBe(true);
-    tapCard('Celsius WG');
+    tapCard('Recognition Post Emergent Herbicide');
     expect(surfactant()).toBe(true);
     tapCard('Certainty Turf Herbicide');
     expect(surfactant()).toBe(false);
-    // The box off again leaves the product on.
-    fireEvent.click(surfactantBox('Celsius WG'));
+    // With Celsius still on, the surfactant stays, and its box takes it off.
+    tapCard('Celsius WG');
+    tapCard('Certainty Turf Herbicide');
+    fireEvent.click(surfactantBox('Certainty Turf Herbicide'));
+    tapCard('Certainty Turf Herbicide');
+    expect(surfactant()).toBe(true);
     fireEvent.click(surfactantBox('Celsius WG'));
     expect(surfactant()).toBe(false);
-    expect(onLawnVisit('Celsius WG')).toBe(true);
-    fireEvent.click(surfactantBox('Celsius WG'));
+    tapCard('Celsius WG');
+    // The box off again leaves the product on.
+    tapCard('Recognition Post Emergent Herbicide');
+    fireEvent.click(surfactantBox('Recognition Post Emergent Herbicide'));
+    fireEvent.click(surfactantBox('Recognition Post Emergent Herbicide'));
+    expect(surfactant()).toBe(false);
+    expect(onLawnVisit('Recognition Post Emergent Herbicide')).toBe(true);
+    fireEvent.click(surfactantBox('Recognition Post Emergent Herbicide'));
     pressGallons('4');
     expect(screen.getByText('1.28 fl oz').parentElement.textContent).toBe('Surfactant 1.28 fl oz');
     await analyzeAndComplete();
@@ -2561,14 +2591,15 @@ describe('weed spots and the spot area', () => {
     ['Broadcast spray', 'broadcast_spray'],
   ])('a surfactant the program has no line for goes in its product\'s tank and follows its gallons: %s', async (label, method) => {
     const catalog = [
-      { id: P_LEAD, name: 'Celsius WG', category: 'herbicide', formulation: 'WG', default_rate_per_1000: 0.085, default_unit: 'oz', inventory_on_hand: 5 },
+      { id: P_LEAD, name: 'Certainty Turf Herbicide', category: 'herbicide', formulation: 'WG', default_rate_per_1000: 0.085, default_unit: 'oz', inventory_on_hand: 5 },
       { id: P_SURF, name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant', formulation: 'SL', default_rate: 0.32, default_unit: 'fl_oz/gal' },
       ...CATALOG,
     ];
     const ctx = weedContext(null, { plannedProducts: { source: 'plan', items: [PLANNED[0]], month: 10, weedMix: null, addOns: [] } });
     await openSheet({ request: makeRequest({ ctx }), props: { catalog } });
-    fireEvent.click(surfactantBox('Celsius WG'));
-    pickMethod('Celsius WG', label);
+    tapCard('Certainty Turf Herbicide');
+    fireEvent.click(surfactantBox('Certainty Turf Herbicide'));
+    pickMethod('Certainty Turf Herbicide', label);
     pressGallons('4');
     await analyzeAndComplete();
     expect(sentProduct(P_LEAD)).toMatchObject({ applicationMethod: method });

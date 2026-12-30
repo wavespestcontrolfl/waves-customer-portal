@@ -191,6 +191,16 @@ describeDb('Bid Desk checklist (PostgreSQL)', () => {
       expect((await call('GET', '/estimates?q=%25')).body.estimates).toEqual([]); // a wildcard is a plain character
     });
 
+    test('the estimate search pages through every match, and finds an address and words in any order', async () => {
+      const ids = [];
+      for (let n = 0; n < 12; n += 1) ids.push((await estimate({ customer_name: 'Paging Fixture', address: '12 Sample Way' })).id);
+      const page = async (q, n) => (await call('GET', `/estimates?q=${encodeURIComponent(q)}&limit=5&page=${n}`)).body;
+      const pages = [await page('fixture paging', 1), await page('fixture paging', 2), await page('fixture paging', 3)];
+      expect(pages.map((p) => [p.estimates.length, p.total])).toEqual([[5, 12], [5, 12], [2, 12]]);
+      expect(pages.flatMap((p) => p.estimates.map((e) => e.id)).sort()).toEqual(ids.sort());
+      expect((await page('12 sample', 1)).total).toBe(12);
+    });
+
     test('the list adds checklist progress per bid', async () => {
       const bidId = await newBid();
       await call('POST', `/${bidId}/checklist/start`, { type: 'quote' });

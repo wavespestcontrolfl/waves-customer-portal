@@ -661,11 +661,10 @@ describe('FastCompleteSheet added product method', () => {
     expect(productIn(body, 'alpine')).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 150, areaUnit: 'linear_ft' });
   });
 
-  // Onslaught Fastcap at a 240 ft home: 1 fl oz. `hints` adds to the home's own facts, `saveFeet` answers the size saves.
-  const openAtHome = (hints = {}, saveFeet = async (feet) => ({ feet })) => {
+  // Onslaught Fastcap at a 240 ft home: 1 fl oz. `hints` adds to the home's own facts.
+  const openAtHome = (hints = {}) => {
     const base = makeRequest({ service: { ...CONTEXT_SERVICE, ...QUARTERLY }, products: CATALOG.map((product) => (product.id === 'onslaught' ? { ...product, epa_reg_number: '1021-2574' } : product)) });
     return openQuarterly(vi.fn(async (path, options) => {
-      if (path.endsWith('/home-feet')) return saveFeet(JSON.parse(options.body).feet);
       const data = await base(path, options);
       return path.split('?')[0].endsWith('/pest-recap/context') ? { ...data, dosageHints: { linearFtPerimeter: 240, ...hints }, propertySizedAutofill: true } : data;
     }));
@@ -674,7 +673,6 @@ describe('FastCompleteSheet added product method', () => {
   const onslaught = () => within(productLine('Onslaught Fastcap')).getAllByRole('button')[0].textContent;
   const goesDown = (label) => fireEvent.click(howChoice(productLine('Onslaught Fastcap'), label));
   const feetChoice = () => screen.queryByRole('group', { name: 'Feet around the home' });
-  const tapFeet = (label) => fireEvent.click(within(feetChoice()).getByRole('button', { name: label }));
 
   test('an outside spray gets its amount for the home when the tech picks Perimeter spray for it', async () => {
     await openAtHome();
@@ -689,36 +687,15 @@ describe('FastCompleteSheet added product method', () => {
     expect(feetChoice()).toBeNull();
   });
 
-  test('with no size on file the tech picks the feet once: it sizes the spray and is saved for the home', async () => {
-    const saved = [];
-    await openAtHome(NO_SIZE, async (feet) => { saved.push(feet); return { feet }; });
-    addProduct('Onslaught Fastcap');
+  test('with no size on file no feet are asked: the tech taps the gallons', async () => {
+    await openAtHome(NO_SIZE);
+    const editor = addProduct('Onslaught Fastcap');
     goesDown('Perimeter spray');
-    expect(onslaught()).toContain('How much?');
-    expect(screen.getByText('Linear feet missing')).toBeTruthy();
-    tapFeet('240 ft');
-    expect(onslaught()).toContain('1 fl oz');
-    expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
+    expect(feetChoice()).toBeNull();
     expect(screen.queryByText('Linear feet missing')).toBeNull();
-    expect(saved).toEqual([240]);
-    goesDown('Spot treatment');
-    goesDown('Perimeter spray');
-    expect(onslaught()).toContain('1 fl oz');
-  });
-
-  test('two quick taps on the feet are saved in the order tapped, so the last one stays', async () => {
-    const waiting = [];
-    await openAtHome(NO_SIZE, (feet) => new Promise((resolve) => { waiting.push({ feet, finish: () => resolve({ feet }) }); }));
-    addProduct('Onslaught Fastcap');
-    goesDown('Perimeter spray');
-    tapFeet('400 ft');
-    tapFeet('240 ft');
-    await waitFor(() => expect(waiting.map((save) => save.feet)).toEqual([400]));
-    waiting[0].finish();
-    await waitFor(() => expect(waiting.map((save) => save.feet)).toEqual([400, 240]));
-    expect(screen.queryByText('Size saved for this home.')).toBeNull();
-    waiting[1].finish();
-    expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
+    expect(onslaught()).toContain('How much?');
+    fireEvent.click(within(within(editor).getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: '1' }));
+    expect(onslaught()).toContain('1 gal · 0.5 fl oz');
   });
 
   test("a product's own How takes the worked-out amount back", async () => {

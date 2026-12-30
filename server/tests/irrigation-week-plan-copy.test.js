@@ -479,6 +479,12 @@ describe('snapshot lifecycle — exactness contract', () => {
     expect(await loadPriorWeekPlan({ customerId: 'c1', weekEnding: '2026-08-23' })).toEqual({ events: 0, prescribedInches: 0 });
     rig({ week_plan: JSON.stringify({ action: 'run', events: 2, depthInches: 0.5 }), sent_at: NOW, decision_hash: 'h1' });
     expect(await loadPriorWeekPlan({ customerId: 'c1', weekEnding: '2026-08-23' })).toEqual({ events: 2, prescribedInches: 1 });
+    // A plan that had taken a lawn visit's one-off run out names that visit; a soak was never taken out.
+    const treated = (treatment) => rig({ week_plan: JSON.stringify({ action: 'run', events: 1, depthInches: 0.75, treatment }), sent_at: NOW, decision_hash: 'h1' });
+    treated({ inches: 0.25, soak: false, visitDate: '2026-08-17' });
+    expect(await loadPriorWeekPlan({ customerId: 'c1', weekEnding: '2026-08-23' })).toEqual({ events: 1, prescribedInches: 0.75, countedVisitDate: '2026-08-17' });
+    treated({ inches: 0.5, soak: true, visitDate: '2026-08-17' });
+    expect(await loadPriorWeekPlan({ customerId: 'c1', weekEnding: '2026-08-23' })).toEqual({ events: 1, prescribedInches: 0.75 });
     // UNSTAMPED but provider-accepted (delivery record names its hash) counts too (gh-r20)…
     rig({ week_plan: JSON.stringify({ action: 'run', events: 1, depthInches: 0.75 }), sent_at: null, decision_hash: 'h1' }, [{ status: 'sent', categories: JSON.stringify(['plan:h1']) }]);
     expect(await loadPriorWeekPlan({ customerId: 'c1', weekEnding: '2026-08-23' })).toEqual({ events: 1, prescribedInches: 0.75 });
