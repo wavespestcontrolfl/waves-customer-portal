@@ -1,19 +1,201 @@
 {
-  "from": "2025-12-30", "to": "2026-12-30", "targetPct": 45, "bundles": 35,
-  "services": [
-    { "key": "pest:month", "name": "Pest Control", "per": "month", "decided": 148, "won": 71, "neverOpened": 14, "openedALot": 19, "price": 44, "usual": { "of": 78, "won": 46 }, "dearer": { "of": 70, "won": 25 }, "marginPct": 66, "targetPrice": 27.2, "verdict": "high",
-      "sizes": [
-        { "key": "small", "name": "Under 1,500 sq ft", "decided": 38, "won": 20, "neverOpened": 3, "openedALot": 4, "price": 39, "usual": { "of": 21, "won": 11 }, "dearer": { "of": 17, "won": 9 }, "marginPct": 58, "targetPrice": 29.78, "verdict": "right" },
-        { "key": "middle", "name": "1,500 to 2,499 sq ft", "decided": 76, "won": 36, "neverOpened": 8, "openedALot": 11, "price": 45, "usual": { "of": 40, "won": 26 }, "dearer": { "of": 36, "won": 10 }, "marginPct": 67, "targetPrice": 27, "verdict": "high" },
-        { "key": "large", "name": "2,500 sq ft and over", "decided": 34, "won": 15, "neverOpened": 3, "openedALot": 4, "price": 58, "usual": { "of": 17, "won": 9 }, "dearer": { "of": 17, "won": 6 }, "marginPct": 69, "targetPrice": 32.69, "verdict": "right" }
-      ] },
-    { "key": "lawn:month", "name": "Lawn Care", "per": "month", "decided": 34, "won": 14, "neverOpened": 2, "openedALot": 6, "price": 72, "usual": { "of": 18, "won": 8 }, "dearer": { "of": 16, "won": 6 }, "marginPct": 40, "targetPrice": 78.55, "verdict": "low", "sizes": [
-        { "key": "small", "name": "Under 4,000 sq ft", "decided": 21, "won": 9, "neverOpened": 1, "openedALot": 4, "price": 61, "usual": { "of": 12, "won": 5 }, "dearer": { "of": 9, "won": 4 }, "marginPct": null, "targetPrice": null, "verdict": "unsure" } ] },
-    { "key": "mosquito:month", "name": "Mosquito", "per": "month", "decided": 9, "won": 3, "neverOpened": 0, "openedALot": 1, "price": 65, "usual": { "of": 5, "won": 2 }, "dearer": { "of": 4, "won": 1 }, "marginPct": null, "targetPrice": null, "verdict": "unsure", "sizes": [] },
-    { "key": "rodent:once", "name": "Rodent", "per": "once", "decided": 26, "won": 13, "neverOpened": 1, "openedALot": 2, "price": 395, "usual": { "of": 14, "won": 7 }, "dearer": { "of": 12, "won": 6 }, "marginPct": 84, "targetPrice": 114.91, "verdict": "right", "sizes": [] }
-  ],
-  "competitors": [
-    { "company": "Sample Rival", "price": 120, "unit": "per_quarter", "service": "Pest Control", "customerId": "c1", "day": "2026-12-05", "perMonth": 40, "ours": 49 },
-    { "company": "Example Lawn", "price": 65, "unit": "per_month", "service": "Lawn Care", "customerId": null, "day": "2026-11-18", "perMonth": 65, "ours": null }
-  ]
+ "from": "2025-12-30",
+ "to": "2026-12-30",
+ "targetPct": 45,
+ "bundles": 35,
+ "services": [
+  {
+   "key": "pest:month",
+   "name": "Pest Control",
+   "per": "month",
+   "decided": 148,
+   "won": 71,
+   "neverOpened": 14,
+   "openedALot": 19,
+   "price": 44,
+   "usual": {
+    "of": 78,
+    "rate": 0.5897
+   },
+   "dearer": {
+    "of": 70,
+    "rate": 0.3571
+   },
+   "marginPct": 66,
+   "targetPrice": 27.2,
+   "verdict": "high",
+   "sizes": [
+    {
+     "key": "small",
+     "name": "Under 1,500 sq ft",
+     "decided": 38,
+     "won": 20,
+     "neverOpened": 3,
+     "openedALot": 4,
+     "price": 39,
+     "usual": {
+      "of": 21,
+      "rate": 0.5238
+     },
+     "dearer": {
+      "of": 17,
+      "rate": 0.5294
+     },
+     "marginPct": 58,
+     "targetPrice": 29.78,
+     "verdict": "right"
+    },
+    {
+     "key": "middle",
+     "name": "1,500 to 2,499 sq ft",
+     "decided": 76,
+     "won": 36,
+     "neverOpened": 8,
+     "openedALot": 11,
+     "price": 45,
+     "usual": {
+      "of": 40,
+      "rate": 0.65
+     },
+     "dearer": {
+      "of": 36,
+      "rate": 0.2778
+     },
+     "marginPct": 67,
+     "targetPrice": 27,
+     "verdict": "high"
+    },
+    {
+     "key": "large",
+     "name": "2,500 sq ft and over",
+     "decided": 34,
+     "won": 15,
+     "neverOpened": 3,
+     "openedALot": 4,
+     "price": 58,
+     "usual": {
+      "of": 17,
+      "rate": 0.5294
+     },
+     "dearer": {
+      "of": 17,
+      "rate": 0.3529
+     },
+     "marginPct": 69,
+     "targetPrice": 32.69,
+     "verdict": "right"
+    }
+   ]
+  },
+  {
+   "key": "lawn:month",
+   "name": "Lawn Care",
+   "per": "month",
+   "decided": 34,
+   "won": 14,
+   "neverOpened": 2,
+   "openedALot": 6,
+   "price": 72,
+   "usual": {
+    "of": 18,
+    "rate": 0.4444
+   },
+   "dearer": {
+    "of": 16,
+    "rate": 0.375
+   },
+   "marginPct": 40,
+   "targetPrice": 78.55,
+   "verdict": "low",
+   "sizes": [
+    {
+     "key": "small",
+     "name": "Under 4,000 sq ft",
+     "decided": 21,
+     "won": 9,
+     "neverOpened": 1,
+     "openedALot": 4,
+     "price": 61,
+     "usual": {
+      "of": 12,
+      "rate": 0.4167
+     },
+     "dearer": {
+      "of": 9,
+      "rate": 0.4444
+     },
+     "marginPct": null,
+     "targetPrice": null,
+     "verdict": "unsure"
+    }
+   ]
+  },
+  {
+   "key": "mosquito:month",
+   "name": "Mosquito",
+   "per": "month",
+   "decided": 9,
+   "won": 3,
+   "neverOpened": 0,
+   "openedALot": 1,
+   "price": 65,
+   "usual": {
+    "of": 5,
+    "rate": 0.4
+   },
+   "dearer": {
+    "of": 4,
+    "rate": 0.25
+   },
+   "marginPct": null,
+   "targetPrice": null,
+   "verdict": "unsure",
+   "sizes": []
+  },
+  {
+   "key": "rodent trapping:once",
+   "name": "Rodent Trapping",
+   "per": "once",
+   "decided": 26,
+   "won": 13,
+   "neverOpened": 1,
+   "openedALot": 2,
+   "price": 395,
+   "usual": {
+    "of": 14,
+    "rate": 0.5
+   },
+   "dearer": {
+    "of": 12,
+    "rate": 0.5
+   },
+   "marginPct": 84,
+   "targetPrice": 114.91,
+   "verdict": "right",
+   "sizes": []
+  }
+ ],
+ "competitors": [
+  {
+   "company": "Sample Rival",
+   "price": 120,
+   "unit": "per_quarter",
+   "service": "Pest Control",
+   "customerId": "c1",
+   "day": "2026-12-05",
+   "perMonth": 40,
+   "ours": 49
+  },
+  {
+   "company": "Example Lawn",
+   "price": 65,
+   "unit": "per_month",
+   "service": "Lawn Care",
+   "customerId": null,
+   "day": "2026-11-18",
+   "perMonth": 65,
+   "ours": null
+  }
+ ],
+ "rareJobs": 6
 }

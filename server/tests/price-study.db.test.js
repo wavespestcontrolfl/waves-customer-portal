@@ -22,7 +22,7 @@ jest.setTimeout(60000);
 const NOW = new Date('2026-12-28T17:00:00Z');
 
 describe('the verdict', () => {
-  const sides = (usualWon, usualOf, dearerWon, dearerOf, marginPct = null) => ({ usual: { won: usualWon, of: usualOf }, dearer: { won: dearerWon, of: dearerOf }, marginPct });
+  const sides = (usualWon, usualOf, dearerWon, dearerOf, marginPct = null) => ({ sizes: [{ usual: { won: usualWon, of: usualOf }, dearer: { won: dearerWon, of: dearerOf } }], marginPct });
   test.each([
     ['too few on one side', sides(9, 30, 1, 9), 'unsure'],
     ['dearer ones clearly lose', sides(24, 40, 12, 40), 'high'],
@@ -33,6 +33,12 @@ describe('the verdict', () => {
     ['everything won', sides(20, 20, 20, 20), 'low'],
     ['nothing won', sides(0, 20, 0, 20), 'right'],
   ])('%s', (_name, given, answer) => expect(verdictOf(given)).toBe(answer));
+
+  test('sizes that win differently, each the same at both prices, are not a price effect', () => {
+    const small = { usual: { won: 90, of: 100 }, dearer: { won: 9, of: 10 } };
+    const large = { usual: { won: 6, of: 60 }, dearer: { won: 5, of: 50 } };
+    expect(verdictOf({ sizes: [small, large], marginPct: 60 })).toBe('right');
+  });
 });
 
 postgres('the price check (live Postgres)', () => {
@@ -57,10 +63,10 @@ postgres('the price check (live Postgres)', () => {
   const many = async (n, ...args) => { for (let i = 0; i < n; i += 1) await estimate(...args); };
   // 20 at $40 (15 won) and 20 at $60 (5 won), all one size.
   const tooDear = async () => { await many(15, 40, 'accepted'); await many(5, 40, 'expired'); await many(5, 60, 'accepted'); await many(15, 60, 'declined'); };
-  const visit = async (customer_id, fields = {}) => {
+  const visit = async (customer_id, fields = {}, { is_recurring = true, service_type = 'Quarterly Pest Control Service' } = {}) => {
     const scheduled_service_id = randomUUID();
-    const base = { customer_id, service_type: 'Quarterly Pest Control Service' };
-    await trx('scheduled_services').insert({ ...base, id: scheduled_service_id, scheduled_date: '2026-12-01', status: 'completed', is_recurring: true });
+    const base = { customer_id, service_type };
+    await trx('scheduled_services').insert({ ...base, id: scheduled_service_id, scheduled_date: '2026-12-01', status: 'completed', is_recurring });
     await trx('job_costs').insert({ ...base, scheduled_service_id, service_date: '2026-12-01', labor_cost: 0, drive_cost: 0, products_cost: 40, total_cost: 40, revenue: 100, products_used: '[]', charged_on_job_minutes: 1, charged_drive_minutes: 0, ...fields });
   };
   const call = (customer_id, amount_usd, quote, fields = {}) => trx('call_log').insert({
@@ -78,7 +84,7 @@ postgres('the price check (live Postgres)', () => {
   test('says too high when homes of one size buy less at the higher price', async () => {
     await tooDear();
     const { services: [pest] } = await study();
-    expect(pest).toMatchObject({ key: 'pest:month', decided: 40, won: 20, price: 50, usual: { won: 15, of: 20 }, dearer: { won: 5, of: 20 }, verdict: 'high', marginPct: null });
+    expect(pest).toMatchObject({ key: 'pest:month', decided: 40, won: 20, price: 50, usual: { of: 20, rate: 0.75 }, dearer: { of: 20, rate: 0.25 }, verdict: 'high', marginPct: null });
     expect(pest.sizes).toMatchObject([{ key: 'middle', name: '1,500 to 2,499 sq ft', verdict: 'high' }]);
   });
 
@@ -101,6 +107,25 @@ postgres('the price check (live Postgres)', () => {
     const found = await study();
     expect(found.bundles).toBe(1);
     expect(found.services).toMatchObject([{ decided: 2, won: 1, neverOpened: 1 }]);
+  });
+
+  test('a plan sold with a one-time job of another service is a bundle', async () => {
+    const plan = { inputs: { homeSqFt: 2000 }, result: { recurring: { services: [{ name: 'Pest Control', mo: 40 }] }, oneTime: { items: [{ service: 'rodent_trapping', name: 'Rodent Trapping', price: 395 }] } } };
+    await estimate(40, 'accepted', { estimate_data: plan });
+    await estimate(40, 'accepted', { estimate_data: { ...plan, result: { ...plan.result, oneTime: { items: [{ name: 'Bed Bug Treatment', price: 900 }] } } } });
+    expect(await study()).toMatchObject({ services: [], bundles: 2 });
+  });
+
+  test('compares a one-time job only with the same job, beside the margin of its own visits', async () => {
+    const own = await customer();
+    const job = (name, onetime_total, fields) => estimate(0, 'accepted', { onetime_total, estimate_data: { inputs: { homeSqFt: 2000 }, result: { oneTime: { items: [{ name, price: onetime_total }] } } }, ...fields });
+    for (let i = 0; i < 4; i += 1) await job('Cockroach Treatment', 200, { customer_id: own });
+    await job('Bed Bug Treatment', 900);
+    for (let i = 0; i < 10; i += 1) await visit(own, {}, { service_type: 'Cockroach Treatment', is_recurring: false });
+    const { services, rareJobs } = await study();
+    expect(services).toMatchObject([{ key: 'cockroach treatment:once', name: 'Cockroach Treatment', decided: 4, price: 200 }]);
+    expect(services[0].marginPct).toBeGreaterThan(0);
+    expect(rareJobs).toBe(1);
   });
 
   test('uses the real margin of the plan visits, and of each size', async () => {
@@ -126,9 +151,11 @@ postgres('the price check (live Postgres)', () => {
     await estimate(49, 'expired', { customer_id: own });
     await call(own, 120, 'I pay Sample Rival $120 a quarter');
     await call(own, 120, 'I pay Sample Rival $120 a quarter');
+    await call(own, 120, 'I pay Sample Rival $120 a month', { created_at: '2026-12-04T15:00:00Z', ai_extraction_enriched: { customer_history: { competitor_name: 'Sample Rival' }, service_request: { primary_service_category: 'lawn_care', price: { amount_usd: 120, unit: 'per_month', stated_by: 'caller', evidence_quote: 'I pay Sample Rival $120 a month' } } } });
     await call(own, 99, 'My budget is $99');
     await call(null, 150, 'Sample Rival charges $150', { created_at: '2025-06-01T15:00:00Z' });
-    expect((await study()).competitors).toEqual([{ company: 'Sample Rival', price: 120, unit: 'per_quarter', service: 'Pest Control', customerId: own, day: '2026-12-05', perMonth: 40, ours: 49 }]);
+    expect((await study()).competitors).toEqual([{ company: 'Sample Rival', price: 120, unit: 'per_quarter', service: 'Pest Control', customerId: own, day: '2026-12-05', perMonth: 40, ours: 49 },
+      { company: 'Sample Rival', price: 120, unit: 'per_month', service: 'Lawn Care', customerId: own, day: '2026-12-04', perMonth: 120, ours: null }]);
   });
 
   test('includes a price the office saved on a lost estimate', async () => {

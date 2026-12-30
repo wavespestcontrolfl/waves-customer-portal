@@ -8,6 +8,7 @@ import { BarRows, ChartSlides, Exhibit } from "../../components/dashboard/exhibi
 import PricingRow from "../../components/admin/PricingRow";
 import { day } from "../../components/dashboard/slide-parts";
 import { adminFetch } from "../../lib/adminFetch";
+import { plural } from "./margin-heads";
 import { costOfHigherPrices, nameOf, openedAndLost, wins } from "./price-check-heads";
 
 const SHOWN = 5;
@@ -26,12 +27,12 @@ function Line({ name, from, value }) {
 }
 
 function Numbers({ of: { price, usual, dearer, marginPct, targetPrice, openedALot, neverOpened }, per, targetPct }) {
-  const won = (side) => `${side.won} of ${side.of}`;
+  const from = (side) => plural(side.of, "estimate");
   return (
     <div>
       {price != null && <Line name="Middle price" value={priced(price, per)} />}
-      {usual.of > 0 && <Line name="Won at the middle price or less" from={won(usual)} value={wins(usual)} />}
-      {dearer.of > 0 && <Line name="Won at higher prices" from={won(dearer)} value={wins(dearer)} />}
+      {usual.of > 0 && <Line name="Won at the middle price or less" from={from(usual)} value={wins(usual)} />}
+      {dearer.of > 0 && <Line name="Won at higher prices" from={from(dearer)} value={wins(dearer)} />}
       <Line name="Margin" from="Buyer, before office bills" value={marginPct == null ? "Too few visits" : `${Math.round(marginPct)}%`} />
       {targetPrice != null && <Line name={`Price for a ${targetPct}% margin`} value={priced(targetPrice, per)} />}
       {openedALot > 0 && <Line name="Lost after 5 or more opens" value={openedALot} />}
@@ -95,7 +96,7 @@ function Competitors({ list }) {
 const ORDER = { high: 0, low: 0, right: 1, unsure: 2 };
 const byNeed = (a, b) => ORDER[a.verdict] - ORDER[b.verdict] || b.decided - a.decided;
 
-function Study({ value: { services, competitors, targetPct, bundles } }) {
+function Study({ value: { services, competitors, targetPct, bundles, rareJobs } }) {
   const charts = [costOfHigherPrices(services), openedAndLost(services)].filter(Boolean);
   return (
     <div className="space-y-5">
@@ -104,7 +105,10 @@ function Study({ value: { services, competitors, targetPct, bundles } }) {
         <p className="m-0 px-4 py-2 text-14 font-medium text-ink-secondary">Last 12 months</p>
         {[...services].sort(byNeed).map((service) => <Service key={service.key} service={service} targetPct={targetPct} />)}
         {!services.length && <p className="m-0 px-4 pb-3 text-14 text-ink-secondary">No data yet</p>}
-        {bundles > 0 && <div className="pb-3"><Line name="Two or more services, not counted" value={bundles} /></div>}
+        <div className="pb-3">
+          {bundles > 0 && <Line name="Two or more services, not counted" value={bundles} />}
+          {rareJobs > 0 && <Line name="Rare one-time jobs, not listed" value={rareJobs} />}
+        </div>
       </Card>
       <Competitors list={competitors} />
     </div>

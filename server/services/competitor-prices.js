@@ -6,7 +6,8 @@
  * competitor with a price. No new AI read, and nothing is written back.
  */
 const { extractAttributedCompetitorPrice } = require('./call-profile-enrichment');
-const { inferEstimateServiceLines, SERVICE_LINE_LABELS } = require('./estimate-service-lines');
+const { oneServiceOf } = require('./estimate-one-service');
+const { SERVICE_LINE_LABELS } = require('./estimate-service-lines');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
@@ -31,17 +32,11 @@ async function fromCalls(db, since, now) {
   }).filter(Boolean);
 }
 
-/** The one service an estimate was for, or null. */
-function onlyService(row) {
-  const keys = [...new Set(inferEstimateServiceLines({ ...row, serviceInterest: row.service_interest }).map((line) => line.key))];
-  return keys.length === 1 && SERVICE_LINE_LABELS[keys[0]] ? keys[0] : null;
-}
-
 async function fromEstimates(db, since, now) {
   const rows = await db('estimates').whereNotNull('competitor_price').where('disposition_at', '>=', since).where('disposition_at', '<=', now)
     .modify(whereNotInternalTestCustomer, 'estimates.customer_id');
   return rows.filter((row) => !isInternal(row.customer_name)).map((row) => ({
-    company: row.competitor_name || 'Name not given', price: Number(row.competitor_price), unit: 'unknown', service: onlyService(row), customerId: row.customer_id, at: row.disposition_at,
+    company: row.competitor_name || 'Name not given', price: Number(row.competitor_price), unit: 'unknown', service: oneServiceOf(row).key || null, customerId: row.customer_id, at: row.disposition_at,
   }));
 }
 
@@ -49,7 +44,7 @@ async function fromEstimates(db, since, now) {
 async function ourPrices(db, customerIds) {
   const rows = await db('estimates').whereIn('customer_id', customerIds).whereNotNull('sent_at').whereNull('archived_at').where('monthly_total', '>', 0).orderBy('sent_at')
     .select('customer_id', 'monthly_total', 'estimate_data', 'service_interest', 'notes', 'onetime_total');
-  return new Map(rows.map((row) => [`${row.customer_id}:${onlyService(row)}`, Number(row.monthly_total)]));
+  return new Map(rows.map((row) => [`${row.customer_id}:${oneServiceOf(row).key}`, Number(row.monthly_total)]));
 }
 
 async function getCompetitorPrices(db, { from, now }) {
@@ -58,8 +53,8 @@ async function getCompetitorPrices(db, { from, now }) {
   const ours = await ourPrices(db, [...new Set(named.map((one) => one.customerId).filter(Boolean))]);
   const told = new Set();
   return named.filter((one) => {
-    // The same customer naming the same price again is one answer.
-    const same = one.customerId && [one.customerId, one.company.toLowerCase(), one.price].join();
+    // The same customer naming the same price for the same service again is one answer.
+    const same = one.customerId && [one.customerId, one.company.toLowerCase(), one.price, one.unit, one.service].join();
     if (same && told.has(same)) return false;
     told.add(same);
     return true;

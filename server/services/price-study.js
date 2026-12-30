@@ -4,13 +4,15 @@
  * Pricing > Margins > Price check: is each service priced too high, too low or about right? Read-only, fixed rules, no AI.
  *
  * Twelve months of decided estimates that asked for ONE service: a bundle's yes or no says nothing about one price in it.
- * Homes are compared with homes of their own size, because a bigger home costs more. In each size the estimates over the
- * middle price are set against the rest. A price costs sales when the dearer ones win clearly less.
+ * Homes are compared with homes of their own size, because a bigger home costs more, and a one-time job with the same job.
+ * In each size the estimates over the middle price are set against the rest, and a service adds up those comparisons, never
+ * the raw counts: sizes that win differently would look like a price effect. A price costs sales when the dearer ones win clearly less.
  * What was never opened is left out: a price nobody saw lost nothing. Margins are the Margins screen's own (real-margins.js).
  */
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { resolvedRows, outcomeOf } = require('./estimate-winloss');
-const { SERVICE_LINE_LABELS, inferEstimateServiceLines, parseEstimateData } = require('./estimate-service-lines');
+const { oneServiceOf } = require('./estimate-one-service');
+const { parseEstimateData } = require('./estimate-service-lines');
 const { dimensionsFrom } = require('./estimate-pricing-audit');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { basisOf, pricedVisits } = require('./real-margins');
@@ -25,7 +27,7 @@ const SMALL_GAP = 0.1; // or no more than this much less, which is no real diffe
 const CLEARLY_NOT_LUCK = 1.64; // standard errors: about 1 chance in 20
 const WINS_EASILY = 0.6;
 
-const SERVICES = ['pest', 'lawn', 'mosquito', 'tree_shrub', 'termite', 'rodent'];
+const PLANS = ['pest', 'lawn', 'mosquito', 'tree_shrub', 'termite', 'rodent'];
 const HOME = { field: 'homeSqFt', steps: [1500, 2500] };
 const SIZES = {
   lawn: { field: 'lawnSqFt', steps: [4000, 8000] },
@@ -65,41 +67,46 @@ const wasOpened = (row) => Number(row.view_count) > 0 || Boolean(row.viewed_at |
 function studied(row) {
   const { isWon, leavesRates } = outcomeOf(row);
   if (row.archived_at || leavesRates) return null;
-  const estimateData = parseEstimateData(row.estimate_data);
-  const keys = new Set(inferEstimateServiceLines({ ...row, estimateData, serviceInterest: row.service_interest }).map((line) => line.key));
-  if (keys.size > 1) return { out: 'bundles' };
-  const [service] = keys;
+  const { count: services, key: service, name } = oneServiceOf(row);
+  if (services > 1) return { out: 'bundles' };
   const monthly = Number(row.monthly_total) || 0;
   const price = monthly || Number(row.onetime_total) || 0;
-  if (!SERVICES.includes(service) || price <= 0) return { out: 'other' };
+  if (!service || price <= 0 || (monthly && !PLANS.includes(service)) || service.startsWith('commercial')) return { out: 'other' };
   return {
     service,
+    name,
     per: monthly ? 'month' : 'once',
     price,
-    size: sizeOf(service, dimensionsFrom(estimateData)),
+    size: sizeOf(service, dimensionsFrom(parseEstimateData(row.estimate_data))),
     customerId: row.customer_id,
     won: isWon,
-    opens: Number(row.view_count) || 0,
+    opens: Number(row.view_count),
     // A customer who said no on the phone knew the price, opened or not.
     unseen: !isWon && !wasOpened(row) && row.status !== 'declined',
   };
 }
 
-const rate = ({ won, of }) => (of ? won / of : 0);
-
-/** Whether the dearer half wins less often by more than luck: two shares, pooled standard error. */
-function clearlyLess(usual, dearer) {
-  const all = (usual.won + dearer.won) / (usual.of + dearer.of);
-  const error = Math.sqrt(all * (1 - all) * (1 / usual.of + 1 / dearer.of));
-  return error > 0 && (rate(usual) - rate(dearer)) / error >= CLEARLY_NOT_LUCK;
+/** Each size's two sides, weighed by how much it can say about price, and added up. A size with one side says nothing. */
+function compare(sizes) {
+  const both = sizes.filter(({ usual, dearer }) => usual.of && dearer.of).map(({ usual, dearer }) => {
+    const share = (usual.won + dearer.won) / (usual.of + dearer.of);
+    return { usual, dearer, weight: (usual.of * dearer.of) / (usual.of + dearer.of), spread: share * (1 - share) };
+  });
+  const all = both.reduce((sum, { weight }) => sum + weight, 0);
+  const side = (name) => ({
+    of: both.reduce((sum, size) => sum + size[name].of, 0),
+    rate: all ? both.reduce((sum, { weight, [name]: { won, of } }) => sum + (weight * won) / of, 0) / all : null,
+  });
+  return { usual: side('usual'), dearer: side('dearer'), error: all ? Math.sqrt(both.reduce((sum, { weight, spread }) => sum + weight * spread, 0)) / all : 0 };
 }
 
-/** The answer: 'high', 'low', 'right', or 'unsure' when there is not enough to say. */
-function verdictOf({ usual, dearer, marginPct }) {
+/** The answer: 'high', 'low', 'right', or 'unsure' when there is not enough to say. `sizes` are each size's two sides. */
+function verdictOf({ sizes, marginPct = null }) {
+  const { usual, dearer, error } = compare(sizes);
   if (Math.min(usual.of, dearer.of) < ENOUGH) return 'unsure';
-  const gap = rate(usual) - rate(dearer);
-  if (gap >= CLEAR_GAP && clearlyLess(usual, dearer)) return 'high';
-  const winsEasily = rate({ won: usual.won + dearer.won, of: usual.of + dearer.of }) >= WINS_EASILY;
+  const gap = usual.rate - dearer.rate;
+  if (gap >= CLEAR_GAP && gap >= CLEARLY_NOT_LUCK * error) return 'high';
+  const winsEasily = (usual.rate + dearer.rate) / 2 >= WINS_EASILY;
   const thin = marginPct !== null && marginPct < TARGET_PCT;
   return gap < SMALL_GAP && (winsEasily || thin) ? 'low' : 'right';
 }
@@ -116,10 +123,15 @@ const half = (list, dearer) => {
   return { of: own.length, won: count(own, (one) => one.won) };
 };
 
-function figures(list, marginPct) {
+const sidesOf = (list) => ({ usual: half(list, false), dearer: half(list, true) });
+
+/** One row's numbers: its estimates, split into the sizes they are compared within. */
+function figures(lists, marginPct) {
+  const list = lists.flat();
   const seen = list.filter((one) => !one.unseen);
   const price = seen.length ? middle(seen.map((one) => one.price)) : null;
-  const [usual, dearer] = [half(seen, false), half(seen, true)];
+  const sizes = lists.map(sidesOf);
+  const { usual, dearer } = compare(sizes);
   return {
     decided: seen.length,
     won: count(seen, (one) => one.won),
@@ -130,7 +142,7 @@ function figures(list, marginPct) {
     dearer,
     marginPct,
     targetPrice: price === null || marginPct === null ? null : cents((price * (100 - marginPct)) / (100 - TARGET_PCT)),
-    verdict: verdictOf({ usual, dearer, marginPct }),
+    verdict: verdictOf({ sizes, marginPct }),
   };
 }
 
@@ -142,18 +154,21 @@ function markDearer(list) {
   for (const one of seen) one.dearer = one.price > price;
 }
 
-function serviceRow(service, per, own, visits) {
+function serviceRow(own, visits) {
+  const [{ service, name, per }] = own;
   const sizes = ['small', 'middle', 'large', NO_SIZE].map((size) => ({ size, list: own.filter((one) => one.size === size) })).filter(({ list }) => list.length);
   sizes.forEach(({ list }) => markDearer(list));
-  const all = marginOf(visits);
   return {
-    key: `${service}:${per}`,
-    name: SERVICE_LINE_LABELS[service],
+    key: rowKeyOf(own[0]),
+    name,
     per,
-    ...figures(own, all),
-    sizes: sizes.map(({ size, list }) => ({ key: size, name: sizeName(service, size), ...figures(list, marginOf(visits.filter((visit) => visit.size === size))) })),
+    ...figures(sizes.map(({ list }) => list), marginOf(visits)),
+    sizes: sizes.map(({ size, list }) => ({ key: size, name: sizeName(service, size), ...figures([list], marginOf(visits.filter((visit) => visit.size === size))) })),
   };
 }
+
+/** A plan is one row per service. A one-time job is one row per job: an inspection and a treatment are not two prices of one thing. */
+const rowKeyOf = ({ service, name, per }) => (per === 'month' ? `${service}:month` : `${name.toLowerCase()}:once`);
 
 /** Finished visits with the two things the study adds: whether they belong to a plan, and the size of the home. */
 async function sizedVisits(db, from, to, sizeByCustomer) {
@@ -173,15 +188,17 @@ async function getPriceStudy(db, { now = new Date() } = {}) {
   const list = rows.filter((one) => !one.out);
   const sizeByCustomer = new Map(list.filter((one) => one.customerId && one.size !== NO_SIZE).map((one) => [`${one.customerId}:${one.service}`, one.size]));
   const visits = await sizedVisits(db, from, to, sizeByCustomer);
-  const services = ['month', 'once'].flatMap((per) => SERVICES.map((service) => {
-    const own = list.filter((one) => one.service === service && one.per === per);
-    return own.length ? serviceRow(service, per, own, visits.filter((visit) => visit.key === service && visit.per === per)) : null;
-  })).filter(Boolean);
+  const rowsOf = new Map();
+  for (const one of list) rowsOf.set(rowKeyOf(one), [...(rowsOf.get(rowKeyOf(one)) || []), one]);
+  // A job done once or twice has nothing to compare, so it is counted and not listed. A plan always has its row.
+  const [listed, rare] = [true, false].map((shown) => [...rowsOf.values()].filter((own) => (own[0].per === 'month' || own.length >= ENOUGH_FOR_A_MIDDLE) === shown));
+  const services = listed.map((own) => serviceRow(own, visits.filter((visit) => visit.key === own[0].service && visit.per === own[0].per)));
   return {
     from,
     to,
     targetPct: TARGET_PCT,
     services,
+    rareJobs: rare.flat().length,
     bundles: count(rows, (one) => one.out === 'bundles'),
     competitors: await require('./competitor-prices').getCompetitorPrices(db, { from, now }),
   };
