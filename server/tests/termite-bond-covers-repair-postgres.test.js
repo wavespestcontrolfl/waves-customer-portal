@@ -4,8 +4,9 @@ const knexLib = require('knex');
 const migration = require('../models/migrations/20261231150000_termite_bond_covers_repair');
 const outline = require('../models/migrations/20261231151000_termite_bond_repair_outline');
 
-const { OUTLINE_KEY, OUTLINE_FROM, OUTLINE_TO } = outline._copy;
-const { BOND_KEY, NAME, BODY, REPLACES, fingerprint } = migration._copy;
+const { FINAL_BODY, OUTLINE_KEY, OUTLINE_FROM, OUTLINE_TO } = outline._copy;
+const { BOND_KEY, NAME, BODY: FIRST_BODY, REPLACES, fingerprint } = migration._copy;
+const BODY = FINAL_BODY; // what a customer signs
 const bold = BODY.split('\n').filter((line) => /^\*\*.+\*\*$/.test(line)).map((line) => line.slice(2, -2));
 
 describe('the bond says what Florida asks a termite contract to say', () => {
@@ -22,6 +23,12 @@ describe('the bond says what Florida asks a termite contract to say', () => {
     expect(BODY).toContain('within 30 calendar days');
     expect(BODY).toContain('within 90 days of finding them');
     expect(BODY).toMatch(/only if it mainly caused.*within 60 days of finding it.*60 days to correct it/s);
+  });
+
+  test('a new owner pays no fee, and a higher renewal price comes with 30 days notice', () => {
+    expect(BODY).toContain('There is no transfer or inspection fee.');
+    expect(BODY).not.toContain('fee that applies');
+    expect(BODY).toContain('in writing at least 30 days before the renewal date');
   });
 
   test('it never says full or unlimited, or that insurance stands behind it', () => {
@@ -50,15 +57,17 @@ describe('the bond says what Florida asks a termite contract to say', () => {
     return old;
   };
 
-  test('the retreatment-only text gets a new version once; the old one stays for signed copies', async () => {
+  test('the retreatment-only text gets the repair wording once; the old one stays for signed copies', async () => {
     const old = await asBefore();
     await migration.up(trx);
+    expect((await live()).version.body).toBe(FIRST_BODY);
+    await outline.up(trx);
     const { template, version } = await live();
     expect(version).toMatchObject({ title: NAME, body: BODY, signer_disclosure: old.signer_disclosure, variables: old.variables });
     expect(template).toMatchObject({ name: NAME, status: 'active' });
     for (const [, name] of BODY.matchAll(/\{\{([^}]+)\}\}/g)) expect(version.variables).toContain(name);
     expect(await trx('document_template_versions').where({ id: old.id }).first()).toMatchObject({ body: old.body });
-    await migration.up(trx);
+    await outline.up(trx);
     expect((await live()).version.id).toBe(version.id);
   });
 
