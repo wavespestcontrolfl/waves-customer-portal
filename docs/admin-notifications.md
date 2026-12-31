@@ -1388,8 +1388,8 @@ county lookup places later keeps its row until a person marks it done. The bell 
 **A gate reported from a visit** (owner 2026-12-31, one tap marks a gate resident-only for everyone, "with the office told after";
 `server/services/gate-report-bell.js`, raised by `POST /admin/community-gates/visits/:visitId/report` for the outcomes resident only,
 closed and guard turned away, whoever sent it). One bell per neighborhood: category `access_codes`, headline "Schedule — check the
-entrances at Sample Lakes", why "A technician reported a gate there on a visit.", link the neighborhood's pop-up on Gates
-(`/admin/dispatch?tab=gate-codes&neighborhood=<id>`), subject `check` `gate-report:<neighborhood id>`, done-when `entrance_checked`,
+entrances at Sample Lakes", why "A technician reported a gate there on a visit.", link Gates > Entrances, where the pins are listed by neighborhood
+(`/admin/dispatch?tab=gate-codes&view=entrances`), subject `check` `gate-report:<neighborhood id>`, done-when `entrance_checked`,
 who `person`, dedupeKey `gate-report:<neighborhood id>`, open rows only (a second report dedupes onto the open row; one after the bell closed rings a new one). The office adding, changing or
 removing an entrance in that neighborhood closes it (`closeAdminAlertKeys`). The bell never carries a code, a label, a note or a place.
 

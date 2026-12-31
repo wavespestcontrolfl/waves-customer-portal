@@ -201,7 +201,6 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
     { lat: 27.451, lon: -82.411, speed: 0, t: 220 }, { lat: 27.451, lon: -82.411, speed: 0, t: 220 + stopSec },
     { lat: 27.453, lon: -82.413, speed: 20, t: 320 }, { lat: HOME.lat, lon: HOME.lng, speed: 0, t: 400 },
   ];
-  // Up a private road to a gate at 27.446, a 20 s stop, and back out the way it came.
   // Turned back at the south gate, then in through a second one north of the home.
   const TURNED_BACK_THEN_NORTH = [
     { lat: 27.449, lon: -82.409, speed: 25, t: 0 }, { lat: 27.450, lon: -82.410, speed: 15, t: 30 },
@@ -211,6 +210,7 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
     { lat: 27.461, lon: -82.421, speed: 0, t: 220 }, { lat: 27.461, lon: -82.421, speed: 0, t: 255 },
     { lat: 27.459, lon: -82.419, speed: 20, t: 320 }, { lat: HOME.lat, lon: HOME.lng, speed: 0, t: 400 },
   ];
+  // Up a private road to a gate at 27.446, a 20 s stop, and back out the way it came.
   const TURN_BACK = [
     { lat: 27.443, lon: -82.400, speed: 25, t: 0 }, { lat: 27.445, lon: -82.400, speed: 15, t: 30 },
     { lat: 27.446, lon: -82.400, speed: 0, t: 60 }, { lat: 27.446, lon: -82.400, speed: 0, t: 80 },
@@ -248,6 +248,11 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
     await trx('bouncie_webhook_log').insert({
       event_type: 'trip-data', vehicle_imei: `I-${visitId.slice(0, 12)}`, received_at: at(400),
       payload: JSON.stringify({ transactionId: `trip-${visitId}`, imei: `I-${visitId.slice(0, 12)}`, data: points.map(({ t, ...p }) => ({ ...p, timestamp: at(t) })) }),
+    });
+    // The drive away, saved when its data arrives.
+    return (out) => trx('bouncie_webhook_log').insert({
+      event_type: 'trip-data', vehicle_imei: `I-${visitId.slice(0, 12)}`, received_at: at(2100),
+      payload: JSON.stringify({ transactionId: `out-${visitId}`, imei: `I-${visitId.slice(0, 12)}`, data: out.map(({ t, ...p }) => ({ ...p, timestamp: at(t) })) }),
     });
   };
   const scan = (nb) => mineCommunityGates(trx, { dryRun: false, lookbackDays: 30, neighborhoodId: nb });
@@ -288,6 +293,20 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
       await trx('neighborhood_access').insert({ neighborhood_id: home.nb, access_type: 'keypad', code: '0000', source: 'office' });
       expect(await scan(home.nb)).toMatchObject({ gatesInserted: 0, gatesVerified: 1 });
       expect((await gatesOf(home.nb))[0].status).toBe('verified');
+    });
+
+    test('an entrance the scan put live learns later that vans also leave through it', async () => {
+      const home = await seedHome('Synthetic Late Exit');
+      const driveAway = await seedTrip(home, 3, drive(35));
+      expect(await scan(home.nb)).toMatchObject({ gatesVerified: 1 });
+      expect((await gatesOf(home.nb))[0]).toMatchObject({ status: 'verified', exit_ok: false });
+      await driveAway([
+        { lat: HOME.lat, lon: HOME.lng, speed: 0, t: 1800 }, { lat: 27.453, lon: -82.413, speed: 20, t: 1880 },
+        { lat: 27.451, lon: -82.411, speed: 0, t: 1950 }, { lat: 27.451, lon: -82.411, speed: 0, t: 1970 }, { lat: 27.450, lon: -82.410, speed: 15, t: 1990 },
+        { lat: 27.448, lon: -82.408, speed: 35, t: 2020 }, { lat: 27.440, lon: -82.400, speed: 40, t: 2100 },
+      ]);
+      await scan(home.nb);
+      expect((await gatesOf(home.nb))[0]).toMatchObject({ status: 'verified', exit_ok: true });
     });
 
     test('an entrance the scan put live is paused for the office when a later trip is turned back there', async () => {

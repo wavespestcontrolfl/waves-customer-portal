@@ -19,7 +19,7 @@ async function ringGateReport(conn, rootId) {
       action: fitAction(AREA, hood?.name || 'a neighborhood', [(name) => `check the entrances at ${name}`]),
       why: 'A technician reported a gate there on a visit.',
       severity: 'needs-you',
-      link: `/admin/dispatch?tab=gate-codes&neighborhood=${rootId}`,
+      link: '/admin/dispatch?tab=gate-codes&view=entrances',
       subject: { type: 'check', id: `gate-report:${rootId}` },
       doneWhen: 'entrance_checked',
       who: 'person',

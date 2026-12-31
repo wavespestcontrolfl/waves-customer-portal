@@ -446,6 +446,9 @@ const scanNote = (trx, hoodId, gate, outcome, note, at) => trx('gate_observation
   lat: gate.lat, lng: gate.lng, note, observed_at: at || trx.fn.now(),
 });
 
+// Live by the scan alone: no person verified it.
+const scanLive = (g) => g.status === 'verified' && g.source === 'bouncie' && !g.verified_by;
+
 async function upsertCandidate(trx, ctx, c) {
   const { hood, existingGates, stats } = ctx;
   const live = ctx.auto && c.entryOk && c.cleanEntries >= 1 && !ctx.turnBacks.some((t) => near(t, c));
@@ -461,8 +464,10 @@ async function upsertCandidate(trx, ctx, c) {
   }
   const protectedGate = PROTECTED_STATUSES.has(match.status) || match.source !== 'bouncie';
   const days = Math.max(Number(match.observed_days || 0), c.observedDays);
+  // An entrance the scan itself put live keeps learning that vans also leave through it.
+  const learnedExit = scanLive(match) && c.exitOk ? { exit_ok: true } : {};
   const patch = protectedGate
-    ? { observed_days: days, median_dwell_sec: match.median_dwell_sec ?? c.medianDwellSec, last_observed_at: c.lastObservedAt, updated_at: trx.fn.now() }
+    ? { observed_days: days, median_dwell_sec: match.median_dwell_sec ?? c.medianDwellSec, last_observed_at: c.lastObservedAt, updated_at: trx.fn.now(), ...learnedExit }
     : { ...shape, ...seen, ...verified, observed_days: days, updated_at: trx.fn.now() };
   const [upd] = await trx('community_gates').where({ id: match.id }).update(patch).returning('*');
   if (!protectedGate && haversineMeters(Number(match.lat), Number(match.lng), Number(upd.lat), Number(upd.lng)) > TRACK_GATE_MATCH_M) {
@@ -478,7 +483,7 @@ async function upsertCandidate(trx, ctx, c) {
 async function persistTurnBacks(trx, { hood, existingGates, stats, turnBacks }) {
   for (const t of turnBacks) {
     const hit = existingGates.find((g) => near(g, t));
-    if (hit?.status === 'verified' && hit.source === 'bouncie' && !hit.verified_by) {
+    if (hit && scanLive(hit)) {
       const [paused] = await trx('community_gates').where({ id: hit.id }).update({ status: 'disputed', verified_at: null, updated_at: trx.fn.now() }).returning('*');
       Object.assign(hit, paused); stats.gatesPaused += 1;
       await scanNote(trx, hood.id, hit, 'other', 'Scan: the van turned back here after it went live', t.lastObservedAt);
