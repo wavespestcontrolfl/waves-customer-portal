@@ -242,19 +242,6 @@ function CheckNumberCell({ call, check, onSaved }) {
   </form>;
 }
 
-// A Tech Rewards line (monthly score bonus, busy-season top prize, stay bonus) that is due but not on this run
-// (GATE_TECH_REWARDS_MONTHLY_BONUS, GATE_TECH_REWARDS_STAY_BONUS). It holds nothing.
-function WaitingBonuses({ notes = [] }) {
-  if (!notes.length) return null;
-  return <div>
-    <h4 className="m-0 mb-1 text-ui-body font-medium">Bonuses waiting</h4>
-    <p className="m-0 mb-1 text-ui-caption text-ink-secondary">These are not on this pay run. Press Recompute to check again.</p>
-    <ul className="m-0 grid list-none gap-1 p-0" aria-label="Bonuses waiting">
-      {notes.map(note => <li key={note} className="rounded-sm border-hairline border-zinc-200 p-2 text-ui-caption">{note}</li>)}
-    </ul>
-  </div>;
-}
-
 // Production share stops that need review: they pay $0 in the share until fixed. The draft still finalizes; the owner reads this first.
 function ProductionShareNotes({ notes = [] }) {
   if (!notes.length) return null;
@@ -721,7 +708,6 @@ export function RunDetail({ call, run, unverified, onChanged, onMessage, onRunsC
     <Problems title="Waiting for approval" items={run.waiting} />
     <Problems title="Blocked" items={run.blocked} action={payoutAction} />
     <ReadinessWarnings items={isDraft ? run.readinessWarnings : []} />
-    <WaitingBonuses notes={run.techRewardsNotes} />
     <ProductionShareNotes notes={run.productionShareNotes} />
     <UnpaidTimeOff rows={run.unpaidTimeOff} />
     <BankPayouts rows={run.bankPayouts} />

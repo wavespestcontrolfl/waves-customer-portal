@@ -19,7 +19,6 @@ jest.mock('../services/tech-rewards-scores', () => {
 });
 jest.mock('../services/tech-scorecard-v2-monthly', () => ({
   readMonthlyScorecard: jest.fn(),
-  readSeasonScorecard: jest.fn(),
 }));
 
 const WEIGHTS = { onTime: 25, audit: 25, callbacks: 20, truck: 10, ownerRating: 20 };
@@ -601,103 +600,6 @@ const PARTS = { onTime: 95, audit: 90, callbacks: 88, truck: 100, ownerRating: 8
     expect(board.seasonBonus.grossCents).toBe(777777);
     expect(board.reviews).toMatchObject({ count: 1, asks: 1 });
     expect(board.commission.paidCents).toBe(33333);
-  });
-
-  describe('the scorecard v2 snapshots a pay run reads before its transaction opens (tech-rewards-pay-lines.js readSeasonScores)', () => {
-    const MONTHLY_GATES = ['GATE_PAYROLL_PAY_LINES', 'GATE_TECH_REWARDS_MONTHLY_BONUS'];
-    const OLD_GATES = Object.fromEntries(MONTHLY_GATES.map((name) => [name, process.env[name]]));
-    const PAY_DATE = '2027-02-05'; // first Friday strictly after Jan 2027 (only 2027-01 monthly bonus is due)
-    const recipient = { employment_type: 'w2', role: 'technician', employment_status: 'active', field_dispatchable: true, hire_date: '2024-01-10' };
-    const keyOf = (id) => `monthly_score_bonus:${id}:2027-01`;
-    let payLines;
-    let v2Monthly;
-    let made;
-
-    beforeEach(async () => {
-      payLines = require('../services/tech-rewards-pay-lines');
-      v2Monthly = require('../services/tech-scorecard-v2-monthly');
-      v2Monthly.readMonthlyScorecard.mockReset();
-      v2Monthly.readSeasonScorecard.mockReset();
-      for (const name of MONTHLY_GATES) process.env[name] = 'true';
-      made = (await db('technicians').insert(['Sample Delta', 'Sample Echo', 'Sample Foxtrot'].map((name) => ({ name, ...recipient }))).returning('id'))
-        .map((row) => row.id).sort();
-    });
-    afterEach(async () => {
-      for (const name of MONTHLY_GATES) {
-        if (OLD_GATES[name] === undefined) delete process.env[name];
-        else process.env[name] = OLD_GATES[name];
-      }
-      await db('technicians').whereIn('id', made).del();
-    });
-
-    test('one REPEATABLE READ, read-only snapshot for every technician; one technician\'s failed read leaves the others; the connection is given back', async () => {
-      const [first, second, settled] = made;
-      // the third technician's 2027-01 monthly bonus is settled: the pay run's own line, no longer open
-      await db('payroll_pay_lines').insert({ technician_id: settled, kind: 'monthly_score_bonus', source_type: 'tech_rewards', source_id: keyOf(settled), status: 'paid', earned_week_start: '2027-01-25', amount_cents: 20000 });
-      const seen = [];
-      v2Monthly.readMonthlyScorecard.mockImplementation(async (id, ym, _opts, trx) => {
-        seen.push({
-          id,
-          ym,
-          level: (await trx.raw('SHOW transaction_isolation')).rows[0].transaction_isolation,
-          readOnly: (await trx.raw('SHOW transaction_read_only')).rows[0].transaction_read_only,
-          pid: (await trx.raw('SELECT pg_backend_pid() AS pid')).rows[0].pid,
-        });
-        if (id === first) await trx.raw('SELECT 1 / 0'); // the first one read fails inside PostgreSQL
-        return { complete: true, score: 92, tier: 'gold', safetyCapped: false, bonusCents: 20000 };
-      });
-      const read = await payLines.readSeasonScores(db, PAY_DATE);
-      const mine = (list, idOf) => list.filter((item) => made.includes(idOf(item)));
-      expect(read.failed).toBe(false);
-      for (const id of [alpha, beta, settled]) expect(read.figures.has(keyOf(id))).toBe(false);
-      expect(mine([...read.figures.keys()], (key) => key.split(':')[1])).toEqual([keyOf(first), keyOf(second)]);
-      expect(read.figures.get(keyOf(first))).toBeNull();
-      expect(read.figures.get(keyOf(second))).toEqual({
-        complete: true, score: 92, tier: 'gold', safetyCapped: false, consecutiveGoldPrior: 0, bonusCents: 20000,
-      });
-      expect(mine(seen, (s) => s.id).map((s) => [s.id, s.level, s.readOnly])).toEqual([[first, 'repeatable read', 'on'], [second, 'repeatable read', 'on']]);
-      expect(new Set(seen.map((s) => `${s.level} ${s.readOnly} ${s.pid}`)).size).toBe(1);
-      expect(require('../services/logger').error).toHaveBeenCalledWith(expect.stringContaining(`monthly 2027-01 score could not be read for technician ${first}`));
-      expect(db.client.pool.numUsed()).toBe(0);
-      // nothing is read for a run dated before the first monthly bonus payday, or with the gate off
-      seen.length = 0;
-      expect(await payLines.readSeasonScores(db, '2027-01-29')).toBeNull();
-      const [run] = await db('payroll_runs').insert({ status: 'draft', week_start: '2027-01-25', pay_date: PAY_DATE }).returning('id');
-      expect(mine([...(await payLines.readSeasonScoresOfRun(db, run.id)).figures.keys()], (key) => key.split(':')[1])).toHaveLength(2);
-      expect(await payLines.readSeasonScoresOfRun(db, randomUUID())).toBeNull();
-      seen.length = 0;
-      delete process.env.GATE_TECH_REWARDS_MONTHLY_BONUS;
-      expect([await payLines.readSeasonScores(db, PAY_DATE), await payLines.readSeasonScoresOfRun(db, run.id), seen]).toEqual([null, null, []]);
-      process.env.GATE_TECH_REWARDS_MONTHLY_BONUS = 'true';
-      const noConnection = { transaction: async () => { throw new Error('no connection'); } };
-      expect(await payLines.readSeasonScores(noConnection, PAY_DATE)).toEqual({ figures: new Map(), failed: true });
-    });
-
-    test('with a pool of two connections that two pay runs hold, the read waits for a connection while it holds none, and runs when one is free', async () => {
-      v2Monthly.readMonthlyScorecard.mockResolvedValue({ complete: true, score: 85, tier: 'silver', safetyCapped: false, bonusCents: 10000 });
-      const knex = require('knex');
-      const small = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [mockSchema], pool: { min: 0, max: 2 }, acquireConnectionTimeout: 20000 });
-      const held = [];
-      try {
-        held.push(await small.transaction());
-        held.push(await small.transaction());
-        const [holder, waiter] = held;
-        await Promise.all([holder.raw('SELECT 1'), waiter.raw('SELECT 1')]);
-        expect(small.client.pool.numUsed()).toBe(2);
-        let done = false;
-        const read = payLines.readSeasonScores(small, PAY_DATE).then((result) => { done = true; return result; });
-        await new Promise((resolve) => { setTimeout(resolve, 400); });
-        expect([done, small.client.pool.numUsed(), small.client.pool.numPendingAcquires()]).toEqual([false, 2, 1]);
-        await holder.commit();
-        const result = await read;
-        expect([result.failed, made.every((id) => result.figures.has(keyOf(id)))]).toEqual([false, true]);
-        expect(small.client.pool.numUsed()).toBe(1);
-        await waiter.commit();
-      } finally {
-        for (const open of held) if (!open.isCompleted()) await open.rollback();
-        await small.destroy();
-      }
-    });
   });
 
   test('reads in one REPEATABLE READ, read-only snapshot', async () => {
