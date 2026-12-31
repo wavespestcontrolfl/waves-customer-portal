@@ -1385,6 +1385,14 @@ office already decided the home's neighborhood (`neighborhood_source = 'office'`
 (`PUT /admin/neighborhood-access/properties/:propertyId/neighborhood`, a link or a clear) closes it (`closeAdminAlertKeys`); a home the
 county lookup places later keeps its row until a person marks it done. The bell never carries the code.
 
+**A gate reported from a visit** (owner 2026-12-31, one tap marks a gate resident-only for everyone, "with the office told after";
+`server/services/gate-report-bell.js`, raised by `POST /admin/community-gates/visits/:visitId/report` for the outcomes resident only,
+closed and guard turned away, whoever sent it). One bell per neighborhood: category `access_codes`, headline "Schedule — check the
+entrances at Sample Lakes", why "A technician reported a gate there on a visit.", link the neighborhood's pop-up on Gates
+(`/admin/dispatch?tab=gate-codes&neighborhood=<id>`), subject `check` `gate-report:<neighborhood id>`, done-when `entrance_checked`,
+who `person`, dedupeKey `gate-report:<neighborhood id>`, open rows only (a second report dedupes onto the open row; one after the bell closed rings a new one). The office adding, changing or
+removing an entrance in that neighborhood closes it (`closeAdminAlertKeys`). The bell never carries a code, a label, a note or a place.
+
 Its area is inferred from the admin page its link opens, else from the category, its severity is `broken` only for a
 `FIX` digest (for a digest with no stamped kind, the legacy title prefix decides: `FIX:` broken,
 `ACT:` / `[Review]` needs-you, `FYI:` / `OK:` fyi and left out), a registry event whose rule declares severity `fyi` (a payment received, a job completed) is `fyi` and left out, its who is `person` (an engineering digest is `claude`), its subject is read

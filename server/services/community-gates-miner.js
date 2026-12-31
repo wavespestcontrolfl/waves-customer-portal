@@ -2,8 +2,14 @@
 
 // Cross-community Bouncie GPS gate & inside-track miner (owner ruling 2026-12-19).
 // Uses trip-level public-road specificity filtering so arterial traffic lights are
-// stripped out. Writes strictly status='observed' candidates (never auto-promotes
-// to verified and never overwrites office/tech curated gates or office tracks).
+// stripped out. Never overwrites office/tech curated gates or office tracks.
+// Off GATE_ENTRANCE_AUTO_SCAN it writes only status='observed' candidates. On it
+// (owner 2026-12-31, "an entry should go live after one clean entry"), in a
+// neighborhood known to be gated: an entrance a van came in through and then
+// reached the home goes live at once, and a spot where the van stopped, turned
+// around and then came in somewhere else is saved as a resident gate. Each such
+// change leaves a gate_observations row. A spot with both stays for the office.
+const { entranceAutoScanLive } = require('../config/feature-gates');
 const { addDateOnlyDays, dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 const { extractImei, firstPresent, pointFromSource } = require('./bouncie-payload');
@@ -188,7 +194,9 @@ function clusterGateEvents(events, radiusM = MERGE_RADIUS_M) {
     const durs = cl.items.map((x) => x.dwellSec).filter((x) => x != null && x > 0);
     const bearings = cl.items.map((x) => x.bearing).filter((x) => x != null);
     const lastMs = Math.max(...cl.items.map((x) => x.ms));
+    const cleanMs = cl.items.filter((x) => x.clean).map((x) => x.ms);
     return {
+      cleanEntries: cleanMs.length, lastCleanAt: cleanMs.length ? new Date(Math.max(...cleanMs)) : null,
       lat: pair.lat, lng: pair.lng, days, observedDays: days.size, medianDwellSec: medianInt(durs),
       approachBearing: meanBearing(bearings), lastMs, lastObservedAt: new Date(lastMs), count: cl.items.length,
     };
@@ -201,6 +209,7 @@ function buildEntryCandidate(ent, ex) {
   return {
     label: isGuard ? 'Observed guardhouse' : 'Observed visitor gate',
     entryOk: true, exitOk: Boolean(ex), accessKind: isGuard ? 'guardhouse' : 'unknown',
+    cleanEntries: ent.cleanEntries || 0, lastCleanAt: ent.lastCleanAt || null,
     lat: ent.lat, lng: ent.lng, approachBearing: ent.approachBearing,
     observedDays: mergedDays.size || Math.max(ent.observedDays, ex?.observedDays || 0),
     medianDwellSec: ent.medianDwellSec, lastObservedAt: new Date(Math.max(ent.lastMs || 0, ex?.lastMs || 0)),
@@ -359,19 +368,33 @@ function recordInboundTrack(agg, leg, inPts, ent) {
   }
 }
 
+const arrivedHome = (inPts, leg) => inPts.length > 0
+  && haversineMeters(inPts[inPts.length - 1].lat, inPts[inPts.length - 1].lng, leg.homeLat, leg.homeLng) <= MAX_ARRIVAL_HOME_M;
+
+// The last place the van stopped and turned around on a private road before it came in
+// somewhere else: a gate that would not open for it.
+function pickTurnBack(inPts, leg, isPublic, ent) {
+  const turns = findExclusiveDwells(inPts, leg.homeLat, leg.homeLng, isPublic).filter((d) => d.isUTurn && d.distHomeM >= 120
+    && d.idx < ent.sliceIdx && haversineMeters(d.lat, d.lng, ent.lat, ent.lng) > 2 * MERGE_RADIUS_M);
+  return turns.length ? turns[turns.length - 1] : null;
+}
+
 function analyzeCommunities(legWindows, classifierFor, targetRootId) {
   const byRoot = new Map();
   for (const { leg, inPts, outPts, shortFromPrev, shortToNext } of legWindows) {
     if (targetRootId && leg.rootId !== targetRootId) continue;
     const isPublic = classifierFor(leg.rootId);
     let agg = byRoot.get(leg.rootId);
-    if (!agg) { agg = { rootId: leg.rootId, name: leg.rootName, entryEvents: [], exitEvents: [], tracksByProp: new Map() }; byRoot.set(leg.rootId, agg); }
+    if (!agg) { agg = { rootId: leg.rootId, name: leg.rootName, entryEvents: [], exitEvents: [], turnBacks: [], tracksByProp: new Map() }; byRoot.set(leg.rootId, agg); }
     // Suppress only when the van stayed inside the same community (<=15m gap and no public road crossed).
     const stayedIn = shortFromPrev && !inPts.some((p) => isPublic(p.lat, p.lng));
     const ent = stayedIn ? null : pickCorridorEvent(inPts, leg.homeLat, leg.homeLng, isPublic, 'entry');
     if (ent) {
-      agg.entryEvents.push({ ...ent, serviceDate: leg.serviceDate, ms: leg.arrMs });
+      const clean = arrivedHome(inPts, leg);
+      agg.entryEvents.push({ ...ent, serviceDate: leg.serviceDate, ms: leg.arrMs, clean });
       recordInboundTrack(agg, leg, inPts, ent);
+      const turn = clean ? pickTurnBack(inPts, leg, isPublic, ent) : null;
+      if (turn) agg.turnBacks.push({ ...turn, serviceDate: leg.serviceDate, ms: leg.arrMs });
     }
     const staysIn = shortToNext && !outPts.some((p) => isPublic(p.lat, p.lng));
     const ex = staysIn ? null : pickCorridorEvent(outPts, leg.homeLat, leg.homeLng, isPublic, 'exit');
@@ -380,7 +403,7 @@ function analyzeCommunities(legWindows, classifierFor, targetRootId) {
   return [...byRoot.values()].map((agg) => ({
     rootId: agg.rootId, name: agg.name,
     candidates: mergeEntryExitClusters(clusterGateEvents(agg.entryEvents), clusterGateEvents(agg.exitEvents)),
-    tracks: [...agg.tracksByProp.values()],
+    turnBacks: clusterGateEvents(agg.turnBacks), tracks: [...agg.tracksByProp.values()],
   }));
 }
 
@@ -407,34 +430,78 @@ async function persistCommunityTracks(trx, memberIds, existingGates, tracks, sta
   }
 }
 
+const near = (a, b) => haversineMeters(Number(a.lat), Number(a.lng), Number(b.lat), Number(b.lng)) <= MERGE_RADIUS_M;
+
+// Gated for sure: a confirmed code or instruction on file (never a customer's unreviewed note), an entrance a person
+// saved or answered, or a guardhouse stop.
+async function knownGated(trx, memberIds, existingGates, candidates) {
+  if (existingGates.some((g) => g.source !== 'bouncie' || g.access_kind === 'guardhouse')) return true;
+  if (candidates.some((c) => c.accessKind === 'guardhouse')) return true;
+  return Boolean(await trx('neighborhood_access').whereIn('neighborhood_id', memberIds).whereNot('status', 'retired').whereNot('access_type', 'open')
+    .where((q) => q.where('status', 'active').orWhereNotNull('code')).first('id'));
+}
+
+const scanNote = (trx, hoodId, gate, outcome, note, at) => trx('gate_observations').insert({
+  community_gate_id: gate.id, neighborhood_id: hoodId, direction: 'entry', outcome, dwell_sec: gate.median_dwell_sec,
+  lat: gate.lat, lng: gate.lng, note, observed_at: at || trx.fn.now(),
+});
+
+async function upsertCandidate(trx, ctx, c) {
+  const { hood, existingGates, stats } = ctx;
+  const live = ctx.auto && c.entryOk && c.cleanEntries >= 1 && !ctx.turnBacks.some((t) => near(t, c));
+  const verified = live ? { status: 'verified', verified_at: trx.fn.now() } : {};
+  const seen = { observed_days: c.observedDays, median_dwell_sec: c.medianDwellSec, last_observed_at: c.lastObservedAt };
+  const shape = { lat: c.lat, lng: c.lng, entry_ok: c.entryOk, exit_ok: c.exitOk, access_kind: c.accessKind, approach_bearing: c.approachBearing };
+  const match = existingGates.find((g) => near(g, c));
+  if (!match) {
+    const [ins] = await trx('community_gates').insert({ neighborhood_id: hood.id, label: c.label, status: 'observed', source: 'bouncie', ...shape, ...seen, ...verified }).returning('*');
+    existingGates.push(ins); stats.gatesInserted += 1;
+    if (live) { await scanNote(trx, hood.id, ins, 'crossed', 'Scan: live after a clean entry', c.lastCleanAt); stats.gatesVerified += 1; }
+    return;
+  }
+  const protectedGate = PROTECTED_STATUSES.has(match.status) || match.source !== 'bouncie';
+  const days = Math.max(Number(match.observed_days || 0), c.observedDays);
+  const patch = protectedGate
+    ? { observed_days: days, median_dwell_sec: match.median_dwell_sec ?? c.medianDwellSec, last_observed_at: c.lastObservedAt, updated_at: trx.fn.now() }
+    : { ...shape, ...seen, ...verified, observed_days: days, updated_at: trx.fn.now() };
+  const [upd] = await trx('community_gates').where({ id: match.id }).update(patch).returning('*');
+  if (!protectedGate && haversineMeters(Number(match.lat), Number(match.lng), Number(upd.lat), Number(upd.lng)) > TRACK_GATE_MATCH_M) {
+    await trx('property_gate_tracks').where({ entry_gate_id: match.id }).update({ entry_gate_id: null, updated_at: trx.fn.now() });
+    await trx('property_gate_tracks').where({ exit_gate_id: match.id }).update({ exit_gate_id: null, updated_at: trx.fn.now() });
+  }
+  Object.assign(match, upd); stats.gatesUpdated += 1;
+  if (live && !protectedGate) { await scanNote(trx, hood.id, upd, 'crossed', 'Scan: live after a clean entry', c.lastCleanAt); stats.gatesVerified += 1; }
+}
+
+// A turn-back with no entrance on file within reach becomes a resident gate nobody is sent to. At an entrance
+// the scan itself put live (no person verified it), it pauses that entrance for the office.
+async function persistTurnBacks(trx, { hood, existingGates, stats, turnBacks }) {
+  for (const t of turnBacks) {
+    const hit = existingGates.find((g) => near(g, t));
+    if (hit?.status === 'verified' && hit.source === 'bouncie' && !hit.verified_by) {
+      const [paused] = await trx('community_gates').where({ id: hit.id }).update({ status: 'disputed', verified_at: null, updated_at: trx.fn.now() }).returning('*');
+      Object.assign(hit, paused); stats.gatesPaused += 1;
+      await scanNote(trx, hood.id, hit, 'other', 'Scan: the van turned back here after it went live', t.lastObservedAt);
+    }
+    if (hit) continue;
+    const [ins] = await trx('community_gates').insert({
+      neighborhood_id: hood.id, label: 'Resident gate', entry_ok: false, exit_ok: false, status: 'restricted', access_kind: 'resident_only',
+      lat: t.lat, lng: t.lng, approach_bearing: t.approachBearing, source: 'bouncie', observed_days: t.observedDays, last_observed_at: t.lastObservedAt,
+    }).returning('*');
+    existingGates.push(ins); stats.gatesBlocked += 1;
+    await scanNote(trx, hood.id, ins, 'resident_only', 'Scan: the van turned back here', t.lastObservedAt);
+  }
+}
+
 async function persistCommunityPlan(trx, plan, stats) {
   const hood = await trx('neighborhoods').where({ id: plan.rootId, active: true }).whereNull('merged_into_id').forUpdate().first('id');
   if (!hood) return;
   const { memberIds } = await loadCanonicalFamilies(trx, [hood.id]);
   const existingGates = await trx('community_gates').whereIn('neighborhood_id', memberIds).forUpdate().select('*');
-  for (const c of plan.candidates) {
-    const match = existingGates.find((g) => haversineMeters(Number(g.lat), Number(g.lng), c.lat, c.lng) <= MERGE_RADIUS_M);
-    if (match) {
-      const protectedGate = PROTECTED_STATUSES.has(match.status) || match.source !== 'bouncie';
-      const patch = protectedGate
-        ? { observed_days: Math.max(Number(match.observed_days || 0), c.observedDays), median_dwell_sec: match.median_dwell_sec ?? c.medianDwellSec, last_observed_at: c.lastObservedAt, updated_at: trx.fn.now() }
-        : { lat: c.lat, lng: c.lng, entry_ok: c.entryOk, exit_ok: c.exitOk, access_kind: c.accessKind, approach_bearing: c.approachBearing, observed_days: Math.max(Number(match.observed_days || 0), c.observedDays), median_dwell_sec: c.medianDwellSec, last_observed_at: c.lastObservedAt, updated_at: trx.fn.now() };
-      const prevLat = Number(match.lat); const prevLng = Number(match.lng);
-      const [upd] = await trx('community_gates').where({ id: match.id }).update(patch).returning('*');
-      if (!protectedGate && haversineMeters(prevLat, prevLng, Number(upd.lat), Number(upd.lng)) > TRACK_GATE_MATCH_M) {
-        await trx('property_gate_tracks').where({ entry_gate_id: match.id }).update({ entry_gate_id: null, updated_at: trx.fn.now() });
-        await trx('property_gate_tracks').where({ exit_gate_id: match.id }).update({ exit_gate_id: null, updated_at: trx.fn.now() });
-      }
-      Object.assign(match, upd); stats.gatesUpdated += 1;
-    } else {
-      const [ins] = await trx('community_gates').insert({
-        neighborhood_id: hood.id, label: c.label, entry_ok: c.entryOk, exit_ok: c.exitOk, status: 'observed',
-        access_kind: c.accessKind, lat: c.lat, lng: c.lng, approach_bearing: c.approachBearing,
-        source: 'bouncie', observed_days: c.observedDays, median_dwell_sec: c.medianDwellSec, last_observed_at: c.lastObservedAt,
-      }).returning('*');
-      existingGates.push(ins); stats.gatesInserted += 1;
-    }
-  }
+  const auto = entranceAutoScanLive() && await knownGated(trx, memberIds, existingGates, plan.candidates);
+  const ctx = { hood, existingGates, stats, auto, turnBacks: auto ? plan.turnBacks : [] };
+  for (const c of plan.candidates) await upsertCandidate(trx, ctx, c);
+  await persistTurnBacks(trx, ctx);
   await persistCommunityTracks(trx, memberIds, existingGates, plan.tracks, stats);
 }
 
@@ -447,13 +514,13 @@ async function mineCommunityGates(conn, { lookbackDays = 210, dryRun = true, nei
     targetRootId = rootByNb.get(neighborhoodId) || neighborhoodId;
   }
   const legs = await loadAnchoredLegs(conn, minDate);
-  if (!legs.length) return { dryRun, lookbackDays: days, busy: false, tripsScanned: 0, legsScanned: 0, communitiesAnalyzed: 0, gatesInserted: 0, gatesUpdated: 0, tracksSaved: 0, candidates: [] };
+  if (!legs.length) return { dryRun, lookbackDays: days, busy: false, tripsScanned: 0, legsScanned: 0, communitiesAnalyzed: 0, gatesInserted: 0, gatesUpdated: 0, gatesVerified: 0, gatesBlocked: 0, gatesPaused: 0, tracksSaved: 0, candidates: [] };
   const minMs = legs[0].arrMs - 4 * 3600000;
   const maxMs = Math.max(...legs.map((l) => l.depMs || l.arrMs)) + 12 * 3600000;
   const allTrips = await loadDedupedTrips(conn, minMs, maxMs);
   const legWindows = buildLegWindows(legs, allTrips);
   const plans = analyzeCommunities(legWindows, buildPublicRoadClassifier(allTrips, legWindows), targetRootId);
-  const stats = { gatesInserted: 0, gatesUpdated: 0, tracksSaved: 0, busy: false };
+  const stats = { gatesInserted: 0, gatesUpdated: 0, gatesVerified: 0, gatesBlocked: 0, gatesPaused: 0, tracksSaved: 0, busy: false };
   if (!dryRun && plans.length) {
     await conn.transaction(async (trx) => {
       await trx.raw("SET LOCAL lock_timeout = '500ms'");
@@ -464,11 +531,25 @@ async function mineCommunityGates(conn, { lookbackDays = 210, dryRun = true, nei
   }
   return {
     dryRun, lookbackDays: days, busy: stats.busy, tripsScanned: allTrips.length, legsScanned: legs.length,
-    communitiesAnalyzed: plans.length, gatesInserted: stats.gatesInserted, gatesUpdated: stats.gatesUpdated, tracksSaved: stats.tracksSaved,
+    communitiesAnalyzed: plans.length, gatesInserted: stats.gatesInserted, gatesUpdated: stats.gatesUpdated,
+    gatesVerified: stats.gatesVerified, gatesBlocked: stats.gatesBlocked, gatesPaused: stats.gatesPaused, tracksSaved: stats.tracksSaved,
     candidates: plans.map((p) => ({ neighborhoodId: p.rootId, name: p.name, gateCount: p.candidates.length, trackCount: p.tracks.length })),
   };
 }
 
+// Called at the end of the 1:40 AM trip link (trip-link.js), right after the night's legs are written. Never throws.
+async function runNightlyGateScan(conn, log) {
+  if (!entranceAutoScanLive()) return null;
+  try {
+    const out = await mineCommunityGates(conn, { dryRun: false });
+    log.info(`[gate-scan] ${out.communitiesAnalyzed} neighborhood(s): ${out.gatesVerified} live, ${out.gatesBlocked} resident, ${out.gatesPaused} paused, ${out.gatesInserted} new`);
+    return out;
+  } catch (err) {
+    log.error(`[gate-scan] nightly scan failed (${err.code || err.name || 'error'})`);
+    return null;
+  }
+}
+
 module.exports = {
-  mineCommunityGates, buildPublicRoadClassifier, clusterGateEvents, mergeEntryExitClusters, findExclusiveDwells, pickCorridorEvent,
+  mineCommunityGates, runNightlyGateScan, pickTurnBack, buildPublicRoadClassifier, clusterGateEvents, mergeEntryExitClusters, findExclusiveDwells, pickCorridorEvent,
 };

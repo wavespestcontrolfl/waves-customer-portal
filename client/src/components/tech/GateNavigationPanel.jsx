@@ -18,7 +18,6 @@ const ACCESS_LABELS = {
 };
 
 const REPORT_OUTCOMES = [
-  { value: 'resident_only', label: 'Resident only (blocked)' },
   { value: 'closed', label: 'Gate closed / locked' },
   { value: 'guard_denied', label: 'Guard turned away' },
   { value: 'wrong_turn', label: 'Wrong turn / bad pin' },
@@ -70,8 +69,41 @@ function buildGateBriefText(service, guidance, sameCommunity) {
   ].join(' ');
 }
 
+const phonePosition = () => new Promise((resolve) => {
+  if (typeof navigator === 'undefined' || typeof navigator.geolocation?.getCurrentPosition !== 'function') { resolve(null); return; }
+  navigator.geolocation.getCurrentPosition(
+    (pos) => resolve({ lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)) }),
+    () => resolve(null),
+    { enableHighAccuracy: true, timeout: 8000 },
+  );
+});
+
+// One tap at a gate that opens only for residents (owner 2026-12-31): the gate where the
+// phone stands is blocked for everyone and the office is told. With no location nothing
+// can be blocked, so the office only hears of it.
+export function ResidentGateButton({ visitId, onSaved, ...look }) {
+  const [busy, setBusy] = useState(false);
+  const report = async () => {
+    setBusy(true);
+    try {
+      const coords = await phonePosition();
+      const res = await adminFetch(`/admin/community-gates/visits/${visitId}/report`, {
+        method: 'POST', body: JSON.stringify({ outcome: 'resident_only', direction: 'report', ...coords }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(requestReason(body.error, res.status, 'POST'));
+      onSaved(coords ? 'Gate blocked for everyone. Office notified.' : 'Office notified. No location, so no gate was blocked.');
+    } catch (err) {
+      onSaved(err.message || 'Could not report the gate');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <Button {...look} disabled={busy} onClick={report}>{busy ? 'Sending…' : 'Resident only'}</Button>;
+}
+
 export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
-  const [outcome, setOutcome] = useState('resident_only');
+  const [outcome, setOutcome] = useState('closed');
   const [note, setNote] = useState('');
   const [coords, setCoords] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -104,7 +136,7 @@ export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(requestReason(body.error, res.status, 'POST'));
-      onSaved(outcome === 'verified_here' ? 'Saved gate location for office review.' : 'Reported gate issue. Office notified and gate paused.');
+      onSaved({ verified_here: 'Saved gate location for office review.', wrong_turn: 'Reported.' }[outcome] || 'Reported gate issue. Office notified and gate paused.');
       onClose();
     } catch (err) {
       setError(err.message || 'Could not send gate report');
