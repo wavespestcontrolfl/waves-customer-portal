@@ -347,8 +347,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     expect(screen.queryByText('2299')).not.toBeInTheDocument();
     expect(screen.queryByText('8810')).not.toBeInTheDocument();
     expect(screen.queryByText('Latch is on the left')).not.toBeInTheDocument();
-    // Three codes plus the side-gate note; empty parking/access notes are left out.
-    expect(screen.getAllByText('Shown in the tech app on service day')).toHaveLength(4);
+    expect(screen.getByText('Gate and garage codes show on the visit card on service day.')).toBeInTheDocument();
     // Edit opens the home's preferences, with no field for what a technician only sees on the visit.
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     expect(await screen.findByText('Watering Days')).toBeInTheDocument();
