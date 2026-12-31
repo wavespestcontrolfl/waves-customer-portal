@@ -219,6 +219,28 @@ describe('ScheduleAccessSection (Report gate issue)', () => {
     expect(await screen.findByText(/Reported gate issue/i)).toBeInTheDocument();
   });
 
+  it('Resident only is one tap: it sends where the phone stands and no gate id, so the gate the visit was sent to is not blamed', async () => {
+    fetch.mockResolvedValueOnce(json(404, {}));
+    fetch.mockResolvedValue(json(201, {}));
+    const geo = { getCurrentPosition: (ok) => ok({ coords: { latitude: 27.4701234, longitude: -82.4301234 } }) };
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: geo });
+    render(<ScheduleAccessSection service={GATED} variant="sheet" actions />);
+    fireEvent.click(screen.getByRole('button', { name: 'Resident only' }));
+    expect(await screen.findByText('Gate blocked for everyone. Office notified.')).toBeInTheDocument();
+    expect(fetch).toHaveBeenLastCalledWith('/api/admin/community-gates/visits/visit-7/report', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ outcome: 'resident_only', direction: 'report', lat: 27.470123, lng: -82.430123 }),
+    }));
+
+    // No location: the office still hears of it, and the words do not claim a gate was blocked.
+    geo.getCurrentPosition = (_ok, fail) => fail(new Error('denied'));
+    fireEvent.click(screen.getByRole('button', { name: 'Resident only' }));
+    expect(await screen.findByText('Office notified. No location, so no gate was blocked.')).toBeInTheDocument();
+    expect(fetch).toHaveBeenLastCalledWith('/api/admin/community-gates/visits/visit-7/report', expect.objectContaining({
+      body: JSON.stringify({ outcome: 'resident_only', direction: 'report' }),
+    }));
+    delete navigator.geolocation;
+  });
+
   it('does not offer it on an ungated stop or in the read-only panel', async () => {
     fetch.mockResolvedValue(json(404, {}));
     render(<ScheduleAccessSection service={SERVICE} variant="sheet" actions />);
