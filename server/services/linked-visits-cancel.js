@@ -130,19 +130,20 @@ async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, not
     // The fee as it stands with the jobs held, not as it stood when the window opened.
     const fees = await feesByHome(jobs, id, new Date());
     if (stampOf(jobs, fees) !== stamp) throw refuse(LIST_CHANGED);
+    // Nothing due now is nothing due later, whatever changes before the fee step runs.
+    const asked = fees.filter((fee) => fee.terms !== NOTHING_DUE);
+    const owing = asked.map((fee) => fee.id).filter((one) => !waived.includes(one));
     for (const fee of fees) {
-      await trx('scheduled_services').whereIn('id', fee.ids).update({ cancel_fee_visit_id: waived.includes(fee.id) ? NO_FEE : fee.id });
+      await trx('scheduled_services').whereIn('id', fee.ids).update({ cancel_fee_visit_id: owing.includes(fee.id) ? fee.id : NO_FEE });
     }
     for (const job of jobs) {
       await transitionJobStatus({
         jobId: job.id, fromStatus: job.status, toStatus: 'cancelled', transitionedBy: req.technicianId, notes, trx,
-        notifyCustomer: notifyCustomer === false ? 'caller_suppress' : 'caller', cancelNoticeToken: tokens.get(job.id),
+        notifyCustomer: notifyCustomer === false ? 'caller_suppress' : 'caller', cancelNoticeToken: tokens.get(job.id), moneySeam: 'caller', // finishEach closes the invoices
       });
     }
-    const asked = fees.filter((fee) => fee.terms !== NOTHING_DUE);
-    const kept = asked.filter((fee) => !waived.includes(fee.id));
     return {
-      tokens, owing: fees.map((fee) => fee.id).filter((one) => !waived.includes(one)), partlyWaived: kept.length > 0 && kept.length < asked.length,
+      tokens, owing, partlyWaived: owing.length > 0 && owing.length < asked.length,
       restorations: new Map(jobs.map((j) => [j.id, j.restorations])),
     };
   });
@@ -211,7 +212,7 @@ async function doneBefore(req, id, stamp, waived) {
   const { countRestorations } = require('./cancel-generation-fence');
   for (const one of ids) if (await countRestorations(db, one) !== asked.get(one)) return null;
   const waivedThen = (one) => rows.some((r) => same(r.id, one) && r.cancel_fee_visit_id === NO_FEE);
-  const carriers = stamp.split(';').filter((part) => !part.includes('|')).map((part) => part.split('/')[0]);
+  const carriers = stamp.split(';').filter((part) => !part.includes('|') && !part.endsWith(NOTHING_DUE)).map((part) => part.split('/')[0]);
   if (carriers.some((one) => waivedThen(one) !== waived.includes(one))) throw refuse(LIST_CHANGED);
   return { ids, restorations: asked, owing: rows.filter((r) => same(r.cancel_fee_visit_id, r.id)).map((r) => r.id) };
 }
@@ -249,13 +250,15 @@ async function noFeeOn(id, waived) {
   return Boolean(row?.cancel_fee_visit_id) && !same(row.cancel_fee_visit_id, id);
 }
 
-/** `ids` and the jobs cancelled together with them that have no reminder of their own (two at one start share one), or [] when
+/** `ids` and the jobs cancelled together with them that have no reminder of their own (two at one start share one, on the
+ * other), or [] when
  * they were not cancelled together. */
 async function cancelledWith(ids) {
   const [first] = await db('scheduled_services').whereIn('id', ids).whereNotNull('cancel_fee_visit_id').select('customer_id', 'scheduled_date');
+  const starts = db('scheduled_services').whereIn('id', ids).select('window_start');
   if (!first) return [];
   const others = await db('scheduled_services as s').where({ 's.customer_id': first.customer_id, 's.scheduled_date': first.scheduled_date, 's.status': 'cancelled' })
-    .whereNotNull('s.cancel_fee_visit_id').whereNotIn('s.id', ids)
+    .whereNotNull('s.cancel_fee_visit_id').whereNotIn('s.id', ids).whereIn('s.window_start', starts)
     .whereNotExists(db('appointment_reminders as r').whereRaw('r.scheduled_service_id = s.id')).select('s.id');
   return [...ids, ...others.map((other) => other.id)];
 }

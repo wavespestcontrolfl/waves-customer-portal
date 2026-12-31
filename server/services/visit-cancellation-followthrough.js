@@ -96,7 +96,7 @@ async function closeVisitInvoices(id, pinned, moneyReport, cancelFence = null) {
     });
     await reportUnactedMoney(moneyReport, pinned, voided);
   } else {
-    await InvoiceService.voidOpenInvoicesForCancelledService(id);
+    await InvoiceService.voidOpenInvoicesForCancelledService(id, cancelFence ? { cancelFence } : {});
   }
   // The void sweep deliberately skips unsafe invoices without throwing.
   // Reuse its callers' resolved-status contract: paid/processing money,
@@ -158,6 +158,8 @@ async function settleVisitMoney(id, ctx) {
     const CardHolds = require('./estimate-card-holds');
     const feeTime = await cancellationInstant(id, ctx);
     if (pinned) return await settlePinnedFee(id, feeTime);
+    // Put back while the invoices closed: no card fee.
+    await require('./cancel-generation-fence').assertCancelGeneration(db, ctx.cancelFence);
     // Two clocks: original cancellation decides the cutoff; REAL elapsed
     // time prevents a stale retry from charging weeks after the event.
     return await settleCardRails({

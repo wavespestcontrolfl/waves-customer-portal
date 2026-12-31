@@ -866,6 +866,20 @@ async function sameRecipients(ids, id) {
   return kept;
 }
 
+// A stale claim held by jobs cancelled together: those whose text goes to other people by now get a claim of their own, already
+// due, so the next sweep sends them theirs. Returns the rest. A plan's visits stay one group.
+async function splitByRecipient(group, token) {
+  const ids = group.map((g) => g.scheduled_service_id);
+  if (ids.length < 2 || !(await require('./linked-visits-cancel').cancelledWith(ids)).length) return group;
+  const kept = await sameRecipients(ids, ids[0]);
+  const apart = group.filter((g) => !kept.includes(g.scheduled_service_id)).map((g) => g.reminder_id);
+  if (apart.length) {
+    await db('appointment_reminders').whereIn('id', apart).where('cancellation_notice_at', token)
+      .update({ cancellation_notice_at: new Date(token.getTime() - 16 * 60000), updated_at: new Date() });
+  }
+  return group.filter((g) => kept.includes(g.scheduled_service_id));
+}
+
 // What one text about several cancelled visits says. Jobs cancelled together (linked-visits-cancel.js), also when the sweep
 // recovers their text, are named with their day and fall back to email as a single cancel does (sendCancellationNotice).
 // A plan's visits are named by the plan and have no email version.
@@ -7163,7 +7177,7 @@ const AppointmentReminders = {
         // the row-level LIMIT above can split a >20-visit series across
         // ticks, and a partial group loses the representative linkage the
         // accepted-send check needs (codex r7). Groups are settled whole.
-        const group = await db('appointment_reminders as ar')
+        let group = await db('appointment_reminders as ar')
           .join('scheduled_services as ss', 'ss.id', 'ar.scheduled_service_id')
           .whereIn('ar.cancellation_notice_state', ['pending', 'pending_notify'])
           .where('ar.cancellation_notice_at', seed.claim_at)
@@ -7283,6 +7297,7 @@ const AppointmentReminders = {
             )`)
             .first('id'));
         }
+        group = await splitByRecipient(group, token);
         if (group.length > 1) {
           // Multi-visit group = a series obligation: recovery must send the
           // COMBINED series template, not a single-visit "your visit on X

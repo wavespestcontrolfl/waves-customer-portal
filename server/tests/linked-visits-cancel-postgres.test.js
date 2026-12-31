@@ -284,7 +284,7 @@ postgres('cancelling linked jobs together', () => {
     expect(charged()).toEqual([50]);
   });
 
-  test('contacts change before the sweep sends: a job that no longer matches is not named', async () => {
+  test('contacts change before the sweep sends: each job gets its own text, neither named in the other', async () => {
     mockDelivery = () => ({ sent: false, retryable: true, code: 'PROVIDER_ERROR' });
     await cancelBoth();
     mockTexts.length = 0;
@@ -292,9 +292,30 @@ postgres('cancelling linked jobs together', () => {
     await trx('appointment_reminders').where({ customer_id: customerId }).update({ cancellation_notice_at: new Date(Date.now() - 20 * 60000) });
     const reminders = require('../services/appointment-reminders');
     const changed = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => (id === pest.id ? 'tenant' : 'owner'));
-    await reminders.sweepStaleCancellationClaims();
+    for (let i = 0; i < 3; i += 1) await reminders.sweepStaleCancellationClaims();
     changed.mockRestore();
-    expect(mockTexts.map((text) => /your (Lawn Care|Pest Control) with Waves/.test(text.body))).toEqual([true]);
+    expect(mockTexts.map((text) => ['Lawn Care', 'Pest Control'].filter((name) => text.body.toLowerCase().includes(name.toLowerCase()))).sort()).toEqual([['Lawn Care'], ['Pest Control']]);
+  });
+
+  test('shown as free: still free when a fee starts to apply before the fee step runs', async () => {
+    await feeCard(lawn, 50, { cancel_window_hours: 1 }); await feeCard(pest, 75, { cancel_window_hours: 1 });
+    await cancelBoth();
+    await trx('appointment_card_requests').where({ customer_id: customerId }).update({ cancel_window_hours: 72, fee_status: null });
+    await rerun([lawn.id]); await rerun([pest.id]);
+    expect(charged()).toEqual([]);
+  });
+
+  test('put back while its invoices close: no card fee', async () => {
+    await feeCard(lawn, 50);
+    const invoices = require('../services/invoice');
+    const { transitionJobStatus } = require('../services/job-status');
+    const closing = jest.spyOn(invoices, 'voidOpenInvoicesForCancelledService').mockImplementation(async (id) => {
+      if (id === lawn.id) await transitionJobStatus({ jobId: lawn.id, fromStatus: 'cancelled', toStatus: 'confirmed', transitionedBy: mockStaff.id });
+      return [];
+    });
+    await cancelBoth();
+    closing.mockRestore();
+    expect([await statuses(lawn, pest), charged()]).toEqual([['confirmed', 'cancelled'], []]);
   });
 
   test('a visit busy when its follow-up runs is tried again, never without the put-back check', async () => {
