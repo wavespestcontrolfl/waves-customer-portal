@@ -118,16 +118,14 @@ function AddKey({ busy, onAdd }) {
   };
   return (
     <form className="border-t border-hairline border-zinc-200 py-3" onSubmit={add}>
-      <Line label="Can only ask">
-        <Switch aria-label="Can only ask" checked={cardsOnly} disabled={busy} onChange={setCardsOnly} />
-      </Line>
-      <div className="flex items-end gap-2">
-      <label className="min-w-0 flex-1 text-ink-primary">
+      <label className="block text-ink-primary">
         Key name
         <Input value={name} maxLength={40} autoComplete="off" autoCapitalize="none" onChange={(event) => setName(event.target.value)} />
       </label>
+      <Line label="Can only ask">
+        <Switch aria-label="Can only ask" checked={cardsOnly} disabled={busy} onChange={setCardsOnly} />
+      </Line>
       <Button type="submit" variant="primary" disabled={busy || !name.trim()}>Create</Button>
-      </div>
     </form>
   );
 }
