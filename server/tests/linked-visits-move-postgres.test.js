@@ -460,6 +460,17 @@ postgres('moving linked jobs together', () => {
     expect(await slot(lawn)).toBe(`${day} 08:00-09:00`);
   });
 
+  test('a job linked by hand whose home changed since the window opened asks staff to look again', async () => {
+    const choice = { service_date: day, unlinked: false, visit_group: randomUUID(), chosen_by: mockStaff.id };
+    await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ ...choice, scheduled_service_id: job.id })));
+    const { stamp } = await offer();
+    const [home] = await trx('customer_properties').insert({ customer_id: customerId, address_line1: '9 Other St', city: 'Bradenton', state: 'FL', zip: '34202' }).returning('id');
+    await trx('scheduled_services').where({ id: pest.id }).update({ property_id: home.id });
+    expect((await offer()).jobs).toHaveLength(2);
+    expect((await call(`${lawn.id}/move-together`, { stamp, newDate: next, newWindow: { start: '13:00' } })).status).toBe(409);
+    expect(await slot(lawn)).toBe(`${day} 08:00-09:00`);
+  });
+
   test('a job that joined a plan since the window opened asks staff to look again', async () => {
     const { stamp } = await offer();
     await trx('scheduled_services').where({ id: pest.id }).update({ is_recurring: true });
