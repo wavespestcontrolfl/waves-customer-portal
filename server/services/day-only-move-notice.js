@@ -121,13 +121,13 @@ function dayOnlyArg(state) {
 
 /**
  * The day-only reschedule text body, or null (no day decision, or the row failed: `state` is then reset to the window copy
- * and the caller renders today's row). Same vars as today's row minus the window and time.
+ * and the caller renders today's row). Same vars as today's row minus the window and time. `line`: in place of the visit's own link.
  */
-async function renderDayRescheduled({ state, serviceId, customerId, firstName, serviceLabel, apptTime, keep }) {
+async function renderDayRescheduled({ state, serviceId, customerId, firstName, serviceLabel, apptTime, keep, line }) {
   if (!state.dayOnly) return null;
   let body = null;
   try {
-    const differentTimeLine = await require('./reschedule-link').rescheduledDayTextLine(serviceId, { customerId });
+    const differentTimeLine = line || await require('./reschedule-link').rescheduledDayTextLine(serviceId, { customerId });
     body = await renderDayRow(DAY_RESCHEDULED_KEY, {
       first_name: firstName,
       service_type: serviceLabel,

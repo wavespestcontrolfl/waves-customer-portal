@@ -141,6 +141,7 @@ import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixS
 import HomeNoteSection from "../tech/HomeNoteSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
+import { saveMove, shownSlot, useLinkedJobs } from "../../components/schedule/linkedJobs";
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
@@ -8635,15 +8636,16 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   // re-submits with the ack bound to it. A refusal without a preview (or
   // any other error) reports as before. Gate off: unchanged.
   const [seriesConfirm, setSeriesConfirm] = useState(null);
+  const linked = useLinkedJobs(service.id, "move-together", shownSlot(service));
   const submitReschedule = async (body) => {
     if (submitRescheduleBlocked(sendingRef.current, service, timePromisePicked)) return;
     sendingRef.current = true;
     setSending(true);
     try {
-      const result = await adminFetch(
+      const result = await saveMove(service.id, body, () => adminFetch(
         `/admin/dispatch/${service.id}/reschedule`,
         { method: "POST", body: JSON.stringify(body) },
-      );
+      ));
       if (body.notifyCustomer && result?.notificationSent === false) {
         await inform(
           `Appointment moved, but SMS notification failed: ${result.notificationError || "customer was not notified"}`,
@@ -8672,6 +8674,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         });
       } else {
         console.error(e);
+        linked.refused(e);
         await inform(
           `Reschedule failed: ${e.message || "the slot may have just been taken, pick another"}`,
         );
@@ -8700,7 +8703,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     });
   })();
 
-  const handleManualReschedule = async () => {
+  const handleManualReschedule = async (together) => {
     if (!manualDate) return;
     // No-op guard: submitting the visit's existing slot would log a
     // reschedule and (with Text selected) tell the customer their
@@ -8724,6 +8727,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
       reasonText: notes,
       notifyCustomer,
       ...askedTimeFields,
+      ...(together?.stamp ? { stamp: together.stamp } : {}),
     });
   };
 
@@ -8761,7 +8765,9 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         manualTime={manualTime}
         setManualTime={(value) => { setManualTime(value); setSeriesConfirm(null); }}
         durationMinutes={durationMinutes}
-        handleManualReschedule={handleManualReschedule}
+        handleManualReschedule={() => handleManualReschedule()}
+        linked={linked}
+        handleMoveBoth={() => handleManualReschedule(linked.together)}
         manualConflicts={manualConflicts}
         manualShiftWarning={manualShiftWarning}
         manualAvailability={manualAvailability}
