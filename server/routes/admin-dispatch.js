@@ -232,6 +232,12 @@ function timeOnSiteEditPlan({ minutes, service = {}, structuredNotes = {}, now =
   };
 }
 
+// Inside a correction, on the locked visit: it is still this technician's.
+function assertStillTheirVisit(req, row) {
+  if (row && technicianVisitRowInScope(req, row)) return;
+  throw Object.assign(new Error('Not assigned to this service'), { statusCode: 403, code: 'service_not_assigned', isOperational: true });
+}
+
 function reentryEditPlan({ exteriorMinutes, interiorMinutes, service = {} } = {}) {
   const invalid = {
     status: 400,
@@ -937,42 +943,52 @@ router.get('/:serviceId/promises', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The visit with the addresses an agreement is matched by.
+function visitForAgreement(serviceId) {
+  return db('scheduled_services')
+    .leftJoin('customer_properties as cp', 'cp.id', 'scheduled_services.property_id')
+    .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
+    .where('scheduled_services.id', serviceId)
+    .first(
+      'scheduled_services.id',
+      'scheduled_services.customer_id',
+      'scheduled_services.technician_id',
+      'scheduled_services.service_type',
+      'scheduled_services.service_key_snapshot',
+      'scheduled_services.source_estimate_id',
+      'scheduled_services.status',
+      'scheduled_services.scheduled_date',
+      'scheduled_services.property_id',
+      'scheduled_services.service_address_line1',
+      'scheduled_services.service_address_line2',
+      'scheduled_services.service_address_city',
+      'scheduled_services.service_address_state',
+      'scheduled_services.service_address_zip',
+      'cp.address_line1 as property_address_line1',
+      'cp.address_line2 as property_address_line2',
+      'cp.city as property_city',
+      'cp.state as property_state',
+      'cp.zip as property_zip',
+      'c.address_line1 as customer_address_line1',
+      'c.address_line2 as customer_address_line2',
+      'c.city as customer_city',
+      'c.state as customer_state',
+      'c.zip as customer_zip',
+    );
+}
+
+async function agreementOf(svc) {
+  const completionProfile = await resolveCompletionProfileForScheduledService(svc).catch(() => null);
+  return require('../services/pending-visit-agreement').loadVisitAgreementStatus(svc, { db, completionProfile });
+}
+
 // GET /api/admin/dispatch/:serviceId/agreement-status — pre-visit check for unsigned
 // or missing written agreements (e.g. Bora-Care / WDO wood treatment contracts per
 // FL Rule 5E-14.105). Techs read only their own assigned visit in scope; admins read
 // any visit. Never blocks job completion or billing.
 router.get('/:serviceId/agreement-status', async (req, res, next) => {
   try {
-    const svc = await db('scheduled_services')
-      .leftJoin('customer_properties as cp', 'cp.id', 'scheduled_services.property_id')
-      .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
-      .where('scheduled_services.id', req.params.serviceId)
-      .first(
-        'scheduled_services.id',
-        'scheduled_services.customer_id',
-        'scheduled_services.technician_id',
-        'scheduled_services.service_type',
-        'scheduled_services.service_key_snapshot',
-        'scheduled_services.source_estimate_id',
-        'scheduled_services.status',
-        'scheduled_services.scheduled_date',
-        'scheduled_services.property_id',
-        'scheduled_services.service_address_line1',
-        'scheduled_services.service_address_line2',
-        'scheduled_services.service_address_city',
-        'scheduled_services.service_address_state',
-        'scheduled_services.service_address_zip',
-        'cp.address_line1 as property_address_line1',
-        'cp.address_line2 as property_address_line2',
-        'cp.city as property_city',
-        'cp.state as property_state',
-        'cp.zip as property_zip',
-        'c.address_line1 as customer_address_line1',
-        'c.address_line2 as customer_address_line2',
-        'c.city as customer_city',
-        'c.state as customer_state',
-        'c.zip as customer_zip',
-      );
+    const svc = await visitForAgreement(req.params.serviceId);
     if (!svc) return res.status(404).json({ error: 'Service not found' });
     const ownershipError = completionOwnershipError({
       role: req.techRole,
@@ -983,25 +999,28 @@ router.get('/:serviceId/agreement-status', async (req, res, next) => {
     if (!technicianVisitRowInScope(req, svc)) {
       return res.status(403).json({ error: 'Not assigned to this service', code: 'service_not_assigned' });
     }
-    const completionProfile = await resolveCompletionProfileForScheduledService(svc).catch(() => null);
-    const result = await require('../services/pending-visit-agreement').loadVisitAgreementStatus(svc, {
-      db,
-      completionProfile,
-    });
-    res.json(result);
+    res.json(await agreementOf(svc));
   } catch (err) { next(err); }
 });
 
-// POST /api/admin/dispatch/:serviceId/agreement-resend — admin-only 1-tap resend of an
-// open unsigned agreement signing link for a scheduled visit (matches card-request auth).
-router.post('/:serviceId/agreement-resend', requireAdmin, async (req, res, next) => {
+// A technician resends only an agreement their own visit shows, one tap at a time.
+const resendTheirs = (req, contractId, send) => db.transaction(async (trx) => {
+  const { rows: [turn] } = await trx.raw("SELECT pg_try_advisory_xact_lock(hashtext('agreement_resend'), hashtext(?)) AS mine", [String(contractId)]);
+  if (!turn.mine) return { ok: false, status: 409, error: 'This agreement is being sent right now.' };
+  const svc = await visitForAgreement(req.params.serviceId);
+  assertStillTheirVisit(req, svc);
+  const { contracts } = await agreementOf(svc);
+  if (!contracts.some(({ id, canResend }) => canResend && id === contractId)) return { ok: false, status: 404, error: 'Agreement not found for this visit' };
+  return send();
+});
+
+// POST /api/admin/dispatch/:serviceId/agreement-resend — 1-tap resend of an open unsigned agreement signing link for a
+// scheduled visit: the office, or the visit's own technician for an agreement this visit shows.
+router.post('/:serviceId/agreement-resend', async (req, res, next) => {
   try {
-    const result = await require('../services/pending-visit-agreement').resendVisitAgreementEmail({
-      serviceId: req.params.serviceId,
-      contractId: req.body?.contractId,
-      req,
-      db,
-    });
+    const contractId = req.body?.contractId;
+    const send = () => require('../services/pending-visit-agreement').resendVisitAgreementEmail({ serviceId: req.params.serviceId, contractId, req, db });
+    const result = await (isTechnicianRequest(req) ? resendTheirs(req, contractId, send) : send());
     if (!result.ok) return res.status(result.status).json({ ok: false, error: result.error, code: result.code });
     res.json({ ok: true, sentTo: result.sentTo });
   } catch (err) {
@@ -2031,7 +2050,8 @@ router.patch('/:serviceId/note', async (req, res, next) => {
 // PATCH /api/admin/dispatch/:serviceId/time-on-site — after-the-fact
 // correction of a completed visit's recorded duration (forgotten-closeout
 // fix, second leg: the visit already closed out with the inflated timer).
-// ADMIN-ONLY. A pure data correction by design: no status transition, no
+// The office, or the visit's own technician, whose save leaves the job timer
+// (and so the timesheet) alone. A pure data correction by design: no status transition, no
 // markComplete, and NO customer communications of any kind — the visit's
 // comms already fired (or were suppressed) at its real completion.
 //
@@ -2056,7 +2076,7 @@ router.patch('/:serviceId/note', async (req, res, next) => {
 // activity_log audit entry — both best-effort, never failing the edit.
 // Known scope-out: estimate-actuals only re-reconciles rows inside its
 // 7-day nightly rescan window.
-router.patch('/:serviceId/time-on-site', requireAdmin, async (req, res, next) => {
+router.patch('/:serviceId/time-on-site', async (req, res, next) => {
   try {
     const svc = await db('scheduled_services').where({ id: req.params.serviceId }).first();
     if (!svc) return res.status(404).json({ error: 'Service not found' });
@@ -2112,6 +2132,7 @@ router.patch('/:serviceId/time-on-site', requireAdmin, async (req, res, next) =>
       previousMinutes = positiveNumber(lockedSvc?.service_time_minutes)
         || positiveNumber(lockedSvc?.actual_duration_minutes)
         || null;
+      assertStillTheirVisit(req, lockedSvc);
       // Record resolution runs UNDER the same row lock (codex P2 #3152
       // round 13): the status-route-first flow leaves the visit completed
       // while a later /complete finalization creates its service_records
@@ -2279,7 +2300,8 @@ router.patch('/:serviceId/time-on-site', requireAdmin, async (req, res, next) =>
     // pending for re-approval; an approved/immutable week or an ambiguous
     // shape is SURFACED in the response instead of forced — the client
     // warns that the timer needs a separate Timesheets correction.
-    const { corrected: timeEntryCorrected, blocked: timeEntryCorrectionBlocked } = await syncLinkedJobTimer({
+    // A technician's correction never reaches their own timesheet: paid time is the office's to change.
+    const { corrected: timeEntryCorrected, blocked: timeEntryCorrectionBlocked } = isTechnicianRequest(req) ? {} : await syncLinkedJobTimer({
       serviceId: svc.id,
       minutes: plan.minutes,
       committedSeq: committedCorrectionSeq,
@@ -2359,7 +2381,7 @@ router.get('/:serviceId/reentry-defaults', async (req, res, next) => {
 // STORED advisory values are returned raw (not scope-normalized) because
 // this is the edit surface — the admin corrects what is persisted, and the
 // display surfaces keep making their own normalization call.
-router.get('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
+router.get('/:serviceId/reentry', async (req, res, next) => {
   try {
     const svc = await db('scheduled_services').where({ id: req.params.serviceId }).first();
     if (!svc) return res.status(404).json({ error: 'Service not found' });
@@ -2419,7 +2441,8 @@ router.get('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
 
 // PATCH /api/admin/dispatch/:serviceId/reentry — after-the-fact correction
 // of a completed visit's re-entry windows (interior/exterior dry-down
-// minutes on the report and its Re-Entry card). ADMIN-ONLY, and a pure data
+// minutes on the report and its Re-Entry card). The office, or the visit's own
+// technician, and a pure data
 // correction like the time-on-site edit above: no status transition, no
 // markComplete, and NO customer communications — the completion comms
 // already fired with the advisory as it stood.
@@ -2451,7 +2474,7 @@ router.get('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
 // record resolution runs under the scheduled_services row lock so an
 // in-flight completion finalization's fresh record is seen (same reasoning
 // as the time-on-site edit). No job-costing leg — re-entry never prices.
-router.patch('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
+router.patch('/:serviceId/reentry', async (req, res, next) => {
   try {
     const svc = await db('scheduled_services').where({ id: req.params.serviceId }).first();
     if (!svc) return res.status(404).json({ error: 'Service not found' });
@@ -2475,6 +2498,7 @@ router.patch('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
       // creating this visit's service_records row inside its own
       // transaction, and with a concurrent re-entry correction.
       const lockedSvc = await trx('scheduled_services').where({ id: svc.id }).forUpdate().first();
+      assertStillTheirVisit(req, lockedSvc);
       const { record, viaFk, ambiguous } = await require('../services/job-costing')
         .resolveServiceRecord(trx, lockedSvc || svc, serviceRecordCols);
       if (ambiguous) {
@@ -2538,7 +2562,9 @@ router.patch('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
       // REI). The service_products read has no soft-catch on purpose: a
       // lookup failure 500s and the admin retries, rather than skipping a
       // safety floor.
-      if (plan.exterior !== undefined) {
+      // A technician's inside minutes keep the label's floor too, as at completion (complete-scheduled-service.js).
+      const floored = { Exterior: plan.exterior, ...(isTechnicianRequest(req) ? { Interior: plan.interior } : {}) };
+      if (Object.values(floored).some((minutes) => minutes !== undefined)) {
         // Inline STRICT resolution, not productReentryFloor: the
         // helper's .catch(() => []) posture and its filter(Boolean) both
         // fail OPEN — a catalog lookup failure or a deleted product
@@ -2559,7 +2585,7 @@ router.patch('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
           outcome = {
             status: 409,
             body: {
-              error: 'A product applied on this visit no longer resolves to the catalog, so its label re-entry interval can\'t be verified — the exterior window is not editable here',
+              error: 'A product applied on this visit no longer resolves to the catalog, so its label re-entry interval can\'t be verified — the re-entry window is not editable here',
               code: 'reentry_rei_unverifiable',
             },
           };
@@ -2577,11 +2603,12 @@ router.patch('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
             if (productFloor == null || minutes > productFloor) productFloor = minutes;
           }
         }
-        if (productFloor != null && plan.exterior < productFloor) {
+        const [under] = Object.entries(floored).find(([, minutes]) => productFloor != null && minutes < productFloor) || [];
+        if (under) {
           outcome = {
             status: 400,
             body: {
-              error: `Exterior re-entry can't be below ${productFloor} minutes — a product applied on this visit carries that label re-entry interval`,
+              error: `${under} re-entry can't be below ${productFloor} minutes — a product applied on this visit carries that label re-entry interval`,
               code: 'reentry_below_product_rei',
               productReiMinutes: productFloor,
             },
