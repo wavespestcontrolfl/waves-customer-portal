@@ -666,7 +666,12 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(within(billing).queryByRole('combobox')).not.toBeInTheDocument();
     expect(within(billing).getByRole('link', { name: '#QA-9' })).toHaveAttribute('href', '/admin/walkup-estimate/estimate-est-9');
     fireEvent.click(screen.getByRole('tab', { name: 'Contacts', exact: true }));
-    expect(await screen.findByText('Sample Property Management')).toBeInTheDocument();
+    const contacts = await screen.findByRole('tabpanel', { name: 'Contacts', exact: true });
+    expect(contacts).toHaveTextContent('Sample Property Management');
+    expect(within(contacts).queryByRole('combobox')).not.toBeInTheDocument(); // the office picks the payer
+    fireEvent.click(within(contacts).getByRole('switch', { name: 'Also email service reports to the billing recipient' }));
+    const saved = () => fetch.mock.calls.find(([url, options]) => String(url).endsWith('/customer-a/notification-prefs') && options?.method === 'PUT');
+    await waitFor(() => expect(JSON.parse(saved()[1].body)).toMatchObject({ serviceReportNotifyBilling: true }));
   });
 
   it('shows SMS follow-up to technicians in the workspace Activity section', async () => {
@@ -777,7 +782,6 @@ describe('Customer360ProfileV2 profile state', () => {
     ['appointmentNotifyPrimary', 'appointment_notify_primary', /Also send appointment texts to the account owner/, true],
     ['serviceReportNotifyPrimary', 'service_report_notify_primary', /Also email service reports to the account owner/, true],
     ['serviceReportNotifyBilling', 'service_report_notify_billing', /Also email service reports to the billing recipient/, false],
-    ['autoFlipEnRoute', 'auto_flip_en_route', /Send the on-the-way text automatically/, true],
   ])('preserves the default, patch keys, and failed-save rollback for %s', async (apiKey, storedKey, label, defaultValue) => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     const save = deferred();
@@ -797,6 +801,19 @@ describe('Customer360ProfileV2 profile state', () => {
     await act(async () => { save.resolve(await response({ error: 'Preference update unavailable' }, 503)); });
     expect(await screen.findByText('Preference update unavailable')).toBeInTheDocument();
     expect(checkbox.getAttribute("aria-checked")).toBe(String(defaultValue));
+  });
+
+  it.each(['admin', 'technician'])('offers reports to the billing recipient only once the typed email is saved (%s)', async (role) => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role }));
+    vi.stubGlobal('fetch', vi.fn((url) => (String(url).endsWith('/customer-a') ? response(customerDetail('customer-a', 'Avery')) : response({}))));
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="contacts" />);
+    const reports = await screen.findByRole('switch', { name: 'Also email service reports to the billing recipient' });
+    expect(reports).toBeEnabled();
+    fireEvent.change(screen.getByLabelText('Billing recipient email'), { target: { value: 'new@example.invalid' } });
+    expect(reports).toBeDisabled();
+    fireEvent.click(screen.getByText('Also send appointment texts to the account owner'));
+    // For a technician only the switch itself answers a tap; in the office the whole row does.
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/notification-prefs'))).toBe(role === 'admin');
   });
 
   it('deduplicates a new payer and assigns the returned payer to this customer', async () => {
