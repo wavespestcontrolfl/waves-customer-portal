@@ -576,6 +576,14 @@ describeOrSkip('the Same-day jobs box', () => {
       expect([onInvoice(await box()), await visitsOn(today)]).toEqual(['ab', []]);
     });
 
+    test("what a close-out saved on another day does not let a job slide onto the office's own invoice", async () => {
+      await db('linked_day_choices').insert({ scheduled_service_id: ids.c, service_date: day(1), linked: false });
+      await link('office', ids.b, false);
+      expect(onInvoice((await link('office', ids.b, true)).body.box)).toBe('ab');
+      await move(ids.c, { window_start: '10:00', window_end: '11:00' });
+      expect(onInvoice(await box())).toBe('ab');
+    });
+
     test('an unlinked job linked again from a job that bills on its own stays off the invoice', async () => {
       const [payer] = await db('payers').insert({ display_name: 'Synthetic Payer' }).returning('id');
       const e = await another({ window_start: '18:00', window_end: '19:00', payer_id: payer.id });

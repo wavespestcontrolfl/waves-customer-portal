@@ -423,8 +423,8 @@ function answersAfter(found, tap) {
   const invoice = linked || found.linked.has(jobId) ? setAfter(found, linkable, tap) : null;
   const visit = linked ? visitAfter(found, { ...tap, invoice }) : new Set();
   const group = randomUUID();
-  // Given on another day, for a partner that is still there, and not about today's invoice.
-  const waits = (job, id) => job.choice == null && job.said_invoice != null && !found.linked.has(id) && !invoice.has(id);
+  // The office's own answer for another day, for a partner that is still there, and not about today's invoice.
+  const waits = (job, id) => job.choice == null && job.said_by && job.said_invoice != null && !found.linked.has(id) && !invoice.has(id);
   return found.jobs.map((job) => {
     const id = String(job.id);
     if (id === jobId && !linked) return { id, linked: false, unlinked: true, visit_group: null, billed: true };
