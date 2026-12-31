@@ -41,7 +41,7 @@ const {
   redactFreeTextAccessCodes,
   stripAccessCodePrefs,
 } = require('../services/technician-visit-scope');
-const { lockOwnCustomer, ownCustomerOnly } = require('../services/technician-visit-scope');
+const { lockOwnCustomer, ownCustomerOnly, visitBusy } = require('../services/technician-visit-scope');
 const { mapForCaller, savedMapNames } = require('../services/customers/tech-customer-map');
 
 const DISPATCH_PREF_ALERT_FIELDS = [
@@ -1003,10 +1003,12 @@ router.get('/:serviceId/agreement-status', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// A technician resends only an agreement their own visit shows, one tap at a time.
+// A technician resends only an agreement their own visit shows, one tap at a time. The visit stays locked until the email has gone,
+// so it cannot be given to somebody else in between.
 const resendTheirs = (req, contractId, send) => db.transaction(async (trx) => {
   const { rows: [turn] } = await trx.raw("SELECT pg_try_advisory_xact_lock(hashtext('agreement_resend'), hashtext(?)) AS mine", [String(contractId)]);
   if (!turn.mine) return { ok: false, status: 409, error: 'This agreement is being sent right now.' };
+  await trx('scheduled_services').where({ id: req.params.serviceId }).forNoKeyUpdate().noWait().first('id').catch(visitBusy);
   const svc = await visitForAgreement(req.params.serviceId);
   assertStillTheirVisit(req, svc);
   const { contracts } = await agreementOf(svc);

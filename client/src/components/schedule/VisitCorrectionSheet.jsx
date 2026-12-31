@@ -10,7 +10,10 @@ import { useVisitCorrections, VisitCorrectionFields } from './VisitCorrections';
 // Edit on a technician's own finished visit (owner 2026-12-30): its time on site and re-entry times. Its price is the office's by then.
 export default function VisitCorrectionSheet({ service, onClose, onSaved }) {
   const corrections = useVisitCorrections(service, adminFetch);
-  const { onSite, reentry, problem } = corrections;
+  const { reentry, problem } = corrections;
+  // The time goes first, so it can be saved when the re-entry is refused.
+  const [savedTime, setSavedTime] = useState(undefined);
+  const onSite = corrections.onSite === savedTime ? undefined : corrections.onSite;
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState(null);
@@ -20,7 +23,7 @@ export default function VisitCorrectionSheet({ service, onClose, onSaved }) {
   const close = async () => {
     if (savingRef.current) return;
     if (changed && !(await ask('Discard your changes?', { title: 'Unsaved changes', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing' }))) return;
-    onClose?.();
+    (savedTime === undefined ? onClose : onSaved)?.();
   };
 
   const save = async () => {
@@ -28,12 +31,18 @@ export default function VisitCorrectionSheet({ service, onClose, onSaved }) {
     savingRef.current = true;
     setSaving(true);
     setError(null);
+    let timeSaved = savedTime !== undefined;
     try {
-      if (onSite !== undefined) await adminFetch(`/admin/dispatch/${service.id}/time-on-site`, { method: 'PATCH', body: JSON.stringify({ minutes: onSite }) });
+      if (onSite !== undefined) {
+        await adminFetch(`/admin/dispatch/${service.id}/time-on-site`, { method: 'PATCH', body: JSON.stringify({ minutes: onSite }) });
+        timeSaved = true;
+        setSavedTime(onSite);
+      }
       if (reentry) await adminFetch(`/admin/dispatch/${service.id}/reentry`, { method: 'PATCH', body: JSON.stringify(reentry) });
       onSaved?.();
     } catch (err) {
-      setError(err?.message || 'Not saved. Try again.');
+      const why = err?.message || 'Not saved. Try again.';
+      setError(timeSaved ? `The time is saved, the rest is not: ${why}` : why);
     } finally {
       savingRef.current = false;
       setSaving(false);

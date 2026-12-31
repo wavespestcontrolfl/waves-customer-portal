@@ -175,8 +175,14 @@ postgres("a technician's own visit against migrated PostgreSQL", () => {
     expect((await again(shown)).status).toBe(403);
     expect(resend).not.toHaveBeenCalled();
     await trx('scheduled_services').where({ id: mine.id }).update({ technician_id: mockStaff.id });
+    // The visit is locked before the email goes, so nobody can give it away in between.
+    const locks = [];
+    const listen = ({ sql, bindings }) => { if (/scheduled_services.*for no key update nowait/is.test(sql)) locks.push([bindings[0], resend.mock.calls.length]); };
+    database.on('query', listen);
     expect((await again(shown)).body).toEqual({ ok: true, sentTo: 'r***@example.invalid' });
     expect(resend).toHaveBeenCalledTimes(1);
+    database.removeListener('query', listen);
+    expect(locks).toEqual([[mine.id, 0]]);
   });
 
   test('the time on site changes the visit and its report, and never the timesheet', async () => {

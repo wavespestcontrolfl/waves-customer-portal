@@ -52,4 +52,17 @@ describe('What a technician can put right on a finished visit', () => {
     expect(await screen.findByText('Discard your changes?')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('says the time is saved when only the re-entry is refused, and does not send it twice', async () => {
+    fireEvent.change(box('Time on the report (minutes)'), { target: { value: '40' } });
+    fireEvent.change(box('Re-entry outside (minutes)'), { target: { value: '10' } });
+    adminFetch.mockImplementation(async (path) => { if (path.endsWith('/reentry')) throw new Error("Exterior re-entry can't be below 240 minutes"); return { success: true }; });
+    fireEvent.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent("The time is saved, the rest is not: Exterior re-entry can't be below 240 minutes");
+    fireEvent.change(box('Re-entry outside (minutes)'), { target: { value: '60' } });
+    expect(save()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect([onClose.mock.calls.length, sent().filter(([path]) => path.endsWith('/time-on-site')).length]).toEqual([0, 1]);
+  });
 });
