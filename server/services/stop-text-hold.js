@@ -28,6 +28,8 @@ const HOLDS = 'stop_text_holds';
 const HELD = 'STOP_JOBS_OPEN';
 const WAIT_MS = 30000;
 const RETRY_MS = 5 * 60000;
+// The text rail looks every five minutes: a text queued now can leave this much later.
+const RAIL_MS = 10 * 60000;
 const TRIES_BEFORE_ALERT = 3;
 const TEMPLATE = 'linked_jobs_complete';
 const later = (ms) => new Date(Date.now() + ms);
@@ -46,7 +48,10 @@ async function unfinished(visits, conn) {
 async function refusesText(input) {
   const { loadContactState, checkConsentForPurpose } = require('./messaging/validators/consent');
   const policy = require('./messaging/policy').resolvePolicy(input.audience, input.purpose);
-  const verdict = await checkConsentForPurpose(input, policy, await loadContactState(input));
+  // On the channel the send would pick: a customer who chose the App gets it there with texts off.
+  const channel = await require('./messaging/push-channel-routing').wantsAppFirst(input) ? 'push' : input.channel;
+  const asked = { ...input, channel };
+  const verdict = await checkConsentForPurpose(asked, policy, await loadContactState(asked));
   return !verdict.ok && verdict.code !== 'CONSENT_LOOKUP_FAILED';
 }
 
@@ -131,8 +136,8 @@ const mergeNotes = (trx, id, patch) => trx('service_records').where({ id }).upda
 async function stopText({ count, day, customerId, reportUrl }) {
   const { dayWords } = require('./linked-day-messages');
   // Past the evening cutoff it arrives the next morning: "today" would be wrong by then.
-  const { nextAllowedAt } = require('./messaging/validators/send-window').checkSendWindow({ channel: 'sms', audience: 'customer', purpose: 'service_completion' });
-  const arrives = new Date(nextAllowedAt || Date.now());
+  const { nextAllowedAt } = require('./messaging/validators/send-window').checkSendWindow({ channel: 'sms', audience: 'customer', purpose: 'service_completion' }, null, null, later(RAIL_MS));
+  const arrives = new Date(nextAllowedAt || later(RAIL_MS));
   const { first_name: firstName } = await db('customers').where({ id: customerId }).first('first_name');
   const body = await require('./sms-template-renderer').renderSmsTemplate(TEMPLATE, {
     first_name: firstName || '', job_count: String(count), day: dayWords(day, etDateString(arrives)), reports_url: reportUrl,
@@ -142,8 +147,9 @@ async function stopText({ count, day, customerId, reportUrl }) {
 }
 
 /** The sms_log row the scheduled rail sends now; the rail keeps the send window, consent, retries and the 'sent' marks. */
-function smsRow({ message }, text) {
-  const row = { ...message, scheduled_for: new Date() };
+function smsRow({ message }, customerId, text) {
+  // The customer of the visit now: two profiles can have been merged while it waited. The rail reads their phone.
+  const row = { ...message, customer_id: customerId, scheduled_for: new Date() };
   if (!text?.body) return row;
   return { ...row, message_body: text.body, message_type: 'service_complete', metadata: JSON.stringify({ ...JSON.parse(row.metadata), template_key: TEMPLATE }) };
 }
@@ -190,23 +196,24 @@ async function settle(trx, id, text = null) {
   const stop = await readStop(trx, id);
   if (!stop?.holds) return stop;
   const { visit, all, holds } = stop;
-  const { go, next, tell } = await verdict(trx, stop);
   const mine = () => trx(HOLDS).whereIn('scheduled_service_id', holds.map((hold) => hold.scheduled_service_id));
-  if (!go) {
-    await mine().update({ next_check_at: next });
-    return { visit, tell };
-  }
   const waiting = holds.map((hold) => hold.scheduled_service_id);
   const finished = all.filter((one) => waiting.includes(one.id) || (one.report && customerReport(one.report.notes)));
   const told = finished.find((one) => !waiting.includes(one.id) && toldCustomer(one.report.notes));
+  // Also with a job still open: this text would say nothing new, and that job's own joins it the same way.
   if (told) {
     await joinTo(trx, told.report.notes[LINK] || told.report.id, holds);
     await mine().del();
     return { visit, settled: true };
   }
+  const { go, next, tell } = await verdict(trx, stop);
+  if (!go) {
+    await mine().update({ next_check_at: next });
+    return { visit, tell };
+  }
   const [first, ...rest] = holds;
   if (finished.length > 1 && text?.count !== finished.length) return { ask: { count: finished.length, day: visit.day, customerId: visit.customer_id, reportUrl: first.report_url } };
-  const row = smsRow(first, text);
+  const row = smsRow(first, visit.customer_id, text);
   await trx('sms_log').insert(row);
   await mergeNotes(trx, first.service_record_id, { completionSmsDeferredTo: row.scheduled_for.toISOString(), completionSmsBody: row.message_body, completionSmsType: row.message_type, [WAITS]: false });
   await joinTo(trx, first.service_record_id, rest);

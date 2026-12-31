@@ -323,6 +323,39 @@ postgres('the finish text of a stop with two or more jobs', () => {
     expect(await holds(f)).toEqual([]);
   }));
 
+  test('texts are off but the App is chosen: it waits like any other', () => withStop(['lawn', 'pest'], {}, async (f) => {
+    await mockPg('notification_prefs').insert({ customer_id: f.customerId, sms_enabled: false }).onConflict('customer_id').merge();
+    const app = jest.spyOn(require('../services/messaging/push-channel-routing'), 'wantsAppFirst').mockResolvedValue(true);
+    try { await finish(f, 'lawn'); } finally { app.mockRestore(); }
+    expect(texts()).toEqual([]);
+    expect(await holds(f)).toHaveLength(1);
+  }));
+
+  test('the customer is merged into another profile while the text waits: it goes to the one that stays', () => withStop(['lawn', 'pest'], {}, (f) => withStop([], {}, async (kept) => {
+    await finish(f, 'lawn');
+    const move = (to) => Promise.all(['scheduled_services', 'service_records', 'customer_properties'].map((table) => mockPg(table).where({ customer_id: to === kept ? f.customerId : kept.customerId })
+      .whereIn(table === 'service_records' ? 'scheduled_service_id' : 'id', table === 'customer_properties' ? homes : Object.values(f.ids)).update({ customer_id: to.customerId })));
+    const homes = await mockPg('scheduled_services').whereIn('id', Object.values(f.ids)).distinct('property_id').pluck('property_id');
+    await mockPg('customer_properties').whereIn('id', homes).update({ is_primary: false });
+    await move(kept);
+    await visit(f, 'pest').update({ status: 'cancelled' });
+    await look(f);
+    expect(await queued(kept)).toHaveLength(1);
+    expect(await queued(f)).toEqual([]);
+    await move(f);
+  })));
+
+  test('a bill told the customer and a third job stays open: the waiting text is dropped, the office is not asked', () => withStop(['lawn', 'pest', 'mosquito'], { pest: { price: 89 } }, async (f) => {
+    await finish(f, 'lawn');
+    await finish(f, 'pest');
+    expect(texts()).toEqual([f.ids.pest]);
+    await dayOver(f);
+    await look(f);
+    expect(await holds(f)).toEqual([]);
+    expect(await queued(f)).toEqual([]);
+    expect(await alerts(f)).toEqual([]);
+  }));
+
   test('a job at another address, and a job alone, send at once', () => withStop(['lawn', 'pest'], { pest: { home: 1 } }, async (f) => {
     await finish(f, 'lawn');
     expect(texts()).toEqual([f.ids.lawn]);
