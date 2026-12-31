@@ -65,7 +65,7 @@ const { factById } = require('./facts');
 const { cardFor, sourceLine, CARD_WIDTH, CARD_HEIGHT } = require('./cards');
 const { heroFor, HERO_WIDTH, HERO_HEIGHT } = require('./heroes');
 const { partPictureForFact, partPictureForSpecies, PART_WIDTH, PART_HEIGHT } = require('./parts');
-const { SERVICE_EMOJI } = require('./claim-check');
+const { factEmoji } = require('./claim-check');
 const { toolLinkText, AMAZON_DISCLOSURE } = require('./tools');
 const { isPestInsiderPoll, pollResultLine } = require('../newsletter-quiz');
 const { validateNewsletterDraft } = require('../newsletter-validator');
@@ -274,7 +274,7 @@ function leadBlock({ lead }) {
   const body = sentences.join(' ');
   const [first = '', ...rest] = sentences;
   const fact = leadFact(lead);
-  const emoji = (fact && own(SERVICE_EMOJI, fact.service)) || LEAD_EMOJI;
+  const emoji = (fact && factEmoji(fact)) || LEAD_EMOJI;
   const source = sourceLine(fact);
   const card = fact ? cardFor(fact.id) : null;
   const html = [
@@ -330,7 +330,7 @@ function offerBlock({ lead }) {
   if (!offer) return null;
   return {
     html: [
-      sectionHead(0, null, own(SERVICE_EMOJI, fact.service) || LEAD_EMOJI, offer.title),
+      sectionHead(0, null, factEmoji(fact), offer.title),
       paragraph(escapeHtml(offer.text)),
       buttonRow(offerHref(offer), offer.button),
     ].join('\n'),
@@ -373,19 +373,24 @@ function identifierBlock({ idItem }) {
   const palette = newsletterPalette();
   const html = [
     sectionHead(1, SECTIONS.id, ID_EMOJI, species.name),
-    speciesCardHtml(species, idItem.text, page),
+    speciesCardHtml(species, speciesText(species, idItem.text), page),
     `<p class="dm-muted" style="margin:0 0 10px 0;text-align:center;font-size:15px;line-height:1.5;color:${palette.muted};">Not sure what you are looking at? The ID is free.</p>`,
     buttonRow(replyHref(PHOTO_REPLY_SUBJECT), `📸 ${PHOTO_ID_TEXT}`),
   ].join('\n');
   const text = [
     "WHAT'S THIS?", latin ? `${species.name} (${latin})` : species.name,
     ...(verdict ? [`Verdict: ${verdict.label}`] : []),
-    idItem.text,
+    speciesText(species, idItem.text),
     ...(page ? [`${species.name} page on the Waves website: ${page}`] : []),
     '', `Not sure what you are looking at? The ID is free. ${PHOTO_ID_TEXT}, or write to ${REPLY_ADDRESS}.`,
   ].join('\n');
   return { html, text };
 }
+
+// The website's own rule for this caterpillar and the other stingers (pest
+// identifier: "Never touch"): the card's fact alone would not say it.
+const STINGER_TEXT = 'Look, but do not touch it.';
+const speciesText = (species, text) => (species.category === 'Stingers' ? `${text} ${STINGER_TEXT}` : text);
 
 // "A tool we'd use": the reviewed tool's lines and link, and Amazon's exact
 // sentence right after the link. Every word comes from the tool list. Styling

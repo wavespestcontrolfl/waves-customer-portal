@@ -3,9 +3,9 @@
   "notes": "Waves Insider action copy (pest-insider/actions.js), owner 2026-12-17 'yes 1'. checks = the Two-Minute Property Check for a lead fact: where to look, then the three outcomes (normal, unsure, call). A lead fact with no check gets no check section. offers = for the lead fact's service line, written so a reader who already has the service can skip it; a service with no offer gets none. goes_to is reply (the button opens an email to the Waves inbox) or quote (the live quote page). No price, percentage or promise of a result: the send check refuses them.",
   "checks": {
     "T03": {
-      "look": "Look along window sills, in sinks and in bathtubs for small winged insects or loose wings.",
-      "normal": "No winged insects and no loose wings.",
-      "unsure": "A winged insect or a few wings, and you cannot tell ant from termite.",
+      "look": "Look along window sills, in sinks and in bathtubs for small winged insects, alive or dead.",
+      "normal": "No winged insects.",
+      "unsure": "One or two winged insects, and you cannot tell ant from termite.",
       "call": "Many winged insects indoors, or mud tubes on a wall."
     },
     "R02": {

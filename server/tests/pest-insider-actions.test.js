@@ -60,6 +60,20 @@ describe('Waves Insider actions', () => {
     expect(JSON.stringify([ACTIONS.checks, ACTIONS.offers])).not.toMatch(/[$%]/);
   });
 
+  test('an animal that stings carries the do-not-touch line in both parts; another animal does not', () => {
+    const base = { subject: 'S', preview: 'P', lead: { headline: 'H', sentences: [{ text: 'One.' }], postUrl: postUrl(FACT_IDS[0]) } };
+    const show = (category) => renderIssue({ ...base, idItem: { text: 'A line.', species: { slug: 'puss-caterpillar', name: 'Puss Caterpillar', category } } });
+    for (const part of ['html_body', 'text_body']) {
+      expect(show('Stingers')[part]).toContain('A line. Look, but do not touch it.');
+      expect(show('Occasional invaders')[part]).not.toContain('do not touch');
+    }
+  });
+
+  test('a roach story shows a roach, not an ant', () => {
+    expect(issueFor('R02').html_body).toContain('>🪳</span>');
+    expect(issueFor('R02').html_body).not.toContain('🐜');
+  });
+
   test('copy for an unknown fact or service, a missing or extra field, markup or an unknown destination is refused at load', () => {
     const check = { look: 'a', normal: 'b', unsure: 'c', call: 'd' };
     const offer = { title: 'a', text: 'b', button: 'c', goes_to: 'reply' };
