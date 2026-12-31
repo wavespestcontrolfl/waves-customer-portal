@@ -418,7 +418,7 @@ function lateCloseInstruction() {
  * @param {Date|string|null} input.completedAt
  * (Times are always America/New_York; see utils/datetime-et.js.)
  * @param {object|null} [input.runtime] { runMinutes, wateringDays, headTypes,
- *                                    explicitInchesPerWeek, unconfirmed }
+ *                                    explicitInchesPerWeek, zones, unconfirmed }
  * @returns {object}
  */
 // The water-in deadline, or null when no honest one exists.
@@ -602,11 +602,17 @@ function runMinutes(minutes) {
   return Math.max(finitePositive(measured, 0), finitePositive(spray, 0) + finitePositive(rotor, 0));
 }
 
+// Minutes every zone takes in turn, when the zone count is on file (else 0).
+function allZonesMinutes(minutes, runtime) {
+  const { measured, spray, rotor } = minutes || {};
+  return finitePositive(runtime && runtime.zones, 0) * Math.max(finitePositive(measured, 0), finitePositive(spray, 0), finitePositive(rotor, 0));
+}
+
 // M. The hold as printed: it ends at the first 4 AM at or after its own end,
 // with no drying condition. When a water-in's run would not fit between that
 // morning and its deadline, the hold's own end stays; the drying condition
 // stays with it only when the clock time alone does not cover drying.
-function morningHold(hold, at, { short, long, out }) {
+function morningHold(hold, at, { short, long, out, runtime }) {
   if (!hold) return null;
   const end = hold.effectiveEnd;
   let day = end;
@@ -616,7 +622,9 @@ function morningHold(hold, at, { short, long, out }) {
     start = parseETDateTime(`${etDateString(day)}T${MORNING_START}`);
   }
   const latestStart = parseETDateTime(`${etDateString(day)}T${MORNING_LATEST_START}`);
-  const fits = (!short || latestStart.getTime() + runMinutes(out.minutes) * 60000 <= Date.parse(out.waterInBy))
+  // One zone may start as late as 6 AM; every zone on file has to fit from 4 AM.
+  const runEnd = Math.max(latestStart.getTime() + runMinutes(out.minutes) * 60000, start.getTime() + allZonesMinutes(out.minutes, runtime) * 60000);
+  const fits = (!short || runEnd <= Date.parse(out.waterInBy))
     && (!long || start.getTime() < long.by.getTime());
   // Rain counts from a recorded end only, never from the drying allowance.
   const ownEnd = hold.timedEnd && hold.timedEnd.getTime() === end.getTime() ? end : null;
@@ -878,7 +886,7 @@ function buildWateringInstruction({ rules, completedAt, runtime = null, plainWhe
   const long = longs.length ? longWaterIn(longs, at) : null;
   // A long water-in due inside the hold cannot be followed. Gate off: as before.
   if (labelFirst && longInsideHold(long, decided.hold)) return longClash(out, { list, resolved, holds, longs });
-  const hold = morningHold(decided.hold, at, { short, long, out });
+  const hold = morningHold(decided.hold, at, { short, long, out, runtime });
   Object.assign(out, yieldedField({ list, resolved, yielded, waterIns }));
   out.ruleSource = ruleSourceOf([...holds, ...waterIns, ...longs]);
   if (long && !short) applyLongOnly(out, long);

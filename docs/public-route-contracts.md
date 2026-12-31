@@ -4215,8 +4215,15 @@ hold, water-in or hold-then-water-in: `reportV2.banner`
 finished customer sentences with absolute Eastern clock times; `holdUntil`,
 `waterInBy` and `expiresAt` are ISO instants or `null`; `waterInBy` is completion
 plus the product's window, or, when a timed hold reaches that (owner 2026-10-09:
-every post-emergent herbicide holds 24 hours), the hold's printed end plus the
-window, so the water-in always follows the hold; an "until the treatment
+every post-emergent herbicide holds 24 hours), the hold's own end plus the
+window, so the water-in always follows the hold. Since 2026-12-30 a hold is
+printed as the first 4 AM Eastern at or after its own end, with no drying
+condition: `holdUntil` and, on a hold-only visit, `expiresAt` are that 4 AM, and
+the optional `holdEndsAt` in the frozen instruction is the earlier recorded end
+rain counts from. The hold keeps its own end, as described next, when a water-in
+run would not fit between 4 AM and `waterInBy` or a long-window water-in is due
+by that 4 AM; a drying condition then stays only without a clock end of 6 hours
+or more, or beside a water-in due the same day. Such an "until the treatment
 has dried" hold has no printed duration and `expiresAt: null` (dryness is a
 condition, so no instruction that waits for drying, including one followed by a
 water-in, ever ends by the clock; the plan-week scope bounds it), and an until-dry-only hold also has

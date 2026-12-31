@@ -1113,6 +1113,18 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     expect(out.getTemplate).toHaveBeenCalledTimes(1);
   });
 
+  test('words staff added to the voice template drop the early-morning sentence before it costs a second segment', async () => {
+    const instruction = frozen({
+      state: 'hold', waterInBy: null, waterInByLabel: null, waterInInches: null,
+      holdUntil: parseETDateTime('2026-11-14T04:00').toISOString(), holdUntilLabel: 'Sat 4 AM',
+    });
+    const plain = await sendVoice({ instruction, reentryRule: 'dry' });
+    expect(plain.body).toMatch(/Hold off watering until Sat 4 AM\. Early morning is the best time to water\.$/);
+    const edited = await sendVoice({ instruction, reentryRule: 'dry', getTemplate: jest.fn(async (_key, vars) => `Lawn watering: ${vars.watering_lines}`) });
+    expect(edited.body).toMatch(/^Lawn watering: .*Hold off watering until Sat 4 AM\.$/);
+    expect(require('../services/messaging/segment-counter').countSegments(edited.body).segmentCount).toBe(1);
+  });
+
   test('gate on with home pets on file: personalizes keep-off with pet names or count ("your 3 dogs") and fails closed on non-home stamped visits', async () => {
     const homePetsDb = jest.fn((table) => {
       if (table === 'technicians') return { where: jest.fn(() => ({ first: jest.fn(async () => ({ name: 'Adam Benetti' })) })) };

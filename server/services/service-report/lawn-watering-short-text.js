@@ -434,4 +434,4 @@ function weedOnlyText(instruction, opts = {}) {
   return { body, steps: rest };
 }
 
-module.exports = { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText, weedOnlyText, KEEP_OFF_LINES };
+module.exports = { MORNING_BEST, shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText, weedOnlyText, KEEP_OFF_LINES };

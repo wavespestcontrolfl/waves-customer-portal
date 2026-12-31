@@ -3889,6 +3889,7 @@ async function buildReportWateringInstruction({ products, service, completionTim
         wateringDays: prefs.watering_days,
         headTypes: prefs.irrigation_system_type,
         explicitInchesPerWeek: numberOrNull(prefs.irrigation_inches_per_week),
+        zones: numberOrNull(prefs.irrigation_zones),
       };
     }
   }

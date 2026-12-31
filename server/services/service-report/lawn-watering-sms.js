@@ -29,7 +29,7 @@ const {
 } = require('../../config/feature-gates');
 const { etDateString } = require('../../utils/datetime-et');
 const { textForecastLine } = require('./lawn-watering-forecast');
-const { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText, weedOnlyText } = require('./lawn-watering-short-text');
+const { MORNING_BEST, shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText, weedOnlyText } = require('./lawn-watering-short-text');
 const { frozenReentryForRecord } = require('./lawn-report-facts');
 const { loadHomePetProfile } = require('../pet-keep-off');
 const { countSegments } = require('../messaging/segment-counter');
@@ -257,7 +257,14 @@ async function renderWithinSegmentTarget(planned, planInput, record, deps) {
   if (!rendered.body || rendered.plan.keepBody) return rendered;
   const needsSegmentGuard = Boolean(rendered.plan.morningWindow || rendered.plan.templateKey === VOICE_TEMPLATE_KEY);
   if (!needsSegmentGuard) return rendered;
-  if (countSegments(rendered.body).segmentCount <= PURPOSE_POLICY[PURPOSE].maxSegments) return rendered;
+  const { segmentCount } = countSegments(rendered.body);
+  // Words staff added to the template must not make the early-morning sentence cost a second segment.
+  const lines = rendered.plan.vars.watering_lines;
+  if (segmentCount > 1 && lines.includes(MORNING_BEST)) {
+    const vars = { ...rendered.plan.vars, watering_lines: lines.replace(MORNING_BEST, '').trim() };
+    return renderWithinSegmentTarget({ ...rendered.plan, vars }, planInput, record, deps);
+  }
+  if (segmentCount <= PURPOSE_POLICY[PURPOSE].maxSegments) return rendered;
   return renderWateringBody(lawnWateringSmsPlan(planInput), planInput, record, deps);
 }
 
