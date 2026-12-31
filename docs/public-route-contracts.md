@@ -4215,8 +4215,15 @@ hold, water-in or hold-then-water-in: `reportV2.banner`
 finished customer sentences with absolute Eastern clock times; `holdUntil`,
 `waterInBy` and `expiresAt` are ISO instants or `null`; `waterInBy` is completion
 plus the product's window, or, when a timed hold reaches that (owner 2026-10-09:
-every post-emergent herbicide holds 24 hours), the hold's printed end plus the
-window, so the water-in always follows the hold; an "until the treatment
+every post-emergent herbicide holds 24 hours), the hold's own end plus the
+window, so the water-in always follows the hold. Since 2026-12-30 a hold is
+printed as the first 4 AM Eastern at or after its own end, with no drying
+condition: `holdUntil` and, on a hold-only visit, `expiresAt` are that 4 AM, and
+the optional `holdEndsAt` in the frozen instruction is the earlier recorded end
+rain counts from. The hold keeps its own end, as described next, when a water-in
+run would not fit between 4 AM and `waterInBy` or a long-window water-in is due
+by that 4 AM; a drying condition then stays only without a clock end of 6 hours
+or more, or beside a water-in due the same day. Such an "until the treatment
 has dried" hold has no printed duration and `expiresAt: null` (dryness is a
 condition, so no instruction that waits for drying, including one followed by a
 water-in, ever ends by the clock; the plan-week scope bounds it), and an until-dry-only hold also has
@@ -4266,7 +4273,7 @@ drying allowance: a label direction shortens any such hold, a "for best
 results" window (`label_window: 'best_results'`) only our own rule. A hold
 whose part above the minimum is the label's own "for best results" line
 (`label_best_results`) then goes first and that window follows it (a
-hold-then-water-in, the deadline counted from the printed hold end). Late in
+hold-then-water-in, the deadline counted from the hold's own end). Late in
 the day a same-day deadline may read "by 11:59 PM tonight", and a minimum
 marked `advisory` may end by 9 PM to leave a 3-hour run. A hold that still
 leaves no deadline keeps the visit no claim, as before. (3) A hold's
@@ -4363,7 +4370,8 @@ percent, chosen by code with no model. Neither replaces or alters the instructio
 completion beside the instruction (`structured_notes.lawnWateringFreeze
 .wateringInstruction.forecast`, first writer wins with the rest of the freeze,
 replayed verbatim) asking the customer to check the rain by a CHECKPOINT six hours
-before the water-in deadline, so a full cycle still fits in the label window if the
+before the water-in deadline (earlier when every zone on file takes longer, never
+before a hold's printed end), so a full cycle still fits in the label window if the
 rain did not come ("About 0.4 inch of rain is forecast by Wed 8 AM. If at least ¼
 inch has fallen by then, it counts as watering in today's treatment. If it has not,
 run the watering above right away."). It exists only when completion to checkpoint
