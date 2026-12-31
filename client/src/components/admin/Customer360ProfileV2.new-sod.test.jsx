@@ -224,6 +224,20 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
     expect(putCalls(fetchMock)[1]).toEqual({ sodCovers: 'part', sodArea: 'back lawn', confirmedAsOf: MOVED_AT });
   });
 
+  it('a refused whole-lawn change says why under Covers, where the area field was', async () => {
+    const message = 'This text has a gate code in it that you cannot see here. Ask the office to change it.';
+    stubFetch({
+      prefs: { sod_laid_on: '2026-09-20', sod_covers: 'part', sod_area: 'By gate [redacted]', access_notes: 'old' },
+      onPut: () => response({ success: true, saved: true, rejected: [{ field: 'sodArea', message }], preferences: BASE_PREFS }),
+    });
+    await openEditor();
+    fireEvent.change(screen.getByText('Access Notes').closest('label').querySelector('textarea'), { target: { value: 'new' } });
+    fireEvent.click(screen.getByLabelText('Whole lawn'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText('Where')).toBeNull();
+  });
+
   describe('partial payloads on a saved record: only the sod fields changed in this edit are sent', () => {
     const saved = (extra = {}) => ({ sod_laid_on: '2026-09-20', sod_covers: 'whole', sod_area: null, ...extra });
     const saveWith = async (prefs, edit) => {

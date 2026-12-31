@@ -483,6 +483,9 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       // Copied from a colleague's visit to one of theirs: the picture still names that visit.
       await trx('treatment_zone_maps').where({ scheduled_service_id: theirs.id }).update({ snapshot_s3_key: `treatment-zone-maps/${other.id}/a.png` });
       expect(await lawn()).toMatchObject({ scheduledServiceId: theirs.id, snapshotUrl: null });
+      const [mine] = await trx('scheduled_services').insert({ customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed' }).returning('id');
+      await trx('treatment_zone_maps').where({ scheduled_service_id: theirs.id }).update({ snapshot_s3_key: `treatment-zone-maps/${mine.id}/a.png` });
+      expect((await lawn()).snapshotUrl).toContain(mine.id); // copied from another visit of their own
       s3.bucket = bucket;
     });
 
@@ -577,8 +580,9 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         }
         expect(JSON.stringify((await asAdmin(() => call(`/${id}/property-preferences`))).body)).toMatch(/Rex K7755/);
         // A changed area beside a new date: neither is saved.
-        expect((await save(id, { sodArea: 'Side yard', sodLaidOn: '2026-11-01', mowingNotes: 'x' })).body.rejected).toMatchObject([{ field: 'mowingNotes' }, { field: 'sodArea' }]);
-        expect(etDateString((await row(id)).sod_laid_on)).not.toBe('2026-11-01');
+        const yesterday = etDateString(addETDays(new Date(), -1));
+        expect((await save(id, { sodArea: 'Side yard', sodLaidOn: yesterday, mowingNotes: 'x' })).body.rejected).toMatchObject([{ field: 'mowingNotes' }, { field: 'sodArea' }]);
+        expect(etDateString((await row(id)).sod_laid_on)).toBe(etDateString(new Date()));
         // Clearing the date, or picking the whole lawn, would clear the area with it: the whole sod change is refused.
         for (const change of [{ sodLaidOn: null }, { sodCovers: 'whole' }]) {
           expect(await save(id, change)).toMatchObject({ status: 400, body: { rejected: [{ field: 'sodArea' }] } });

@@ -6228,7 +6228,7 @@ function AccessPrefsNewSod({ d, set, setDraft, fieldErrors, sodInfo, hasSavedSod
     <div className="space-y-3">
       <AccessPrefsSubheading>New sod</AccessPrefsSubheading>
       <AccessPrefsTextInput d={d} set={set} fieldErrors={fieldErrors} label="Sod laid on" field="sodLaidOn" type="date" />
-      <AccessPrefsField group label="Covers" error={fieldErrors.sodCovers}>
+      <AccessPrefsField group label="Covers" error={fieldErrors.sodCovers || (part ? "" : fieldErrors.sodArea)}>
         <div>
           {/* Sod always covers one of the two, so only turning one on does something. */}
           {[["whole", "Whole lawn"], ["part", "Part of lawn"]].map(([value, label]) => (

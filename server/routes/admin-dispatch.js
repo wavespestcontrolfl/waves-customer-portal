@@ -1452,7 +1452,8 @@ router.get('/customers/:customerId/property-outlines', ownCustomerOnly, async (r
     // An outline drawn on a colleague's visit: a technician sees that it is saved, not the visit or its picture. A picture's
     // address names the visit it was drawn on, also when the outline was copied to a later visit.
     const outlines = payload.items.map((item) => item.outline).filter(Boolean);
-    const own = await technicianCurrentVisitFilter(req, db('scheduled_services').whereIn('scheduled_services.id', outlines.map((outline) => outline.scheduledServiceId))).pluck('scheduled_services.id');
+    const named = outlines.flatMap((outline) => [outline.scheduledServiceId, ...(outline.snapshotUrl?.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\/)/gi) || [])]);
+    const own = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ customer_id: req.params.customerId }).whereIn('scheduled_services.id', named)).pluck('scheduled_services.id');
     const theirs = isTechnicianRequest(req) ? outlines : [];
     for (const outline of theirs) if (!own.some((id) => outline.snapshotUrl?.includes(`/${id}/`))) outline.snapshotUrl = null;
     for (const outline of theirs) if (!own.includes(outline.scheduledServiceId)) { delete outline.scheduledServiceId; delete outline.serviceDate; }
