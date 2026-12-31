@@ -7,7 +7,7 @@
  * minutes is texted instead. A phone that has confirmed one before no longer has to have opened the app in the last
  * 72 hours to be sent alerts; a phone that never has (an older app version) keeps that rule and gets no backup text.
  *
- *   confirmingSince(type)  asked before an alert goes out: may a proven phone be used for it, and since when
+ *   reachablePhones(query) the phones an alert may go to
  *   withToken(alert, sub)  adds the token the phone sends back
  *   recordArrival(token)   the phone's answer
  *   arm(input, messageId)  the alert was accepted: hold its text until it is due
@@ -58,18 +58,19 @@ function confirmingSince(messageType, now = Date.now()) {
   return new Date(now - PROVEN_PHONE_DAYS * DAY);
 }
 
-const isProven = (sub, since) => Boolean(since && !sub.contact_phone_key && sub.alert_receipts_at && new Date(sub.updated_at) >= since);
+const isProven = (sub, since) => Boolean(!sub.contact_phone_key && sub.alert_receipts_at && new Date(sub.updated_at) >= since);
 
 /** Limits a phone lookup to recently opened apps (minUpdatedAt), plus the phones that say when an alert arrives. */
-function reachablePhones(query, { minUpdatedAt, confirmingSince: since }) {
+function reachablePhones(query, { minUpdatedAt, messageType }) {
   if (!minUpdatedAt) return;
+  const since = confirmingSince(messageType);
   if (!since) { query.where('updated_at', '>=', minUpdatedAt); return; }
   query.where((q) => q.where('updated_at', '>=', minUpdatedAt)
     .orWhere((proven) => proven.whereNotNull('alert_receipts_at').whereNull('contact_phone_key').where('updated_at', '>=', since)));
 }
 
 /** What the bell records when this phone's provider took the alert: whether its text can wait for the phone's answer. */
-const confirmsMark = (sub, { confirmingSince: since }) => (isProven(sub, since) ? { pushConfirms: true } : {});
+const confirmsMark = (sub) => (appBackupTextsLive() && isProven(sub, new Date(Date.now() - PROVEN_PHONE_DAYS * DAY)) ? { pushConfirms: true } : {});
 
 /** The alert with the token this phone answers with. Only the account holder's own phones are asked. */
 function withToken(notification, sub) {

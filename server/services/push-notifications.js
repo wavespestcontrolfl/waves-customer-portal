@@ -426,7 +426,7 @@ class PushNotificationService {
         // later provider crash does not erase an already accepted event.
         await db('notifications').where({ id: opts.notificationId })
           .whereRaw("metadata->>'pushAttemptToken' = ?", [attemptToken])
-          .update({ metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ pushState: 'accepted', pushAcceptedAt: new Date().toISOString(), ...confirmsMark(sub, opts) })]) })
+          .update({ metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ pushState: 'accepted', pushAcceptedAt: new Date().toISOString(), ...confirmsMark(sub) })]) })
           .catch((err) => logger.error(`[push] Acceptance persistence failed: ${err.code || 'db_error'}`));
       }
     }
