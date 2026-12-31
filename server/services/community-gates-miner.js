@@ -464,10 +464,8 @@ async function upsertCandidate(trx, ctx, c) {
   }
   const protectedGate = PROTECTED_STATUSES.has(match.status) || match.source !== 'bouncie';
   const days = Math.max(Number(match.observed_days || 0), c.observedDays);
-  // An entrance the scan itself put live keeps learning that vans also leave through it.
-  const learnedExit = scanLive(match) && c.exitOk ? { exit_ok: true } : {};
   const patch = protectedGate
-    ? { observed_days: days, median_dwell_sec: match.median_dwell_sec ?? c.medianDwellSec, last_observed_at: c.lastObservedAt, updated_at: trx.fn.now(), ...learnedExit }
+    ? { observed_days: days, median_dwell_sec: match.median_dwell_sec ?? c.medianDwellSec, last_observed_at: c.lastObservedAt, updated_at: trx.fn.now() }
     : { ...shape, ...seen, ...verified, observed_days: days, updated_at: trx.fn.now() };
   const [upd] = await trx('community_gates').where({ id: match.id }).update(patch).returning('*');
   if (!protectedGate && haversineMeters(Number(match.lat), Number(match.lng), Number(upd.lat), Number(upd.lng)) > TRACK_GATE_MATCH_M) {
@@ -476,6 +474,14 @@ async function upsertCandidate(trx, ctx, c) {
   }
   Object.assign(match, upd); stats.gatesUpdated += 1;
   if (live && !protectedGate) { await scanNote(trx, hood.id, upd, 'crossed', 'Scan: live after a clean entry', c.lastCleanAt); stats.gatesVerified += 1; }
+}
+
+// An entrance the scan itself put live keeps learning that vans also leave through it.
+async function learnExits(trx, existingGates, candidates) {
+  for (const c of candidates.filter((x) => x.exitOk)) {
+    const gate = existingGates.find((g) => near(g, c) && scanLive(g) && !g.exit_ok);
+    if (gate) Object.assign(gate, (await trx('community_gates').where({ id: gate.id }).update({ exit_ok: true, updated_at: trx.fn.now() }).returning('*'))[0]);
+  }
 }
 
 // A turn-back with no entrance on file within reach becomes a resident gate nobody is sent to. At an entrance
@@ -506,6 +512,7 @@ async function persistCommunityPlan(trx, plan, stats) {
   const auto = entranceAutoScanLive() && await knownGated(trx, memberIds, existingGates, plan.candidates);
   const ctx = { hood, existingGates, stats, auto, turnBacks: auto ? plan.turnBacks : [] };
   for (const c of plan.candidates) await upsertCandidate(trx, ctx, c);
+  await learnExits(trx, existingGates, plan.candidates);
   await persistTurnBacks(trx, ctx);
   await persistCommunityTracks(trx, memberIds, existingGates, plan.tracks, stats);
 }
