@@ -63,9 +63,9 @@ export async function fetchCardHoldCancelPreview(serviceId) {
  *
  * @returns {Promise<{proceed: boolean, waiveCardHoldFee: boolean}>}
  */
-export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only', about = '' } = {}) {
+export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only', about } = {}) {
   // `about`: which visit, when more than one is asked about in a row.
-  const lead = about ? `${about}\n\n` : '';
+  const named = (text) => [about, text].filter(Boolean).join('\n\n');
   const current = captureDialogSession();
   const stopped = { proceed: false, waiveCardHoldFee: false };
   const preview = await fetchCardHoldCancelPreview(serviceId) || {
@@ -84,13 +84,13 @@ export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only',
   // prompt (Codex #3806 r3 P1). Undetermined / chargeable verdicts fall
   // through to their own prompts below, which already carry the waiver.
   const seriesWide = scope !== 'this_only';
-  const proceed = async (text) => (await showAdminDialog(lead + text, {
+  const proceed = async (text) => (await showAdminDialog(named(text), {
     confirmLabel: 'Continue', cancelLabel: 'Keep appointment',
   })) === true && current();
   const chooseFee = async (question) => {
     const scopeNote = seriesWide ? 'This choice applies to all appointments being cancelled. ' : '';
     const choice = await showAdminDialog(
-      lead + question + '\n\n' + scopeNote + 'Waive the fee if Waves initiated the cancellation. Charge it if the customer cancelled late and the fee applies.',
+      named(question + '\n\n' + scopeNote + 'Waive the fee if Waves initiated the cancellation. Charge it if the customer cancelled late and the fee applies.'),
       { confirmLabel: 'Waive fee', alternateLabel: 'Apply fee', cancelLabel: 'Go back' },
     );
     if (!current() || (choice !== true && choice !== 'alternate')) return stopped;
