@@ -218,6 +218,8 @@ const RERING = [
     decision: 'expire: only a new failed model call raises it again (one an hour at most)' },
   { emitter: 'series-price-guard-over-last-paid', files: ['services/series-price-guards.js'], prefixes: ['series-price-guard:over-last-paid:'], kind: 'event',
     decision: 'expire: only a new plan visit added over the last paid price raises it again' },
+  { emitter: 'gate-report', files: ['services/gate-report-bell.js'], prefixes: ['gate-report:'], kind: 'event',
+    decision: 'expire: only a new gate report from a visit in that neighborhood raises it again' },
   { emitter: 'series-price-guard-cancelled-root', files: ['services/series-price-guards.js'], prefixes: ['series-price-guard:cancelled-root:'], kind: 'periodic',
     decision: 'expire, capped: the nightly top-up meets the cancelled first visit again and raises one fresh row' },
   { emitter: 'sms-draft-canary', files: ['services/sms-draft-canary.js'], prefixes: ['sms-draft-canary:'], kind: 'periodic',

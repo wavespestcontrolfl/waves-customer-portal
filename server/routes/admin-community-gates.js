@@ -16,6 +16,7 @@ const {
   resolveVisitHomes, loadCanonicalFamilies, groupGatesByRoot, dispatchGateCoverage,
 } = require('../services/community-gates');
 const { mineCommunityGates } = require('../services/community-gates-miner');
+const { ringGateReport, closeGateReportBell } = require('../services/gate-report-bell');
 
 const router = express.Router();
 router.use(adminAuthenticate);
@@ -199,7 +200,30 @@ async function mutateExistingReportGate(trx, { scope, report, isTech, actorId })
   return { targetGateId: gate.id, updatedGate: null };
 }
 
+const RESIDENT_GATE = { access_kind: 'resident_only', status: 'restricted', entry_ok: false, exit_ok: false, verified_at: null, verified_by: null };
+
+// One tap at a transmitter-only gate (owner 2026-12-31): the gate where the phone stands is blocked
+// for everyone at once, whichever gate the visit was sent to. No gate within 75 m: a new one is saved there.
+async function blockResidentGateHere(trx, { scope, report, isTech }) {
+  const gates = await trx('community_gates').whereIn('neighborhood_id', scope.familyMemberIds).forUpdate().select('id', 'lat', 'lng');
+  const near = gates.map((g) => ({ id: g.id, m: haversineMeters(Number(g.lat), Number(g.lng), report.coords.lat, report.coords.lng) }))
+    .filter((g) => g.m <= 75).sort((a, b) => a.m - b.m)[0];
+  if (!near) {
+    const [ins] = await trx('community_gates').insert({
+      neighborhood_id: scope.neighborhoodId, label: 'Resident gate', ...RESIDENT_GATE, lat: report.coords.lat, lng: report.coords.lng,
+      source: isTech ? 'tech' : 'office', observed_days: 1, last_observed_at: trx.fn.now(),
+    }).returning('*');
+    return { targetGateId: ins.id, updatedGate: ins };
+  }
+  const [row] = await trx('community_gates').where({ id: near.id })
+    .update({ ...RESIDENT_GATE, source: isTech ? 'tech' : 'office', updated_at: trx.fn.now() }).returning('*');
+  await trx('property_gate_tracks').where({ entry_gate_id: near.id }).update({ entry_gate_id: null, updated_at: trx.fn.now() });
+  await trx('property_gate_tracks').where({ exit_gate_id: near.id }).update({ exit_gate_id: null, updated_at: trx.fn.now() });
+  return { targetGateId: near.id, updatedGate: row };
+}
+
 async function applyReportGateMutation(trx, opts) {
+  if (opts.report.outcome === 'resident_only' && opts.report.coords) return blockResidentGateHere(trx, opts);
   if (opts.report.gateId) return mutateExistingReportGate(trx, opts);
   const { scope, report, isTech, actorId } = opts;
   if (report.outcome !== 'verified_here' || !report.coords) return { targetGateId: null, updatedGate: null };
@@ -272,10 +296,11 @@ router.post('/visits/:visitId/report', requireTechOrAdmin, async (req, res) => {
         technician_id: actorId, direction: report.direction, outcome: report.outcome,
         lat: report.coords?.lat ?? null, lng: report.coords?.lng ?? null, note: report.note,
       }).returning('id');
-      return { status: 201, body: { observationId: obs.id ?? obs, gate: reportGateResponse(mut.updatedGate, isTech) } };
+      return { status: 201, bellFor: scope.neighborhoodId, body: { observationId: obs.id ?? obs, gate: reportGateResponse(mut.updatedGate, isTech) } };
     });
     if (result.status < 300) {
       try { await emitDispatchJobUpdate({ jobId: req.params.visitId, actorId, qualityDates: new Set() }); } catch { /* best-effort */ }
+      if (DISPUTING_OUTCOMES.has(report.outcome)) await ringGateReport(db, result.bellFor);
     }
     return res.status(result.status).json(result.body);
   } catch (err) {
@@ -379,6 +404,7 @@ router.post('/neighborhoods/:neighborhoodId/gates', async (req, res) => {
       }).returning('*');
       return { status: 201, body: { gate: serializeGate(row) } };
     });
+    if (result.status < 300) await closeGateReportBell(db, neighborhoodId);
     return res.status(result.status).json(result.body);
   } catch (err) {
     logFailure('create gate', err);
@@ -413,6 +439,7 @@ router.patch('/gates/:gateId', async (req, res) => {
       }
       return { status: 200, body: { gate: serializeGate(row) } };
     });
+    if (result.status < 300) await closeGateReportBell(db, result.body.gate.neighborhoodId);
     return res.status(result.status).json(result.body);
   } catch (err) {
     logFailure('update gate', err);
@@ -443,8 +470,10 @@ router.delete('/gates/:gateId', async (req, res) => {
   const { gateId } = req.params;
   if (!UUID_RE.test(gateId)) return res.status(404).json({ error: 'Gate not found' });
   try {
-    const deleted = await db('community_gates').where({ id: gateId }).del();
-    return deleted ? res.json({ deleted: true }) : res.status(404).json({ error: 'Gate not found' });
+    const [deleted] = await db('community_gates').where({ id: gateId }).del().returning('neighborhood_id');
+    if (!deleted) return res.status(404).json({ error: 'Gate not found' });
+    await closeGateReportBell(db, deleted.neighborhood_id);
+    return res.json({ deleted: true });
   } catch (err) {
     logFailure('delete gate', err);
     return res.status(500).json({ error: 'Could not delete community gate' });
