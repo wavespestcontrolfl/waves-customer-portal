@@ -323,6 +323,42 @@ postgres('the finish text of a stop with two or more jobs', () => {
     expect(await holds(f)).toEqual([]);
   }));
 
+  test('the finished visit is handed to another customer while its text waits: that customer never gets the report', () => withStop(['lawn', 'pest'], {}, (f) => withStop([], {}, async (other) => {
+    await finish(f, 'lawn');
+    await visit(f, 'pest').update({ status: 'cancelled' });
+    await visit(f, 'lawn').update({ customer_id: other.customerId });
+    await look(f);
+    expect([...await queued(other), ...await queued(f)]).toEqual([]);
+    expect(await holds(f)).toEqual([]);
+    // The office's list of texts to send by hand reads this.
+    expect(await smsOf(f, 'lawn')).toMatchObject({ completionSmsStatus: 'failed', completionSmsWaitsForStop: false });
+    await visit(f, 'lawn').update({ customer_id: f.customerId });
+  })));
+
+  test('the stop changes while the shared text is being made: the words are made again', () => withStop(['lawn', 'pest'], {}, async (f) => {
+    await finish(f, 'lawn');
+    const { completionSmsBody } = await smsOf(f, 'lawn');
+    await finish(f, 'pest');
+    const renderer = require('../services/sms-template-renderer');
+    const render = renderer.renderSmsTemplate;
+    const slow = jest.spyOn(renderer, 'renderSmsTemplate').mockImplementationOnce(async (...args) => {
+      await visit(f, 'pest').update({ status: 'cancelled' });
+      return render(...args);
+    });
+    try { await look(f); } finally { slow.mockRestore(); }
+    expect((await queued(f)).map((row) => row.message_body)).toEqual([completionSmsBody]);
+  }));
+
+  test('a job already told by its linked invoice\'s text is not counted again', () => withStop(['lawn', 'pest'], {}, async (f) => {
+    await finish(f, 'lawn');
+    const { completionSmsBody } = await smsOf(f, 'lawn');
+    await finish(f, 'pest', { sendCompletionSms: false });
+    const [group] = await mockPg('linked_day_groups').insert({ customer_id: f.customerId, service_date: today, status: 'sent', next_check_at: null }).returning('id');
+    await mockPg('linked_day_jobs').insert({ scheduled_service_id: f.ids.pest, group_id: group.id, state: 'sent', idempotency_key: 'fixture', request_hash: 'fixture' });
+    await look(f);
+    expect((await queued(f)).map((row) => row.message_body)).toEqual([completionSmsBody]);
+  }));
+
   test('a visit the customer put on hold is off the route: the finished one\'s text does not wait for it', () => withStop(['lawn', 'pest'], {}, async (f) => {
     await finish(f, 'lawn');
     process.env.GATE_VISIT_HOLD = 'true';

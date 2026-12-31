@@ -19,6 +19,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { stopVisits, customerReport, toldCustomer, LINK, WAITS } = require('./stop-reports');
+const { parseJsonObject } = require('./job-costing');
 const { completionStatusForService } = require('./completion-attempts');
 const { JOIN_INELIGIBLE_STATUSES, RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
 const { rowIsHeld } = require('./visit-hold');
@@ -145,7 +146,7 @@ async function stopText({ count, day, customerId, reportUrl }) {
     first_name: firstName || '', job_count: String(count), day: dayWords(day, etDateString(arrives)), reports_url: reportUrl,
   }, { workflow: TEMPLATE, entity_type: 'customer', entity_id: customerId }, { requiredVars: ['reports_url'] });
   // Switched off or broken in Settings: the first job's own text goes, and its report lists the others.
-  return { count, body: body || null };
+  return { body: body || null };
 }
 
 /** The sms_log row the scheduled rail sends now; the rail keeps the send window, consent, retries and the 'sent' marks. */
@@ -154,6 +155,20 @@ function smsRow({ message }, customerId, text) {
   const row = { ...message, customer_id: customerId, scheduled_for: new Date() };
   if (!text?.body) return row;
   return { ...row, message_body: text.body, message_type: 'service_complete', metadata: JSON.stringify({ ...JSON.parse(row.metadata), template_key: TEMPLATE }) };
+}
+
+// The held texts whose report may still go to the visit's customer. A visit handed to another customer, or a report held
+// back since: nothing goes, and 'failed' puts it on the office's list to send by hand.
+async function sendable(trx, rows, customerId) {
+  const records = await trx('service_records').whereIn('id', rows.map((row) => row.service_record_id)).forUpdate()
+    .select('id', 'customer_id', 'scheduled_service_id', 'structured_notes');
+  const good = rows.filter((row) => records.some((record) => record.id === row.service_record_id && record.customer_id === customerId
+    && record.scheduled_service_id === row.scheduled_service_id && customerReport(parseJsonObject(record.structured_notes))));
+  for (const row of rows.filter((one) => !good.includes(one))) {
+    await mergeNotes(trx, row.service_record_id, { completionSmsStatus: 'failed', [WAITS]: false });
+    await trx(HOLDS).where({ scheduled_service_id: row.scheduled_service_id }).del();
+  }
+  return good;
 }
 
 // The stop as it is now, under its customer's lock: { visit, all, holds }, or null when this text no longer waits.
@@ -171,10 +186,10 @@ async function readStop(trx, id) {
   await trx(HOLDS).whereIn('scheduled_service_id', gone).del();
   // Finished, then put back to work: its text waits for its next close-out, and the office's Send does not cover it.
   const finished = all.filter(({ status }) => status === 'completed').map((one) => one.id);
-  const holds = rows.filter((row) => finished.includes(row.scheduled_service_id));
+  const holds = await sendable(trx, rows.filter((row) => finished.includes(row.scheduled_service_id)), visit.customer_id);
   if (holds.some((row) => row.scheduled_service_id === id)) return { visit, all, holds };
   await trx(HOLDS).where({ scheduled_service_id: id }).update({ next_check_at: later(WAIT_MS), send_requested_at: null });
-  return { visit, settled: !holds.length && gone.length > 0 };
+  return { visit, settled: !holds.length };
 }
 
 /** Whether the texts go now, else when to look again: often on the day itself, then from 7 AM on, when the office is told. */
@@ -204,7 +219,6 @@ async function settle(trx, id, text = null) {
   const mine = () => trx(HOLDS).whereIn('scheduled_service_id', holds.map((hold) => hold.scheduled_service_id));
   const waiting = holds.map((hold) => hold.scheduled_service_id);
   const reported = all.filter((one) => waiting.includes(one.id) || (one.report && customerReport(one.report.notes)));
-  const finished = reported.filter(({ status }) => status === 'completed');
   const told = reported.find((one) => !waiting.includes(one.id) && toldCustomer(one.report.notes));
   // Also with a job still open: this text would say nothing new, and that job's own joins it the same way.
   if (told) {
@@ -218,8 +232,13 @@ async function settle(trx, id, text = null) {
     return { visit, tell };
   }
   const [first, ...rest] = holds;
-  if (finished.length > 1 && text?.count !== finished.length) return { ask: { count: finished.length, day: visit.day, customerId: visit.customer_id, reportUrl: first.report_url } };
-  const row = smsRow(first, visit.customer_id, text);
+  // A job on a linked invoice was told by that invoice's text, sent from another address: it is not news here.
+  const billed = await trx('linked_day_jobs').whereIn('scheduled_service_id', all.map((one) => one.id)).whereIn('state', ['billed', 'sent']).pluck('scheduled_service_id');
+  const count = reported.filter((one) => one.status === 'completed' && !billed.includes(one.id)).length;
+  const ask = count > 1 ? { count, day: visit.day, customerId: visit.customer_id, reportUrl: first.report_url } : null;
+  // The words were made for exactly this stop, or they are made again.
+  if (ask && text?.madeFor !== JSON.stringify(ask)) return { ask };
+  const row = smsRow(first, visit.customer_id, ask && text);
   await trx('sms_log').insert(row);
   await mergeNotes(trx, first.service_record_id, { completionSmsDeferredTo: row.scheduled_for.toISOString(), completionSmsBody: row.message_body, completionSmsType: row.message_type, [WAITS]: false });
   await joinTo(trx, first.service_record_id, rest);
@@ -231,7 +250,7 @@ async function release(id) {
   let done = await db.transaction((trx) => settle(trx, id));
   if (done?.ask) {
     // Made outside the lock. The stop is read again under it; a count that changed meanwhile is asked for at the next look.
-    const text = await stopText(done.ask);
+    const text = { ...await stopText(done.ask), madeFor: JSON.stringify(done.ask) };
     done = await db.transaction((trx) => settle(trx, id, text));
   }
   if (done?.tell) await tellOffice(done.visit, 'A job at that stop was not finished, so the text about the finished work is waiting.');
