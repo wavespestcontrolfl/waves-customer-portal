@@ -161,7 +161,7 @@ async function list(invoiceId) {
 }
 
 // `mayChange(trx, invoiceId)` throws when the person adding the files may not (tech-invoices.js), asked on the locked invoice.
-async function upload(invoice, files = [], { uploadedByTechId = null, mayChange = null } = {}) {
+async function upload(invoice, files = [], { uploadedByTechId = null, mayChange } = {}) {
   if (!invoice?.id) {
     throw attachmentError('Invoice not found', 404);
   }
@@ -172,8 +172,7 @@ async function upload(invoice, files = [], { uploadedByTechId = null, mayChange 
     throw attachmentError('Attachment storage is not configured', 500);
   }
 
-  const existing = await attachmentUsage(invoice.id);
-  assertAttachmentBudget(existing, files);
+  assertAttachmentBudget(await attachmentUsage(invoice.id), files);
   const validatedFiles = files.map((file) => ({
     file,
     contentType: validateAttachmentFile(file),
@@ -186,7 +185,6 @@ async function upload(invoice, files = [], { uploadedByTechId = null, mayChange 
     const locked = await trx('invoices').where({ id: invoice.id }).forUpdate()
       .first('id', 'status', 'sent_at', 'sms_sent_at', 'email_sent_at');
     if (!locked) throw attachmentError('Invoice not found', 404);
-    await mayChange?.(trx, invoice.id);
     assertNotBeingSent(locked);
     return Helpers.reserveAttachmentUpload(trx, locked, { uploadedByTechId });
   });
@@ -298,7 +296,7 @@ async function deleteStoredObject(attachment) {
   }
 }
 
-async function remove(invoiceId, attachmentId, { mayChange = null } = {}) {
+async function remove(invoiceId, attachmentId, { mayChange } = {}) {
   // The invoice row is locked first (the send claim's UPDATE waits on it, and this waits on a claim), so the
   // sending check, the storage delete and the row delete are one decision. A storage failure rolls it all back.
   return db.transaction(async (trx) => {

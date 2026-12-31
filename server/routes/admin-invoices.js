@@ -1061,7 +1061,7 @@ router.get('/:id/attachments', billingAccess(customerOfInvoice), async (req, res
 });
 
 // POST /:id/attachments — upload up to 10 files / 25 MB total per invoice
-router.post('/:id/attachments', billingAccess(customerOfInvoice), attachmentUpload.array('attachments', InvoiceAttachments.MAX_ATTACHMENT_COUNT), normalizeAttachmentUploadError, async (req, res, next) => {
+router.post('/:id/attachments', billingAccess(customerOfInvoice), mayActOnInvoice('add files to'), attachmentUpload.array('attachments', InvoiceAttachments.MAX_ATTACHMENT_COUNT), normalizeAttachmentUploadError, async (req, res, next) => {
   try {
     const invoice = await db('invoices').where({ id: req.params.id }).first();
     if (!invoice) return res.status(404).json({ error: 'Invoice not found' });

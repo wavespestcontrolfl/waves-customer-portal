@@ -88,7 +88,7 @@ async function checkTheirInvoice(req, act) {
   return proveOrRefuse(db, tech, req.params.id, act);
 }
 
-// In front of a read that only serves such an action.
+// In front of a read that only serves such an action, and of an upload.
 const mayActOnInvoice = (act) => (req, res, next) => checkTheirInvoice(req, act).then(() => next(), next);
 
 // For a writer that locks the invoice itself: it runs this in that transaction, on the locked row. Nothing for the office.
