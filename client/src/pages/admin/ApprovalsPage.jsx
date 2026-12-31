@@ -10,6 +10,7 @@ import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
 import { AllDone, planned, promiseItem, RowList, useAgentChecks, when } from "./agents/AgentChecks";
+import CardEdit from "./agents/CardEdit";
 import { AnswerCard, auditItem, fixItem, questionItem, useAgentBoard } from "./agents/AgentBoard";
 
 const FACT = { due: "font-medium text-alert-fg", late: "text-alert-fg" };
@@ -51,8 +52,9 @@ function RefusedRequest({ item, problem, onDropped }) {
 }
 
 // Its result is shown, and Next opens the following item. An answered promise, question or audit opens it by itself.
-function ReviewDialog({ open, left, next, onClose, onDecided, onAnswered, onNext }) {
+function ReviewDialog({ open, left, next, onClose, onDecided, onAnswered, onNext, onReplaced }) {
   const [settled, setSettled] = useState(false);
+  const [editing, setEditing] = useState(false);
   const { item, card, problem } = open;
   return (
     <Dialog open size="sm" onClose={onClose} aria-label={item.title}>
@@ -62,7 +64,8 @@ function ReviewDialog({ open, left, next, onClose, onDecided, onAnswered, onNext
           {left > 1 && <p className="m-0 mb-1 text-14 text-ink-secondary">{left} left</p>}
           {item.due && <p className="m-0 mb-1 text-14 font-medium text-alert-fg">{item.fact}</p>}
           {item.answers && <AnswerCard item={item} onAnswered={onAnswered} />}
-          {card && <PendingActionsCard waiting why={item.why} cancelLabel={item.no} actions={[card]} onResolved={() => { setSettled(true); onDecided(item); }} />}
+          {editing && <CardEdit item={item} cardId={card.id} onSaved={onReplaced} onBack={() => setEditing(false)} />}
+          {card && !editing && <PendingActionsCard waiting why={item.why} cancelLabel={item.no} actions={[card]} onEdit={item.edit?.length ? () => setEditing(true) : undefined} onReplaced={onReplaced} onResolved={() => { setSettled(true); onDecided(item); }} />}
           {problem && <RefusedRequest item={item} problem={problem} onDropped={onClose} />}
         </div>
         {settled && next && <Button onClick={() => onNext(next)}>Next</Button>}
@@ -173,6 +176,12 @@ function nextAfter(items, item) {
   return [...items.slice(at + 1), ...items.slice(0, Math.max(at, 0))].find((one) => !same(one, item));
 }
 
+// The card the server made in place of the item's own: shown again, or with his change in it.
+const madeAgain = (item, { pendingAction, by, edit = item.edit }) => ({
+  item: { ...item, id: pendingAction.id, title: pendingAction.contract?.plain?.title || item.title, due: null, ...by, edit },
+  card: { ...pendingAction, receivedAt: Date.now() },
+});
+
 export default function ApprovalsPage() {
   const checks = useAgentChecks();
   const board = useAgentBoard();
@@ -190,12 +199,16 @@ export default function ApprovalsPage() {
     if (item.card && item.card.receivedAt + item.card.expiresInMs > Date.now()) { setOpen({ item, card: item.card }); return; }
     setBusy(item.id);
     try {
-      const { pendingAction, by } = await adminFetch("/admin/intelligence-bar/show-again", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
-      setOpen({ item: { ...item, due: null, ...by }, card: { ...pendingAction, receivedAt: Date.now() } });
+      setOpen(madeAgain(item, await adminFetch("/admin/intelligence-bar/show-again", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) })));
     } catch (err) { setOpen({ item, problem: err.message || "That did not open." }); }
     setBusy("");
   };
   const decided = (item) => requests.change((was) => ({ ...was, waiting: was.waiting.filter(({ taskId }) => taskId !== item.taskId) }));
+  // He may have closed the card, or opened another, before the answer came.
+  const replaced = (from, made) => {
+    setOpen((now) => (now?.card?.id === from ? madeAgain(now.item, made) : now));
+    requests.reread();
+  };
   const answered = (item) => {
     item.leave(item.id);
     if (next) review(next); else setOpen(null);
@@ -207,7 +220,7 @@ export default function ApprovalsPage() {
       {checks.error && <ActionFeedback error onRetry={checks.reread}>Checks did not load.</ActionFeedback>}
       {board.error && <ActionFeedback error onRetry={board.reread}>Audits and questions did not load.</ActionFeedback>}
       <WaitingLists lists={lists} reads={[requests, checks, board]} busy={busy} onOpen={review} onBack={requests.reread} />
-      {open && <ReviewDialog key={open.card?.id || open.item.id} open={open} left={left} next={next} onClose={() => { setOpen(null); requests.reread(); }} onDecided={decided} onAnswered={answered} onNext={review} />}
+      {open && <ReviewDialog key={open.card?.id || open.item.id} open={open} left={left} next={next} onClose={() => { setOpen(null); requests.reread(); }} onDecided={decided} onAnswered={answered} onNext={review} onReplaced={(made) => replaced(open.card.id, made)} />}
     </UiSurface>
   );
 }

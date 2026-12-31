@@ -14,6 +14,7 @@ const db = require('../../models/db');
 const { gateEnvValue } = require('../../config/feature-gates');
 const { etParts, etDateString, startOfETDay, formatETDayDate, formatETTime } = require('../../utils/datetime-et');
 const PendingActions = require('./pending-actions');
+const { editable } = require('./card-edits');
 
 const WAITS_UNTIL_HOUR = 21;
 const MAX_ROWS = 100;
@@ -79,13 +80,13 @@ function deadline(plain, request, now = new Date()) {
 }
 
 /** One of Claude's requests: the question its card asks, the fact that matters most (its deadline, then who or where), why it was asked, and the word for no. */
-function claudeWords({ contract, tool_name: tool, request, said }, now) {
+function claudeWords({ contract, tool_name: tool, params, request, said }, now) {
   const plain = contract?.plain;
   const why = words(said);
   const by = deadline(plain, request, now);
   const row = (plain?.rows || []).find(({ value }) => String(value).length <= MAX_FACT);
   const facts = [by?.fact, [plain?.from, plain?.to].filter(Boolean).join(' → '), plain?.place, plain?.quote, row && `${row.label} ${row.value}`, why];
-  return { title: plain?.title || why, fact: words(facts.find(Boolean)) || null, why, no: noFor(tool), due: by?.due || null };
+  return { title: plain?.title || why, fact: words(facts.find(Boolean)) || null, why, no: noFor(tool), due: by?.due || null, edit: editable(tool, params) };
 }
 
 /** The requests from someone ('spoken' or 'claude') with a card nobody confirmed or cancelled, newest first. */
@@ -131,7 +132,8 @@ async function finished(actorId, now = new Date()) {
     .where({ 'card.requested_by': String(actorId), 'task.actor_id': String(actorId) }).whereIn('card.status', ['confirmed', 'cancelled'])
     .where('card.updated_at', '>=', new Date(now.getTime() - FINISHED_MS)).where((q) => { WAITS.claude(q); })
     .orderBy('card.updated_at', 'desc').select('card.*', 'task.request');
-  return PendingActions.taskSteps(rows).filter((row, n) => n < MAX_FINISHED || row.result?.already_true).map((row) => ({
+  // A product picker only led to the card after it.
+  return PendingActions.taskSteps(rows).filter((row) => !row.result?.chosen_product_id).filter((row, n) => n < MAX_FINISHED || row.result?.already_true).map((row) => ({
     id: row.id, title: String(row.contract?.plain?.title || row.summary || '').replace(/\?$/, ''), fact: ending(row), at: row.updated_at, reopens: Boolean(row.result?.already_true),
   }));
 }

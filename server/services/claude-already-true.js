@@ -46,7 +46,7 @@ const reminders = (holds, words) => ({
 
 const newestVersions = (conn) => conn('document_template_versions as version').join('document_templates as paper', 'paper.id', 'version.template_id')
   .where('paper.audience', 'staff').distinctOn('version.template_id')
-  .orderBy([{ column: 'version.template_id' }, { column: 'version.version_number', order: 'desc' }]).select('version.title', 'version.body');
+  .orderBy([{ column: 'version.template_id' }, { column: 'version.version_number', order: 'desc' }]).select('version.template_id', 'version.title', 'version.body');
 
 /** The new words are there, and the old ones are left nowhere else. Words only taken out prove nothing. */
 function editMade(body, { old_text: before, new_text: after }) {
@@ -80,13 +80,15 @@ const PROOFS = {
     },
   },
   draft_staff_document: {
-    fields: ['document', 'edits'],
+    fields: ['document', 'document_id', 'edits'],
     load: (requests, conn) => newestVersions(conn),
-    proves: ({ document, edits }, versions) => {
-      const found = versions.filter(({ title }) => sameText(title, document));
-      // The same words put in at two places, found once, would prove both.
-      const own = new Set(edits?.map((edit) => edit.new_text)).size === edits?.length;
-      return found.length === 1 && edits?.length && own && edits.every((edit) => editMade(found[0].body, edit)) ? `${found[0].title} already has these words.` : null;
+    // A card knows the document it named; a title can move to another one.
+    proves: ({ document, document_id: id, edits }, versions) => {
+      const found = versions.filter((paper) => sameText(paper.title, document) && (!id || paper.template_id === id));
+      // Each passage counts for one edit: the same words, or words that overlap, found once would prove two.
+      let left = found[0]?.body || '';
+      const own = (words) => { const had = left.includes(words); left = left.replace(words, () => '\u0000'); return had; };
+      return found.length === 1 && edits?.length && edits.every((edit) => editMade(found[0].body, edit) && own(edit.new_text)) ? `${found[0].title} already has these words.` : null;
     },
   },
   unschedule_social_post: {
@@ -130,9 +132,9 @@ async function alreadyTrue(requests, conn = db) {
 /** Takes every waiting request the records already show as done off the owner's list. True when any left. */
 async function clearAlreadyTrue(actorId) {
   const waiting = (await VoiceWaiting.list(actorId, { from: 'claude', limit: Infinity })).filter(({ row }) => !row.request?.keep_open);
-  // A card for a post asked for by its words holds the id of the post it found.
+  // A card for a post or a document asked for by its words holds the id of the one it found.
   const asked = ({ params, contract }) => ({ ...Object.fromEntries(Object.entries(params || {}).filter(([key]) => !key.startsWith('_'))),
-    ...(contract?.plain?.post_id && { post_id: contract.plain.post_id }) });
+    ...(contract?.plain?.post_id && { post_id: contract.plain.post_id }), ...(contract?.plain?.document_id && { document_id: contract.plain.document_id }) });
   const proven = await alreadyTrue(waiting.map(({ id, tool, row }) => ({ id, tool, input: asked(row) })));
   let cleared = 0;
   for (const [id, evidence] of proven) {
