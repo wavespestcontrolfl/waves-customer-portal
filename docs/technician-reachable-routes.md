@@ -61,6 +61,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/consultations/:scheduledServiceId/outcome` | admin-consultations |
 | GET | `/api/admin/customers` | admin-customers |
 | POST | `/api/admin/customers` | admin-customers |
+| GET | `/api/admin/customers/:customerId/documents` | admin-customer-documents |
+| GET | `/api/admin/customers/:customerId/documents/:docId/download-url` | admin-customer-documents |
+| POST | `/api/admin/customers/:customerId/documents/:docId/email` | admin-customer-documents |
 | GET | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | PUT | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | GET | `/api/admin/customers/:id` | admin-customers |

@@ -170,11 +170,11 @@ describe('embedded workspace', () => {
     fireEvent.click(await screen.findByRole('tab', { name }));
   }
 
-  it('renders no Contracts section for a technician', async () => {
+  it('shows a technician the documents without the office\'s contract tools', async () => {
     mount('technician', { embedded: true });
-    await openTab('Property');
-    await screen.findByText(/^Access$/);
-    expect(screen.queryByRole('tab', { name: 'Documents' })).not.toBeInTheDocument();
+    await openTab('Documents');
+    expect(await screen.findByText('Uploaded Documents')).toBeInTheDocument();
+    expect(urls().some((url) => url.includes('/admin/document-templates'))).toBe(false);
     expect(screen.queryByText(/Contract history/)).not.toBeInTheDocument();
   });
 

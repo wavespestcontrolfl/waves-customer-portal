@@ -357,11 +357,13 @@ async function handleDispatchFailure(docId, to, err, { handoffStarted, providerA
   throw docError(msg, 502);
 }
 
-async function dispatchDocumentEmail(customerId, doc, to, payload, actorName) {
+async function dispatchDocumentEmail(customerId, doc, to, payload, { actorName, lockCustomer }) {
   await claimDocumentEmailSend(db, customerId, doc.id);
   const state = { handoffStarted: false, providerAccepted: false, acceptedMessageId: null };
   try {
     return await withCustomerCommsLock(db, customerId, async (trx) => {
+      // A technician's send: the customer is still on their route, held until the email is on its way.
+      if (lockCustomer && !await lockCustomer(trx)) throw Object.assign(docError('Customer not found.', 404), { preSendAbort: true });
       await verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, to);
       const sendResult = await sendgrid.sendOne({
         to, fromEmail: 'contact@wavespestcontrol.com', fromName: 'Waves Pest Control', replyTo: 'contact@wavespestcontrol.com',
@@ -385,7 +387,7 @@ async function dispatchDocumentEmail(customerId, doc, to, payload, actorName) {
   }
 }
 
-async function emailCustomerDocument(customerId, docId, { expectedEmail, actorName, adminId } = {}) {
+async function emailCustomerDocument(customerId, docId, { expectedEmail, actorName, adminId, actorType = 'admin', lockCustomer = null } = {}) {
   if (!featureGates.customerDocUploadEmailLive()) throw docError('Customer document emails are turned off.', 403);
   const { customer, doc, to } = await loadValidatedEmailTarget(customerId, docId, expectedEmail);
   await checkSuppressionOrThrow(to, docId);
@@ -393,9 +395,9 @@ async function emailCustomerDocument(customerId, docId, { expectedEmail, actorNa
   const { buffer, mimeType } = await loadAttachmentBuffer(doc.s3_key, docId);
 
   const payload = buildCustomerDocumentEmail(doc, customer, buffer, mimeType);
-  const { sendResult, updated } = await dispatchDocumentEmail(customerId, doc, to, payload, actorName);
+  const { sendResult, updated } = await dispatchDocumentEmail(customerId, doc, to, payload, { actorName, lockCustomer });
   await recordAuditEvent({
-    actor_type: 'admin', actor_id: adminId || null, action: 'customer_document.emailed',
+    actor_type: actorType, actor_id: adminId || null, action: 'customer_document.emailed',
     resource_type: 'customer_documents', resource_id: docId,
     metadata: { customerId, documentType: doc.document_type, providerMessageId: sendResult?.messageId || null },
   }).catch(() => {});

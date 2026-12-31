@@ -6,6 +6,7 @@ import { etDateString } from "../../lib/timezone";
 import useKeptRead from "../../hooks/useKeptRead";
 import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import KeptRoom from "../KeptRoom";
+import CustomerAgreementRecord from "./CustomerAgreementRecord";
 import {
   Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea,
 } from "../ui";
@@ -235,7 +236,7 @@ function DocumentRow({ doc, customerEmail, emailEnabled, busyId, onView, onEmail
           </div>
           {doc.description && <p className="text-14 text-ink-secondary break-words">{doc.description}</p>}
           {doc.emailedAt && doc.emailedTo && (
-            <div className="text-14 text-ink-secondary break-all">Emailed to {doc.emailedTo} on {formatDateLabel(doc.emailedAt)}</div>
+            <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">Emailed to {doc.emailedTo} on {formatDateLabel(doc.emailedAt)}</div>
           )}
           {doc.emailSendState === "uncertain" && (
             <div className="text-14 text-alert-fg">Previous email send could not be confirmed. Check email logs before resending.</div>
@@ -253,15 +254,18 @@ function DocumentRow({ doc, customerEmail, emailEnabled, busyId, onView, onEmail
   );
 }
 
-const NO_DOCUMENTS = { documents: [], emailEnabled: false };
+const NO_DOCUMENTS = { documents: [], agreements: [], emailEnabled: false };
 async function readDocuments(customerId) {
   const res = await adminFetch(`/admin/customers/${customerId}/documents`);
   const data = await readJsonOrThrow(res, "Could not load customer documents.");
-  return { documents: Array.isArray(data.documents) ? data.documents : [], emailEnabled: data.emailEnabled === true };
+  return {
+    documents: Array.isArray(data.documents) ? data.documents : [], emailEnabled: data.emailEnabled === true,
+    agreements: data.agreements || [], withOffice: data.withOffice === true,
+  };
 }
 
 function DocumentsListBody({ customerId, read, customerEmail, busyId, onView, onEmailClick, onDeleteClick }) {
-  const { documents, emailEnabled } = read.value || NO_DOCUMENTS;
+  const { documents, emailEnabled, agreements, withOffice } = read.value || NO_DOCUMENTS;
   const [retrying, setRetrying] = useState(false);
   const retry = () => { setRetrying(true); void read.reread().then(() => setRetrying(false)); };
   const waiting = !read.answered || retrying;
@@ -277,12 +281,15 @@ function DocumentsListBody({ customerId, read, customerEmail, busyId, onView, on
       {!waiting && !read.error && (
         <HoldUntilFresh held={!read.known} noted>
           <div className="space-y-3">
+            {withOffice && <p className="text-14 text-ink-secondary">This customer has a home you do not visit, so the office keeps the documents.</p>}
             {documents.map((doc) => (
               <DocumentRow
                 key={doc.id} doc={doc} customerEmail={customerEmail} emailEnabled={emailEnabled}
                 busyId={busyId} onView={onView} onEmailClick={onEmailClick} onDeleteClick={onDeleteClick}
               />
             ))}
+            {agreements.length > 0 && <h3 className="pt-2 text-16 font-semibold text-ink-primary">Agreements</h3>}
+            {agreements.map((agreement) => <CustomerAgreementRecord key={agreement.id} contract={agreement} />)}
           </div>
         </HoldUntilFresh>
       )}
@@ -290,11 +297,13 @@ function DocumentsListBody({ customerId, read, customerEmail, busyId, onView, on
   );
 }
 
-export default function CustomerDocumentsSection({ customer, adminOnly = false }) {
+// A technician opens and emails the files and reads where each agreement stands; uploading, removing and the contract tools
+// passed as children are the office's.
+export default function CustomerDocumentsSection({ customer, isAdmin = false, children = null }) {
   const customerId = customer?.id || "";
   const customerIdRef = useRef(customerId);
   customerIdRef.current = customerId;
-  const read = useKeptRead(`customer-documents|${customerId}`, () => readDocuments(customerId), { enabled: Boolean(adminOnly && customerId), anyWidth: true });
+  const read = useKeptRead(`customer-documents|${customerId}`, () => readDocuments(customerId), { enabled: Boolean(customerId), anyWidth: true });
   const [uploadOpen, setUploadOpen] = useState(false);
   const [emailTarget, setEmailTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -306,7 +315,7 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
     setUploadOpen(false); setEmailTarget(null); setDeleteTarget(null); setDeleteError("");
     setBusyId(""); setNotice(""); setError("");
   }, [customerId]);
-  if (!adminOnly || !customerId) return null;
+  if (!customerId) return null;
   const handleView = async (doc) => {
     if (busyId) return;
     const activeId = customerId;
@@ -344,14 +353,15 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
     setError(""); setNotice(msg); await read.reread();
   };
   return (
+    <>
     <section aria-label="Customer Documents" className="mb-6 rounded-sm border-hairline border-zinc-200 bg-white p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between mb-3">
         <div className="min-w-0">
           <h3 className="text-16 font-semibold text-ink-primary">Uploaded Documents</h3>
         </div>
-        <Button variant="primary" onClick={() => setUploadOpen(true)} className="w-full sm:w-auto shrink-0 sm:self-start">
+        {isAdmin && <Button variant="primary" onClick={() => setUploadOpen(true)} className="w-full sm:w-auto shrink-0 sm:self-start">
           <Upload size={14} className="mr-2" />Upload
-        </Button>
+        </Button>}
       </div>
       {notice && <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-ink-primary">{notice}</div>}
       <AlertBanner message={error} className="mb-3" />
@@ -363,5 +373,7 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
       <EmailDocumentConfirmDialog doc={emailTarget} customer={customer} onClose={() => setEmailTarget(null)} onSent={(id, d, to) => finishMutation(id, `Emailed "${d?.title || "document"}" to ${to}.`)} />
       <DeleteDocumentConfirmDialog doc={deleteTarget} busy={Boolean(deleteTarget && busyId === deleteTarget.id)} error={deleteError} onClose={closeDeleteDialog} onConfirm={handleDeleteConfirm} />
     </section>
+    {isAdmin && children}
+    </>
   );
 }

@@ -61,10 +61,23 @@ describe("CustomerDocumentsSection", () => {
     openSpy.mockRestore();
   });
 
-  test("renders nothing and makes zero API calls when adminOnly is false", () => {
-    const { container } = render(<CustomerDocumentsSection customer={CUSTOMER_A} adminOnly={false} />);
-    expect(container.firstChild).toBeNull();
-    expect(mockAdminFetch).not.toHaveBeenCalled();
+  test("a technician opens and emails a file and reads the agreements, with no Upload or Remove", async () => {
+    mockAdminFetch.mockResolvedValueOnce({ ok: true, json: async () => ({
+      emailEnabled: true,
+      documents: [{ id: "f1", title: "Termite bond", fileName: "bond.pdf", hasFile: true, canEmail: true }],
+      agreements: [{ id: "a1", title: "Service agreement", status: "viewed", contractType: "document_template", createdAt: "2026-12-01T15:00:00Z", sharedAt: "2026-12-02T15:00:00Z" }],
+    }) });
+    render(<CustomerDocumentsSection customer={CUSTOMER_A} />);
+    expect(await screen.findByText("Service agreement")).toBeInTheDocument();
+    expect(screen.getByText("Viewed")).toBeInTheDocument();
+    expect(screen.getByText("Sent · Dec 2, 2026")).toBeInTheDocument();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["View", "Email"]);
+  });
+
+  test("says the office keeps the documents when the customer has another home", async () => {
+    mockAdminFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ documents: [], agreements: [], withOffice: true }) });
+    render(<CustomerDocumentsSection customer={CUSTOMER_A} />);
+    expect(await screen.findByText(/a home you do not visit/)).toBeInTheDocument();
   });
 
   test("loads documents, hides Email button when dark gate is off, and opens tab synchronously before awaiting signed URL", async () => {
@@ -76,7 +89,7 @@ describe("CustomerDocumentsSection", () => {
       .mockImplementationOnce(() => new Promise((r) => { resolveDownload = r; }))
       .mockResolvedValueOnce(okJson({ error: "Link expired" }, 500));
 
-    render(<CustomerDocumentsSection customer={CUSTOMER_A} adminOnly />);
+    render(<CustomerDocumentsSection customer={CUSTOMER_A} isAdmin />);
 
     expect(await screen.findByText("WaveGuard Termite Bond")).toBeInTheDocument();
     expect(screen.getByText("Agreement / Termite Bond")).toBeInTheDocument();
@@ -104,7 +117,7 @@ describe("CustomerDocumentsSection", () => {
       .mockResolvedValueOnce(okJson({ document: SAMPLE_DOC }, 201))
       .mockResolvedValueOnce(okJson({ documents: [SAMPLE_DOC], emailEnabled: false }));
 
-    render(<CustomerDocumentsSection customer={CUSTOMER_A} adminOnly />);
+    render(<CustomerDocumentsSection customer={CUSTOMER_A} isAdmin />);
     await waitFor(() => expect(screen.queryByText(/Loading uploaded documents/)).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: /^Upload$/i }));
@@ -156,7 +169,7 @@ describe("CustomerDocumentsSection", () => {
       .mockResolvedValueOnce(okJson({ ok: true, document: emailedDoc }))
       .mockResolvedValueOnce(okJson({ documents: [emailedDoc], emailEnabled: true }));
 
-    render(<CustomerDocumentsSection customer={CUSTOMER_A} adminOnly />);
+    render(<CustomerDocumentsSection customer={CUSTOMER_A} isAdmin />);
     const emailBtn = await screen.findByRole("button", { name: /^Email$/i });
     fireEvent.click(emailBtn);
 
@@ -184,7 +197,7 @@ describe("CustomerDocumentsSection", () => {
       .mockResolvedValueOnce(okJson({ ok: true, deletedId: SAMPLE_DOC.id }))
       .mockResolvedValueOnce(okJson({ documents: [], emailEnabled: false }));
 
-    render(<CustomerDocumentsSection customer={CUSTOMER_A} adminOnly />);
+    render(<CustomerDocumentsSection customer={CUSTOMER_A} isAdmin />);
     fireEvent.click(await screen.findByRole("button", { name: /Remove/i }));
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent(/Remove document\?/i);
@@ -222,8 +235,8 @@ describe("CustomerDocumentsSection", () => {
         emailEnabled: true,
       }));
 
-    const { rerender } = render(<CustomerDocumentsSection customer={CUSTOMER_A} adminOnly />);
-    rerender(<CustomerDocumentsSection customer={CUSTOMER_B} adminOnly />);
+    const { rerender } = render(<CustomerDocumentsSection customer={CUSTOMER_A} isAdmin />);
+    rerender(<CustomerDocumentsSection customer={CUSTOMER_B} isAdmin />);
 
     // Stale response for CUSTOMER_A resolves after switching to CUSTOMER_B — must be ignored.
     resolveFirst(okJson({ documents: [SAMPLE_DOC], emailEnabled: true }));

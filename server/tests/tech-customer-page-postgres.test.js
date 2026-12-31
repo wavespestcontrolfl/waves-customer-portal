@@ -20,6 +20,12 @@ jest.mock('../middleware/admin-auth', () => ({
 
 jest.mock('../services/account-membership-email', () => ({ sendMovingLink: jest.fn(async () => ({ ok: true })), sendRequestUpdated: jest.fn(async () => ({ ok: true })) }));
 
+jest.mock('../services/sendgrid-mail', () => ({ ...jest.requireActual('../services/sendgrid-mail'), isConfigured: () => true, sendOne: jest.fn(async () => ({ messageId: 'synthetic' })) }));
+jest.mock('../services/photos', () => ({
+  ...jest.requireActual('../services/photos'),
+  getDownloadUrl: jest.fn(async () => 'https://storage.example.invalid/file'), getPhotoBuffer: jest.fn(async () => ({ buffer: Buffer.from('%PDF-1.4 synthetic') })),
+}));
+
 const { randomUUID } = require('node:crypto');
 const express = require('express');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -47,6 +53,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     app.use('/n', require('../routes/admin-neighborhood-access'));
     app.use('/m', require('../routes/admin-customer-moves'));
     app.use('/r', require('../routes/admin-requests'));
+    app.use('/f/:customerId/documents', require('../routes/admin-customer-documents'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}/c`;
@@ -592,6 +599,73 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         expect((await call(`/../m/${id}/moving-email`, 'POST', {})).status).toBe(404);
         expect([await moves(id), sendMovingLink.mock.calls.length]).toEqual([0, 0]);
       });
+    });
+  });
+
+  describe('the Documents tab for a technician', () => {
+    const { sendOne } = require('../services/sendgrid-mail');
+    beforeEach(() => {
+      sendOne.mockClear();
+      jest.spyOn(require('../config/feature-gates'), 'customerDocUploadEmailLive').mockReturnValue(true);
+    });
+    afterEach(() => jest.restoreAllMocks());
+    const file = async (customer_id, fields = {}) => (await trx('customer_documents').insert({
+      customer_id, document_type: 'service_agreement', title: 'Termite bond', file_name: 'bond.pdf', s3_key: `documents/uploads/${randomUUID()}.pdf`, uploaded_by: 'admin', ...fields,
+    }).returning('*'))[0];
+    const agreement = async (customer_id, fields = {}) => (await trx('customer_contracts').insert({
+      customer_id, contract_type: 'document_template', title: 'Service agreement', status: 'sent', recipient_name: 'Route Sample', signer_ip: '203.0.113.9',
+      consent_text_version: 'v1', consent_text_snapshot: 'text', contract_text_snapshot: 'Full agreement text', ...fields,
+    }).returning('*'))[0];
+    const list = async (id) => (await call(`/../f/${id}/documents`)).body;
+    const email = (id, docId) => call(`/../f/${id}/documents/${docId}/email`, 'POST', { expectedEmail: 'route@example.invalid' });
+
+    test('reads the files and agreements of their own client, by allow-list', async () => {
+      const id = await client(mockStaff);
+      const bond = await file(id);
+      const invoiceFile = await file(id, { document_type: 'invoice', title: 'Invoice' });
+      const signed = await agreement(id);
+      await agreement(id, { contract_type: 'autopay_authorization', title: 'Auto Pay' });
+      await agreement(id, { recipient_type: 'third_party', recipient_role: 'landlord', recipient_name: 'Someone Else', recipient_email: 'else@example.invalid', signing_authority_attested: true, signing_authority_attested_at: new Date() });
+      const body = await list(id);
+      expect([body.documents.map((d) => d.id), body.agreements.map((a) => a.id)]).toEqual([[bond.id], [signed.id]]);
+      expect(JSON.stringify(body)).not.toMatch(/203\.0\.113|Full agreement text|Someone Else|uploadedBy|s3_key|canDelete/);
+      expect((await call(`/../f/${id}/documents/${bond.id}/download-url`)).body.url).toMatch(/^https/);
+      expect((await call(`/../f/${id}/documents/${invoiceFile.id}/download-url`)).status).toBe(404);
+      expect((await asAdmin(() => list(id))).documents).toHaveLength(2);
+    });
+
+    test('a colleague\'s client is refused on every route, and adding or removing a file stays with the office', async () => {
+      const id = await client(await technician());
+      const mine = await client(mockStaff);
+      const bond = await file(id);
+      const own = await file(mine);
+      expect([(await call(`/../f/${id}/documents`)).status, (await call(`/../f/${id}/documents/${bond.id}/download-url`)).status, (await email(id, bond.id)).status,
+        (await call(`/../f/${mine}/documents/${bond.id}/download-url`)).status, (await email(mine, bond.id)).status]).toEqual([404, 404, 404, 404, 404]);
+      expect([(await call(`/../f/${mine}/documents`, 'POST', {})).status, (await call(`/../f/${mine}/documents/${own.id}`, 'DELETE')).status]).toEqual([403, 403]);
+      expect(sendOne).not.toHaveBeenCalled();
+    });
+
+    test('emails a file when they tap Send, and not once the visit is given away', async () => {
+      const id = await client(mockStaff);
+      const [first, second] = [await file(id), await file(id)];
+      expect((await email(id, first.id))).toEqual({ status: 200, body: { ok: true } });
+      expect(sendOne.mock.calls.map(([message]) => message.to)).toEqual(['route@example.invalid']);
+      const other = await technician();
+      require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
+      expect((await email(id, second.id)).status).toBe(404);
+      expect(sendOne).toHaveBeenCalledTimes(1);
+      expect((await trx('customer_documents').where({ id: second.id }).first()).email_send_state).toBeNull();
+    });
+
+    test('a client with a home off their route keeps the documents with the office', async () => {
+      const id = await client(mockStaff);
+      const bond = await file(id);
+      await agreement(id);
+      for (const [address_line1, is_primary] of [['12 Sample Way', true], ['16 Elsewhere Rd', false]]) {
+        await trx('customer_properties').insert({ customer_id: id, address_line1, is_primary, city: 'Bradenton', state: 'FL', zip: '34205', address_key: `${address_line1}|34205` });
+      }
+      expect(await list(id)).toMatchObject({ documents: [], agreements: [], withOffice: true });
+      expect([(await email(id, bond.id)).status, sendOne.mock.calls.length]).toEqual([404, 0]);
     });
   });
 

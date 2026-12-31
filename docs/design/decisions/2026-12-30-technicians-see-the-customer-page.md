@@ -15,6 +15,9 @@ with the office's own components, for a customer on their route. A colleague's c
 - Summary: the customer's open service requests with their photos. Done closes one and sends nothing; the office's Done emails the
   customer that the request moved on. A request with card details, or one staff typed in, stays with the office.
 - "Already left a Google review": reads and saves. Asking for a review stays where technicians have it, in the text composer.
+- Documents: the files the office uploaded, to open and to email with a tap, and where each agreement stands. The office keeps uploading
+  and removing files, making and cancelling agreements, and Auto Pay authorizations. A customer with a home the technician does not
+  visit keeps this tab with the office, because a file does not say which home it is about.
 - Property: "About this home" with its photos, the service addresses, new sod with its hold dates, the neighborhood's name, and
   Maps and tools: treatment areas, bait stations and outlines. A technician marks and saves them as the office does; an outline
   is drawn on a visit of their own. A neighborhood's gate codes stay with the visit and the Gates tab, and linking a home to a
