@@ -413,6 +413,9 @@ customer's message by this rule.
    Same-day jobs box has Send. Both close once every finished job of the group has gone out. `linked-jobs-unsent:<invoice id>`
    (`doneWhen: 'invoice_sent'`) rings when a waiting job went out but no text carried its invoice, still a draft. It opens the
    invoice and closes within the hour once that is sent, paid or voided.
+   A waiting finish text bell (`doneWhen: 'finish_text_sent'`, area Comms, `stop-text-hold.js`, `GATE_HOLD_STOP_TEXT`) rings once per
+   customer and day, `stop-text-waiting:<customer id>:<day>`: at 7 AM when a job at the stop was left open, so the text about the
+   finished ones is still waiting, or after three failed tries. It opens the visit, where the Same-day jobs box has Send, and closes once the text is out.
    A staff action also answers a text: a visit a person booked in the admin, or a payment a person recorded,
    for the text's customer (by customer id) within 24 hours after the text. The Messages
    reader counts the text as answered too, so the Unanswered filter and the evening digest agree.
