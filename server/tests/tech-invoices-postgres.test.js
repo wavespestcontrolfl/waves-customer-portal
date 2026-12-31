@@ -123,7 +123,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     mockStore.mockReset().mockResolvedValue({});
     const through = (channel, ok) => async (input) => {
       const before = sent.length;
-      const handed = await input.withProviderHandoff(async () => { sent.push(channel); return ok; });
+      const handed = await input.withProviderHandoff(async (_dispatch, lastCheck) => { if (typeof lastCheck === 'function') await lastCheck(); sent.push(channel); return ok; });
       return sent.length > before ? ok : { sent: false, blocked: true, reason: 'refused at the handoff', ...handed };
     };
     mockText.mockImplementation(through('text', { sent: true, deliveryOutcome: 'accepted', channel: 'sms', providerMessageId: 'SM1', channelResults: { sms: { sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM1' } } }));
