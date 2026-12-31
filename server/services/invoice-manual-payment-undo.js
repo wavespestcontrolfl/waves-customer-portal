@@ -253,22 +253,25 @@ async function manualPaymentUndoRefusal(conn, invoice) {
   return { refusal: null, marker, payment, isPart };
 }
 
-// What a payment on this still open invoice would set off that Undo refuses to take back: each row here is a refusal above, seen beforehand.
-const PERMANENT_ONCE_PAID_SQL = `
-  SELECT 1 FROM annual_prepay_terms WHERE prepay_invoice_id = :invoiceId
-  UNION ALL SELECT 1 FROM payment_plans WHERE invoice_id = :invoiceId AND status = 'active'
-  UNION ALL SELECT 1 FROM invoice_followup_sequences WHERE invoice_id = :invoiceId AND (paused_reason IS NOT NULL OR paused_by_admin_id IS NOT NULL)
-  UNION ALL SELECT 1 FROM projects WHERE invoice_id = :invoiceId AND report_hold_status IS NOT NULL
-  UNION ALL SELECT 1 FROM check_deposit_invoices l JOIN check_deposits cd ON cd.id = l.check_deposit_id WHERE l.invoice_id = :invoiceId AND cd.source <> 'invoice_payment'
-  UNION ALL SELECT 1 FROM customers WHERE id = :customerId AND service_paused_at IS NOT NULL
-  LIMIT 1`;
+// What a payment itself would set off that the probes above then refuse to take back.
+const SET_OFF_BY_PAYMENT_PROBES = [
+  { sql: "SELECT 1 FROM payment_plans WHERE invoice_id = :invoiceId AND status = 'active'" },
+  { sql: 'SELECT 1 FROM projects WHERE invoice_id = :invoiceId AND report_hold_status IS NOT NULL' },
+  { sql: 'SELECT 1 FROM customers WHERE id = :customerId AND service_paused_at IS NOT NULL' },
+];
 
-// True when a payment on this invoice could not be undone: also when its visit is already completed (the payment may start the review ask)
-// or would be closed by the payment. A photo of a check never records such a payment by itself (admin-invoices.js).
+// True when a payment recorded now on this still open invoice could not be undone: every probe above that already answers, what the payment
+// would set off, a visit already completed (the payment may start the review ask) and one the payment would close. A photo of a check never
+// records such a payment by itself (admin-invoices.js).
 async function paymentWouldBePermanent(conn, invoice) {
   if (invoice.service_record_id || invoice.visit_completion_packet_id) return true;
-  const { rows } = await conn.raw(PERMANENT_ONCE_PAID_SQL, { invoiceId: invoice.id, customerId: invoice.customer_id });
-  if (rows.length) return true;
+  const bindings = {
+    invoiceId: invoice.id, customerId: invoice.customer_id, paymentId: null, since: new Date(), descriptionPrefix: `Invoice ${invoice.invoice_number} — `,
+  };
+  for (const probe of [...AFTER_PAYMENT_PROBES, ...SET_OFF_BY_PAYMENT_PROBES]) {
+    const { rows } = await conn.raw(probe.sql, bindings);
+    if (rows.length) return true;
+  }
   return Boolean(await require('./invoice-issued-closeout').issuedCloseoutTarget({ ...invoice, status: 'paid', paid_at: new Date() }, { conn }));
 }
 

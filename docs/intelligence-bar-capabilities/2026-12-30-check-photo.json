@@ -104,12 +104,12 @@
     }
   },
   {
-    "id": "fb0b2e54718eac7cbfb8fa2b",
+    "id": "51f886d908aa5b42c785c955",
     "module": "shared admin",
     "ui": {
       "file": "client/src/lib/checkPayment.js",
       "line": 32,
-      "handler": "stillPaid"
+      "handler": "ifPaid"
     },
     "operation": {
       "method": "GET",
@@ -126,7 +126,7 @@
     ],
     "exception": {
       "review": "Check payment screen with a photo of the check (GATE_CHECK_PHOTO, owner 2026-12-30).",
-      "reason": "Reads the invoice again when the answer to an Undo on the Check payment screen never came, so the visit is not finished as paid by mistake. Part of that screen, not an Intelligence Bar action; parity is unsupported and not claimed."
+      "reason": "Reads the invoice again when the answer to a payment or an Undo on the Check payment screen never came, so the visit is not finished as paid by mistake. Part of that screen, not an Intelligence Bar action; parity is unsupported and not claimed."
     }
   }
 ]

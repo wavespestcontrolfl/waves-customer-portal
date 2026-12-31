@@ -10,7 +10,7 @@ import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import useModalFocus from '../../hooks/useModalFocus';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
-import { checkPhotoOffered, readCheck, recordCheck, stillPaid, undoCheck } from '../../lib/checkPayment';
+import { checkPhotoOffered, ifPaid, readCheck, recordCheck, undoCheck } from '../../lib/checkPayment';
 import { tenderProblem } from './tenderProblem';
 
 // The server keeps the receipt back this long.
@@ -104,7 +104,7 @@ export default function MobileCheckTenderSheet({
   // { payload, number, undoId, sentAt, noReceipt }: the sheet stays to say so when a photo recorded the payment, or when the server
   // sent no receipt ({ receipt: { manual: true } }: a part-paid invoice, whose receipt would name the whole bill).
   const [recorded, setRecorded] = useState(null);
-  // An Undo whose answer never came: the invoice is read again before the sheet says paid.
+  // An Undo that failed or was never answered: the invoice is read again before the sheet says paid.
   const [unsure, setUnsure] = useState(false);
   const open = useRef(true);
   useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
@@ -116,7 +116,7 @@ export default function MobileCheckTenderSheet({
     setPhotographed(false);
   };
   const done = () => (unsure
-    ? run('check', async () => { if (await stillPaid(invoiceId)) finish(recorded.payload); else startOver(); })
+    ? run('check', async () => { if (await ifPaid(invoiceId)) finish(recorded.payload); else startOver(); })
     : finish(recorded.payload));
   const back = recorded ? done : onClose;
   const dialogRef = useModalFocus(true, () => { if (!busy) back?.(); });
@@ -124,7 +124,13 @@ export default function MobileCheckTenderSheet({
 
   const record = async (number, byPhoto) => {
     const sentAt = Date.now(); // the minute counts from here, so Undo is gone before the receipt goes
-    const data = await recordCheck(invoiceId, { number, amount, holdReceipt: byPhoto });
+    const data = await recordCheck(invoiceId, { number, amount, holdReceipt: byPhoto }).catch(async (e) => {
+      if (e.status >= 400 && e.status < 500) throw e;
+      // The answer never came. If the invoice is paid all the same, say so; undoing it is then the office's.
+      const invoice = await ifPaid(invoiceId);
+      if (!invoice) throw e;
+      return { invoice };
+    });
     const payload = { amount: Number(amount || 0), method: 'check', invoice: data.invoice };
     const noReceipt = !!data.receipt?.manual;
     if (!byPhoto && !noReceipt) { finish(payload); return; }
@@ -142,9 +148,8 @@ export default function MobileCheckTenderSheet({
     try {
       await undoCheck(invoiceId, recorded.undoId);
     } catch (e) {
-      if (e.status >= 400 && e.status < 500) throw e;
       setUnsure(true);
-      if (await stillPaid(invoiceId)) throw e;
+      if (await ifPaid(invoiceId)) throw e;
     }
     startOver();
   });

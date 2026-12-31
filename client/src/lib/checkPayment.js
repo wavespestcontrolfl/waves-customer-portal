@@ -28,6 +28,6 @@ export async function readCheck(invoiceId, file, amount) {
 
 export const undoCheck = (invoiceId, paymentId) => adminFetch(`/admin/invoices/${invoiceId}/undo-payment`, { method: 'POST', body: JSON.stringify({ paymentId, reason: 'Undone on the Check payment screen' }) });
 
-/** Whether the invoice is still paid, asked when an Undo's answer never came. */
-export const stillPaid = (invoiceId) => adminFetch(`/admin/invoices/${invoiceId}`).then((invoice) => invoice.status === 'paid',
-  () => { throw new Error('Could not check whether the payment was undone. Try again when you are back online.'); });
+/** The invoice when it is paid, else null (a technician's copy does not say how): asked when the answer to a payment or an Undo never came. */
+export const ifPaid = (invoiceId) => adminFetch(`/admin/invoices/${invoiceId}`).then((invoice) => (invoice.status === 'paid' ? invoice : null),
+  () => { throw new Error('Could not check whether this invoice is paid. Try again when you are back online.'); });

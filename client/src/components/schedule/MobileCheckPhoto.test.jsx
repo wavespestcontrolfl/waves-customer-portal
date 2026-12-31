@@ -97,11 +97,27 @@ describe('a photo of the check', () => {
     expect(screen.getByText('Payment recorded')).toBeInTheDocument();
   });
 
-  it('an Undo whose answer never came is checked before the visit reads as paid', async () => {
-    answers['POST undo-payment'] = { error: 'Bad gateway', status: 502 };
+  it('a payment whose answer never came is read back, with no Undo', async () => {
+    answers['POST record-payment'] = { error: 'Bad gateway', status: 502 };
+    const paid = (status) => { fetch.mockImplementation(((usual) => async (url, options) => (url.endsWith('/inv-1')
+      ? new Response(JSON.stringify({ id: 'inv-1', status }), { status: 200, headers: { 'Content-Type': 'application/json' } }) : usual(url, options)))(fetch.getMockImplementation())); };
+    paid('viewed');
+    await snap();
+    await screen.findByRole('alert');
+    expect(screen.queryByText('Payment recorded')).toBeNull();
+    cleanup();
+    paid('paid');
+    await snap();
+    expect(await screen.findByText('Payment recorded')).toBeInTheDocument();
+    expect(screen.queryByText('Undo')).toBeNull();
+    fireEvent.click(screen.getByText('Done'));
+    expect(onRecorded).toHaveBeenCalledWith(expect.objectContaining({ invoice: expect.objectContaining({ status: 'paid' }) }));
+  });
+
+  it.each([502, 409])('an Undo answered with %s is checked before the visit reads as paid', async (failure) => {
     await snap();
     const paid = (status) => { fetch.mockImplementation(async (url, { method = 'GET' } = {}) => (method === 'POST'
-      ? new Response('{}', { status: 502 }) : new Response(JSON.stringify({ id: 'inv-1', status }), { status: 200, headers: { 'Content-Type': 'application/json' } }))); };
+      ? new Response('{}', { status: failure }) : new Response(JSON.stringify({ id: 'inv-1', status }), { status: 200, headers: { 'Content-Type': 'application/json' } }))); };
     const undo = await screen.findByText('Undo');
     paid('paid');
     fireEvent.click(undo);

@@ -37,7 +37,7 @@ postgres('a photo of a check', () => {
   let invoiceId;
 
   const call = async (method, path, body) => {
-    const res = await fetch(`http://127.0.0.1:${server.address().port}/${invoiceId}/${path}`, {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/${invoiceId}${path && `/${path}`}`, {
       method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}),
     });
     return { status: res.status, body: await res.json() };
@@ -91,6 +91,8 @@ postgres('a photo of a check', () => {
     await db('payments').where({ customer_id: customerId }).del();
     await db('annual_prepay_terms').where({ customer_id: customerId }).del();
     await db('projects').where({ customer_id: customerId }).del();
+    await db('inbound_payment_notices').where({ matched_invoice_id: invoiceId }).del();
+    await db('payment_plans').where({ customer_id: customerId }).del();
     await db('review_requests').where({ customer_id: customerId }).del();
     await db('review_sequences').where({ customer_id: customerId }).del();
     await db('invoices').where({ id: invoiceId }).del();
@@ -183,6 +185,10 @@ postgres('a photo of a check', () => {
     ['an annual prepay', () => db('annual_prepay_terms').insert({ customer_id: customerId, prepay_invoice_id: invoiceId, term_start: etDateString(), term_end: etDateString(), status: 'payment_pending' })],
     ['a customer whose billing is paused', () => db('customers').where({ id: customerId }).update({ service_paused_at: new Date() })],
     ['a report held for payment', () => db('projects').insert({ customer_id: customerId, invoice_id: invoiceId, project_type: 'wdo_inspection', created_by_tech_id: techs[0], report_hold_status: 'held' })],
+    ['a Zelle payment the bank already matched', async () => {
+      await db('inbound_payment_notices').insert({ plaid_transaction_id: randomUUID(), received_at: new Date(), matched_invoice_id: invoiceId, status: 'processing' });
+    }],
+    ['a payment plan', () => db('payment_plans').insert({ customer_id: customerId, invoice_id: invoiceId, status: 'active', total_balance: 95, payment_amount: 95, payment_frequency: 'monthly', plan_start_date: etDateString(), next_payment_date: etDateString() })],
     ['a visit the payment would close', () => { closes = jest.spyOn(require('../services/invoice-issued-closeout'), 'issuedCloseoutTarget').mockResolvedValue({ visitId: 'synthetic' }); }],
     ['a visit already completed', async () => {
       const [{ id }] = await db('service_records').insert({ customer_id: customerId, technician_id: techs[0], service_date: etDateString(), service_type: 'Synthetic' }).returning('id');
@@ -194,6 +200,7 @@ postgres('a photo of a check', () => {
     expect(await record({ holdReceipt: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining('could not be undone') } });
     expect(await status()).toBe('viewed');
     expect((await record()).status).toBe(200);
+    expect((await call('GET', '')).body).toMatchObject({ status: 'paid' });
   });
 
   it('a technician’s undo never answers with the office’s correction text', async () => {
