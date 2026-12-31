@@ -90,20 +90,20 @@ const urls = () => fetch.mock.calls.map(([url]) => String(url));
 describe('popup tabs', () => {
   const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
 
-  it('gives a technician Billing but no Documents tab, and an admin both', async () => {
+  it('gives a technician and an admin the same tabs', async () => {
     mount('technician');
     await screen.findByRole('heading', { name: /Avery/ });
-    expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts']);
+    expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts', 'Documents']);
     cleanup();
     mount('admin');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts', 'Documents']);
   });
 
-  it.each(['contracts', 'compliance'])('opens a technician on Summary when a link asks for %s', async (initialTab) => {
+  it.each([['contracts', 'Documents'], ['compliance', 'Summary']])('a link asking for %s opens a technician on %s', async (initialTab, name) => {
     mount('technician', { initialTab });
     await screen.findByRole('heading', { name: /Avery/ });
-    expect(screen.getByRole('tab', { name: 'Summary', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name, selected: true })).toBeInTheDocument();
   });
 
   it('opens the service records on Activity when Schedule asks for services', async () => {

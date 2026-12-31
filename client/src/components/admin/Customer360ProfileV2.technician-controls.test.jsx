@@ -72,12 +72,12 @@ describe.each([
   ['overlay', {}],
   ['embedded workspace', { embedded: true }],
 ])('customer profile (%s)', (_name, props) => {
-  it('hides the Call button and the requests panel from a technician', async () => {
+  it('hides the Call button from a technician, who has the requests panel', async () => {
     mount('technician', props);
     await screen.findAllByText(/Avery/);
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/customer-a'))).toBe(true));
+    expect(await screen.findByTestId('customer-requests-panel')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Call$/ })).not.toBeInTheDocument();
-    expect(screen.queryByTestId('customer-requests-panel')).not.toBeInTheDocument();
   });
 
   it('keeps the Call button and the requests panel for an admin', async () => {
