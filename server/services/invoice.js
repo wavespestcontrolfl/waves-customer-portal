@@ -4648,8 +4648,13 @@ async function zeroDueDirectSendOutcome(invoiceId, outcome) {
 // genuinely collectible again, not stuck. Bounded to the one retry the
 // caller's own `_zeroDueRetried` guard allows; omit it (or leave the
 // guard already tripped) to map `not_zero_due` like any other outcome.
-async function zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, retryOnceFn = null, { refusalOnly = false } = {}) {
+async function zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, retryOnceFn = null, { refusalOnly = false, expectedVersion = null } = {}) {
   if (err?.code !== "zero_due_detected") return null;
+  // A technician's send: settling would close the visit, and that is not what they tapped.
+  if (expectedVersion?.neverSettles) {
+    const nothingDue = { ok: false, code: "nothing_due", error: "Nothing is left to pay on this invoice. Ask the office." };
+    return { ...nothingDue, sms: nothingDue, email: nothingDue };
+  }
   const outcome = await settleZeroDueBeforeSend(invoiceId, { fenceOwnership: !allowClaimed });
   if (outcome.kind === "not_zero_due" && retryOnceFn) return retryOnceFn();
   return zeroDueWrapperOutcome(invoiceId, outcome, { refusalOnly });
@@ -9351,7 +9356,7 @@ const InvoiceService = {
       packetClaim = await claimBillToFencedSend(invoiceId, accrualPre, { allowClaimed, claimToken, firstDeliveryOnly, overridesReviewHold, adoptsQueuedInvoiceSend, holdExempt, expectedVersion });
     } catch (err) {
       if (err?.code === "approved_version_changed") return approvedVersionChangedResult(err);
-      const zeroDueResult = await zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, _zeroDueRetried ? null : retryOnce, { refusalOnly });
+      const zeroDueResult = await zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, _zeroDueRetried ? null : retryOnce, { refusalOnly, expectedVersion });
       if (zeroDueResult) return zeroDueResult;
       // A self-pay renewal the clearance parked behind the customer's dispute hold: the same coded,
       // retryable refusal every unclaimed sender entry returns (nothing claimed, nothing sent).
@@ -9403,7 +9408,7 @@ const InvoiceService = {
       claim = packetClaim ? packetClaim.claim : await claimInvoiceForSend(invoiceId, { allowClaimed, claimToken, firstDeliveryOnly, overridesReviewHold, adoptsQueuedInvoiceSend, expectedVersion });
     } catch (err) {
       if (err?.code === "approved_version_changed") return approvedVersionChangedResult(err);
-      const zeroDueResult = await zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, _zeroDueRetried ? null : retryOnce, { refusalOnly });
+      const zeroDueResult = await zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, _zeroDueRetried ? null : retryOnce, { refusalOnly, expectedVersion });
       if (zeroDueResult) return zeroDueResult;
       throw err;
     }
@@ -14623,6 +14628,7 @@ module.exports.alreadyDeliveredForFirstSend = alreadyDeliveredForFirstSend;
 // back, exercised directly by the ported Postgres adoption-restore cases
 // (invoice-claim-ownership-postgres.test.js) so a genuine restore failure can
 // be asserted against real schema without driving the whole send twice.
+module.exports.lockInvoiceOwnershipRows = lockUnvoidOwnershipRows;
 module.exports.restoreSendClaim = restoreSendClaim;
 module.exports.withPayLinkSendClaim = withPayLinkSendClaim;
 // Test-only seam (GATE_STAMPED_ZERO_FREE): exercises the unvoid linked-visit

@@ -762,12 +762,17 @@ async function autoApplyAccountCreditIfEnabled(invoiceId, { createdBy = 'system'
  * must not put a full-price pay link in front of the customer.
  */
 async function autoApplyWouldApply(invoice, dbh = db) {
-  try {
-    if (!require('../config/feature-gates').gates.autoApplyAccountCredit) return false;
-    if (!(await customerAutoApplyEnabled(invoice.customer_id, dbh))) return false;
-    const balance = await getBalance(invoice.customer_id, dbh);
-    return computeApplication({ total: invoice.total, creditApplied: invoice.credit_applied, amountPaid: invoice.amount_paid, balance }).applyAmt > 0;
-  } catch { return true; }
+  try { return (await plannedAutoApply(invoice, dbh)).applyAmt > 0; } catch { return true; }
+}
+async function plannedAutoApply(invoice, dbh) {
+  if (!require('../config/feature-gates').gates.autoApplyAccountCredit) return {};
+  if (!(await customerAutoApplyEnabled(invoice.customer_id, dbh))) return {};
+  const balance = await getBalance(invoice.customer_id, dbh);
+  return computeApplication({ total: invoice.total, creditApplied: invoice.credit_applied, amountPaid: invoice.amount_paid, balance });
+}
+// Whether that draw would pay the whole invoice. Not known = yes.
+async function autoApplyWouldCover(invoice, dbh = db) {
+  try { return Boolean((await plannedAutoApply(invoice, dbh)).fullyCovered); } catch { return true; }
 }
 
 /**
@@ -874,6 +879,7 @@ module.exports = {
   applyAccountCreditToInvoice,
   autoApplyAccountCreditIfEnabled,
   autoApplyWouldApply,
+  autoApplyWouldCover,
   runPostFullCoverageSideEffects,
   reverseAppliedCredit,
   reverseCreditAndStampPayer,

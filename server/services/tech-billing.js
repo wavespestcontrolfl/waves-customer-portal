@@ -77,12 +77,19 @@ async function payerOwnsNow(invoice, conn = db) {
   const owner = await require('./invoice-payer-ownership').invoicePayerOwnership(invoice, conn);
   return owner || (await require('./visit-completion-packets').invoicePayerOwnedNow(invoice.id, conn) ? 'payer_owned' : null);
 }
+// So does one held for a review: a chemical add-on's price, or a send nobody could confirm.
+const refusal = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
 async function refusePayerInvoice(conn, tech, invoice, act = 'void') {
   if (!tech) return;
+  const { invoiceHeldForChemicalReview, isStaleClaimReviewHold } = require('./invoice-helpers');
+  if (invoiceHeldForChemicalReview(invoice) || isStaleClaimReviewHold(invoice)) throw refusal(`Cannot ${act} an invoice held for the office to review.`);
   const owner = await payerOwnsNow(invoice, conn);
-  if (owner === 'payer_unverifiable') throw new Error(`Cannot ${act}: who pays this invoice could not be checked. Try again, or ask the office.`);
-  if (owner) throw new Error(`Cannot ${act} an invoice billed to a third party. Ask the office.`);
+  if (owner === 'payer_unverifiable') throw refusal(`Cannot ${act}: who pays this invoice could not be checked. Try again, or ask the office.`);
+  if (owner) throw refusal(`Cannot ${act} an invoice billed to a third party. Ask the office.`);
 }
+// A payment from the Invoices page is refused the same way. The visit checkout has its own payer check, and may still take the
+// money when only the invoice's delivery is in doubt.
+const refuseTechPayment = (conn, tech, invoice, checkoutTender) => refusePayerInvoice(conn, checkoutTender ? undefined : tech, invoice, 'record a payment on');
 
 // The same proof for money that leaves through Stripe: `send` runs while the technician's visit is locked, so the customer
 // cannot be moved until Stripe answers. Refused or busy = `send` never ran (neverSent). Anyone else's `send` just runs.
@@ -224,5 +231,5 @@ async function alertTappedPrepay({ id: paymentId, metadata, amount_received: rec
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, payerOwnsNow, refusePayerInvoice, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, payerOwnsNow, refusePayerInvoice, refuseTechPayment, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };

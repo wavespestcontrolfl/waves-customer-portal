@@ -7,7 +7,7 @@ const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
 const { billingTech, techHandlesBilling, fenceTechRoute, payerOwnsNow, refusePayerInvoice, whileOnRoute, alertTechBilling } = require('./tech-billing');
-const { invoiceHeldForChemicalReview, isStaleClaimReviewHold } = require('./invoice-helpers');
+const { invoiceHeldForChemicalReview, isStaleClaimReviewHold, invoiceAmountDue } = require('./invoice-helpers');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
 
@@ -51,8 +51,6 @@ async function techInvoiceList(req, res, next) {
     const { customerId, customer_id: alias, ...filters } = req.query;
     if (alias !== undefined || typeof customerId !== 'string' || !(await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Not found' });
     req.query = { ...filters, customerId };
-    const json = res.json.bind(res);
-    res.json = ({ invoices, total, page }) => techInvoices(invoices).then((rows) => json({ invoices: rows, total, page }), next);
     return next();
   } catch (err) { return next(err); }
 }
@@ -60,11 +58,9 @@ async function techInvoiceList(req, res, next) {
 // The open invoice on that page (?full=1). The visit checkout keeps its own smaller copy.
 const wantsFullInvoice = async (req, invoice) => req.query.full === '1' && techHandlesBilling(req) && technicianServicesCustomer(req, invoice.customer_id);
 
-// Not theirs to act on: a bill somebody else pays, one held for the office (a send nobody could confirm is one), or a customer no
-// longer on their route. Their visit
+// Not theirs to act on: a bill somebody else pays, one held for the office, or a customer no longer on their route. Their visit
 // stays read-locked until `trx` ends.
 async function refuseNotTheirs(trx, tech, invoice, act) {
-  if (invoiceHeldForChemicalReview(invoice) || isStaleClaimReviewHold(invoice)) throw new Error('This invoice is held for the office to review.');
   await refusePayerInvoice(trx, tech, invoice, act);
   await fenceTechRoute(trx, tech, invoice.customer_id, { share: true });
 }
@@ -97,13 +93,16 @@ function lockedInvoiceCheck(req, act) {
   return tech ? (trx, invoiceId) => proveOrRefuse(trx, tech, invoiceId, act) : undefined;
 }
 
-// Runs a change to a technician's invoice while the check holds. Anyone else's just runs.
+// Runs a change to a technician's invoice on `trx`, with who pays it and the invoice locked, so a hold or a payer that comes
+// meanwhile waits. Anyone else's just runs.
 async function onTheirInvoice(req, act, run) {
   const tech = billingTech(req);
   if (!tech) return run();
   return db.transaction(async (trx) => {
+    await require('./invoice').lockInvoiceOwnershipRows(trx, req.params.id);
+    await trx('invoices').where({ id: req.params.id }).forNoKeyUpdate().first('id');
     await proveOrRefuse(trx, tech, req.params.id, act);
-    return run();
+    return run(trx);
   });
 }
 
@@ -120,6 +119,15 @@ const techSendAnswer = (body) => ({
 
 const SEND_BODY = ['firstDelivery', 'resend', 'invoiceRecipientEmail', 'invoiceRecipientName', 'saveBillingRecipient', 'invoiceCcEmail'];
 
+// A send asks for money. With none left to ask for, or account credit about to pay it all, the office's send settles the invoice
+// and closes its visit: not theirs.
+async function refuseSend(conn, tech, invoice) {
+  const refusal = await proveTheirs(conn, tech, invoice, 'send');
+  if (refusal) return refusal;
+  const covered = invoiceAmountDue(invoice) <= 0 || await require('./customer-credit').autoApplyWouldCover(invoice, conn);
+  return covered ? 'Nothing is left to pay on this invoice. Ask the office.' : null;
+}
+
 // In front of the office's send: only the page's own fields, the invoice as it is now, and the proof the sender runs again as it
 // claims the invoice and before each message. A dispute hold is not theirs to pass, and a send never closes a visit.
 async function techInvoiceSend(req, res, next) {
@@ -127,14 +135,14 @@ async function techInvoiceSend(req, res, next) {
     const tech = billingTech(req);
     if (!tech) return next();
     const invoice = await invoiceRow(req.params.id);
-    const refusal = await proveTheirs(db, tech, invoice, 'send');
+    const refusal = await refuseSend(db, tech, invoice);
     if (refusal) return res.status(409).json({ ok: false, error: refusal });
     req.body = pick(req.body, SEND_BODY);
     req.techSend = {
       holdExempt: null,
       expectedVersion: {
-        updatedAtMs: invoice.updated_at?.getTime(), closeoutTarget: 'none', everyLeg: true,
-        verifyOwner: (row, conn) => proveTheirs(conn, tech, { ...row, scheduled_send_error: row.claimed_send_error ?? row.scheduled_send_error }, 'send'),
+        updatedAtMs: invoice.updated_at?.getTime(), closeoutTarget: 'none', everyLeg: true, neverSettles: true,
+        verifyOwner: (row, conn) => refuseSend(conn, tech, { ...row, scheduled_send_error: row.claimed_send_error ?? row.scheduled_send_error }),
       },
     };
     const send = res.json.bind(res);
@@ -164,21 +172,29 @@ async function techReceiptAnswer(req, answer) {
 }
 
 // Reminders: paused while they run, resumed while paused. Ones the office stopped, or that finished, are not theirs to start.
-const REMINDERS = { pause: { from: ['active', 'autopay_hold'], did: 'paused the reminders' }, resume: { from: ['paused', 'autopay_hold'], did: 'turned the reminders back on' } };
+const REMINDERS = {
+  pause: { from: ['active', 'autopay_hold'], to: 'paused', did: 'paused the reminders' },
+  resume: { from: ['paused', 'autopay_hold'], to: 'active', did: 'turned the reminders back on' },
+};
 const techReminders = (control) => async (req, res, next) => {
   try {
     if (!isTechnicianRequest(req)) return next();
-    const { from, did } = REMINDERS[control];
+    const { from, to, did } = REMINDERS[control];
     const seq = await db('invoice_followup_sequences').where({ invoice_id: req.params.id }).first();
     const changed = { error: 'These reminders changed. Open the invoice again.' };
     if (!from.includes(seq?.status)) return res.status(409).json(changed);
     const approved = { sequenceId: seq.id, status: seq.status, stepIndex: seq.step_index };
     const { pauseSequence, resumeSequence } = require('./invoice-followups');
     const reason = String(req.body?.reason || '').trim().slice(0, 200);
-    const out = await onTheirInvoice(req, 'change the reminders of', () => (control === 'pause'
-      ? pauseSequence(req.params.id, { reason, adminId: req.technicianId, approved })
-      : resumeSequence(req.params.id, undefined, { approved })));
+    const out = await onTheirInvoice(req, 'change the reminders of', async (trx) => {
+      const result = control === 'pause'
+        ? await pauseSequence(req.params.id, { reason, adminId: req.technicianId, approved, conn: trx })
+        : await resumeSequence(req.params.id, trx, { approved });
+      return result || trx('invoice_followup_sequences').where({ id: seq.id }).first('status');
+    });
     if (out?.previewChanged) return res.status(409).json(changed);
+    // Auto Pay still collects it, or every reminder has gone out.
+    if (out.status !== to) return res.status(409).json({ error: 'The reminders stay off for this invoice. Ask the office.' });
     await ring(req, { invoice: await invoiceRow(req.params.id), what: 'invoice reminders', did });
     return res.json({ ok: true });
   } catch (err) { return next(err); }
@@ -199,4 +215,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { onTheirCustomer, techInvoice, techInvoiceList, wantsFullInvoice, mayActOnInvoice, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { onTheirCustomer, techInvoice, techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };

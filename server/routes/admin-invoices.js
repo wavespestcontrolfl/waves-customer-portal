@@ -24,7 +24,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
-const { techInvoice, techInvoiceList, wantsFullInvoice, mayActOnInvoice, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
+const { techInvoice, techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -548,13 +548,13 @@ async function getInvoiceDeliveryRecipients(invoiceId) {
   };
 }
 
-async function saveBillingRecipientPreference(customerId, { email, name }) {
+async function saveBillingRecipientPreference(customerId, { email, name }, conn = db) {
   const updates = {
     billing_email: email,
     billing_contact_name: name || null,
     updated_at: new Date(),
   };
-  await db.transaction(async (trx) => {
+  await conn.transaction(async (trx) => {
     const existing = await trx('notification_prefs')
       .where({ customer_id: customerId })
       .forUpdate()
@@ -625,6 +625,7 @@ router.get('/', techInvoiceList, async (req, res, next) => {
     });
     // The Invoices page shows "Undo payment" only while GATE_UNDO_MANUAL_PAYMENT is on, and lets the amount be typed (a part payment) only
     // while GATE_PARTIAL_PAYMENTS is on.
+    if (isTechnicianRequest(req)) return res.json({ invoices: await techInvoices(invoices), total, page: pageNum });
     res.json({ invoices, total, page: pageNum, undoPaymentEnabled: undoManualPaymentLive(), partialPaymentsEnabled: partialPaymentsLive() });
   } catch (err) { next(err); }
 });
@@ -1968,7 +1969,7 @@ async function persistBillingRecipientAfterSend(req, { email, name }) {
     // Third-party Bill-To / withdrawn invoice: never persist an AP address onto
     // the homeowner's billing recipient prefs.
     if (!invoice || invoice.payer_id || invoice.payer_statement_id || invoiceWithdrawnFromCustomer(invoice)) return;
-    await onTheirInvoice(req, 'send', () => saveBillingRecipientPreference(invoice.customer_id, { email, name }));
+    await onTheirInvoice(req, 'send', (trx) => saveBillingRecipientPreference(invoice.customer_id, { email, name }, trx));
   } catch (err) {
     logger.warn(`[admin-invoices:send] saveBillingRecipientPreference failed for invoice ${invoiceId} (${err?.code || err?.name || 'error'})`);
   }
