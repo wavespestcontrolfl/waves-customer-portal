@@ -987,9 +987,17 @@ suite('a change Claude asks for', () => {
         const check = await asked();
         await says(check.id, 'Tuesday', check.answered_at);
         await use('answer_check', { id: check.id, answer: 'Tuesday is full.', needs_you: true, ask: 'Which week?' });
-        expect((await list()).body).toMatchObject({ needsYou: [{ id: check.id, ask: 'Which week?', choices: null }], ownerAnswered: [] });
+        expect((await list()).body).toMatchObject({ needsYou: [{ id: check.id, ask: 'Which week?', choices: null, owner_answer: null }], ownerAnswered: [] });
         expect((await bells())[0].done_at).toBeNull();
         expect((await says(check.id, 'Tuesday', check.answered_at)).status).toBe(409);
+      });
+
+      test('to a job is reported back by any chat, because the one that ran it can be over', async () => {
+        const check = await asked();
+        await db('agent_checks').where({ id: check.id }).update({ job: 'synthetic', run_at: new Date(), claimed_by: 'over', claimed_at: new Date() });
+        expect((await answer(check.id, false, 'Early.')).code).toBe('not_found');
+        expect((await says(check.id, 'Tuesday', check.answered_at)).status).toBe(200);
+        expect((await answer(check.id, false, 'Saved for Tuesday.')).data).toMatchObject({ saved: true });
       });
 
       test('is his alone: not the key, not another login, not a screen change, and not on a late check', async () => {
@@ -999,11 +1007,14 @@ suite('a change Claude asks for', () => {
         expect((await says(check.id, 'x'.repeat(601), check.answered_at)).status).toBe(409);
         await rename();
         const [card] = await waiting();
-        for (const [endpoint, body] of [[`/admin/agents/checks/${check.id}/answer`, { words: 'Tuesday', answered_at: check.answered_at }],
-          ['/admin/intelligence-bar/waiting/different', { pending_action_id: card.id, words: 'Yes' }], ['/admin/intelligence-bar/waiting/edit', { pending_action_id: card.id, changes: {} }]]) {
-          const made = await use('make_screen_change', { method: 'POST', endpoint, body, why: 'Answer it' });
-          expect(made.error || made.data?.error).toBeTruthy();
-        }
+        await db('claude_access').where({ technician_id: owner }).update({ asks_first: false });
+        try {
+          for (const [endpoint, body] of [[`/admin/agents/checks/${check.id}/answer`, { words: 'Tuesday', answered_at: check.answered_at }],
+            ['/admin/intelligence-bar/waiting/different', { pending_action_id: card.id, words: 'Yes' }], ['/admin/intelligence-bar/waiting/edit', { pending_action_id: card.id, changes: {} }]]) {
+            const made = await use('make_screen_change', { method: 'POST', endpoint, body, why: 'Answer it' });
+            expect(made.error || made.data?.error).toBeTruthy();
+          }
+        } finally { await db('claude_access').where({ technician_id: owner }).update({ asks_first: true }); }
         expect((await list()).body.ownerAnswered).toEqual([]);
         const { id } = await promise();
         await goLate(id);

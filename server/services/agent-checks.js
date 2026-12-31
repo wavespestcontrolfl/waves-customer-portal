@@ -22,8 +22,9 @@ const MAX_WORDS = 600;
 const MAX_ASK = 140;
 const MAX_CHOICES = 3;
 const MAX_CHOICE = 60;
-// Every answer of the owner's must fit in one reply beside these.
-const MAX_WISHES = 20;
+// What one list_checks reply holds, so it stays under the limit of the door it leaves by. The oldest of his answers come first.
+const TOOL_ROWS = 25;
+const MAX_WISHES = 10;
 const MAX_ASKED = 3000;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const CHAT_LINK = /^https:\/\/claude\.ai\/[\w/-]+$/;
@@ -43,13 +44,13 @@ const waitsOnOwner = (now) => (q) => q.where((late) => late.whereNull('answer').
 
 /** The owner's checks: `needsYou` (late, or an answer that needs him), `waiting`, `ownerAnswered` (he said something and no chat has
  * read it yet), and `answered` in the last two weeks. */
-async function list(technicianId, now = new Date()) {
+async function list(technicianId, now = new Date(), rows = MAX_ROWS) {
   const [needsYou, waiting, ownerAnswered, answered] = await Promise.all([
-    open(db).where({ technician_id: technicianId }).where(waitsOnOwner(now)).orderBy('due_at').limit(MAX_ROWS).select(FIELDS),
-    open(db).where({ technician_id: technicianId }).whereNull('answer').where('due_at', '>=', lateBefore(now)).orderBy('due_at').limit(MAX_ROWS).select(FIELDS),
-    open(db).where({ technician_id: technicianId, needs_you: true }).whereNotNull('answer').whereRaw(HE_ANSWERED).orderBy('owner_answered_at').limit(MAX_ROWS).select(FIELDS),
+    open(db).where({ technician_id: technicianId }).where(waitsOnOwner(now)).orderBy('due_at').limit(rows).select(FIELDS),
+    open(db).where({ technician_id: technicianId }).whereNull('answer').where('due_at', '>=', lateBefore(now)).orderBy('due_at').limit(rows).select(FIELDS),
+    open(db).where({ technician_id: technicianId, needs_you: true }).whereNotNull('answer').whereRaw(HE_ANSWERED).orderBy('owner_answered_at').limit(rows).select(FIELDS),
     db('agent_checks').where({ technician_id: technicianId }).where('answered_at', '>=', new Date(now.getTime() - ANSWER_SHOWS_MS))
-      .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').limit(MAX_ROWS).select(FIELDS),
+      .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').limit(rows).select(FIELDS),
   ]);
   return { needsYou, waiting, ownerAnswered, answered };
 }
@@ -117,10 +118,10 @@ async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask
   if (!UUID.test(String(id)) || !words || typeof needsYou !== 'boolean') return wrong('Give the id promise_check gave, the answer (600 characters) and needs_you as true or false.');
   const question = questionOf(needsYou, ask, choices);
   if (!question) return wrong('With needs_you true, say in "ask" the one thing he must decide or do (140 characters), as a question he can answer. "choices" takes up to 3 answers of 60 characters.');
-  // A repeating job's report comes only from the session that has the run.
+  // A repeating job's report comes only from the session that has the run, until he answered it: that session can be over.
   const saved = await db('agent_checks').where({ id, technician_id: actor.id })
-    .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')))
-    .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, ...question });
+    .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_ANSWERED))
+    .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question });
   if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
   // Loaded here: the bell reads this file to know what still waits.
   const bell = require('./intelligence-bar/approvals-bell');
@@ -159,7 +160,7 @@ const TOOLS = [
     description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change and put the request id in answers. His words tell you what he wants. They approve nothing: a change still needs its own card.',
     inputSchema: input({}, []),
     // Loaded here: that file lists these tools.
-    run: async (actor) => ({ ...await list(actor.id), ownerWantsDifferent: (await require('./claude-changes').wantsDifferent(actor)).slice(0, MAX_WISHES).map(({ taskId, asked, ...wish }) => ({ ...wish, asked: JSON.stringify(asked).length > MAX_ASKED ? 'Too long to show here.' : asked })) }),
+    run: async (actor) => ({ ...await list(actor.id, new Date(), TOOL_ROWS), ownerWantsDifferent: (await require('./claude-changes').wantsDifferent(actor)).slice(0, MAX_WISHES).map(({ taskId, asked, ...wish }) => ({ ...wish, asked: JSON.stringify(asked).length > MAX_ASKED ? 'Too long to show here.' : asked })) }),
   },
 ];
 
