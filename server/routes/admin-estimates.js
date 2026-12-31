@@ -6791,7 +6791,6 @@ router.post('/:id/follow-up', async (req, res, next) => {
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
     const refusal = (await followUpRefusal(estimate)) || (await followUpDeadLinkRefusal(estimate, req.body.message));
     if (refusal) return res.status(refusal.status).json(refusal.body);
-    const claim = await techActions.claimFollowUp(req, estimate);
 
     const longUrl = followUpLongUrl(estimate);
     const viewUrl = await shortenOrPassthrough(longUrl, {
@@ -6812,12 +6811,9 @@ router.post('/:id/follow-up', async (req, res, next) => {
         entity_type: 'estimate',
         entity_id: estimate.id,
       });
-    if (!msg) {
-      await techActions.releaseFollowUp(estimate, claim);
-      return res.status(422).json({ error: 'SMS template estimate_followup_unviewed is missing or inactive' });
-    }
+    if (!msg) return res.status(422).json({ error: 'SMS template estimate_followup_unviewed is missing or inactive' });
 
-    const smsResult = await sendCustomerMessage({
+    const smsResult = await techActions.sendInTurn(req, estimate, (preDispatchCheck) => sendCustomerMessage({
       to: estimate.customer_phone,
       body: msg,
       channel: 'sms',
@@ -6833,9 +6829,9 @@ router.post('/:id/follow-up', async (req, res, next) => {
       },
       entryPoint: 'admin_estimate_follow_up',
       metadata: { original_message_type: 'estimate_followup_manual' },
-    });
+      preDispatchCheck,
+    }));
     if (!smsResult.sent) {
-      await techActions.releaseFollowUp(estimate, claim, smsResult);
       return res.status(422).json({ error: smsResult.reason || smsResult.code || 'SMS send blocked/failed' });
     }
     await db('estimates').where({ id: estimate.id }).update({

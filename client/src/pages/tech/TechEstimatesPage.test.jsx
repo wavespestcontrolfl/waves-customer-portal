@@ -103,10 +103,10 @@ describe('the office\'s menu, for a customer on their route', () => {
 
   it('says when an extension reached the customer neither way', async () => {
     await items(SENT);
-    adminFetch.mockImplementation(async (path) => (path.endsWith('/mine') ? [SENT] : { success: true, sms: { sent: false, reason: 'no_phone' }, email: { sent: false, reason: 'no_email' } }));
+    adminFetch.mockImplementation(async (path) => (path.endsWith('/mine') ? [SENT] : { success: true, sms: { sent: false, reason: 'silent' }, email: { sent: false, reason: 'no_email' } }));
     fireEvent.click(screen.getByRole('button', { name: 'Extend estimate' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Extend +7d & send' }));
-    expect(await screen.findByText('Extended. No text or email went out.')).toBeInTheDocument();
+    expect(await screen.findByText('Extended. No text or email is confirmed as sent.')).toBeInTheDocument();
   });
 
   it('holds back what the office holds back', async () => {

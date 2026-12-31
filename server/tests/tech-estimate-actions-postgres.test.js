@@ -29,6 +29,16 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 
 jest.setTimeout(60000);
 
+// The sender's own order: the caller's last check, then the provider.
+let mockProvider;
+const sendWith = (outcome) => async ({ preDispatchCheck }) => {
+  const last = await preDispatchCheck();
+  if (!last.ok) return { sent: false, blocked: true, deliveryOutcome: 'not_sent', code: last.code, reason: last.reason };
+  mockProvider();
+  if (outcome instanceof Error) throw outcome;
+  return outcome;
+};
+
 postgres("a technician's actions on their clients' estimates", () => {
   let database;
   let trx;
@@ -49,7 +59,8 @@ postgres("a technician's actions on their clients' estimates", () => {
     me = await technician();
     colleague = await technician();
     mockStaff = me;
-    mockSend.mockReset().mockResolvedValue({ sent: true });
+    mockSend.mockReset().mockImplementation(sendWith({ sent: true }));
+    mockProvider = jest.fn();
     mockWin.mockReset().mockResolvedValue({ alreadyAccepted: false, warnings: [], estimate: {}, conversion: { secret: 'plan row' } });
     mockBell.mockClear();
   });
@@ -118,21 +129,21 @@ postgres("a technician's actions on their clients' estimates", () => {
 
   test('two follow-up taps send one text; a text that did not go frees the turn', async () => {
     const mine = await estimateFor(me);
-    mockSend.mockResolvedValueOnce({ sent: false, blocked: true, reason: 'blocked' });
+    mockSend.mockImplementationOnce(sendWith({ sent: false, blocked: true, reason: 'blocked' }));
     expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
     expect((await read(mine.id)).last_follow_up_at).toBeNull();
     expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(200);
-    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(409);
-    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect(await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).toMatchObject({ status: 422, body: { error: expect.stringMatching(/just went out/) } });
+    expect(mockProvider).toHaveBeenCalledTimes(2);
     expect((await read(mine.id)).follow_up_count).toBe(1);
   });
 
   test('never texts about an estimate that is not out, nor a quote the customer started that nobody sent', async () => {
     for (const fields of [{ status: 'draft', sent_at: null }, { status: 'send_failed' }, { source: 'plan_restart' }]) {
       const row = await estimateFor(me, fields);
-      expect([fields, (await call('POST', `/${row.id}/follow-up`, { message: 'Any questions?' })).status]).toEqual([fields, 409]);
+      expect([fields, (await call('POST', `/${row.id}/follow-up`, { message: 'Any questions?' })).status]).toEqual([fields, 422]);
     }
-    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockProvider).not.toHaveBeenCalled();
   });
 
   test('sends nothing to an address the office has just corrected, and never revives an estimate that did not go out', async () => {
@@ -149,12 +160,27 @@ postgres("a technician's actions on their clients' estimates", () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  test('a send that breaks before the provider frees the turn, and the app and the text share one', async () => {
+    const mine = await estimateFor(me);
+    const broken = Object.assign(new Error('down'), { providerOutcome: { deliveryOutcome: 'not_sent' } });
+    mockSend.mockImplementationOnce(sendWith(broken));
+    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(500);
+    expect((await read(mine.id)).last_follow_up_at).toBeNull();
+    mockSend.mockImplementationOnce(async (input) => { await input.preDispatchCheck(); return sendWith({ sent: true })(input); });
+    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(200);
+    // The office corrects the phone while the text is being made ready.
+    const moved = await estimateFor(me);
+    mockSend.mockImplementationOnce(async (input) => { await trx('estimates').where({ id: moved.id }).update({ customer_phone: '+19415550199' }); return sendWith({ sent: true })(input); });
+    expect((await call('POST', `/${moved.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
+    expect(mockProvider).toHaveBeenCalledTimes(2);
+  });
+
   test('a text that may have gone keeps the turn, and a late answer never frees a newer one', async () => {
     const mine = await estimateFor(me);
-    mockSend.mockResolvedValueOnce({ sent: false, deliveryOutcome: 'uncertain', reason: 'timeout' });
+    mockSend.mockImplementationOnce(sendWith({ sent: false, deliveryOutcome: 'uncertain', reason: 'timeout' }));
     expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
-    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(409);
-    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).toMatchObject({ status: 422, body: { error: expect.stringMatching(/just went out/) } });
+    expect(mockProvider).toHaveBeenCalledTimes(1);
     const { releaseFollowUp } = require('../services/tech-estimate-actions');
     await releaseFollowUp(mine, new Date(Date.now() - 90000), { sent: false, blocked: true });
     expect((await read(mine.id)).last_follow_up_at).not.toBeNull();

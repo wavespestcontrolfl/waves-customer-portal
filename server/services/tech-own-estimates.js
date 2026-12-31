@@ -35,7 +35,7 @@ function menuFields(row, { handlesBilling, followedUp, riskReview }) {
   if (!hasMenu(row)) return null;
   const openedThenRanOut = row.disposition === 'expired_viewed' && row.disposition_source !== 'staff';
   return {
-    customerId: row.customer_id, customerName: row.customer_name, customerPhone: row.customer_phone, address: row.address, followedUp: followedUp.has(row.id),
+    customerId: row.customer_id, customerName: row.customer_name, customerPhone: row.email_only ? null : row.customer_phone, address: row.address, followedUp: followedUp.has(row.id),
     source: row.source, viewedAt: row.viewed_at, expiresAt: row.expires_at, showOneTimeOption: row.show_one_time_option === true,
     billByInvoice: row.bill_by_invoice === true, disposition: openedThenRanOut ? row.disposition : null,
     undeliveredSelfServe: require('./self-serve-estimates').isUndeliveredSelfServe(row.source, row.estimate_data), canWin: handlesBilling,
@@ -106,6 +106,8 @@ async function listOwnEstimates(technicianId, { now = new Date(), handlesBilling
     .select('e.id', 'e.token', 'e.status', 'e.created_at', 'e.sent_at', 'e.accepted_at', 'e.monthly_total', 'e.onetime_total', 'e.show_one_time_option', 'e.address',
       'e.customer_name', 'e.customer_id', 'e.customer_phone', 'e.source', 'e.viewed_at', 'e.last_viewed_at', 'e.last_follow_up_at', 'e.bill_by_invoice', 'e.disposition', 'e.disposition_source', 'e.estimate_group_id',
       'w.id as intake_id', 'w.expires_at as intake_expires_at', 'w.submitted_first_name', 'w.submitted_last_name', 'w.submitted_address', 'e.expires_at', 'e.archived_at',
+      // A walk-up quote the technician typed goes by email only (validators/walkup-email-only.js).
+      db.raw('EXISTS (SELECT 1 FROM tech_walkup_intakes typed WHERE typed.estimate_id = e.id AND typed.typed_by_tech) as email_only'),
       db.raw('(e.customer_id IN (?)) as on_route', [routeCustomers(technicianId)]),
       db.raw("jsonb_build_object('addressUnverified', e.estimate_data->'addressUnverified', 'estimatorEngine', e.estimate_data->'estimatorEngine', 'proposal', e.estimate_data->'proposal', 'deliveryState', e.estimate_data->'deliveryState') as estimate_data"));
   const followedUp = await followedUpIds(rows.filter(hasMenu));

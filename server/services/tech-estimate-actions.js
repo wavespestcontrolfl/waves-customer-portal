@@ -76,7 +76,7 @@ async function isOutWithCustomer(trx, id) {
   return ['sent', 'viewed'].includes(now.status) && !require('./self-serve-estimates').isUndeliveredSelfServe(now.source, now.estimate_data);
 }
 
-// One follow-up text a minute, whoever taps: the turn is taken before the text goes, so two taps never send two.
+// One follow-up text a minute, whoever taps, so two taps never send two.
 const claimFollowUp = (req, estimate) => db.transaction(async (trx) => {
   await fenceOwnEstimate(trx, req, estimate);
   if (scope.isTechnicianRequest(req) && !await isOutWithCustomer(trx, estimate.id)) throw refusal(409, 'This estimate is not out with the customer.');
@@ -87,9 +87,34 @@ const claimFollowUp = (req, estimate) => db.transaction(async (trx) => {
   return claim;
 });
 // Given back only for a text that surely did not go, and only while the turn is still this one's.
-async function releaseFollowUp(estimate, claim, result = null) {
-  if (result && require('./messaging/send-customer-message').classifyDeliveryCertainty(result) !== 'not_sent') return;
+async function releaseFollowUp(estimate, claim, result) {
+  if (require('./messaging/send-customer-message').classifyDeliveryCertainty(result) !== 'not_sent') return;
   await db('estimates').where({ id: estimate.id, last_follow_up_at: claim }).update({ last_follow_up_at: estimate.last_follow_up_at || null });
+}
+
+// Sends with the turn taken as the last check before the provider, so every rule and the address hold right then. The check can
+// run again for the same text (the app first, then a text): one turn covers both.
+async function sendInTurn(req, estimate, send) {
+  let claim = null;
+  let result = {};
+  const takeTurn = async () => {
+    try {
+      claim = claim || await claimFollowUp(req, estimate);
+      return { ok: true };
+    } catch (err) {
+      if (!err.isOperational) throw err;
+      return { ok: false, code: 'FOLLOW_UP_REFUSED', reason: err.message };
+    }
+  };
+  try {
+    result = await send(takeTurn);
+    return result;
+  } catch (err) {
+    result = err.providerOutcome;
+    throw err;
+  } finally {
+    if (claim && !result?.sent) await releaseFollowUp(estimate, claim, result);
+  }
 }
 
 // A technician's win: every rule is asked again as the last step before it commits, and the admins hear about it.
@@ -101,4 +126,4 @@ const bellForWin = (req, result) => (result.alreadyAccepted ? null
 // A technician's answer is that it worked, and what to know: never the converted customer, plan or invoice rows.
 const winForCaller = (req, result) => ({ success: true, ...(scope.isTechnicianRequest(req) ? pick(result, ['alreadyAccepted', 'warnings']) : result) });
 
-module.exports = { estimateAccess, fenceOwnEstimate, claimFollowUp, releaseFollowUp, winOnRoute, bellForWin, winForCaller };
+module.exports = { estimateAccess, fenceOwnEstimate, sendInTurn, releaseFollowUp, winOnRoute, bellForWin, winForCaller };

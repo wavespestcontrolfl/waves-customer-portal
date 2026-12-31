@@ -35,7 +35,7 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     require('../models/db').connection = trx;
     mockStaff = await technician();
   });
-  afterEach(async () => { delete process.env.GATE_WALKUP_TECH_ESTIMATE; if (trx) await trx.rollback(); });
+  afterEach(async () => { delete process.env.GATE_WALKUP_TECH_ESTIMATE; delete process.env.GATE_TECH_BILLING; if (trx) await trx.rollback(); });
   afterAll(async () => { await database?.destroy(); });
 
   async function technician(fields = {}) {
@@ -121,6 +121,12 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     expect(await menuOf({ estimate_data: { riskTypeNeedsReview: true } })).toEqual([true, false, true]);
     expect(await menuOf({ estimate_data: { estimatorEngine: { reprice_pending_at: new Date().toISOString() } }, status: 'send_failed' })).toEqual([false, true, false]);
     await trx('estimates').where({ id: today.id }).update({ estimate_data: {}, status: 'sent' });
+    await trx('estimates').where({ id: today.id }).update({ customer_phone: '+19415550131' });
+    const phone = async () => (await mine()).body.find((row) => row.id === today.id).menu.customerPhone;
+    expect(await phone()).toBe('+19415550131');
+    const typed = await walkup(await technician(), {});
+    await trx('tech_walkup_intakes').where({ id: typed.intake.id }).update({ estimate_id: today.id, typed_by_tech: true });
+    expect(await phone()).toBeNull(); // goes by email only
     // A text a person sent from it since the customer last looked: the office's own rule hides Follow up.
     await trx('messaging_audit_log').insert({
       id: randomUUID(), to_hash: 'x', to_last4: '0131', audience: 'customer', purpose: 'estimate_followup', channel: 'sms', body_hash: 'x', validators_passed: [], validators_failed: [],

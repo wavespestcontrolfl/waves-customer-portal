@@ -297,7 +297,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
           body: JSON.stringify({ days: effectiveDays, silent }),
         },
       );
-      onExtended?.(result);
+      onExtended?.({ ...result, silent });
     } catch (err) {
       setActionError("Could not extend the estimate: " + err.message);
     } finally {

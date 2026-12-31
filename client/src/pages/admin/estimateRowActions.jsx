@@ -322,8 +322,8 @@ export function extendMenuItem(estimate, onExtend) {
 }
 
 // Said after an extension meant to reach the customer that reached them neither way.
-export const extendedNotice = ({ sms, email } = {}) => (sms && sms.reason !== "silent" && !sms.sent && !email?.sent
-  ? { text: "Extended. No text or email went out." } : null);
+export const extendedNotice = ({ silent, sms, email }) => (silent || sms?.sent || email?.sent
+  ? null : { text: "Extended. No text or email is confirmed as sent." });
 
 // An estimate already out, and an unsent draft: the actions the office and a technician share (the technician's own Estimates
 // list, TechEstimatesPage.jsx). What a technician may do is the server's (services/tech-estimate-actions.js).
