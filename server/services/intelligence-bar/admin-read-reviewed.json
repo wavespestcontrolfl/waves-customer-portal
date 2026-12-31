@@ -1336,14 +1336,13 @@
       "unresolved": [
         "services/invoice.js#database.transaction",
         "services/invoice.js#read",
-        "services/tech-invoices.js#json",
         "services/visit-completion-packets.js#database.transaction",
         "services/visit-completion-packets.js#trx.forShare",
         "shared/search-period.cjs#calendarDay (depth limit)",
         "shared/search-period.cjs#iso (depth limit)",
         "shared/search-period.cjs#ms (depth limit)"
       ],
-      "hash": "af0b986e0a4e9b3eabca8fcd8aa291d5"
+      "hash": "67cb77e062c00ce6c9c14781ee2094dc"
     },
     {
       "endpoint": "/admin/invoices/:id",
@@ -1476,7 +1475,7 @@
         "services/visit-completion-packets.js#trx.forShare",
         "utils/datetime-et.js#etParts (depth limit)"
       ],
-      "hash": "69f0e251678086e863f684072bdacf9f"
+      "hash": "8a66fa067c8925df77bc270c78e8a72e"
     },
     {
       "endpoint": "/admin/invoices/:id/attachments",

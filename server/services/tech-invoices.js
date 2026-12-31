@@ -87,6 +87,9 @@ async function checkTheirInvoice(req, act) {
 // In front of a read that only serves such an action, and of an upload.
 const mayActOnInvoice = (act) => (req, res, next) => checkTheirInvoice(req, act).then(() => next(), next);
 
+// A payment from this page, before the customer's own open payment is touched. The visit checkout's is judged as it is recorded.
+const mayRecordPayment = (req, res, next) => (req.body?.checkoutTender === true ? next() : mayActOnInvoice('record a payment on')(req, res, next));
+
 // For a writer that locks the invoice itself: it runs this in that transaction, on the locked row. Nothing for the office.
 function lockedInvoiceCheck(req, act) {
   const tech = billingTech(req);
@@ -215,4 +218,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { onTheirCustomer, techInvoice, techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { onTheirCustomer, techInvoice, techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };

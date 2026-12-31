@@ -192,9 +192,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
       // Refused before the customer's own open payment is touched.
       expect(release).not.toHaveBeenCalled();
       // Money taken at the visit is still taken when only the invoice's delivery is in doubt.
-      const pays = require('../services/tech-billing').refuseTechPayment;
-      await expect(pays(db, me, unconfirmed, true)).resolves.toBeUndefined();
-      await expect(pays(db, me, unconfirmed, false)).rejects.toMatchObject({ statusCode: 409 });
+      const pays = (...args) => db.transaction((trx) => require('../services/tech-billing').fenceTechPayment(trx, ...args));
+      await expect(pays(me, unconfirmed, true)).resolves.toBeUndefined();
+      await expect(pays(me, unconfirmed, false)).rejects.toMatchObject({ statusCode: 409 });
       // Held as they tap: nothing is recorded.
       const tapped = await bill(me.id);
       release.mockImplementationOnce((trx) => trx('invoices').where({ id: tapped.id }).update({ status: 'scheduled', scheduled_send_error: STALE_SEND_PARK_ERROR }));

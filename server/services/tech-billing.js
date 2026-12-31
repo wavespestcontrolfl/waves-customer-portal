@@ -89,7 +89,10 @@ async function refusePayerInvoice(conn, tech, invoice, act = 'void') {
 }
 // A payment from the Invoices page is refused the same way. The visit checkout has its own payer check, and may still take the
 // money when only the invoice's delivery is in doubt.
-const refuseTechPayment = (conn, tech, invoice, checkoutTender) => refusePayerInvoice(conn, checkoutTender ? undefined : tech, invoice, 'record a payment on');
+async function fenceTechPayment(trx, tech, invoice, checkoutTender) {
+  await refusePayerInvoice(trx, checkoutTender ? undefined : tech, invoice, 'record a payment on');
+  await fenceTechRoute(trx, tech, invoice.customer_id);
+}
 
 // The same proof for money that leaves through Stripe: `send` runs while the technician's visit is locked, so the customer
 // cannot be moved until Stripe answers. Refused or busy = `send` never ran (neverSent). Anyone else's `send` just runs.
@@ -231,5 +234,5 @@ async function alertTappedPrepay({ id: paymentId, metadata, amount_received: rec
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, payerOwnsNow, refusePayerInvoice, refuseTechPayment, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, payerOwnsNow, refusePayerInvoice, fenceTechPayment, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };

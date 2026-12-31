@@ -644,7 +644,6 @@ async function recordManualPayment(id, {
   if (settlementFence && !(await settlementFence(db))) {
     throw refusal(409, 'The settlement claim was lost before the payment could be recorded (the notice was reclaimed, or the bank changed or withdrew the payment) — nothing was recorded');
   }
-  await require('./tech-billing').refuseTechPayment(db, billingTech, invoice, checkoutTender);
   const triagedPiId = invoice.stripe_payment_intent_id || null;
   const openPi = await retireOpenPaymentIntentBeforeSettlement(invoice, { action: 'recording a manual payment' });
   if (openPi) throw refusal(openPi.status, openPi.error);
@@ -826,8 +825,7 @@ async function recordManualPayment(id, {
       approvedCloseoutTarget,
       approvedCloseoutVisit,
     });
-    await require('./tech-billing').refuseTechPayment(trx, billingTech, locked, checkoutTender);
-    await require('./tech-billing').fenceTechRoute(trx, billingTech, locked.customer_id);
+    await require('./tech-billing').fenceTechPayment(trx, billingTech, locked, checkoutTender);
     if (!settled) return null;
     ({ paymentId: settledPaymentId, settledAmount, receiptQueued } = settled);
     return settled.invoice;
