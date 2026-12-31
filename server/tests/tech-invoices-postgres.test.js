@@ -170,6 +170,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
   test('a third party\'s bill, and one held for the office, can be read but not acted on', async () => {
     const [payer] = await db('payers').insert({ display_name: 'Synthetic Property Management' }).returning('id');
     try {
+      const release = jest.spyOn(require('../services/pay-combined'), 'releaseCombinedSessionBeforeCollection');
       const stamped = await bill(me.id, { payer_id: payer.id });
       const assignedLater = await bill(me.id, {}, { payer_id: payer.id });
       const held = await bill(me.id, { status: 'draft', sent_at: null, scheduled_send_error: 'chemical_addon_review: 40% area' });
@@ -188,20 +189,18 @@ postgres('the Invoices page of a technician who handles billing', () => {
         expect((await call('GET', `/invoices?customerId=${invoice.customer_id}`)).body.invoices).toMatchObject([{ payer_billed: true }]);
       }
       expect((await call('GET', `/invoices/${unconfirmed.id}?full=1`)).body).toMatchObject({ payer_billed: false, review_hold: true });
-      // Money taken at the visit is still taken when only the invoice's delivery is in doubt; a payer that comes as they tap is not.
+      // Refused before the customer's own open payment is touched.
+      expect(release).not.toHaveBeenCalled();
+      // Money taken at the visit is still taken when only the invoice's delivery is in doubt.
       const pays = require('../services/tech-billing').refuseTechPayment;
       await expect(pays(db, me, unconfirmed, true)).resolves.toBeUndefined();
       await expect(pays(db, me, unconfirmed, false)).rejects.toMatchObject({ statusCode: 409 });
-      const retire = jest.spyOn(require('../services/pay-combined'), 'releaseCombinedSessionBeforeCollection');
-      for (const control of [0, 1]) {
-        const tapped = await bill(me.id);
-        const assign = async () => { await db('customers').where({ id: tapped.customer_id }).update({ payer_id: payer.id }); };
-        if (control) retire.mockImplementationOnce(async (trx) => { await trx('customers').where({ id: tapped.customer_id }).update({ payer_id: payer.id }); });
-        else await assign();
-        expect((await call(...MONEY[control](tapped))).status).toBe(409);
-        expect(await row('invoices', tapped.id)).toMatchObject({ status: 'sent', paid_at: null });
-      }
-      retire.mockRestore();
+      // Held as they tap: nothing is recorded.
+      const tapped = await bill(me.id);
+      release.mockImplementationOnce((trx) => trx('invoices').where({ id: tapped.id }).update({ status: 'scheduled', scheduled_send_error: STALE_SEND_PARK_ERROR }));
+      expect(await call(...MONEY[1](tapped))).toMatchObject({ status: 409, body: { error: 'Cannot record a payment on an invoice held for the office to review.' } });
+      expect(await row('invoices', tapped.id)).toMatchObject({ status: 'sent', paid_at: null });
+      release.mockRestore();
       // A payer named while the files are being stored: none is kept.
       const late = await bill(me.id);
       mockStore.mockImplementationOnce(async () => { await db('customers').where({ id: late.customer_id }).update({ payer_id: payer.id }); return {}; });

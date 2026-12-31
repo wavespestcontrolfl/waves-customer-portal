@@ -161,7 +161,7 @@ describe('the approved recipients reach each send leg (source contract)', () => 
     expect(refuseIdx).toBeGreaterThan(-1);
     expect(refuseIdx).toBeLessThan(voidIdx);
     expect(fn.slice(refuseIdx, voidIdx)).toContain('terminalVisitVoided = false;');
-    expect(fn.match(/zeroDueWrapperOutcomeIfDetected\(invoiceId, err, allowClaimed, _zeroDueRetried \? null : retryOnce, \{ refusalOnly \}\)/g)).toHaveLength(2);
+    expect(fn.match(/zeroDueWrapperOutcomeIfDetected\(invoiceId, err, allowClaimed, _zeroDueRetried \? null : retryOnce, \{ refusalOnly, expectedVersion \}\)/g)).toHaveLength(2);
     expect(src).toContain('const voided = refusalOnly ? false : await voidTerminalZeroDueInvoice(invoiceId, outcome.scheduledServiceId);');
   });
 });
