@@ -522,7 +522,7 @@ async function recordManualPayment(id, {
   // for the invoice-issued closeout); null for automated settlements.
   recordedByTechnicianId = null,
   // The dispatch checkout's Cash / Check tender (see checkoutTender above): its receipt goes through the automatic receipt queue.
-  checkoutTender = false, receiptHoldMs = 0, // receiptHoldMs: the queued receipt waits this long (the check photo's Undo)
+  checkoutTender = false, receiptHoldMs, // receiptHoldMs: the queued receipt waits this long (the check photo's Undo)
   billingTech, // a technician's own payment (tech-billing.js): their route is proved again under lock before this commits
 } = {}) {
   // A receipt nobody tapped for (the Zelle reconciler, or the dispatch checkout) goes through the automatic receipt queue.

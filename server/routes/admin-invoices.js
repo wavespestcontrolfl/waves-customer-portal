@@ -3157,7 +3157,7 @@ const cardResultOf = (req, closeout) => (req.ibApprovedPayment ? { closeout: clo
 // with the payment, and that amount is recorded through the page's own amount + owedSeen fence (checked before any Stripe session is
 // retired and again under the invoice lock), so the receipt never confirms a sum nobody took. Cash and check only (the two tenders the
 // sheets take), never the Intelligence Bar card. The tender also carries requireSelfPay, so a payer assigned while the sheet was
-// open is refused (409) before anything is written. Returns null (not a checkout tender: the body stands, as before), { totalSeenCents },
+// open is refused (409) before anything is written. Returns null (not a checkout tender: the body stands, as before), { totalSeenCents, receiptHoldMs },
 // or { invalid: true } (a marked tender with no usable amount, or one that is not a JSON number: refused, nothing recorded).
 const CHECKOUT_TENDER_METHODS = ['cash', 'check'];
 // The amount owed the sheet showed, in whole cents; null when it is missing, not a JSON number or not a usable amount.
@@ -3177,7 +3177,7 @@ function checkoutTenderOf(req) {
   // Switched off while the photo was being read: nothing is recorded without the amount check, the held receipt and Undo.
   if (fromPhoto(req) && !checkPhotoLive()) return { invalid: true };
   if (checkoutTender !== true || !CHECKOUT_TENDER_METHODS.includes(method) || req.ibApprovedPayment || !checkoutTenderReceiptLive()) return null;
-  return totalSeenCents ? { totalSeenCents } : { invalid: true };
+  return totalSeenCents ? { totalSeenCents, receiptHoldMs: fromPhoto(req) ? UNDO_WINDOW_MS : 0 } : { invalid: true };
 }
 
 const recordPaymentHandler = async (req, res, next) => {
@@ -3240,12 +3240,12 @@ const recordPaymentHandler = async (req, res, next) => {
       method, reference, note, recordedBy, sendReceipt: Boolean(checkout) || sendReceipt, via, recordedByTechnicianId: req.technicianId || null,
       // requireSelfPay: the checkout refuses in-person collection for a payer-billed visit when it opens, but a Bill-To change
       // while the sheet is open can keep the same balance. The existing self-pay fence (pre-lock and on the locked row) refuses it.
-      ...(checkout ? { checkoutTender: true, requireSelfPay: true, receiptHoldMs: fromPhoto(req) ? UNDO_WINDOW_MS : 0 } : {}),
+      ...(checkout ? { checkoutTender: true, requireSelfPay: true, receiptHoldMs: checkout.receiptHoldMs } : {}),
       ...(amountCents != null ? { amountCents, owedCentsSeen } : {}),
       ...cardPinsOf(req, tech),
     }), ({ settledAmount, settledPaymentId }) => ({ what: `${money(settledAmount)} ${method} payment`, did: 'recorded it', paymentId: settledPaymentId }));
     // paymentId: what the screen's Undo takes back, this payment and no other.
-    res.json({ ok: true, invoice: invoiceForCaller(req, invoice), receipt, ...(fromPhoto(req) ? { paymentId } : {}), ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
+    res.json({ ok: true, invoice: invoiceForCaller(req, invoice), receipt, paymentId, ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
   } catch (err) {
     // 400 / 404 refusals and the 409-shaped conflicts (combined-session
     // reservation, PI in flight, lost race — the latter carries the
