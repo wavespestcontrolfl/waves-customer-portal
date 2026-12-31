@@ -369,7 +369,7 @@ postgres('moving linked jobs together', () => {
     const { metadata } = mockTexts[0];
     const { recheckDeferredReplay } = require('../services/messaging/deferred-replay-registry');
     const held = { scheduled_service_id: lawn.id, slot_scheduled_date: day, slot_window_start: '13:00', customer_id: customerId, to_phone: '+19415550124', replay_purpose: 'appointment_confirmation', ...metadata.linked_replay };
-    expect(held).toMatchObject({ linked_scheduled_service_ids: [lawn.id, pest.id], linked_told: { digest_members: [{ service_label: 'Lawn Care' }, { service_label: 'Pest Control' }] } });
+    expect(held.linked_scheduled_service_ids).toEqual([lawn.id, pest.id]);
     expect((await recheckDeferredReplay('appointment_notice_contact_deferred', held)).reason).not.toBe('slot-moved');
     await trx('notification_prefs').insert({ customer_id: customerId, appointment_confirmation: false }).onConflict('customer_id').merge();
     expect(await recheckDeferredReplay('appointment_notice_contact_deferred', held)).toMatchObject({ eligible: false, reason: 'texts-off' });

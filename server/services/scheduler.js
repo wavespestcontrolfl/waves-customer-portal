@@ -7275,7 +7275,7 @@ function initScheduledJobs() {
               // text at delivery while any of them is a live street-level address hold.
               ...(Array.isArray(claimMeta.linked_scheduled_service_ids) && claimMeta.linked_scheduled_service_ids.length
                 ? { linked_scheduled_service_ids: claimMeta.linked_scheduled_service_ids }
-                : {}), ...claimMeta.linked_told, // linked jobs moved together: what each was told (admin-schedule.js linkedNotice)
+                : {}),
             },
           };
           // LIVE ETA at the TRUE provider boundary (Codex round-40 P2): the recheck above ran

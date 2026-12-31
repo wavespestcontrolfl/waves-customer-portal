@@ -1969,8 +1969,8 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
       const labels = [together.own, ...jobs.map((job) => job.label)];
       const told = { digest_members: digestMembers.map((member, i) => ({ ...member, service_label: labels[i] })), digest_service_ids: ids };
       const slots = jobs.map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start, guard_slot_ms: landsAt(job).getTime() }));
-      // `linked_replay`: what a text held overnight keeps, to check and record every job when it goes out.
-      return { ...told, linked_scheduled_service_ids: ids, linked_replay: { linked_scheduled_service_ids: ids, linked_slots: slots, linked_told: told } };
+      // `linked_replay`: what a text held overnight keeps, to check every job before it goes out.
+      return { ...told, linked_scheduled_service_ids: ids, linked_replay: { linked_scheduled_service_ids: ids, linked_slots: slots } };
     },
     stillThere: async () => {
       if (!jobs.length) return true;
