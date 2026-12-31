@@ -43,7 +43,12 @@ section before section 2.
 
 | UI slop audit: the app | Nothing to save; all seven named branches and its others are merged (#11258, #11289, #11311, #11327, #11338, #11362, #11384, #11390, #11391, #11392, #11398, #11417, #11423, #11428, #11440). Its final report and review page are private pages on the old account. Still open with Adam: the new app version for #11392 (needs a Mac build and an iPhone look), the check that each app alert arrived (not built), and the Lock Screen visit card (off). |
 
-Not yet answered at 12:02 UTC: Admin portal UI audit.
+| Admin portal UI audit | **Not saved as of Dec 31, 19:30 UTC.** It hit the weekly limit on Dec 28 at 12:25 UTC, mid-task. Fix 3 (Deliverability) merged as #11753. Fix 1 (failed charts say it once) is two commits on `local/failed-charts`, on its machine only. Fix 2 (Fast Complete sheets) had just been started on `local/fast-complete`. A second save request was sent Dec 31 after the limit reset. |
+
+### Update, Dec 31
+
+- `GATE_SOCIAL_VIDEOS` stays on: Adam said "Leave it on for me to test" (Dec 31). That covers his test only, not turning it on for good, posting the test video, or more paid AI use.
+- The old account's weekly limit reset on Dec 31 at 10:00 UTC.
 
 One lane (Bi-monthly) had been disconnected since Dec 27 and still woke with
 its files intact.
