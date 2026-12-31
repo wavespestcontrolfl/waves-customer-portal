@@ -238,6 +238,7 @@ test('a card with more to say than its short words shows all of it, with nothing
   const full = card(1);
   full.contract.effects = [{ kind: 'comms', label: 'A long effect nobody may miss' }];
   full.contract.more_effects = [{ kind: 'comms', label: 'The whole email, to its last word' }];
+  full.contract.plain.more = true;
   full.contract.plain.lines = ['A short line', 'There is more under Show details.'];
   serve([{ ...item(1), card: full }]);
   page();

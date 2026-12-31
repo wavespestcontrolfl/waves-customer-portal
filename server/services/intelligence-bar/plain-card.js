@@ -517,7 +517,9 @@ const reminderWords = (question, over) => named(({ preview }) => preview.preview
   title: `${question(preview.customer_name || 'this bill')}?`, place: preview.invoice_number ? `Bill ${preview.invoice_number}` : null, ...over,
 });
 WORDS.pause_invoice_reminders = reminderWords((who) => `Pause reminders for ${who}`, { button: 'Pause', done: 'The reminders are paused.', not_done: 'The reminders are still on.' });
-WORDS.resume_invoice_reminders = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders are still off.' });
+// A resume can also land on an Auto Pay hold or at the end of the reminders: the common words say what happens then.
+const turnOn = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders are still off.' });
+WORDS.resume_invoice_reminders = (about) => about.preview.resumes_to === 'active' && turnOn(about);
 WORDS.stop_invoice_reminders = reminderWords((who) => `Stop reminders for ${who} for good`, { button: 'Stop', done: 'The reminders are stopped.', not_done: 'The reminders are still on.' });
 WORDS.unschedule_social_post = named(({ preview }) => preview.preview === true && {
   title: `Stop the post “${preview.post}”?`, due: preview._version?.at || null, lines: (preview.lines || []).filter((line) => !line.startsWith('The post: ')),
@@ -572,8 +574,14 @@ const tidy = (list) => [...new Set((list || []).filter(Boolean).map(String))];
 
 /** The plain words for one proposal: always an object, because a card with no words of its own gets the common layout. */
 const MORE = 'There is more under Show details.';
-/** What the contract holds in full beside its short effects, such as a whole email, is named as being there. */
-const longer = (contract, lines) => (contract?.more_effects?.length && !lines.includes(MORE) ? [MORE] : []);
+/** Does the contract say something these words do not: text kept in full, such as a whole email, or a message a tool's words
+ * answer for without naming it? A card with no fold then shows the contract as well. */
+function saysMore(contract, card, says, toolName) {
+  if (contract.more_effects?.length || card.lines.includes(MORE)) return true;
+  const shown = JSON.stringify(card);
+  return says.includes('contact') && contract.effects.some((e) => e.kind === 'comms' && isSentence(e.label) && !CONTACTED.test(e.label)
+    && !COVERED[toolName]?.test(e.label) && !shown.includes(JSON.stringify(e.label).slice(1, -1)));
+}
 
 function plainCard({ toolName, params, preview, contract, place = null }) {
   const about = { params: params || {}, preview: preview || {}, contract, place };
@@ -583,13 +591,13 @@ function plainCard({ toolName, params, preview, contract, place = null }) {
   const rest = unsaid(contract, says, toolName);
   // A tool's own words get the contract's money facts they left out as well.
   const money = words ? factsOf(contract, [JSON.stringify(said)]).filter((f) => (f.kind === 'billing' || /\$\d/.test(f.value)) && !(says.includes('price') && /^price/i.test(f.key))) : [];
-  const lines = tidy([...(said.lines || []), ...rest.lines, ...(words ? uncovered(contract, toolName) : [])]);
   const card = {
     ...said,
     rows: [...(said.rows || []).filter((row) => row && row.value != null), ...money.map(asRow)],
-    lines: said.who ? lines : [...lines, ...longer(contract, lines)],
+    lines: tidy([...(said.lines || []), ...rest.lines, ...(words ? uncovered(contract, toolName) : [])]),
     warnings: tidy([...(said.warnings || []), ...rest.warnings]),
   };
+  if (!said.who && saysMore(contract, card, says, toolName)) card.more = true;
   return Object.fromEntries(Object.entries(card).filter(([, value]) => value != null && value !== false && !(Array.isArray(value) && !value.length)));
 }
 

@@ -29,7 +29,8 @@ async function invoicesOf(requests, conn) {
   const rows = await conn('invoices as bill').join('invoice_followup_sequences as seq', 'seq.invoice_id', 'bill.id')
     .where((q) => q.whereIn('bill.id', idsOf(requests, 'invoice_id')).orWhereIn('bill.invoice_number', numbers))
     .select('bill.id', 'bill.invoice_number', 'seq.status', 'seq.paused_reason', 'seq.paused_until', 'seq.paused_by_admin_id', 'seq.stopped_by_admin_id');
-  return ({ invoice_id: id, invoice_number: number }) => rows.find((row) => (id ? row.id === String(id).toLowerCase() : row.invoice_number === String(number).trim().toUpperCase()));
+  // Named by both, both must be this bill.
+  return ({ invoice_id: id, invoice_number: number }) => rows.find((row) => (!said(id) || row.id === String(id).toLowerCase()) && (!said(number) || row.invoice_number === String(number).trim().toUpperCase()));
 }
 
 // The portal pauses and stops reminders by itself too, with a code for a reason, and lifts that by itself. A pause with an end is another request.
@@ -132,6 +133,8 @@ async function clearAlreadyTrue(actorId) {
   let cleared = 0;
   for (const [id, evidence] of proven) {
     cleared += await db('ib_pending_actions').where({ id, status: 'pending', requested_by: String(actorId) })
+      // Put back while this ran: it stays.
+      .whereRaw("NOT EXISTS (SELECT 1 FROM ib_tasks AS task WHERE task.id = task_id AND task.request->'keep_open' IS NOT NULL)")
       .update({ status: 'cancelled', result: JSON.stringify({ already_true: evidence }), updated_at: db.fn.now() });
   }
   return cleared > 0;

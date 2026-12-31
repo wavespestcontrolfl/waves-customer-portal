@@ -112,20 +112,22 @@ const MAX_FINISHED = 30;
 function ending(row) {
   if (row.result?.already_true) return row.result.already_true;
   const plain = row.contract?.plain;
-  if (row.status === 'cancelled') return `You tapped ${noFor(row.tool_name)}`;
+  // His no, or a newer request in its place: the card does not record which.
+  if (row.status === 'cancelled') return 'Canceled. Nothing changed.';
   const { success, outcome } = PendingActions.actionReceipt(row);
   if (!success) return outcome === 'outcome_unknown' ? 'It is not known if this happened. Look at the record.' : plain?.not_done || 'It did not go through.';
   return row.request.direct ? 'Claude did this' : `You tapped ${plain?.button || 'yes'}`;
 }
 
-/** Claude's requests that ended in the last two weeks, newest first. One the records already showed as done can be put back. */
+/** Claude's requests that ended in the last two weeks, newest first. One the records already showed as done can be put back,
+ * so all of those are here. */
 async function finished(actorId, now = new Date()) {
   if (!live()) return [];
   const rows = await db('ib_pending_actions as card').join('ib_tasks as task', 'task.id', 'card.task_id')
     .where({ 'card.requested_by': String(actorId), 'task.actor_id': String(actorId) }).whereIn('card.status', ['confirmed', 'cancelled'])
     .where('card.updated_at', '>=', new Date(now.getTime() - FINISHED_MS)).where((q) => { WAITS.claude(q); })
-    .orderBy('card.updated_at', 'desc').limit(MAX_FINISHED * 3).select('card.*', 'task.request');
-  return PendingActions.taskSteps(rows).slice(0, MAX_FINISHED).map((row) => ({
+    .orderBy('card.updated_at', 'desc').select('card.*', 'task.request');
+  return PendingActions.taskSteps(rows).filter((row, n) => n < MAX_FINISHED || row.result?.already_true).map((row) => ({
     id: row.id, title: String(row.contract?.plain?.title || row.summary || '').replace(/\?$/, ''), fact: ending(row), at: row.updated_at, reopens: Boolean(row.result?.already_true),
   }));
 }

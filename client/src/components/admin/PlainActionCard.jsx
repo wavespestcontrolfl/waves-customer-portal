@@ -118,10 +118,10 @@ export function showsPlain(contract, status) {
 const MORE = "There is more under Show details.";
 const DETAILS = "mt-1 -mb-2 text-[14px]";
 
-/** The full contract behind a fold. A card with no fold (`noFold`) shows it open when the words above leave something out. */
+/** The full contract behind a fold. A card with no fold (`noFold`) shows it open when the server says the words above leave something out (`more`). */
 function Details({ plain, asking, noFold, children }) {
   if (plain.who) return null;
-  if (noFold) return asking && plain.lines?.includes(MORE) ? <div className={`${DETAILS} pt-3`}>{children}</div> : null;
+  if (noFold) return asking && plain.more ? <div className={`${DETAILS} pt-3`}>{children}</div> : null;
   return (
     <details className={DETAILS}>
       <summary className="cursor-pointer py-3 leading-5 text-zinc-600">Show details</summary>

@@ -223,9 +223,22 @@ test('cards that had only a general name now name who or what, and a change by a
   expect(stock({ delta: 2 })).toBe('Fix a thing?');
 });
 
-test('a card with words kept in full elsewhere says there is more, once, whatever words it has of its own', () => {
-  const contract = contractOf({ effects: [{ kind: 'operational', label: 'step: second' }], more_effects: [{ kind: 'comms', label: 'the whole email' }] });
-  const lines = (toolName) => plainCard({ toolName, preview: { preview: true, customer_name: 'Sam Rivera' }, contract }).lines.filter((line) => line === 'There is more under Show details.');
-  expect(lines('other')).toHaveLength(1);
-  expect(lines('pause_invoice_reminders')).toHaveLength(1);
+test('a card says when its contract holds more than its words: text kept in full, or a message the words do not name', () => {
+  const more = (toolName, over) => plainCard({ toolName, ...PREVIEWS[toolName], contract: contractOf(over) }).more;
+  expect(more('a_tool_with_no_words', { more_effects: [{ kind: 'comms', label: 'the whole email' }] })).toBe(true);
+  // With a text to the customer the notice is one of its lines. With none, its words answer for the contact and leave it out.
+  const notice = { effects: [{ kind: 'comms', label: 'The assigned technician MAY get a cancelled-visit notice' }] };
+  expect(more('cancel_appointment', notice)).toBeUndefined();
+  const quiet = (over) => plainCard({ toolName: 'cancel_appointment', preview: { cancellation: { customer_notice: 'none', appointment: visit } }, contract: contractOf(over) });
+  expect(said(quiet(notice))).not.toMatch(/technician/);
+  expect(quiet(notice).more).toBe(true);
+  expect(quiet({}).more).toBeUndefined();
+  expect(more('a_tool_with_no_words', { effects: [{ kind: 'comms', label: 'The assigned technician gets a notice' }] })).toBeUndefined();
+});
+
+test('turning reminders on promises they are on only when they will be', () => {
+  const card = (to) => plainCard({ toolName: 'resume_invoice_reminders', preview: { preview: true, customer_name: 'Sam Rivera', resumes_to: to }, contract: contractOf({}) });
+  expect(card('active').done).toBe('The reminders are on.');
+  expect(card('autopay_hold').done).toBe('The change went through.');
+  expect(card('completed').done).toBe('The change went through.');
 });

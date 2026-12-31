@@ -206,7 +206,7 @@ suite('a change Claude asks for', () => {
 
   test('two chats that ask for one change at the same moment make one card', async () => {
     const answers = await Promise.all([rename(), rename(), rename()]);
-    expect(answers.every((one) => one.data?.waiting_for_owner || one.code === 'asking_now')).toBe(true);
+    expect(answers.every((one) => one.data?.waiting_for_owner)).toBe(true);
     expect(await waiting()).toHaveLength(1);
   });
 

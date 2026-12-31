@@ -58,6 +58,7 @@ suite('already true', () => {
 
   test.each([
     ['another reminder state', 'stop_invoice_reminders', () => ({ invoice_id: bill })],
+    ['one bill\'s id with another bill\'s number', 'pause_invoice_reminders', () => ({ invoice_id: bill, invoice_number: 'T-OTHER' })],
     ['reminders on', 'resume_invoice_reminders', () => ({ invoice_id: bill })],
     ['another status', 'update_lead_status', () => ({ lead_id: lead, new_status: 'lost' })],
     ['the status of a lead with another name', 'update_lead_status', () => ({ lead_id: lead, lead_name: 'Someone Else', new_status: 'duplicate' })],
@@ -135,8 +136,26 @@ suite('already true', () => {
   test('a request the owner said no to cannot be put back', async () => {
     const card = await ask('pause_invoice_reminders', { invoice_id: bill });
     await db('ib_pending_actions').where({ id: card }).update({ status: 'cancelled' });
-    expect(await VoiceWaiting.finished(actor)).toEqual([expect.objectContaining({ id: card, fact: 'You tapped Keep reminders', reopens: false })]);
+    expect(await VoiceWaiting.finished(actor)).toEqual([expect.objectContaining({ id: card, fact: 'Canceled. Nothing changed.', reopens: false })]);
     expect(await VoiceWaiting.reopen(actor, card)).toBe(false);
+  });
+
+  test('one put back while a slow read was clearing it stays, and every one that cleared itself can be found', async () => {
+    const card = await ask('pause_invoice_reminders', { invoice_id: bill });
+    const list = jest.spyOn(VoiceWaiting, 'list');
+    list.mockImplementationOnce(async (...args) => {
+      list.mockRestore();
+      const seen = await VoiceWaiting.list(...args);
+      await clearAlreadyTrue(actor);
+      expect(await VoiceWaiting.reopen(actor, card)).toBe(true);
+      return seen;
+    });
+    expect(await clearAlreadyTrue(actor)).toBe(false);
+    expect((await VoiceWaiting.list(actor, { from: 'claude' })).map((item) => item.id)).toEqual([card]);
+    await db('ib_tasks').where({ actor_id: actor }).del();
+    for (let n = 0; n < 32; n += 1) await ask('pause_invoice_reminders', { invoice_id: bill });
+    await clearAlreadyTrue(actor);
+    expect(await VoiceWaiting.finished(actor)).toHaveLength(32);
   });
 
   test('a deadline comes first in the list, with why it was asked and the word for no', async () => {
