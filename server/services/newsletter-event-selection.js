@@ -489,7 +489,7 @@ function identityIsRecurring(event, pool, occurrenceCount) {
  * for every eligibility filter in that batch's pipeline to share instead of
  * each loading (and paying for) its own copy. Every batch-level caller —
  * event-curation.js's runCurationEligibilityPipeline, newsletter-autopilot.js's
- * buildDigestPlan, newsletter-draft.js's draft-loading query, and the admin
+ * buildDigestPlan and the admin
  * planner/approved-ids routes — calls this once and threads the result into
  * filterRepeatedDateIdentities / filterPreviouslyFeaturedIdentities /
  * assessFlagshipEventSelection via their `yearPool` option (Codex P2,

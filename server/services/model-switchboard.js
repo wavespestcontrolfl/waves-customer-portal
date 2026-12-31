@@ -85,12 +85,7 @@ const SELECTORS = [
   // deep: true — its only call site (email/email-classifier.js, TEXT_POLICIES.emailClassify) goes through llm/call.js.
   { key: 'EMAIL_CLASSIFY', env: 'MODEL_EMAIL_CLASSIFY', description: 'Inbound email classification (owner 2026-11-27: Opus 5.5 after a replay on 286 real emails)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'VOICE_JUDGE', env: 'MODEL_VOICE_JUDGE', description: 'Voice relay eval judge (pinned: moving it re-baselines the voice agent scorecard)', accepts: { providers: ['anthropic'], cap: 'text' } },
-  // deep: true — its only call sites are the newsletterWriter policy through
-  // llm/call.js, whose wire cap gives always-thinking models (Opus 5.5, Fable)
-  // the same thinking floor deep.js does and reads past thinking blocks and
-  // refusals, so the Opus 5.5 default and the models like it are pickable.
-  { key: 'NEWSLETTER', env: 'MODEL_NEWSLETTER', description: 'Newsletter writer (owner ruling 2026-09-27: Opus 5.5, effort max)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
-  // deep: true — same rationale as NEWSLETTER above: the codex remediation fix
+  // deep: true — its only direct call site, the codex remediation fix
   // goes through llm/call.js, and the content Managed Agents take the model
   // only at registration.
   { key: 'CONTENT', env: 'MODEL_CONTENT', description: 'Website content writers: blog drafts, Codex content fixes, content agents (owner 2026-10-24: Opus 5.5)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
@@ -104,7 +99,7 @@ const SELECTORS = [
   { key: 'SMS_SCHEDULING_DECIDE', env: 'MODEL_SMS_SCHEDULING_DECIDE', description: 'SMS scheduling decide step (owner ruling 2026-10-02: one model, Sonnet 5.5; shadow behind GATE_SMS_SCHEDULING_DECIDE)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'AUTO_DISPATCH_PROOFREADER', env: 'MODEL_AUTO_DISPATCH_PROOFREADER', description: 'Auto-dispatch move proofreader (owner 2026-10-09: reads the customer record before an automatic move; the nightly run asks it behind GATE_AUTO_DISPATCH_PROOFREADER, and only an allow moves the visit; also the replay script)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   // deep: true — its only call site (report-ask-ai.js, TEXT_POLICIES.reportAsk)
-  // goes through llm/call.js, same as NEWSLETTER above.
+  // goes through llm/call.js.
   { key: 'REPORT_ASK', env: 'MODEL_REPORT_ASK', description: 'Service report Ask Waves answers (owner 2026-10-05: Sonnet 5.5; dark behind GATE_REPORT_ASK_AI)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'REVIEW_ASK_COMMS', env: 'MODEL_REVIEW_ASK_COMMS', description: 'Customer-comms personalized review text drafting (owner 2026-11-29: Sonnet 5.5; dark behind GATE_REVIEW_ASK_DAY0_COMMS)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   // deep: true — its only call site (sms-operational-extractor.js, TEXT_POLICIES.smsOperationalActions)
@@ -227,7 +222,6 @@ const POLICY_SELECTOR = {
   deepAnalysis: { primary: 'DEEP', fallback: 'OPENAI_REPORT_WRITER' },
   imageScreen: { primary: 'OPENAI_IMAGE_SCREEN', fallback: 'VISION' },
   voiceJudge: { primary: 'VOICE_JUDGE', fallback: 'OPENAI_REPORT_WRITER' },
-  newsletterWriter: { primary: 'NEWSLETTER', fallback: 'OPENAI_BALANCED' },
   csrCoach: { primary: 'OPENAI_CSR_COACH', fallback: 'FLAGSHIP' },
   smsVerifier: { primary: 'OPENAI_SMS_VERIFIER', fallback: 'DEEP' },
   intentComposer: { primary: 'OPENAI_INTENT_COMPOSER', fallback: 'DEEP' },
@@ -528,7 +522,6 @@ const LANES = [
   L('email_reply', 'Email reply drafting', 'email/email-actions.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback'), { inbound: true }),
   L('invoice_summary', 'Invoice AI summary', 'invoice-ai-summary.js', 'voice', P('customerCopy', 'primary'), P('customerCopy', 'fallback')),
   L('blog_draft', 'Blog post drafts', 'content/autonomous-runner.js, content/agents/writer-agent-config.js', 'voice', T('CONTENT')),
-  L('newsletter', 'Newsletter drafts + autopilot rerank', 'newsletter-draft.js, newsletter-autopilot.js', 'voice', P('newsletterWriter', 'primary'), P('newsletterWriter', 'fallback'), { note: 'owner ruling 2026-09-27: Opus 5.5 effort max' }),
   L('content_misc', 'Content ideas, scheduler copy, automation emails', 'content-scheduler.js, routes/admin-automations.js', 'voice', P('contentDraft', 'primary'), P('contentDraft', 'fallback')),
   // Inbound Sandy calls resolve their own env chain — VOICE_RELAY_INBOUND_MODEL
   // (pinned once per session at conversation construction), else the shared
@@ -772,7 +765,6 @@ const LANE_AREA = {
   invoice_pdf: 'email',
   bid_draft_read: 'office',
   blog_draft: 'content',
-  newsletter: 'content',
   content_misc: 'content',
   social_copy: 'content',
   social_judge: 'content',
@@ -947,7 +939,6 @@ const LANE_DESCRIBE = {
   invoice_pdf: 'Reads vendor invoice PDFs',
   bid_draft_read: 'Reads bid documents',
   blog_draft: 'Writes blog posts',
-  newsletter: 'Writes and ranks the newsletter',
   content_misc: 'Content ideas, scheduler copy, automation emails',
   social_copy: 'Writes social posts',
   social_judge: 'Checks social posts for compliance',

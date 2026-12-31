@@ -204,6 +204,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/intelligence-bar/threads/:id` | admin-intelligence-bar |
 | GET | `/api/admin/intelligence-bar/threads/latest` | admin-intelligence-bar |
 | GET | `/api/admin/intelligence-bar/waiting` | admin-intelligence-bar |
+| POST | `/api/admin/intelligence-bar/waiting/reopen` | admin-intelligence-bar |
 | GET | `/api/admin/inventory` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/item-asks` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/order-catalog` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -254,6 +255,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/notifications/:id/read` | admin-notifications |
 | PUT | `/api/admin/notifications/read-all` | admin-notifications |
 | GET | `/api/admin/notifications/unread-count` | admin-notifications |
+| GET | `/api/admin/photo-assessments/visit/:scheduledServiceId/photos` | admin-photo-assessments |
 | GET | `/api/admin/product-mix-rules` | admin-product-mix-rules |
 | GET | `/api/admin/product-mix-rules/check` | admin-product-mix-rules |
 | GET | `/api/admin/projects` | admin-projects |
@@ -729,7 +731,6 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/photo-assessments/:type/:id/send-report` | admin-photo-assessments |
 | GET | `/api/admin/photo-assessments/charts` | admin-photo-assessments |
 | GET | `/api/admin/photo-assessments/customer/:type/:id` | admin-photo-assessments |
-| GET | `/api/admin/photo-assessments/visit/:scheduledServiceId/photos` | admin-photo-assessments |
 | DELETE | `/api/admin/protocols/diagnose-answers/:slug/approve` | admin-protocols |
 | POST | `/api/admin/protocols/diagnose-answers/:slug/approve` | admin-protocols |
 | POST | `/api/admin/protocols/diagnose-reads/:id` | admin-protocols |

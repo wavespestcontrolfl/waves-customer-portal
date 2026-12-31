@@ -1,5 +1,5 @@
 /**
- * The Waves Pest Insider warm audience on real Postgres (services/pest-insider/audience.js,
+ * The newsletter warm audience on real Postgres (services/newsletter-warm-audience.js,
  * warmAudienceQuery): an open event in the SendGrid webhook log, on the subscriber's CURRENT
  * address, inside the window on the open's own time, under every send-path rule. Covers what
  * the toSQL shape test cannot: a repeat open inside the window counts when the first open was
@@ -26,7 +26,7 @@ const { randomUUID } = require('crypto');
 
 postgres('warmAudienceQuery (real Postgres)', () => {
   const db = require('../models/db');
-  const { warmAudienceQuery } = require('../services/pest-insider/audience');
+  const { warmAudienceQuery } = require('../services/newsletter-warm-audience');
   const { withMailboxCustomers } = require('../services/newsletter-sender');
   const DAY = 24 * 60 * 60 * 1000;
   const until = new Date('2026-12-02T12:00:00Z');

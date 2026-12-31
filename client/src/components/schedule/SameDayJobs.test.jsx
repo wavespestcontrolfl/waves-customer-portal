@@ -40,6 +40,18 @@ it('a technician sees the jobs without buttons, and a job on its own invoice say
   expect(screen.getAllByText('Linked')).toHaveLength(2);
 });
 
+it('a prepaid pair has Unlink on each job and says how it bills; it tells the billing card of no shared invoice', async () => {
+  const prepaid = { price: null, ownInvoice: 'Annual prepay' };
+  serve(reply({ box: { stamp: 's1', jobs: [job(prepaid), job({ ...b, ...prepaid })], count: 0, total: 0, visit: { count: 2, bills: 'Prepaid' } } }));
+  const onLinkedJobs = vi.fn();
+  render(<SameDayJobs visitId="a" onLinkedJobs={onLinkedJobs} />);
+  expect(await screen.findByText('Linked, 2 jobs')).toBeInTheDocument();
+  expect(screen.getByText('Prepaid')).toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: /^Unlink / })).toHaveLength(2);
+  expect(screen.queryByText(/One invoice/)).toBeNull();
+  expect(onLinkedJobs.mock.calls.flat()).toEqual([0]);
+});
+
 it('one job that day shows no box; a refused change says so and shows the list as it is now', async () => {
   serve(reply({ box: null }));
   const { container, unmount } = render(<SameDayJobs visitId="a" />);
@@ -81,6 +93,15 @@ it('Send promises no invoice when nothing is owed', async () => {
   const question = await screen.findByRole('dialog');
   expect(question).toHaveTextContent(/Pat Sample gets the reports now for:\s*12 Palm Ave/);
   expect(question).not.toHaveTextContent(/one invoice|\$|Auto Pay/);
+});
+
+it('Send of a waiting finish text names only the text: no bill waits with it', async () => {
+  serve(reply({ box: { ...three, stamp: 's2', send: { textOnly: true, jobs: ['Lawn Care'], left: ['Pest Control'], to: 'Pat Sample' } } }));
+  render(<SameDayJobs visitId="a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent(/Pat Sample gets the finish text for:\s*Lawn Care\s*Not finished:\s*Pest Control/);
+  expect(question).not.toHaveTextContent(/invoice|billed|\$|Auto Pay/);
 });
 
 it('Send says the invoice stays a draft when no text can carry it', async () => {

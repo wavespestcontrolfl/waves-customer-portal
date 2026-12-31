@@ -179,7 +179,7 @@ describe('watering preview equals the report banner (real buildReportV1Data)', (
     const result = await both([HOLD_ROW], CONFIRMED_PREFS);
     expectSameAsReport(result);
     expect(result.preview.state).toBe('hold');
-    expect(result.preview.lines[0]).toBe('Skip your turf watering until Thu 3 PM.');
+    expect(result.preview.lines[0]).toBe('Skip your turf watering until Fri 4 AM.');
   });
 
   test('a water-in, sized from the customer\'s own sprinkler entries', async () => {
@@ -314,7 +314,7 @@ describe('watering preview equals the report banner (real buildReportV1Data)', (
     });
     const preview = await buildLawnFastWateringPreview({ serviceId: SERVICE, productIds: [HOLD_ROW.id], knex: bare, now: NOW });
     expect(preview.provisional).toEqual(['completionTime', 'assessment']);
-    expect(preview.lines[0]).toBe('Skip your turf watering until Thu 3 PM.');
+    expect(preview.lines[0]).toBe('Skip your turf watering until Fri 4 AM.');
   });
 
   test('prefs that cannot be read: no sentence at all, as the report builds none', async () => {

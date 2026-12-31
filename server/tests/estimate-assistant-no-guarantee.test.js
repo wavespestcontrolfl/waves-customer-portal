@@ -1106,7 +1106,7 @@ describe('estimate assistant no-guarantee context', () => {
   });
 
   test('a hand-built context lists each row under its own name', () => {
-    const bond = 'Purchased termite bond: 5-year term with re-treatment coverage.';
+    const bond = 'Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.';
     const rows = [
       { service: 'termite_bond_5yr', label: 'Termite Bond', amount: 700, purchasedTerms: [bond] },
       { service: 'trenching', label: 'Trenching', amount: 900, purchasedTerms: [] },
@@ -1221,10 +1221,10 @@ describe('estimate assistant no-guarantee context', () => {
     });
 
     const bondTerm = context.recurringServices.flatMap((row) => row.purchasedTerms || []);
-    expect(bondTerm).toEqual(['Purchased termite bond: 10-year term with re-treatment coverage.']);
+    expect(bondTerm).toEqual(['Purchased termite bond: 10-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.']);
     expect(JSON.stringify(context)).not.toMatch(/Lifetime repair guarantee/i);
     const answer = answerEstimateQuestionFallback('What re-treatment does my termite bond include?', context);
-    expect(answer).toContain('Termite Bond: Purchased termite bond: 10-year term with re-treatment coverage.');
+    expect(answer).toContain('Termite Bond: Purchased termite bond: 10-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.');
     expect(answer).toContain('Termite Service: No guarantee.');
     expect(answer).toContain('applies to that service only');
     expect(answer).toMatch(/do not see an estimate-wide callback/i);
@@ -1274,7 +1274,7 @@ describe('estimate assistant no-guarantee context', () => {
       noGuaranteeClaims: true,
     });
     expect(context.recurringServices.flatMap((row) => row.purchasedTerms || []))
-      .toEqual(['Purchased termite bond: 5-year term with re-treatment coverage.']);
+      .toEqual(['Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.']);
   });
 
   test.each([
@@ -1335,7 +1335,7 @@ describe('estimate assistant no-guarantee context', () => {
     });
 
     expect(context.guarantees.serviceTerms).toEqual([
-      { service: 'Termite Bond', terms: ['Purchased termite bond: 5-year term with re-treatment coverage.'] },
+      { service: 'Termite Bond', terms: ['Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.'] },
       { service: 'Termite Trenching', terms: ['Annual inspection during the warranty period'] },
     ]);
     const answers = [
@@ -1357,7 +1357,7 @@ describe('estimate assistant no-guarantee context', () => {
       noGuaranteeClaims: true,
     });
     const missingTrenching = answerEstimateQuestionFallback('What warranty does the trenching include?', bondOnly);
-    expect(missingTrenching).toContain('Termite Bond: Purchased termite bond: 5-year term with re-treatment coverage.');
+    expect(missingTrenching).toContain('Termite Bond: Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.');
     expect(missingTrenching).not.toMatch(/trenching/i);
 
     const mixed = buildEstimateAssistantContext({
@@ -1369,7 +1369,7 @@ describe('estimate assistant no-guarantee context', () => {
       noGuaranteeClaims: true,
     });
     expect(mixed.guarantees.serviceTerms).toEqual([
-      { service: 'Termite Bond', terms: ['Purchased termite bond: 5-year term with re-treatment coverage.'] },
+      { service: 'Termite Bond', terms: ['Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.'] },
     ]);
     const rodent = answerEstimateQuestionFallback('What warranty does the rodent service include?', mixed);
     expect(rodent).not.toMatch(/Rodent Bait Stations:/);
@@ -1392,7 +1392,7 @@ describe('estimate assistant no-guarantee context', () => {
       noGuaranteeClaims: true,
     });
     expect(context.recurringServices.flatMap((row) => row.purchasedTerms || []))
-      .toEqual([`Purchased termite bond: ${years}-year term with re-treatment coverage.`]);
+      .toEqual([`Purchased termite bond: ${years}-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.`]);
   });
 
   test('pricing keeps termite bait and its purchased bond as separate service identities', () => {
@@ -1413,7 +1413,7 @@ describe('estimate assistant no-guarantee context', () => {
     });
     expect(context.recurringServices.map((row) => row.label)).toEqual(['Termite Service', 'Termite Bond']);
     expect(context.recurringServices.find((row) => row.label === 'Termite Bond').purchasedTerms)
-      .toEqual(['Purchased termite bond: 10-year term with re-treatment coverage.']);
+      .toEqual(['Purchased termite bond: 10-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.']);
   });
 
   test.each([
@@ -1514,7 +1514,7 @@ describe('estimate assistant no-guarantee context', () => {
       expect({ frozenPricing, terms: context.recurringServices.flatMap((row) => row.purchasedTerms || []) })
         .toEqual({ frozenPricing, terms: [] });
       expect(answerEstimateQuestionFallback('What warranty did I buy?', context))
-        .not.toMatch(/Purchased termite bond|\d+-year term with re-treatment coverage/i);
+        .not.toMatch(/Purchased termite bond|\d+-year term covering re-treatment/i);
     }
   });
 
@@ -1530,7 +1530,7 @@ describe('estimate assistant no-guarantee context', () => {
       noGuaranteeClaims: true,
     });
     expect(context.recurringServices.flatMap((row) => row.purchasedTerms || []))
-      .toEqual(['Purchased termite bond: 5-year term with re-treatment coverage.']);
+      .toEqual(['Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.']);
   });
 
   test.each(['none', '10yr'])('the top-level legacy result.tmBait selector (%s) governs an older paid engine bond', (selected) => {
@@ -1546,7 +1546,7 @@ describe('estimate assistant no-guarantee context', () => {
       noGuaranteeClaims: true,
     });
     const terms = context.recurringServices.flatMap((row) => row.purchasedTerms || []);
-    expect(terms).not.toContain('Purchased termite bond: 5-year term with re-treatment coverage.');
+    expect(terms).not.toContain('Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.');
     if (selected === 'none') expect(terms).toEqual([]);
   });
 
@@ -1654,7 +1654,7 @@ describe('estimate assistant no-guarantee context', () => {
       noGuaranteeClaims: true,
     });
     expect(context.recurringServices.flatMap((row) => row.purchasedTerms || []))
-      .toEqual(['Purchased termite bond: 5-year term with re-treatment coverage.']);
+      .toEqual(['Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.']);
   });
 
   test('a frozen treatment price cannot override its explicit included-row removal', () => {
@@ -1678,7 +1678,7 @@ describe('estimate assistant no-guarantee context', () => {
     });
     expect(context.recurringServices.flatMap((row) => row.purchasedTerms || [])).toEqual([]);
     expect(answerEstimateQuestionFallback('What warranty did I buy?', context))
-      .not.toMatch(/Purchased termite bond|\d+-year term with re-treatment coverage/i);
+      .not.toMatch(/Purchased termite bond|\d+-year term covering re-treatment/i);
   });
 
   test.each([null, '', '  '])('incomplete price %j may retain matching paid raw bond evidence', (monthly) => {
@@ -1693,7 +1693,7 @@ describe('estimate assistant no-guarantee context', () => {
         noGuaranteeClaims: true,
       });
       expect({ frozenPricing, terms: context.recurringServices.flatMap((row) => row.purchasedTerms || []) })
-        .toEqual({ frozenPricing, terms: ['Purchased termite bond: 5-year term with re-treatment coverage.'] });
+        .toEqual({ frozenPricing, terms: ['Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.'] });
     }
   });
 

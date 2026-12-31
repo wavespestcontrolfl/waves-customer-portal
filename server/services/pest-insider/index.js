@@ -23,11 +23,10 @@
  * the shared body, which the archive serves, never carries an Amazon link. The
  * send path records one `recent.toolIds` entry per issue: the tool's product
  * id, or null for an issue without one.
- * `pollQuizId` is the issue's poll, which the planner picks
- * (newsletter-quiz.js chooseNewsletterPoll); the renderer shows only a Waves
+ * `pollQuizId` is the issue's poll, which the caller picks; the renderer shows only a Waves
  * Pest Insider poll, and the send check reads its words.
  * `lastPoll` is { quizId, counts }: the poll of the issue just before this one
- * and its votes (newsletter-quiz.js newsletterLastPoll). The renderer opens the
+ * and its votes. The renderer opens the
  * issue with its result line (pollResultLine) under the greeting, so the line
  * is part of the shared body and goes through the same send check as the rest.
  * A line the check refuses is left out, and the issue still builds without it

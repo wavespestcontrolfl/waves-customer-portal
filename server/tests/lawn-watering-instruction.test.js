@@ -36,11 +36,11 @@ describe('mixed-visit matrix', () => {
     expect(r.state).toBe('hold');
     // Frozen lines are treatment-only; the plan sentence is composed per render.
     expect(r.lines).toEqual([
-      'Skip your turf watering until Thu 3 PM.',
+      'Skip your turf watering until Fri 4 AM.',
       'That gives today’s treatment time to work.',
     ]);
     expect(composeBannerLines(r, WITH_PLAN)).toEqual([...r.lines, 'Then follow this week’s plan below.']);
-    expect(r.holdUntil).toBe('2026-10-01T19:00:00.000Z');
+    expect(r.holdUntil).toBe('2026-10-02T08:00:00.000Z');
     expect(r.waterInBy).toBeNull();
     expect(r.ruleSource).toBe('label');
     expectCleanCopy(r);
@@ -67,10 +67,10 @@ describe('mixed-visit matrix', () => {
   test('hold + water-in (rule C): a hold that ends before the deadline keeps the completion-anchored deadline', () => {
     const r = build([HOLD(6), WATER_IN()], { runtime: { headTypes: ['spray'] } });
     expect(r.state).toBe('hold_then_water_in');
-    expect(r.holdUntil).toBe('2026-10-01T01:00:00.000Z'); // 8:40 PM rounded up: 9 PM ET
+    expect(r.holdUntil).toBe('2026-10-01T08:00:00.000Z'); // ends 9 PM ET, printed as Thu 4 AM
     expect(r.waterInBy).toBe('2026-10-01T18:00:00.000Z'); // completion + 24 h, floored: Thu 2 PM
     expect(r.lines).toEqual([
-      'Skip your turf watering until 9 PM tonight.',
+      'Skip your turf watering until Thu 4 AM.',
       'After that, water in today’s treatment by Thu 2 PM: run each zone about 15 minutes.',
       'Run it even if it is not your usual day.',
     ]);
@@ -84,21 +84,21 @@ describe('mixed-visit matrix', () => {
     // 24 h hold ends Thu 3 PM (2:40 PM rounded up); the 24 h window then runs from there: Fri 3 PM.
     const r = build([HOLD(24), WATER_IN()], { runtime: { headTypes: ['rotor'] } });
     expect(r.state).toBe('hold_then_water_in');
-    expect(r.holdUntil).toBe('2026-10-01T19:00:00.000Z');
+    expect(r.holdUntil).toBe('2026-10-02T08:00:00.000Z');
     expect(r.waterInBy).toBe('2026-10-02T19:00:00.000Z');
     expect(r.lines).toEqual([
-      'Skip your turf watering until Thu 3 PM.',
+      'Skip your turf watering until Fri 4 AM.',
       'After that, water in today’s treatment by Fri 3 PM: run each zone about 40 minutes.',
       'Run it even if it is not your usual day.',
     ]);
     expect(r.expiresAt).toBe(r.waterInBy);
     expectCleanCopy(r);
 
-    expect(build([HOLD(48), WATER_IN()])).toMatchObject({ state: 'hold_then_water_in', holdUntil: '2026-10-02T19:00:00.000Z', waterInBy: '2026-10-03T19:00:00.000Z', waterInByLabel: 'Sat 3 PM' });
+    expect(build([HOLD(48), WATER_IN()])).toMatchObject({ state: 'hold_then_water_in', holdUntil: '2026-10-03T08:00:00.000Z', waterInBy: '2026-10-03T19:00:00.000Z', waterInByLabel: 'Sat 3 PM' });
     // A short window keeps its minute precision from the hold end.
     expect(build([HOLD(24), WATER_IN({ water_in_by_hours: 1 })])).toMatchObject({ waterInBy: '2026-10-01T20:00:00.000Z', waterInByLabel: 'Thu 4 PM' });
     // Six or more days out names the date.
-    expect(build([HOLD(72), LATE()])).toMatchObject({ holdUntil: '2026-10-03T19:00:00.000Z', waterInBy: '2026-10-06T19:00:00.000Z', waterInByLabel: 'Tue, Oct 6 at 3 PM' });
+    expect(build([HOLD(72), LATE()])).toMatchObject({ holdUntil: '2026-10-04T08:00:00.000Z', waterInBy: '2026-10-06T19:00:00.000Z', waterInByLabel: 'Tue, Oct 6 at 3 PM' });
     // Just inside the window: no re-anchoring, the completion-anchored deadline.
     expect(build([HOLD(22), WATER_IN()])).toMatchObject({ state: 'hold_then_water_in', waterInBy: '2026-10-01T18:00:00.000Z' });
   });
@@ -115,7 +115,7 @@ describe('mixed-visit matrix', () => {
   test('a 24 h hold with a 72 h window keeps the completion-anchored deadline', () => {
     const r = build([HOLD(24), LATE()]);
     expect(r.state).toBe('hold_then_water_in');
-    expect(r.holdUntil).toBe('2026-10-01T19:00:00.000Z');
+    expect(r.holdUntil).toBe('2026-10-02T08:00:00.000Z');
     expect(r.waterInBy).toBe('2026-10-03T18:00:00.000Z'); // completion + 72 h, floored
   });
 
@@ -126,7 +126,7 @@ describe('mixed-visit matrix', () => {
   });
 
   test('two holds take the longer; two water-ins take the deeper depth and the earlier deadline', () => {
-    expect(build([HOLD(24), HOLD(48)]).holdUntil).toBe('2026-10-02T19:00:00.000Z');
+    expect(build([HOLD(24), HOLD(48)]).holdUntil).toBe('2026-10-03T08:00:00.000Z');
     const r = build([WATER_IN({ water_in_inches: 0.25, water_in_by_hours: 48 }), WATER_IN({ water_in_inches: 0.5, water_in_by_hours: 12 })], { runtime: { headTypes: ['spray'] } });
     expect(r.waterInBy).toBe('2026-10-01T06:00:00.000Z'); // 2:40 PM + 12 h = 2:40 AM, floored: Thu 2 AM ET
     expect(r.minutes.spray).toBe(30); // 0.5 in scales 15 -> 30
@@ -204,44 +204,47 @@ describe('mixed-visit matrix', () => {
   });
 });
 
-describe('hold end: rounded UP to the next clock hour in ET, worded from the visit day', () => {
+describe('hold end: printed as the first 4 AM ET at or after it (owner 2026-12-30)', () => {
   test('rounds up, never down', () => {
     const r = buildWateringInstruction({ rules: [HOLD(24)], completedAt: '2026-09-30T18:00:00Z' });
-    expect(r.holdUntil).toBe('2026-10-01T18:00:00.000Z'); // already on the hour: kept
-    expect(r.lines[0]).toBe('Skip your turf watering until Thu 2 PM.');
+    expect(r.holdUntil).toBe('2026-10-02T08:00:00.000Z');
+    expect(r.holdEndsAt).toBe('2026-10-01T18:00:00.000Z'); // its own end, already on the hour: kept
+    expect(r.lines[0]).toBe('Skip your turf watering until Fri 4 AM.');
     const r2 = buildWateringInstruction({ rules: [HOLD(24)], completedAt: '2026-09-30T18:00:01Z' });
-    expect(r2.lines[0]).toBe('Skip your turf watering until Thu 3 PM.');
+    expect(r2.holdEndsAt).toBe('2026-10-01T19:00:00.000Z');
+    expect(r2.lines[0]).toBe('Skip your turf watering until Fri 4 AM.');
   });
 
-  test('same ET day reads "tonight" (evening) or "today"; a later day names the weekday', () => {
+  test('a hold that ends the same day still starts watering the next morning, never that evening', () => {
     const evening = buildWateringInstruction({ rules: [HOLD(4)], completedAt: '2026-09-30T20:10:00Z' }); // 4:10 PM ET + 4 h
-    expect(evening.lines[0]).toBe('Skip your turf watering until 9 PM tonight.');
+    expect(evening.lines[0]).toBe('Skip your turf watering until Thu 4 AM.');
     const afternoon = buildWateringInstruction({ rules: [HOLD(2)], completedAt: '2026-09-30T14:10:00Z' }); // 10:10 AM ET + 2 h
-    expect(afternoon.lines[0]).toBe('Skip your turf watering until 1 PM today.');
+    expect(afternoon.lines[0]).toBe('Skip your turf watering until Thu 4 AM.');
     const nextDay = buildWateringInstruction({ rules: [HOLD(48)], completedAt: COMPLETED });
-    expect(nextDay.lines[0]).toBe('Skip your turf watering until Fri 3 PM.');
+    expect(nextDay.lines[0]).toBe('Skip your turf watering until Sat 4 AM.');
   });
 
-  test('the ET date, not the UTC date, decides "today" (visit after 8 PM ET is already the next UTC day)', () => {
+  test('the ET date, not the UTC date, decides the morning (visit after 8 PM ET is already the next UTC day)', () => {
     // 9:30 PM ET Sep 30 = 01:30 UTC Oct 1; +1 h = 11 PM ET, same ET day.
     const r = buildWateringInstruction({ rules: [HOLD(1)], completedAt: '2026-10-01T01:30:00Z' });
-    expect(r.lines[0]).toBe('Skip your turf watering until 11 PM tonight.');
+    expect(r.lines[0]).toBe('Skip your turf watering until Thu 4 AM.');
   });
 
-  test('a midnight-ET end reads as 12 AM on the next weekday', () => {
+  test('a hold that ends after midnight and before 4 AM uses that same morning', () => {
     const r = buildWateringInstruction({ rules: [HOLD(3)], completedAt: '2026-10-01T01:30:00Z' }); // 9:30 PM ET + 3 h = 12:30 AM -> 1 AM Thu
-    expect(r.lines[0]).toBe('Skip your turf watering until Thu 1 AM.');
+    expect(r.lines[0]).toBe('Skip your turf watering until Thu 4 AM.');
   });
 
-  test('DST: 24 elapsed hours across fall-back lands on the same wall clock minus one hour, still on the hour', () => {
+  test('DST: 4 AM is the ET wall clock on both sides of a change', () => {
     // Sat 2026-10-31 3 PM EDT + 24 h crosses the 2026-11-01 fall-back: 2 PM EST Sun.
     const r = buildWateringInstruction({ rules: [HOLD(24)], completedAt: '2026-10-31T19:00:00Z' });
-    expect(r.holdUntil).toBe('2026-11-01T19:00:00.000Z');
-    expect(r.lines[0]).toBe('Skip your turf watering until Sun 2 PM.');
+    expect(r.holdEndsAt).toBe('2026-11-01T19:00:00.000Z');
+    expect(r.holdUntil).toBe('2026-11-02T09:00:00.000Z');
+    expect(r.lines[0]).toBe('Skip your turf watering until Mon 4 AM.');
     // Spring forward 2027-03-14: Sat 3 PM EST + 24 h = Sun 4 PM EDT.
     const s = buildWateringInstruction({ rules: [HOLD(24)], completedAt: '2027-03-13T20:00:00Z' });
-    expect(s.holdUntil).toBe('2027-03-14T20:00:00.000Z');
-    expect(s.lines[0]).toBe('Skip your turf watering until Sun 4 PM.');
+    expect(s.holdUntil).toBe('2027-03-15T08:00:00.000Z');
+    expect(s.lines[0]).toBe('Skip your turf watering until Mon 4 AM.');
   });
 
   test('helpers round on the absolute hour', () => {
@@ -274,9 +277,9 @@ describe('rule D: a pre-emergent window over 7 days follows the label (owner 202
 
   test('after the 24-hour post-emergent hold: the hold stays, then the label window', () => {
     const r = build([CELSIUS(), PRE_EM()], ROTOR);
-    expect(r).toMatchObject({ state: 'hold_then_water_in', longWindow: true, holdUntil: '2026-10-01T19:00:00.000Z', waterInBy: '2026-10-14T18:00:00.000Z' });
+    expect(r).toMatchObject({ state: 'hold_then_water_in', longWindow: true, holdUntil: '2026-10-02T08:00:00.000Z', waterInBy: '2026-10-14T18:00:00.000Z' });
     expect(r.lines).toEqual([
-      'Skip your turf watering until Thu 3 PM, and not before today’s treatment has dried.',
+      'Skip your turf watering until Fri 4 AM.',
       'Today’s treatment then needs about ½ inch of water by Wed, Oct 14 at 2 PM.',
       'Rain and your regular watering both count.',
     ]);
@@ -301,9 +304,9 @@ describe('rule D: a pre-emergent window over 7 days follows the label (owner 202
 
   test('the October visit: Celsius hold, Arena water-in after it, the Stonewall total last', () => {
     const r = build([CELSIUS(), ARENA(), PRE_EM()], ROTOR);
-    expect(r).toMatchObject({ state: 'hold_then_water_in', waterInInches: 0.25, holdUntil: '2026-10-01T19:00:00.000Z', waterInBy: '2026-10-02T19:00:00.000Z' });
+    expect(r).toMatchObject({ state: 'hold_then_water_in', waterInInches: 0.25, holdUntil: '2026-10-02T08:00:00.000Z', waterInBy: '2026-10-02T19:00:00.000Z' });
     expect(r.lines).toEqual([
-      'Skip your turf watering until Thu 3 PM, and not before today’s treatment has dried.',
+      'Skip your turf watering until Fri 4 AM.',
       'After that, water in today’s treatment by Fri 3 PM: run each zone about 40 minutes.',
       'Run it even if it is not your usual day.',
       'In all, it needs about ½ inch of water by Wed, Oct 14 at 2 PM. Rain and your regular watering both count.',
@@ -325,17 +328,13 @@ describe('rule D: a pre-emergent window over 7 days follows the label (owner 202
     const timed = build([HOLD(24), ARENA(), PRE_EM()], ROTOR);
     expect(timed.later).toEqual({ at: timed.waterInBy, state: 'water_in', ...LONG_FACTS, lines: LONG_ONLY });
     expect(Date.parse(timed.later.at)).toBeGreaterThanOrEqual(Date.parse(timed.holdUntil));
-    // A hold that waits for drying has no clock end: its line stays, without the clock time that has passed.
+    // A hold that waits for drying is printed as a 4 AM too, so it is over by then as well.
     const dry = build([CELSIUS(), ARENA(), PRE_EM()], ROTOR);
     expect(dry.later).toEqual({
       at: '2026-10-02T19:00:00.000Z',
-      state: 'hold_then_water_in',
+      state: 'water_in',
       ...LONG_FACTS,
-      lines: [
-        'Skip your turf watering until today’s treatment has dried.',
-        'Today’s treatment then needs about ½ inch of water by Wed, Oct 14 at 2 PM.',
-        'Rain and your regular watering both count.',
-      ],
+      lines: LONG_ONLY,
     });
     expect(dry.later.lines.join(' ')).not.toMatch(/minutes|usual day|Fri 3 PM|Thu 3 PM/);
     // One water-in only (short or long): nothing changes part-way, so there is no later phase.
@@ -537,99 +536,93 @@ describe('hold until the treatment has dried (no invented duration)', () => {
     }
   };
 
-  test('alone: hold, no clock time, no clock expiry (dryness is a condition, not a time)', () => {
+  test('alone: the next morning at 4 AM, never "until dry" (owner 2026-12-30)', () => {
     const r = build([DRY]);
     expect(r.state).toBe('hold');
-    expect(r.holdUntil).toBeNull();
-    expect(r.holdUntilLabel).toBe('today’s treatment has dried');
-    expect(r.holdUntilPlanLabel).toBe('the spray has dried');
+    expect(r.holdUntil).toBe('2026-10-01T08:00:00.000Z');
+    expect(r.holdUntilLabel).toBe('Thu 4 AM');
+    expect(r.holdUntilPlanLabel).toBe('Thu 4 AM');
+    expect(r).not.toHaveProperty('holdEndsAt'); // the drying allowance is never written down
     expect(r.lines).toEqual([
-      'Skip your turf watering until today’s treatment has dried.',
+      'Skip your turf watering until Thu 4 AM.',
       'That gives today’s treatment time to work.',
     ]);
     expect(composeBannerLines(r, WITH_PLAN)[2]).toBe('Then follow this week’s plan below.');
-    expect(r.expiresAt).toBeNull();
+    expect(r.expiresAt).toBe(r.holdUntil);
     expect(r.waterInBy).toBeNull();
     expect(r.ruleSource).toBe('label');
     expectCleanCopy(r);
     noDryFigure(r);
   });
 
-  test('an until-dry rule with a recorded minimum keeps both: the clock time and the drying', () => {
+  test('an until-dry rule with a recorded minimum prints one time and no drying condition', () => {
     const r = build([{ ...DRY, hold_hours: 24 }]);
     expect(r.state).toBe('hold');
-    expect(r.holdUntil).toBe('2026-10-01T19:00:00.000Z');
-    expect(r.lines[0]).toBe('Skip your turf watering until Thu 3 PM, and not before today’s treatment has dried.');
-    expect(r.holdUntilPlanLabel).toBe('Thu 3 PM and the spray has dried');
-    expect(r.expiresAt).toBeNull();
+    expect(r.holdUntil).toBe('2026-10-02T08:00:00.000Z');
+    expect(r.lines[0]).toBe('Skip your turf watering until Fri 4 AM.');
+    expect(r.holdUntilPlanLabel).toBe('Fri 4 AM');
+    expect(r.expiresAt).toBe(r.holdUntil);
     expectCleanCopy(r);
     noDryFigure(r);
-    // With no recorded minimum, no clock time is invented.
-    expect(build([DRY]).holdUntil).toBeNull();
   });
 
-  test('a late-evening until-dry visit gets no clock expiry', () => {
+  test('a late-evening until-dry visit is not told to water four hours later', () => {
     const r = buildWateringInstruction({ rules: [DRY], completedAt: '2026-10-01T03:50:00Z' }); // 11:50 PM ET
-    expect(r.expiresAt).toBeNull();
+    expect(r.holdUntilLabel).toBe('Fri 4 AM');
   });
 
   test('a timed hold on the same visit outranks it: the concrete clock time is printed', () => {
     const r = build([DRY, HOLD(24)]);
     expect(r.state).toBe('hold');
-    expect(r.holdUntil).toBe('2026-10-01T19:00:00.000Z');
-    expect(r.holdUntilLabel).toBe('Thu 3 PM');
-    expect(r.lines[0]).toBe('Skip your turf watering until Thu 3 PM, and not before today’s treatment has dried.');
-    // The clock time alone never releases a hold that also waits for drying.
-    expect(r.expiresAt).toBeNull();
+    expect(r.holdUntil).toBe('2026-10-02T08:00:00.000Z');
+    expect(r.holdUntilLabel).toBe('Fri 4 AM');
+    expect(r.lines[0]).toBe('Skip your turf watering until Fri 4 AM.');
+    expect(r.expiresAt).toBe(r.holdUntil);
   });
 
-  test('until-dry + water-in (no floor): the deadline is completion + 24 h; the 6 h default floor is only a conflict check, never printed', () => {
+  test('until-dry + water-in (no floor): the deadline is completion + 24 h; the 6 h default floor is only used to find the morning, never printed', () => {
     const r = build([DRY, WATER_IN()], { runtime: { headTypes: ['rotor'] } });
     expect(r.state).toBe('hold_then_water_in');
-    expect(r.holdUntil).toBeNull();
+    expect(r.holdUntil).toBe('2026-10-01T08:00:00.000Z');
     expect(r.lines).toEqual([
-      'Skip your turf watering until today’s treatment has dried.',
+      'Skip your turf watering until Thu 4 AM.',
       'After that, water in today’s treatment by Thu 2 PM: run each zone about 40 minutes.',
       'Run it even if it is not your usual day.',
     ]);
     expect(r.waterInBy).toBe('2026-10-01T18:00:00.000Z');
-    // The drying condition keeps the note live past the water-in deadline.
-    expect(r.expiresAt).toBeNull();
+    expect(r.expiresAt).toBe(r.waterInBy);
 
     expect(r.lines.join(' ')).not.toMatch(/\b6\b|six/i);
     expectCleanCopy(r);
     noDryFigure(r);
   });
 
-  test('rule B: until-dry + timed hold is ONE hold keeping both conditions', () => {
+  test('rule B: until-dry + timed hold is ONE hold with one time', () => {
     const r = build([DRY, HOLD(24)]);
     expect(r.state).toBe('hold');
-    expect(r.holdUntil).toBe('2026-10-01T19:00:00.000Z');
-    expect(r.holdUntilLabel).toBe('Thu 3 PM');
-    // The plan overlay keeps both conditions (the clock time and the drying).
-    expect(r.holdUntilPlanLabel).toBe('Thu 3 PM and the spray has dried');
-    expect(build([HOLD(24)]).holdUntilPlanLabel).toBe('Thu 3 PM');
-    expect(r.lines[0]).toBe('Skip your turf watering until Thu 3 PM, and not before today’s treatment has dried.');
-    // The clock time alone never releases a hold that also waits for drying.
-    expect(r.expiresAt).toBeNull();
+    expect(r.holdUntil).toBe('2026-10-02T08:00:00.000Z');
+    expect(r.holdUntilLabel).toBe('Fri 4 AM');
+    expect(r.holdUntilPlanLabel).toBe('Fri 4 AM');
+    expect(build([HOLD(24)]).holdUntilPlanLabel).toBe('Fri 4 AM');
+    expect(r.lines[0]).toBe('Skip your turf watering until Fri 4 AM.');
+    expect(r.expiresAt).toBe(r.holdUntil);
     expectCleanCopy(r);
     noDryFigure(r);
-    // The dry condition is never dropped, in either order.
     expect(build([HOLD(24), DRY]).lines[0]).toBe(r.lines[0]);
   });
 
-  test('rule B + C: until-dry + timed hold + a later water-in keeps both conditions, deadline from completion', () => {
+  test('rule B + C: until-dry + timed hold + a later water-in: one time, deadline from completion', () => {
     const r = build([DRY, HOLD(24), LATE()], { runtime: { headTypes: ['rotor'] } });
     expect(r.state).toBe('hold_then_water_in');
-    expect(r.holdUntil).toBe('2026-10-01T19:00:00.000Z');
-    expect(r.lines[0]).toBe('Skip your turf watering until Thu 3 PM, and not before today’s treatment has dried.');
+    expect(r.holdUntil).toBe('2026-10-02T08:00:00.000Z');
+    expect(r.lines[0]).toBe('Skip your turf watering until Fri 4 AM.');
     expect(r.waterInBy).toBe('2026-10-03T18:00:00.000Z');
-    // 24 h hold vs 24 h window: the water-in follows the printed hold end, and the drying condition keeps the note live.
+    // 24 h hold vs 24 h window: the water-in deadline still runs from the hold's own end.
     const both = build([DRY, HOLD(24), WATER_IN()]);
     expect(both.state).toBe('hold_then_water_in');
-    expect(both.lines[0]).toBe('Skip your turf watering until Thu 3 PM, and not before today’s treatment has dried.');
+    expect(both.lines[0]).toBe('Skip your turf watering until Fri 4 AM.');
     expect(both.waterInBy).toBe('2026-10-02T19:00:00.000Z');
-    expect(both.expiresAt).toBeNull();
+    expect(both.expiresAt).toBe(both.waterInBy);
     expectCleanCopy(both);
   });
 
@@ -637,7 +630,7 @@ describe('hold until the treatment has dried (no invented duration)', () => {
     const dry = (hours) => ({ mode: 'hold', hold_hours: hours, hold_until: 'dry', source: 'label' });
     expect(build([dry(24), WATER_IN()])).toMatchObject({ state: 'hold_then_water_in', waterInBy: '2026-10-02T19:00:00.000Z' }); // 24 h >= the 24 h deadline: hold end + 24 h
     expect(build([dry(12), WATER_IN()]).waterInBy).toBe('2026-10-01T18:00:00.000Z');
-    expect(build([dry(12), dry(30), WATER_IN()])).toMatchObject({ holdUntil: '2026-10-02T01:00:00.000Z', waterInBy: '2026-10-03T01:00:00.000Z' }); // the largest configured hours count
+    expect(build([dry(12), dry(30), WATER_IN()])).toMatchObject({ holdUntil: '2026-10-02T08:00:00.000Z', holdEndsAt: '2026-10-02T01:00:00.000Z', waterInBy: '2026-10-03T01:00:00.000Z' }); // the largest configured hours count
     const r = build([dry(30), LATE()]);
     expect(r.waterInBy).toBe('2026-10-03T18:00:00.000Z'); // still completion + 72 h
     expect(build([{ mode: 'hold', hold_hours: null, hold_until: 'dry', source: 'label' }, WATER_IN()]).waterInBy).toBe('2026-10-01T18:00:00.000Z');
@@ -659,21 +652,85 @@ describe('hold until the treatment has dried (no invented duration)', () => {
   });
 });
 
+describe('a hold starts watering again at 4 AM (owner 2026-12-30: "it shouldn\'t say until dry ... starting at 4 a.m.")', () => {
+  const DRY24 = { mode: 'hold', hold_until: 'dry', hold_hours: 24, source: 'owner' };
+  const at = (completedAt, rules, extra = {}) => buildWateringInstruction({ rules, completedAt, plainWhenNoSetup: true, labelFirst: true, ...extra });
+
+  test('the reported visit: Celsius at 6:07 PM Wed says Fri 4 AM, not "Thu 7 PM and dry"', () => {
+    const r = at('2026-12-30T23:07:18.302Z', [DRY24]);
+    expect(r).toMatchObject({ holdUntil: '2027-01-01T09:00:00.000Z', holdUntilLabel: 'Fri 4 AM', holdUntilPlanLabel: 'Fri 4 AM', holdEndsAt: '2027-01-01T00:00:00.000Z' });
+    expect(JSON.stringify(r)).not.toMatch(/\bdr(y|ied)\b/i);
+  });
+
+  test('never earlier than the hold itself, at any hour of the day, and always 4 AM', () => {
+    for (let hour = 0; hour < 24; hour += 1) {
+      const completedAt = new Date(Date.UTC(2026, 11, 30, hour, 20)).toISOString();
+      const r = at(completedAt, [DRY24]);
+      expect(Date.parse(r.holdUntil) - Date.parse(completedAt)).toBeGreaterThanOrEqual(24 * 3600000);
+      expect(Date.parse(r.holdUntil) - Date.parse(completedAt)).toBeLessThan(49 * 3600000);
+      expect(r.holdUntilLabel).toMatch(/ 4 AM$/);
+    }
+  });
+
+  test('a water-in whose run would not fit after 4 AM keeps the hold\'s own end, without the drying condition', () => {
+    // 6 AM + 40 minutes is past a 6 AM deadline.
+    const rules = [{ ...DRY24, hold_hours: 12 }, { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, source: 'owner' }];
+    const r = at('2026-09-30T10:10:00Z', rules, { runtime: { headTypes: ['rotor'] } });
+    expect(r.waterInByLabel).toBe('Thu 6 AM');
+    expect(r.lines[0]).toBe('Skip your turf watering until 7 PM tonight.');
+  });
+
+  test('every zone on file has to finish by the deadline from a 4 AM start', () => {
+    const rules = [DRY24, { mode: 'water_in', water_in_inches: 0.5, water_in_by_hours: 24, source: 'owner' }];
+    const label = (zones) => at('2026-10-09T13:33:00Z', rules, { runtime: { headTypes: ['rotor'], zones } }).holdUntilLabel;
+    expect(at('2026-10-09T13:33:00Z', rules, { runtime: { headTypes: ['rotor'], zones: 4 } }).allZonesMinutes).toBe(320);
+    expect(at('2026-10-09T13:33:00Z', rules, { runtime: { headTypes: ['rotor'] } })).not.toHaveProperty('allZonesMinutes');
+    expect(label(null)).toBe('Sun 4 AM');
+    expect(label(4)).toBe('Sun 4 AM'); // 4 x 80 minutes ends at 9:20, before 10 AM
+    expect(label(5)).toBe('Sat 10 AM'); // 10:40 is too late: the hold keeps its own end
+  });
+
+  test('rain never counts from a recorded end the drying allowance outlasts', () => {
+    const r = at('2026-09-30T13:10:00Z', [{ mode: 'hold', hold_hours: 2, source: 'label' }, { mode: 'hold', hold_until: 'dry', source: 'label' }]);
+    expect(r.holdUntilLabel).toBe('Thu 4 AM');
+    expect(r).not.toHaveProperty('holdEndsAt');
+  });
+
+  test('a same-day water-in beside a hold of hours keeps the drying condition (Endurant + Dylox)', () => {
+    const endurant = { mode: 'hold', hold_until: 'dry', hold_hours: 8, source: 'owner' };
+    const dylox = { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, water_in_same_day: true, source: 'label' };
+    const r = at('2026-09-30T12:10:00Z', [endurant, dylox]);
+    expect(r.lines[0]).toBe('Skip your turf watering until 5 PM tonight, and not before today’s treatment has dried.');
+  });
+
+  test('a visit closed at 1 AM with a same-day water-in keeps the drying condition', () => {
+    const r = at('2026-09-30T05:00:00Z', [{ mode: 'hold', hold_until: 'dry', hold_hours: 2, source: 'label' }, { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, water_in_same_day: true, source: 'label' }]);
+    expect(r.state).toBe('hold_then_water_in');
+    expect(r.lines[0]).toMatch(/not before today’s treatment has dried\.$/);
+  });
+
+  test('a same-day water-in cannot wait for the morning: it still follows drying', () => {
+    const r = at('2026-09-30T14:10:00Z', [{ mode: 'hold', hold_until: 'dry', source: 'label' }, { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 24, water_in_same_day: true, source: 'label' }]);
+    expect(r.lines[0]).toBe('Skip your turf watering until today’s treatment has dried.');
+    expect(r.waterInByLabel).toBe('11 PM tonight');
+  });
+});
+
 describe('a hold far enough out names its date', () => {
   test('144 h or more prints weekday, month and day; nearer targets keep the short form', () => {
-    expect(build([HOLD(168)]).lines[0]).toBe('Skip your turf watering until Wed, Oct 7 at 3 PM.');
-    expect(build([HOLD(144)]).lines[0]).toBe('Skip your turf watering until Tue, Oct 6 at 3 PM.');
-    expect(build([HOLD(120)]).lines[0]).toBe('Skip your turf watering until Mon 3 PM.');
-    expect(build([HOLD(48)]).lines[0]).toBe('Skip your turf watering until Fri 3 PM.');
+    expect(build([HOLD(168)]).lines[0]).toBe('Skip your turf watering until Thu, Oct 8 at 4 AM.');
+    expect(build([HOLD(144)]).lines[0]).toBe('Skip your turf watering until Wed, Oct 7 at 4 AM.');
+    expect(build([HOLD(120)]).lines[0]).toBe('Skip your turf watering until Tue, Oct 6 at 4 AM.');
+    expect(build([HOLD(48)]).lines[0]).toBe('Skip your turf watering until Sat 4 AM.');
     const mixed = build([HOLD(168), WATER_IN({ water_in_by_hours: 300 })]);
-    expect(mixed.lines[0]).toBe('Skip your turf watering until Wed, Oct 7 at 3 PM.');
+    expect(mixed.lines[0]).toBe('Skip your turf watering until Thu, Oct 8 at 4 AM.');
     expectCleanCopy(mixed);
     expectCleanCopy(build([HOLD(168)]));
   });
 
   test('the date follows the ET calendar across month and year ends', () => {
     const r = buildWateringInstruction({ rules: [HOLD(168)], completedAt: '2026-12-29T18:40:00Z' });
-    expect(r.lines[0]).toBe('Skip your turf watering until Tue, Jan 5 at 2 PM.');
+    expect(r.lines[0]).toBe('Skip your turf watering until Wed, Jan 6 at 4 AM.');
   });
 });
 
@@ -883,7 +940,7 @@ describe('amount only when no sprinkler setup is on file (plainWhenNoSetup)', ()
     const r = plain([HOLD(6), WATER_IN()]);
     expect(r.state).toBe('hold_then_water_in');
     expect(r.lines).toEqual([
-      'Skip your turf watering until 9 PM tonight.',
+      'Skip your turf watering until Thu 4 AM.',
       'After that, water in today’s treatment with about ¼ inch by Thu 2 PM.',
       'Run it even if it is not your usual day.',
     ]);
@@ -986,7 +1043,7 @@ describe('label first (rule E), second steps and no-claim reasons', () => {
     const later = { mode: 'water_in', water_in_inches: 0.5, water_in_by_hours: 168, rain_counts: true, source: 'label' };
     const ins = build({ rules: rules({ mode: 'hold', hold_hours: 24, source: 'label' }, later), completedAt: AT_10AM, plainWhenNoSetup: true });
     expect(ins.lines).toEqual([
-      'Skip your turf watering until Thu 10 AM.',
+      'Skip your turf watering until Fri 4 AM.',
       'Today’s treatment then needs about ½ inch of water by Wed, Oct 28 at 10 AM.',
       'Rain and your regular watering both count.',
     ]);
@@ -1062,7 +1119,7 @@ describe('label ladder for clashing products (rule E, Y, H)', () => {
 
   test('a label water-in window counts from the application: a best-results hold shortens to dry', () => {
     expect(linesOf(named(GRUBS, TALAK), TUE_9AM)).toEqual([
-      'Skip your turf watering until today’s treatment has dried.',
+      'Skip your turf watering until Wed 4 AM.',
       'After that, water in today’s treatment with about ¼ inch by Wed 9 AM.',
       'Run it even if it is not your usual day.',
     ]);
@@ -1077,7 +1134,7 @@ describe('label ladder for clashing products (rule E, Y, H)', () => {
     const long = ['Long', { mode: 'hold', hold_hours: 48, source: 'label' }];
     // The fertilizer follows the 48-hour hold (Thu 9 AM + 24 h); the label window ends Fri 9 AM from the application.
     expect(linesOf(named(FERTILIZER, twoDay, long), TUE_9AM)).toEqual([
-      'Skip your turf watering until Thu 9 AM.',
+      'Skip your turf watering until Fri 4 AM.',
       'After that, water in today’s treatment with about ¼ inch by Fri 9 AM.',
       'Run it even if it is not your usual day.',
     ]);
@@ -1094,13 +1151,13 @@ describe('label ladder for clashing products (rule E, Y, H)', () => {
     const threeDay = ['Label72', { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 72, label_window: 'directs', source: 'label' }];
     const drive = ['Drive', TALAK[1]];
     expect(linesOf(named(threeDay, T_STORM, drive), TUE_9AM).slice(0, 2)).toEqual([
-      'Skip your turf watering until Wed 9 AM.',
+      'Skip your turf watering until Thu 4 AM.',
       'After that, water in today’s treatment with about ¼ inch by Thu 9 AM.',
     ]);
     // Talak's 24 hours shortens for the grub window; the colorant's own 8 hours already ends in time and stays.
     const colorant = ['Colorant', { mode: 'hold', hold_hours: 8, hold_until: 'dry', label_minimum: { hold_until: 'dry' }, source: 'owner' }];
     expect(linesOf(named(GRUBS, TALAK, colorant), TUE_9AM).slice(0, 2)).toEqual([
-      'Skip your turf watering until 5 PM tonight, and not before today’s treatment has dried.',
+      'Skip your turf watering until Wed 4 AM.',
       'After that, water in today’s treatment with about ¼ inch by Wed 9 AM.',
     ]);
   });
@@ -1111,7 +1168,7 @@ describe('label ladder for clashing products (rule E, Y, H)', () => {
     const twoDay = ['Label48', { mode: 'water_in', water_in_inches: 0.25, water_in_by_hours: 48, label_window: 'directs', source: 'label' }];
     const threeDayHold = ['Long', { mode: 'hold', hold_hours: 72, label_minimum: { hold_until: 'dry' }, label_best_results: true, source: 'label' }];
     expect(linesOf(named(twoDay, T_STORM, threeDayHold, TALAK), TUE_9AM).slice(0, 2)).toEqual([
-      'Skip your turf watering until Wed 9 AM, and not before today’s treatment has dried.',
+      'Skip your turf watering until Thu 4 AM.',
       'After that, water in today’s treatment with about ¼ inch by Thu 9 AM.',
     ]);
   });
@@ -1136,7 +1193,7 @@ describe('label ladder for clashing products (rule E, Y, H)', () => {
 
   test('a best-results window shortens our own hold to its label minimum', () => {
     expect(linesOf(named(T_STORM, SEDGEHAMMER), TUE_9AM)).toEqual([
-      'Skip your turf watering until 1 PM today.',
+      'Skip your turf watering until Wed 4 AM.',
       'After that, water in today’s treatment with about ¼ inch by Wed 9 AM.',
       'Run it even if it is not your usual day.',
     ]);
@@ -1145,12 +1202,12 @@ describe('label ladder for clashing products (rule E, Y, H)', () => {
   test('a best-results window beside a label best-results hold: the hold goes first, then the window', () => {
     const drive = ['Drive', TALAK[1]];
     expect(linesOf(named(T_STORM, drive), TUE_9AM)).toEqual([
-      'Skip your turf watering until Wed 9 AM.',
+      'Skip your turf watering until Thu 4 AM.',
       'After that, water in today’s treatment with about ¼ inch by Thu 9 AM.',
       'Run it even if it is not your usual day.',
     ]);
     // Our own hold beside it does not move the hold that stays.
-    expect(linesOf(named(T_STORM, drive, SEDGEHAMMER), TUE_9AM)[0]).toBe('Skip your turf watering until Wed 9 AM.');
+    expect(linesOf(named(T_STORM, drive, SEDGEHAMMER), TUE_9AM)[0]).toBe('Skip your turf watering until Thu 4 AM.');
     // Nor does a bait hold give way to it: only a label direction moves a bait.
     expect(linesOf(named(T_STORM, BAIT), TUE_9AM)[1]).toBe('After that, water in today’s treatment with about ¼ inch by Sat 9 AM.');
   });
@@ -1162,7 +1219,7 @@ describe('label ladder for clashing products (rule E, Y, H)', () => {
     expect(JSON.parse(JSON.stringify(ins)).yielded).toEqual({ holds: ['Bait'], waterIns: ['Dylox'] });
     // Our own window follows the bait hold; gate off the pair stays a clash.
     const fertilizer = build(named(FERTILIZER, BAIT), at(TUE_9AM));
-    expect(fertilizer.lines[0]).toBe('Skip your turf watering until Fri 9 AM.');
+    expect(fertilizer.lines[0]).toBe('Skip your turf watering until Sat 4 AM.');
     expect(fertilizer.yielded).toBeUndefined();
     expect(build(named(DYLOX, BAIT), { ...at(TUE_9AM), labelFirst: false }).noClaim.reason).toBe('water_in_conflict');
   });

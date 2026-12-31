@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
-// "Same-day jobs" on a visit (owner 2026-12-24): the customer's jobs that day, which ones share one invoice, and the
-// office's Link or Unlink. GET/POST /admin/schedule/:id/same-day-jobs. The server decides what links and who may change
+// "Same-day jobs" on a visit (owner 2026-12-24): the customer's jobs that day, which ones are linked (one visit, owner
+// 2026-12-30), which share one invoice, and the office's Link or Unlink on each. GET/POST /admin/schedule/:id/same-day-jobs. The server decides what links and who may change
 // it; a technician sees the same box without the buttons. A customer with one job that day has no box.
 // Send (POST .../send) lets the finished jobs go out while a linked one is still open. It bills and texts, so it asks first.
 import { useEffect, useState } from 'react';
@@ -20,6 +20,12 @@ async function request(visitId, options, path = '') {
   if (!res.ok) throw new Error(data.error || 'That did not save. Try again.');
   return data.box || null;
 }
+
+// Only their finish text waited: no bill goes with it. Not "now": before 8 AM and after 8 PM it waits for the morning.
+const textQuestion = ({ jobs, left, to }) => [
+  `${to || 'The customer'} gets the finish text for:\n${jobs.join('\n')}`,
+  left.length > 0 && `Not finished:\n${left.join('\n')}`,
+].filter(Boolean).join('\n\n');
 
 // What Send does, in full, before it does it: who gets what, the amount, and what is left to bill later.
 function sendQuestion({ jobs, left, invoices, total, to, autopay, drafts }) {
@@ -74,7 +80,7 @@ function Box({ visitId, onChanged, onLinkedJobs }) {
     return () => { live = false; };
   }, [visitId]);
   // How many jobs share this visit's invoice: 0 when it bills on its own.
-  const linkedJobs = box?.jobs.some((job) => job.linked && job.id === visitId) ? box.count : 0;
+  const linkedJobs = box?.jobs.some((job) => job.sharesInvoice && job.id === visitId) ? box.count : 0;
   useEffect(() => { onLinkedJobs?.(linkedJobs); }, [linkedJobs, onLinkedJobs]);
   const { ask, dialog } = useAdminDialogs(box);
   const save = async (body, path) => {
@@ -93,7 +99,7 @@ function Box({ visitId, onChanged, onLinkedJobs }) {
   const change = (job) => save({ jobId: job.id, linked: !job.linked });
   const send = async () => {
     const { jobs } = box.send;
-    if (await ask(sendQuestion(box.send), { title: jobs.length === 1 ? 'Send 1 finished job?' : `Send ${jobs.length} finished jobs?`, confirmLabel: 'Send' })) await save({}, '/send');
+    if (await ask((box.send.textOnly ? textQuestion : sendQuestion)(box.send), { title: jobs.length === 1 ? 'Send 1 finished job?' : `Send ${jobs.length} finished jobs?`, confirmLabel: 'Send' })) await save({}, '/send');
   };
   if (!box) return null;
   return (
@@ -102,6 +108,12 @@ function Box({ visitId, onChanged, onLinkedJobs }) {
       <ul className="m-0 p-0 list-none">
         {box.jobs.map((job) => <JobRow key={job.id} job={job} busy={busy} onChange={change} />)}
       </ul>
+      {box.visit && (
+        <div className="pt-3 flex items-center justify-between gap-3 text-zinc-900 font-bold" style={{ fontSize: 16 }}>
+          <span>Linked, {box.visit.count} jobs</span>
+          {box.visit.bills && <span>{box.visit.bills}</span>}
+        </div>
+      )}
       {box.count > 1 && (
         <div className="pt-3 flex items-center justify-between gap-3 text-zinc-900 font-bold" style={{ fontSize: 16 }}>
           <span>One invoice, {box.count} jobs</span>

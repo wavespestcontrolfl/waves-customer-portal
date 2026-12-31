@@ -2844,7 +2844,7 @@ class PinnedAssessmentUnavailable extends Error {
 // findings print on 70-84 healthy cards, and seasonal filler strips from todaysResult.
 const LAWN_RENDER_STRATEGY = 'p15-no-lawn-scores-20261223';
 
-// ':wr=1' for a frozen visit; otherwise ':wr=1:<hash>' of the (product, rule)
+// ':wr=1' for a frozen visit; otherwise ':wr=2:<hash>' (2 = holds print 4 AM, owner 2026-12-30) of the (product, rule)
 // pairs the render would use. Reads the record itself, so a partial row from a
 // cache-lookup caller stamps the same as the full one. A failed read stamps
 // random (fail-open to a re-render, like the prefs read above).
@@ -2883,7 +2883,7 @@ async function lawnWateringRuleStamp(service, knex) {
       const targets = everyVisit ? `|t=${JSON.stringify(parseJsonArray(p.targets).map(String).sort())}` : '';
       return `${id || p.product_name || ''}=${JSON.stringify(p.approved_report_product_facts?.wateringRule ?? null)}${mow != null ? `|mow=${mow}` : ''}${targets}@${id ? (revisionOf.get(String(id)) || '') : ''}`;
     }).sort();
-    return `:wr=1${everyVisit ? 'e' : ''}:${crypto.createHash('sha1').update(pairs.join('|')).digest('hex').slice(0, 8)}`;
+    return `:wr=2${everyVisit ? 'e' : ''}:${crypto.createHash('sha1').update(pairs.join('|')).digest('hex').slice(0, 8)}`;
   } catch {
     return `:wr=err${crypto.randomBytes(4).toString('hex')}`;
   }
@@ -3889,6 +3889,8 @@ async function buildReportWateringInstruction({ products, service, completionTim
         wateringDays: prefs.watering_days,
         headTypes: prefs.irrigation_system_type,
         explicitInchesPerWeek: numberOrNull(prefs.irrigation_inches_per_week),
+        // The move check above does not cover the zone count, so a former home's count is never used.
+        zones: prefs.irrigation_home_changed_at ? null : numberOrNull(prefs.irrigation_zones),
       };
     }
   }
