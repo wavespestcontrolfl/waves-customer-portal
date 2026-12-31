@@ -627,7 +627,7 @@ describe('sendCampaign: the referral line', () => {
     expect(body).not.toContain('Know a neighbor');
     expect(body).not.toContain('/referral/');
     expect(body).not.toContain('{{pi-');
-    expect(body).toContain('/pest-identifier/\n\nCatch you next time.');
+    expect(body).toContain('write to contact@wavespestcontrol.com.\n\nCatch you next time.');
   });
 
   test('a referral program that cannot be read: no line, and the batch still goes out', async () => {
@@ -780,7 +780,7 @@ describe('every surface without a reader strips both tokens', () => {
     }
     expect(text).toContain('Catch you next time.');
     // No block and no extra blank line: the referral line follows the last section after one blank line.
-    expect(text).toContain('/pest-identifier/\n\nKnow a neighbor fighting the same bugs?');
+    expect(text).toContain('write to contact@wavespestcontrol.com.\n\nKnow a neighbor fighting the same bugs?');
   });
 
   test('the owner\'s FYI/proof copy shows the referral line a reader would get now: the first form, the amount line, or no line', async () => {
@@ -820,6 +820,6 @@ describe('every surface without a reader strips both tokens', () => {
       expect(part).not.toContain('/referral/');
       expect(part).not.toContain('{{pi-referral');
     }
-    expect(paused.text).toContain('/pest-identifier/\n\nCatch you next time.');
+    expect(paused.text).toContain('write to contact@wavespestcontrol.com.\n\nCatch you next time.');
   });
 });
