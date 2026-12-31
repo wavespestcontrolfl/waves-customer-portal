@@ -1,8 +1,8 @@
 // admin-ui-standard: v1
 // How to talk with a customer about a termite bond: Explain, Offer, Renew and Terms (owner 2026-12-30). One card for the 1, 5 and 10
 // year bonds and the yearly renewal, on the visit and in the SOP library. The home's bond comes from
-// server/services/termite-bond-card.js. What it covers and what ends it are the signed Termite Retreatment Bond Agreement
-// (service_agreement.termite_bond_retreatment): change one, change the other. The office gives every price.
+// server/services/termite-bond-card.js. What it covers and what ends it are the signed termite bond
+// agreement: change one, change the other. Repair, up to $1,000,000, is in it (owner 2026-12-30). The office gives every price.
 import React, { useState } from "react";
 import { formatETDateOnly } from "../../lib/timezone";
 import { Button, Tab, TabList, Tabs } from "../ui";
@@ -17,12 +17,29 @@ const Home = ({ coverage: { kind, years, ends } }) => <RowCard title="This home"
   <OpenRow name="Ends" value={day(ends)} />
 </RowCard>;
 
-const Explain = ({ coverage }) => <>
-  {coverage && <Home coverage={coverage} />}
-  <SheetRows title="Say" lines={["“If covered termites come back while your bond is active, we treat again at no extra charge.”", "“It covers treatment. It does not pay for repairs.”"]} />
-  <Names title="Covered" names={["Subterranean termites, Formosan too", "Treating again where they are"]} />
-  <Names title="Not covered" names={["Any repair, old or new damage", "Drywood termites and other pests"]} />
-</>;
+const TREAT_AGAIN = "“If covered termites come back while your bond is active, we treat again at no charge.”";
+const EXPLAIN = {
+  bond: {
+    say: [TREAT_AGAIN, "“If they cause new damage, we repair it, up to $1,000,000 in total. No deductible.”"],
+    covered: ["Subterranean termites, Formosan and Asian too", "The main building", "Treating again where they are", "Repair of new damage they cause"],
+    notCovered: ["Damage from before the bond", "Drywood termites and other pests", "Detached buildings and belongings", "Damage mainly from water", "Damage from a problem we wrote to them about, not fixed in 60 days"],
+  },
+  // A yearly agreement is not a bond: it stays treatment only.
+  agreement: {
+    say: [TREAT_AGAIN.replace("bond", "agreement"), "“It covers treatment. It does not pay for repairs.”"],
+    covered: ["Subterranean termites, Formosan too", "Treating again where they are"],
+    notCovered: ["Any repair, old or new damage", "Drywood termites and other pests"],
+  },
+};
+const Explain = ({ coverage }) => {
+  const { say, covered, notCovered } = EXPLAIN[coverage?.kind || "bond"];
+  return <>
+    {coverage && <Home coverage={coverage} />}
+    <SheetRows title="Say" lines={say} />
+    <Names title="Covered" names={covered} />
+    <Names title="Not covered" names={notCovered} />
+  </>;
+};
 
 const Offer = () => <>
   <RowCard title="Who"><OpenRow name="A home with our bait stations, and no bond" /></RowCard>
@@ -30,13 +47,13 @@ const Offer = () => <>
     <OpenRow name="1, 5 or 10 years" note="A longer bond costs less each visit" />
     <OpenRow name="Billed with each quarterly station check" />
   </RowCard>
-  <SheetRows title="Say" lines={["“The stations are there to stop termites. The bond means that if they still get in, we treat again at no extra charge.”", "“You can pick 1, 5 or 10 years. Want the office to send you the price?”"]} />
+  <SheetRows title="Say" lines={["“The stations are there to stop termites. The bond means that if they still get in, we treat again and repair new damage, up to $1,000,000 in total.”", "“You can pick 1, 5 or 10 years. Want the office to send you the price?”"]} />
   <RowCard title="What they say">
     <OpenRow name="Yes" note="Tell the office which length. It sends the price and the agreement to sign" />
     <OpenRow name="Too expensive" note="A longer bond costs less each visit" />
     <OpenRow name="Not now" note="Write it in your note" />
   </RowCard>
-  <Names title="Do not" names={["Give a price or a discount", "Promise repairs", "Say they are covered before they sign"]} />
+  <Names title="Do not" names={["Give a price or a discount", "Say they are covered before they sign", "Call it insurance", "Say “full” or “unlimited”"]} />
 </>;
 
 const Renew = () => <>
@@ -55,11 +72,11 @@ const Renew = () => <>
 
 const Terms = () => <>
   <SheetRows title="Can end the bond" lines={["A missed payment", "Leaks or water that are not fixed", "Wood, mulch or debris left against the house", "An addition or new construction", "Digging or landscaping where we treated", "Another company treating the house"]} />
-  <Names title="The customer agrees to" names={["Let us in to inspect and treat", "Fix leaks and problems we point out", "Call us soon if they see termites"]} />
+  <Names title="The customer agrees to" names={["Let us in to inspect, treat and repair", "Fix leaks and problems we point out", "Call us soon if they see termites"]} />
   <RowCard title="Selling the home">
     <OpenRow name="The bond can move to the new owner" note="We inspect again first. There may be a fee" />
   </RowCard>
-  <RowCard title="A question not on this card"><OpenRow name="Call the office" /></RowCard>
+  <RowCard title="Call the office"><OpenRow name="An older bond or a yearly agreement" note="It may not pay for repairs" /><OpenRow name="A question not on this card" /></RowCard>
 </>;
 
 const BODY = { Explain, Offer, Renew, Terms };

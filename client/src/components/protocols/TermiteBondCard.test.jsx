@@ -23,17 +23,29 @@ it("says nothing about a bond when none is on record", () => {
   expect(screen.queryByRole("region", { name: "This home" })).toBeNull();
 });
 
-it("says the bond treats again for free and never pays for repairs", () => {
+it("says the bond treats again for free and repairs new damage up to its limit", () => {
   show("Explain");
-  expect(part("Say").getByText(/we treat again at no extra charge/)).toBeInTheDocument();
-  expect(part("Not covered").getByText("Any repair, old or new damage")).toBeInTheDocument();
+  expect(part("Say").getByText(/we treat again at no charge/)).toBeInTheDocument();
+  expect(part("Say").getByText(/we repair it, up to \$1,000,000 in total/)).toBeInTheDocument();
+  expect(part("Not covered").getByText("Damage from before the bond")).toBeInTheDocument();
   expect(part("Not covered").getByText("Drywood termites and other pests")).toBeInTheDocument();
+});
+
+it("never promises repair on a yearly agreement", () => {
+  show("Explain", { kind: "agreement", years: null, ends: "2027-06-01" });
+  expect(part("Not covered").getByText("Any repair, old or new damage")).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/we repair/);
+});
+
+it("never lets the technician call the bond insurance, full or unlimited", () => {
+  show("Offer");
+  for (const line of ["Call it insurance", "Say “full” or “unlimited”"]) expect(part("Do not").getByText(line)).toBeInTheDocument();
 });
 
 it("leaves the price to the office", () => {
   show("Offer");
   expect(part("Do not").getByText("Give a price or a discount")).toBeInTheDocument();
-  expect(document.body.textContent).not.toMatch(/\$\d/);
+  expect(document.body.textContent.replace("$1,000,000", "")).not.toMatch(/\$\d/);
 });
 
 it("says what the office does with Yes, No and Unsure", () => {
