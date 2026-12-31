@@ -1436,11 +1436,31 @@ suite('a change Claude asks for', () => {
       test.each([
         ['is not among the choices', { choices: ['Dots', 'Lines'] }],
         ['would be about money this time', { ask: 'Which refund goes first?' }],
+        ['would be about pay', { ask: 'Which overtime chart goes first?' }],
         ['would be about a customer, in what the chat found', { answer: 'The customer saw both.' }],
         ['would be about a chemical, in a choice', { choices: ['Bars', 'Chemicals'] }],
       ])('he is asked when his kept answer %s', async (_what, more) => {
         await says((await ask()).id, 'Bars');
         expect(await shown((await ask(more)).id)).toBeTruthy();
+      });
+
+      test('a Yes is never kept, and a tap sent twice does not bring back one he removed', async () => {
+        await says((await ask({ ask: 'Bars first?', choices: ['Yes', 'No'] })).id, 'Yes');
+        expect(await kept()).toEqual([]);
+        const { id } = await ask();
+        const tap = { words: 'Bars', answered_at: (await shown(id)).answered_at, next_time: true };
+        const twice = () => send('POST', `/api/admin/agents/checks/${id}/answer`, staff(), tap);
+        expect((await twice()).status).toBe(200);
+        await db('owner_saved_answers').where({ technician_id: owner }).del();
+        expect((await twice()).status).toBe(200);
+        expect(await kept()).toEqual([]);
+      });
+
+      test('another chat reads which question his kept answer was for', async () => {
+        await says((await ask()).id, 'Bars');
+        const again = await ask({ ask: 'Which chart is on top?' });
+        const { ownerAnswered } = (await use('list_checks', {})).data;
+        expect(ownerAnswered.find(({ id }) => id === again.id).owner_answer).toBe('Bars (his answer before, to: Which chart goes first?)');
       });
 
       test('a forged switch keeps nothing that is always his, and an old answer runs out', async () => {

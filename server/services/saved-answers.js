@@ -9,6 +9,7 @@
  * words, because those can mean something else beside another question. An answer runs out after 90 days, and he can remove it.
  */
 const db = require('../models/db');
+const { MAYBE_PAY } = require('./claude-done');
 
 const TOPIC = /^[a-z]+(?:-[a-z]+){1,6}$/;
 const MAX_TOPIC = 60;
@@ -26,12 +27,14 @@ const ALWAYS_HIS = new RegExp(`[$%@]|\\d{4,}|\\b(?:${[
   'rules?', 'allow\\w*', 'always', 'never',
 ].join('|')})\\b`, 'i');
 
+// Yes and No mean something only beside their own question.
+const BARE = /^(?:yes|no)\b/i;
 const topicOf = (topic) => (typeof topic === 'string' && topic.length <= MAX_TOPIC && TOPIC.test(topic) ? topic : null);
 
 /** Whether this question's answer may be kept: it has a topic and choices, and nothing in it is always his. */
 function canKeep({ topic, ask, what, answer, choices }) {
-  if (!topicOf(topic) || !choices?.length) return false;
-  return ![topic.replace(/-/g, ' '), ask, what, answer, ...choices].some((words) => ALWAYS_HIS.test(String(words || '')));
+  if (!topicOf(topic) || !choices?.length || choices.some((choice) => BARE.test(choice))) return false;
+  return ![topic.replace(/-/g, ' '), ask, what, answer, ...choices].some((words) => ALWAYS_HIS.test(String(words || '')) || MAYBE_PAY.test(String(words || '')));
 }
 
 /** Keeps the answer he picked. One for each topic: his newest counts. */
@@ -45,9 +48,9 @@ async function keep(conn, technicianId, check, picked) {
 const fresh = (q) => q.whereRaw(`saved_at > now() - interval '${DAYS} days'`);
 
 /** What he said last time, when it answers this question too, or null: then he is asked. */
-async function use(technicianId, check) {
+async function use(conn, technicianId, check) {
   if (!canKeep(check)) return null;
-  const [saved] = await db('owner_saved_answers').where({ technician_id: technicianId, topic: check.topic }).whereIn('answer', check.choices).where(fresh)
+  const [saved] = await conn('owner_saved_answers').where({ technician_id: technicianId, topic: check.topic }).whereIn('answer', check.choices).where(fresh)
     .update({ used: db.raw('used + 1'), used_at: new Date() }).returning(['ask', 'answer', 'saved_at']);
   return saved || null;
 }

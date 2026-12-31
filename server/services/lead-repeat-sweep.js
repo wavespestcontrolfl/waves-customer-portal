@@ -271,6 +271,7 @@ async function fileRepeat(database, { lead, root, by = PERFORMED_BY, also = null
       await bridgeLeadFunnelStage(lead.id, 'duplicate', database);
     } catch (err) {
       logger.warn(`[lead-repeat-sweep] funnel bridge failed for lead ${lead.id} (status kept): ${errorLabel(err)}`);
+      return { ...outcome, bridged: false };
     }
   }
   return outcome;

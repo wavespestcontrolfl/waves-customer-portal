@@ -80,12 +80,16 @@ async function ownerAnswers(technicianId, id, shown, words, nextTime) {
   const said = text(words, MAX_WORDS);
   const seen = new Date(shown || NaN);
   if (!UUID.test(String(id)) || !said || Number.isNaN(seen.getTime())) return false;
-  const [check] = await open(db).where({ id, technician_id: technicianId, needs_you: true, answered_at: seen }).whereNotNull('answer')
-    .whereRaw('NOT (job IS NOT NULL AND (claimed_at IS NULL OR ask IS NULL))') // no session asked, so none reads an answer
-    .where((q) => q.whereRaw(`NOT ${HE_ANSWERED}`).orWhere({ owner_answer: said }))
-    .update({ owner_answer: said, owner_answered_at: db.raw(`CASE WHEN ${HE_ANSWERED} THEN owner_answered_at ELSE ? END`, [new Date()]) }).returning(FIELDS);
-  if (check && nextTime === true) await SavedAnswers.keep(db, technicianId, check, said);
-  return Boolean(check);
+  return db.transaction(async (trx) => {
+    const check = await open(trx).where({ id, technician_id: technicianId, needs_you: true, answered_at: seen }).whereNotNull('answer')
+      .whereRaw('NOT (job IS NOT NULL AND (claimed_at IS NULL OR ask IS NULL))') // no session asked, so none reads an answer
+      .forUpdate().first(...FIELDS, db.raw(`${HE_ANSWERED} AS he_answered`));
+    if (!check || check.he_answered) return Boolean(check) && check.owner_answer === said;
+    await trx('agent_checks').where({ id }).update({ owner_answer: said, owner_answered_at: new Date() });
+    // Only with the answer itself: a tap sent twice must not bring back one he removed since.
+    if (nextTime === true) await SavedAnswers.keep(trx, technicianId, check, said);
+    return true;
+  });
 }
 
 /** The late ones for the Morning Ops email, or null. */
@@ -118,11 +122,13 @@ function questionOf(needsYou, ask, choices = [], topic = null) {
   return line && picks.every(Boolean) && (!topic || SavedAnswers.topicOf(topic)) ? { ask: line, choices: picks.length ? JSON.stringify(picks) : null, topic } : null;
 }
 
-/** He answered this topic before and said to use it again: the check has his answer and he is not asked. */
-async function usesBefore(actor, { id, answered_at: at }, { ask, answer: said, saved_at: when }, bell) {
+/** He answered this topic before and said to use it again: the check has his answer, with the question it was for, and he is not asked. */
+async function usesBefore(trx, actor, check) {
+  const before = await SavedAnswers.use(trx, actor.id, check);
+  if (!before) return null;
+  const { ask, answer: said, saved_at: when } = before;
   const usedAt = new Date();
-  await db('agent_checks').where({ id, answered_at: at }).update({ owner_answer: said, owner_answered_at: usedAt });
-  await bell.settle(actor.id);
+  await trx('agent_checks').where({ id: check.id }).update({ owner_answer: `${said} (his answer before, to: ${ask})`, owner_answered_at: usedAt });
   return { saved: true, owner_answer: said, owner_answered_at: usedAt, he_was_asked: ask, he_answered_at: when,
     next: 'He answered this topic before and said to use it again, so he was not asked. If he_was_asked is not the same question, call answer_check again without topic. Else do what it means, then save the result with answer_check. Give owner_answered_at both ways. It approves nothing: a change still needs its own card.' };
 }
@@ -136,17 +142,18 @@ async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask
   // What he said stays until a chat that read it reports back, and a chat that read an older answer changes nothing.
   const saw = read === undefined ? null : exactTime(read);
   if (read !== undefined && !saw) return wrong('owner_answered_at must be as list_checks has it.');
-  const [saved] = await db('agent_checks').where({ id, technician_id: actor.id })
-    .where((q) => (saw ? q.where({ owner_answered_at: saw }).whereRaw(HE_ANSWERED) : q.whereRaw(`${HE_ANSWERED} IS NOT TRUE`)))
-    .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_ANSWERED))
-    .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question }).returning(FIELDS);
+  const { saved, before } = await db.transaction(async (trx) => {
+    const [row] = await trx('agent_checks').where({ id, technician_id: actor.id })
+      .where((q) => (saw ? q.where({ owner_answered_at: saw }).whereRaw(HE_ANSWERED) : q.whereRaw(`${HE_ANSWERED} IS NOT TRUE`)))
+      .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_ANSWERED))
+      .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question }).returning(FIELDS);
+    return { saved: row, before: row && await usesBefore(trx, actor, row) };
+  });
   if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks: if he answered it, give his owner_answered_at too. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
   // Loaded here: the bell reads this file to know what still waits.
   const bell = require('./intelligence-bar/approvals-bell');
-  const before = await SavedAnswers.use(actor.id, saved);
-  if (before) return usesBefore(actor, saved, before, bell);
-  await (needsYou ? bell.ring(actor.id, `${id}:${Date.now()}`) : bell.settle(actor.id));
-  return { saved: true, next: needsYou ? 'He answers it in the portal under Agents. list_checks then shows owner_answer.' : 'The owner reads it in the portal under Agents.' };
+  await (needsYou && !before ? bell.ring(actor.id, `${id}:${Date.now()}`) : bell.settle(actor.id));
+  return before || { saved: true, next: needsYou ? 'He answers it in the portal under Agents. list_checks then shows owner_answer.' : 'The owner reads it in the portal under Agents.' };
 }
 
 /** One page of everything a chat may have to act on, with `more` while another page follows. */
