@@ -101,6 +101,7 @@ async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
     const now = await movableJobs(trx, req, id);
     if (stampOf(now) !== stamp) throw changed();
     const results = [];
+    // Linked jobs never clash with each other: two may share an hour.
     for (const { job, window, options } of plans) {
       results.push(await require('./rebooker').reschedule(job.id, date, window, reason, 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, skipCallFollowUpShift: true, trx }));
     }
@@ -133,13 +134,15 @@ async function tellCustomer(plans, date) {
   // Only a reminder still at this move's landing: a newer move's is not ours to arm.
   const ours = (guard) => landings.some((at) => same(at.scheduledServiceId, guard.scheduledServiceId) && at.appointmentTime.getTime() === new Date(guard.appointmentTime).getTime());
   const outcomes = [];
+  const recipients = (one) => require('./appointment-reminders').cancellationRecipientKey(one, ...MOVED_TEXT);
   try {
     for (const ids of await textGroups(plans.map(({ job }) => job), MOVED_TEXT)) {
       const [lead, ...others] = plans.filter(({ job }) => ids.includes(job.id)).sort((a, b) => a.window.start.localeCompare(b.window.start));
+      const told = await recipients(lead.job.id);
       const together = {
         ...(others.length ? { label: await labelOf(ids) } : {}),
         others: await Promise.all(others.map(async ({ job, window }) => ({ id: job.id, start: window.start, label: await labelOf([job.id]) }))),
-        sameRecipients: async () => (await textGroups(plans.map(({ job }) => job).filter((job) => ids.includes(job.id)), MOVED_TEXT)).length === 1,
+        sameRecipients: async () => (await Promise.all(ids.map(recipients))).every((key) => key === told),
       };
       const outcome = await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
         previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: lead.plan.customerAskedTime, together,

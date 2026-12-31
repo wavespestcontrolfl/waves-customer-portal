@@ -21,7 +21,7 @@ export function onlyLabel(verb, { jobs }, serviceId) {
 
 // The jobs linked with this visit that may go with it (`path`: cancel-together or move-together). `checking` until the server
 // answered: nothing is saved before the window can say there is another job. `recheck` after a refusal. `moved`: the opened job is no
-// longer where this window shows it. `hold`: either one, so a move window saves nothing.
+// longer where this window shows it, or the jobs are no longer linked. `hold`: either one, so a move window saves nothing.
 export function useLinkedJobs(serviceId, path) {
   const [turn, setTurn] = useState(0);
   const [found, setFound] = useState({ checking: true });
@@ -35,7 +35,7 @@ export function useLinkedJobs(serviceId, path) {
         if (!live) return;
         const at = together && `${together.day} ${together.jobs.find((job) => job.id === serviceId)?.start}`;
         shownAt.current ||= at;
-        setFound({ together, moved: Boolean(at) && at !== shownAt.current });
+        setFound({ together, moved: at !== shownAt.current });
       }, () => { if (live) setFound({ failed: true }); });
     return () => { live = false; };
   }, [serviceId, path, turn]);
@@ -63,8 +63,8 @@ export function LinkedMoveLines({ linked, serviceId, newDay }) {
       </div>
     );
   }
+  if (linked?.moved) return <p role="alert" className="text-14 text-ink-primary">These jobs changed. Close this and open it again.</p>;
   if (!linked?.together) return null;
-  if (linked.moved) return <p role="alert" className="text-14 text-ink-primary">This visit moved. Close this and open it again.</p>;
   const { jobs } = linked.together;
   const others = jobs.filter((job) => job.id !== serviceId).map((job) => [job.service, startOf(job)].filter(Boolean).join(', '));
   return (

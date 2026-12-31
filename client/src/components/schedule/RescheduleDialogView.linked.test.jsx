@@ -58,6 +58,10 @@ it('stops when the visit itself is no longer where the window shows it, not when
   act(() => result.current.refused({ code: 'jobs_changed' }));
   await waitFor(() => expect(result.current.moved).toBe(true));
   render(<RescheduleDialogView {...base} linked={result.current} />);
-  expect(screen.getByRole('alert')).toHaveTextContent('This visit moved. Close this and open it again.');
+  expect(screen.getByRole('alert')).toHaveTextContent('These jobs changed. Close this and open it again.');
   expect(screen.getByRole('button', { name: 'Move both' })).toBeDisabled();
+  adminFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ together: null }) });
+  act(() => result.current.refused({ code: 'jobs_changed' }));
+  await waitFor(() => expect(result.current.together).toBeNull());
+  expect(result.current.hold).toBe(true);
 });

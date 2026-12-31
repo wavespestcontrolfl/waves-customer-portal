@@ -1786,6 +1786,8 @@ const REGISTRY = {
         if (linked.eligible === false) return linked;
         const allowed = await contactSlotStillAuthorized({ ...meta, scheduled_service_id: slot.scheduled_service_id }, 'notice-contact');
         if (allowed.eligible === false) return allowed;
+        const key = await require('../appointment-reminders').cancellationRecipientKey(slot.scheduled_service_id, 'appointment_rescheduled', meta.replay_purpose);
+        if (key.startsWith('off:')) return { eligible: false, reason: 'texts-off' };
       }
       const contact = await contactSlotStillAuthorized(meta, 'notice-contact');
       if (contact.eligible === false || meta.promise_level !== 'day') return contact;

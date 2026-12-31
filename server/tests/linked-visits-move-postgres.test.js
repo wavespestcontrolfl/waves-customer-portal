@@ -278,10 +278,13 @@ postgres('moving linked jobs together', () => {
 
   test('a home whose texts were switched off while the text was on its way stops the shared text', async () => {
     const reminders = require('../services/appointment-reminders');
-    let asked = 0;
-    const key = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => { asked += 1; return asked > 2 && id === pest.id ? `off:${id}` : 'phone'; });
-    expect(await moveBoth({ newDate: day })).toMatchObject({ status: 200, body: { notificationSent: false } });
-    key.mockRestore();
+    // Pest's home alone, then both homes at once: neither time does the old number get it.
+    for (const now of [(id) => (id === pest.id ? `off:${id}` : 'phone'), () => 'new phone']) {
+      let asked = 0;
+      const key = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => { asked += 1; return asked > 3 ? now(id) : 'phone'; });
+      expect(await moveBoth({ newDate: day })).toMatchObject({ status: 200, body: { notificationSent: false } });
+      key.mockRestore();
+    }
     expect(mockTexts).toHaveLength(0);
     expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([false, false]);
   });
@@ -328,6 +331,11 @@ postgres('moving linked jobs together', () => {
     delete process.env.GATE_ADMIN_ARRIVAL_WINDOWS;
   });
 
+  test('linked jobs that share an hour bring no overlap warning about each other', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '08:00', window_end: '09:00' });
+    expect((await moveBoth()).body.warnings).toEqual([]);
+  });
+
   test('a follow-up booked off one of them stays, and staff are told', async () => {
     const later = etDateString(addETDays(new Date(), 15));
     const follow = await visit('Pest Control Follow-Up', '09:00', { scheduled_date: later, status: 'pending', parent_service_id: pest.id, source_action: 'ai_call_pipeline_followup', customer_confirmed: false });
@@ -353,6 +361,8 @@ postgres('moving linked jobs together', () => {
     const held = { scheduled_service_id: lawn.id, slot_scheduled_date: day, slot_window_start: '13:00', customer_id: customerId, to_phone: '+19415550124', replay_purpose: 'appointment_confirmation', ...metadata.linked_replay };
     expect(held.linked_scheduled_service_ids).toEqual([lawn.id, pest.id]);
     expect((await recheckDeferredReplay('appointment_notice_contact_deferred', held)).reason).not.toBe('slot-moved');
+    await trx('notification_prefs').insert({ customer_id: customerId, appointment_confirmation: false }).onConflict('customer_id').merge();
+    expect(await recheckDeferredReplay('appointment_notice_contact_deferred', held)).toMatchObject({ eligible: false, reason: 'texts-off' });
     await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '16:00', window_end: '17:00' });
     expect(await recheckDeferredReplay('appointment_notice_contact_deferred', held)).toMatchObject({ eligible: false, reason: 'slot-moved' });
   });
