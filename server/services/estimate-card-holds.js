@@ -1836,7 +1836,8 @@ async function handleCardHoldCancellation({ scheduledServiceId, serviceStart = n
     }
     return parkResult;
   }
-  if (waiveFee) {
+  // Waived, or cancelled together with a job that carries the one fee for both (owner 2026-12-30).
+  if (await require('./linked-visits-cancel').noFeeOn(scheduledServiceId, waiveFee)) {
     if (isParkOnCancelEnabled()) {
       return parkCardHold({ hold, scheduledServiceId, reason: 'waived_cancel_park' });
     }
