@@ -1974,8 +1974,9 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
     },
     stillThere: async () => {
       if (!jobs.length) return true;
-      const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', ['pending', 'confirmed']).select('id', 'scheduled_date', 'window_start');
-      return jobs.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start))
+      const all = [{ id: leadId, start: leadStart }, ...jobs];
+      const rows = await db('scheduled_services').whereIn('id', all.map((job) => job.id)).whereIn('status', ['pending', 'confirmed']).select('id', 'scheduled_date', 'window_start');
+      return all.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start))
         && together.sameRecipients(); // contacts can change while the text is on its way
     },
     // One that starts after the lead's two-hour window still gets its day-before reminder: this text did not give its hour.

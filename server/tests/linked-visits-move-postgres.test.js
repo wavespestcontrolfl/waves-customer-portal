@@ -395,6 +395,24 @@ postgres('moving linked jobs together', () => {
     audit.mockRestore();
   });
 
+  test('a reminder that would not move is tried again, then staff are told', async () => {
+    const sync = jest.spyOn(require('../routes/admin-dispatch'), 'syncRescheduleReminder').mockImplementation(async (id) => id !== pest.id);
+    const done = await moveBoth();
+    expect(sync.mock.calls.filter(([id]) => id === pest.id)).toHaveLength(2);
+    expect(done.body.warnings).toEqual(['The reminder for Pest Control may still give the old time. Tell the customer the new one.']);
+    sync.mockRestore();
+  });
+
+  test('the first job sent back for a new time while the text was on its way stops the text', async () => {
+    const reminders = require('../services/appointment-reminders');
+    const real = reminders.cancellationRecipientKey;
+    let asked = 0;
+    const key = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (...args) => { asked += 1; if (asked === 3) await trx('scheduled_services').where({ id: lawn.id }).update({ status: 'rescheduled' }); return real(...args); });
+    expect((await moveBoth({ newDate: day })).body.notificationSent).toBe(false);
+    key.mockRestore();
+    expect(mockTexts).toHaveLength(0);
+  });
+
   test('a reminder that already names both jobs does not name one twice', async () => {
     await trx('appointment_reminders').where({ scheduled_service_id: lawn.id }).update({ service_type: 'Lawn Care & Pest Control' });
     await moveBoth({ newDate: day });

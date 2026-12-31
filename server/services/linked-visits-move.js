@@ -23,7 +23,7 @@ const minutes = (value) => Number(clock(value).slice(0, 2)) * 60 + Number(clock(
 const refuse = (code, message) => Object.assign(new Error(message), { code, statusCode: 409 });
 const changed = () => refuse('jobs_changed', 'These jobs changed. Check the list and try again.');
 const NO_FIT = 'That time does not fit all of these jobs. Nothing moved.';
-const stampOf = (jobs) => jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), clock(j.window_start), clock(j.window_end), j.technician_id, j.service_type, j.restorations].join('|')).join(';');
+const stampOf = (jobs) => jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), clock(j.window_start), clock(j.window_end), j.technician_id, j.service_type, j.customer_asked_time === true, j.restorations].join('|')).join(';');
 const dispatch = () => require('../routes/admin-dispatch');
 
 async function movableJobs(conn, req, id) {
@@ -134,8 +134,8 @@ async function labelOf(ids) {
 }
 
 // One moved text for each group of jobs that texts the same people, about its first arrival. The first problem is shown. A job
-// nobody was told about gets its reminders armed again, unless it moved since. `asked`: the customer asked for the opened job's time.
-async function tellCustomer(plans, date, asked) {
+// nobody was told about gets its reminders armed again, unless it moved since.
+async function tellCustomer(plans, date) {
   const { sendRescheduleNoticeForVisit } = require('../routes/admin-schedule');
   const untold = new Set(plans.map(({ job }) => job.id));
   const landings = plans.map(({ job, window }) => ({ scheduledServiceId: job.id, appointmentTime: parseETDateTime(`${date}T${window.start}`) }));
@@ -155,7 +155,7 @@ async function tellCustomer(plans, date, asked) {
         sameRecipients: async () => (await Promise.all(ids.map(recipients))).every((key) => key === told),
       };
       const outcome = await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
-        previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: asked, together,
+        previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: [lead, ...others].some(({ plan }) => plan.customerAskedTime === true), together,
       });
       outcomes.push(outcome);
       if (outcome.sent) ids.forEach((one) => untold.delete(one));
@@ -197,16 +197,19 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
   const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin' }));
   // Saved by now: nothing below may answer that the jobs did not move.
   const current = [];
+  const left = [];
   for (const [i, { job, window, plan }] of plans.entries()) {
     await quietly('follow-through', job.id, results[i].postCommit);
     const expectSchedule = { date: newDate, windowStart: window.start };
-    const synced = await quietly('reminder', job.id, () => dispatch().syncRescheduleReminder(job.id, newDate, window, { willNotify: notify, expectSchedule }));
+    const sync = () => quietly('reminder', job.id, () => dispatch().syncRescheduleReminder(job.id, newDate, window, { willNotify: notify, expectSchedule }));
+    const synced = await sync() || await sync();
+    if (!synced) left.push(`The reminder for ${job.service_type} may still give the old time. Tell the customer the new one.`);
     if (synced !== 'stale') current.push(plans[i]); // moved again since: that move tells the customer
     await quietly('shared hour', job.id, () => dispatch().recordBadPairOverrideIfNeeded({ req, serviceId: job.id, newDate, newWindow: window, technicianId: job.technician_id }));
     await quietly('board', job.id, () => dispatch().broadcastVisitMove({ result: {}, serviceId: job.id, actor: req, qualityDates: plan.qualityDates }));
   }
-  const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate, plans.find(({ job }) => same(job.id, id)).plan.customerAskedTime)) || { sent: false, error: 'The text could not be sent.' });
-  const left = await quietly('follow-ups', id, () => followUpsLeft(jobs, newDate)) || [];
+  const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate)) || { sent: false, error: 'The text could not be sent.' });
+  left.push(...await quietly('follow-ups', id, () => followUpsLeft(jobs, newDate)) || []);
   return {
     ids: jobs.map((job) => job.id), warnings: [...new Set([...results.flatMap((r) => r.warnings || []), ...left])],
     ...(notice ? { notificationSent: notice.sent, notificationError: notice.error } : {}),
