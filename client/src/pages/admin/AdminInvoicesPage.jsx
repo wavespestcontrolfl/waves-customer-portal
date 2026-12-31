@@ -2424,7 +2424,7 @@ function InvoiceList({
                           <div className="mt-1 text-ui-body text-ink-secondary">
                             #{inv.invoice_number}
                           </div>
-                          {isAdminUser && invoicePaidSoFar(inv) > 0 && (
+                          {invoicePaidSoFar(inv) > 0 && (
                             <div
                               data-testid="invoice-row-part-payment"
                               className="mt-1 text-ui-body text-ink-secondary"
@@ -2478,8 +2478,7 @@ function InvoiceList({
                         <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />
                         {canCollect && inv.status !== "draft" && (
                           <FollowupPanel
-                            invoiceId={inv.id}
-                            controlsFor={reminderControlsFor(isAdminUser, payerActions)}
+                            invoiceId={inv.id} controlsFor={reminderControlsFor(isAdminUser, payerActions)}
                             showToast={showToast}
                           />
                         )}
