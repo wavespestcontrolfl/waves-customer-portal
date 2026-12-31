@@ -208,7 +208,7 @@ postgres('a photo of a check', () => {
   });
 
   it('a photo payment that does not name its amount, its check number and the visit checkout is refused', async () => {
-    for (const missing of [{ checkoutTender: false }, { totalSeen: undefined }, { reference: '' }, { reference: undefined }, { method: 'cash' }]) {
+    for (const missing of [{ checkoutTender: false }, { totalSeen: undefined }, { reference: '' }, { reference: undefined }, { reference: 2187 }, { reference: ['2187'] }, { method: 'cash' }]) {
       expect([missing, (await record({ holdReceipt: true, ...missing })).status]).toEqual([missing, 400]);
     }
     expect(await status()).toBe('viewed');

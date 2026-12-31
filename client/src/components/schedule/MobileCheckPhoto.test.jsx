@@ -113,16 +113,6 @@ describe('a photo of the check', () => {
     expect(onRecorded).not.toHaveBeenCalled();
   });
 
-  it('an Undo refused because its receipt is going out leaves the payment standing', async () => {
-    answers['POST undo-payment'] = { error: 'The receipt is going out right now.', code: 'receipt_sending', status: 409 };
-    answers['GET inv-1'] = PAID.invoice;
-    await snap();
-    fireEvent.click(await screen.findByText('Undo'));
-    expect(await screen.findByText(/receipt is going out/)).toBeInTheDocument();
-    fireEvent.click(await screen.findByText('Done'));
-    expect(onRecorded).toHaveBeenCalled();
-  });
-
   it('a retake that fails leaves no number from the last photo', async () => {
     answers['POST check-photo'] = { number: '2187', amountCents: 5900 };
     await snap();
@@ -132,6 +122,20 @@ describe('a photo of the check', () => {
     await screen.findByText('Not now');
     expect(screen.getByRole('textbox', { name: 'Check number' })).toHaveValue('');
     expect(screen.getByText('Record payment').closest('button')).toBeDisabled();
+  });
+
+  it('an Undo nobody can confirm is not tried again after the minute', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await snap();
+      const undo = await screen.findByText('Undo');
+      fetch.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
+      fireEvent.click(undo);
+      expect(await screen.findByText('Try Undo again')).toBeInTheDocument();
+      await act(async () => { vi.advanceTimersByTime(60000); });
+      expect(screen.queryByText('Try Undo again')).toBeNull();
+      expect(screen.getByText('Undo not confirmed')).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
   });
 
   it('an Undo nobody can confirm can be left, and reports no payment', async () => {

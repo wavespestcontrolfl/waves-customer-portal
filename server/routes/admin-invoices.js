@@ -3189,7 +3189,7 @@ async function photoUndoOf(req, settledPaymentId) {
   const undo = await describeManualPaymentUndo(req.params.id).catch(() => null);
   return undo?.eligible && undo.payment.id === settledPaymentId ? { paymentId: settledPaymentId } : {};
 }
-const photoCheckOf = (body) => checkPhotoLive() && body.checkoutTender === true && body.method === 'check' && /^\d{1,10}$/.test(body.reference);
+const photoCheckOf = (body) => checkPhotoLive() && body.checkoutTender === true && body.method === 'check' && typeof body.reference === 'string' && /^\d{1,10}$/.test(body.reference);
 function checkoutTenderOf(req) {
   const { checkoutTender, method } = req.body || {};
   const totalSeenCents = seenCentsOf(req.body);

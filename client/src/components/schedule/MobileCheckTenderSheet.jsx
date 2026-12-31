@@ -15,8 +15,6 @@ import { tenderProblem } from './tenderProblem';
 
 // The server keeps the receipt back this long.
 const UNDO_MS = 60 * 1000;
-// The server's only refusals that come after it found the very payment this sheet recorded: that payment stands.
-const PAYMENT_STANDS = ['receipt_sending', 'check_deposit_linked'];
 
 function useCheckPhotoOffer(invoiceId) {
   const [offered, setOffered] = useState(false);
@@ -83,7 +81,7 @@ function Recorded({ recorded, unsure, amountText, busy, onDone, onUndo }) {
         <div role="status" className="visit-sheet-panel p-4 text-center text-16">No receipt went out for this payment.</div>
       )}
       {!unsure && <Button density="touch" className="w-full !min-h-12" disabled={!!busy} onClick={onDone}>Done</Button>}
-      {recorded.undoId && (unsure || !late) && (
+      {recorded.undoId && !late && (
         <Button density="touch" variant="ghost" className="visit-sheet-panel w-full !min-h-12" disabled={!!busy} onClick={onUndo}>
           {busy === 'undo' ? 'Undoing…' : unsure ? 'Try Undo again' : 'Undo'}
         </Button>
@@ -149,10 +147,7 @@ export default function MobileCheckTenderSheet({
       await undoCheck(invoiceId, recorded.undoId);
     } catch (e) {
       setUnsure(true);
-      if (await ifPaid(invoiceId)) {
-        if (PAYMENT_STANDS.includes(e.code)) setUnsure(false); // anything else = not known
-        throw e;
-      }
+      if (await ifPaid(invoiceId)) throw e; // paid does not prove it is still this check, so it stays not confirmed
     }
     startOver();
   });
