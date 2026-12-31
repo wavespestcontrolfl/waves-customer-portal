@@ -2,8 +2,10 @@
 // the swap runs on the migrated PostgreSQL database in a transaction that is rolled back (skips without DATABASE_URL).
 const knexLib = require('knex');
 const migration = require('../models/migrations/20261231150000_termite_bond_covers_repair');
+const outline = require('../models/migrations/20261231151000_termite_bond_repair_outline');
 
-const { OUTLINE_KEY, OUTLINE_FROM, OUTLINE_TO, BOND_KEY, NAME, BODY, REPLACES, fingerprint } = migration._copy;
+const { OUTLINE_KEY, OUTLINE_FROM, OUTLINE_TO } = outline._copy;
+const { BOND_KEY, NAME, BODY, REPLACES, fingerprint } = migration._copy;
 const bold = BODY.split('\n').filter((line) => /^\*\*.+\*\*$/.test(line)).map((line) => line.slice(2, -2));
 
 describe('the bond says what Florida asks a termite contract to say', () => {
@@ -63,7 +65,10 @@ describe('the bond says what Florida asks a termite contract to say', () => {
   test('a bond the office edited stops the deploy: the estimate page would promise what the agreement does not', async () => {
     const old = await asBefore();
     await trx('document_template_versions').where({ id: old.id }).update({ body: `${old.body} Office line.` });
-    await expect(migration.up(trx)).rejects.toThrow(/not the text this replaces/);
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await migration.up(trx);
+    console.warn.mockRestore();
+    await expect(outline.up(trx)).rejects.toThrow(/does not say it covers repair/);
     expect((await live()).version.id).toBe(old.id);
   });
 
@@ -71,7 +76,7 @@ describe('the bond says what Florida asks a termite contract to say', () => {
     const template = await trx('document_templates').where({ template_key: OUTLINE_KEY }).first();
     const old = await trx('document_template_versions').where({ template_id: template.id }).whereRaw('position(? in body) > 0', [OUTLINE_FROM]).first();
     await trx('document_templates').where({ id: template.id }).update({ active_version_id: old.id });
-    await migration.up(trx);
+    await outline.up(trx);
     const { active_version_id: id } = await trx('document_templates').where({ id: template.id }).first();
     expect(await trx('document_template_versions').where({ id }).first()).toMatchObject({ body: old.body.replace(OUTLINE_FROM, () => OUTLINE_TO), title: old.title });
     expect(await trx('document_template_versions').where({ id: old.id }).first()).toMatchObject({ body: old.body });

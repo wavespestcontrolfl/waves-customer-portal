@@ -11,8 +11,8 @@
  * repair and retreatment, and that limits apply; bold headings) and Rule 5E-14.105 (species, structures, the price of
  * repairs, inspect in 30 days, treat in 90, and when a limit may be used to refuse a claim).
  *
- * The new text is published as a new version only over the exact text it replaces; an edited bond stops the deploy. The
- * bait-station outline, which said a bond never repairs, gets the matching sentence. Signed and open copies keep theirs.
+ * The new text is published as a new version only over the exact text it replaces. An edited bond is left alone and
+ * logged. Signed and open copies froze their own text.
  *
  * down(): documented no-op (owner rule 2026-08-09): version rows are history and the active pointer is an
  * admin-editable value. Publish the earlier version from the document library.
@@ -95,44 +95,31 @@ By signing, you confirm that you reviewed this agreement, understand that it cov
 
 const fingerprint = (body) => crypto.createHash('sha256').update(String(body).replace(/\s+/g, ' ').trim()).digest('hex');
 
-const OUTLINE_KEY = 'treatment_outline.termite_bait';
-const OUTLINE_FROM = 'Retreatment coverage applies ONLY when a separate written termite retreatment bond is purchased and kept active. Even with an active retreatment bond, coverage is retreatment only — no repair of existing or future termite or structural damage.';
-const OUTLINE_TO = 'Retreatment and repair coverage apply ONLY when a separate written termite bond is purchased and kept active. A new bond covers retreatment and repair of new subterranean termite damage, up to $1,000,000 in total, with the limits and conditions in the signed bond agreement. It does not cover damage that was there before the bond. A bond signed earlier follows its own terms.';
-
-async function liveVersion(knex, key) {
-  const template = await knex('document_templates').where({ template_key: key }).forUpdate().first();
-  return knex('document_template_versions').where({ id: template?.active_version_id ?? null }).first();
-}
-
-/** Publishes the live version again with these changes. The earlier version stays for the copies made from it. */
-async function publish(knex, live, changes, templateChanges = {}) {
-  const { max } = await knex('document_template_versions').where({ template_id: live.template_id }).max('version_number as max').first();
+exports.up = async function up(knex) {
+  const template = await knex('document_templates').where({ template_key: BOND_KEY }).forUpdate().first();
+  const live = await knex('document_template_versions').where({ id: template?.active_version_id ?? null }).first();
+  if (fingerprint(live?.body) !== REPLACES) {
+    console.warn(`[${TAG}] ${BOND_KEY} is not the text this replaces; left as it is. Publish the repair wording from the document library.`);
+    return;
+  }
+  const { max } = await knex('document_template_versions').where({ template_id: template.id }).max('version_number as max').first();
   const [next] = await knex('document_template_versions').insert({
-    template_id: live.template_id,
+    template_id: template.id,
     version_number: Number(max) + 1,
-    title: live.title,
+    title: NAME,
+    body: BODY,
     signer_disclosure: live.signer_disclosure,
     variables: JSON.stringify(live.variables),
     required_fields: JSON.stringify(live.required_fields),
     published_at: knex.fn.now(),
-    ...changes,
-  }).returning('id');
-  await knex('document_templates').where({ id: live.template_id }).update({ active_version_id: next.id, updated_at: knex.fn.now(), ...templateChanges });
-}
-
-exports.up = async function up(knex) {
-  const bond = await liveVersion(knex, BOND_KEY);
-  if (bond?.body !== BODY) {
-    // The estimate page promises repair as soon as this deploys, so a bond that would not say it stops the deploy.
-    if (fingerprint(bond?.body) !== REPLACES) throw new Error(`[${TAG}] ${BOND_KEY} is not the text this replaces. Merge the office's edit into the repair wording first.`);
-    await publish(knex, bond, { title: NAME, body: BODY }, { name: NAME, description: DESCRIPTION, tags: JSON.stringify(TAGS) });
-  }
-  const outline = await liveVersion(knex, OUTLINE_KEY);
-  if (outline?.body.includes(OUTLINE_FROM)) await publish(knex, outline, { body: outline.body.replace(OUTLINE_FROM, () => OUTLINE_TO) });
+  }).returning('*');
+  await knex('document_templates').where({ id: template.id }).update({
+    active_version_id: next.id, name: NAME, description: DESCRIPTION, tags: JSON.stringify(TAGS), updated_at: knex.fn.now(),
+  });
 };
 
 exports.down = async function down() {
   // Documented no-op: see the header.
 };
 
-exports._copy = { OUTLINE_KEY, OUTLINE_FROM, OUTLINE_TO, BOND_KEY, NAME, BODY, REPLACES, fingerprint };
+exports._copy = { BOND_KEY, NAME, BODY, REPLACES, fingerprint };
