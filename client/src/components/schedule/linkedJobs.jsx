@@ -1,0 +1,75 @@
+// admin-ui-standard: v1
+// Jobs linked with a visit that day (owner 2026-12-30): two equal buttons, all of them or only this one, no default. One home
+// for what the cancel window and the move windows share, office and technician alike.
+import { useEffect, useState } from 'react';
+import { Button } from '../ui';
+import { adminFetch } from '../../lib/adminFetch';
+import { requestReason } from '../../lib/requestReason';
+import { formatTimeWindow } from './timeWindow';
+
+// The words on "only this one": lawn or pest, else the service's name, else its start when two jobs would read the same.
+export const startOf = ({ start }) => formatTimeWindow(start).replace(':00', '');
+export function onlyLabel(verb, { jobs }, serviceId) {
+  const nameOf = ({ service }) => {
+    if (/\blawn\b/i.test(service)) return 'lawn';
+    return /\bpest control\b/i.test(service) && !/rodent|termite/i.test(service) ? 'pest' : service;
+  };
+  const opened = jobs.find((job) => job.id === serviceId) || {};
+  const own = [nameOf, startOf].find((wordsOf) => wordsOf(opened) && jobs.filter((job) => wordsOf(job) === wordsOf(opened)).length === 1);
+  return own ? `${verb} ${own(opened)} only` : `${verb} only this one`;
+}
+
+// The jobs linked with this visit that may go with it (`path`: cancel-together or move-together). `checking` until the server
+// answered: nothing is saved before the window can say there is another job. `recheck` after a refusal.
+export function useLinkedJobs(serviceId, path) {
+  const [turn, setTurn] = useState(0);
+  const [found, setFound] = useState({ checking: true });
+  useEffect(() => {
+    let live = true;
+    setFound({ checking: true });
+    adminFetch(`/admin/dispatch/${serviceId}/${path}`)
+      .then(async (r) => { if (!r.ok) throw new Error('failed'); return (await r.json()).together || null; })
+      .then((together) => { if (live) setFound({ together }); }, () => { if (live) setFound({ failed: true }); });
+    return () => { live = false; };
+  }, [serviceId, path, turn]);
+  return { ...found, recheck: () => setTurn((n) => n + 1) };
+}
+
+// "Move both". Answers what the server saved; throws its reason, with `code`, when nothing moved.
+export async function moveTogether(serviceId, body) {
+  const r = await adminFetch(`/admin/dispatch/${serviceId}/move-together`, { method: 'POST', body });
+  const json = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(requestReason(json?.error, r.status, 'POST')), { code: json?.code });
+  return json;
+}
+
+/** Which jobs are linked, for a move window. `newDay`: the move changes the date. */
+export function LinkedMoveLines({ linked, serviceId, newDay }) {
+  if (linked?.failed) {
+    return (
+      <div role="alert" className="space-y-2">
+        <p className="text-14 text-ink-primary">Could not check for linked jobs.</p>
+        <Button variant="ghost" onClick={linked.recheck}>Retry</Button>
+      </div>
+    );
+  }
+  if (!linked?.together) return null;
+  const { jobs } = linked.together;
+  const others = jobs.filter((job) => job.id !== serviceId).map((job) => [job.service, startOf(job)].filter(Boolean).join(', '));
+  return (
+    <div className="space-y-1 break-words text-14 text-ink-primary">
+      <p>Linked with {others.join(' and ')}</p>
+      {newDay && jobs.some((job) => job.plan) && <p className="text-ink-secondary">{jobs.length === 2 ? 'Move both' : `Move all ${jobs.length}`} leaves later visits where they are.</p>}
+    </div>
+  );
+}
+
+export function LinkedMoveButtons({ together, serviceId, disabled, onBoth, onOne }) {
+  const count = together.jobs.length;
+  return (
+    <>
+      <Button onClick={onBoth} disabled={disabled}>{count === 2 ? 'Move both' : `Move all ${count}`}</Button>
+      <Button onClick={onOne} disabled={disabled}>{onlyLabel('Move', together, serviceId)}</Button>
+    </>
+  );
+}

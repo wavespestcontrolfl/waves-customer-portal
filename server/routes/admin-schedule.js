@@ -1941,6 +1941,29 @@ async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
 // supersedes every member's own promise from copy about one service — without
 // it, each sibling kept its pre-move window and could raise a false alert
 // against it (codex P1, PR #4403 round 26).
+// The other linked jobs one moved text stands for (services/linked-visits-move.js): `together` = { label, others: [{ id, start }] }.
+// Each job's reminder closes with the text, or is armed again when it did not go out.
+async function linkedNotice(together, dateStr) {
+  const jobs = together?.others || [];
+  const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
+  const guards = jobs.length ? await captureReminderGuards(jobs.map((job) => job.id)) : [];
+  return {
+    meta: (leadId) => (jobs.length ? { linked_scheduled_service_ids: [leadId, ...jobs.map((job) => job.id)] } : {}),
+    stillThere: async () => {
+      if (!jobs.length) return true;
+      const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', ['pending', 'confirmed', 'rescheduled']).select('id', 'scheduled_date', 'window_start');
+      return jobs.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start));
+    },
+    close: async () => {
+      if (!Array.isArray(guards)) return;
+      for (const guard of guards) await require('../services/appointment-reminders').markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
+    },
+    rearm: async () => {
+      if (jobs.length) await rearmRescheduleReminderWindows(guards, jobs.map((job) => ({ scheduledServiceId: job.id, appointmentTime: parseETDateTime(`${dateStr}T${job.start}`) })));
+    },
+  };
+}
+
 async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, options = {}) {
   const { expectedPhone, stopWide } = noticeOptions(options, dateStr, startHHMM);
   // Shared belt for every notice path (update-details, bulk reschedule, IB
@@ -1968,6 +1991,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
   // re-arm and the success mark below both guard on it so neither can stomp
   // a newer reschedule that lands during a slow send.
   const guards = await captureReminderGuards(serviceId);
+  const others = await linkedNotice(options.together, dateStr);
   const TERMINAL_FOR_NOTICE = ['cancelled', 'completed', 'skipped', 'no_show'];
   let sent = false;
   let error = null;
@@ -2010,7 +2034,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
         .where({ scheduled_service_id: serviceId })
         .first('service_type')
         .catch(() => null);
-      const serviceLabel = AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service';
+      const serviceLabel = options.together?.label || AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service';
       // GATE_DAY_ONLY_PROMISE part B2: a move to another date more than 24.25 h out promises only the new day, unless the
       // office marked "customer asked for this time" (options.customerAskedTime).
       const dayMove = require('../services/day-only-move-notice');
@@ -2043,6 +2067,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
       }, 'appointment_rescheduled', 'appointment_confirmation', dayMove.withDayMeta({
         scheduled_service_id: serviceId,
         ...stopWide,
+        ...others.meta(serviceId),
         // ABA guard input (codex #3609 r48): the slot this notice quotes —
         // the shared guard accepts either the row's own start or the
         // grouped stop's canonical start, so visitMove.visitStart works.
@@ -2072,7 +2097,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
             const stopStart = await require('../services/visit-groups').liveStopStartHHMM(db, row.visit_id).catch(() => null);
             stillStart = !!stopStart && normalizeHHMM(stopStart) === start;
           }
-          return stillDate && stillStart
+          return stillDate && stillStart && await others.stillThere()
             ? { ok: true }
             : { ok: false, code: 'appointment_moved', reason: 'appointment changed again before the reschedule text was sent' };
         },
@@ -2104,6 +2129,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
     } else {
       logger.info(`[schedule] reschedule notice sent for ${serviceId} without a guard snapshot — leaving the reminder close to the cron`);
     }
+    await others.close();
   } else {
     // The covered windows must not survive a send that never happened —
     // re-arm them (guarded) so the cron's fallback reminder still delivers
@@ -2112,6 +2138,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
       scheduledServiceId: serviceId,
       appointmentTime: parseETDateTime(noticeTime),
     }]);
+    await others.rearm();
   }
   return { sent, error };
 }

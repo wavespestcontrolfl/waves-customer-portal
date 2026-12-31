@@ -33,12 +33,12 @@ async function movableJobs(conn, req, id) {
   return linked.map((job) => ({ ...rows.find((row) => same(row.id, job.id)), restorations: job.restorations }));
 }
 
-/** For the move windows: { stamp, day, jobs: [{ id, service, start }] } in time order, or null when only this one can move. */
+/** For the move windows: { stamp, day, jobs: [{ id, service, start, plan }] } in time order, or null when only this one can move. */
 async function moveOffer(req, id) {
   if (!linkedVisitsTogetherLive()) return null;
   const jobs = await movableJobs(db, req, id);
   if (!jobs.length) return null;
-  const shown = jobs.map((j) => ({ id: j.id, service: j.service_type, start: j.window_start }));
+  const shown = jobs.map((j) => ({ id: j.id, service: j.service_type, start: j.window_start, plan: j.is_recurring === true }));
   return { stamp: stampOf(jobs), day: dateOnlyString(jobs[0].scheduled_date), jobs: shown.sort((a, b) => clock(a.start).localeCompare(clock(b.start))) };
 }
 
@@ -80,7 +80,7 @@ async function planEach(req, landings, date, { notifyCustomer, body }) {
       expect: { customer_id: job.customer_id, status: job.status },
     });
     if (!planned.plan) throw refuse(planned.body?.code || 'no_fit', planned.body?.error || NO_FIT);
-    const { roadSpender, ...options } = planned.plan.rescheduleOptions;
+    const { roadSpender: _paidRoads, ...options } = planned.plan.rescheduleOptions;
     plans.push({ job, window, options, plan: planned.plan });
   }
   return plans;
