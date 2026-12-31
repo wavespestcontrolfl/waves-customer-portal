@@ -68,9 +68,9 @@ postgres('a photo of a check', () => {
   beforeEach(async () => {
     for (const gate of GATES) process.env[gate] = 'true';
     [{ id: customerId }] = await db('customers').insert({ first_name: 'Synthetic', last_name: 'Check', phone: '+15555550187' }).returning('id');
-    await db('scheduled_services').insert({ customer_id: customerId, technician_id: techs[0], scheduled_date: etDateString(), service_type: 'Synthetic', status: 'confirmed' });
+    const [{ id: visitId }] = await db('scheduled_services').insert({ customer_id: customerId, technician_id: techs[0], scheduled_date: etDateString(), service_type: 'Synthetic', status: 'confirmed' }).returning('id');
     [{ id: invoiceId }] = await db('invoices').insert({
-      token: randomUUID(), invoice_number: `INV-CHECK-${randomUUID().slice(0, 8)}`, customer_id: customerId, status: 'viewed', subtotal: 95, total: 95,
+      token: randomUUID(), invoice_number: `INV-CHECK-${randomUUID().slice(0, 8)}`, customer_id: customerId, scheduled_service_id: visitId, status: 'viewed', subtotal: 95, total: 95,
     }).returning('id');
     as('technician', techs[0]);
     says(CLEAR);
