@@ -9,6 +9,8 @@
 - Lawn follows a product swapped in the program by itself, month by month. Pest, mosquito, roach, flea and rodent bait read the stored amounts for one visit, because their protocol cards give a strength and not how much a visit uses. A second copy of those amounts beside each card would be one more thing to drift, so `protocol-list-watch.js` raises a staff alert when a card and its list name different products.
 - The sample home has no trees or palms: how many a usual home has is not on file. So tree and shrub counts no palm food.
 - Termite bait is the yearly plan a new quote sells since 2026-12-02, not the quarterly program older customers keep. Cockroach is the one treatment sold to homes since 2026-12-27.
+- Rodent trapping, bed bug and termite foam are the job a quote sells: the $350 job with its one trap check, one ready room treated twice, and up to 5 holes. Their minutes are owner rulings of 2026-12-02 and 2026-12-08.
+- Owner 2026-12-30: one-time pest is a plan's first visit (same products), Bora-Care is a curative job on 1,500 sq ft, exclusion is one hole in 15 to 20 minutes (20 used, materials not counted), and no trenching job has been done.
 - Made counts a visit under its service's name today, so the 2026 renames lose none.
 - A product that lasts the whole job is counted once in a two-visit job.
 - A service with a missing fact says which one, in red, and shows no figure. An unknown is never $0.
