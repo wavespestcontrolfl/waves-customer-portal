@@ -3336,7 +3336,8 @@ async function handleAppointmentCardCancellation({ scheduledServiceId, serviceSt
     }
     return { handled: false, released: true, reason: skipReason };
   }
-  if (waiveFee) {
+  // Cancelled together with a job that carries the one fee for both (owner 2026-12-30).
+  if (waiveFee || await require('./linked-visits-cancel').feeIsOnAnotherJob(scheduledServiceId)) {
     const waived = await db('appointment_card_requests').where({ id: request.id }).whereNull('fee_status')
       .update({ fee_status: 'waived', updated_at: new Date() });
     if (waived !== 1) {

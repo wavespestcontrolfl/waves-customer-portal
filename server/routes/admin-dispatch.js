@@ -2794,6 +2794,12 @@ router.get('/:serviceId/card-hold', requireVisitCancel, async (req, res, next) =
     res.json(req.query.skip === '1' ? { ...preview, skip: await skipPreviewForCancelWindow(req) } : preview);
   } catch (err) { next(err); }
 });
+// The jobs linked with this visit that the cancel window may offer to cancel with it: { together } or { together: null }.
+router.get('/:serviceId/cancel-together', requireVisitCancel, async (req, res, next) => {
+  try {
+    res.json({ together: await require('../services/linked-visits-cancel').cancelOffer(req, req.params.serviceId) });
+  } catch (err) { next(err); }
+});
 // The cancel window's "Skip this visit" choice (visit-skip.js): whether this visit may be skipped, the plan's next
 // visit and, for a lawn plan on rounds, the round the skip drops. Best-effort: a failed check answers null, the
 // window then offers no skip, and the fee preview above is never held up by it.
@@ -2912,6 +2918,27 @@ function techForbiddenStatusAction(req, _svc, toStatus) {
   if (req.techRole === 'admin') return false;
   if (toStatus === 'skipped' || toStatus === 'cancelled') return !techCancel.mayCancelVisits(req);
   return toStatus === 'no_show';
+}
+
+// "Cancel both": this visit and the jobs linked with it that day, all or none (services/linked-visits-cancel.js).
+async function cancelLinkedJobs(req, res, svc) {
+  const { status, scope = 'this_only', together, notifyCustomer, notes, lat, lng } = req.body;
+  if (status !== 'cancelled' || scope !== 'this_only' || typeof together.stamp !== 'string') {
+    return res.status(400).json({ error: 'Linked jobs can only be cancelled together one day at a time.', code: 'invalid_together' });
+  }
+  let done;
+  try {
+    done = await require('../services/linked-visits-cancel').cancelTogether(req, svc.id, { together, notifyCustomer, notes, lat, lng, waiveFee: techCancel.waivesFee(req) });
+  } catch (err) {
+    if (!err.status || !err.code) throw err;
+    return res.status(err.status).json({ error: err.message, code: err.code });
+  }
+  await techCancel.tellOfficeOfCancel(req, svc, { toStatus: status, linkedVisits: done.ids.length });
+  await db('activity_log').insert({
+    admin_user_id: req.technicianId, customer_id: svc.customer_id, action: 'status_changed',
+    description: `${svc.tech_name} cancelled ${done.ids.length} linked appointments for ${svc.first_name}`,
+  });
+  return res.json({ success: true, cancelledCount: done.ids.length, cancelledIds: done.ids, ...done.notice });
 }
 
 async function serviceStatusHandler(req, res, next) {
@@ -3072,6 +3099,8 @@ async function serviceStatusHandler(req, res, next) {
         });
       }
     }
+
+    if (req.body.together) return await cancelLinkedJobs(req, res, svc);
 
     if (toStatus === 'cancelled' && ['following', 'series'].includes(scope)) {
       const parentId = svc.recurring_parent_id || svc.id;

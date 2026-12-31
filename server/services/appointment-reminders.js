@@ -7431,22 +7431,30 @@ const AppointmentReminders = {
         const prefs = await visitPrefsRow(record.customer_id, representativeScheduledServiceId || record.scheduled_service_id);
         const scopeText = options.scope === 'series' ? 'recurring series' : 'future recurring appointments';
         const serviceLabel = smsServiceLabelStored(options.serviceType || record.service_type);
+        // Jobs cancelled together (linked-visits-cancel.js), also when the sweep recovers their text: it names them and the day.
+        const linkedNames = await require('./linked-visits-cancel').linkedServices(ids, smsServiceLabelStored);
+        const templateKey = linkedNames ? 'appointment_linked_cancelled' : 'appointment_series_cancelled';
+        const apptTime = new Date(record.appointment_time);
+        const words = linkedNames
+          ? { services: linkedNames, day: formatDay(apptTime), date: formatDate(apptTime) }
+          : { service_type: serviceLabel, scope: scopeText };
+        const cancelStamp = linkedNames ? await cancellationNoticeStamp(record.scheduled_service_id, seriesToken) : {};
         Object.assign(seriesSendOutcome, {});
         const sendOutcome = seriesSendOutcome;
         const noticeSent = await safeSendAppointment(customer, prefs || {}, async (contact) => {
           const firstName = firstNameFrom(contact.name) || customer?.first_name || 'there';
           return renderTemplate(
-            'appointment_series_cancelled',
-            { first_name: firstName, service_type: serviceLabel, scope: scopeText },
-            { workflow: 'appointment_series_cancelled', entity_type: 'scheduled_service', entity_id: representativeScheduledServiceId || record.scheduled_service_id },
+            templateKey,
+            { first_name: firstName, ...words },
+            { workflow: templateKey, entity_type: 'scheduled_service', entity_id: representativeScheduledServiceId || record.scheduled_service_id },
           );
-        }, 'appointment_series_cancelled', 'appointment_cancellation',
+        }, linkedNames ? 'appointment_cancelled' : 'appointment_series_cancelled', 'appointment_cancellation',
         // Representative-visit linkage: the sweep's accepted-cancellation
         // check recognizes the combined send through this audit row.
         // Row-backed linkage (codex r13): record always has a reminder
         // row, so acceptance reconciliation can find the group through it
         // even when the preferred representative lacks one.
-        { scheduled_service_id: record.scheduled_service_id, templateKey: 'appointment_series_cancelled' }, {
+        { scheduled_service_id: record.scheduled_service_id, templateKey, ...cancelStamp }, {
           sendOutcome,
           // Ownership fence at the provider handoff (codex r7): if the
           // sweep reclaimed this series while we rendered, stand down —
@@ -7534,10 +7542,13 @@ const AppointmentReminders = {
         if (noticeSent) {
           logger.info(`[appt-remind] Series cancellation notice sent for customer ${record.customer_id} - ${ids.length} appointment(s)`);
         }
+        // The email version, as after a single cancel's own text (sendCancellationNotice).
+        const emailed = Boolean(linkedNames) && !noticeSent && await deliverMoveNoticeEmail({
+          kind: 'cancelled', customerId: record.customer_id, scheduledServiceId: record.scheduled_service_id, apptTime,
+          serviceLabel: `visit for ${linkedNames}`, cancellation: cancellationBinding(cancelStamp), sendOutcome,
+        });
         await finalizeSeriesClaims(Boolean(noticeSent), { retryable: sendOutcome.retryable === true });
-        reportOutcome(noticeSent, noticeSent
-          ? null
-          : 'customer was not notified (no eligible recipient, opted out, or the text was blocked)');
+        reportOutcome(...cancellationNoticeReport(noticeSent, emailed));
       } else {
         await finalizeSeriesClaims(false);
         reportOutcome(false, 'Customer not found');

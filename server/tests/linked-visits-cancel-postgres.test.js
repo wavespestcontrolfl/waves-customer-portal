@@ -1,0 +1,258 @@
+// "Cancel both" (services/linked-visits-cancel.js, owner 2026-12-30): the real status route, fee rails and text claims against
+// migrated PostgreSQL. Synthetic records, rolled back after every test. Only the card charge and the text's delivery are fakes.
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+process.env.GATE_APPT_CARD_NO_SHOW_FEE = 'true';
+process.env.GATE_CANCEL_NOTICE_HOOK = 'true';
+jest.mock('../models/db', () => {
+  const db = (...args) => db.connection(...args);
+  db.raw = (...args) => db.connection.raw(...args);
+  db.transaction = (...args) => db.connection.transaction(...args);
+  Object.defineProperty(db, 'schema', { get: () => db.connection.schema });
+  Object.defineProperty(db, 'fn', { get: () => db.connection.fn });
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/twilio', () => new Proxy({}, { get: (_t, key) => (key === '__esModule' ? false : jest.fn()) }));
+const mockTexts = [];
+let mockDelivery;
+jest.mock('../services/messaging/send-customer-message', () => ({
+  ...jest.requireActual('../services/messaging/send-customer-message'),
+  sendCustomerMessage: async (message) => {
+    const may = message.preDispatchCheck ? await message.preDispatchCheck() : { ok: true };
+    if (!may.ok) return { sent: false, blocked: true, code: may.code };
+    mockTexts.push({ to: message.to, body: message.body });
+    return mockDelivery();
+  },
+}));
+const mockCharge = jest.fn();
+jest.mock('../services/stripe', () => ({ ...jest.requireActual('../services/stripe'), chargeSavedPaymentMethodOffSession: (...a) => mockCharge(...a) }));
+let mockStaff;
+jest.mock('../middleware/admin-auth', () => ({
+  adminAuthenticate: (req, _res, next) => { Object.assign(req, { technician: mockStaff, technicianId: mockStaff.id, techRole: mockStaff.role }); next(); },
+  requireTechOrAdmin: (_req, _res, next) => next(),
+  requireAdmin: (req, res, next) => (mockStaff.role === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
+}));
+
+const { randomUUID } = require('node:crypto');
+const express = require('express');
+const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
+
+jest.setTimeout(90000);
+
+postgres('cancelling linked jobs together', () => {
+  const day = etDateString(addETDays(new Date(), 1));
+  const GATES = { GATE_LINKED_VISITS_TOGETHER: 'true', GATE_LINKED_JOBS_ONE_INVOICE: 'true', GATE_TECH_CANCEL_VISITS: 'true' };
+  const prior = Object.fromEntries(Object.keys(GATES).map((name) => [name, process.env[name]]));
+  let database; let trx; let server; let customerId; let homeId; let lawn; let pest;
+
+  beforeAll(async () => {
+    if (!['localhost', '127.0.0.1'].includes(new URL(process.env.DATABASE_URL).hostname)) throw new Error('Use a disposable local or CI database');
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } });
+    const app = express();
+    app.use(express.json());
+    app.use('/d', require('../routes/admin-dispatch'));
+    app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
+    server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  });
+  beforeEach(async () => {
+    Object.assign(process.env, GATES);
+    mockTexts.length = 0;
+    mockDelivery = () => ({ sent: true, providerMessageId: `SM${randomUUID()}` });
+    mockCharge.mockReset().mockImplementation(async () => ({ id: `pi_${randomUUID()}`, status: 'succeeded' }));
+    trx = await database.transaction();
+    require('../models/db').connection = trx;
+    mockStaff = await staff('admin');
+    customerId = randomUUID();
+    await trx('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Synthetic', email: `${customerId}@example.invalid`, phone: '+19415550124', city: 'Bradenton', zip: '34205' });
+    await trx('payment_methods').insert({ customer_id: customerId, processor: 'stripe', stripe_payment_method_id: 'pm_synthetic', method_type: 'card' });
+    [{ id: homeId }] = await trx('customer_properties').insert({ customer_id: customerId, address_line1: '12 Test Palm Ave', city: 'Bradenton', state: 'FL', zip: '34208', active: true, is_primary: true }).returning('id');
+    lawn = await visit('Lawn Care', '08:00');
+    pest = await visit('Pest Control', '09:00', { technician_id: lawn.technician_id });
+  });
+  afterEach(async () => {
+    await new Promise((resolve) => { setTimeout(resolve, 200); }); // work the handler leaves running
+    await trx.rollback();
+    for (const [name, value] of Object.entries(prior)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  });
+  afterAll(async () => { await new Promise((resolve) => { server.close(resolve); }); await database.destroy(); });
+
+  async function staff(role) {
+    const id = randomUUID();
+    return (await trx('technicians').insert({ id, name: 'Synthetic Staff', email: `${id}@example.invalid`, role, active: true, employment_status: 'active', field_dispatchable: true }).returning('*'))[0];
+  }
+  async function visit(service, start, fields = {}) {
+    const [row] = await trx('scheduled_services').insert({
+      id: randomUUID(), customer_id: customerId, property_id: homeId, technician_id: fields.technician_id || (await staff('technician')).id, scheduled_date: day,
+      window_start: start, window_end: `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:00`, service_type: service, status: 'confirmed', ...fields,
+    }).returning('*');
+    if (!await trx('appointment_reminders').where({ scheduled_service_id: row.id }).first('id')) {
+      await trx('appointment_reminders').insert({ scheduled_service_id: row.id, customer_id: customerId, appointment_time: parseETDateTime(`${day}T${start}`), service_type: service, source: 'test', confirmation_sent: true });
+    }
+    return row;
+  }
+  const feeCard = (job, amount, over = {}) => trx('appointment_card_requests').insert({
+    scheduled_service_id: job.id, customer_id: customerId, token: randomUUID(), status: 'completed', stripe_payment_method_id: 'pm_synthetic', trigger: 'test',
+    no_show_fee_amount: amount, cancel_window_hours: 72, fee_agreed_at: addETDays(new Date(), -10), completed_at: addETDays(new Date(), -10), ...over,
+  });
+  async function call(path, body) {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/d/${path}`, body && { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  }
+  const offer = async (job = lawn) => (await call(`${job.id}/cancel-together`)).body.together;
+  const cancelBoth = async (over = {}) => call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp: (await offer()).stamp }, ...over });
+  const statuses = async (...jobs) => Promise.all(jobs.map(async (job) => (await trx('scheduled_services').where({ id: job.id }).first('status')).status));
+  const charged = () => mockCharge.mock.calls.map(([charge]) => charge.amountDollars);
+  const rerun = (ids) => require('../services/visit-cancellation-followthrough').runVisitCancellationFollowThrough({ targetIds: ids, source: 'test' });
+  const days = { weekday: 'long', month: 'long', day: 'numeric' };
+
+  test('both cancel, with one text that names both and the day', async () => {
+    expect(await offer()).toMatchObject({ jobs: expect.arrayContaining([{ id: lawn.id, service: 'Lawn Care' }, { id: pest.id, service: 'Pest Control' }]) });
+    expect(await cancelBoth()).toMatchObject({ status: 200, body: { success: true, cancelledCount: 2, notificationSent: true } });
+    expect(await statuses(lawn, pest)).toEqual(['cancelled', 'cancelled']);
+    expect(mockTexts).toHaveLength(1);
+    const when = new Date(`${day}T17:00:00Z`).toLocaleDateString('en-US', { ...days, timeZone: 'America/New_York' });
+    expect(mockTexts[0].body).toBe(`Hi Dana, your Lawn Care and Pest Control with Waves on ${when} are cancelled.\n\nWant a new time? Reply here.`);
+  });
+
+  test('two jobs at one start time, on one reminder: still one text that names both', async () => {
+    await trx('appointment_reminders').where({ scheduled_service_id: pest.id }).del();
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '08:00', window_end: '09:00' });
+    expect((await cancelBoth()).body).toMatchObject({ success: true, notificationSent: true });
+    expect(mockTexts.map((text) => text.body)).toEqual([expect.stringContaining('your Lawn Care and Pest Control with Waves')]);
+  });
+
+  test('only this one: the other job stays, and its own text and fee rules are as before', async () => {
+    await feeCard(lawn, 50); await feeCard(pest, 75);
+    expect((await call(`${lawn.id}/status`, { status: 'cancelled' })).status).toBe(200);
+    expect([await statuses(lawn, pest), charged(), mockTexts.length]).toEqual([['cancelled', 'confirmed'], [50], 1]);
+    expect(mockTexts[0].body).toContain('your Lawn Care with Waves');
+  });
+
+  test('no text when none was asked for', async () => {
+    expect((await cancelBoth({ notifyCustomer: false })).status).toBe(200);
+    expect([await statuses(lawn, pest), mockTexts]).toEqual([['cancelled', 'cancelled'], []]);
+  });
+
+  test('one late fee, the higher one, whichever job was opened; a later run for either job charges nothing more', async () => {
+    await feeCard(lawn, 50); await feeCard(pest, 75);
+    expect((await offer()).feeVisitId).toBe(pest.id);
+    await cancelBoth();
+    await rerun([lawn.id]); await rerun([pest.id, lawn.id]);
+    expect(charged()).toEqual([75]);
+  });
+
+  test('the process dies before any fee ran: the later run still charges only the higher one', async () => {
+    await feeCard(lawn, 50); await feeCard(pest, 75);
+    const followThrough = require('../services/visit-cancellation-followthrough');
+    const dies = jest.spyOn(followThrough, 'runVisitCancellationFollowThrough').mockResolvedValueOnce(undefined);
+    await cancelBoth();
+    dies.mockRestore();
+    expect(charged()).toEqual([]);
+    await rerun([lawn.id]); await rerun([pest.id]);
+    expect(charged()).toEqual([75]);
+  });
+
+  test('the higher card is declined: the lower one is never charged instead', async () => {
+    await feeCard(lawn, 50); await feeCard(pest, 75);
+    mockCharge.mockRejectedValue(Object.assign(new Error('declined'), { type: 'StripeCardError' }));
+    await cancelBoth();
+    await rerun([lawn.id]);
+    expect(new Set(charged())).toEqual(new Set([75]));
+  });
+
+  test('waived means no fee at all; a free higher job does not hide the fee that is due', async () => {
+    await feeCard(lawn, 50); await feeCard(pest, 75, { cancel_window_hours: 1 });
+    expect((await offer()).feeVisitId).toBe(lawn.id);
+    await cancelBoth({ waiveCardHoldFee: true });
+    expect(charged()).toEqual([]);
+  });
+
+  test('put back and cancelled again: the fee already paid is the one fee', async () => {
+    await feeCard(lawn, 50); await feeCard(pest, 75);
+    await cancelBoth();
+    const { transitionJobStatus } = require('../services/job-status');
+    for (const job of [lawn, pest]) await transitionJobStatus({ jobId: job.id, fromStatus: 'cancelled', toStatus: 'confirmed', transitionedBy: mockStaff.id });
+    expect(await trx('scheduled_services').where({ customer_id: customerId }).whereNotNull('cancel_fee_visit_id')).toEqual([]);
+    expect((await cancelBoth()).status).toBe(200);
+    expect(charged()).toEqual([75]);
+  });
+
+  test('the text did not go out: the sweep sends the one text about both, once', async () => {
+    mockDelivery = () => ({ sent: false, retryable: true, code: 'PROVIDER_ERROR' });
+    expect((await cancelBoth()).body).toMatchObject({ success: true, notificationSent: false });
+    mockTexts.length = 0;
+    mockDelivery = () => ({ sent: true, providerMessageId: `SM${randomUUID()}` });
+    const old = new Date(Date.now() - 20 * 60000);
+    await trx('appointment_reminders').where({ customer_id: customerId }).whereIn('cancellation_notice_state', ['pending', 'pending_notify']).update({ cancellation_notice_at: old });
+    const reminders = require('../services/appointment-reminders');
+    await reminders.sweepStaleCancellationClaims(); await reminders.sweepStaleCancellationClaims();
+    expect(mockTexts.map((text) => text.body)).toEqual([expect.stringContaining('your Lawn Care and Pest Control with Waves')]);
+  });
+
+  test('jobs that text different people each keep their own text', async () => {
+    const reminders = require('../services/appointment-reminders');
+    const read = reminders.previewCancellationText;
+    const own = jest.spyOn(reminders, 'previewCancellationText').mockImplementation(async (id) => {
+      const text = await read.call(reminders, id);
+      return id === pest.id ? { ...text, recipients: [{ recipient_key: 'tenant' }] } : text;
+    });
+    await cancelBoth();
+    own.mockRestore();
+    expect(mockTexts.map((text) => text.body.match(/your (.+) with Waves/)[1]).sort()).toEqual(['Lawn Care', 'Pest Control']);
+  });
+
+  test.each([
+    ['moved', { window_start: '09:30' }], ['given to someone else', { technician_id: null }], ['started', { status: 'on_site' }], ['done', { status: 'completed' }],
+  ])('the other job was %s since the window opened: nothing is cancelled, texted or charged', async (_what, change) => {
+    await feeCard(lawn, 50);
+    const { stamp } = await offer();
+    await trx('scheduled_services').where({ id: pest.id }).update(change);
+    expect(await call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp } })).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
+    expect((await statuses(lawn))[0]).toBe('confirmed');
+    expect([mockTexts, charged()]).toEqual([[], []]);
+  });
+
+  test('one job cannot be cancelled: neither is', async () => {
+    const jobStatus = require('../services/job-status');
+    const move = jobStatus.transitionJobStatus;
+    const { stamp } = await offer();
+    const fails = jest.spyOn(jobStatus, 'transitionJobStatus').mockImplementation(async (args) => {
+      if (args.jobId === [lawn.id, pest.id].sort()[1]) throw new Error('refused');
+      return move(args);
+    });
+    expect((await call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp } })).status).toBe(500);
+    fails.mockRestore();
+    expect([await statuses(lawn, pest), mockTexts]).toEqual([['confirmed', 'confirmed'], []]);
+  });
+
+  test('no "both": the switch is off, the job is unlinked or under way, or a technician does not have both', async () => {
+    const { stamp } = await offer();
+    const none = async () => expect([await offer(), (await call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp } })).status, await statuses(lawn)]).toEqual([null, 409, ['confirmed']]);
+    process.env.GATE_LINKED_VISITS_TOGETHER = 'false';
+    await none();
+    process.env.GATE_LINKED_VISITS_TOGETHER = 'true';
+    await trx('linked_day_choices').insert({ scheduled_service_id: pest.id, service_date: day, unlinked: true });
+    await none();
+    await trx('linked_day_choices').where({ scheduled_service_id: pest.id }).del();
+    // Linked by hand across two technicians: the office may cancel both, the technician of one may not.
+    const other = await staff('technician');
+    await trx('scheduled_services').where({ id: pest.id }).update({ technician_id: other.id });
+    const group = randomUUID();
+    await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ scheduled_service_id: job.id, service_date: day, visit_group: group })));
+    const shown = (await offer()).stamp;
+    mockStaff = { ...mockStaff, role: 'technician', id: lawn.technician_id };
+    expect(await offer()).toBeNull();
+    expect((await call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp: shown } })).status).toBe(409);
+    expect(await statuses(lawn, pest)).toEqual(['confirmed', 'confirmed']);
+  });
+
+  test('a plan: "both" takes this visit only, never the plan; "both" with a plan scope is refused', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ is_recurring: true, recurring_pattern: 'quarterly', recurring_ongoing: true });
+    const { stamp } = await offer();
+    expect((await call(`${lawn.id}/status`, { status: 'cancelled', scope: 'series', together: { stamp } })).status).toBe(400);
+    expect((await cancelBoth()).status).toBe(200);
+    expect((await trx('scheduled_services').where({ id: pest.id }).first()).recurring_ongoing).toBe(true);
+  });
+});

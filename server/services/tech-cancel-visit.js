@@ -34,9 +34,10 @@ function planRefusal(req, body) {
   return { ...body, error: 'A visit on this plan is already paid or billed. Ask the office to end the plan.' };
 }
 
-function whatHappened({ toStatus, planVisits }, day) {
+function whatHappened({ toStatus, planVisits, linkedVisits }, day) {
   if (toStatus === 'skipped') return { did: `skipped the ${day} visit`, check: 'skipped visit' };
   if (planVisits) return { did: `ended the plan and canceled ${planVisits} ${planVisits === 1 ? 'visit' : 'visits'}`, check: 'ended plan' };
+  if (linkedVisits) return { did: `canceled ${linkedVisits} linked visits on ${day}`, check: 'canceled visits' };
   return { did: `canceled the ${day} visit`, check: 'canceled visit' };
 }
 
