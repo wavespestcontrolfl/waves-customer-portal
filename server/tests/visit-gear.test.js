@@ -68,7 +68,7 @@ describe('visit gear', () => {
     const both = gearFor({ services: [{ name: 'Quarterly Pest Control' }, { name: 'Rodent Bait Station Service' }], required: [[tool('flashlight')], []], products: [] });
     expect(both).toEqual([
       { key: 'flashlight', name: 'Flashlight', checklist: 'flashlight label' },
-      { key: 'station_key', name: 'EVO station key and stakes', checklist: null },
+      { key: 'station_key', name: 'EVO station key', checklist: null },
       { key: 'gloves', name: 'Gloves', checklist: null },
     ]);
     expect(keys('Waves Assessment')).toEqual([]);
@@ -97,7 +97,7 @@ describe('visit gear', () => {
     expect(sealing.every(({ photo }) => /^data:image\/webp;base64,.+#/.test(photo))).toBe(true);
     expect((await brief('Rodent Trapping Service', 2)).map(({ name }) => name)).toEqual(['Victor rat snap traps']);
     // The key that opens a rodent bait station (owner 2026-12-31).
-    expect((await brief('Rodent Bait Station Service', 5)).map(({ name }) => name)).toEqual(['EVO station key and stakes']);
+    expect((await brief('Rodent Bait Station Service', 5)).map(({ name }) => name)).toEqual(['EVO station key']);
   });
 
   test('every entry names a real protocol visit and known gear', () => {

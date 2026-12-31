@@ -88,7 +88,7 @@ const GEAR = {
   fan: { name: 'AlorAir fan', machine: 'alorair-600-cfm-air-mover' },
   // The cup the Antapex jar comes with, marked at 10, 20 and 30 g. No shop shows it, so the picture is the owner's own (2026-12-27).
   antapex_cup: { name: 'Antapex cup (10, 20, 30 g)', machine: 'antapex-measuring-cup' },
-  station_key: { name: 'EVO station key and stakes', machine: 'evo-bait-station-key' },
+  station_key: { name: 'EVO station key', machine: 'evo-bait-station-key' },
   ladder: { name: 'Ladder', machine: 'Little Giant Multi ladder 14 ft reach' },
   scraper: { name: 'Pole scraper', machine: 'pole-scraper' },
   // Its picture shows the suit with its veil and gloves.
