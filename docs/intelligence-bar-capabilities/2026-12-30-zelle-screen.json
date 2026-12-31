@@ -4,7 +4,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/components/schedule/MobileZelleSheet.jsx",
-      "line": 16,
+      "line": 23,
       "handler": "readZelle"
     },
     "operation": {
@@ -13,7 +13,7 @@
       "resolution": "literal_or_template"
     },
     "status": "reviewed_unmapped",
-    "reviewedFingerprint": "oI_SUpA1aMZSjXUfMon3_X4xwKphKdVn2diGYlQQpIs",
+    "reviewedFingerprint": "idi_aGTV7nxpCf7aSpumN0cViPIusC2wV16Hl81vd_g",
     "tools": [],
     "evidence": [
       "client/src/components/schedule/MobileZelleSheet.test.jsx",

@@ -1,4 +1,4 @@
-/** GET /admin/invoices/:id/zelle: the visit's Zelle screen. Who may read it, and that it only ever offers what the pay page offers. */
+/** GET /admin/invoices/:id/zelle: the visit's Zelle screen. Who may read it, and when it holds Zelle back. */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 const mockInvoice = { id: '0f5a2c1e-1111-4a6b-9c3d-000000000001', customer_id: 'c1', invoice_number: 'WPC-2026-1042', total: '120.00', credit_applied: '25.00', status: 'sent', token: 'secret' };
 const mockCaller = {};
@@ -17,9 +17,13 @@ jest.mock('../services/technician-visit-scope', () => ({
   ...jest.requireActual('../services/technician-visit-scope'), technicianServicesCustomer: jest.fn(async () => true),
 }));
 jest.mock('../services/sms-amount-recheck', () => ({ liveZelleFacts: jest.fn() }));
+jest.mock('../services/open-balance', () => ({ ...jest.requireActual('../services/open-balance'), openSelfPayInvoicesByIds: jest.fn() }));
+jest.mock('../services/autopay-eligibility', () => ({ ...jest.requireActual('../services/autopay-eligibility'), customerOnAutopay: jest.fn() }));
 
 const express = require('express');
 const { liveZelleFacts } = require('../services/sms-amount-recheck');
+const { openSelfPayInvoicesByIds } = require('../services/open-balance');
+const { customerOnAutopay } = require('../services/autopay-eligibility');
 const { technicianServicesCustomer } = require('../services/technician-visit-scope');
 const router = require('../routes/admin-invoices');
 
@@ -42,6 +46,9 @@ describe('GET /admin/invoices/:id/zelle', () => {
     as({ techRole: 'admin', technicianId: 'a1' });
     technicianServicesCustomer.mockResolvedValue(true);
     liveZelleFacts.mockReset().mockResolvedValue({ state: 'offer', invoiceNumber: 'WPC-2026-1042', recipient: '+19415550100' });
+    openSelfPayInvoicesByIds.mockReset().mockResolvedValue([mockInvoice]);
+    customerOnAutopay.mockReset().mockResolvedValue(false);
+    mockInvoice.status = 'sent';
   });
   afterAll(() => { if (saved === undefined) delete process.env.GATE_TECH_BILLING; else process.env.GATE_TECH_BILLING = saved; });
 
@@ -52,9 +59,33 @@ describe('GET /admin/invoices/:id/zelle', () => {
 
   test('an invoice the pay page would not offer Zelle on gets no number; an unchecked one is an error', async () => {
     liveZelleFacts.mockResolvedValueOnce({ state: 'invoice_unavailable', recipient: '+19415550100' });
-    expect((await read()).body).toEqual({ available: false });
+    expect((await read()).body).toEqual({ available: false, reason: 'unavailable' });
     liveZelleFacts.mockResolvedValueOnce({ state: null, unverifiable: true, recipient: '+19415550100' });
     expect((await read()).status).toBe(503);
+  });
+
+  test('a customer on Auto Pay is never offered Zelle: the card could be charged for the same invoice', async () => {
+    customerOnAutopay.mockResolvedValue(true);
+    expect((await read()).body).toEqual({ available: false, reason: 'auto_pay' });
+    expect(customerOnAutopay).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ failClosed: true }));
+    customerOnAutopay.mockRejectedValue(new Error('down'));
+    expect((await read()).status).toBe(503);
+  });
+
+  test('an invoice the bank match would not find is not offered, and an unsent one says so', async () => {
+    openSelfPayInvoicesByIds.mockResolvedValue([]);
+    expect((await read()).body).toEqual({ available: false, reason: 'unavailable' });
+    mockInvoice.status = 'draft';
+    expect((await read()).body).toEqual({ available: false, reason: 'not_sent' });
+    openSelfPayInvoicesByIds.mockRejectedValue(new Error('payer lookup failed'));
+    expect((await read()).status).toBe(503);
+  });
+
+  test('the amount is the open invoice read after the checks; one that moved to another customer is refused', async () => {
+    openSelfPayInvoicesByIds.mockResolvedValue([{ ...mockInvoice, total: '80.00' }]);
+    expect((await read()).body.amountDue).toBe(55);
+    openSelfPayInvoicesByIds.mockResolvedValue([{ ...mockInvoice, customer_id: 'c2' }]);
+    expect((await read()).body.available).toBe(false);
   });
 
   test('a technician needs billing access and the customer on their route', async () => {

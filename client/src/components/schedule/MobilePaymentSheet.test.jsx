@@ -64,6 +64,9 @@ describe('MobilePaymentSheet tenders by role', () => {
     renderSheet({ invoiceToken: 'tok-admin-1' });
     const rows = screen.getAllByRole('button').map((b) => b.textContent).filter(Boolean);
     expect(rows).toEqual(['Tap to Pay on iPhone', 'Send invoice', 'Check', 'Cash', 'Zelle', 'Card on file', 'Enter card']);
+    cleanup();
+    renderSheet({ invoiceToken: 'tok-admin-1', hideZelle: true });
+    expect(screen.queryByText('Zelle')).not.toBeInTheDocument();
     expect(screen.queryByText('Cash or check: the office records it.')).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });

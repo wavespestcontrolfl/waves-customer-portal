@@ -1045,18 +1045,17 @@ router.get('/:id', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /:id/zelle — what the visit's Zelle screen shows: who to pay, how much, and the number for the memo. Read-only; it offers
-// Zelle only when the customer's own pay page would (liveZelleFacts). The amount is read after that answer.
-router.get('/:id/zelle', billingAccess(customerOfInvoice), async (req, res, next) => {
+// GET /:id/zelle — what the visit's Zelle screen shows: who to pay, how much, and the invoice number. Read-only. When it may be offered:
+// services/visit-zelle.js.
+router.get('/:id/zelle', billingAccess(customerOfInvoice), async (req, res) => {
   try {
     const customerId = await customerOfInvoice(req);
     if (!customerId) return res.status(404).json({ error: 'Not found' });
-    const facts = await require('../services/sms-amount-recheck').liveZelleFacts({ customerId, invoiceId: req.params.id });
-    if (facts.unverifiable) return res.status(503).json({ error: 'Zelle could not be checked.' });
-    if (facts.state !== 'offer') return res.json({ available: false });
-    const invoice = await db('invoices').where({ id: req.params.id }).first();
-    res.json({ available: true, recipient: facts.recipient, invoiceNumber: facts.invoiceNumber, amountDue: invoiceAmountDue(invoice) });
-  } catch (err) { next(err); }
+    return res.json(await require('../services/visit-zelle').visitZelle({ customerId, invoiceId: req.params.id }));
+  } catch (err) {
+    logger.warn(`[admin-invoices] Zelle check failed for invoice ${req.params.id}: ${err.message}`);
+    return res.status(503).json({ error: 'Zelle could not be checked.' });
+  }
 });
 
 // GET /:id/attachments — list invoice-level files

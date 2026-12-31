@@ -58,6 +58,7 @@ function buildPaymentSheetMethods({
   invoiceToken,
   techCardOnFile,
   hideInvoiceTender,
+  hideZelle,
   sendingInvoice,
   offline,
   onCash,
@@ -78,7 +79,7 @@ function buildPaymentSheetMethods({
     ...(canRecordPayment ? [
       { key: 'check', label: 'Check', icon: Receipt, onClick: onCheck },
       { key: 'cash', label: 'Cash', icon: Banknote, onClick: onCash },
-      { key: 'zelle', label: 'Zelle', icon: QrCode, onClick: onZelle, disabled: offline },
+      ...(hideZelle ? [] : [{ key: 'zelle', label: 'Zelle', icon: QrCode, onClick: onZelle, disabled: offline }]),
     ] : []),
     ...(isAdmin || techCardOnFile
       ? [{ key: 'card_on_file', label: 'Card on file', icon: CreditCard, onClick: onCardOnFile, disabled: offline }]
@@ -239,6 +240,7 @@ export default function MobilePaymentSheet({
   onPrepaidRecorded,
   desktopVisible = false,
   hideInvoiceTender = false,
+  hideZelle = false, // for a caller that cancels an unpaid invoice when this closes: a Zelle transfer is not seen until later
   stackedOverSheet = false,
 }) {
   const [charging, setCharging] = useState(false);
@@ -372,6 +374,7 @@ export default function MobilePaymentSheet({
     isAdmin, canRecordPayment, invoiceToken,
     techCardOnFile,
     hideInvoiceTender,
+    hideZelle,
     sendingInvoice,
     offline,
     onCash: () => setForm('cash'),

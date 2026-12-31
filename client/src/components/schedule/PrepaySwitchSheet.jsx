@@ -380,6 +380,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
       <MobilePaymentSheet
         desktopVisible
         hideInvoiceTender
+        hideZelle
         service={{ customerId, customerName }}
         invoiceId={invoice.id}
         invoiceToken={invoice.token}

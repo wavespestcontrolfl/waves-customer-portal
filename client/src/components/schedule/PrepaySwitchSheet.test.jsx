@@ -20,8 +20,9 @@ vi.mock('./MobilePaymentSheet', () => ({
   // The REAL sheet fires onChargeSuccess and THEN onClose on success (Codex
   // P0 r21) — the mock mirrors that pairing so every success test exercises
   // the abort-race guard.
-  default: ({ onChargeSuccess, onClose, amount }) => (
+  default: ({ onChargeSuccess, onClose, amount, hideZelle }) => (
     <div>
+      {!hideZelle && <div>Zelle</div>}
       <div>tender {amount}</div>
       <button type="button" onClick={() => { onChargeSuccess(); onClose(); }}>tender-success</button>
       <button type="button" onClick={() => onClose()}>tender-abort</button>
@@ -131,6 +132,8 @@ describe('PrepaySwitchSheet', () => {
     render(<PrepaySwitchSheet service={SERVICE} onClose={vi.fn()} onSaved={onSaved} />);
     fireEvent.click(await screen.findByRole('button', { name: /Collect \$512\.00 now/ }));
     await screen.findByText('tender 512');
+    // Closing this sheet voids an unpaid prepay, so a Zelle transfer on its way would have no bill.
+    expect(screen.queryByText('Zelle')).not.toBeInTheDocument();
 
     const switchCall = calls.find((c) => c.path.endsWith('/prepay-switch') && c.method === 'POST');
     // The client sends NOTHING the server trusts — everything is server-derived.
