@@ -43,10 +43,14 @@ async function anyWaitsOnOwner(technicianId, conn = db, now = new Date()) {
   return Boolean(await open(conn).where({ technician_id: technicianId }).where(waitsOnOwner(now)).first('id'));
 }
 
-/** The owner read it: it leaves "Waiting". A repeating job a session is working on stays, or nobody would hear that it stopped. */
-async function putAway(technicianId, id) {
+/** The owner read it: it leaves "Waiting". A repeating job a session is working on stays, or nobody would hear that it stopped.
+ * `shown` is the answered_at his screen had: an answer saved since then stays until he has seen it. */
+async function putAway(technicianId, id, shown) {
+  const seen = shown ? new Date(shown) : null;
+  if (seen && Number.isNaN(seen.getTime())) return false;
   return UUID.test(String(id)) && (await open(db).where({ id, technician_id: technicianId })
-    .whereRaw('NOT (job IS NOT NULL AND claimed_at IS NOT NULL AND answer IS NULL)').update({ done_at: new Date() })) > 0;
+    .whereRaw('NOT (job IS NOT NULL AND claimed_at IS NOT NULL AND answer IS NULL)')
+    .where((q) => (shown === undefined ? q : q.where({ answered_at: seen }))).update({ done_at: new Date() })) > 0;
 }
 
 /** The late ones for the Morning Ops email, or null. */

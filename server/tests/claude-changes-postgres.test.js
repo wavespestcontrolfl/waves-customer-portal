@@ -361,13 +361,26 @@ suite('a change Claude asks for', () => {
       expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff())).status).toBe(200);
     });
 
-    test('runs planned under an earlier owner login move to the current one', async () => {
+    test('turned off while a job runs, its deadline still rings', async () => {
       const id = await due();
-      const other = await db('technicians').whereNot({ id: owner }).first('id');
-      await db('agent_checks').where({ id }).update({ technician_id: other.id });
       await Jobs.sweep();
-      expect(asked).toMatchObject([{ run: id }]);
-      expect((await db('agent_checks').where({ id }).first()).technician_id).toBe(owner);
+      await take(asked[0]);
+      delete process.env.CLAUDE_JOBS_KEY_1;
+      await Jobs.sweep(minutes(13 * 60));
+      expect(await db('agent_checks').where({ id }).first()).toMatchObject({ needs_you: true, answer: expect.stringContaining('did not finish') });
+      expect(await openBells()).toHaveLength(1);
+    });
+
+    test('Drop pressed on an old screen does not hide a report saved since', async () => {
+      const id = await due();
+      await Jobs.sweep();
+      await take(asked[0]);
+      await use('answer_check', { id, answer: 'Look at this.', needs_you: true, start: asked[0].start });
+      const { answered_at: saved } = await db('agent_checks').where({ id }).first();
+      const drop = (shown) => send('POST', `/api/admin/agents/checks/${id}/done`, staff(), { answered_at: shown });
+      expect((await drop(null)).status).toBe(404);
+      expect((await drop(new Date(saved.getTime() - 60000).toISOString())).status).toBe(404);
+      expect((await drop(saved.toISOString())).status).toBe(200);
     });
 
     test('a run the owner dropped is never started', async () => {

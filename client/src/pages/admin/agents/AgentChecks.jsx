@@ -35,7 +35,7 @@ export function promiseItem(check) {
     plain: { title: check.what, lines: late ? [] : [said], warnings: late ? [said] : [] },
     link: check.chat_link && { href: check.chat_link, label: "Open chat" },
     answers: answersFor(check),
-    send: (step) => adminFetch(`/admin/agents/checks/${check.id}/${step}`, { method: "POST" }),
+    send: (step) => adminFetch(`/admin/agents/checks/${check.id}/${step}`, { method: "POST", body: JSON.stringify({ answered_at: check.answered_at ?? null }) }),
   };
 }
 

@@ -64,7 +64,7 @@ router.get('/checks', ownerOnly, async (req, res, next) => {
 });
 router.post('/checks/:id/done', ownerOnly, async (req, res, next) => {
   try {
-    if (!(await AgentChecks.putAway(req.technicianId, req.params.id))) return res.status(404).json({ error: 'That one is not open anymore.' });
+    if (!(await AgentChecks.putAway(req.technicianId, req.params.id, req.body?.answered_at))) return res.status(404).json({ error: 'That one is not open anymore.' });
     await ApprovalsBell.settle(req.technicianId);
     return res.json({ done: true });
   } catch (err) {
