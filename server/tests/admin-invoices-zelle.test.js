@@ -29,13 +29,11 @@ jest.mock('../services/technician-visit-scope', () => ({
 jest.mock('../services/sms-amount-recheck', () => ({ liveZelleFacts: jest.fn() }));
 jest.mock('../services/open-balance', () => ({ ...jest.requireActual('../services/open-balance'), openSelfPayInvoicesByIds: jest.fn() }));
 jest.mock('../services/autopay-eligibility', () => ({ ...jest.requireActual('../services/autopay-eligibility'), customerOnAutopay: jest.fn() }));
-jest.mock('../services/autopay-invoice-hold', () => ({ ...jest.requireActual('../services/autopay-invoice-hold'), invoiceHeldUnderTemporaryPause: jest.fn() }));
 
 const express = require('express');
 const { liveZelleFacts } = require('../services/sms-amount-recheck');
 const { openSelfPayInvoicesByIds } = require('../services/open-balance');
 const { customerOnAutopay } = require('../services/autopay-eligibility');
-const { invoiceHeldUnderTemporaryPause } = require('../services/autopay-invoice-hold');
 const { technicianServicesCustomer } = require('../services/technician-visit-scope');
 const router = require('../routes/admin-invoices');
 
@@ -65,7 +63,7 @@ describe('GET /admin/invoices/:id/zelle', () => {
     mockVisit.status = 'completed';
     mockHold.status = null;
     delete mockInvoice.autopay_paused_until;
-    invoiceHeldUnderTemporaryPause.mockReset().mockResolvedValue(false);
+    delete mockInvoice.autopay_enabled;
   });
   afterAll(() => { if (saved === undefined) delete process.env.GATE_TECH_BILLING; else process.env.GATE_TECH_BILLING = saved; });
 
@@ -106,13 +104,10 @@ describe('GET /admin/invoices/:id/zelle', () => {
     expect((await read()).body.available).toBe(true);
   });
 
-  test('Auto Pay paused with a card retry still waiting: no Zelle, and an unchecked one is an error', async () => {
-    invoiceHeldUnderTemporaryPause.mockResolvedValue(true);
+  test('Auto Pay paused: no Zelle, even with nothing charged yet; a pause left on a customer who turned it off is nothing', async () => {
     mockInvoice.autopay_paused_until = '2999-01-01';
     expect((await read()).body).toEqual({ available: false, reason: 'auto_pay' });
-    invoiceHeldUnderTemporaryPause.mockRejectedValue(new Error('down'));
-    expect((await read()).status).toBe(503);
-    invoiceHeldUnderTemporaryPause.mockResolvedValue(false);
+    mockInvoice.autopay_enabled = false;
     expect((await read()).body.available).toBe(true);
   });
 

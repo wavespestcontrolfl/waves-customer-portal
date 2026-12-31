@@ -39,7 +39,9 @@ describe('Zelle at the visit', () => {
     show();
     fireEvent.click(await screen.findByText('Copy number'));
     fireEvent.click(screen.getByText('Copy payment link'));
-    await waitFor(() => expect(screen.getAllByText('Copied')).toHaveLength(2));
+    expect(await screen.findByText('Copied payment link')).toBeInTheDocument();
+    // The link replaced the number on the clipboard, so only the link says so.
+    expect(screen.getByText('Copy number')).toBeInTheDocument();
     expect(writeText.mock.calls).toEqual([['(941) 555-0100'], [`${window.location.origin}/pay/tok-1`]]);
     cleanup();
     show({ invoiceToken: null });

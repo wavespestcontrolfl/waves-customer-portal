@@ -39,6 +39,17 @@ describe('checkout Cash and Check sheets mark the payment as a checkout tender',
     expect(JSON.parse(options.body)).toEqual(expect.objectContaining({ method, sendReceipt: false, checkoutTender: true, totalSeen: 125 }));
   });
 
+  it.each([['Check', MobileCheckTenderSheet], ['Cash', MobileCashTenderSheet]])('%s records nothing when it has no real amount', (_name, Sheet) => {
+    const fetchMock = stubRecordPayment();
+    for (const amount of [undefined, 0, 'abc', Infinity]) {
+      render(<Sheet desktopVisible invoiceId="inv-1" amount={amount} onRecorded={vi.fn()} onClose={vi.fn()} />);
+      fireEvent.click(screen.getByText('Record payment'));
+      expect(screen.getByRole('alert')).toHaveTextContent('The amount is missing');
+      cleanup();
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('Check posts the typed number as the payment reference', async () => {
     const fetchMock = stubRecordPayment();
     render(<MobileCheckTenderSheet desktopVisible invoiceId="inv-1" amount={125} onRecorded={vi.fn()} onClose={vi.fn()} />);

@@ -41,6 +41,11 @@ export default function MobileCheckTenderSheet({
       setError('Missing invoice id');
       return;
     }
+    // The server records what is owed, so a total this sheet could not show must not be sent.
+    if (!(Number(amount) > 0 && Number.isFinite(Number(amount)))) {
+      setError('The amount is missing. Close this and open the payment again.');
+      return;
+    }
     savingRef.current = true;
     setSaving(true);
     setError(null);

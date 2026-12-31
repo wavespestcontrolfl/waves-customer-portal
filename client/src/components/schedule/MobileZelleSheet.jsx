@@ -52,13 +52,16 @@ function useZelle(invoiceId) {
   return { state, load };
 }
 
-function CopyButton({ label, value, ...props }) {
-  const [said, setSaid] = useState(null);
-  const copy = () => navigator.clipboard.writeText(value).then(() => setSaid('Copied'), () => setSaid('Copy failed'));
-  return <Button density="touch" className="w-full !min-h-12" onClick={copy} {...props}><span aria-live="polite">{said || label}</span></Button>;
+// One clipboard, so one confirmation: `last` is what was copied. A new recipient is a new value, and its button asks again.
+function CopyButton({ what, value, last, onCopy, ...props }) {
+  const copy = () => navigator.clipboard.writeText(value).then(() => onCopy({ value, ok: true }), () => onCopy({ value, ok: false }));
+  const mine = last?.value === value ? last : null;
+  const label = !mine ? `Copy ${what}` : mine.ok ? `Copied ${what}` : `Could not copy ${what}`;
+  return <Button density="touch" className="w-full !min-h-12" onClick={copy} {...props}><span aria-live="polite">{label}</span></Button>;
 }
 
 function ZelleCode({ zelle, invoiceToken }) {
+  const [last, setLast] = useState(null);
   const isEmail = zelle.recipient.includes('@');
   const number = isEmail ? zelle.recipient : formatPhone(zelle.recipient);
   return (
@@ -69,8 +72,8 @@ function ZelleCode({ zelle, invoiceToken }) {
         <div className="text-18 font-semibold break-words">{number}</div>
         <div className="text-16 visit-sheet-muted">Memo: invoice {zelle.invoiceNumber}</div>
       </div>
-      <CopyButton label={isEmail ? 'Copy email' : 'Copy number'} value={number} />
-      {invoiceToken && <CopyButton label="Copy payment link" variant="ghost" className="visit-sheet-panel w-full !min-h-12" value={new URL(`/pay/${invoiceToken}`, window.location.origin).href} />}
+      <CopyButton what={isEmail ? 'email' : 'number'} value={number} last={last} onCopy={setLast} />
+      {invoiceToken && <CopyButton what="payment link" last={last} onCopy={setLast} variant="ghost" className="visit-sheet-panel w-full !min-h-12" value={new URL(`/pay/${invoiceToken}`, window.location.origin).href} />}
     </>
   );
 }

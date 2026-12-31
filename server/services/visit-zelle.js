@@ -3,7 +3,7 @@
  *
  * Stricter than the customer's pay page. A transfer started here reaches the bank later, so the invoice stays open meanwhile:
  *   - Auto Pay on: the completion, or a later retry, could charge the saved card for the same invoice. No Zelle.
- *   - Auto Pay paused with a failed card still waiting to be tried again: the retry could charge it after the pause. No Zelle.
+ *   - Auto Pay paused: when the pause ends, a held first charge or a retry could still take this invoice. No Zelle.
  *   - A card held for this visit: completing the visit charges it, outside Auto Pay. No Zelle.
  *   - The visit was cancelled, skipped or a no-show: its invoice takes no money (visitRefusesSettlement). No Zelle.
  *   - The bank feed carries no memo. It matches a transfer by amount and payer name, and only to an invoice already sent to the
@@ -13,7 +13,6 @@ const db = require('../models/db');
 const { liveZelleFacts } = require('./sms-amount-recheck');
 const { openSelfPayInvoicesByIds } = require('./open-balance');
 const { customerOnAutopay, isPaused } = require('./autopay-eligibility');
-const { invoiceHeldUnderTemporaryPause } = require('./autopay-invoice-hold');
 const { invoiceVisitId } = require('./bill-by-invoice');
 const { invoiceAmountDue, neverRanVisitStatus } = require('./invoice-helpers');
 
@@ -22,11 +21,11 @@ const LIVE_HOLD = ['held', 'charging', 'charge_review'];
 
 const no = (reason) => ({ available: false, reason });
 
-async function onAutoPay(customerId, invoiceId) {
+async function onAutoPay(customerId) {
   const customer = await db('customers').where({ id: customerId })
     .first('id', 'autopay_enabled', 'autopay_paused_until', 'autopay_payment_method_id', 'ach_status');
-  if (await customerOnAutopay(customer, { db, failClosed: true })) return true;
-  return isPaused(customer) && invoiceHeldUnderTemporaryPause(db, invoiceId, { failClosed: true });
+  if (customer?.autopay_enabled !== false && isPaused(customer)) return true;
+  return customerOnAutopay(customer, { db, failClosed: true });
 }
 
 /** Why the invoice's visit rules Zelle out, or null. */
@@ -43,7 +42,7 @@ async function visitRefusal(invoiceId) {
 async function visitZelle({ customerId, invoiceId }) {
   const facts = await liveZelleFacts({ customerId, invoiceId });
   // After the slow Stripe reads above, so an enrollment or a cancellation during them counts.
-  if (await onAutoPay(customerId, invoiceId)) return no('auto_pay');
+  if (await onAutoPay(customerId)) return no('auto_pay');
   const refusal = await visitRefusal(invoiceId);
   if (refusal) return no(refusal);
   if (facts.unverifiable) throw new Error('Zelle eligibility could not be checked');
