@@ -7401,8 +7401,7 @@ router.patch('/:id', async (req, res, next) => {
       );
     }
     const updatedCount = changesDeliveryOptions ? await db.transaction(async (trx) => {
-      // Published siblings stay sent/viewed during a group handoff. Use the
-      // same group-then-row lock and in-flight guard as a full revision.
+      // Published siblings stay sent/viewed during a group handoff: a full revision's group-then-row lock and in-flight guard.
       await lockScheduledGroupGuardGroups(trx, estimate);
       const locked = await trx('estimates').where({ id: estimate.id }).forUpdate().first();
       if (!locked || estimateEditVersion(locked) !== estimateEditVersion(estimate)) return 0;
