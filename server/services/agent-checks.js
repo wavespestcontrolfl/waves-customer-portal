@@ -6,7 +6,7 @@
  * owner's portal key. He reads both in Agents and never has to open the chat again.
  *
  * Late is worked out at each read, so nothing polls: a check with no answer an hour after its time waits on the owner, and
- * the 5:30 AM Morning Ops email names it (agent-lines.js). What a chat writes here is shown as text and never acted on.
+ * the 5:30 AM Morning Ops email names it (agent-lines.js). A repeating job's run is a check too (claude-jobs.js). What a chat writes here is shown as text and never acted on.
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -18,7 +18,7 @@ const MAX_ROWS = 100;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const CHAT_LINK = /^https:\/\/claude\.ai\/[\w/-]+$/;
 const EXACT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
-const FIELDS = ['id', 'what', 'chat', 'chat_link', 'due_at', 'answer', 'needs_you', 'answered_at'];
+const FIELDS = ['id', 'what', 'chat', 'chat_link', 'due_at', 'answer', 'needs_you', 'answered_at', 'job', 'run_at', 'claimed_at'];
 
 const wrong = (error) => ({ error, code: 'invalid_input' });
 const text = (value, max) => (typeof value === 'string' && value.trim() && value.trim().length <= max ? value.trim() : null);
@@ -43,9 +43,14 @@ async function anyWaitsOnOwner(technicianId, conn = db, now = new Date()) {
   return Boolean(await open(conn).where({ technician_id: technicianId }).where(waitsOnOwner(now)).first('id'));
 }
 
-/** The owner read it: it leaves "Waiting". */
-async function putAway(technicianId, id) {
-  return UUID.test(String(id)) && (await open(db).where({ id, technician_id: technicianId }).update({ done_at: new Date() })) > 0;
+/** The owner read it: it leaves "Waiting". A repeating job a session is working on stays, or nobody would hear that it stopped.
+ * `shown` is the answered_at his screen had (null for none): an answer saved since then stays until he has seen it. A job must say. */
+async function putAway(technicianId, id, shown) {
+  const seen = shown ? new Date(shown) : null;
+  if (seen && Number.isNaN(seen.getTime())) return false;
+  return UUID.test(String(id)) && (await open(db).where({ id, technician_id: technicianId })
+    .whereRaw('NOT (job IS NOT NULL AND claimed_at IS NOT NULL AND answer IS NULL)')
+    .where((q) => (shown === undefined ? q.whereNull('job') : q.where({ answered_at: seen }))).update({ done_at: new Date() })) > 0;
 }
 
 /** The late ones for the Morning Ops email, or null. */
@@ -70,12 +75,14 @@ async function promise(actor, { what, due_at: dueAt, chat, chat_link: link }) {
   return { saved: true, id: saved.id, next: 'Put this id in the scheduled task that does the check, so its answer can be saved with answer_check.' };
 }
 
-async function answer(actor, { id, answer: said, needs_you: needsYou }) {
+async function answer(actor, { id, answer: said, needs_you: needsYou, start }) {
   const words = text(said, 600);
   if (!UUID.test(String(id)) || !words || typeof needsYou !== 'boolean') return wrong('Give the id promise_check gave, the answer (600 characters) and needs_you as true or false.');
+  // A repeating job's report comes only from the session that has the run.
   const saved = await db('agent_checks').where({ id, technician_id: actor.id })
+    .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')))
     .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null });
-  if (!saved) return { error: 'There is no check with that id. Use list_checks.', code: 'not_found' };
+  if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
   // Loaded here: the bell reads this file to know what still waits.
   const bell = require('./intelligence-bar/approvals-bell');
   await (needsYou ? bell.ring(actor.id, `${id}:${Date.now()}`) : bell.settle(actor.id));
@@ -102,6 +109,7 @@ const TOOLS = [
       id: { type: 'string', description: 'The id promise_check gave.' },
       answer: { type: 'string', maxLength: 600, description: 'What you found. Say what you did not check too.' },
       needs_you: { type: 'boolean', description: 'true only when he must decide or do something.' },
+      start: { type: 'string', maxLength: 20, description: 'Only for a repeating job: the Start code you gave start_job.' },
     }, ['id', 'answer', 'needs_you']),
     run: answer,
   },

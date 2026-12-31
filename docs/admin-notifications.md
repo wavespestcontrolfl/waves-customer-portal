@@ -1360,7 +1360,7 @@ visits to bill by hand, stale visits, edited reviews). It stamps no `doneWhen` u
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).
 **Claude needs the owner** (owner 2026-12-28 and 2026-12-30; `server/services/intelligence-bar/approvals-bell.js`). It rings for a change Claude asked for and
-for a check a chat answered with something he must do (`server/services/agent-checks.js`). Category `system`, owner login only
+for a check a chat answered with something he must do (`server/services/agent-checks.js`). A repeating job neither Claude account started, or that did not finish in its hours, is answered by the portal and rings the same way (`server/services/claude-jobs.js`). Category `system`, owner login only
 (`ownerOnly`), headline "System — see what Claude needs from you", why "It asked for a change, or a check found something for you.", link `/admin/agents?tab=needs-you`,
 done-when `requests_decided`, who `person`, dedupeKey `approvals:<login id>`. One row for the page, not one per request: each new request rings
 on the same row. It closes when the last request is confirmed or dropped and no check waits on him, and neither the 3-day nor the 30-day rule closes it. The words name no
