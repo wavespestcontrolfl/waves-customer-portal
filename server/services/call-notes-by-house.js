@@ -30,13 +30,13 @@ async function loadPrefsForVisit(conn, prefs) {
   return several ? withoutCallLines(prefs) : prefs;
 }
 
-/** Many customers at once, with one read of the homes. */
+/** Many customers at once, with one read of the homes. A row may be null (nothing on file). */
 async function loadPrefsForVisits(conn, rows) {
   const ids = rows.filter(hasCallLine).map((row) => row.customer_id);
   if (!ids.length) return rows;
   const homes = await conn('customer_properties').whereIn('customer_id', ids).where({ active: true }).select('customer_id').catch(() => null);
   const count = (id) => (homes ? homes.filter((home) => String(home.customer_id) === String(id)).length : Infinity);
-  return rows.map((row) => prefsForVisit(row, count(row.customer_id)));
+  return rows.map((row) => row && prefsForVisit(row, count(row.customer_id)));
 }
 
 module.exports = { prefsForVisit, loadPrefsForVisit, loadPrefsForVisits, hasSeveralHomes };
