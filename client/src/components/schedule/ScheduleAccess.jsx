@@ -19,7 +19,7 @@ import { KeyRound } from 'lucide-react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { withPassLinks } from '../../pages/tech/passLinks';
 import { ACCESS_KIND_LABELS, acceptedRowsFor, accessLinesOf } from '../../lib/schedule-access';
-import { ReportGateSheet } from '../tech/GateNavigationPanel';
+import { ReportGateSheet, ResidentGateButton } from '../tech/GateNavigationPanel';
 import { Button, Input, cn } from '../ui';
 
 export function lineTag(line) {
@@ -243,6 +243,7 @@ function ReportGateIssue({ service }) {
   const entryGateId = service.gateGuidance?.entryGate?.id || null;
   return (
     <div className="mt-3">
+      {!open && <ResidentGateButton variant="row" density="comfortable" className="mb-2 w-full" visitId={service.id} onSaved={setNotice} />}
       {!open && (
         <Button variant="row" density="comfortable" className="w-full" onClick={() => { setOpen(true); setNotice(''); }}>Report gate issue</Button>
       )}

@@ -13,6 +13,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
+const SavedAnswers = require('./saved-answers');
 
 const LATE_AFTER_MS = 60 * 60 * 1000; // a scheduled check starts a chat first
 const FURTHEST_MS = 180 * 86400 * 1000;
@@ -29,7 +30,7 @@ const MAX_ASKED = 3000;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const CHAT_LINK = /^https:\/\/claude\.ai\/[\w/-]+$/;
 const EXACT_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
-const FIELDS = ['id', 'what', 'chat', 'chat_link', 'due_at', 'answer', 'needs_you', 'answered_at', 'job', 'run_at', 'claimed_at', 'ask', 'choices', 'owner_answer', 'owner_answered_at'];
+const FIELDS = ['id', 'what', 'chat', 'chat_link', 'due_at', 'answer', 'needs_you', 'answered_at', 'job', 'run_at', 'claimed_at', 'ask', 'choices', 'topic', 'owner_answer', 'owner_answered_at'];
 
 const wrong = (error) => ({ error, code: 'invalid_input' });
 const text = (value, max) => (typeof value === 'string' && value.trim() && value.trim().length <= max ? value.trim() : null);
@@ -43,16 +44,17 @@ const waitsOnOwner = (now) => (q) => q.where((late) => late.whereNull('answer').
   .orWhere((said) => said.whereNotNull('answer').where('needs_you', true).whereRaw(`NOT ${HE_ANSWERED}`));
 
 /** The owner's checks: `needsYou` (late, or an answer that needs him), `waiting`, `ownerAnswered` (he said something and no chat has
- * read it yet), and `answered` in the last two weeks. */
+ * read it yet), `answered` in the last two weeks, and the answers chats use again. */
 async function list(technicianId, now = new Date(), rows = MAX_ROWS, page = 0) {
-  const [needsYou, waiting, ownerAnswered, answered] = await Promise.all([
+  const [needsYou, waiting, ownerAnswered, answered, savedAnswers] = await Promise.all([
     open(db).where({ technician_id: technicianId }).where(waitsOnOwner(now)).orderBy('due_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     open(db).where({ technician_id: technicianId }).whereNull('answer').where('due_at', '>=', lateBefore(now)).orderBy('due_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     open(db).where({ technician_id: technicianId, needs_you: true }).whereNotNull('answer').whereRaw(HE_ANSWERED).orderBy('owner_answered_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     db('agent_checks').where({ technician_id: technicianId }).where('answered_at', '>=', new Date(now.getTime() - ANSWER_SHOWS_MS))
       .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
+    SavedAnswers.list(technicianId),
   ]);
-  return { needsYou, waiting, ownerAnswered, answered };
+  return { needsYou: needsYou.map((check) => ({ ...check, can_keep: SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers };
 }
 
 /** Whether any check waits on the owner: the bell in Agents stays on while one does. */
@@ -72,15 +74,22 @@ async function putAway(technicianId, id, shown) {
 }
 
 /** The owner's answer to what a chat asks. `shown` is the answered_at his screen had: a question written again since then is not
- * the one he read. The same answer twice is a yes; another one on top of his first is not. */
-async function ownerAnswers(technicianId, id, shown, words) {
+ * the one he read. The same answer twice is a yes; another one on top of his first is not.
+ * `nextTime`: chats may use it again, when it is one that can be kept (saved-answers.js). */
+async function ownerAnswers(technicianId, id, shown, words, nextTime) {
   const said = text(words, MAX_WORDS);
   const seen = new Date(shown || NaN);
   if (!UUID.test(String(id)) || !said || Number.isNaN(seen.getTime())) return false;
-  return (await open(db).where({ id, technician_id: technicianId, needs_you: true, answered_at: seen }).whereNotNull('answer')
-    .whereRaw('NOT (job IS NOT NULL AND (claimed_at IS NULL OR ask IS NULL))') // no session asked, so none reads an answer
-    .where((q) => q.whereRaw(`NOT ${HE_ANSWERED}`).orWhere({ owner_answer: said }))
-    .update({ owner_answer: said, owner_answered_at: db.raw(`CASE WHEN ${HE_ANSWERED} THEN owner_answered_at ELSE ? END`, [new Date()]) })) > 0;
+  return db.transaction(async (trx) => {
+    const check = await open(trx).where({ id, technician_id: technicianId, needs_you: true, answered_at: seen }).whereNotNull('answer')
+      .whereRaw('NOT (job IS NOT NULL AND (claimed_at IS NULL OR ask IS NULL))') // no session asked, so none reads an answer
+      .forUpdate().first(...FIELDS, db.raw(`${HE_ANSWERED} AS he_answered`));
+    if (!check || check.he_answered) return Boolean(check) && check.owner_answer === said;
+    await trx('agent_checks').where({ id }).update({ owner_answer: said, owner_answered_at: new Date() });
+    // Only with the answer itself: a tap sent twice must not bring back one he removed since.
+    if (nextTime === true) await SavedAnswers.keep(trx, technicianId, check, said);
+    return true;
+  });
 }
 
 /** The late ones for the Morning Ops email, or null. */
@@ -106,37 +115,51 @@ async function promise(actor, { what, due_at: dueAt, chat, chat_link: link }) {
 }
 
 /** What the answer asks him, or null when it is not said right. Nothing to ask when it does not need him. */
-function questionOf(needsYou, ask, choices = []) {
-  if (!needsYou) return { ask: null, choices: null };
+function questionOf(needsYou, ask, choices = [], topic = null) {
+  if (!needsYou) return { ask: null, choices: null, topic: null };
   const line = text(ask, MAX_ASK);
   const picks = Array.isArray(choices) && choices.length <= MAX_CHOICES ? choices.map((choice) => text(choice, MAX_CHOICE)) : [null];
-  return line && picks.every(Boolean) ? { ask: line, choices: picks.length ? JSON.stringify(picks) : null } : null;
+  return line && picks.every(Boolean) && (!topic || SavedAnswers.topicOf(topic)) ? { ask: line, choices: picks.length ? JSON.stringify(picks) : null, topic } : null;
 }
 
-async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask, choices, owner_answered_at: read }) {
+/** He answered this topic before and said to use it again: the check has his answer, with the question it was for, and he is not asked. */
+async function usesBefore(trx, actor, check) {
+  const before = await SavedAnswers.use(trx, actor.id, check);
+  if (!before) return null;
+  const { ask, answer: said, saved_at: when } = before;
+  const usedAt = new Date();
+  await trx('agent_checks').where({ id: check.id }).update({ owner_answer: `${said} (his answer before, to: ${ask})`, owner_answered_at: usedAt });
+  return { saved: true, owner_answer: said, owner_answered_at: usedAt, he_was_asked: ask, he_answered_at: when,
+    next: 'He answered this topic before and said to use it again, so he was not asked. If he_was_asked is not the same question, call answer_check again without topic. Else do what it means, then save the result with answer_check. Give owner_answered_at both ways. It approves nothing: a change still needs its own card.' };
+}
+
+async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask, choices, topic, owner_answered_at: read }) {
   const words = text(said, MAX_WORDS);
   if (!UUID.test(String(id)) || !words || typeof needsYou !== 'boolean') return wrong('Give the id promise_check gave, the answer (600 characters) and needs_you as true or false.');
-  const question = questionOf(needsYou, ask, choices);
-  if (!question) return wrong('With needs_you true, say in "ask" the one thing he must decide or do (140 characters), as a question he can answer. "choices" takes up to 3 answers of 60 characters.');
+  const question = questionOf(needsYou, ask, choices, topic);
+  if (!question) return wrong('With needs_you true, say in "ask" the one thing he must decide or do (140 characters), as a question he can answer. "choices" takes up to 3 answers of 60 characters. "topic" is two to seven small words with dashes.');
   // A repeating job's report comes only from the session that has the run, until he answered it: that session can be over.
   // What he said stays until a chat that read it reports back, and a chat that read an older answer changes nothing.
   const saw = read === undefined ? null : exactTime(read);
   if (read !== undefined && !saw) return wrong('owner_answered_at must be as list_checks has it.');
-  const saved = await db('agent_checks').where({ id, technician_id: actor.id })
-    .where((q) => (saw ? q.where({ owner_answered_at: saw }).whereRaw(HE_ANSWERED) : q.whereRaw(`${HE_ANSWERED} IS NOT TRUE`)))
-    .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_ANSWERED))
-    .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question });
+  const { saved, before } = await db.transaction(async (trx) => {
+    const [row] = await trx('agent_checks').where({ id, technician_id: actor.id })
+      .where((q) => (saw ? q.where({ owner_answered_at: saw }).whereRaw(HE_ANSWERED) : q.whereRaw(`${HE_ANSWERED} IS NOT TRUE`)))
+      .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_ANSWERED))
+      .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question }).returning(FIELDS);
+    return { saved: row, before: row && await usesBefore(trx, actor, row) };
+  });
   if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks: if he answered it, give his owner_answered_at too. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
   // Loaded here: the bell reads this file to know what still waits.
   const bell = require('./intelligence-bar/approvals-bell');
-  await (needsYou ? bell.ring(actor.id, `${id}:${Date.now()}`) : bell.settle(actor.id));
-  return { saved: true, next: needsYou ? 'He answers it in the portal under Agents. list_checks then shows owner_answer.' : 'The owner reads it in the portal under Agents.' };
+  await (needsYou && !before ? bell.ring(actor.id, `${id}:${Date.now()}`) : bell.settle(actor.id));
+  return before || { saved: true, next: needsYou ? 'He answers it in the portal under Agents. list_checks then shows owner_answer.' : 'The owner reads it in the portal under Agents.' };
 }
 
 /** One page of everything a chat may have to act on, with `more` while another page follows. */
 async function listForChats(actor, { page = 1 } = {}) {
   if (!Number.isInteger(page) || page < 1) return wrong('page must be 1 or more.');
-  const checks = await list(actor.id, new Date(), TOOL_ROWS, page - 1);
+  const { savedAnswers, ...checks } = await list(actor.id, new Date(), TOOL_ROWS, page - 1);
   // Loaded here: that file lists these tools.
   const wishes = await require('./claude-changes').wantsDifferent(actor);
   const ownerWantsDifferent = wishes.slice((page - 1) * MAX_WISHES, page * MAX_WISHES).map(({ taskId, card, asked, ...wish }) => (
@@ -167,6 +190,7 @@ const TOOLS = [
       needs_you: { type: 'boolean', description: 'true only when he must decide or do something. Then "ask" is required.' },
       ask: { type: 'string', maxLength: MAX_ASK, description: 'With needs_you true: the one thing you need from him, as a short question, such as "Which grass for lawn plugging?"' },
       choices: { type: 'array', maxItems: MAX_CHOICES, items: { type: 'string', maxLength: MAX_CHOICE }, description: 'Up to three answers he can pick with one tap. He can always write his own.' },
+      topic: { type: 'string', maxLength: 60, description: 'Only with choices, for a question about how something looks or reads that will come up again: its subject in two to seven small words with dashes, such as "dashboard-chart-style". Use the same topic only for the same question. He may then let you use his answer next time.' },
       owner_answered_at: { type: 'string', maxLength: 40, description: 'Only when he answered this check: owner_answered_at, as list_checks has it.' },
       start: { type: 'string', maxLength: 20, description: 'Only for a repeating job: the Start code you gave start_job.' },
     }, ['id', 'answer', 'needs_you']),

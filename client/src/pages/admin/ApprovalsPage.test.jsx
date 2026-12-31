@@ -26,7 +26,7 @@ function serve(items, refuse = {}, checks = [], board = { questions: [], audits:
     if (name.startsWith('waiting')) return answer({ waiting, finished: more.finished || [] });
     if (name === 'checks') return answer({ needsYou, waiting: [], answered: [], ...more });
     if (name === 'board') return answer(board);
-    if (name === 'answer') return answer({ saved: true });
+    if (name === 'answer' || options?.method === 'DELETE') return answer({ saved: true });
     if (name === 'done' || name === 'retry') { needsYou = []; return answer({ done: true }); }
     const { pending_action_id: id, words } = JSON.parse(options.body);
     if (name === 'different') { waiting = waiting.map((one) => (one.id === id ? { ...one, note: { words, at: '2026-12-31T02:00:00Z' } } : one)); return answer({ saved: true }); }
@@ -469,4 +469,43 @@ test('what Claude did without asking stands by itself, and Undo says why when it
   await press('Undo: Change Sample lead');
   expect(await screen.findByText('It changed since, so it was not undone.')).toBeInTheDocument();
   expect(fetch.mock.calls.some(([path]) => path.endsWith('/admin/agents/done/d1/undo'))).toBe(true);
+});
+
+test('the switch keeps a picked answer for next time, and is not there when it cannot be kept', async () => {
+  serve([], {}, [asking({ can_keep: true })]);
+  page();
+  await press('Decide: Which grass for lawn plugging?');
+  const keep = await screen.findByRole('switch', { name: 'Use this answer next time' });
+  fireEvent.click(keep);
+  // Words he writes are not kept, and the switch says so.
+  fireEvent.change(screen.getByLabelText('Or type your answer'), { target: { value: 'Ask me later' } });
+  expect(keep).toHaveAttribute('aria-checked', 'false');
+  expect(keep).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Or type your answer'), { target: { value: '' } });
+  await press('Match the lawn');
+  await waitFor(() => expect(answersSent()).toEqual([{ answered_at: '2026-12-30T13:00:00Z', words: 'Match the lawn', next_time: true }]));
+  cleanup();
+  serve([], {}, [asking()]);
+  page();
+  await press('Decide: Which grass for lawn plugging?');
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+});
+
+test('with words typed the switch is off, for a picked answer too', async () => {
+  serve([], {}, [asking({ can_keep: true })]);
+  page();
+  await press('Decide: Which grass for lawn plugging?');
+  fireEvent.click(await screen.findByRole('switch', { name: 'Use this answer next time' }));
+  fireEvent.change(screen.getByLabelText('Or type your answer'), { target: { value: 'Ask me later' } });
+  await press('Match the lawn');
+  await waitFor(() => expect(answersSent()).toEqual([{ answered_at: '2026-12-30T13:00:00Z', words: 'Match the lawn' }]));
+});
+
+test('answers Claude uses are listed with how often, and can be removed', async () => {
+  serve([], {}, [], undefined, { savedAnswers: [{ id: 'k1', ask: 'Which chart first?', answer: 'Bars', used: 2, used_at: '2026-12-31T02:00:00Z' }] });
+  page();
+  expect(await screen.findByText('Answers Claude uses (1)')).toBeInTheDocument();
+  expect(screen.getByText(/Bars\s+Used 2 times, last Dec 30/)).toBeInTheDocument();
+  await press('Remove: Which chart first?');
+  await waitFor(() => expect(fetch.mock.calls.some(([path, options]) => path.endsWith('/admin/agents/saved-answers/k1') && options.method === 'DELETE')).toBe(true));
 });

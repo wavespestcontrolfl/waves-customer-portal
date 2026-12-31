@@ -7,12 +7,12 @@ describe('VisitAgreementBanner', () => {
   afterEach(() => cleanup());
   test('renders nothing when agreement status is ok', () => {
     const { container } = render(
-      <VisitAgreementBanner agreementInfo={{ status: 'ok', contracts: [] }} adminActions />,
+      <VisitAgreementBanner agreementInfo={{ status: 'ok', contracts: [] }} />,
     );
     expect(container.firstChild).toBeNull();
   });
 
-  test('shows warning without resend button for technician view (adminActions=false)', () => {
+  test('shows the warning and the button to resend', () => {
     render(
       <VisitAgreementBanner
         agreementInfo={{
@@ -25,13 +25,12 @@ describe('VisitAgreementBanner', () => {
             canResend: true,
           }],
         }}
-        adminActions={false}
         onResend={vi.fn()}
       />,
     );
     expect(screen.getByTestId('visit-agreement-banner')).toBeTruthy();
     expect(screen.getByText('Agreement awaiting signature')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /resend signing link/i })).toBeNull();
+    expect(screen.getByRole('button', { name: /resend signing link/i })).toBeTruthy();
   });
 
   test('calls onResend when admin clicks Resend signing link', () => {
@@ -46,7 +45,6 @@ describe('VisitAgreementBanner', () => {
     render(
       <VisitAgreementBanner
         agreementInfo={{ status: 'unsigned', contracts: [contract] }}
-        adminActions
         onResend={onResend}
       />,
     );
@@ -56,7 +54,7 @@ describe('VisitAgreementBanner', () => {
 
   test('emails one signing link only after approval for the same visit and recipient', async () => {
     const adminFetch = vi.fn().mockResolvedValue({});
-    const banner = (id, email) => <VisitAgreementBanner serviceId={id} adminFetch={adminFetch} adminActions
+    const banner = (id, email) => <VisitAgreementBanner serviceId={id} adminFetch={adminFetch}
       agreementInfo={{ status: 'unsigned', contracts: [{ id: 'ctr-1', title: 'Agreement', recipientEmailHint: email, canResend: true }] }} />;
     const view = render(banner('one', 'a***@example.test'));
     const ask = () => fireEvent.click(screen.getByRole('button', { name: 'Resend signing link' }));
@@ -82,7 +80,7 @@ describe('VisitAgreementBanner', () => {
 
   test('renders missing agreement warning without resend button', () => {
     render(
-      <VisitAgreementBanner agreementInfo={{ status: 'missing', contracts: [] }} adminActions />,
+      <VisitAgreementBanner agreementInfo={{ status: 'missing', contracts: [] }} />,
     );
     expect(screen.getByText('No written agreement on file')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /resend signing link/i })).toBeNull();

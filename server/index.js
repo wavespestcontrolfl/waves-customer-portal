@@ -964,6 +964,8 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/program-guides', require('./routes/program-guides'));
 app.use('/api/client-errors', require('./routes/client-errors'));
 app.use('/api/push', require('./routes/push'));
+// A phone says that an alert showed up (GATE_APP_BACKUP_TEXTS, dark) — by the alert's own signed token.
+app.use('/api/alert-arrivals', require('./routes/alert-arrivals-public'));
 // Customer activity beacons — authenticated, writes analytics rows only.
 app.use('/api/customer/activity', require('./routes/customer-activity'));
 // Store rating pop-up claim for the customer app (GATE_APP_RATING_PROMPT, dark) — authenticated.
@@ -1971,9 +1973,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         stagedSweepRunning = true;
         try {
           await require('./services/staged-service-completion').sweepDueStagedCompletions();
-          // Then the linked jobs and the finish texts whose last job just closed, with their gates off too: none strands.
-          // A failure of the first does not keep the texts back.
-          await require('./services/linked-day-release').releaseDueGroups().finally(() => require('./services/stop-text-hold').releaseDue());
+          // Then the linked jobs and the finish texts whose last job just closed, with their gates off too: none strands. Last, alerts no phone confirmed.
+          // A failure of one does not keep the next back.
+          await require('./services/linked-day-release').releaseDueGroups().finally(() => require('./services/stop-text-hold').releaseDue()).finally(() => require('./services/messaging/app-backup-text').releaseDue());
         } catch (err) {
           logger.error(`[staged-complete] sweep failed: ${err.message}`);
         } finally {
