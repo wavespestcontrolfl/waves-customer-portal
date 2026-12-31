@@ -233,6 +233,18 @@ it('shows a bait station visit as its card, without the program\'s rules for liq
   expect(screen.queryByText('Fixture written step')).toBeNull();
 });
 
+it('opens Safety with what every visit starts with, on a step card too', () => {
+  const cone = 'Fixture cone line.';
+  const gear = Object.fromEntries(['bait_station_key', 'flashlight', 'probe', 'station_drill', 'auger', 'gloves', 'safety_glasses'].map((key) => [key, { name: 'Fixture piece', photo: null }]));
+  const baitStations = { stations: 1, station: { name: 'Fixture station' }, cartridge: { name: 'Fixture cartridge' }, gear };
+  const carded = { programKey: 'termite', name: 'Fixture bait visit', visitNotes: [], safety: [], steps: [], conditional: [], notes: [], baitStations };
+  const written = { ...carded, baitStations: undefined, safety: ['Fixture own rule.'] };
+  render(<VisitProtocol card={{ protocol: { everyVisit: [cone], procedure: carded, addons: [{ name: 'Fixture add-on', procedure: written }] } }} D={{}} />);
+  // The first Safety is the stop's; the bait card has one of its own, for what to wear.
+  const lines = within(screen.getAllByRole('region', { name: 'Safety' })[0]).getAllByRole('listitem').map((line) => line.textContent);
+  expect(lines).toEqual([cone, 'Fixture own rule.']);
+});
+
 it('a procedure without safety rules renders no Safety section', () => {
   render(<VisitProtocol card={card} D={D} />);
   expect(screen.queryByText('Safety')).not.toBeInTheDocument();

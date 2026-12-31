@@ -194,7 +194,8 @@ describe('a step of our protocols that no service shows', () => {
     const beetles = (await callPrograms({ serviceId: specialty.find((s) => /Powderpost/.test(s.name)).id })).json.mock.calls[0][0];
     expect(beetles.products.map(({ product }) => product)).toEqual(['Bora-Care']);
     // Florida: a signed contract comes before any treatment of a wood-destroying organism.
-    expect(beetles.safetyRules[0]).toMatch(/signed before work begins/);
+    // After the line every visit starts with (config/every-visit-safety.js).
+    expect(beetles.safetyRules[1]).toMatch(/signed before work begins/);
   });
 
   test('opens and prints as an SOP, without a service to look up', async () => {

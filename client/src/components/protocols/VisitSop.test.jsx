@@ -154,6 +154,13 @@ describe("SOP on the visit", () => {
     expect(screen.getByText("Fixture lawn note")).toBeInTheDocument();
   });
 
+  it("puts what every visit starts with above a step card, which has only its own safety", async () => {
+    const palm = { parts: ["Bring"], visit: 3, finds: [], pictures: {}, steps: {} };
+    open(async () => answer({ ...sop, palm, everyVisit: ["Fixture cone line"], safetyRules: ["Fixture cone line", "Fixture program rule"] }));
+    expect(await screen.findByText("Fixture cone line")).toBeInTheDocument();
+    expect(screen.queryByText("Fixture program rule")).not.toBeInTheDocument();
+  });
+
   it("reports one step with its revision, and keeps the words when the send fails", async () => {
     let fail = true;
     const fetchMock = open(async (url, init) => (init?.method !== "POST" ? answer(sop) : fail ? answer({ error: "Fixture refusal" }, false, 409) : answer({ id: "r1" }, true, 201)));

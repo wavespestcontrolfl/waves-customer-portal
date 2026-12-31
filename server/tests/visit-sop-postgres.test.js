@@ -229,7 +229,9 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       const [plain, bahia] = [await lawn({ recurring_pattern: 'monthly' }), await lawn({ recurring_pattern: 'monthly', grass: 'bahia' })];
       expect(bahia.primaryLines).toEqual(plain.primaryLines);
       expect(bahia.grass).toMatch(/Bahia/);
-      expect(bahia.safetyRules).toEqual(['Celsius WG and Blindside: Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.', ...plain.safetyRules]);
+      // The line every visit starts with stays first (config/every-visit-safety.js); the Bahia rule leads the program's own.
+      expect(bahia.safetyRules).toEqual([plain.safetyRules[0], 'Celsius WG and Blindside: Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.', ...plain.safetyRules.slice(1)]);
+      expect(plain.safetyRules[0]).toMatch(/^Parked on the street/);
       expect(plain.safetyRules.join(' ')).not.toMatch(/Not on Bahia/);
       expect(bahia.revision).not.toBe(plain.revision);
       // A patch of Bahia in another lawn is not a Bahia lawn: Three-Way is not for St. Augustine.
