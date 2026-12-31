@@ -4,6 +4,7 @@ const knexLib = require('knex');
 const migration = require('../models/migrations/20261231150000_termite_bond_covers_repair');
 const outline = require('../models/migrations/20261231151000_termite_bond_repair_outline');
 const script = require('../models/migrations/20261231152000_termite_bond_repair_script');
+const otherPlans = require('../models/migrations/20261231153000_termite_script_other_plans');
 
 const { FINAL_BODY, OUTLINE_KEY, OUTLINE_FROM, OUTLINE_TO } = outline._copy;
 const { BOND_KEY, NAME, BODY: FIRST_BODY, REPLACES, fingerprint } = migration._copy;
@@ -106,19 +107,22 @@ describe('the bond says what Florida asks a termite contract to say', () => {
   });
 
   test('the technicians\' script offers repair with the bond only, and an office edit stays', async () => {
-    const { SCRIPT, TONE, OLD_SCRIPT, OLD_TONE } = script._copy;
+    const { TONE, OLD_SCRIPT, OLD_TONE } = script._copy;
+    const { SCRIPT } = otherPlans._copy;
     await asBefore();
     await migration.up(trx);
     await outline.up(trx);
     const row = trx('communication_scripts').where({ scenario: 'upsell_termite' });
     await row.clone().update({ script: OLD_SCRIPT, tone_notes: OLD_TONE });
     await script.up(trx);
+    await otherPlans.up(trx);
     expect(await row.clone().first()).toMatchObject({ script: SCRIPT, tone_notes: TONE });
-    expect(SCRIPT).toContain('Our other termite plans cover re-treatment only.');
+    expect(SCRIPT).toContain('Our other termite plans do not repair damage, and each signed agreement says whether it covers re-treatment.');
     expect(SCRIPT).not.toContain('We do not repair');
     await row.clone().update({ script: 'We never repair.' });
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     await script.up(trx);
+    await otherPlans.up(trx);
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
     expect((await row.clone().first()).script).toBe('We never repair.');
