@@ -1965,7 +1965,8 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
       const { buildDigestAuditMeta } = require('../services/same-day-reminder-digest');
       const members = [{ r: { scheduled_service_id: leadId }, apptTime: leadAt, dayOnly }, ...jobs.map((job) => ({ r: { scheduled_service_id: job.id }, dayOnly: dayOnly || job.start !== leadStart, apptTime: landsAt(job) }))];
       const { digest_members: digestMembers, digest_service_ids: ids } = buildDigestAuditMeta('24h', members);
-      return { digest_members: digestMembers, digest_service_ids: ids, linked_scheduled_service_ids: ids, linked_slots: jobs.map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start })) };
+      return { digest_members: digestMembers, digest_service_ids: ids, linked_scheduled_service_ids: ids,
+        linked_replay: { linked_scheduled_service_ids: ids, linked_slots: jobs.map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start })) } };
     },
     stillThere: async () => {
       if (!jobs.length) return true;
@@ -1973,12 +1974,13 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
       return jobs.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start))
         && together.sameRecipients(); // contacts can change while the text is on its way
     },
-    // One that starts after the lead's two-hour window still gets its own reminder: this text did not give its hour.
+    // One that starts after the lead's two-hour window still gets its day-before reminder: this text did not give its hour.
     close: async () => {
-      const later = jobs.filter((job) => landsAt(job) - landsAt({ start: leadStart }) >= 2 * 60 * 60 * 1000);
+      const { markRescheduleNoticeSent, reminderFlagsCoveredByNotice } = require('../services/appointment-reminders');
+      const later = jobs.filter((job) => landsAt(job) - landsAt({ start: leadStart }) >= 2 * 60 * 60 * 1000 && reminderFlagsCoveredByNotice(landsAt(job)).alreadyInside24hWindow);
       const own = (guard) => later.some((job) => job.id === guard.scheduledServiceId);
       const read = Array.isArray(guards);
-      for (const guard of read ? guards.filter((one) => !own(one)) : []) await require('../services/appointment-reminders').markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
+      for (const guard of read ? guards.filter((one) => !own(one)) : []) await markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
       if (later.length) await rearmRescheduleReminderWindows(read ? guards.filter(own) : guards, fallback(later));
     },
     rearm: async () => {

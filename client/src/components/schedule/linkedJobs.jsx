@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // Jobs linked with a visit that day (owner 2026-12-30): two equal buttons, all of them or only this one, no default. One home
 // for what the cancel window and the move windows share, office and technician alike.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui';
 import { adminFetch } from '../../lib/adminFetch';
 import { requestReason } from '../../lib/requestReason';
@@ -20,16 +20,23 @@ export function onlyLabel(verb, { jobs }, serviceId) {
 }
 
 // The jobs linked with this visit that may go with it (`path`: cancel-together or move-together). `checking` until the server
-// answered: nothing is saved before the window can say there is another job. `recheck` after a refusal.
+// answered: nothing is saved before the window can say there is another job. `recheck` after a refusal. `moved`: the opened job is no
+// longer where this window shows it.
 export function useLinkedJobs(serviceId, path) {
   const [turn, setTurn] = useState(0);
   const [found, setFound] = useState({ checking: true });
+  const shownAt = useRef(null);
   useEffect(() => {
     let live = true;
     setFound({ checking: true });
     adminFetch(`/admin/dispatch/${serviceId}/${path}`)
       .then(async (r) => { if (!r.ok) throw new Error('failed'); return (await r.json()).together || null; })
-      .then((together) => { if (live) setFound({ together }); }, () => { if (live) setFound({ failed: true }); });
+      .then((together) => {
+        if (!live) return;
+        const at = together && `${together.day} ${together.jobs.find((job) => job.id === serviceId)?.start}`;
+        shownAt.current ||= at;
+        setFound({ together, moved: Boolean(at) && at !== shownAt.current });
+      }, () => { if (live) setFound({ failed: true }); });
     return () => { live = false; };
   }, [serviceId, path, turn]);
   const recheck = () => setTurn((n) => n + 1);
@@ -57,6 +64,7 @@ export function LinkedMoveLines({ linked, serviceId, newDay }) {
     );
   }
   if (!linked?.together) return null;
+  if (linked.moved) return <p role="alert" className="text-14 text-ink-primary">This visit moved. Close this and open it again.</p>;
   const { jobs } = linked.together;
   const others = jobs.filter((job) => job.id !== serviceId).map((job) => [job.service, startOf(job)].filter(Boolean).join(', '));
   return (

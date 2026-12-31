@@ -3014,7 +3014,7 @@ async function queueHeldNoticeContacts({ customer, heldContacts, messageType, pu
         // records a DAY promise, not an unknown window (which the readers count as an hour). {} for a window body.
         ...require('./time-promise').promiseMetaOf(metaExtra),
         ...(requiredVisitStatuses ? { required_visit_statuses: requiredVisitStatuses } : {}),
-        ...(slotStamp || {}), linked_slots: metaExtra.linked_slots, // the other linked jobs it names, if any
+        ...(slotStamp || {}), ...metaExtra.linked_replay, // the other linked jobs it names, if any
         resolve_from_by_customer: true,
       }),
     };
@@ -7661,6 +7661,7 @@ AppointmentReminders.resolveChannelPrefsRow = resolveChannelPrefsRow;
 // the cron's 24.25h / start-in-the-future cutoffs.
 AppointmentReminders.reminder72hStillReachable = reminder72hStillReachable;
 AppointmentReminders.reminder24hStillReachable = reminder24hStillReachable;
+AppointmentReminders.reminderFlagsCoveredByNotice = reminderFlagsCoveredByNotice;
 // Shared appointment-notice fanout (recipient routing, opt-in holds,
 // landline guard) — the admin reschedule notice sends through this instead
 // of texting customers.phone directly, so appointment_notify_primary and

@@ -350,10 +350,20 @@ postgres('moving linked jobs together', () => {
     await moveBoth({ newDate: day });
     const { metadata } = mockTexts[0];
     const { recheckDeferredReplay } = require('../services/messaging/deferred-replay-registry');
-    const held = { scheduled_service_id: lawn.id, slot_scheduled_date: day, slot_window_start: '13:00', linked_slots: metadata.linked_slots };
+    const held = { scheduled_service_id: lawn.id, slot_scheduled_date: day, slot_window_start: '13:00', customer_id: customerId, to_phone: '+19415550124', replay_purpose: 'appointment_confirmation', ...metadata.linked_replay };
+    expect(held.linked_scheduled_service_ids).toEqual([lawn.id, pest.id]);
     expect((await recheckDeferredReplay('appointment_notice_contact_deferred', held)).reason).not.toBe('slot-moved');
     await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '16:00', window_end: '17:00' });
     expect(await recheckDeferredReplay('appointment_notice_contact_deferred', held)).toMatchObject({ eligible: false, reason: 'slot-moved' });
+  });
+
+  test('two days out, a job hours after the first gets no second three-day reminder', async () => {
+    const choice = { service_date: day, unlinked: false, visit_group: randomUUID(), chosen_by: mockStaff.id };
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '12:00', window_end: '13:00' });
+    await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ ...choice, scheduled_service_id: job.id })));
+    await moveBoth({ newDate: etDateString(addETDays(new Date(), 2)), newWindow: { start: '10:00' } });
+    expect(mockTexts).toHaveLength(1);
+    expect(await reminder(pest)).toMatchObject({ reminder_72h_sent: true, reminder_24h_sent: false });
   });
 
   test('a home with these texts switched off never shares one', async () => {

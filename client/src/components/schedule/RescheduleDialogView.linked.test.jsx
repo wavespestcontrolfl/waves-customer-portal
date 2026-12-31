@@ -2,9 +2,13 @@
 // Linked jobs in the Reschedule window (owner 2026-12-30): two equal buttons, no default, and what stays when both go.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { adminFetch } from '../../lib/adminFetch';
+import { useLinkedJobs } from './linkedJobs';
 import RescheduleDialogView from './RescheduleDialogView';
+
+vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -39,4 +43,21 @@ it('keeps the one button without linked jobs, and waits until that is known', ()
   rerender(<RescheduleDialogView {...base} linked={{ together: null }} />);
   expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: /^Move/ })).toBeNull();
+});
+
+it('stops when the visit itself is no longer where the window shows it, not when only the other job changed', async () => {
+  const answer = (lawn, pest) => adminFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ together: { ...together, day: '2035-01-02', jobs: [{ ...together.jobs[0], start: lawn }, { ...together.jobs[1], start: pest }] } }) });
+  answer('08:00', '09:00');
+  const { result } = renderHook(() => useLinkedJobs('lawn', 'move-together'));
+  await waitFor(() => expect(result.current.together).toBeTruthy());
+  answer('08:00', '11:00');
+  act(() => result.current.refused({ code: 'jobs_changed' }));
+  await waitFor(() => expect(result.current.together?.jobs[1].start).toBe('11:00'));
+  expect(result.current.moved).toBe(false);
+  answer('09:00', '11:00');
+  act(() => result.current.refused({ code: 'jobs_changed' }));
+  await waitFor(() => expect(result.current.moved).toBe(true));
+  render(<RescheduleDialogView {...base} linked={result.current} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('This visit moved. Close this and open it again.');
+  expect(screen.getByRole('button', { name: 'Move both' })).toBeDisabled();
 });
