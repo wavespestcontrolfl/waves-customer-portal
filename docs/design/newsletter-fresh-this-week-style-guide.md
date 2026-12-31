@@ -202,14 +202,15 @@ additions that survived from the overhaul:
   always carries the token; the inline event-name link is conditional —
   it only renders when the hype paragraph contains the official name
   verbatim (prompt-encouraged, not validator-enforced), so a paraphrase
-  means the fact-line link is that card's only ticket link. Click rates
-  feed a bounded (±5) scoring adjustment.
+  means the fact-line link is that card's only ticket link. Clicks are
+  recorded for reporting only; they do not change an event's score.
 
-Everything upstream of drafting also changed (100-pt curation rubric,
-8-event portfolio selection with audience/geography coverage, listwise
-re-rank, a diagnostics panel on the proof email) — none of it alters
-this guide's voice or anatomy; it changes WHICH events arrive at the
-prompt, not how they're written up.
+Nothing picks a week's events on its own any more: the weekly autopilot,
+with its event selection, re-rank and click learning, was removed on
+2026-12-31 (its jobs were retired 2026-12-15). What stays upstream is the
+100-pt curation score on each event, and the proof email's internal panel,
+which compares a lineup with the audience and geography minimums. Neither
+alters this guide's voice or anatomy.
 
 ## What the generator enforces that the human era couldn't
 
