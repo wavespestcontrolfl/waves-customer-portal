@@ -167,6 +167,21 @@ postgres('planned margins (live Postgres)', () => {
     for (const { should } of [traps, bedBug, foam]) expect(should.price).toBeGreaterThan(50);
   });
 
+  it('plans a one-time pest visit, a Bora-Care job and one sealed hole', async () => {
+    process.env.GATE_BORACARE_ATTIC_V2 = 'true'; // on in the portal
+    await trx('products_catalog').where({ name: 'Bora-Care' }).update({ name: 'Other borate' });
+    await trx('products_catalog').insert({ name: 'Bora-Care', best_price: 100, unit_size_oz: 128, active: true });
+    await trx('service_product_usage').where({ service_type: 'Quarterly Pest Control' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Quarterly Pest Control', product_id: await idOf('Taurus SC'), usage_amount: 10, usage_unit: 'fl_oz' });
+    const [oneTime, quarterly, bora, seal] = [await plan('one_time_pest'), await plan('pest_quarterly'), await plan('bora_care'), await plan('exclusion')];
+    delete process.env.GATE_BORACARE_ATTIC_V2;
+    expect(oneTime.should).toMatchObject({ minutes: 30, products: 1 });
+    expect(quarterly.should.products).toBe(1);
+    expect(oneTime.should.price).toBeGreaterThan(quarterly.should.price);
+    expect(bora.should).toMatchObject({ minutes: 195, products: 700 }); // 7 gallons at 1 to 1
+    expect(seal.should).toMatchObject({ price: 195, minutes: 20, products: 0 }); // the job minimum, no inspection fee
+  });
+
   it('gives no figure where a price or a list is missing', async () => {
     await pestList();
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: null });

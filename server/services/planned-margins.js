@@ -34,6 +34,7 @@ const ARENA = [['Arena 50 WDG', 0.22, 'oz']];
 const ARENA_MONTHS = [4, 6, 8, 10]; // Celsius in every other month
 const spotSpray = (month) => (ARENA_MONTHS.includes(month) ? ARENA : CELSIUS);
 const SNAPSHOT = 'Snapshot 2.5TG';
+const BORA_CARE = 'Bora-Care';
 const FOAM = 'Termidor Foam';
 const CARTRIDGE = 'Trelona Compressed Termite Bait Cartridges';
 
@@ -42,7 +43,7 @@ const lawnQuote = (visits, tier) => ({ lawnFreq: visits, services: { lawn: { tra
 /**
  * The rows, in the order of the screen. `booked` is the service's name on a visit: it picks the target minutes and the visits of Made.
  * `secondBooked` is the name of a second visit that is booked as its own service. `minutesOn` takes the minutes of a job the time
- * standards leave to its quote. `list` names its stored amounts, `once` when they are for the whole job, and `area` the part of the home they are for. `trips` are the visits one price pays for: every figure is a visit's share of it, as Made is.
+ * standards leave to its quote. `list` names its stored amounts, `once` when they are for the whole job, and `area` the part of the home they are for. `everyLine`: the quote splits the price over its lines. `trips` are the visits one price pays for: every figure is a visit's share of it, as Made is.
  */
 const SERVICES = [
   { key: 'pest_quarterly', name: 'Quarterly pest', booked: 'Quarterly Pest Control Service', services: { pest: { frequency: 'quarterly' } }, list: 'Quarterly Pest Control', area: 'home' },
@@ -62,16 +63,20 @@ const SERVICES = [
   { key: 'bed_bug', name: 'Bed bug, 1 room, 2 visits', booked: 'Bed Bug Treatment Service', services: { bedBug: { method: 'CHEMICAL', rooms: 1, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' } },
     list: 'Bed Bug Treatment', trips: 2, minutesOn: (line) => [line.estimatedOnSiteMinutes, 30] },
   { key: 'termite_foam', name: 'Termite foam, up to 5 holes', booked: 'Termite Foam Service', services: { foam: { points: 5 } }, products: foamProducts, minutesOn: (line) => [line.estimatedOnSiteMinutes] },
+  // Owner 2026-12-30: a one-time visit is the same as a plan's first one. Both Bora-Care jobs so far were curative, on about 1,500 sq ft.
+  // A usual exclusion is one hole, 15 to 20 minutes: planned at 20, at the seal price without the inspection. Its materials are not on file.
+  { key: 'one_time_pest', name: 'One-time pest', booked: 'One-Time Pest Control Service', services: { oneTimePest: {} }, list: 'Quarterly Pest Control', area: 'home' },
+  { key: 'bora_care', name: 'Bora-Care, 1,500 sq ft', booked: 'Bora-Care Wood Treatment Service', services: { boraCare: { atticSqFt: 1500, treatmentType: 'curative' } },
+    products: ({ catalog, line }) => named(catalog, [[BORA_CARE, line.gallons, 'gal']]), minutesOn: (line) => [line.estimatedOnSiteMinutes] },
+  { key: 'exclusion', name: 'Exclusion, 1 hole, before materials', booked: 'Rodent Exclusion Service', services: { exclusion: { pricingVersion: 'v2', standardWireMeshPoints: 1, waiveInspection: true } },
+    everyLine: true, products: () => [], minutesOn: () => [20] },
   { key: 'wdo', name: 'WDO inspection', booked: 'WDO Inspection Service', services: { wdo: {} }, products: () => [] },
 ];
 
 /** Services with a fact only the owner has. Each says which one, never a guess. */
 const WAITING = [
-  ['one_time_pest', 'One-time pest', 'No product list'],
   ['bee_wasp', 'Bee and wasp', 'No product list'],
-  ['trenching', 'Trenching', 'No target minutes'],
-  ['bora_care', 'Bora-Care', 'No typical job size'],
-  ['exclusion', 'Exclusion', 'No typical job size'],
+  ['trenching', 'Trenching', 'No jobs yet'],
   ['palm_injection', 'Palm injection', 'No typical number of palms'],
 ].map(([key, name, waiting]) => ({ key, name, waiting }));
 
@@ -156,9 +161,10 @@ const minutesOfTrips = ({ booked, secondBooked = booked, trips = 1, minutesOn },
   ? minutesOn(line) : Array.from({ length: trips }, (_, i) => minutesOf({ service_type: i ? secondBooked : booked, followup_included: i > 0 })));
 
 /** The price of one row in the live engine: a visit of a plan, or the whole job. */
-function quoted({ services, lawnFreq }) {
-  const line = pricingEngine.generateEstimate({ ...ENGINE_HOME, services, ...(lawnFreq && { lawnFreq }) }).lineItems?.[0];
-  return { line, price: Number(line?.perVisit ?? line?.perApp ?? line?.price ?? line?.total) };
+function quoted({ services, lawnFreq, everyLine }) {
+  const { lineItems = [] } = pricingEngine.generateEstimate({ ...ENGINE_HOME, services, ...(lawnFreq && { lawnFreq }) });
+  const [line] = lineItems;
+  return { line, price: everyLine ? sum(lineItems, ({ price }) => price) : Number(line?.perVisit ?? line?.perApp ?? line?.price ?? line?.total) };
 }
 
 const basis = ({ price, minutes, products }, rate) => {
@@ -204,7 +210,7 @@ async function plannedService(service, context) {
 }
 
 async function readPlanned(db, now) {
-  const products = [SNAPSHOT, CARTRIDGE, FOAM, ...[...CELSIUS, ...ARENA].map(([name]) => name)];
+  const products = [SNAPSHOT, CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA].map(([name]) => name)];
   const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
   const context = {
     db,
