@@ -21,6 +21,7 @@ const PendingActions = require('./intelligence-bar/pending-actions');
 const VoiceWaiting = require('./intelligence-bar/voice-waiting');
 const ApprovalsBell = require('./intelligence-bar/approvals-bell');
 const { alreadyTrue, clearAlreadyTrue } = require('./claude-already-true');
+const ClaudeJobs = require('./claude-jobs');
 const SuggestedFixes = require('./ai-incidents/suggested-fixes');
 const db = require('../models/db');
 const logger = require('./logger');
@@ -203,6 +204,6 @@ const MAKE = [
   ...ScreenChanges.TOOLS,
 ];
 
-const toolsFor = (actor) => [...FIND, ...(actor.asksFirst ? ASK : MAKE), ...AgentChecks.TOOLS, ...SuggestedFixes.TOOLS];
+const toolsFor = (actor) => [...FIND, ...(actor.asksFirst ? ASK : MAKE), ...AgentChecks.TOOLS, ...SuggestedFixes.TOOLS, ...ClaudeJobs.TOOLS];
 
 module.exports = { toolsFor, canAsk, suggestChange };

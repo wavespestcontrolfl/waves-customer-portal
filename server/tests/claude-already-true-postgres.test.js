@@ -97,6 +97,9 @@ suite('already true', () => {
     const [person] = await db('technicians').insert({ name: `Stopper ${mark}`, role: 'admin', active: true }).returning('id');
     await seq().update({ stopped_by_admin_id: person.id });
     expect(await proof('stop_invoice_reminders', { invoice_id: bill })).toMatch(/already stopped/);
+    // A payment plan stops them too, and canceling the plan can start them again.
+    await seq().update({ stopped_reason: 'payment_plan_created:1' });
+    expect(await proof('stop_invoice_reminders', { invoice_id: bill })).toBeNull();
     await seq().update({ status: 'paused', stopped_reason: null, stopped_by_admin_id: null });
     await db('technicians').where({ id: person.id }).del();
   });

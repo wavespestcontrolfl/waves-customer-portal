@@ -446,7 +446,7 @@ function label(key) {
 const isSentence = (text) => /^[A-Z\d$“"]/.test(text);
 const PLUMBING = /\b(hash|version|ids?|fingerprint)$|^(would (create|update|merge)|sends to customer|notif(y|ies) customers?|will text customers|status|lines|eligible)$/i;
 const WRITTEN = /\b(body|message|subject|text|reply)$|^notes?$/i; // words someone will read: shown exactly as they are
-const SENT = /\b(body|message|subject|reply)$/i; // these go to someone: "No" is then a message, not a missing value
+const SENT = /\b(body|message|subject|reply|post)$/i; // these go to someone: "No" is then a message, not a missing value
 const EMPTY = /^(none|no|nothing|false|unset|—|)( (→|->) (none|unset|—))?$/i;
 const MANY = 12;
 

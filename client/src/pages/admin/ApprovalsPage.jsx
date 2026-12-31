@@ -9,7 +9,7 @@ import useKeptRead from "../../hooks/useKeptRead";
 import { HoldUntilFresh, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
-import { AllDone, promiseItem, RowList, useAgentChecks, when } from "./agents/AgentChecks";
+import { AllDone, planned, promiseItem, RowList, useAgentChecks, when } from "./agents/AgentChecks";
 import { AnswerCard, auditItem, fixItem, questionItem, useAgentBoard } from "./agents/AgentBoard";
 
 const FACT = { due: "font-medium text-alert-fg", late: "text-alert-fg" };
@@ -77,7 +77,7 @@ async function readRequests() {
   return { finished, waiting: waiting.map((item) => (item.card ? { ...item, card: { ...item.card, receivedAt } } : item)) };
 }
 
-const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(check.due_at) });
+const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(planned(check)) });
 const answeredItem = (check) => ({ id: check.id, title: check.what, fact: check.answer, at: check.answered_at });
 const endedItem = (request) => ({ ...request, fact: `${request.fact} ${when(request.at)}`, whole: true });
 const without = (id, key = "id") => (list) => list.filter((one) => one[key] !== id);

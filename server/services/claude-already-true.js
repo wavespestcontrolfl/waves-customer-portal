@@ -28,7 +28,7 @@ async function invoicesOf(requests, conn) {
   const numbers = requests.map(({ input }) => String(input.invoice_number || '').trim().toUpperCase()).filter(Boolean);
   const rows = await conn('invoices as bill').join('invoice_followup_sequences as seq', 'seq.invoice_id', 'bill.id')
     .where((q) => q.whereIn('bill.id', idsOf(requests, 'invoice_id')).orWhereIn('bill.invoice_number', numbers))
-    .select('bill.id', 'bill.invoice_number', 'seq.status', 'seq.paused_reason', 'seq.paused_until', 'seq.paused_by_admin_id', 'seq.stopped_by_admin_id');
+    .select('bill.id', 'bill.invoice_number', 'seq.status', 'seq.paused_reason', 'seq.paused_until', 'seq.paused_by_admin_id', 'seq.stopped_by_admin_id', 'seq.stopped_reason');
   // Named by both, both must be this bill.
   return ({ invoice_id: id, invoice_number: number }) => rows.find((row) => (!said(id) || row.id === String(id).toLowerCase()) && (!said(number) || row.invoice_number === String(number).trim().toUpperCase()));
 }
@@ -66,7 +66,7 @@ function countMatches(input, product) {
 
 const PROOFS = {
   pause_invoice_reminders: reminders((seq) => seq.status === 'paused' && pausedByPerson(seq), 'paused'),
-  stop_invoice_reminders: reminders((seq) => seq.status === 'stopped' && Boolean(seq.stopped_by_admin_id), 'stopped'),
+  stop_invoice_reminders: reminders((seq) => seq.status === 'stopped' && Boolean(seq.stopped_by_admin_id) && !/^payment_plan_created/.test(seq.stopped_reason || ''), 'stopped'),
   update_lead_status: {
     // A note is added to the record, never set, so a request with one always waits.
     fields: ['lead_id', 'lead_name', 'new_status', 'lost_reason'],
