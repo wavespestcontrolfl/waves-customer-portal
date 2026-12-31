@@ -9,7 +9,7 @@
 // reached the home goes live at once, and a spot where the van stopped, turned
 // around and then came in somewhere else is saved as a resident gate. Each such
 // change leaves a gate_observations row. A spot with both stays for the office.
-const { entranceAutoScanLive } = require('../config/feature-gates');
+const { entranceAutoScanLive, entranceAutoScanDry } = require('../config/feature-gates');
 const { addDateOnlyDays, dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 const { extractImei, firstPresent, pointFromSource } = require('./bouncie-payload');
@@ -509,7 +509,7 @@ async function persistCommunityPlan(trx, plan, stats) {
   if (!hood) return;
   const { memberIds } = await loadCanonicalFamilies(trx, [hood.id]);
   const existingGates = await trx('community_gates').whereIn('neighborhood_id', memberIds).forUpdate().select('*');
-  const auto = entranceAutoScanLive() && await knownGated(trx, memberIds, existingGates, plan.candidates);
+  const auto = (stats.dry || entranceAutoScanLive()) && await knownGated(trx, memberIds, existingGates, plan.candidates);
   const ctx = { hood, existingGates, stats, auto, turnBacks: auto ? plan.turnBacks : [] };
   for (const c of plan.candidates) await upsertCandidate(trx, ctx, c);
   await learnExits(trx, existingGates, plan.candidates);
@@ -517,7 +517,18 @@ async function persistCommunityPlan(trx, plan, stats) {
   await persistCommunityTracks(trx, memberIds, existingGates, plan.tracks, stats);
 }
 
-async function mineCommunityGates(conn, { lookbackDays = 210, dryRun = true, neighborhoodId = null } = {}) {
+// One neighborhood's share of the scan's counts, for the dry run's log line.
+async function persistCounted(trx, plan, stats) {
+  const before = [stats.gatesVerified, stats.gatesBlocked, stats.gatesPaused];
+  await persistCommunityPlan(trx, plan, stats);
+  const [live, resident, paused] = [stats.gatesVerified, stats.gatesBlocked, stats.gatesPaused].map((n, i) => n - before[i]);
+  if (live + resident + paused > 0) stats.would.push({ name: plan.name, live, resident, paused });
+}
+
+const DRY_RUN_OVER = new Error('dry run over');
+
+// `dry`: run with the rules on inside a transaction that is rolled back, so nothing is saved and `would` says what it would do.
+async function mineCommunityGates(conn, { lookbackDays = 210, dryRun = true, neighborhoodId = null, dry = false } = {}) {
   const days = Math.max(7, Math.min(365, Number.isFinite(Number(lookbackDays)) ? Math.trunc(Number(lookbackDays)) : 210));
   const minDate = addDateOnlyDays(etDateString(), -days);
   let targetRootId = null;
@@ -526,34 +537,38 @@ async function mineCommunityGates(conn, { lookbackDays = 210, dryRun = true, nei
     targetRootId = rootByNb.get(neighborhoodId) || neighborhoodId;
   }
   const legs = await loadAnchoredLegs(conn, minDate);
-  if (!legs.length) return { dryRun, lookbackDays: days, busy: false, tripsScanned: 0, legsScanned: 0, communitiesAnalyzed: 0, gatesInserted: 0, gatesUpdated: 0, gatesVerified: 0, gatesBlocked: 0, gatesPaused: 0, tracksSaved: 0, candidates: [] };
+  if (!legs.length) return { dryRun, lookbackDays: days, busy: false, tripsScanned: 0, legsScanned: 0, communitiesAnalyzed: 0, gatesInserted: 0, gatesUpdated: 0, gatesVerified: 0, gatesBlocked: 0, gatesPaused: 0, tracksSaved: 0, would: [], candidates: [] };
   const minMs = legs[0].arrMs - 4 * 3600000;
   const maxMs = Math.max(...legs.map((l) => l.depMs || l.arrMs)) + 12 * 3600000;
   const allTrips = await loadDedupedTrips(conn, minMs, maxMs);
   const legWindows = buildLegWindows(legs, allTrips);
   const plans = analyzeCommunities(legWindows, buildPublicRoadClassifier(allTrips, legWindows), targetRootId);
-  const stats = { gatesInserted: 0, gatesUpdated: 0, gatesVerified: 0, gatesBlocked: 0, gatesPaused: 0, tracksSaved: 0, busy: false };
-  if (!dryRun && plans.length) {
+  const stats = { gatesInserted: 0, gatesUpdated: 0, gatesVerified: 0, gatesBlocked: 0, gatesPaused: 0, tracksSaved: 0, busy: false, dry, would: [] };
+  if ((dry || !dryRun) && plans.length) {
     await conn.transaction(async (trx) => {
       await trx.raw("SET LOCAL lock_timeout = '500ms'");
       const lock = await trx.raw('SELECT pg_try_advisory_xact_lock(?, ?) AS ok', [MINE_LOCK_A, MINE_LOCK_B]);
       if (!lock.rows?.[0]?.ok) { stats.busy = true; return; }
-      for (const plan of plans) await persistCommunityPlan(trx, plan, stats);
-    });
+      for (const plan of plans) await persistCounted(trx, plan, stats);
+      if (dry) throw DRY_RUN_OVER;
+    }).catch((err) => { if (err !== DRY_RUN_OVER) throw err; });
   }
   return {
     dryRun, lookbackDays: days, busy: stats.busy, tripsScanned: allTrips.length, legsScanned: legs.length,
     communitiesAnalyzed: plans.length, gatesInserted: stats.gatesInserted, gatesUpdated: stats.gatesUpdated,
     gatesVerified: stats.gatesVerified, gatesBlocked: stats.gatesBlocked, gatesPaused: stats.gatesPaused, tracksSaved: stats.tracksSaved,
+    would: stats.would,
     candidates: plans.map((p) => ({ neighborhoodId: p.rootId, name: p.name, gateCount: p.candidates.length, trackCount: p.tracks.length })),
   };
 }
 
 // Called at the end of the 1:40 AM trip link (trip-link.js), right after the night's legs are written. Never throws.
 async function runNightlyGateScan(conn, log) {
-  if (!entranceAutoScanLive()) return null;
+  const dry = entranceAutoScanDry();
+  if (!dry && !entranceAutoScanLive()) return null;
   try {
-    const out = await mineCommunityGates(conn, { dryRun: false });
+    const out = await mineCommunityGates(conn, { dryRun: dry, dry });
+    if (dry) log.info(`[gate-scan] dry run, nothing saved: ${out.would.map((w) => `${w.name} ${w.live} live ${w.resident} resident ${w.paused} paused`).join('; ') || 'no change'}`);
     log.info(`[gate-scan] ${out.communitiesAnalyzed} neighborhood(s): ${out.gatesVerified} live, ${out.gatesBlocked} resident, ${out.gatesPaused} paused, ${out.gatesInserted} new`);
     return out;
   } catch (err) {
