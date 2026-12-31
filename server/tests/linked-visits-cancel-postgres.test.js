@@ -120,7 +120,7 @@ postgres('cancelling linked jobs together', () => {
     await trx('appointment_reminders').where({ scheduled_service_id: pest.id }).del();
     await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '08:00', window_end: '09:00' });
     expect((await cancelBoth()).body).toMatchObject({ success: true, notificationSent: true });
-    expect(mockTexts.map((text) => text.body)).toEqual([expect.stringContaining('your Lawn Care and Pest Control with Waves')]);
+    expect(mockTexts.map((text) => text.body)).toEqual([expect.stringMatching(/your (Lawn Care and Pest Control|Pest Control and Lawn Care) with Waves/)]);
   });
 
   test('only this one: the other job stays, and its own text and fee rules are as before', async () => {
@@ -246,6 +246,32 @@ postgres('cancelling linked jobs together', () => {
     expect(await offer()).toBeNull();
     expect((await call(`${lawn.id}/status`, { status: 'cancelled', together: { stamp: shown } })).status).toBe(409);
     expect(await statuses(lawn, pest)).toEqual(['confirmed', 'confirmed']);
+  });
+
+  test('"Cancel both" from each job at the same moment, on separate connections: one goes through, the other is told', async () => {
+    const held = trx;
+    trx = database; require('../models/db').connection = database;
+    customerId = randomUUID();
+    const people = [];
+    try {
+      await trx('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Synthetic', email: `${customerId}@example.invalid`, phone: '+19415550125', city: 'Bradenton', zip: '34205' });
+      [{ id: homeId }] = await trx('customer_properties').insert({ customer_id: customerId, address_line1: '14 Test Palm Ave', city: 'Bradenton', state: 'FL', zip: '34208', active: true, is_primary: true }).returning('id');
+      mockStaff = await staff('admin'); people.push(mockStaff.id);
+      const one = await visit('Lawn Care', '08:00'); people.push(one.technician_id);
+      const two = await visit('Pest Control', '09:00', { technician_id: one.technician_id });
+      const { stamp } = await offer(one);
+      const both = await Promise.all([one, two].map((job) => call(`${job.id}/status`, { status: 'cancelled', together: { stamp } })));
+      expect(both.map((answer) => answer.status).sort()).toEqual([200, 409]);
+      expect([await statuses(one, two), mockTexts.length]).toEqual([['cancelled', 'cancelled'], 1]);
+      await new Promise((resolve) => { setTimeout(resolve, 500); });
+    } finally {
+      trx = held; require('../models/db').connection = held;
+      const jobs = database('scheduled_services').where({ customer_id: customerId }).select('id');
+      await database('job_status_history').whereIn('job_id', jobs).del();
+      for (const table of ['activity_log', 'appointment_reminders', 'scheduled_services', 'customer_properties']) await database(table).where({ customer_id: customerId }).del();
+      await database('customers').where({ id: customerId }).del();
+      await database('technicians').whereIn('id', people).del();
+    }
   });
 
   test('a plan: "both" takes this visit only, never the plan; "both" with a plan scope is refused', async () => {

@@ -668,8 +668,7 @@ async function transitionJobStatus({
       try {
         await t.transaction(async (sp) => {
           await sp('appointment_reminders')
-            .where({ scheduled_service_id: jobId })
-            .whereNotNull('cancellation_notice_state')
+            .where({ scheduled_service_id: jobId }).whereNotNull('cancellation_notice_state')
             .update({ cancellation_notice_at: null, cancellation_notice_state: null, updated_at: new Date() });
           // It is no longer one of the jobs cancelled together (linked-visits-cancel.js).
           await sp('scheduled_services').where({ id: jobId }).whereNotNull('cancel_fee_visit_id').update({ cancel_fee_visit_id: null });
