@@ -5644,7 +5644,7 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
       });
       return true;
     }
-    await keepHiddenTexts(trx, req, customerId, { stored: current, updates, outcome });
+    const unlessHidden = await keepHiddenTexts(trx, req, customerId, { stored: current, updates, outcome });
     // Irrigation is ON by default (owner ruling 2026-08-27: no toggle);
     // ANY genuine irrigation-field edit — including a staff correction —
     // is the row working a system that exists, mirroring the portal
@@ -5663,7 +5663,7 @@ async function writeAdminPreferences(customerId, updates, outcome = {}, { render
         if (f in updates) sodInput[f] = updates[f];
         delete row[f];
       }
-      const sod = sodWriteIsFresh(current, sodInput, renderStamp) ? resolveSodRecord(current, sodInput) : SOD_STALE_HOME;
+      const sod = unlessHidden(sodWriteIsFresh(current, sodInput, renderStamp) ? resolveSodRecord(current, sodInput) : SOD_STALE_HOME);
       if (sod.ok) Object.assign(row, sod.columns);
       else outcome.sodRejected = { field: sod.field, message: sod.message };
     }

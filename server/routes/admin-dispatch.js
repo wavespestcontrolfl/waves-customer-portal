@@ -1449,9 +1449,12 @@ router.get('/customers/:customerId/property-outlines', ownCustomerOnly, async (r
       { knex: db, visitScope: (query) => technicianCurrentVisitFilter(req, query) },
     );
     if (!payload) return res.status(404).json({ error: 'Customer not found' });
-    // An outline may have been drawn on a colleague's visit: a technician sees the outline, not the visit.
-    const shown = isTechnicianRequest(req) ? payload.items.map((item) => item.outline).filter(Boolean) : [];
-    for (const outline of shown) { delete outline.scheduledServiceId; delete outline.serviceDate; }
+    // An outline drawn on a colleague's visit: a technician sees that it is saved, not the visit or its picture (whose address names it).
+    const outlines = payload.items.map((item) => item.outline).filter(Boolean);
+    const own = await technicianCurrentVisitFilter(req, db('scheduled_services').whereIn('scheduled_services.id', outlines.map((outline) => outline.scheduledServiceId))).pluck('scheduled_services.id');
+    for (const outline of outlines.filter((each) => !own.includes(each.scheduledServiceId))) {
+      delete outline.scheduledServiceId; delete outline.serviceDate; outline.snapshotUrl = null;
+    }
     return res.json(payload);
   } catch (err) { next(err); }
 });

@@ -18,13 +18,15 @@ const TECH_360_STRIPPED_PREFERENCE_FIELDS = [
 const NEVER_CHANGED = [...TECH_360_STRIPPED_PREFERENCE_FIELDS, 'away_watch_from', 'away_watch_until'];
 const camel = (field) => field.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
 
-// People type a code into any text, so every text is read through `hide`, nested ones too. A time, a date and an id are not text.
-const NOT_TEXT = /^(?:\d{1,2}:\d{2}(?::\d{2})?|\d{4}-\d{2}-\d{2}(?:T.*)?|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
-function hideIn(value, hide) {
-  if (typeof value === 'string') return NOT_TEXT.test(value) ? value : hide(value);
+// People type a code into any text, so every text is read through `hide`, nested ones too. Only a value that is a whole date,
+// date and time or id, or a clock time in a time column, is not text.
+const NOT_TEXT = /^(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)?|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+const isClockTime = (key, value) => /_(?:time|start|end)$/.test(key) && /^\d{2}:\d{2}:\d{2}$/.test(value);
+function hideIn(value, hide, key = '') {
+  if (typeof value === 'string') return NOT_TEXT.test(value) || isClockTime(key, value) ? value : hide(value);
   if (Array.isArray(value)) return value.map((item) => hideIn(item, hide));
   if (value?.constructor !== Object) return value;
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, hideIn(item, hide)]));
+  return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, hideIn(item, hide, name)]));
 }
 // What this caller may read of a customer's facts: the office all of it, a technician with every code on file blanked out.
 async function codeHider(req, customerId, conn = db) {
@@ -58,17 +60,22 @@ const parsed = (value) => {
 };
 // Under the write lock: a saved text with a code this technician cannot see is the office's to change, so it never reaches the
 // write. Sent back as it was shown, nothing is said; changed or cleared, the save says why (`outcome.hiddenRejected`).
+// Answers the check for a settled record: refused whole when it would change such a text on its own, as a cleared sod date
+// does to the area.
 async function keepHiddenTexts(trx, req, customerId, { stored, updates, outcome }) {
   const hide = await codeHider(req, customerId, trx);
   outcome.hiddenRejected = [];
-  if (!scope.isTechnicianRequest(req)) return;
+  if (!scope.isTechnicianRequest(req)) return (record) => record;
+  const hides = (field) => !isDeepStrictEqual(hide(stored?.[field]), stored?.[field]);
   for (const [field, sent] of Object.entries(updates)) {
-    const saved = stored?.[field];
-    const shown = hide(saved);
-    if (isDeepStrictEqual(shown, saved) && !/\[redacted\]/i.test(JSON.stringify(sent))) continue;
+    if (!hides(field) && !/\[redacted\]/i.test(JSON.stringify(sent))) continue;
     delete updates[field];
-    if (!isDeepStrictEqual(parsed(shown), parsed(sent))) outcome.hiddenRejected.push({ field: camel(field), message: HIDDEN_PART });
+    if (!isDeepStrictEqual(parsed(hide(stored?.[field])), parsed(sent))) outcome.hiddenRejected.push({ field: camel(field), message: HIDDEN_PART });
   }
+  return (record) => {
+    const field = Object.keys(record.columns || {}).find((name) => hides(name) && record.columns[name] !== stored[name]);
+    return field ? { ok: false, field: camel(field), message: HIDDEN_PART } : record;
+  };
 }
 
 // Another home on the account only when the technician has a visit there.
