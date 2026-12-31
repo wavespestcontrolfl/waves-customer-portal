@@ -5,7 +5,7 @@
  * prospect questions. This cohort measures the next rung: when an engine is
  * asked who Waves is, does it state the owner-approved facts (founder, year,
  * license, footprint) and avoid the claims the owner ruled out (a franchise,
- * fumigation, damage-repair coverage inferred from the termite bond)?
+ * fumigation, a blanket guarantee inferred from the termite bond)?
  *
  * Every question, its approved answer, source, expected facts and forbidden
  * claims live in `server/data/aeo-entity-cohort-v1.json` (owner decision 6,
