@@ -869,8 +869,10 @@ async function sameRecipients(ids, id) {
 // What one text about several cancelled visits says. Jobs cancelled together (linked-visits-cancel.js), also when the sweep
 // recovers their text, are named with their day and fall back to email as a single cancel does (sendCancellationNotice).
 // A plan's visits are named by the plan and have no email version.
-async function combinedCancelNotice(ids, record, options, noticeToken) {
-  const services = await require('./linked-visits-cancel').linkedServices(await sameRecipients(ids, record.scheduled_service_id), visitServiceNames);
+async function combinedCancelNotice(targetIds, record, options, noticeToken) {
+  const { cancelledWith, linkedServices } = require('./linked-visits-cancel');
+  const ids = await sameRecipients(await cancelledWith(targetIds), record.scheduled_service_id);
+  const services = ids.length ? await linkedServices(ids, visitServiceNames) : null;
   if (!services) {
     const scope = options.scope === 'series' ? 'recurring series' : 'future recurring appointments';
     const key = 'appointment_series_cancelled';

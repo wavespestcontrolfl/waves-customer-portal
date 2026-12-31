@@ -199,6 +199,8 @@ postgres('cancelling linked jobs together', () => {
     await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ scheduled_service_id: job.id, service_date: day, visit_group: group })));
     await feeCard(lawn, 50); await feeCard(pest, 75);
     expect((await offer()).feeVisitIds).toEqual([pest.id]);
+    await trx('scheduled_services').where({ id: pest.id }).update({ service_address_line1: '12 Test Palm Ave', service_address_line2: '4' });
+    expect((await offer()).feeVisitIds).toEqual([pest.id]);
   });
 
   test('a job is put back while the text goes out: it stays booked and is not charged', async () => {
@@ -260,6 +262,26 @@ postgres('cancelling linked jobs together', () => {
     const reminders = require('../services/appointment-reminders');
     await reminders.sweepStaleCancellationClaims(); await reminders.sweepStaleCancellationClaims();
     expect(mockTexts.map((text) => text.body)).toEqual([expect.stringContaining('your Lawn Care and Pest Control with Waves')]);
+  });
+
+  test('a third job without a reminder of its own is named by the sweep too', async () => {
+    const mosquito = await visit('Mosquito Control', '08:00', { technician_id: lawn.technician_id });
+    await trx('appointment_reminders').where({ scheduled_service_id: mosquito.id }).del();
+    mockDelivery = () => ({ sent: false, retryable: true, code: 'PROVIDER_ERROR' });
+    expect((await cancelBoth()).body).toMatchObject({ success: true, cancelledCount: 3 });
+    mockTexts.length = 0;
+    mockDelivery = () => ({ sent: true, providerMessageId: `SM${randomUUID()}` });
+    await trx('appointment_reminders').where({ customer_id: customerId }).update({ cancellation_notice_at: new Date(Date.now() - 20 * 60000) });
+    await require('../services/appointment-reminders').sweepStaleCancellationClaims();
+    expect(mockTexts.map((text) => ['Lawn Care', 'Pest Control', 'Mosquito Control'].every((name) => text.body.includes(name)))).toEqual([true]);
+  });
+
+  test('sent again with another answer about the fee: refused, and the first answer stands', async () => {
+    await feeCard(lawn, 50);
+    const { stamp } = await offer();
+    await sendBoth(lawn, stamp);
+    expect((await sendBoth(lawn, stamp, { waiveFeeFor: [lawn.id] })).status).toBe(409);
+    expect(charged()).toEqual([50]);
   });
 
   test('contacts change before the sweep sends: a job that no longer matches is not named', async () => {

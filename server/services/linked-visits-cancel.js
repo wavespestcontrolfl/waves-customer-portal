@@ -32,8 +32,8 @@ const stampOf = (jobs, fees) => [...fees.map((f) => `${f.id}/${f.terms}`).sort()
 function homeOf(day, job) {
   if (job.property_id) return job.property_id;
   const { normalizeStreetKey } = require('./customer-dedupe');
-  // "#4", "Apt 4" and "Unit #4" are one door.
-  const streetOf = (address) => JSON.stringify(normalizeStreetKey(String(address || '').replace(/(?:\b(?:apt|apartment|unit|ste|suite|lot)\.?\s*)?#\s*/gi, ' unit ')));
+  // "4", "#4", "Apt 4" and "Unit #4" are one door.
+  const streetOf = (address) => JSON.stringify(normalizeStreetKey(String(address || '').replace(/#|\b(?:apt|apartment|unit|ste|suite|lot)\b\.?/gi, ' ')));
   const street = streetOf(job.address);
   return day.jobs.find((other) => other.property_id && streetOf(other.address) === street)?.property_id || street;
 }
@@ -198,8 +198,9 @@ async function recordFor(req, { id, status }, count, partlyWaived) {
 }
 
 // The same request again after its answer was lost: the jobs it names, already cancelled together. What they still owe runs
-// again (each step is safe to repeat; an unsent text is the sweep's). Null when this is a new cancel.
-async function doneBefore(req, id, stamp) {
+// again (each step is safe to repeat; an unsent text is the sweep's). Null when this is a new cancel; refused when it answers
+// the fee question differently from the one that went through.
+async function doneBefore(req, id, stamp, waived) {
   const asked = new Map(stamp.split(';').map((part) => part.split('|')).filter(([one]) => /^[0-9a-f-]{36}$/i.test(one)).map((part) => [part[0], Number(part.at(-1))]));
   const ids = [...asked.keys()];
   const rows = await db('scheduled_services').whereIn('id', ids).where({ status: 'cancelled' }).whereNotNull('cancel_fee_visit_id')
@@ -209,6 +210,9 @@ async function doneBefore(req, id, stamp) {
   // Put back since, and cancelled again: that was another cancel.
   const { countRestorations } = require('./cancel-generation-fence');
   for (const one of ids) if (await countRestorations(db, one) !== asked.get(one)) return null;
+  const waivedThen = (one) => rows.some((r) => same(r.id, one) && r.cancel_fee_visit_id === NO_FEE);
+  const carriers = stamp.split(';').filter((part) => !part.includes('|')).map((part) => part.split('/')[0]);
+  if (carriers.some((one) => waivedThen(one) !== waived.includes(one))) throw refuse(LIST_CHANGED);
   return { ids, restorations: asked, owing: rows.filter((r) => same(r.cancel_fee_visit_id, r.id)).map((r) => r.id) };
 }
 
@@ -218,7 +222,8 @@ async function doneBefore(req, id, stamp) {
  */
 async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeFor }) {
   if (!linkedVisitsTogetherLive() || typeof stamp !== 'string') throw refuse(LIST_CHANGED);
-  const before = await doneBefore(req, id, stamp);
+  const waived = Array.isArray(waiveFeeFor) ? waiveFeeFor : [];
+  const before = await doneBefore(req, id, stamp, waived);
   if (before) {
     await finishEach(req, before.ids, before, notes);
     return { ids: before.ids, notice: null };
@@ -227,7 +232,7 @@ async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeF
   if (!jobs.length) throw refuse(LIST_CHANGED);
   const groups = await textGroups(jobs);
   const done = await cancelInOneTransaction({
-    req, id, stamp, waived: Array.isArray(waiveFeeFor) ? waiveFeeFor : [], groups, day: jobs[0], notifyCustomer, notes,
+    req, id, stamp, waived, groups, day: jobs[0], notifyCustomer, notes,
   });
   const notice = await tellCustomer(groups, done.tokens, notifyCustomer !== false);
   const ids = jobs.map((j) => j.id);
@@ -244,6 +249,17 @@ async function noFeeOn(id, waived) {
   return Boolean(row?.cancel_fee_visit_id) && !same(row.cancel_fee_visit_id, id);
 }
 
+/** `ids` and the jobs cancelled together with them that have no reminder of their own (two at one start share one), or [] when
+ * they were not cancelled together. */
+async function cancelledWith(ids) {
+  const [first] = await db('scheduled_services').whereIn('id', ids).whereNotNull('cancel_fee_visit_id').select('customer_id', 'scheduled_date');
+  if (!first) return [];
+  const others = await db('scheduled_services as s').where({ 's.customer_id': first.customer_id, 's.scheduled_date': first.scheduled_date, 's.status': 'cancelled' })
+    .whereNotNull('s.cancel_fee_visit_id').whereNotIn('s.id', ids)
+    .whereNotExists(db('appointment_reminders as r').whereRaw('r.scheduled_service_id = s.id')).select('s.id');
+  return [...ids, ...others.map((other) => other.id)];
+}
+
 /** What the one text calls these jobs, without any put back since, or null when they were not cancelled together. `namesOf`: a visit's services as the customer reads them. */
 async function linkedServices(ids, namesOf) {
   const rows = await db('scheduled_services').whereIn('id', ids).whereNotNull('cancel_fee_visit_id').orderBy(['window_start', 'id']).select('id', 'service_type');
@@ -255,4 +271,4 @@ async function linkedServices(ids, namesOf) {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-module.exports = { cancelOffer, cancelTogether, noFeeOn, linkedServices };
+module.exports = { cancelOffer, cancelTogether, noFeeOn, cancelledWith, linkedServices };
