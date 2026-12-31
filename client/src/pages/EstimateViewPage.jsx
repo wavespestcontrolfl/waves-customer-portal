@@ -9119,15 +9119,18 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // annual-prepay switch. One advance per slot selection: Back from review
   // lands on configure (with the payment buttons visible) instead of
   // bouncing straight back into review.
+  // The customer's own live hold on a fresh load counts as that pick (owner 2026-12-31),
+  // once per hold. A booked visit, or a hold this page made (selectedSlotId), never advances.
+  const advanceKey = useMemo(() => (seamlessAutoPay && serviceMode !== 'one_time' && (existingAppointment
+    ? existingAppointment.isHold && !pdfDocumentMode && !selectedSlotId && existingAppointment.id : selectedSlotId)) || null, [seamlessAutoPay, serviceMode, existingAppointment, pdfDocumentMode, selectedSlotId]);
   useEffect(() => {
-    if (!seamlessAutoPay || serviceMode === 'one_time') return;
-    if (ctaPhase !== 'configure' || !selectedSlotId) return;
-    if (readOnlyPreview || consumerNoticeBlocked || existingAppointment || invoiceOnlyAccept || manualScheduleAccept) return;
+    if (ctaPhase !== 'configure' || !advanceKey) return;
+    if (readOnlyPreview || consumerNoticeBlocked || invoiceOnlyAccept || manualScheduleAccept) return;
     if (data?.estimate?.billByInvoice || data?.estimate?.siteConfirmationHold) return;
-    if (autoAdvancedSlotRef.current === selectedSlotId) return;
-    autoAdvancedSlotRef.current = selectedSlotId;
+    if (autoAdvancedSlotRef.current === advanceKey) return;
+    autoAdvancedSlotRef.current = advanceKey;
     handlePaymentChoice('pay_at_visit');
-  }, [seamlessAutoPay, serviceMode, ctaPhase, selectedSlotId, readOnlyPreview, consumerNoticeBlocked, existingAppointment, invoiceOnlyAccept, manualScheduleAccept, data, handlePaymentChoice]);
+  }, [ctaPhase, advanceKey, readOnlyPreview, consumerNoticeBlocked, invoiceOnlyAccept, manualScheduleAccept, data, handlePaymentChoice]);
 
   const handleAddServiceRequest = useCallback(async () => {
     // Draft preview: don't file a real bundle inquiry (it notifies the team)
@@ -9426,10 +9429,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     }
     return Object.keys(map).length ? map : null;
   })();
-  // The whole-plan tier badge and combined summary show the tier only if any
-  // section in the bundle is eligible, so an excluded-only bundle (e.g.
-  // palm + rodent) stays badge-free.
-  const combinedTierEligible = services.some((s) => s?.waveGuardTierEligible === true);
   // Combined card total reflects EVERY service's chosen cadence: when a combo
   // matches the per-section selections, use its authoritative total; otherwise
   // fall back to the pest-cadence entry (single-cadence / legacy bundles).
