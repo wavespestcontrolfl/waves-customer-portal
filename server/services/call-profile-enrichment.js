@@ -22,24 +22,27 @@ const { etDateString } = require('../utils/datetime-et');
 const { hasSeveralHomes } = require('./call-notes-by-house');
 
 // Pull a gate/lockbox/garage code out of free-form access notes when the model
-// heard one ("front gate code is 4545", "lockbox 6214"). Conservative: 3-8
+// heard one ("yard gate code is 4545", "lockbox 6214"). Conservative: 3-8
 // digit codes with an explicit keyword only.
+// A "gate" with no other word is the neighborhood's gate, as it is for texts and emails
+// (access-code-capture.js PROPERTY_GATE; owner 2026-12-31: a caller's "gate code" was filed
+// as his yard's). Only a gate named as the home's own is the property's.
+const OWN_GATE_WORDS = '(?:front|main|side|back|backyard|rear|driveway|yard|fence|pool|private|own|property|house|home)';
+const GATE_CODE = 'gate(?: code)?(?: is|:)? #?(\\d{3,8})\\b';
+const OWN_GATE = new RegExp(`\\b${OWN_GATE_WORDS} ${GATE_CODE}`, 'i');
+const PLAIN_GATE = new RegExp(`(?<!\\b(?:${OWN_GATE_WORDS}|neighborhood|community|entrance) )\\b${GATE_CODE}`, 'i');
 function extractCodes(accessNotes) {
   const text = String(accessNotes || '');
   const grab = (re) => (text.match(re) || [])[1] || null;
-  const codes = {
-    property_gate_code: grab(/(?:front |main |property )?gate(?: code)?(?: is|:)? #?(\d{3,8})\b/i),
-    neighborhood_gate_code: grab(/(?:neighborhood|community|entrance) (?:gate )?code(?: is|:)? #?(\d{3,8})\b/i),
+  const community = grab(/(?:neighborhood|community|entrance) (?:gate )?code(?: is|:)? #?(\d{3,8})\b/i);
+  const plain = grab(PLAIN_GATE);
+  return {
+    // Beside a different community code, a plain "gate" is the home's own.
+    property_gate_code: grab(OWN_GATE) || (community && plain !== community ? plain : null) || null,
+    neighborhood_gate_code: community || plain,
     garage_code: grab(/garage(?: code)?(?: is|:)? #?(\d{3,8})\b/i),
     lockbox_code: grab(/lock ?box(?: code)?(?: is|:)? #?(\d{3,8})\b/i),
   };
-  // "community gate code is 1234" also substring-matches the property regex —
-  // a community code must never be stored as a property-level code the
-  // customer didn't give.
-  if (codes.property_gate_code && codes.property_gate_code === codes.neighborhood_gate_code) {
-    codes.property_gate_code = null;
-  }
-  return codes;
 }
 
 
