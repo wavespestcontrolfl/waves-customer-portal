@@ -14,6 +14,8 @@ These cards have no "Show details". When the short words leave something out, th
 
 **Done for you (the same yes):** two kinds happen without a tap, and only these (`server/services/claude-done.js`). A lead's status that the records prove: its quote went out or was opened, or it repeats an open lead by the nightly sweep's rule. A new draft of a step-by-step procedure when no draft waits and the words near the edit hold no number and nothing about pay; policies and forms always ask. At most ten an hour, then cards. Each is listed with Undo, which works only while the record still holds what Claude wrote. What he undid once always asks after that. Undoing a lead's status does not change the ad reports, and the row says so. His yes also named a phone that matches a customer; that still asks, because a customer can want a second service.
 
+**Use this answer next time (the same yes):** a switch above the choices keeps the answer he taps for that topic. The next chat that asks about the topic, with that answer among its choices, gets it and he is not asked. It shows only on a question about how something looks or reads (charts, titles, wording, layout), and never on one with a word about anything that is always his (money, messages, customers, visits, deletes, logins, public pages, law, safety, products), and the words are looked at again each time an answer would be used. Only a tapped answer is kept, never his own words. An answer runs out after 90 days. "Answers Claude uses" lists them with Remove.
+
 **Revisit if:** a request clears that he still wanted, or he reopens more than one in ten.
 
 How wrong taps and staff fixes teach the AI: [corrections teach the AI](2026-12-30-corrections-teach-the-ai.md).

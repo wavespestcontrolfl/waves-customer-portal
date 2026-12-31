@@ -37,8 +37,8 @@ export function promiseItem(check) {
   return {
     id: check.id, title, fact: said, late,
     plain: { title, place: check.ask ? check.what : null, lines: late ? [] : [said], warnings: late ? [said] : [] },
-    choices: check.choices,
-    reply: reads && ((words) => adminFetch(`/admin/agents/checks/${check.id}/answer`, { method: "POST", body: JSON.stringify({ answered_at: check.answered_at, words }) })),
+    choices: check.choices, canKeep: check.can_keep,
+    reply: reads && ((words, nextTime) => adminFetch(`/admin/agents/checks/${check.id}/answer`, { method: "POST", body: JSON.stringify({ answered_at: check.answered_at, words, ...(nextTime && { next_time: true }) }) })),
     link: check.chat_link && { href: check.chat_link, label: "Open chat" },
     answers: answersFor(check),
     send: (step) => adminFetch(`/admin/agents/checks/${check.id}/${step}`, { method: "POST", body: JSON.stringify({ answered_at: check.answered_at ?? null }) }),

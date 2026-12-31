@@ -136,8 +136,8 @@ async function keep(trx, actionId, undo) {
 async function fileRepeat(leadId, actionId) {
   const repeat = await repeatOf(leadId);
   if (!repeat) return { filed: false };
-  const { filed } = await sweep.fileRepeat(db, { ...repeat, by: 'Intelligence Bar', also: (trx, move) => keep(trx, actionId, { was: 'new', now: 'duplicate', move, quote: null, root: String(repeat.root.id) }) }).catch(noPhone);
-  return { filed, lead: repeat.lead };
+  const { filed, bridged } = await sweep.fileRepeat(db, { ...repeat, by: 'Intelligence Bar', also: (trx, move) => keep(trx, actionId, { was: 'new', now: 'duplicate', move, quote: null, root: String(repeat.root.id) }) }).catch(noPhone);
+  return { filed, bridged, lead: repeat.lead };
 }
 
 const lastMove = (conn, leadId) => conn('lead_activities').where({ lead_id: leadId, activity_type: 'status_change' }).max('id as id').first();
@@ -169,4 +169,4 @@ async function undoIt(technicianId, id) {
   });
 }
 
-module.exports = { MAX_AN_HOUR, provenBy, reserve, release, during, version, keep, fileRepeat, undoIt };
+module.exports = { MAYBE_PAY, MAX_AN_HOUR, provenBy, reserve, release, during, version, keep, fileRepeat, undoIt };
