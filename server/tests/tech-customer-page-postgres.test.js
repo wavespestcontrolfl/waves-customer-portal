@@ -3,6 +3,7 @@
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: async (_s3, command) => `https://signed.example/${command.input.Key}` }));
 jest.mock('../models/db', () => {
   const db = (...args) => db.connection(...args);
   db.raw = (...args) => db.connection.raw(...args);
@@ -18,9 +19,12 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
 }));
 
+jest.mock('../services/account-membership-email', () => ({ sendMovingLink: jest.fn(async () => ({ ok: true })) }));
+
 const { randomUUID } = require('node:crypto');
 const express = require('express');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
 
 jest.setTimeout(120000);
 
@@ -41,6 +45,10 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     app.use(express.json());
     app.use('/c', require('../routes/admin-customers'));
     app.use('/b', require('../routes/admin-billing-health'));
+    app.use('/d', require('../routes/admin-dispatch'));
+    app.use('/n', require('../routes/admin-neighborhood-access'));
+    app.use('/m', require('../routes/admin-customer-moves'));
+    app.use('/t', require('../routes/tech-track'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}/c`;
@@ -126,7 +134,7 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
     }).returning('*'))[0];
     await home('12 Sample Way', { is_primary: true, county_facts: { owner: 'SECRET owner' } });
     const [visited] = [await home('14 Sample Way'), await home('16 Elsewhere Rd')];
-    const addresses = async () => (await call(`/${id}/properties`)).body.properties.map((row) => row.address_line1);
+    const addresses = async () => (await call(`/${id}/properties`)).body.properties.map((row) => row.address_line1).sort(); // made in one instant, so in any order
     expect(await addresses()).toEqual(['12 Sample Way']);
     await trx('scheduled_services').insert({ customer_id: id, technician_id: mockStaff.id, property_id: visited.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn', status: 'confirmed' });
     expect(await addresses()).toEqual(['12 Sample Way', '14 Sample Way']);
@@ -437,6 +445,298 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const theirs = await clientWithContacts(await technician());
       expect((await call(`/${theirs}/contact-access`)).status).toBe(404);
       expect((await call(`/${theirs}/reminder-contacts`)).status).toBe(404);
+    });
+  });
+
+  describe('the Property tab for a technician', () => {
+    const LAWN = { areaLabel: 'Front lawn', shape: { type: 'rect', x: 0.1, y: 0.1, w: 0.3, h: 0.3 } };
+    const saves = [
+      ['treatment areas', 'property-zones', { serviceLine: 'lawn', zoneShapes: [LAWN] }],
+      ['bait stations', 'termite-stations', { stations: [{ number: 1, shape: { type: 'circle', cx: 0.4, cy: 0.4, r: 0.035 } }], program: 'termite' }],
+    ];
+    const marks = async (id) => (await trx('property_zones').where({ customer_id: id })).length + (await trx('termite_stations').where({ customer_id: id })).length;
+
+    test('reads the maps, sod holds and neighborhood of their own client only', async () => {
+      const [own, theirs] = [await client(mockStaff), await client(await technician())];
+      const reads = (id) => [`/../d/customers/${id}/property-map`, `/../d/customers/${id}/property-outlines`, `/${id}/new-sod`, `/../n/customers/${id}/properties`];
+      for (const path of reads(own)) expect([path, (await call(path)).status]).toEqual([path, 200]);
+      for (const path of reads(theirs)) expect([path, (await call(path)).status]).toEqual([path, 404]);
+      await asAdmin(async () => { for (const path of reads(theirs)) expect([path, (await call(path)).status]).toEqual([path, 200]); });
+    });
+
+    test('a code typed into the name of an area or a station is hidden, and saving the mark keeps the name', async () => {
+      const id = await client(mockStaff);
+      await trx('customers').where({ id }).update({ gate_code: 'K7755' });
+      await trx('property_zones').insert({ customer_id: id, letter: 'A', label: 'Bed by gate K7755', category: 'perimeter', geometry: '{}', service_lines: ['lawn'] });
+      const { mapForCaller } = require('../services/customers/tech-customer-map');
+      const payload = { zones: [{ label: 'Bed by gate K7755' }], stations: [{ label: 'K7755 side' }, { label: null }] };
+      const req = { techRole: 'technician', technicianId: mockStaff.id };
+      expect(await mapForCaller(req, id, payload)).toEqual({ zones: [{ label: 'Bed by gate [redacted]' }], stations: [{ label: '[redacted] side' }, { label: null }] });
+      expect(await mapForCaller({ techRole: 'admin' }, id, payload)).toEqual(payload);
+
+      const put = (areaLabel) => call(`/../d/customers/${id}/property-zones`, 'PUT', { serviceLine: 'lawn', zoneShapes: [{ ...LAWN, areaLabel }] });
+      const partial = await put('Back lawn');
+      expect(partial).toMatchObject({ status: 400, body: { missing: ['Bed by gate [redacted]'] } });
+      expect(JSON.stringify(partial.body)).not.toMatch(/K7755/);
+      expect((await put('Bed by gate [redacted]')).status).toBe(200);
+      expect(await trx('property_zones').where({ customer_id: id }).select('label', trx.raw('geometry_image is not null as marked'))).toEqual([{ label: 'Bed by gate K7755', marked: true }]);
+
+      const stations = (list) => call(`/../d/customers/${id}/termite-stations`, 'PUT', { stations: list, program: 'termite' });
+      const shape = { type: 'circle', cx: 0.4, cy: 0.4, r: 0.035 };
+      expect((await stations([{ shape, label: 'Post K7755' }])).status).toBe(200);
+      const [{ id: post }] = await trx('termite_stations').where({ customer_id: id }).select('id');
+      for (const label of ['Post [redacted]', 'Post', null]) {
+        expect((await stations([{ id: post, shape: { ...shape, cx: 0.5 }, label }])).status).toBe(200);
+        expect((await trx('termite_stations').where({ id: post }).first()).label).toBe('Post K7755');
+      }
+      // A refusal repeats the name it was sent: never the saved one behind it.
+      const refusal = (zoneShapes) => call(`/../d/customers/${id}/property-zones`, 'PUT', { serviceLine: 'lawn', zoneShapes });
+      const shown = { ...LAWN, areaLabel: 'Bed by gate [redacted]' };
+      for (const shapes of [[shown, shown], [{ ...shown, shape: { type: 'blob' } }]]) {
+        const { status, body } = await refusal(shapes);
+        expect([status, /K7755/.test(JSON.stringify(body))]).toEqual([400, false]);
+      }
+      // Two names that differ only by the code: neither is guessed.
+      await trx('property_zones').insert({ customer_id: id, letter: 'B', label: 'Bed by gate 7755K', category: 'perimeter', geometry: '{}', service_lines: ['pest'] });
+      await trx('property_preferences').insert({ customer_id: id, garage_code: '7755K' });
+      expect(await refusal([shown])).toMatchObject({ status: 400, body: { error: expect.stringMatching(/Open the map again/) } });
+      await trx('property_zones').where({ customer_id: id }).update({ is_active: false });
+      expect((await refusal([shown])).status).toBe(400);
+      expect(await trx('property_zones').where({ customer_id: id })).toHaveLength(2);
+    });
+
+    test('an outline is drawn on a visit of their own, never a colleague\'s', async () => {
+      const id = await client(mockStaff);
+      const other = await technician();
+      await trx('scheduled_services').insert({ customer_id: id, technician_id: other.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed' });
+      const drawnOn = async () => (await call(`/../d/customers/${id}/property-outlines`)).body.items.filter((item) => item.targetVisit).map((item) => item.family);
+      expect(await drawnOn()).toEqual(['pest']);
+      expect(await asAdmin(drawnOn)).toEqual(['pest', 'lawn']);
+      const theirs = await trx('scheduled_services').where({ technician_id: other.id }).first('id');
+      await trx('treatment_zone_maps').insert({ scheduled_service_id: theirs.id, capture_mode: 'lawn', path_points: '[]', closed_loop: true, snapshot_s3_key: `treatment-zone-maps/${theirs.id}/a.png` });
+      const { s3 } = require('../config');
+      const { bucket } = s3;
+      s3.bucket = 'qa';
+      const lawn = async () => (await call(`/../d/customers/${id}/property-outlines`)).body.items.find((item) => item.family === 'lawn').outline;
+      expect(await asAdmin(lawn)).toMatchObject({ scheduledServiceId: theirs.id });
+      expect(await lawn()).toMatchObject({ captureMode: 'lawn', snapshotUrl: null });
+      expect(JSON.stringify(await lawn())).not.toMatch(new RegExp(`${theirs.id}|serviceDate`));
+      await trx('scheduled_services').where({ id: theirs.id }).update({ technician_id: mockStaff.id });
+      expect(await lawn()).toMatchObject({ scheduledServiceId: theirs.id, snapshotUrl: expect.stringContaining(theirs.id) });
+      // Copied from a colleague's visit to one of theirs: the picture still names that visit.
+      await trx('treatment_zone_maps').where({ scheduled_service_id: theirs.id }).update({ snapshot_s3_key: `treatment-zone-maps/${other.id}/a.png` });
+      expect(await lawn()).toMatchObject({ scheduledServiceId: theirs.id, snapshotUrl: null });
+      const editor = async () => (await call(`/../t/${theirs.id}/treatment-zone`)).body.treatmentZone;
+      const resave = async () => (await call(`/../t/${theirs.id}/treatment-zone`, 'POST', { payload: JSON.stringify({ captureMode: 'lawn', pathPoints: [{ px: { x: 1, y: 1 } }, { px: { x: 9, y: 1 } }, { px: { x: 9, y: 9 } }], closedLoop: true }) })).body;
+      expect(await resave()).toMatchObject({ treatmentZone: { scheduled_service_id: theirs.id, snapshot_s3_key: null } });
+      expect(await editor()).toMatchObject({ capture_mode: 'lawn', snapshot_s3_key: null, mask_s3_key: null, snapshotUrl: null });
+      expect((await asAdmin(editor)).snapshot_s3_key).toContain(other.id);
+      const [mine] = await trx('scheduled_services').insert({ customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed' }).returning('id');
+      await trx('treatment_zone_maps').where({ scheduled_service_id: theirs.id }).update({ snapshot_s3_key: `treatment-zone-maps/${mine.id}/a.png` });
+      expect((await lawn()).snapshotUrl).toContain(mine.id); // copied from another visit of their own
+      s3.bucket = bucket;
+    });
+
+    test('the neighborhood is a name, without its gate codes or a home off their route', async () => {
+      const id = await client(mockStaff);
+      const [hood] = await trx('neighborhoods').insert({ name: 'Sample Lakes', county: 'Manatee', match_key: randomUUID(), source: 'office' }).returning('*');
+      await trx('neighborhood_access').insert({ neighborhood_id: hood.id, code: '4821', status: 'active', source: 'office', access_type: 'keypad' });
+      for (const [address_line1, is_primary] of [['12 Sample Way', true], ['16 Elsewhere Rd', false]]) {
+        await trx('customer_properties').insert({ customer_id: id, address_line1, is_primary, city: 'Bradenton', state: 'FL', zip: '34205', address_key: address_line1, neighborhood_id: hood.id, neighborhood_source: 'office' });
+      }
+      const { properties } = (await call(`/../n/customers/${id}/properties`)).body;
+      expect(properties.map((home) => [home.addressLine1, home.neighborhood.name, 'entries' in home])).toEqual([['12 Sample Way', 'Sample Lakes', false]]);
+      // A name or a label with the gate's code in it.
+      await trx('neighborhoods').where({ id: hood.id }).update({ name: 'Lakes gate 4821' });
+      await trx('customer_properties').where({ customer_id: id, is_primary: true }).update({ label: 'Home, gate 4821' });
+      const [named] = (await call(`/../n/customers/${id}/properties`)).body.properties;
+      expect([named.label, named.neighborhood.name]).toEqual(['Home, gate [redacted]', 'Lakes gate [redacted]']);
+      expect((await call(`/${id}/properties`)).body.properties.map((home) => home.label)).toEqual(['Home, gate [redacted]']);
+      const office = await asAdmin(() => call(`/../n/customers/${id}/properties`));
+      expect(office.body.properties.map((home) => home.entries.map((entry) => entry.code))).toEqual([['4821'], ['4821']]);
+      expect((await call(`/../n/properties/${properties[0].id}/neighborhood`, 'PUT', { neighborhoodId: null })).status).toBe(403);
+    });
+
+    test.each(saves)('saves %s for their own client only', async (_what, path, body) => {
+      const [own, theirs] = [await client(mockStaff), await client(await technician())];
+      const saved = await call(`/../d/customers/${own}/${path}`, 'PUT', body);
+      expect([saved.status, saved.body.error]).toEqual([200, undefined]);
+      expect(await marks(own)).toBe(1);
+      expect((await call(`/../d/customers/${theirs}/${path}`, 'PUT', body)).status).toBe(404);
+      expect(await marks(theirs)).toBe(0);
+    });
+
+    test.each(saves)('refuses %s when the visit is given away as it is saved', async (_what, path, body) => {
+      const id = await client(mockStaff);
+      const other = await technician();
+      require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
+      expect((await call(`/../d/customers/${id}/${path}`, 'PUT', body)).status).toBe(404);
+      expect(await marks(id)).toBe(0);
+    });
+
+    describe('home preferences', () => {
+      const HELD = { property_gate_code: 'K4821', access_notes: 'Key under the pot', special_instructions: 'Call first', blackout_start: '2027-01-10', blackout_end: '2027-01-12' };
+      const withPreferences = async (tech) => {
+        const id = await client(tech);
+        await trx('property_preferences').insert({ customer_id: id, ...HELD, pet_details: 'Two dogs, side gate K4821', mowing_notes: 'Mows Fridays' });
+        return id;
+      };
+      const row = (id) => trx('property_preferences').where({ customer_id: id }).first();
+      const save = (id, body) => call(`/${id}/property-preferences`, 'PUT', body);
+
+      test('reads and changes them for their own client only, and never a code, a note or an away date', async () => {
+        const id = await withPreferences(mockStaff);
+        const read = (await call(`/${id}/property-preferences`)).body.preferences;
+        expect(read.mowing_notes).toBe('Mows Fridays');
+        expect(JSON.stringify(read)).not.toMatch(/K4821|under the pot|Call first|blackout/);
+        const saved = await save(id, { mowingNotes: 'Mows Mondays', propertyGateCode: 'K9999', access_notes: 'x', specialInstructions: '', blackoutStart: null, blackoutEnd: null });
+        expect([saved.status, saved.body.error]).toEqual([200, undefined]);
+        expect(JSON.stringify(saved.body)).not.toMatch(/K4821|K9999|under the pot|Call first|blackout/);
+        const stored = await row(id);
+        expect([stored.mowing_notes, stored.property_gate_code, stored.access_notes, stored.special_instructions]).toEqual(['Mows Mondays', 'K4821', 'Key under the pot', 'Call first']);
+        expect(stored.blackout_start).not.toBeNull();
+
+        const theirs = await withPreferences(await technician());
+        expect((await call(`/${theirs}/property-preferences`)).status).toBe(404);
+        expect((await save(theirs, { mowingNotes: 'Changed' })).status).toBe(404);
+        expect((await row(theirs)).mowing_notes).toBe('Mows Fridays');
+      });
+
+      test('a text shown with its code blanked out is not saved over the code', async () => {
+        const id = await withPreferences(mockStaff);
+        const { pet_details: shown } = (await call(`/${id}/property-preferences`)).body.preferences;
+        expect(shown).toMatch(/redacted/);
+        expect(await save(id, { petDetails: `${shown}, one cat` })).toMatchObject({ status: 400, body: { rejected: [{ field: 'petDetails' }] } });
+        for (const petDetails of ['Two dogs', '', null]) {
+          expect(await save(id, { petDetails })).toMatchObject({ status: 400, body: { rejected: [{ field: 'petDetails' }] } });
+        }
+        // Sent back as shown beside another change, it stays as it was and the rest is saved.
+        expect(await save(id, { petDetails: shown, mowingNotes: 'Mows Mondays' })).toMatchObject({ status: 200, body: { saved: true } });
+        expect(await row(id)).toMatchObject({ pet_details: 'Two dogs, side gate K4821', mowing_notes: 'Mows Mondays' });
+      });
+
+      test('a refused change to the sensitivity details leaves their warning on', async () => {
+        const id = await withPreferences(mockStaff);
+        await trx('property_preferences').where({ customer_id: id }).update({ chemical_sensitivities: true, chemical_sensitivity_details: 'Asthma, gate K4821' });
+        expect(await save(id, { chemicalSensitivities: false, chemicalSensitivityDetails: '', mowingNotes: 'Mows Mondays' }))
+          .toMatchObject({ status: 200, body: { rejected: [{ field: 'chemicalSensitivityDetails' }] } });
+        expect(await row(id)).toMatchObject({ chemical_sensitivities: true, chemical_sensitivity_details: 'Asthma, gate K4821', mowing_notes: 'Mows Mondays' });
+        // The same when the details are refused for their length, for the office too.
+        await trx('property_preferences').where({ customer_id: id }).update({ chemical_sensitivity_details: 'Asthma' });
+        const tooLong = () => save(id, { chemicalSensitivities: false, chemicalSensitivityDetails: 'x'.repeat(2001), mowingNotes: 'Mows Tuesdays' });
+        for (const answer of [await tooLong(), await asAdmin(tooLong)]) expect(answer.body.rejected).toEqual([expect.objectContaining({ field: 'chemicalSensitivityDetails' })]);
+        expect(await row(id)).toMatchObject({ chemical_sensitivities: true, chemical_sensitivity_details: 'Asthma', mowing_notes: 'Mows Tuesdays' });
+        await trx('property_preferences').where({ customer_id: id }).update({ chemical_sensitivities: false });
+        await save(id, { chemicalSensitivities: true, chemicalSensitivityDetails: 'x'.repeat(2001) });
+        expect((await row(id)).chemical_sensitivities).toBe(true); // switching it on is always kept
+      });
+
+      test('a one-digit code never hides a sprinkler number', async () => {
+        const id = await withPreferences(mockStaff);
+        await trx('property_preferences').where({ customer_id: id }).update({ property_gate_code: '1' });
+        const hide = await require('../services/customers/tech-customer-preferences').codeHider({ techRole: 'technician', technicianId: mockStaff.id }, id, trx);
+        expect([hide('1.00', 'irrigation_inches_per_week'), hide('12', 'irrigation_revision')]).toEqual(['1.00', '12']);
+        expect(hide('Gate 1', 'irrigation_schedule_notes')).not.toMatch(/1/);
+      });
+
+      test('a code on file anywhere for the customer is hidden in every text, nested ones too, and in the page itself', async () => {
+        const id = await withPreferences(mockStaff);
+        await trx('customers').where({ id }).update({ gate_code: 'K7755' });
+        await trx('property_preferences').where({ customer_id: id }).update({ mowing_notes: 'Back gate K7755', irrigation_schedule_notes: 'Box code K4821', hoa_restrictions: 'Pool gate K7755',
+          pets_structured: JSON.stringify([{ name: 'Rex K7755', type: 'Dog' }]), sod_area: 'By gate K7755', sod_covers: 'part', sod_laid_on: etDateString(new Date()), hoa_timing_restrictions: '2026-12-30T: back door K7755' });
+        for (const path of [`/${id}/property-preferences`, `/${id}/new-sod`, `/${id}`]) {
+          const { status, body } = await call(path);
+          expect([path, status]).toEqual([path, 200]);
+          expect(JSON.stringify(body.preferences || body.newSod)).toMatch(/redacted/);
+          expect(JSON.stringify(body)).not.toMatch(/K7755|K4821/);
+        }
+        expect(JSON.stringify((await asAdmin(() => call(`/${id}/property-preferences`))).body)).toMatch(/Rex K7755/);
+        // A changed area beside a new date: neither is saved.
+        const yesterday = etDateString(addETDays(new Date(), -1));
+        expect((await save(id, { sodArea: 'Side yard', sodLaidOn: yesterday, mowingNotes: 'x' })).body.rejected).toMatchObject([{ field: 'mowingNotes' }, { field: 'sodArea' }]);
+        expect(dateOnlyString((await row(id)).sod_laid_on)).toBe(etDateString(new Date()));
+        // Clearing the date, or picking the whole lawn, would clear the area with it: the whole sod change is refused.
+        for (const change of [{ sodLaidOn: null }, { sodCovers: 'whole' }]) {
+          expect(await save(id, change)).toMatchObject({ status: 400, body: { rejected: [{ field: 'sodArea' }] } });
+          expect(await row(id)).toMatchObject({ sod_area: 'By gate K7755', sod_covers: 'part', sod_laid_on: expect.anything() });
+        }
+        // The holds' own dates are not text, whatever the code.
+        for (const gate_code of ['12', 'PART']) {
+          await trx('customers').where({ id }).update({ gate_code });
+          const { holdLines, record } = (await call(`/${id}/new-sod`)).body.newSod;
+          expect([/redacted/.test(JSON.stringify(holdLines)), record.sod_covers]).toEqual([false, 'part']);
+        }
+      });
+
+      test('is refused when the visit is given away as it is saved', async () => {
+        const id = await withPreferences(mockStaff);
+        const other = await technician();
+        require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
+        expect((await save(id, { mowingNotes: 'Changed' })).status).toBe(404);
+        expect((await row(id)).mowing_notes).toBe('Mows Fridays');
+      });
+
+      test("another home's preferences open only with a visit there", async () => {
+        const id = await withPreferences(mockStaff);
+        const home = async (address_line1, is_primary) => (await trx('customer_properties').insert({ customer_id: id, address_line1, is_primary, city: 'Bradenton', state: 'FL', zip: '34205', address_key: address_line1 }).returning('*'))[0];
+        await home('12 Sample Way', true);
+        const other = await home('16 Elsewhere Rd', false);
+        const path = `/${id}/property-preferences?propertyId=${other.id}`;
+        expect((await call(path)).status).toBe(404);
+        expect((await save(id, { propertyId: other.id, mowingNotes: 'Changed' })).status).toBe(404);
+        await trx('scheduled_services').insert({ customer_id: id, technician_id: mockStaff.id, property_id: other.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn', status: 'confirmed' });
+        expect((await call(path)).body).toMatchObject({ isSecondary: true });
+        expect((await save(id, { propertyId: other.id, mowingNotes: 'Mows Sundays' })).status).toBe(200);
+        // The visit there is held from the check to the save, so it cannot be given away in between.
+        const { lockOwnHome } = require('../services/customers/tech-customer-preferences');
+        const locked = [];
+        const seen = ({ sql }) => { if (/scheduled_services/.test(sql) && /for update/.test(sql) && !/limit/.test(sql)) locked.push(sql); };
+        trx.on('query', seen);
+        expect(await lockOwnHome(trx, { techRole: 'technician', technicianId: mockStaff.id }, id, other.id)).toBe(true);
+        trx.removeListener('query', seen);
+        expect(locked).toHaveLength(1);
+        expect((await row(id)).mowing_notes).toBe('Mows Fridays');
+      });
+    });
+
+    describe('the moving card', () => {
+      const { sendMovingLink } = require('../services/account-membership-email');
+      const moves = async (id) => (await trx('customer_moves').where({ customer_id: id })).length;
+      beforeEach(() => sendMovingLink.mockClear());
+
+      test('makes and emails the link for their own client only, and reads the status without the office notes', async () => {
+        const [own, theirs] = [await client(mockStaff), await client(await technician())];
+        expect((await call(`/../m/${own}/moving-link`, 'POST', {})).body).toMatchObject({ status: 'open', url: expect.stringContaining('/') });
+        expect((await call(`/../m/${own}/moving-email`, 'POST', {})).body).toMatchObject({ sent: true });
+        await trx('customer_moves').where({ customer_id: own }).update({ pause_note: 'Office only note', typed_address: '40 Sample Road, Venice', normalized_address: JSON.stringify({ line1: '40 Sample Road', city: 'Venice', zip: '34285' }) });
+        const { moves: [move], estimateEnabled } = (await call(`/../m/${own}/moves`)).body;
+        expect([move.status, estimateEnabled, 'apply' in move, 'new_home' in move, 'estimate_id' in move]).toEqual(['open', false, false, false, false]);
+        expect(JSON.stringify(move)).not.toMatch(/Office only|40 Sample|34285/);
+        expect([move.typed_address, move.normalized_address]).toEqual([true, { city: 'Venice' }]);
+        const { GATE_TECH_QUICK_LINK_TEXTS: was } = process.env;
+        const target = async () => (await call(`/../m/${own}/moves`)).body.text;
+        delete process.env.GATE_TECH_QUICK_LINK_TEXTS;
+        expect([await target(), await asAdmin(target)]).toEqual([null, expect.objectContaining({ hasTexts: false })]);
+        process.env.GATE_TECH_QUICK_LINK_TEXTS = 'true';
+        expect(await target()).toEqual(expect.objectContaining({ hasTexts: false }));
+        if (was === undefined) delete process.env.GATE_TECH_QUICK_LINK_TEXTS; else process.env.GATE_TECH_QUICK_LINK_TEXTS = was;
+
+        sendMovingLink.mockClear();
+        for (const [path, method] of [['moves', 'GET'], ['moving-link', 'POST'], ['moving-email', 'POST']]) {
+          expect([path, (await call(`/../m/${theirs}/${path}`, method, method === 'POST' ? {} : undefined)).status]).toEqual([path, 404]);
+        }
+        expect([await moves(theirs), sendMovingLink.mock.calls.length]).toEqual([0, 0]);
+        expect((await call(`/../m/${own}/moves/${move.id}/apply`, 'POST', { version: 'x' })).status).toBe(403);
+        expect((await call(`/../m/${own}/moves/${move.id}/estimate-source`)).status).toBe(403);
+      });
+
+      test('sends nothing when the visit was given away since the page opened', async () => {
+        const id = await client(mockStaff);
+        const other = await technician();
+        require('../models/db').beforeWrite = () => trx('scheduled_services').where({ customer_id: id }).update({ technician_id: other.id });
+        expect((await call(`/../m/${id}/moving-email`, 'POST', {})).status).toBe(404);
+        expect([await moves(id), sendMovingLink.mock.calls.length]).toEqual([0, 0]);
+      });
     });
   });
 });

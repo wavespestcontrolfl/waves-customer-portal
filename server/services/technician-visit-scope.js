@@ -442,14 +442,15 @@ function addedByTechnicianFilter(req, q) {
     .where('customers.created_at', '>=', addETDays(new Date(), -TECH_ACCESS_WINDOW_DAYS)).whereNull('customers.deleted_at');
 }
 
-// Route guard in place of requireAdmin on /:id: an admin, or a technician whose customer it is. A visit outlives an archived
+// Route guard in place of requireAdmin on /:id or /:customerId: an admin, or a technician whose customer it is. A visit outlives an archived
 // customer, so the customer is checked too.
 async function ownCustomerOnly(req, res, next) {
   try {
     if (!isTechnicianRequest(req)) return next();
     const db = require('../models/db');
-    const live = await technicianServicesCustomer(req, req.params.id)
-      && await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first('id');
+    const customerId = req.params.customerId || req.params.id;
+    const live = await technicianServicesCustomer(req, customerId)
+      && await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
     if (live) return next();
     return res.status(404).json({ error: 'Customer not found' });
   } catch (err) { return next(err); }
@@ -644,4 +645,4 @@ async function technicianMayChargeCardOnFile(req, invoice, conn = null) {
   return !(await require('./payment-method-consents').autopayOptedOut(invoice.customer_id, { dbh: database }));
 }
 
-module.exports = { ownCustomerOnly, lockOwnCustomer, isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, staffPastVisitFilter, addedByTechnicianFilter, technicianServicesCustomer, technicianHasVisitSoon, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock, visitStampMatchesHome };
+module.exports = { ownCustomerOnly, lockOwnCustomer, visitBusy, isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, staffPastVisitFilter, addedByTechnicianFilter, technicianServicesCustomer, technicianHasVisitSoon, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock, visitStampMatchesHome };

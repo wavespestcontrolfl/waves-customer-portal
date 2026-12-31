@@ -29,7 +29,8 @@
  *                           link { url, moveId, status }. Sends nothing.
  *   POST /:id/moving-email  email the link on this staff click { ok, sent, reason }.
  *
- * Every route is requireAdmin, per route: this router shares the
+ * The list, the link and the email also answer a technician for a customer on
+ * their route; the rest are requireAdmin. Per route: this router shares the
  * /api/admin/customers prefix with routers that admit technicians, so it must
  * not gate paths it does not own.
  */
@@ -37,8 +38,9 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
-const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
-const { movingEstimateLive } = require('../config/feature-gates');
+const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { isTechnicianRequest, lockOwnCustomer, ownCustomerOnly } = require('../services/technician-visit-scope');
+const { movingEstimateLive, techQuickLinkTextsLive } = require('../config/feature-gates');
 const Moves = require('../services/customer-moves');
 // A knex error message carries the query's bindings (typed addresses, link
 // tokens): log the code only (AGENTS.md, no PII in logs).
@@ -46,6 +48,19 @@ const errCode = (err) => String(err?.code || err?.name || 'error');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const adminOnly = [adminAuthenticate, requireAdmin];
+// The card's status and its link (owner 2026-12-30): the office, or a technician for a customer on their route. A technician
+// reads the newest move only (and, for a text, the phone to write to: their inbox may not hold the thread; none while they may not text links), and of the new home whether its address is known and its city. The new home's estimate and
+// Apply move change what the customer is billed: the office's.
+const MOVE_FIELDS = ['id', 'status', 'closed_reason', 'closed_at', 'link_sent_at', 'link_channel', 'submitted_at', 'address_verdict', 'move_out_date', 'move_in_date', 'applied_at', 'pause_reminder_at', 'pause_reminder_sent',
+  'pause_state', 'paused_at', 'pause_ends_on'];
+function moveForTechnician(move) {
+  const address = typeof move.normalized_address === 'string' ? JSON.parse(move.normalized_address) : move.normalized_address;
+  return {
+    ...Object.fromEntries(MOVE_FIELDS.map((field) => [field, move[field]])),
+    typed_address: Boolean(move.typed_address),
+    normalized_address: address ? { city: address.city } : null,
+  };
+}
 
 async function liveCustomer(req, res, next) {
   const id = String(req.params.id || '');
@@ -60,11 +75,14 @@ async function liveCustomer(req, res, next) {
   }
 }
 
-router.get('/:id/moves', ...adminOnly, async (req, res) => {
+router.get('/:id/moves', adminAuthenticate, requireTechOrAdmin, ownCustomerOnly, async (req, res) => {
   const id = String(req.params.id || '');
   if (!UUID_RE.test(id)) return res.status(404).json({ error: 'Customer not found' });
   try {
     const [rows, text] = await Promise.all([Moves.recentMoves(id, 5), Moves.textTarget(id)]);
+    if (isTechnicianRequest(req)) {
+      return res.json({ estimateEnabled: false, moves: rows.slice(0, 1).map(moveForTechnician), text: techQuickLinkTextsLive() ? { phone: text.phone, hasTexts: false } : null });
+    }
     const estimateEnabled = movingEstimateLive();
     const moves = await Promise.all(rows.map(async (move) => ({
       ...move,
@@ -78,22 +96,34 @@ router.get('/:id/moves', ...adminOnly, async (req, res) => {
   }
 });
 
-router.post('/:id/moving-link', ...adminOnly, liveCustomer, async (req, res) => {
+// The customer's move, opened if there is none. For a technician the route is proven again in the transaction that opens it.
+function openMove(req) {
+  const open = (conn) => Moves.openMoveForCustomer(req.params.id, { actorId: req.technicianId || null, conn });
+  if (!isTechnicianRequest(req)) return open();
+  return db.transaction(async (trx) => {
+    if (await lockOwnCustomer(trx, req, req.params.id)) return open(trx);
+    throw Object.assign(new Error('Customer not found'), { statusCode: 404, isOperational: true });
+  });
+}
+
+router.post('/:id/moving-link', adminAuthenticate, requireTechOrAdmin, ownCustomerOnly, liveCustomer, async (req, res) => {
   try {
-    const move = await Moves.openMoveForCustomer(req.params.id, { actorId: req.technicianId || null });
+    const move = await openMove(req);
     const url = await Moves.movingLinkFor(move);
     return res.json({ url, moveId: move.id, status: move.status });
   } catch (err) {
+    if (err.isOperational) return res.status(err.statusCode).json({ error: err.message });
     logger.error(`[admin-customer-moves] link failed (${errCode(err)})`);
     return res.status(500).json({ error: 'Could not make the moving link' });
   }
 });
 
-router.post('/:id/moving-email', ...adminOnly, liveCustomer, async (req, res) => {
+router.post('/:id/moving-email', adminAuthenticate, requireTechOrAdmin, ownCustomerOnly, liveCustomer, async (req, res) => {
   try {
-    const result = await Moves.sendMovingEmail({ customerId: req.params.id, actorId: req.technicianId || null });
+    const result = await Moves.sendMovingEmail({ move: await openMove(req), actorId: req.technicianId || null });
     return res.json({ ok: result.ok, sent: result.sent, reason: result.reason, moveId: result.moveId });
   } catch (err) {
+    if (err.isOperational) return res.status(err.statusCode).json({ error: err.message });
     logger.error(`[admin-customer-moves] email failed (${errCode(err)})`);
     return res.status(500).json({ error: 'Could not send the moving email' });
   }

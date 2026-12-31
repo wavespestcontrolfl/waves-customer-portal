@@ -103,6 +103,18 @@ describe('treatment-zone save bound to the loaded property', () => {
     expect(mockSave).toHaveBeenCalledTimes(2);
   });
 
+  test('a visit given to a colleague after the route read is refused at the write', async () => {
+    mockSave.mockImplementation(async ({ mayTrace }) => {
+      expect(mayTrace({ technician_id: 'tech-1', status: 'on_site', scheduled_date: TODAY_ET })).toBe(true);
+      expect(mayTrace({ technician_id: 'tech-2', status: 'on_site', scheduled_date: TODAY_ET })).toBe(false);
+      throw Object.assign(new Error('This visit is no longer yours, so the outline was not saved.'), { code: 'visit_reassigned', statusCode: 409 });
+    });
+    await withServer(async (baseUrl) => {
+      const res = await saveTrace(baseUrl);
+      expect([res.status, (await res.json()).code]).toEqual([409, 'visit_reassigned']);
+    });
+  });
+
   test('a move that commits after the route read is refused at the write (the lock answers 409)', async () => {
     mockSave.mockRejectedValue(Object.assign(new Error('This visit moved to another property. Close it and reopen it from the schedule.'), { code: 'visit_property_changed', statusCode: 409 }));
     await withServer(async (baseUrl) => {
