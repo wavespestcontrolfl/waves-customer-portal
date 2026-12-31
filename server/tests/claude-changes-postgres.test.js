@@ -867,6 +867,24 @@ suite('a change Claude asks for', () => {
         expect(await stage()).toBe('contacted');
       });
 
+      test('undone while another chat was about to do the same: it stays undone', async () => {
+        const ClaudeDone = require('../services/claude-done');
+        const real = ClaudeDone.reserve;
+        await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+        // The other chat makes the change, and he undoes it, after this one took its place.
+        const spy = jest.spyOn(ClaudeDone, 'reserve').mockImplementationOnce(async (...args) => {
+          const place = await real(...args);
+          await move('estimate_viewed');
+          await undo((await done())[0].done.id);
+          return place;
+        });
+        const said = await move('estimate_viewed');
+        spy.mockRestore();
+        expect(said.data?.changed).not.toBe(true);
+        expect(await stage()).toBe('contacted');
+        expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
+      });
+
       test('while he wants one of these different, the others ask', async () => {
         await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
         await move('lost');
@@ -912,6 +930,14 @@ suite('a change Claude asks for', () => {
           expect(await Sweep.fileRepeat(db, { lead: both.find(({ id }) => id === lead), root: both.find(({ id }) => id === first) })).toEqual({ filed: false, reason: 'reopened_by_staff' });
         });
 
+        test('Undo refuses once it is tied to another lead', async () => {
+          await move('duplicate');
+          const [row] = await done();
+          await db('leads').where({ id: lead }).update({ extracted_data: JSON.stringify({ duplicate_of_lead_id: crypto.randomUUID() }) });
+          expect((await undo(row.done.id)).status).toBe(409);
+          expect(await stage()).toBe('duplicate');
+        });
+
         test('asks when the earlier lead closes just after the look', async () => {
           const Sweep = require('../services/lead-repeat-sweep');
           const real = Sweep.fileRepeat;
@@ -931,6 +957,8 @@ suite('a change Claude asks for', () => {
           ['a later lead', () => firstIs({ first_contact_at: new Date() })],
           ['only a customer with that phone', async () => { await firstIs({ deleted_at: new Date() }); await db('customers').where({ id: customer }).update({ phone: '+12025550123' }); }],
           ['a lead with its own quote', () => db('leads').where({ id: lead }).update({ estimate_id: quote })],
+          ['a lead that came in just now', () => db('leads').where({ id: lead }).update({ first_contact_at: new Date() })],
+          ['a lead somebody answered', () => db('leads').where({ id: lead }).update({ response_time_minutes: 5 })],
           ['a duplicate a person opened again', () => db('lead_activities').insert({ lead_id: lead, activity_type: 'status_change', description: 'Status: duplicate → new', performed_by: 'Office' })],
         ])('%s asks', async (_what, but) => {
           await but();
@@ -1434,6 +1462,13 @@ suite('a change Claude asks for', () => {
       ])('%s asks', async (_what, from, to, more = '') => {
         await db('document_template_versions').where({ template_id: paper }).update({ body: `${plainBody}\n\n## More {#more}\n\n${more}` });
         expect((await edit(from, to)).data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(1);
+      });
+
+      test('each edit is read where it lands, after the ones before it', async () => {
+        await db('document_template_versions').where({ template_id: paper }).update({ body: `${plainBody}\n\n## Office {#office}\n\nCall weekly.\n\n## Team {#team}\n\nPaid weekly.` });
+        expect((await suggest([{ old_text: 'Call weekly.', new_text: 'Call.' }, { old_text: 'weekly.', new_text: 'monthly.' }])).data).toMatchObject({ waiting_for_owner: true });
+        expect((await suggest([{ old_text: 'Hands free only.', new_text: 'Hands free only. There is a monthly stipend.' }])).data).toMatchObject({ waiting_for_owner: true });
         expect(await versions()).toHaveLength(1);
       });
 
