@@ -96,6 +96,17 @@ describe('which jobs are one visit', () => {
     expect(visits(jobs, ['a', 'b', 'c'])).toEqual(['ab']);
   });
 
+  test("the invoice answer goes along with a tap's own jobs, never with what a close-out saved by itself", () => {
+    const { applyInvoiceAnswers } = require('../services/linked-visit');
+    const at = new Date();
+    const choices = (by) => {
+      const jobs = ['a', 'b'].map((id) => ({ id, said_invoice: true, said_by: by, said_at: at, said_here: false }));
+      applyInvoiceAnswers(jobs);
+      return jobs.map((job) => job.choice);
+    };
+    expect([choices('office'), choices(null)]).toEqual([[true, true], [null, null]]);
+  });
+
   test("the office's Link joins any home, technician or hour, and brings along what goes with them; Unlink takes one out", () => {
     const far = visit('c', '15:00', { property_id: 'rental', technician_id: 't2', visit_group: 'g1' });
     expect(visits([visit('a', '08:00', { visit_group: 'g1' }), visit('b', '09:00'), far])).toEqual(['abc']);
@@ -507,6 +518,34 @@ describeOrSkip('the Same-day jobs box', () => {
       expect(onInvoice(await box())).toBe('ab');
       await move(ids.c, { payer_id: null });
       await db('payers').where({ id: payer.id }).del();
+    });
+
+    test('so does an Unlink on another invoice of that day', async () => {
+      await pair('per_visit');
+      const e = randomUUID();
+      const { id, track_view_token, reschedule_token, idempotency_key, ...row } = await db('scheduled_services').where({ id: ids.c }).first();
+      await db('scheduled_services').insert({ ...row, id: e, scheduled_date: day(1), window_start: '16:00', window_end: '17:00' });
+      await move(ids.c, { scheduled_date: day(1), window_start: '15:00', window_end: '16:00' });
+      expect(onInvoice((await link('office', ids.b, true)).body.box)).toBe('ab');
+      await move(ids.a, { scheduled_date: day(1) });
+      const saved = () => db('linked_day_choices').where({ scheduled_service_id: ids.a }).first();
+      const before = await saved();
+      expect((await box()).count).toBe(2);
+      expect((await link('office', e, false)).body.box.count).toBe(0);
+      expect(await saved()).toEqual(before);
+      await move(ids.b, { scheduled_date: day(1) });
+      expect(onInvoice(await box())).toBe('ab');
+    });
+
+    test("a technician's own two separate jobs never show another technician's pair as the bottom line", async () => {
+      await db('customers').where({ id: ids.customer }).update({ billing_mode: 'annual_prepay' });
+      const { id, track_view_token, reschedule_token, idempotency_key, ...row } = await db('scheduled_services').where({ id: ids.c }).first();
+      const theirs = { ...row, technician_id: staff.otherTech.id };
+      await db('scheduled_services').insert([{ ...theirs, id: randomUUID(), window_start: '10:00', window_end: '11:00' }, { ...theirs, id: randomUUID(), window_start: '11:00', window_end: '12:00' }]);
+      await move(ids.b, { property_id: ids.home1, window_start: '18:00', window_end: '19:00' });
+      const seen = await box('tech');
+      expect([seen.jobs.length, together(seen), seen.visit]).toEqual([3, '', null]);
+      expect((await box()).visit).toEqual({ count: 2, bills: 'Prepaid' });
     });
 
     test('a finished job that went out has no button; the open one can still be unlinked; a technician has none', async () => {

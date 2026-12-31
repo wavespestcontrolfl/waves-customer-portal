@@ -179,7 +179,7 @@ function dayRows(conn, days) {
     .whereNull('s.reservation_expires_at') // a slot someone is still booking online is not a stop yet
     .whereRaw(require('./stops-ahead').placedOrLegacySql('s'));
   require('./visit-hold').excludeHeld(query, 's');
-  return query.select('s.*', 'l.linked as said_invoice', 'l.unlinked', 'l.visit_group', 'l.chosen_at as said_at', conn.raw('l.service_date = s.scheduled_date as said_here'), 'h.state as hold_state', 'g.send_requested_at', 'c.first_name', 'c.last_name', 'c.autopay_enabled', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
+  return query.select('s.*', 'l.linked as said_invoice', 'l.unlinked', 'l.visit_group', 'l.chosen_by as said_by', 'l.chosen_at as said_at', conn.raw('l.service_date = s.scheduled_date as said_here'), 'h.state as hold_state', 'g.send_requested_at', 'c.first_name', 'c.last_name', 'c.autopay_enabled', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
     'p.property_type as home_type',
     conn.raw('h.submission is not null as unsent'), conn.raw("h.submission #>> '{body,sendCompletionSms}' = 'true' as text_asked"), conn.raw("(hr.structured_notes::jsonb #>> '{completionPricing,amountCents}')::numeric as reviewed_cents"),
     ...homeColumns(conn),
@@ -325,9 +325,9 @@ function canChange(found, job, visitId) {
   return !same(job.id, visitId) && !found.jobs.some((j) => same(j.id, visitId) && wentOut(j));
 }
 
-// The opened job's visit (else the day's first) when the invoice line does not already say it: how many jobs, and how they bill.
-function visitLine(found, visitId) {
-  const visit = visitWith(found, visitId) || found.visits[0];
+// The opened job's visit (else the first one with a job of `mine`, those the box shows) when the invoice line does not already say it: how many jobs, and how they bill.
+function visitLine(found, visitId, mine) {
+  const visit = visitWith(found, visitId) || found.visits.find((one) => mine.some((j) => one.has(String(j.id))));
   if (!visit || (visit.size === found.linked.size && [...visit].every((id) => found.linked.has(id)))) return null;
   const jobs = found.jobs.filter((j) => visit.has(String(j.id)));
   const alone = jobs.every((j) => !found.linked.has(String(j.id)));
@@ -356,7 +356,7 @@ function boxOf(req, visitId, found) {
       canChange: office && canChange(found, j, visitId),
     })),
     count: linked.size,
-    visit: visitLine(found, visitId),
+    visit: visitLine(found, visitId, mine),
     total: totalOf(mine.filter((j) => linked.has(String(j.id))), linked.size),
     ...(office ? { stamp: stampOf(found), send } : {}),
   };
@@ -396,11 +396,13 @@ function answersAfter(found, tap) {
   const invoice = linked || found.linked.has(jobId) ? setAfter(found, linkable, tap) : null;
   const visit = linked ? visitAfter(found, { ...tap, invoice }) : new Set();
   const group = randomUUID();
+  // Given on another day, for a partner that is still there, and not about today's invoice.
+  const waits = (job, id) => job.choice == null && job.said_invoice != null && !found.linked.has(id) && !invoice.has(id);
   return found.jobs.map((job) => {
     const id = String(job.id);
     if (id === jobId && !linked) return { id, linked: false, unlinked: true, visit_group: null, billed: true };
     const joins = visit.has(id);
-    const billed = Boolean(invoice) && linkable.includes(id);
+    const billed = Boolean(invoice) && linkable.includes(id) && !waits(job, id);
     if (!billed && !joins) return null;
     // Linked again: an earlier Unlink is over.
     return { id, linked: billed ? invoice.has(id) : null, unlinked: job.unlinked === true && !joins, visit_group: joins ? group : job.visit_group, billed: billed || job.unlinked === true };

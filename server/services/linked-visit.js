@@ -14,6 +14,7 @@
  * The answers (linked_day_choices) belong to the job, not to a screen, so any move carries them. An Unlink always holds, and
  * a hand-made visit holds wherever two of its jobs are on one day. The job's place on the shared invoice was said about the
  * jobs of that day: it holds on that day, and on another one while a job that the same tap put on the invoice is there too.
+ * What a close-out saved by itself (nobody's name on it) holds on its own day only.
  */
 const { partitionSameDrivewayStops, shareRequiredIdentity } = require('./same-driveway-siblings');
 
@@ -21,11 +22,11 @@ const idOf = (job) => String(job.id);
 
 /**
  * Sets each job's `choice`, the office's answer about the invoice: true, false or null = none. `jobs`: one customer's day,
- * with said_invoice, said_at and said_here (given for this day) from the read.
+ * with said_invoice, said_by, said_at and said_here (given for this day) from the read.
  */
 function applyInvoiceAnswers(jobs) {
-  const sameTap = (job) => Boolean(job.said_at) && jobs.some((other) => other !== job && other.said_invoice === true
-    && other.said_at && new Date(other.said_at).getTime() === new Date(job.said_at).getTime());
+  const tapOf = (job) => (job.said_by ? `${job.said_by}|${new Date(job.said_at).getTime()}` : null);
+  const sameTap = (job) => Boolean(tapOf(job)) && jobs.some((other) => other !== job && other.said_invoice === true && tapOf(other) === tapOf(job));
   for (const job of jobs) {
     const said = job.said_here || sameTap(job) ? job.said_invoice ?? null : null;
     job.choice = job.unlinked ? false : said;
