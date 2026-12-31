@@ -10,7 +10,7 @@ import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import useModalFocus from '../../hooks/useModalFocus';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
-import { checkPhotoOffered, ifPaid, readCheck, recordCheck, undoCheck } from '../../lib/checkPayment';
+import { checkPhotoOffered, isSettled, readCheck, recordCheck, undoCheck } from '../../lib/checkPayment';
 import { tenderProblem } from './tenderProblem';
 
 // The server keeps the receipt back this long.
@@ -125,8 +125,8 @@ export default function MobileCheckTenderSheet({
     const sentAt = Date.now(); // the minute counts from here, so Undo is gone before the receipt goes
     const data = await recordCheck(invoiceId, { number, amount, holdReceipt: byPhoto }).catch(async (e) => {
       if (e.status >= 400 && e.status < 500) throw e;
-      // The answer never came. Paid now does not prove it was this check, so nothing is confirmed here.
-      throw (await ifPaid(invoiceId)) ? new Error('No answer came back, and this invoice now reads paid. Ask the office before you take another payment.') : e;
+      // The answer never came. Settled now does not prove it was this check, so nothing is confirmed here.
+      throw (await isSettled(invoiceId)) ? new Error('No answer came back, and this invoice is no longer open. Ask the office before you take another payment.') : e;
     });
     const payload = { amount: Number(amount || 0), method: 'check', invoice: data.invoice };
     const noReceipt = !!data.receipt?.manual;
@@ -147,7 +147,7 @@ export default function MobileCheckTenderSheet({
       await undoCheck(invoiceId, recorded.undoId);
     } catch (e) {
       setUnsure(true);
-      if (await ifPaid(invoiceId)) throw e; // paid does not prove it is still this check, so it stays not confirmed
+      if (await isSettled(invoiceId)) throw e; // settled does not prove it is still this check, so it stays not confirmed
     }
     startOver();
   });

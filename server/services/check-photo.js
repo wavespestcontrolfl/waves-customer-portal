@@ -39,11 +39,11 @@ Copy only what you can see clearly. Never guess a digit. Use an empty string for
 
 const digits = (value) => (/^\d{1,10}$/.test(value.trim()) ? value.trim().replace(/^0+(?=\d)/, '') : null);
 const cents = (value) => (/^\d{1,6}\.\d{2}$/.test(value.trim()) ? Math.round(Number(value) * 100) : null);
-// A second place that could not be read is no disagreement; one that reads differently is.
-const agreed = (first, second) => (second != null && second !== first ? null : first);
+// A bottom line with nothing readable is no disagreement; one that reads differently, or as no check number, is.
+const numberOn = (top, bottom) => (bottom.trim() && digits(bottom) !== digits(top) ? null : digits(top));
 
 const whatItSays = (answer) => ({
-  number: agreed(digits(answer.number), digits(answer.number_in_bottom_line)),
+  number: numberOn(answer.number, answer.number_in_bottom_line),
   // The words are the legal amount, so both have to be there and match.
   amountCents: cents(answer.amount_in_numbers) === cents(answer.amount_in_words) ? cents(answer.amount_in_words) : null,
 });

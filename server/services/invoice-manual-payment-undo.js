@@ -451,7 +451,7 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
     }
   }
   return {
-    invoice: await db('invoices').where({ id: invoiceId }).first(),
+    invoice: await db('invoices').where({ id: invoiceId }).first().catch(() => null) || done.restored, // the Undo is committed: its bell still has to ring
     payment: { id: done.payment.id, amount: done.undone.amount, method: done.undone.method },
     remindersRearmed, correction: await correctionDraft({ invoice: done.restored, amount: done.undone.amount, told: done.told }),
   };

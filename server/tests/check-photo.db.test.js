@@ -112,6 +112,7 @@ postgres('a photo of a check', () => {
   it.each([
     ['a clear check', {}, { number: '2187', amountCents: 9500 }],
     ['no line of machine print', { number_in_bottom_line: '' }, { number: '2187', amountCents: 9500 }],
+    ['machine print that is no check number', { number_in_bottom_line: '00000002188' }, { number: null, amountCents: 9500 }],
     ['two different numbers', { number_in_bottom_line: '2181' }, { number: null, amountCents: 9500 }],
     ['an account number for a number', { number: '063100277 1234567' }, { number: null, amountCents: 9500 }],
     ['words and numbers that differ', { amount_in_words: '59.00' }, { number: '2187', amountCents: null }],
@@ -212,6 +213,15 @@ postgres('a photo of a check', () => {
       expect([missing, (await record({ holdReceipt: true, ...missing })).status]).toEqual([missing, 400]);
     }
     expect(await status()).toBe('viewed');
+  });
+
+  it('a photo payment closes no visit, also one that starts right after the check; a typed number still may', async () => {
+    closes = jest.spyOn(require('../services/invoice-issued-closeout'), 'closeOutVisitForIssuedInvoice').mockResolvedValue({ closed: false });
+    for (const [photo, approvedTarget] of [[true, 'none'], [false, undefined]]) {
+      expect((await record(photo ? { holdReceipt: true } : { reference: '2188' })).status).toBe(200);
+      expect(closes.mock.calls.at(-1)[0].approvedTarget).toBe(approvedTarget);
+      expect((await undo((await db('payments').where({ customer_id: customerId, status: 'paid' }).first('id')).id)).status).toBe(200);
+    }
   });
 
   it('one check pays one invoice: its photo never records a second, and a typed number still can', async () => {

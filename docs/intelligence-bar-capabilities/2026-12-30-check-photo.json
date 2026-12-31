@@ -104,12 +104,12 @@
     }
   },
   {
-    "id": "51f886d908aa5b42c785c955",
+    "id": "7d0fde06ca61f63f2df2d7f8",
     "module": "shared admin",
     "ui": {
       "file": "client/src/lib/checkPayment.js",
       "line": 32,
-      "handler": "ifPaid"
+      "handler": "isSettled"
     },
     "operation": {
       "method": "GET",

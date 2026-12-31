@@ -3173,7 +3173,8 @@ const fromPhoto = (req) => req.body?.holdReceipt === true;
 // A photo records a payment by itself only while Undo can take it back, and never the same check twice. The writer asks before it touches the customer's pay page and again
 // under the invoice lock.
 const photoFenceOf = (req) => (fromPhoto(req) ? {
-  settlementFence: async (conn, locked) => {
+  // 'none': a visit that starts between this check and the payment is left open, so the payment can still be undone.
+  settlementFence: Object.assign(async (conn, locked) => {
     const invoice = locked || await conn('invoices').where({ id: req.params.id }).first();
     const already = await findDuplicateCheckWarning(conn, {
       customerId: invoice.customer_id, checkNumber: String(req.body.reference || '').trim(), amountCents: seenCentsOf(req.body), recDate: etDateString(),
@@ -3181,7 +3182,7 @@ const photoFenceOf = (req) => (fromPhoto(req) ? {
     const problem = already || ((await paymentWouldBePermanent(conn, invoice)) && 'This payment could not be undone');
     if (!problem) return true;
     throw Object.assign(new Error(`${problem}, so the photo did not record it. Check the number, then tap Record payment.`), { statusCode: 409, isOperational: true });
-  },
+  }, { closeoutTarget: 'none' }),
 } : {});
 // What the screen's Undo takes back: the payment just recorded, while the undo rules allow it. Not known = no Undo.
 async function photoUndoOf(req, settledPaymentId) {

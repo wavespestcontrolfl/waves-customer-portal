@@ -108,7 +108,7 @@ describe('a photo of the check', () => {
     cleanup();
     paid('paid');
     await snap();
-    expect(await screen.findByText(/this invoice now reads paid/)).toBeInTheDocument();
+    expect(await screen.findByText(/this invoice is no longer open/)).toBeInTheDocument();
     expect(screen.queryByText('Payment recorded')).toBeNull();
     expect(onRecorded).not.toHaveBeenCalled();
   });
