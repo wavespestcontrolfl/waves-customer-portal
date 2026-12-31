@@ -192,8 +192,11 @@ describeDb('service documentation line migration (PostgreSQL, rolled back)', () 
   // CI migrates all files first: restore each of the 7 target templates to its exact pre-migration text.
   async function restorePreMigrationState() {
     for (const key of migration.TARGET_KEYS) {
-      const { template, active } = await activeOf(key);
-      if (!active || !active.body.includes(DOC_LINE)) continue;
+      const { template } = await activeOf(key);
+      // The bond was reworded later with the sentence under its own heading: start from the last version that has the line.
+      const active = template && await trx('document_template_versions').where({ template_id: template.id })
+        .where('body', 'like', `%${DOC_LINE}%`).orderBy('version_number', 'desc').first();
+      if (!active) continue;
       const priorBody = key === 'service_agreement.residential_pest'
         ? active.body.replace(DOC_LINE, OLD_RECAP)
         : active.body.replace(`\n\n${DOC_LINE}`, '');
