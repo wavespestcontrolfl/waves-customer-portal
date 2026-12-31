@@ -43,7 +43,6 @@ const {
 } = require('../services/technician-visit-scope');
 const { lockOwnCustomer, ownCustomerOnly } = require('../services/technician-visit-scope');
 const { mapForCaller, savedMapNames } = require('../services/customers/tech-customer-map');
-const { codeHider } = require('../services/customers/tech-customer-preferences');
 
 const DISPATCH_PREF_ALERT_FIELDS = [
   ['neighborhood_gate_code', (v) => `Gate: ${v}`],
@@ -1532,11 +1531,10 @@ router.put('/customers/:customerId/property-zones', ownCustomerOnly, savedMapNam
     // never co-renders on a pest overlay, so it must not block a pest save.
     const gaps = PropertyZones.zoneShapeCoverageGaps(existingZones, zoneShapes, { serviceLine });
     if (gaps) {
-      const missing = gaps.map(await codeHider(req, customerId));
       return res.status(400).json({
-        error: `every zone needs a mark (or an explicit clear) before saving — missing: ${missing.join(', ')}`,
+        error: `every zone needs a mark (or an explicit clear) before saving — missing: ${gaps.join(', ')}`,
         code: 'zone_shapes_incomplete',
-        missing,
+        missing: gaps,
       });
     }
 

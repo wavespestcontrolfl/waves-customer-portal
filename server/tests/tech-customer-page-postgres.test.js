@@ -483,8 +483,21 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const shape = { type: 'circle', cx: 0.4, cy: 0.4, r: 0.035 };
       expect((await stations([{ shape, label: 'Post K7755' }])).status).toBe(200);
       const [{ id: post }] = await trx('termite_stations').where({ customer_id: id }).select('id');
-      expect((await stations([{ id: post, shape: { ...shape, cx: 0.5 }, label: 'Post [redacted]' }])).status).toBe(200);
-      expect((await trx('termite_stations').where({ id: post }).first()).label).toBe('Post K7755');
+      for (const label of ['Post [redacted]', 'Post', null]) {
+        expect((await stations([{ id: post, shape: { ...shape, cx: 0.5 }, label }])).status).toBe(200);
+        expect((await trx('termite_stations').where({ id: post }).first()).label).toBe('Post K7755');
+      }
+      // A refusal repeats the name it was sent: never the saved one behind it.
+      const refusal = (zoneShapes) => call(`/../d/customers/${id}/property-zones`, 'PUT', { serviceLine: 'lawn', zoneShapes });
+      const shown = { ...LAWN, areaLabel: 'Bed by gate [redacted]' };
+      for (const shapes of [[shown, shown], [{ ...shown, shape: { type: 'blob' } }]]) {
+        const { status, body } = await refusal(shapes);
+        expect([status, /K7755/.test(JSON.stringify(body))]).toEqual([400, false]);
+      }
+      // Two names that differ only by the code: neither is guessed.
+      await trx('property_zones').insert({ customer_id: id, letter: 'B', label: 'Bed by gate 7755K', category: 'perimeter', geometry: '{}', service_lines: ['pest'] });
+      await trx('property_preferences').insert({ customer_id: id, garage_code: '7755K' });
+      expect(await refusal([shown])).toMatchObject({ status: 400, body: { error: expect.stringMatching(/Two areas/) } });
     });
 
     test('an outline is drawn on a visit of their own, never a colleague\'s', async () => {

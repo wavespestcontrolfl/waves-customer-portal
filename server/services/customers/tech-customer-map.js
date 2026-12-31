@@ -14,20 +14,23 @@ async function mapForCaller(req, customerId, payload) {
 }
 
 const each = (rows, change) => (Array.isArray(rows) ? rows.map((row) => (row && typeof row === 'object' ? change(row) : row)) : rows);
+const SAME_NAME = 'Two areas on this map have a gate code in their name that you cannot see here. Ask the office to mark them.';
 
-// Before a save: each blanked area name is the saved one again, and a blanked station name is left as it is.
-async function savedMapNames(req, _res, next) {
+// Before a save: each blanked area name is the saved one again, a station on the map keeps its name, and every answer, the
+// refusals too, goes back with the codes blanked out.
+async function savedMapNames(req, res, next) {
   if (!isTechnicianRequest(req)) return next();
   try {
     const { customerId } = req.params;
     const hide = await codeHider(req, customerId);
+    const send = res.json.bind(res);
+    res.json = (body) => send(hide(body));
     const zones = await db('property_zones').where({ customer_id: customerId, is_active: true }).select('label');
-    const savedName = new Map(zones.map(({ label }) => [hide(label), label]));
-    req.body = {
-      ...req.body,
-      zoneShapes: each(req.body?.zoneShapes, (shape) => ({ ...shape, areaLabel: savedName.get(shape.areaLabel) ?? shape.areaLabel })),
-      stations: each(req.body?.stations, ({ label, ...station }) => (/\[redacted\]/i.test(label) ? station : { ...station, label })),
-    };
+    const hiddenNames = (shown) => zones.map(({ label }) => label).filter((label) => label !== shown && hide(label) === shown);
+    if ([].concat(req.body?.zoneShapes ?? []).some((shape) => hiddenNames(shape?.areaLabel).length > 1)) return res.status(400).json({ error: SAME_NAME, code: 'zone_shapes_invalid' });
+    const zoneShapes = each(req.body?.zoneShapes, (shape) => ({ ...shape, areaLabel: hiddenNames(shape.areaLabel)[0] ?? shape.areaLabel }));
+    const stations = each(req.body?.stations, ({ label, ...station }) => (station.id ? station : { ...station, label }));
+    req.body = { ...req.body, zoneShapes, stations };
     return next();
   } catch (err) { return next(err); }
 }
