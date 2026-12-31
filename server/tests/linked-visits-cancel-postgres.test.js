@@ -193,8 +193,8 @@ postgres('cancelling linked jobs together', () => {
   });
 
   test('one home written two ways is one home: one fee', async () => {
-    await trx('scheduled_services').where({ id: pest.id }).update({ service_address_line1: '12 TEST PALM AVENUE' });
-    await trx('scheduled_services').where({ id: lawn.id }).update({ property_id: null, service_address_line1: '12 Test Palm Ave.' });
+    await trx('scheduled_services').where({ id: pest.id }).update({ service_address_line1: '12 TEST PALM AVENUE #4' });
+    await trx('scheduled_services').where({ id: lawn.id }).update({ property_id: null, service_address_line1: '12 Test Palm Ave., Apt 4' });
     const group = randomUUID();
     await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ scheduled_service_id: job.id, service_date: day, visit_group: group })));
     await feeCard(lawn, 50); await feeCard(pest, 75);
@@ -260,6 +260,28 @@ postgres('cancelling linked jobs together', () => {
     const reminders = require('../services/appointment-reminders');
     await reminders.sweepStaleCancellationClaims(); await reminders.sweepStaleCancellationClaims();
     expect(mockTexts.map((text) => text.body)).toEqual([expect.stringContaining('your Lawn Care and Pest Control with Waves')]);
+  });
+
+  test('contacts change before the sweep sends: a job that no longer matches is not named', async () => {
+    mockDelivery = () => ({ sent: false, retryable: true, code: 'PROVIDER_ERROR' });
+    await cancelBoth();
+    mockTexts.length = 0;
+    mockDelivery = () => ({ sent: true, providerMessageId: `SM${randomUUID()}` });
+    await trx('appointment_reminders').where({ customer_id: customerId }).update({ cancellation_notice_at: new Date(Date.now() - 20 * 60000) });
+    const reminders = require('../services/appointment-reminders');
+    const changed = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => (id === pest.id ? 'tenant' : 'owner'));
+    await reminders.sweepStaleCancellationClaims();
+    changed.mockRestore();
+    expect(mockTexts.map((text) => /your (Lawn Care|Pest Control) with Waves/.test(text.body))).toEqual([true]);
+  });
+
+  test('a visit busy when its follow-up runs is tried again, never without the put-back check', async () => {
+    const followThrough = require('../services/visit-cancellation-followthrough');
+    const run = jest.spyOn(followThrough, 'runVisitCancellationFollowThrough').mockImplementation(async ({ cancelFence }) => { cancelFence.hits.push('visit_busy'); });
+    await cancelBoth();
+    const fences = run.mock.calls.map(([step]) => step.cancelFence?.restorations);
+    run.mockRestore();
+    expect(fences).toEqual([0, 0, 0, 0]);
   });
 
   test('jobs that text different people each keep their own text', async () => {

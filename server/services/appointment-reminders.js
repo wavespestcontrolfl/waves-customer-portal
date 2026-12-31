@@ -855,11 +855,22 @@ function rescheduleEmailWindow(resolved, apptTime) {
 
 // The operator's line for a cancellation text (handleCancellation's outcome):
 // [notified, message]. An email that went out in its place counts as notified.
+// `ids` whose cancellation text still goes to the same people as `id`'s. Contacts can change between the cancel and a later
+// send: a job that no longer matches is left out of this text rather than named to somebody else.
+async function sameRecipients(ids, id) {
+  const keyOf = (one) => AppointmentReminders.cancellationRecipientKey(one);
+  const key = await keyOf(id);
+  const kept = [];
+  for (const one of ids) if (String(one) === String(id) || await keyOf(one) === key) kept.push(one);
+  if (kept.length < ids.length) logger.error(`[appt-remind] cancelled with ${id} but its contacts changed since, not in the text: ${ids.filter((one) => !kept.includes(one)).join(', ')}`);
+  return kept;
+}
+
 // What one text about several cancelled visits says. Jobs cancelled together (linked-visits-cancel.js), also when the sweep
 // recovers their text, are named with their day and fall back to email as a single cancel does (sendCancellationNotice).
 // A plan's visits are named by the plan and have no email version.
 async function combinedCancelNotice(ids, record, options, noticeToken) {
-  const services = await require('./linked-visits-cancel').linkedServices(ids, visitServiceNames);
+  const services = await require('./linked-visits-cancel').linkedServices(await sameRecipients(ids, record.scheduled_service_id), visitServiceNames);
   if (!services) {
     const scope = options.scope === 'series' ? 'recurring series' : 'future recurring appointments';
     const key = 'appointment_series_cancelled';

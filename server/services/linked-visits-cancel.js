@@ -26,13 +26,14 @@ const LIST_CHANGED = { code: 'jobs_changed', message: 'These jobs changed. Check
 const refuse = (body) => Object.assign(new Error(body.message), body);
 // What the window showed: the jobs, and the late fee it asked about at each home. `restorations` (how often a job was put back
 // after a cancel) makes it good for one cancellation only.
-const stampOf = (jobs, fees) => [...fees.map((f) => `${f.id}/${f.terms}`).sort(), ...jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), j.window_start, j.technician_id, j.service_type, j.restorations].join('|'))].join(';');
+const stampOf = (jobs, fees) => [...fees.map((f) => `${f.id}/${f.terms}`).sort(), ...jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), j.window_start, j.technician_id, j.service_type, j.home, j.price, j.restorations].join('|'))].join(';');
 
 // The saved home a job is at; one without it counts at the saved home with the same address that day.
 function homeOf(day, job) {
   if (job.property_id) return job.property_id;
   const { normalizeStreetKey } = require('./customer-dedupe');
-  const streetOf = (address) => JSON.stringify(normalizeStreetKey(address));
+  // "#4", "Apt 4" and "Unit #4" are one door.
+  const streetOf = (address) => JSON.stringify(normalizeStreetKey(String(address || '').replace(/(?:\b(?:apt|apartment|unit|ste|suite|lot)\.?\s*)?#\s*/gi, ' unit ')));
   const street = streetOf(job.address);
   return day.jobs.find((other) => other.property_id && streetOf(other.address) === street)?.property_id || street;
 }
@@ -167,11 +168,17 @@ async function finishEach(req, ids, { owing, restorations }, notes) {
   for (const id of ids) {
     try {
       const step = { targetIds: [id], actorId: req.technicianId, waiveFee: !owing.some((one) => same(one, id)), reason: notes || null, source: 'admin-dispatch-linked' };
-      const cancelFence = { visitId: id, restorations: restorations.get(id), hits: [] };
-      await runVisitCancellationFollowThrough({ ...step, cancelFence });
-      if (cancelFence.hits.some((hit) => /^visit_(is_|restored|missing)/.test(hit))) continue;
-      // The fence keeps a failed step quiet for a sweep to retry. There is none here, so it runs once more the usual way, with its alerts.
-      if (cancelFence.hits.length) await runVisitCancellationFollowThrough(step);
+      const run = async () => {
+        const cancelFence = { visitId: id, restorations: restorations.get(id), hits: [] };
+        await runVisitCancellationFollowThrough({ ...step, cancelFence });
+        return cancelFence.hits;
+      };
+      const putBack = (hits) => hits.some((hit) => /^visit_(is_|restored|missing)/.test(hit));
+      let hits = await run();
+      if (hits.length && !putBack(hits)) hits = await run(); // busy, or a step failed: once more, still only for this cancel
+      if (putBack(hits)) continue;
+      // The fence keeps a failed step quiet for a sweep. There is none here, so the office hears.
+      if (hits.length) await require('./appointment-card-request').alertUnresolvedCancellationFee({ scheduledServiceId: id, outcome: { released: false, reason: 'fee_step_error' } });
       await require('./recurring-series-cancel-reseed').runPostCancelSeriesReseed({ db, serviceId: id, source: 'admin-dispatch-status-cancel' });
       await require('./post-visit-followup').cancelPendingFollowupsForVisit(id, 'visit_cancelled');
     } catch (err) {

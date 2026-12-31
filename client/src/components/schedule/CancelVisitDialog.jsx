@@ -25,14 +25,16 @@ const ARM_MS = 400;
 
 const usd = (value) => Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
-// The words on "only this one": lawn or pest, else the service's name, else no name when two jobs would read the same.
+// The words on "only this one": lawn or pest, else the service's name, else its start when two jobs would read the same.
+const startOf = ({ start }) => formatTimeWindow(start).replace(':00', '');
 function onlyLabel({ jobs }, serviceId) {
   const nameOf = ({ service }) => {
     if (/\blawn\b/i.test(service)) return 'lawn';
     return /\bpest control\b/i.test(service) && !/rodent|termite/i.test(service) ? 'pest' : service;
   };
-  const name = nameOf(jobs.find((job) => job.id === serviceId) || {});
-  return name && jobs.filter((job) => nameOf(job) === name).length === 1 ? `Cancel ${name} only` : 'Cancel only this one';
+  const opened = jobs.find((job) => job.id === serviceId) || {};
+  const own = [nameOf, startOf].find((wordsOf) => wordsOf(opened) && jobs.filter((job) => wordsOf(job) === wordsOf(opened)).length === 1);
+  return own ? `Cancel ${own(opened)} only` : 'Cancel only this one';
 }
 const jobName = ({ service, place }) => [service, place].filter(Boolean).join(', ');
 const allLabel = ({ jobs }) => (jobs.length === 2 ? 'Cancel both' : `Cancel all ${jobs.length}`);
@@ -64,7 +66,7 @@ function LinkedLines({ service, jobs, day }) {
         {jobs.map((job) => (
           <li key={job.id} className="flex items-baseline justify-between gap-3 border-t border-hairline border-zinc-200 py-2 text-16">
             <span className="min-w-0 break-words">
-              {[formatTimeWindow(job.start).replace(':00', ''), job.service].filter(Boolean).join(' · ')}
+              {[startOf(job), job.service].filter(Boolean).join(' · ')}
               {job.place && <span className="block text-14 text-ink-secondary">{job.place}</span>}
             </span>
             {job.price != null && <span className="shrink-0 text-14 text-ink-secondary">{usd(job.price)}</span>}

@@ -60,7 +60,8 @@ it('"Cancel lawn only" cancels that one job, as before', async () => {
 
 it.each([
   ['three jobs', [LAWN, PEST, { id: 'v3', service: 'Termite Bait Station', start: '11:00:00', price: null }], 'Cancel all 3', 'Cancel lawn only'],
-  ['two of the same kind', [LAWN, { ...LAWN, id: 'v2' }], 'Cancel both', 'Cancel only this one'],
+  ['two of the same kind', [LAWN, { ...LAWN, id: 'v2', start: '10:30:00' }], 'Cancel both', 'Cancel 9 AM only'],
+  ['two that read the same', [LAWN, { ...LAWN, id: 'v2' }], 'Cancel both', 'Cancel only this one'],
 ])('%s', async (_what, jobs, all, one) => {
   offer = async () => answer({ together: offerOf(...jobs) });
   open();
