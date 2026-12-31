@@ -691,7 +691,7 @@ function directModelResult(committed) {
       note: `Done — this executed directly, with no confirmation card. Tell the operator what changed in one short line.${persistence.warning ? ' Do not repeat the action.' : ''}` };
   }
   return { executed: false, outcome: body.outcome || 'failed', result: body.result, ...persistence,
-    ...(body.preview_changed && { code: 'preview_changed' }),
+    preview_changed: body.preview_changed,
     error: body.error || body.result?.error || 'The change did not complete.',
     note: 'This did NOT complete and nothing is awaiting approval. Say what happened in one short line; do not claim it is done.' };
 }
