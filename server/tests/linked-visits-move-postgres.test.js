@@ -291,7 +291,7 @@ postgres('moving linked jobs together', () => {
 
   test('neither the reminder list nor the text could be made: both reminders still come back', async () => {
     const guards = jest.spyOn(require('../routes/admin-dispatch'), 'captureReminderGuards').mockResolvedValue({ failed: true });
-    const label = jest.spyOn(require('../services/appointment-reminders'), 'smsServiceLabelStored').mockImplementation(() => { throw new Error('label'); });
+    const label = jest.spyOn(require('../services/appointment-reminders'), 'visitServiceNames').mockImplementation(() => { throw new Error('label'); });
     await moveBoth({ newDate: day });
     label.mockRestore();
     guards.mockRestore();
@@ -334,6 +334,12 @@ postgres('moving linked jobs together', () => {
   test('linked jobs that share an hour bring no overlap warning about each other', async () => {
     await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '08:00', window_end: '09:00' });
     expect((await moveBoth()).body.warnings).toEqual([]);
+  });
+
+  test('a reminder that already names both jobs does not name one twice', async () => {
+    await trx('appointment_reminders').where({ scheduled_service_id: lawn.id }).update({ service_type: 'Lawn Care & Pest Control' });
+    await moveBoth({ newDate: day });
+    expect(mockTexts[0].body).toMatch(/your Lawn Care and Pest Control with Waves/);
   });
 
   test('a follow-up booked off one of them stays, and staff are told', async () => {
@@ -395,7 +401,7 @@ postgres('moving linked jobs together', () => {
 
   test('a text that could not be written puts the reminders of both back', async () => {
     const reminders = require('../services/appointment-reminders');
-    const label = jest.spyOn(reminders, 'smsServiceLabelStored').mockImplementation(() => { throw new Error('label'); });
+    const label = jest.spyOn(reminders, 'visitServiceNames').mockImplementation(() => { throw new Error('label'); });
     expect(await moveBoth({ newDate: day })).toMatchObject({ status: 200, body: { notificationSent: false } });
     label.mockRestore();
     expect(mockTexts).toHaveLength(0);
@@ -408,7 +414,7 @@ postgres('moving linked jobs together', () => {
     const board = jest.spyOn(route, 'broadcastVisitMove').mockImplementation(async ({ serviceId }) => {
       if (serviceId === pest.id) await trx('appointment_reminders').where({ scheduled_service_id: pest.id }).update({ appointment_time: parseETDateTime(`${day}T15:30`), reminder_24h_sent: true });
     });
-    const label = jest.spyOn(reminders, 'smsServiceLabelStored').mockImplementation(() => { throw new Error('label'); });
+    const label = jest.spyOn(reminders, 'visitServiceNames').mockImplementation(() => { throw new Error('label'); });
     await moveBoth({ newDate: day });
     label.mockRestore();
     board.mockRestore();

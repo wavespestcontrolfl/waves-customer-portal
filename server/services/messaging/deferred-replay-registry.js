@@ -1780,14 +1780,9 @@ const REGISTRY = {
         ? await visitStillInStatus(meta.scheduled_service_id, meta.required_visit_statuses, 'notice-contact')
         : await visitStillUpcoming(meta.scheduled_service_id, 'notice-contact', slotPinFor(meta));
       if (visit.eligible === false) return visit;
-      // Linked jobs moved together: every job the text names is still where it says, and this person may still hear about it.
       for (const slot of meta.linked_slots || []) {
-        const linked = await visitStillUpcoming(slot.scheduled_service_id, 'notice-contact', slotPinFor({ ...slot, promise_level: meta.promise_level }));
+        const linked = await linkedSlotStillTrue({ ...meta, ...slot });
         if (linked.eligible === false) return linked;
-        const allowed = await contactSlotStillAuthorized({ ...meta, scheduled_service_id: slot.scheduled_service_id }, 'notice-contact');
-        if (allowed.eligible === false) return allowed;
-        const key = await require('../appointment-reminders').cancellationRecipientKey(slot.scheduled_service_id, 'appointment_rescheduled', meta.replay_purpose);
-        if (key.startsWith('off:')) return { eligible: false, reason: 'texts-off' };
       }
       const contact = await contactSlotStillAuthorized(meta, 'notice-contact');
       if (contact.eligible === false || meta.promise_level !== 'day') return contact;
@@ -2115,6 +2110,17 @@ function queuedMoveNotice(meta) {
     ...(Number.isFinite(slot) && meta.guard_slot_ms != null ? { apptTime: new Date(slot) } : {}),
     ...(meta.promised_date ? { noticeDate: meta.promised_date } : {}),
   };
+}
+
+// One more job a moved text names (linked-visits-move.js): still where it says, and this person may still hear about it.
+async function linkedSlotStillTrue(meta) {
+  const visit = await visitStillUpcoming(meta.scheduled_service_id, 'notice-contact', slotPinFor(meta));
+  if (visit.eligible === false) return visit;
+  const contact = await contactSlotStillAuthorized(meta, 'notice-contact');
+  if (contact.eligible === false) return contact;
+  const key = await require('../appointment-reminders').cancellationRecipientKey(meta.scheduled_service_id, 'appointment_rescheduled', meta.replay_purpose);
+  if (key.startsWith('off:')) return { eligible: false, reason: 'texts-off' };
+  return meta.promise_level === 'day' ? dayPromiseStillValid(meta) : contact;
 }
 
 async function dayPromiseStillValid(meta) {

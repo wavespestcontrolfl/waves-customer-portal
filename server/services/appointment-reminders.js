@@ -7662,6 +7662,7 @@ AppointmentReminders.resolveChannelPrefsRow = resolveChannelPrefsRow;
 AppointmentReminders.reminder72hStillReachable = reminder72hStillReachable;
 AppointmentReminders.reminder24hStillReachable = reminder24hStillReachable;
 AppointmentReminders.reminderFlagsCoveredByNotice = reminderFlagsCoveredByNotice;
+AppointmentReminders.visitServiceNames = visitServiceNames;
 // Shared appointment-notice fanout (recipient routing, opt-in holds,
 // landline guard) — the admin reschedule notice sends through this instead
 // of texting customers.phone directly, so appointment_notify_primary and

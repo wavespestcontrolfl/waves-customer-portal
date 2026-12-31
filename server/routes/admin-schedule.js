@@ -1966,7 +1966,7 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
       const members = [{ r: { scheduled_service_id: leadId }, apptTime: leadAt, dayOnly }, ...jobs.map((job) => ({ r: { scheduled_service_id: job.id }, dayOnly: dayOnly || job.start !== leadStart, apptTime: landsAt(job) }))];
       const { digest_members: digestMembers, digest_service_ids: ids } = buildDigestAuditMeta('24h', members);
       return { digest_members: digestMembers, digest_service_ids: ids, linked_scheduled_service_ids: ids,
-        linked_replay: { linked_scheduled_service_ids: ids, linked_slots: jobs.map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start })) } };
+        linked_replay: { linked_scheduled_service_ids: ids, linked_slots: jobs.map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start, guard_slot_ms: landsAt(job).getTime() })) } };
     },
     stillThere: async () => {
       if (!jobs.length) return true;

@@ -295,9 +295,8 @@ async function cancelledWith(ids) {
 }
 
 /** What the one text calls these jobs, without any put back since, or null when they were not cancelled together. `namesOf`: a visit's services as the customer reads them. */
-async function linkedServices(ids, namesOf) {
-  const rows = await db('scheduled_services').whereIn('id', ids).whereNotNull('cancel_fee_visit_id').orderBy(['window_start', 'id']).select('id', 'service_type');
-  if (!rows.length) return null;
+// These visits' services in one phrase, each named once.
+async function servicesOf(rows, namesOf) {
   const all = [];
   for (const row of rows) all.push(...await namesOf(row.id, row.service_type));
   const names = [...new Set(all)];
@@ -305,4 +304,9 @@ async function linkedServices(ids, namesOf) {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-module.exports = { cancelOffer, cancelTogether, noFeeOn, cancelledWith, linkedServices, openLinkedJobs, ownsAll, textGroups };
+async function linkedServices(ids, namesOf) {
+  const rows = await db('scheduled_services').whereIn('id', ids).whereNotNull('cancel_fee_visit_id').orderBy(['window_start', 'id']).select('id', 'service_type');
+  return rows.length ? servicesOf(rows, namesOf) : null;
+}
+
+module.exports = { cancelOffer, cancelTogether, noFeeOn, cancelledWith, linkedServices, openLinkedJobs, ownsAll, textGroups, servicesOf };

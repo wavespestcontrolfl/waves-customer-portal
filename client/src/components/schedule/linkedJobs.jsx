@@ -19,13 +19,20 @@ export function onlyLabel(verb, { jobs }, serviceId) {
   return own ? `${verb} ${own(opened)} only` : `${verb} only this one`;
 }
 
+// A visit's day and start as the board holds them, or null when it has no plain start.
+export function shownSlot({ scheduledDate, windowStart }) {
+  const [day] = String(scheduledDate || '').split('T');
+  return day && /^\d\d:\d\d/.test(windowStart || '') ? `${day} ${windowStart.slice(0, 5)}` : null;
+}
+
 // The jobs linked with this visit that may go with it (`path`: cancel-together or move-together). `checking` until the server
 // answered: nothing is saved before the window can say there is another job. `recheck` after a refusal. `moved`: the opened job is no
-// longer where this window shows it, or the jobs are no longer linked. `hold`: either one, so a move window saves nothing.
-export function useLinkedJobs(serviceId, path) {
+// longer where this window shows it, or the jobs are no longer linked. `shown`: its day and start on
+// screen, "2027-01-04 08:00". `hold`: either one, so a move window saves nothing.
+export function useLinkedJobs(serviceId, path, shown = null) {
   const [turn, setTurn] = useState(0);
   const [found, setFound] = useState({ checking: true });
-  const shownAt = useRef(null);
+  const shownAt = useRef(shown);
   useEffect(() => {
     let live = true;
     setFound({ checking: true });
@@ -35,7 +42,7 @@ export function useLinkedJobs(serviceId, path) {
         if (!live) return;
         const at = together && `${together.day} ${together.jobs.find((job) => job.id === serviceId)?.start}`;
         shownAt.current ||= at;
-        setFound({ together, moved: at !== shownAt.current });
+        setFound({ together, moved: (Boolean(at) || turn > 0) && at !== shownAt.current });
       }, () => { if (live) setFound({ failed: true }); });
     return () => { live = false; };
   }, [serviceId, path, turn]);

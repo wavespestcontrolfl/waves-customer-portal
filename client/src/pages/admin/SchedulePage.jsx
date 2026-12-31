@@ -141,7 +141,7 @@ import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixS
 import HomeNoteSection from "../tech/HomeNoteSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
-import { saveMove, useLinkedJobs } from "../../components/schedule/linkedJobs";
+import { saveMove, shownSlot, useLinkedJobs } from "../../components/schedule/linkedJobs";
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
@@ -8847,7 +8847,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   // re-submits with the ack bound to it. A refusal without a preview (or
   // any other error) reports as before. Gate off: unchanged.
   const [seriesConfirm, setSeriesConfirm] = useState(null);
-  const linked = useLinkedJobs(service.id, "move-together");
+  const linked = useLinkedJobs(service.id, "move-together", shownSlot(service));
   const submitReschedule = async (body) => {
     if (submitRescheduleBlocked(sendingRef.current, service, timePromisePicked)) return;
     sendingRef.current = true;

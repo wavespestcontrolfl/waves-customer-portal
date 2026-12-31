@@ -13,7 +13,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
-const { openLinkedJobs, ownsAll, textGroups } = require('./linked-visits-cancel');
+const { openLinkedJobs, ownsAll, servicesOf, textGroups } = require('./linked-visits-cancel');
 const { formatETDate, parseETDateTime, sameDayWindowElapsed } = require('../utils/datetime-et');
 
 const MOVED_TEXT = ['appointment_rescheduled', 'appointment_confirmation'];
@@ -113,15 +113,10 @@ const deadlock = (err) => err?.code === '40P01';
 const twice = (run) => run().catch((err) => { if (deadlock(err)) return run(); throw err; });
 const quietly = (what, id, run) => Promise.resolve().then(run).catch((err) => { logger.error(`[linked-visits-move] ${what} failed for ${id}: ${err.message}`); return null; });
 
-// What the one text calls these jobs, in the words their reminders use.
+// What a text calls these jobs: each job's own services, never a reminder's label, which may already name both.
 async function labelOf(ids) {
-  const { smsServiceLabelStored } = require('./appointment-reminders');
-  const rows = await db('scheduled_services as s').leftJoin('appointment_reminders as r', 'r.scheduled_service_id', 's.id').whereIn('s.id', ids)
-    .orderBy(['s.window_start', 's.id']).select('s.id', db.raw('coalesce(r.service_type, s.service_type) as name'));
-  const names = [...new Set(rows.map((row) => smsServiceLabelStored(row.name)).filter(Boolean))];
-  if (ids.length === 1) return names[0] || 'service';
-  if (names.length < 2) return `${ids.length} ${names[0] || 'service'} visits`;
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  const rows = await db('scheduled_services').whereIn('id', ids).orderBy(['window_start', 'id']).select('id', 'service_type');
+  return servicesOf(rows, (id, name) => require('./appointment-reminders').visitServiceNames(id, name));
 }
 
 // One moved text for each group of jobs that texts the same people, about its first arrival. The first problem is shown. A job

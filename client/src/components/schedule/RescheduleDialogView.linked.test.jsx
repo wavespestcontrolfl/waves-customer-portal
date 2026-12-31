@@ -5,7 +5,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../lib/adminFetch';
-import { useLinkedJobs } from './linkedJobs';
+import { shownSlot, useLinkedJobs } from './linkedJobs';
 import RescheduleDialogView from './RescheduleDialogView';
 
 vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
@@ -64,4 +64,13 @@ it('stops when the visit itself is no longer where the window shows it, not when
   act(() => result.current.refused({ code: 'jobs_changed' }));
   await waitFor(() => expect(result.current.together).toBeNull());
   expect(result.current.hold).toBe(true);
+});
+
+it('stops at once when the first answer already differs from the visit on screen', async () => {
+  adminFetch.mockResolvedValue({ ok: true, json: async () => ({ together: { ...together, day: '2035-01-02' } }) });
+  const same = renderHook(() => useLinkedJobs('lawn', 'move-together', shownSlot({ scheduledDate: '2035-01-02T00:00:00.000Z', windowStart: '08:00:00' })));
+  await waitFor(() => expect(same.result.current.together).toBeTruthy());
+  expect(same.result.current.hold).toBe(false);
+  const old = renderHook(() => useLinkedJobs('lawn', 'move-together', shownSlot({ scheduledDate: '2035-01-02', windowStart: '07:00' })));
+  await waitFor(() => expect(old.result.current.moved).toBe(true));
 });
