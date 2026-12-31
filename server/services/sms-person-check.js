@@ -3,7 +3,7 @@
  * a person answer this text? (owner 2026-12-29). The word list in
  * estimate-conversion-agent.js#needsPerson only knows wording it has seen; this
  * reads the meaning. Only a clear "no" lets the draft go ahead: an error, a
- * timeout or an odd answer counts as yes. Never throws.
+ * timeout or an odd answer is "unknown", which holds this text too. Never throws.
  */
 const { TEXT_POLICIES } = require('../config/models');
 const logger = require('./logger');
@@ -38,8 +38,8 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
-/** @param {string[]} earlier the customer's other recent texts, newest first */
-async function personShouldAnswer(body, earlier = []) {
+/** 'yes', 'no' or 'unknown'. @param {string[]} earlier the customer's other recent texts, newest first */
+async function personCheck(body, earlier = []) {
   try {
     const response = await require('./llm/call').dispatchWithFallback(TEXT_POLICIES.reviewPraiseClassifier, {
       laneId: 'sms_person_check',
@@ -51,11 +51,12 @@ async function personShouldAnswer(body, earlier = []) {
       timeoutMs: 15000,
       promptVersion: 'v1',
     });
-    return !(response?.ok && response.json?.needs_person === false);
+    const answer = response?.ok ? response.json?.needs_person : null;
+    return { true: 'yes', false: 'no' }[typeof answer === 'boolean' ? String(answer) : ''] || 'unknown';
   } catch (err) {
     logger.warn(`[sms-person-check] no answer, so a person replies (${err.message})`);
-    return true;
+    return 'unknown';
   }
 }
 
-module.exports = { personShouldAnswer, SYSTEM };
+module.exports = { personCheck, SYSTEM };

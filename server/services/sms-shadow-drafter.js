@@ -7179,7 +7179,7 @@ async function draftShadowReply({
       requireReview,
     });
     // A text only a person should answer gets no card and no send from this lane either.
-    const deliveryMode = await require('./estimate-conversion-agent').deliveryModeUnlessHeld(routedMode, { customer, body: inboundMessage });
+    const deliveryMode = await require('./estimate-conversion-agent').deliveryModeUnlessHeld(routedMode, { customer, smsLogId, body: inboundMessage });
 
     // Deterministic comms-lint verdict for this draft, computed once and
     // used twice: recorded as flags on every row, and consulted before the

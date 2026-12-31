@@ -406,10 +406,9 @@ const HOLD_LOOKBACK_MS = 3 * 24 * 60 * 60 * 1000;
 // A reply does not settle a complaint, and a household can write from two phones: any held text holds the customer for 3 days.
 // Read in full: the drafter's context keeps only the latest 20 texts, and a busy thread pushes the complaint out of it.
 async function recentCustomerTexts(customer) {
-  const rows = await db('sms_log').where({ customer_id: customer.id, direction: 'inbound' })
+  return db('sms_log').where({ customer_id: customer.id, direction: 'inbound' })
     .where('created_at', '>=', new Date(Date.now() - HOLD_LOOKBACK_MS))
-    .orderBy('created_at', 'desc').select('message_body');
-  return rows.map((row) => row.message_body);
+    .orderBy('created_at', 'desc').select('id', 'message_body', 'person_check');
 }
 function needsPerson(body, recentTexts = []) {
   // "Cancel Tuesday, can we do Friday instead?" moves one visit; it does not leave.
@@ -647,31 +646,46 @@ function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCod
   };
 }
 
-/** Whether a draft may be written at all. The day's spend is held until the function it returns is called; null means no draft. */
-async function admitDraft({ customer, body }) {
-  const recentTexts = await recentCustomerTexts(customer);
-  if (needsPerson(body, recentTexts)) {
-    logger.info(`[estimate-conversion-agent] no LLM review draft: held for a person (customer=${customer.id})`);
-    return null;
-  }
-  const releaseSpend = await require('./sms-draft-spend').reserveDraft();
-  if (!releaseSpend) return null;
-  if (!(await require('./sms-person-check').personShouldAnswer(body, recentTexts))) return releaseSpend;
-  await releaseSpend();
-  logger.info(`[estimate-conversion-agent] no LLM review draft: the person check held it (customer=${customer.id})`);
-  return null;
+/** Asks the model once about this text and saves the verdict on it. A verdict another server saved first is the one that counts. */
+async function askPersonCheck(smsLogId, body, earlier) {
+  if (!(await require('./sms-draft-spend').takeCheck())) return 'unknown';
+  const verdict = await require('./sms-person-check').personCheck(body, earlier);
+  if (await db('sms_log').where({ id: smsLogId }).whereNull('person_check').update({ person_check: verdict })) return verdict;
+  return (await db('sms_log').where({ id: smsLogId }).first('person_check'))?.person_check || 'unknown';
+}
+
+const asking = new Map(); // both lanes run at once on a new text: the second waits for the first one's answer
+/**
+ * Whether only a person may answer this text: the word list, a "yes" on any of the customer's texts in the last 3 days, or no
+ * clear "no" for this one. Every lane that can show or send a draft asks here, so they cannot disagree. Throws when unread.
+ */
+async function heldForPerson({ customer, smsLogId, body }) {
+  const recent = await recentCustomerTexts(customer);
+  const others = recent.filter((row) => row.id !== smsLogId);
+  const earlier = others.map((row) => row.message_body);
+  if (needsPerson(body, earlier) || recent.some((row) => row.person_check === 'yes')) return true;
+  if (!smsLogId) return true; // nowhere to keep the verdict
+  const saved = recent.find((row) => row.id === smsLogId)?.person_check;
+  if (saved) return saved !== 'no';
+  if (!asking.has(smsLogId)) asking.set(smsLogId, askPersonCheck(smsLogId, body, earlier).finally(() => asking.delete(smsLogId)));
+  return (await asking.get(smsLogId)) !== 'no';
+}
+
+/** Whether a draft may be written at all: nobody has to answer it in person, and today's limit has room. */
+async function admitDraft({ customer, smsLogId, body }) {
+  if (!(await heldForPerson({ customer, smsLogId, body }))) return require('./sms-draft-spend').takeDraft();
+  logger.info(`[estimate-conversion-agent] no LLM review draft: held for a person (customer=${customer.id})`);
+  return false;
 }
 
 /**
  * The same hold for the shadow drafter, which can also put a reply in front of staff or send it: a text held here stays a
  * silent shadow row there. Only while these drafts are on. A check that cannot run holds the text.
  */
-async function deliveryModeUnlessHeld(mode, { customer, body }) {
+async function deliveryModeUnlessHeld(mode, { customer, smsLogId, body }) {
   if (mode === 'shadow' || !drafterOwnsReply(customer)) return mode;
   try {
-    const recentTexts = await recentCustomerTexts(customer);
-    const held = needsPerson(body, recentTexts) || await require('./sms-person-check').personShouldAnswer(body, recentTexts);
-    if (!held) return mode;
+    if (!(await heldForPerson({ customer, smsLogId, body }))) return mode;
     logger.info(`[estimate-conversion-agent] shadow draft kept silent: held for a person (customer=${customer.id})`);
   } catch (err) {
     logger.warn(`[estimate-conversion-agent] shadow draft kept silent: the hold could not be checked (${err.message})`);
@@ -719,13 +733,12 @@ function draftProblem({ parsed, converged, passes, context, body }) {
  * phone re-lookup could aggregate a DIFFERENT account's facts into the prompt
  * (shared numbers) — lead-only estimate threads keep the template.
  */
-async function generateLlmReviewDraft({ customer, body, decision, estimate, estimateLinked = true, inboundPhone = null, recentSmsThread = [] }) {
+async function generateLlmReviewDraft({ customer, body, decision, estimate, estimateLinked = true, inboundPhone = null, recentSmsThread = [], smsLogId = null }) {
   if (!drafterOwnsReply(customer)) {
     logger.info('[estimate-conversion-agent] no LLM review draft: AGENT_REVIEW_LLM_DRAFTS=false or no matched customer');
     return null;
   }
   if (noReplyNeeded(decision, recentSmsThread)) return null;
-  let releaseSpend = null;
   try {
     const drafter = require('./sms-shadow-drafter');
     const ContextAggregator = require('./context-aggregator');
@@ -736,8 +749,7 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     // actually surfaces the LIVE ETA fact — so it opts in explicitly rather
     // than relying on getContextForCustomer's default (no LIVE ETA lookup).
     const context = await ContextAggregator.getContextForCustomer(customer, { includeLiveEta: gateEnvValue('GATE_SMS_REAL_ANSWERS'), includeVisitLoops: true });
-    releaseSpend = await admitDraft({ customer, body });
-    if (!releaseSpend) return null;
+    if (!(await admitDraft({ customer, smsLogId, body }))) return null;
 
     const Anthropic = require('@anthropic-ai/sdk');
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -825,8 +837,6 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
   } catch (err) {
     logger.warn(`[estimate-conversion-agent] LLM review draft failed (${err.message})`);
     return null;
-  } finally {
-    await releaseSpend?.();
   }
 }
 
@@ -871,7 +881,7 @@ async function processInboundSms({ customer, from, to, body, smsLogId, sourceMes
     // reply may be about, and the drafter's service identity step weighs it
     // against the customer's visits and the service they name.
     const estimateLinked = Boolean(shortCode);
-    const llmDraft = await generateLlmReviewDraft({ customer, body, decision, estimate: workflow === WORKFLOW ? estimate : null, estimateLinked, inboundPhone: from, recentSmsThread });
+    const llmDraft = await generateLlmReviewDraft({ customer, body, decision, estimate: workflow === WORKFLOW ? estimate : null, estimateLinked, inboundPhone: from, recentSmsThread, smsLogId });
     // The house no-price rule applies to WHATEVER text lands in the composer
     // card when the LLM path is rejected or unavailable. The scheduling lane
     // offers no template at all (it used to echo raw inbound text); the
@@ -1011,6 +1021,7 @@ module.exports = {
     resolveRecentSmsThread,
     generateLlmReviewDraft,
     needsPerson,
+    admitDraft,
     noReplyNeeded,
   },
 };

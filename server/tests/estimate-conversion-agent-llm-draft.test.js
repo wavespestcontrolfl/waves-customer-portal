@@ -48,8 +48,8 @@ jest.mock('../services/sms-shadow-drafter', () => ({
   reserviceOfferSuppressed: jest.fn(() => false),
 }));
 
-jest.mock('../services/sms-person-check', () => ({ personShouldAnswer: jest.fn() }));
-jest.mock('../services/sms-draft-spend', () => ({ reserveDraft: jest.fn() }));
+jest.mock('../services/sms-person-check', () => ({ personCheck: jest.fn() }));
+jest.mock('../services/sms-draft-spend', () => ({ takeDraft: jest.fn(), takeCheck: jest.fn(async () => true) }));
 
 jest.mock('../services/context-aggregator', () => ({
   getContextForCustomer: jest.fn(async () => ({ summary: 'ctx', flags: [] })),
@@ -82,6 +82,7 @@ jest.mock('../models/db', () => {
       orderByRaw: jest.fn(self),
       limit: jest.fn(self),
       first: jest.fn(async () => (table === 'agent_decisions' ? state.existingDecision : null)),
+      update: jest.fn(async () => 1),
       insert: jest.fn((payload) => {
         state.inserts.push({ table, payload });
         return builder;
@@ -108,12 +109,11 @@ const db = require('../models/db');
 const { generateGroundedDraft, replyQuotesUngroundedAmount } = require('../services/sms-shadow-drafter');
 const ContextAggregator = require('../services/context-aggregator');
 const MODELS = require('../config/models');
-const { reserveDraft } = require('../services/sms-draft-spend');
-const { personShouldAnswer } = require('../services/sms-person-check');
+const { takeDraft } = require('../services/sms-draft-spend');
+const { personCheck } = require('../services/sms-person-check');
 const { processInboundSms, _test } = require('../services/estimate-conversion-agent');
 
-const releaseSpend = jest.fn();
-beforeEach(() => { personShouldAnswer.mockReset().mockResolvedValue(false); reserveDraft.mockReset().mockResolvedValue(releaseSpend); releaseSpend.mockClear(); });
+beforeEach(() => { personCheck.mockReset().mockResolvedValue('no'); takeDraft.mockReset().mockResolvedValue(true); });
 
 const CUSTOMER = { id: 'cust-1', first_name: 'Catherine', last_name: 'Jones', city: 'Venice' };
 
@@ -305,6 +305,7 @@ describe('processInboundSms — grounded LLM review draft', () => {
 
     await _test.generateLlmReviewDraft({
       customer: CUSTOMER,
+      smsLogId: 'sms-in-1',
       body: 'Hello what happened this morning',
       decision: { intent: 'service_scheduling_window_reply', confidence: 0.9 },
       estimate: { id: 'estimate-42' },
@@ -344,6 +345,7 @@ describe('processInboundSms — grounded LLM review draft', () => {
 
     await _test.generateLlmReviewDraft({
       customer: CUSTOMER,
+      smsLogId: 'sms-in-1',
       body: 'Hello what happened this morning',
       decision: { intent: 'service_scheduling_window_reply', confidence: 0.9 },
       estimate: undefined,
@@ -367,6 +369,7 @@ describe('processInboundSms — grounded LLM review draft', () => {
 
     await _test.generateLlmReviewDraft({
       customer: CUSTOMER,
+      smsLogId: 'sms-in-1',
       body: 'Hello what happened this morning',
       decision: { intent: 'service_scheduling_window_reply', confidence: 0.9 },
     });
@@ -406,7 +409,7 @@ describe('processInboundSms — grounded LLM review draft', () => {
     expect(payload.prompt_version).toBeNull();
     expect(payload.suggested_message).toBeNull();
     expect(JSON.parse(payload.input_snapshot).review_draft).toEqual({ source: 'none' });
-    expect(releaseSpend).toHaveBeenCalledTimes(1);
+    expect(takeDraft).toHaveBeenCalledTimes(1);
   });
 
   test('LLM failure on a scheduling text never echoes the customer back (re-service regression)', async () => {
@@ -470,8 +473,8 @@ describe('processInboundSms — grounded LLM review draft', () => {
     ['the daily limit is reached', 'Do you spray inside too?', true],
     ['the person check says a person should answer', 'Do you spray inside too?', false, true],
   ])('no model is called and no reply is offered when %s', async (_label, body, limitReached, heldByCheck = false) => {
-    personShouldAnswer.mockResolvedValue(heldByCheck);
-    if (limitReached) reserveDraft.mockResolvedValue(null);
+    personCheck.mockResolvedValue(heldByCheck ? 'yes' : 'no');
+    if (limitReached) takeDraft.mockResolvedValue(false);
     await processInboundSms({ customer: CUSTOMER, from: '+19415551234', to: '+19415550000', body, smsLogId: 'sms-in-guard' });
     expect(generateGroundedDraft).not.toHaveBeenCalled();
     expect(lastDecisionInsert().suggested_message).toBeNull();
@@ -824,10 +827,10 @@ describe('generateLlmReviewDraft — estimate linkage from the conversation', ()
   test('not linked → estimateId null and the estimate offered as an option; linked → estimateId, no option', async () => {
     ContextAggregator.getContextForCustomer.mockResolvedValue({ summary: 'ctx', flags: [], upcomingServices: [] });
     generateGroundedDraft.mockResolvedValue(draft());
-    await _test.generateLlmReviewDraft({ customer: CUSTOMER, body: 'Sounds good, can we do Tuesday?', decision: { intent: 'service_scheduling_window_reply', confidence: 0.9 }, estimate: { id: 'estimate-42', service_interest: 'Mosquito Control' }, estimateLinked: false });
+    await _test.generateLlmReviewDraft({ customer: CUSTOMER, smsLogId: 'sms-in-1', body: 'Sounds good, can we do Tuesday?', decision: { intent: 'service_scheduling_window_reply', confidence: 0.9 }, estimate: { id: 'estimate-42', service_interest: 'Mosquito Control' }, estimateLinked: false });
     expect(generateGroundedDraft).toHaveBeenLastCalledWith(expect.objectContaining({ estimateId: null, openEstimate: { id: 'estimate-42', service: 'Mosquito Control' } }));
     generateGroundedDraft.mockResolvedValue(draft());
-    await _test.generateLlmReviewDraft({ customer: CUSTOMER, body: 'About my estimate — can we do Tuesday?', decision: { intent: 'service_scheduling_window_reply', confidence: 0.9 }, estimate: { id: 'estimate-42', service_interest: 'Mosquito Control' }, estimateLinked: true });
+    await _test.generateLlmReviewDraft({ customer: CUSTOMER, smsLogId: 'sms-in-1', body: 'About my estimate — can we do Tuesday?', decision: { intent: 'service_scheduling_window_reply', confidence: 0.9 }, estimate: { id: 'estimate-42', service_interest: 'Mosquito Control' }, estimateLinked: true });
     expect(generateGroundedDraft).toHaveBeenLastCalledWith(expect.objectContaining({ estimateId: 'estimate-42', openEstimate: null }));
   });
 });
