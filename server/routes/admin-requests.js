@@ -245,7 +245,7 @@ router.patch('/:id', async (req, res, next) => {
       if (statusChanged) updateQuery.where({ status: existing.status });
       return (await updateQuery.update(patch).returning('*'))[0];
     };
-    const updated = ownRouteOnly(req) || value.seenAt ? await onRoute(req, existing, value.seenAt, save) : await save(db);
+    const updated = isTechnicianRequest(req) ? await onRoute(req, existing, value.seenAt, save) : await save(db);
 
     if (statusChanged && !updated) {
       // Another writer transitioned this request first; surface the current

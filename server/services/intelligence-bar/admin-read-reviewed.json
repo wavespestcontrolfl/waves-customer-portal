@@ -1908,7 +1908,7 @@
     },
     {
       "endpoint": "/admin/neighborhood-access/customers/:customerId/properties",
-      "reviewed": "Handler + propertyViews: customer_properties, neighborhoods and neighborhood_access reads mapped to label, address, gate label, access type, code, instructions, status. Gate and access codes are kept by owner decision (owner login); a home linked only from the customer's words (neighborhood_source 'caller') lists no entries until confirmed; read end to end. Re-signed 2026-11-07 (gate removal): the route no longer imports or checks the feature gates it once read; handler, propertyViews, signals and unresolved unchanged. Re-read 2026-12-30: homesOnRoute takes the connection it reads on; still selects only. Codes on file are blanked out of a technician's texts; the office's answer is unchanged. Codes on file are blanked out of a technician's names and labels; the office's answer is unchanged. Same answer after taking in main. The visit read moved into visitPlaces, still a select here: its lock is taken only for a write.",
+      "reviewed": "Handler + propertyViews: customer_properties, neighborhoods and neighborhood_access reads mapped to label, address, gate label, access type, code, instructions, status. Gate and access codes are kept by owner decision (owner login); a home linked only from the customer's words (neighborhood_source 'caller') lists no entries until confirmed; read end to end. Re-signed 2026-11-07 (gate removal): the route no longer imports or checks the feature gates it once read; handler, propertyViews, signals and unresolved unchanged. Re-read 2026-12-30: homesOnRoute takes the connection it reads on; still selects only. Codes on file are blanked out of a technician's texts; the office's answer is unchanged. Codes on file are blanked out of a technician's names and labels; the office's answer is unchanged. Same answer after taking in main. The visit read moved into visitPlaces, still a select here: its lock is taken only for a write. Re-checked: the technician's list of homes also carries which visits are theirs; the read itself is unchanged.",
       "scope": "customer",
       "scopeParam": "customerId",
       "params": {
@@ -1931,7 +1931,7 @@
         "services/estimate-property-linkage.js#stripUnitDesignators",
         "services/service-report/visit-property-scope.js#onLookupFailure"
       ],
-      "hash": "aa5fd28c1c03a6996dd0e325bf57d6e1"
+      "hash": "f1f224af11287f4f3a361c9dfdd46a3c"
     },
     {
       "endpoint": "/admin/payers",
