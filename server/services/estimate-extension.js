@@ -965,7 +965,15 @@ async function extendEstimate({
   return { newExpiry, status: revivedStatus || estimate.status, smsResult, emailResult };
 }
 
+function isExtendEligibleRow(estimate = {}) {
+  return !estimate.archived_at
+    && !require('./proposal-bid').hasFixedBidValidity(estimate)
+    && ['sent', 'viewed', 'expired'].includes(estimate.status)
+    && (estimate.status !== 'expired' || Boolean(estimate.sent_at || estimate.viewed_at));
+}
+
 module.exports = {
+  isExtendEligibleRow,
   fixedBidBlocksExtension,
   extensionDeliverableUnderGate,
   extendEstimate,

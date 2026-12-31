@@ -129,6 +129,7 @@ import {
   deleteDraftMenuItem,
   followUpMenuItem,
   markWonMenuItem,
+  extendedNotice,
   pickReasonMenuItem,
   useActionLocks,
   wonQuestion,
@@ -1833,7 +1834,7 @@ function EstimatePopups({ popup, show, refreshEstimates, onFollowedUp, notify })
       )}
       <AcceptedEstimatePanel estimate={popup.price || null} onTarget={show("price")} onAudit={show("audit")} onCustomer={show("customer")} />
       {popup.review && <EngineReviewModal estimate={popup.review} onClose={() => show("review")(null)} />}
-      {popup.extend && <ExtendEstimateModalV2 estimate={popup.extend} onClose={() => show("extend")(null)} onExtended={saved("extend")} />}
+      {popup.extend && <ExtendEstimateModalV2 estimate={popup.extend} onClose={() => show("extend")(null)} onExtended={(result) => { saved("extend")(); notify(extendedNotice(result)); }} />}
       {popup.reason && <DeclineModalV2 estimate={popup.reason} reasonOnly onClose={() => show("reason")(null)} onSaved={saved("reason")} />}
       {/* A sent text stamps the estimate, which takes the row off Call today (a row a call from the list was holding too). */}
       {popup.follow && (

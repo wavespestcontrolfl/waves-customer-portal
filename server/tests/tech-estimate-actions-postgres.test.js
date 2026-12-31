@@ -135,6 +135,20 @@ postgres("a technician's actions on their clients' estimates", () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  test('sends nothing to an address the office has just corrected, and never revives an estimate that did not go out', async () => {
+    const { fenceOwnEstimate } = require('../services/tech-estimate-actions');
+    const req = { technicianId: me.id, techRole: 'technician' };
+    for (const change of [{ customer_phone: '+19415550199' }, { customer_email: 'new@example.invalid' }]) {
+      const seen = await estimateFor(me, { customer_email: 'old@example.invalid' });
+      await trx('estimates').where({ id: seen.id }).update(change);
+      await expect(trx.transaction((inner) => fenceOwnEstimate(inner, req, seen))).rejects.toMatchObject({ statusCode: 409 });
+    }
+    const failed = await estimateFor(me, { status: 'send_failed', sent_at: null });
+    expect((await call('POST', `/${failed.id}/extend`, { days: 7, silent: true })).status).toBe(409);
+    expect((await read(failed.id)).status).toBe('send_failed');
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
   test('a text that may have gone keeps the turn, and a late answer never frees a newer one', async () => {
     const mine = await estimateFor(me);
     mockSend.mockResolvedValueOnce({ sent: false, deliveryOutcome: 'uncertain', reason: 'timeout' });

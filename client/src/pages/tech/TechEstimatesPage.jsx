@@ -12,7 +12,7 @@ import { adminFetch } from '../../utils/admin-fetch';
 import { formatETDate } from '../../lib/timezone';
 import {
   copyEstimateLink, copyLinkMenuItem, deleteDraftEstimate, deleteDraftMenuItem, extendMenuItem, followUpMenuItem, markLostMenuItem,
-  markWonMenuItem, pickReasonMenuItem, useActionLocks, wonQuestion,
+  extendedNotice, markWonMenuItem, pickReasonMenuItem, useActionLocks, wonQuestion,
 } from '../admin/estimateRowActions';
 
 const money = (value) => value.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: Number.isInteger(value) ? 0 : 2 });
@@ -66,7 +66,7 @@ function useEstimateActions(load) {
     <>
       {confirmDialog}
       {kind === 'follow' && <FollowUpModalV2 estimate={estimate} onClose={close} onSent={saved} />}
-      {kind === 'extend' && <ExtendEstimateModalV2 estimate={estimate} onClose={close} onExtended={saved} />}
+      {kind === 'extend' && <ExtendEstimateModalV2 estimate={estimate} onClose={close} onExtended={(result) => { saved(); setNotice(extendedNotice(result)); }} />}
       {(kind === 'reason' || kind === 'lost') && <DeclineModalV2 estimate={estimate} reasonOnly={kind === 'reason'} onClose={close} onSaved={saved} />}
     </>
   );

@@ -31,7 +31,7 @@ function editIdOf(row, now) {
 // What the shared menu goes by (client estimateRowActions.jsx), for an estimate the technician may act on (tech-estimate-actions.js):
 // null for every other one. Why the customer said no is the office's, so only "opened, then ran out" is told, never a reason.
 const hasMenu = (row) => row.on_route && !withOffice(row);
-function menuFields(row, { handlesBilling, followedUp }) {
+function menuFields(row, { handlesBilling, followedUp, riskReview }) {
   if (!hasMenu(row)) return null;
   const openedThenRanOut = row.disposition === 'expired_viewed' && row.disposition_source !== 'staff';
   return {
@@ -39,6 +39,8 @@ function menuFields(row, { handlesBilling, followedUp }) {
     source: row.source, viewedAt: row.viewed_at, expiresAt: row.expires_at, showOneTimeOption: row.show_one_time_option === true,
     billByInvoice: row.bill_by_invoice === true, disposition: openedThenRanOut ? row.disposition : null,
     undeliveredSelfServe: require('./self-serve-estimates').isUndeliveredSelfServe(row.source, row.estimate_data), canWin: handlesBilling,
+    extendEligible: require('./estimate-extension').isExtendEligibleRow(row), riskTypeNeedsReview: riskReview.has(row.id),
+    repricePending: require('./estimate-clarify-asks').repricePendingActive(row.estimate_data?.estimatorEngine),
   };
 }
 
@@ -56,6 +58,13 @@ async function followedUpIds(estimates) {
     ...handled.get(e.id),
     ...callList.callTodayFields(e, { lastClickedAt: clicks.get(e.id)?.last_clicked_at, lastCalledAt: called.get(e.id), lastCallOutcome: outcomes.get(e.id), stillDeciding: deciding.get(e.id) }),
   })).map((e) => e.id));
+}
+
+// The ones whose business type the office has not settled: not won until then. The rule reads the whole saved quote.
+async function riskReviewIds(estimates) {
+  const { commercialRiskTypeReviewNeeded } = require('./estimate-delivery-options');
+  const saved = await db('estimates').whereIn('id', estimates.map((e) => e.id)).select('id', 'estimate_data');
+  return new Set(saved.filter((e) => commercialRiskTypeReviewNeeded(e.estimate_data)).map((e) => e.id));
 }
 
 function estimateRow(row, now = new Date()) {
@@ -100,7 +109,8 @@ async function listOwnEstimates(technicianId, { now = new Date(), handlesBilling
       db.raw('(e.customer_id IN (?)) as on_route', [routeCustomers(technicianId)]),
       db.raw("jsonb_build_object('addressUnverified', e.estimate_data->'addressUnverified', 'estimatorEngine', e.estimate_data->'estimatorEngine', 'proposal', e.estimate_data->'proposal', 'deliveryState', e.estimate_data->'deliveryState') as estimate_data"));
   const followedUp = await followedUpIds(rows.filter(hasMenu));
-  return rows.map((row) => ({ ...estimateRow(row, now), menu: menuFields(row, { handlesBilling, followedUp }) }));
+  const riskReview = await riskReviewIds(rows.filter((row) => handlesBilling && hasMenu(row) && ['sent', 'viewed'].includes(row.status)));
+  return rows.map((row) => ({ ...estimateRow(row, now), menu: menuFields(row, { handlesBilling, followedUp, riskReview }) }));
 }
 
 module.exports = { routeCustomers, withOffice, listOwnEstimates, namedToTechnicians, estimateRow, opens };

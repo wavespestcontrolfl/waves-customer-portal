@@ -133,12 +133,7 @@ function estimateMatchesSentOnlyScope(estimate = {}) {
   return status === 'declined' && hasDeclinedDeliveryEvidence(estimate);
 }
 
-function isExtendEligibleRow(estimate = {}) {
-  return !estimate.archived_at
-    && !hasFixedBidValidity(estimate)
-    && ['sent', 'viewed', 'expired'].includes(estimate.status)
-    && (estimate.status !== 'expired' || Boolean(estimate.sent_at || estimate.viewed_at));
-}
+const { isExtendEligibleRow } = require('../services/estimate-extension');
 
 async function renderTemplate(templateKey, vars, context = {}) {
   try {
@@ -7098,7 +7093,7 @@ router.post('/:id/extend', async (req, res, next) => {
       entryPoint: 'admin_estimate_extend',
       workflow: 'admin_estimate_extend',
       smsMetadata: { original_message_type: 'estimate_extended_manual' },
-      beforeWrite: (trx) => techActions.fenceOwnEstimate(trx, req, estimate),
+      beforeWrite: (trx) => techActions.fenceOwnEstimate(trx, req, estimate, { extend: true }),
     });
     if (smsResult.reason === 'template_missing') {
       return res.status(422).json({ error: 'SMS template estimate_extended is missing or inactive' });

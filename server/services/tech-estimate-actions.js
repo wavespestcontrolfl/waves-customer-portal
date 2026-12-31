@@ -14,6 +14,7 @@ const OPEN = [['GET', '/follow-up-draft'], ['POST', '/follow-up'], ['POST', '/ex
   .map(([method, action]) => ({ method, pattern: new RegExp(`^/(${UUID})${action}/?$`, 'i'), won: action === '/mark-accepted' }));
 const REASON_FIELDS = ['disposition', 'dispositionNote', 'declineReason', 'competitorName', 'competitorPrice'];
 
+const SENT_TO = ['customer_id', 'customer_phone', 'customer_email', 'token'];
 const NOT_BILLING = 'Only someone who handles billing can mark an estimate won. Ask the office.';
 const WITH_OFFICE = 'The office handles this estimate. Ask them.';
 const refusal = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
@@ -57,13 +58,16 @@ async function estimateAccess(req, res, next) {
 
 // In a write's own transaction, on the locked estimate (the estimate before the customer, as an accept locks them): every rule
 // above is asked again, and holds until the write commits.
-async function fenceOwnEstimate(trx, req, { id }, { won = false } = {}) {
+async function fenceOwnEstimate(trx, req, seen, { won = false, extend = false } = {}) {
   if (!scope.isTechnicianRequest(req)) return;
-  const estimate = await namedToTechnicians(trx('estimates as e'), 'e').where('e.id', id).forUpdate().first('e.customer_id', 'e.estimate_group_id', 'e.estimate_data');
+  const estimate = await namedToTechnicians(trx('estimates as e'), 'e').where('e.id', seen.id).forUpdate().first('e.*');
   const may = await mayUseEstimates(req, trx);
   if (!estimate || !may.estimates || !await scope.lockOwnCustomer(trx, req, estimate.customer_id)) throw refusal(404, 'Estimate not found');
   if (withOffice(estimate)) throw refusal(409, WITH_OFFICE);
   if (won && !may.wins) throw refusal(403, NOT_BILLING);
+  // What goes out next is addressed from the row read before the lock, so that row must still be this one.
+  if (SENT_TO.some((field) => estimate[field] !== seen[field])) throw refusal(409, 'This estimate just changed. Refresh and try again.');
+  if (extend && !require('./estimate-extension').isExtendEligibleRow(estimate)) throw refusal(409, 'This estimate is not out with the customer.');
 }
 
 // Sent or opened, and not a quote the customer started that nobody sent them: those never get a follow-up.
@@ -79,7 +83,7 @@ const claimFollowUp = (req, estimate) => db.transaction(async (trx) => {
   const claim = new Date();
   const claimed = await trx('estimates').where({ id: estimate.id })
     .whereRaw("(last_follow_up_at IS NULL OR last_follow_up_at < now() - interval '1 minute')").update({ last_follow_up_at: claim });
-  if (!claimed) throw refusal(409, 'A follow-up text just went out for this estimate.');
+  if (!claimed) throw refusal(409, 'A follow-up just went out for this estimate. Wait a minute.');
   return claim;
 });
 // Given back only for a text that surely did not go, and only while the turn is still this one's.

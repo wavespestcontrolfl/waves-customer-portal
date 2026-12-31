@@ -109,6 +109,18 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
 
     expect((await mine()).body).toEqual([expect.objectContaining({ id: today.id, token: today.token, editIntakeId: `estimate-${today.id}`,
       menu: expect.objectContaining({ followedUp: false, canWin: false, disposition: null }) })]);
+    // What the office's list holds back, held back here: a price being redone, a business type not settled, a quote that never went out.
+    mockStaff = { ...mockStaff, can_manage_billing: true };
+    process.env.GATE_TECH_BILLING = 'true';
+    const menuOf = async (fields) => {
+      await trx('estimates').where({ id: today.id }).update(fields);
+      const { menu } = (await mine()).body.find((row) => row.id === today.id);
+      return [menu.extendEligible, menu.repricePending, menu.riskTypeNeedsReview];
+    };
+    expect(await menuOf({ status: 'sent' })).toEqual([true, false, false]);
+    expect(await menuOf({ estimate_data: { riskTypeNeedsReview: true } })).toEqual([true, false, true]);
+    expect(await menuOf({ estimate_data: { estimatorEngine: { reprice_pending_at: new Date().toISOString() } }, status: 'send_failed' })).toEqual([false, true, false]);
+    await trx('estimates').where({ id: today.id }).update({ estimate_data: {}, status: 'sent' });
     // A text a person sent from it since the customer last looked: the office's own rule hides Follow up.
     await trx('messaging_audit_log').insert({
       id: randomUUID(), to_hash: 'x', to_last4: '0131', audience: 'customer', purpose: 'estimate_followup', channel: 'sms', body_hash: 'x', validators_passed: [], validators_failed: [],
