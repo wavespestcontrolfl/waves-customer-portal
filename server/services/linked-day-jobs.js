@@ -180,7 +180,7 @@ function dayRows(conn, days) {
   require('./visit-hold').excludeHeld(query, 's');
   return query.select('s.*', 'l.linked as choice', 'h.state as hold_state', 'g.send_requested_at', 'c.first_name', 'c.last_name', 'c.autopay_enabled', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
     'p.property_type as home_type',
-    conn.raw('(h.submission is not null or t.scheduled_service_id is not null) as unsent'), conn.raw('(t.scheduled_service_id is not null and t.send_requested_at is null) as text_waits'), conn.raw("h.submission #>> '{body,sendCompletionSms}' = 'true' as text_asked"), conn.raw("(hr.structured_notes::jsonb #>> '{completionPricing,amountCents}')::numeric as reviewed_cents"),
+    conn.raw('(h.submission is not null or t.scheduled_service_id is not null) as unsent'), conn.raw('(t.scheduled_service_id is not null and t.send_requested_at is null and s.status = \'completed\') as text_waits'), conn.raw("h.submission #>> '{body,sendCompletionSms}' = 'true' as text_asked"), conn.raw("(hr.structured_notes::jsonb #>> '{completionPricing,amountCents}')::numeric as reviewed_cents"),
     ...homeColumns(conn),
     conn.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
 }
@@ -198,7 +198,9 @@ function dayFrom(unsorted, others) {
     // Finished without being held: it already went out by itself.
     if (job.status === 'completed' && job.hold_state !== 'held') job.ownInvoice = onSharedBill(job) ? null : job.ownInvoice || 'Own invoice';
   }
-  const linked = locked ? new Set(jobs.filter(onSharedBill).map((j) => String(j.id))) : linkedSet(jobs, others);
+  // With linking off, a day open only for a waiting finish text (stop-text-hold.js) links nothing new.
+  const links = live() || jobs.some((job) => job.hold_state) ? linkedSet(jobs, others) : new Set();
+  const linked = locked ? new Set(jobs.filter(onSharedBill).map((j) => String(j.id))) : links;
   return { customerId, day, jobs, linked, locked };
 }
 

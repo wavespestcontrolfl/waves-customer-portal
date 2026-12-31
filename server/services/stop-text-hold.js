@@ -21,6 +21,7 @@ const logger = require('./logger');
 const { stopVisits, customerReport, toldCustomer, LINK, WAITS } = require('./stop-reports');
 const { completionStatusForService } = require('./completion-attempts');
 const { JOIN_INELIGIBLE_STATUSES, RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
+const { rowIsHeld } = require('./visit-hold');
 const { holdStopTextLive } = require('../config/feature-gates');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 
@@ -33,7 +34,8 @@ const RAIL_MS = 10 * 60000;
 const TRIES_BEFORE_ALERT = 3;
 const TEMPLATE = 'linked_jobs_complete';
 const later = (ms) => new Date(Date.now() + ms);
-const isOpen = ({ status }) => !JOIN_INELIGIBLE_STATUSES.includes(status);
+// A visit the customer put on hold is off the route: nothing waits for it.
+const isOpen = (visit) => !JOIN_INELIGIBLE_STATUSES.includes(visit.status) && !rowIsHeld(visit);
 
 /** Whether a job of the stop is still open, or closed so recently that its close-out has not come to its own text yet. */
 async function unfinished(visits, conn) {
@@ -167,15 +169,18 @@ async function readStop(trx, id) {
   const gone = all.filter(({ status }) => RETAINED_HISTORY_STATUSES.includes(status)).map((one) => one.id);
   for (const hold of rows.filter((row) => gone.includes(row.scheduled_service_id))) await mergeNotes(trx, hold.service_record_id, { completionSmsStatus: null, [WAITS]: false });
   await trx(HOLDS).whereIn('scheduled_service_id', gone).del();
-  const holds = rows.filter((row) => !gone.includes(row.scheduled_service_id));
-  return holds.some((row) => row.scheduled_service_id === id) ? { visit, all, holds } : { visit, settled: !holds.length };
+  // Finished, then put back to work: its text waits for its next close-out, and the office's Send does not cover it.
+  const finished = all.filter(({ status }) => status === 'completed').map((one) => one.id);
+  const holds = rows.filter((row) => finished.includes(row.scheduled_service_id));
+  if (holds.some((row) => row.scheduled_service_id === id)) return { visit, all, holds };
+  await trx(HOLDS).where({ scheduled_service_id: id }).update({ next_check_at: later(WAIT_MS), send_requested_at: null });
+  return { visit, settled: !holds.length && gone.length > 0 };
 }
 
 /** Whether the texts go now, else when to look again: often on the day itself, then from 7 AM on, when the office is told. */
 async function verdict(trx, { visit, all, holds }) {
   if (holds.some((hold) => hold.send_requested_at)) return { go: true };
   const waiting = holds.map((hold) => hold.scheduled_service_id);
-  // A held visit that was put back to work is open again; its close-out has nothing more to say about its text.
   const busy = all.some(isOpen) || await unfinished(all.filter(({ id }) => !waiting.includes(id)), trx);
   if (!busy) return { go: true };
   // The visit's day, or the later one on which a job of the stop was closed last.
@@ -198,8 +203,9 @@ async function settle(trx, id, text = null) {
   const { visit, all, holds } = stop;
   const mine = () => trx(HOLDS).whereIn('scheduled_service_id', holds.map((hold) => hold.scheduled_service_id));
   const waiting = holds.map((hold) => hold.scheduled_service_id);
-  const finished = all.filter((one) => waiting.includes(one.id) || (one.report && customerReport(one.report.notes)));
-  const told = finished.find((one) => !waiting.includes(one.id) && toldCustomer(one.report.notes));
+  const reported = all.filter((one) => waiting.includes(one.id) || (one.report && customerReport(one.report.notes)));
+  const finished = reported.filter(({ status }) => status === 'completed');
+  const told = reported.find((one) => !waiting.includes(one.id) && toldCustomer(one.report.notes));
   // Also with a job still open: this text would say nothing new, and that job's own joins it the same way.
   if (told) {
     await joinTo(trx, told.report.notes[LINK] || told.report.id, holds);

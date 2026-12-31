@@ -323,6 +323,40 @@ postgres('the finish text of a stop with two or more jobs', () => {
     expect(await holds(f)).toEqual([]);
   }));
 
+  test('a visit the customer put on hold is off the route: the finished one\'s text does not wait for it', () => withStop(['lawn', 'pest'], {}, async (f) => {
+    await finish(f, 'lawn');
+    process.env.GATE_VISIT_HOLD = 'true';
+    try {
+      await look(f);
+      expect(await queued(f)).toEqual([]);
+      await visit(f, 'pest').update({ held_at: new Date() });
+      await look(f);
+    } finally { delete process.env.GATE_VISIT_HOLD; }
+    expect(await queued(f)).toHaveLength(1);
+  }));
+
+  test('a finished visit put back to work: the office\'s Send does not call it done', () => withStop(['lawn', 'pest', 'mosquito'], {}, async (f) => {
+    const office = { techRole: 'admin', technicianId: f.techs[0] };
+    await finish(f, 'lawn');
+    const { completionSmsBody } = await smsOf(f, 'lawn');
+    await finish(f, 'pest');
+    await visit(f, 'pest').update({ status: 'on_site' });
+    const { box } = await readBox(office, f.ids.lawn, mockPg);
+    expect(box.send).toMatchObject({ textOnly: true, jobs: [KINDS.lawn[1]] });
+    await requestSend(office, f.ids.lawn, { stamp: box.stamp }, mockPg);
+    await look(f);
+    expect((await queued(f)).map((row) => row.message_body)).toEqual([completionSmsBody]);
+  }));
+
+  test('invoice linking is off: a waiting text links no jobs in the box', () => withStop(['lawn', 'pest', 'mosquito'], { pest: { price: 60 }, mosquito: { price: 60 } }, async (f) => {
+    await mockPg('customers').where({ id: f.customerId }).update({ billing_mode: 'per_visit' });
+    await finish(f, 'lawn');
+    const box = async () => (await readBox({ techRole: 'admin', technicianId: f.techs[0] }, f.ids.lawn, mockPg)).box;
+    expect(await box()).toMatchObject({ count: 0 });
+    process.env.GATE_LINKED_JOBS_ONE_INVOICE = 'true';
+    try { expect(await box()).toMatchObject({ count: 2 }); } finally { delete process.env.GATE_LINKED_JOBS_ONE_INVOICE; }
+  }));
+
   test('texts are off but the App is chosen: it waits like any other', () => withStop(['lawn', 'pest'], {}, async (f) => {
     await mockPg('notification_prefs').insert({ customer_id: f.customerId, sms_enabled: false }).onConflict('customer_id').merge();
     const app = jest.spyOn(require('../services/messaging/push-channel-routing'), 'wantsAppFirst').mockResolvedValue(true);
