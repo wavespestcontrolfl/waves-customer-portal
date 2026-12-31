@@ -646,6 +646,34 @@ function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCod
   };
 }
 
+/** Whether a draft may be written at all. The day's spend is held until the function it returns is called; null means no draft. */
+async function admitDraft({ customer, body, context }) {
+  if (needsPerson(body, context)) {
+    logger.info(`[estimate-conversion-agent] no LLM review draft: held for a person (customer=${customer.id})`);
+    return null;
+  }
+  const releaseSpend = await require('./sms-draft-spend').reserveDraft();
+  if (!releaseSpend) return null;
+  if (!(await require('./sms-person-check').personShouldAnswer(body, recentCustomerTexts(context)))) return releaseSpend;
+  releaseSpend();
+  logger.info(`[estimate-conversion-agent] no LLM review draft: the person check held it (customer=${customer.id})`);
+  return null;
+}
+
+/** Why a finished draft can't be shown, or null. */
+function draftProblem({ parsed, converged, passes, context, body }) {
+  // Unconverged means the reply still asserts facts the context doesn't support after the revision budget.
+  if (!parsed || !converged) return `failed its checks after ${passes} passes, parsed=${Boolean(parsed)}`;
+  if (!parsed.reply) return null;
+  const { hasRedactionPlaceholder, hasPriceQuote } = require('./sms-suggest-mode');
+  if (hasRedactionPlaceholder(parsed.reply)) return 'leaked a redaction placeholder';
+  // House rule: no UNGROUNDED prices in customer SMS; this draft lands behind the composer's Use Draft button. With
+  // GATE_SMS_REAL_ANSWERS on, the prompt answers billing questions with exact grounded amounts, so only a fabricated or
+  // unverifiable amount is refused (Codex r3). Off, any price is.
+  if (!gateEnvValue('GATE_SMS_REAL_ANSWERS')) return hasPriceQuote(parsed.reply) ? 'quoted a price' : null;
+  return require('./sms-shadow-drafter').replyQuotesUngroundedAmount(parsed.reply, context, { inboundMessage: body }) ? 'quoted an ungrounded amount' : null;
+}
+
 /**
  * Grounded LLM pass for the human-review draft (the "Agent Review Draft" card
  * in the comms composer). The deterministic classifiers above stay the router
@@ -689,16 +717,8 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     // actually surfaces the LIVE ETA fact — so it opts in explicitly rather
     // than relying on getContextForCustomer's default (no LIVE ETA lookup).
     const context = await ContextAggregator.getContextForCustomer(customer, { includeLiveEta: gateEnvValue('GATE_SMS_REAL_ANSWERS'), includeVisitLoops: true });
-    if (needsPerson(body, context)) {
-      logger.info(`[estimate-conversion-agent] no LLM review draft: held for a person (customer=${customer.id})`);
-      return null;
-    }
-    releaseSpend = await require('./sms-draft-spend').reserveDraft();
+    releaseSpend = await admitDraft({ customer, body, context });
     if (!releaseSpend) return null;
-    if (await require('./sms-person-check').personShouldAnswer(body, recentCustomerTexts(context))) {
-      logger.info(`[estimate-conversion-agent] no LLM review draft: the person check held it (customer=${customer.id})`);
-      return null;
-    }
 
     const Anthropic = require('@anthropic-ai/sdk');
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -735,37 +755,10 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
       estimateId: estimate?.id && estimateLinked ? estimate.id : null,
       openEstimate: estimate?.id && !estimateLinked ? { id: estimate.id, service: estimate.service_interest || null } : null,
     });
-    // Only a verified-clean draft may replace the template: unconverged means
-    // the reply still asserts facts the context doesn't support after the
-    // revision budget — exactly the fabrication class this lane exists to stop.
-    if (!parsed || !converged) {
-      logger.warn(`[estimate-conversion-agent] no LLM review draft: failed its checks (customer=${customer.id}, passes=${passes}, parsed=${Boolean(parsed)})`);
+    const problem = draftProblem({ parsed, converged, passes, context, body });
+    if (problem) {
+      logger.warn(`[estimate-conversion-agent] no LLM review draft: ${problem} (customer=${customer.id})`);
       return null;
-    }
-    if (parsed.reply && require('./sms-suggest-mode').hasRedactionPlaceholder(parsed.reply)) {
-      logger.warn(`[estimate-conversion-agent] LLM review draft leaked a redaction placeholder (customer=${customer.id})`);
-      return null;
-    }
-    // House rule: no UNGROUNDED prices in customer SMS. This lane's draft
-    // lands in the composer's Use Draft button — same delivery boundary as
-    // suggest-mode. With GATE_SMS_REAL_ANSWERS off, this stays the old
-    // blanket hasPriceQuote reject (byte-identical). With the gate on, the
-    // house-voice prompt is instructed to answer billing questions with
-    // exact grounded amounts (Codex r3: rejecting every hasPriceQuote match
-    // here discarded every verified v12 answer in favor of the template) —
-    // reuse the shared authoritative-amount guard so only a FABRICATED or
-    // unverifiable amount falls back; a real balance/invoice/dues figure
-    // passes.
-    if (parsed.reply) {
-      if (gateEnvValue('GATE_SMS_REAL_ANSWERS')) {
-        if (drafter.replyQuotesUngroundedAmount(parsed.reply, context, { inboundMessage: body })) {
-          logger.warn(`[estimate-conversion-agent] LLM review draft quoted an ungrounded amount (customer=${customer.id})`);
-          return null;
-        }
-      } else if (require('./sms-suggest-mode').hasPriceQuote(parsed.reply)) {
-        logger.warn(`[estimate-conversion-agent] LLM review draft quoted a price (customer=${customer.id})`);
-        return null;
-      }
     }
     // The version THIS draft actually used (pre-push audit P1) — resolved
     // per call inside generateGroundedDraft off the ACTUAL gate state, not
