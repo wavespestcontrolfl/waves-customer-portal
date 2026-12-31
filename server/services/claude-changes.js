@@ -98,24 +98,26 @@ async function quoteProves({ change, input }) {
 }
 
 const WAITS = { waiting_for_owner: true, next: 'Nothing has changed yet. Tell the owner it is waiting in the portal under Agents.' };
-/** The open requests for this same change, the oldest first. Issuing a document is never a repeat: the same request can mean a
- * newer draft, and the chat must hear what that one says. */
-async function sameAsked(actor, { change, input }) {
-  if (change === 'issue_staff_document') return [];
+/** The answer when this same change already waits, or null. With `mine`, the card this chat just made, that one takes itself
+ * away. One chat at a time looks, so of several that ask at once exactly one card stays. The card that stays is ended, so it
+ * opens again from the records as they are now, and the earlier time counts. Issuing a document is never a repeat: the same
+ * request can mean a newer draft, and the chat must hear what that one says. */
+async function askedAlready(actor, { change, input, due_at: dueAt }, mine = null) {
+  if (change === 'issue_staff_document') return null;
   const same = PendingActions.paramsHash(change, input);
-  return (await VoiceWaiting.list(actor.id, { from: 'claude', limit: Infinity }))
-    .filter(({ tool, row }) => tool === change && row.request.asked && PendingActions.paramsHash(tool, row.request.asked) === same)
-    .sort((a, b) => new Date(a.row.created_at) - new Date(b.row.created_at) || a.id.localeCompare(b.id));
-}
-
-/** The answer for a repeat. The card that is there is ended, so it opens again from the records as they are now, and the earlier time counts. */
-async function askedAlready({ id, taskId, row }, dueAt) {
-  const { due_at: had } = row.request;
-  if (dueAt && (!had || new Date(dueAt) < new Date(had))) {
-    await db('ib_tasks').where({ id: taskId }).update({ request: db.raw('request || ?::jsonb', [JSON.stringify({ due_at: dueAt })]) });
-  }
-  await db('ib_pending_actions').where({ id, status: 'pending' }).where('expires_at', '>', db.fn.now()).update({ expires_at: db.fn.now() });
-  return { ...WAITS, already_asked: true, card: row.summary };
+  return db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', [`claude-asks:${actor.id}`, same]);
+    const found = (await VoiceWaiting.list(actor.id, { from: 'claude', limit: Infinity, conn: trx }))
+      .find(({ id, tool, row }) => id !== mine && tool === change && row.request.asked && PendingActions.paramsHash(tool, row.request.asked) === same);
+    if (!found) return null;
+    if (mine && !await trx('ib_pending_actions').where({ id: mine, status: 'pending' }).del()) return null;
+    const { due_at: had } = found.row.request;
+    if (dueAt && (!had || new Date(dueAt) < new Date(had))) {
+      await trx('ib_tasks').where({ id: found.taskId }).update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ due_at: dueAt })]) });
+    }
+    await trx('ib_pending_actions').where({ id: found.id, status: 'pending' }).where('expires_at', '>', trx.fn.now()).update({ expires_at: trx.fn.now() });
+    return { ...WAITS, already_asked: true, card: found.row.summary };
+  });
 }
 
 /** Answers with what the card says, never with the records its preview read. */
@@ -132,16 +134,14 @@ async function suggestChange(actor, asked) {
   return askOnce(actor, asked);
 }
 
-/** One card for one change. Two chats that ask at the same moment both make one, then the newer card takes itself away. */
+/** One card for one change. The card is made outside the lock, so it is looked for before and after. */
 async function askOnce(actor, asked) {
-  const [before] = await sameAsked(actor, asked);
-  if (before) return askedAlready(before, asked.due_at);
+  const before = await askedAlready(actor, asked);
+  if (before) return before;
   const proposed = await prepare(actor, asked, false);
   if (proposed.error) return proposed;
   const { id, summary, contract } = proposed.clientPayload;
-  const [first] = await sameAsked(actor, asked);
-  if (first && first.id !== id && await db('ib_pending_actions').where({ id, status: 'pending' }).del()) return askedAlready(first, asked.due_at);
-  return { ...WAITS, card: summary, says: contract?.plain || null };
+  return await askedAlready(actor, asked, id) || { ...WAITS, card: summary, says: contract?.plain || null };
 }
 
 /** Makes the change now. `changed` is true, "unknown" (it may have happened), or absent beside an error (nothing changed). */

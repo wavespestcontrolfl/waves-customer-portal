@@ -100,7 +100,7 @@ suite('already true', () => {
   });
 
   test('a card whose post was taken off elsewhere clears by the id it holds', async () => {
-    const card = await ask('unschedule_social_post', { post: 'post', _verified_social_unschedule_version: { post } });
+    const card = await ask('unschedule_social_post', { post: 'post' }, { title: 'Stop it?', post_id: post });
     await clearAlreadyTrue(actor);
     expect(await list()).not.toContain(card);
   });

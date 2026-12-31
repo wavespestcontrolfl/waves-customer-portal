@@ -127,9 +127,10 @@ async function alreadyTrue(requests, conn = db) {
 /** Takes every waiting request the records already show as done off the owner's list. True when any left. */
 async function clearAlreadyTrue(actorId) {
   const waiting = (await VoiceWaiting.list(actorId, { from: 'claude', limit: Infinity })).filter(({ row }) => !row.request?.keep_open);
-  const asked = (params = {}) => ({ ...Object.fromEntries(Object.entries(params).filter(([key]) => !key.startsWith('_'))),
-    ...(params._verified_social_unschedule_version && { post_id: params._verified_social_unschedule_version.post }) });
-  const proven = await alreadyTrue(waiting.map(({ id, tool, row }) => ({ id, tool, input: asked(row.params) })));
+  // A card for a post asked for by its words holds the id of the post it found.
+  const asked = ({ params, contract }) => ({ ...Object.fromEntries(Object.entries(params || {}).filter(([key]) => !key.startsWith('_'))),
+    ...(contract?.plain?.post_id && { post_id: contract.plain.post_id }) });
+  const proven = await alreadyTrue(waiting.map(({ id, tool, row }) => ({ id, tool, input: asked(row) })));
   let cleared = 0;
   for (const [id, evidence] of proven) {
     cleared += await db('ib_pending_actions').where({ id, status: 'pending', requested_by: String(actorId) })

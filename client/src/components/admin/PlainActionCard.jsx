@@ -119,9 +119,11 @@ const MORE = "There is more under Show details.";
 const DETAILS = "mt-1 -mb-2 text-[14px]";
 
 /** The full contract behind a fold. A card with no fold (`noFold`) shows it open when the server says the words above leave something out (`more`). */
-function Details({ plain, asking, noFold, children }) {
+function Details({ plain, asking, noFold, overflow, children }) {
   if (plain.who) return null;
-  if (noFold) return asking && plain.more ? <div className={`${DETAILS} pt-3`}>{children}</div> : null;
+  // Cards made before the server said `more` carry its older signs.
+  const more = plain.more || overflow || plain.lines?.includes(MORE);
+  if (noFold) return asking && more ? <div className={`${DETAILS} pt-3`}>{children}</div> : null;
   return (
     <details className={DETAILS}>
       <summary className="cursor-pointer py-3 leading-5 text-zinc-600">Show details</summary>
@@ -131,7 +133,7 @@ function Details({ plain, asking, noFold, children }) {
 }
 
 /** One card: the question with its two buttons, or what happened. `details` is the full contract. */
-export function PlainCard({ plain, status, detail, receipt, remaining, number, total, titleId, details, why, noFold, cancelLabel, onConfirm, onCancel, onCheck }) {
+export function PlainCard({ plain, status, detail, receipt, remaining, number, total, titleId, details, overflow, why, noFold, cancelLabel, onConfirm, onCancel, onCheck }) {
   const busy = status === "confirming" || status === "cancelling";
   const asking = busy || !status;
   // "Cancel visit" beside "Cancel" would be a trap.
@@ -154,7 +156,7 @@ export function PlainCard({ plain, status, detail, receipt, remaining, number, t
           <Countdown remaining={remaining} />
         </>
       ) : <PlainResult plain={plain} status={status} detail={detail} receipt={receipt} onCheck={onCheck} />}
-      <Details plain={plain} asking={asking} noFold={noFold}>{details}</Details>
+      <Details plain={plain} asking={asking} noFold={noFold} overflow={overflow}>{details}</Details>
     </div>
   );
 }

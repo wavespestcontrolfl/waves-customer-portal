@@ -5992,6 +5992,8 @@ router.post('/waiting/reopen', async (req, res, next) => {
   const id = String(req.body?.pending_action_id || '');
   try {
     if (!UUID_RE.test(id) || !(await VoiceWaiting.reopen(getAdminActorId(req), id))) return res.status(409).json({ error: 'That one cannot be put back.' });
+    // The bell closed when the list emptied.
+    await ApprovalsBell.ring(getAdminActorId(req), `${id}:reopened`);
     return res.json({ reopened: true });
   } catch (err) { return next(err); }
 });

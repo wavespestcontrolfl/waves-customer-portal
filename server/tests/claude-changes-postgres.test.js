@@ -210,6 +210,21 @@ suite('a change Claude asks for', () => {
     expect(await waiting()).toHaveLength(1);
   });
 
+  test('a post asked for by its words leaves the list once it is off the schedule, and putting it back rings again', async () => {
+    const title = `Sample post ${owner.slice(0, 8)}`;
+    const [{ id: post }] = await db('social_media_posts').insert({ title, source_type: 'series', status: 'scheduled', publish_status: 'pending', platforms_posted: JSON.stringify(['gbp']), custom_content: JSON.stringify({ gbp: 'Sample words' }), scheduled_for: new Date(Date.now() + 86400000) }).returning('id');
+    try {
+      expect((await use('suggest_change', { change: 'unschedule_social_post', input: { post: title }, why: 'It has the wrong date' })).data).toMatchObject({ waiting_for_owner: true });
+      const [item] = await waiting();
+      await db('social_media_posts').where({ id: post }).update({ status: 'draft', scheduled_for: null });
+      expect(await waiting()).toEqual([]);
+      expect((await bells())[0].done_at).not.toBeNull();
+      expect((await send('POST', `${IB}/waiting/reopen`, staff(), { pending_action_id: item.id })).body).toEqual({ reopened: true });
+      expect((await bells())[0].done_at).toBeNull();
+      expect((await waiting()).map(({ id }) => id)).toEqual([item.id]);
+    } finally { await db('social_media_posts').where({ id: post }).del(); }
+  });
+
   test('asked for again, the earlier of the two times counts', async () => {
     const ask = (due) => use('suggest_change', { change: 'update_customer', input: { customer_id: customer, updates: { city: 'Nokomis' } }, why: 'Fix the city', ...(due ? { due_at: due } : {}) });
     const due = async () => (await waiting())[0].due;

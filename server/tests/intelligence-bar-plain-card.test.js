@@ -242,3 +242,9 @@ test('turning reminders on promises they are on only when they will be', () => {
   expect(card('autopay_hold').done).toBe('The change went through.');
   expect(card('completed').done).toBe('The change went through.');
 });
+
+test('a message whose words lose anything on the card shows the contract too', () => {
+  const more = (label) => plainCard({ toolName: 'compose_email', preview: { preview: true, pinned_recipient: { name: 'Sam Rivera' } }, contract: contractOf({ effects: [{ kind: 'comms', label }] }) }).more;
+  expect(more('Body: See https://example.invalid/q/0123456789abcdef0123456789abcdef')).toBe(true);
+  expect(more('Body: See you Tuesday')).toBeUndefined();
+});

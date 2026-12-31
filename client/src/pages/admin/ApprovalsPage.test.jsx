@@ -234,11 +234,11 @@ test('a deadline is red, and the button for no says what stays', async () => {
   expect(await screen.findByRole('button', { name: 'Let it post' })).toBeInTheDocument();
 });
 
-test('a card with more to say than its short words shows all of it, with nothing to unfold', async () => {
+test.each([['says so', true], ['was made before cards said so', undefined]])('a card with more to say than its short words that %s shows all of it, with nothing to unfold', async (_what, more) => {
   const full = card(1);
   full.contract.effects = [{ kind: 'comms', label: 'A long effect nobody may miss' }];
   full.contract.more_effects = [{ kind: 'comms', label: 'The whole email, to its last word' }];
-  full.contract.plain.more = true;
+  full.contract.plain.more = more;
   full.contract.plain.lines = ['A short line', 'There is more under Show details.'];
   serve([{ ...item(1), card: full }]);
   page();

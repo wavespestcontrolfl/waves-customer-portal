@@ -522,7 +522,7 @@ const turnOn = reminderWords((who) => `Turn reminders back on for ${who}`, { but
 WORDS.resume_invoice_reminders = (about) => about.preview.resumes_to === 'active' && turnOn(about);
 WORDS.stop_invoice_reminders = reminderWords((who) => `Stop reminders for ${who} for good`, { button: 'Stop', done: 'The reminders are stopped.', not_done: 'The reminders are still on.' });
 WORDS.unschedule_social_post = named(({ preview }) => preview.preview === true && {
-  title: `Stop the post “${preview.post}”?`, due: preview._version?.at || null, lines: (preview.lines || []).filter((line) => !line.startsWith('The post: ')),
+  title: `Stop the post “${preview.post}”?`, due: preview._version?.at || null, post_id: preview._version?.post || null, lines: (preview.lines || []).filter((line) => !line.startsWith('The post: ')),
   button: 'Stop post', done: 'The post does not go out.', not_done: 'The post was not stopped.',
 });
 WORDS.create_customer = named(({ preview: { would_create: person } }) => person && {
@@ -574,12 +574,12 @@ const tidy = (list) => [...new Set((list || []).filter(Boolean).map(String))];
 
 /** The plain words for one proposal: always an object, because a card with no words of its own gets the common layout. */
 const MORE = 'There is more under Show details.';
-/** Does the contract say something these words do not: text kept in full, such as a whole email, or a message a tool's words
- * answer for without naming it? A card with no fold then shows the contract as well. */
-function saysMore(contract, card, says, toolName) {
+/** Does the contract say something these words do not: text kept in full, such as a whole email, or a message its words
+ * leave out or do not show letter for letter? A card with no fold then shows the contract as well. */
+function saysMore(contract, card, toolName) {
   if (contract.more_effects?.length || card.lines.includes(MORE)) return true;
   const shown = JSON.stringify(card);
-  return says.includes('contact') && contract.effects.some((e) => e.kind === 'comms' && isSentence(e.label) && !CONTACTED.test(e.label)
+  return contract.effects.some((e) => e.kind === 'comms' && isSentence(e.label) && !CONTACTED.test(e.label) && !NO_ONE.test(e.label)
     && !COVERED[toolName]?.test(e.label) && !shown.includes(JSON.stringify(e.label).slice(1, -1)));
 }
 
@@ -597,7 +597,7 @@ function plainCard({ toolName, params, preview, contract, place = null }) {
     lines: tidy([...(said.lines || []), ...rest.lines, ...(words ? uncovered(contract, toolName) : [])]),
     warnings: tidy([...(said.warnings || []), ...rest.warnings]),
   };
-  if (!said.who && saysMore(contract, card, says, toolName)) card.more = true;
+  if (!said.who && saysMore(contract, card, toolName)) card.more = true;
   return Object.fromEntries(Object.entries(card).filter(([, value]) => value != null && value !== false && !(Array.isArray(value) && !value.length)));
 }
 
