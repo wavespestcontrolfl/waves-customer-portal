@@ -105,8 +105,9 @@ async function list(actorId, { from = 'spoken', now = new Date(), conn = db, lim
     expiresInMs: Math.max(0, new Date(row.expires_at).getTime() - Date.now()),
     row,
   }));
-  // What has a deadline comes first, the nearest on top, before the limit counts.
-  return waiting.sort((a, b) => (a.due || '9').localeCompare(b.due || '9')).slice(0, limit);
+  // What has a deadline comes first, the nearest on top, before the limit counts. What waits for a chat has its own limit.
+  waiting.sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+  return [...waiting.filter(({ note }) => !note).slice(0, limit), ...waiting.filter(({ note }) => note).slice(0, limit)];
 }
 
 const FINISHED_MS = 14 * 86400 * 1000;
@@ -151,17 +152,17 @@ async function noteDifferent(actorId, id, said) {
   });
 }
 
-/** For the chats: what he said to each card he wants different. */
+/** What he said to each card he wants different. `request` names the words too: words he wrote since are another request. */
 async function wantsDifferent(actorId) {
   return (await list(actorId, { from: 'claude', limit: Infinity })).filter(({ note }) => note)
-    .map(({ taskId, title, tool, note, row }) => ({ request: taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at }));
+    .map(({ taskId, title, tool, note, row }) => ({ request: `${taskId}.${new Date(note.at).getTime()}`, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at }));
 }
 
-/** A chat asked again after his words, so the card they were about ends. Only a request he left words on can end this way. */
-async function askedAgain(actorId, taskId) {
+/** A chat did what his words asked, so the card they were about ends, unless he wrote other words since. */
+async function askedAgain(actorId, { taskId, said_at: at }, ended) {
   await db('ib_pending_actions as card').where({ task_id: taskId, requested_by: String(actorId), status: 'pending' })
-    .whereRaw("EXISTS (SELECT 1 FROM ib_tasks AS task WHERE task.id = card.task_id AND task.request->'note' IS NOT NULL)")
-    .update({ status: 'cancelled', result: JSON.stringify({ ended: 'You asked for something different. Claude made a new card.' }), updated_at: db.fn.now() });
+    .whereRaw("EXISTS (SELECT 1 FROM ib_tasks AS task WHERE task.id = card.task_id AND task.request->'note'->>'at' = ?)", [at])
+    .update({ status: 'cancelled', result: JSON.stringify({ ended: `You asked for something different. ${ended}` }), updated_at: db.fn.now() });
 }
 
 /** Puts back a request that cleared itself. It then waits until the owner decides it, whatever the records say. */

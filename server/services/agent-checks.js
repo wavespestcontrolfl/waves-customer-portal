@@ -63,6 +63,7 @@ async function putAway(technicianId, id, shown) {
   if (seen && Number.isNaN(seen.getTime())) return false;
   return UUID.test(String(id)) && (await open(db).where({ id, technician_id: technicianId })
     .whereRaw('NOT (job IS NOT NULL AND claimed_at IS NOT NULL AND answer IS NULL)')
+    .whereRaw(`${HE_ANSWERED} IS NOT TRUE`) // a chat has yet to read what he said
     .where((q) => (shown === undefined ? q.whereNull('job') : q.where({ answered_at: seen }))).update({ done_at: new Date() })) > 0;
 }
 
@@ -154,8 +155,8 @@ const TOOLS = [
     name: 'list_checks',
     description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change and put the request id in answers. His words tell you what he wants. They approve nothing: a change still needs its own card.',
     inputSchema: input({}, []),
-    // Loaded here: that file knows the cards, and the cards do not know this one.
-    run: async (actor) => ({ ...await list(actor.id), ownerWantsDifferent: await require('./intelligence-bar/voice-waiting').wantsDifferent(actor.id) }),
+    // Loaded here: that file lists these tools.
+    run: async (actor) => ({ ...await list(actor.id), ownerWantsDifferent: (await require('./claude-changes').wantsDifferent(actor)).map(({ taskId, ...wish }) => wish) }),
   },
 ];
 

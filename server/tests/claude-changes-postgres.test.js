@@ -175,11 +175,64 @@ suite('a change Claude asks for', () => {
       expect((await send('GET', `${IB}/waiting?from=claude`, staff())).body.finished[0].fact).toBe('You asked for something different. Claude made a new card.');
     });
 
+    test('cards that wait for a chat never push one that needs him off the list', async () => {
+      await ask('Nokomis');
+      await ask('Laurel');
+      const [newest, oldest] = await waiting();
+      await different(newest.id, 'Osprey');
+      const shown = await require('../services/intelligence-bar/voice-waiting').list(owner, { from: 'claude', limit: 1 });
+      expect(shown.map(({ id }) => id)).toEqual([oldest.id, newest.id]);
+    });
+
+    test('words he wrote again after a chat read them keep their card', async () => {
+      await ask('Nokomis');
+      const [item] = await waiting();
+      await different(item.id, 'Osprey');
+      const [old] = await wants();
+      await different(item.id, 'Laurel');
+      expect((await ask('Osprey', { answers: old.request })).code).toBe('not_found');
+      expect((await wants()).map((wish) => wish.his_words)).toEqual(['Laurel']);
+      expect(await waiting()).toHaveLength(1);
+    });
+
+    test('an area he turned off hides the request and what he said from chats', async () => {
+      await ask('Nokomis');
+      const [item] = await waiting();
+      await different(item.id, 'Osprey');
+      const [wish] = await wants();
+      await db('claude_access').where({ technician_id: owner }).update({ areas_off: JSON.stringify(['customers']) });
+      try {
+        expect(await wants()).toEqual([]);
+        expect((await ask('Osprey', { answers: wish.request })).error).toBeTruthy();
+      } finally { await db('claude_access').where({ technician_id: owner }).update({ areas_off: '[]' }); }
+      expect(await waiting()).toHaveLength(1);
+    });
+
+    test('a request that came true meanwhile stays while his words wait for a chat', async () => {
+      const lead = crypto.randomUUID();
+      const { clearAlreadyTrue } = require('../services/claude-already-true');
+      await ask('Nokomis');
+      const [item] = await waiting();
+      await different(item.id, 'Osprey');
+      const { task_id: task } = await db('ib_pending_actions').where({ id: item.id }).first('task_id');
+      const kept = await db('ib_pending_actions').where({ id: item.id }).first();
+      await db('leads').insert({ id: lead, first_name: 'Fixture', last_name: 'Wish', status: 'lost' });
+      try {
+        await db('ib_pending_actions').where({ id: item.id }).update({ tool_name: 'update_lead_status', params: JSON.stringify({ lead_id: lead, new_status: 'lost' }) });
+        expect(await clearAlreadyTrue(owner)).toBe(false);
+        await db('ib_tasks').where({ id: task }).update({ request: db.raw("request - 'note'") });
+        expect(await clearAlreadyTrue(owner)).toBe(true);
+      } finally {
+        await db('leads').where({ id: lead }).del();
+        await db('ib_pending_actions').where({ id: item.id }).update({ tool_name: kept.tool_name, params: JSON.stringify(kept.params) });
+      }
+    });
+
     test('a chat can end only a card he said that about, and he can still decide it himself', async () => {
       await ask('Nokomis');
       const [item] = await waiting();
       const { task_id: request } = await db('ib_pending_actions').where({ id: item.id }).first('task_id');
-      expect((await ask('Osprey', { answers: request })).code).toBe('not_found');
+      expect((await ask('Osprey', { answers: `${request}.${Date.now()}` })).code).toBe('not_found');
       expect((await ask('Osprey', { answers: 'x' })).code).toBe('invalid_input');
       expect(await waiting()).toHaveLength(1);
       expect((await different(item.id, 'Osprey', key)).status).toBe(401);
@@ -876,6 +929,8 @@ suite('a change Claude asks for', () => {
         // The same tap again is a yes. Another answer from a second screen is not.
         expect((await says(check.id, 'Tuesday', check.answered_at)).status).toBe(200);
         expect((await says(check.id, 'Monday', check.answered_at)).status).toBe(409);
+        // Done on that other screen does not put his answer away unread.
+        expect((await send('POST', `/api/admin/agents/checks/${check.id}/done`, staff(), { answered_at: check.answered_at })).status).toBe(404);
         await answer(check.id, false, 'Saved for Tuesday.');
         expect((await list()).body).toMatchObject({ needsYou: [], ownerAnswered: [], answered: [{ id: check.id, answer: 'Saved for Tuesday.' }] });
       });

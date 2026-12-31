@@ -131,7 +131,7 @@ async function alreadyTrue(requests, conn = db) {
 
 /** Takes every waiting request the records already show as done off the owner's list. True when any left. */
 async function clearAlreadyTrue(actorId) {
-  const waiting = (await VoiceWaiting.list(actorId, { from: 'claude', limit: Infinity })).filter(({ row }) => !row.request?.keep_open);
+  const waiting = (await VoiceWaiting.list(actorId, { from: 'claude', limit: Infinity })).filter(({ row, note }) => !row.request?.keep_open && !note);
   // A card for a post or a document asked for by its words holds the id of the one it found.
   const asked = ({ params, contract }) => ({ ...Object.fromEntries(Object.entries(params || {}).filter(([key]) => !key.startsWith('_'))),
     ...(contract?.plain?.post_id && { post_id: contract.plain.post_id }), ...(contract?.plain?.document_id && { document_id: contract.plain.document_id }) });
@@ -139,8 +139,8 @@ async function clearAlreadyTrue(actorId) {
   let cleared = 0;
   for (const [id, evidence] of proven) {
     cleared += await db('ib_pending_actions').where({ id, status: 'pending', requested_by: String(actorId) })
-      // Put back while this ran: it stays.
-      .whereRaw("NOT EXISTS (SELECT 1 FROM ib_tasks AS task WHERE task.id = task_id AND task.request->'keep_open' IS NOT NULL)")
+      // Put back while this ran, or he wants it different: it stays.
+      .whereRaw("NOT EXISTS (SELECT 1 FROM ib_tasks AS task WHERE task.id = task_id AND (task.request->'keep_open' IS NOT NULL OR task.request->'note' IS NOT NULL))")
       .update({ status: 'cancelled', result: JSON.stringify({ already_true: evidence }), updated_at: db.fn.now() });
   }
   return cleared > 0;
