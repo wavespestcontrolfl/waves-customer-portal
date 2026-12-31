@@ -19,7 +19,7 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
 }));
 const mockRequestCard = jest.fn(async () => ({ requested: true, action: 'sent', reason: 'sent' }));
-jest.mock('../services/appointment-card-request', () => ({ ...jest.requireActual('../services/appointment-card-request'), requestCardForAppointment: (...args) => mockRequestCard(...args) }));
+jest.mock('../services/appointment-card-request', () => ({ ...jest.requireActual('../services/appointment-card-request'), isSecureCardLaneReady: async () => true, requestCardForAppointment: (...args) => mockRequestCard(...args) }));
 
 const { randomUUID } = require('node:crypto');
 const express = require('express');
@@ -139,9 +139,14 @@ postgres("a technician's own visit against migrated PostgreSQL", () => {
   test('the card link is asked for their own open visit, never turns on Auto Pay, and is asked again as it goes', async () => {
     const mine = await visit(mockStaff);
     expect((await call(`/s/${mine.id}/card-request`, 'POST')).body).toEqual({ requested: true, action: 'sent', reason: 'sent' });
+    const offered = async () => (await call(`/s/${mine.id}/card-request`)).body.enabled;
+    expect(await offered()).toBe(true);
     const [asked] = mockRequestCard.mock.calls[0];
     expect(asked).toMatchObject({ scheduledServiceId: mine.id, trigger: 'admin', skipAutoSecure: true });
     expect(await asked.stillTheirs()).toBe(true);
+    process.env.GATE_TECH_QUICK_LINK_TEXTS = 'false';
+    expect(await offered()).toBe(false);
+    process.env.GATE_TECH_QUICK_LINK_TEXTS = 'true';
     await trx('scheduled_services').where({ id: mine.id }).update({ technician_id: (await technician()).id });
     expect(await asked.stillTheirs()).toBe(false);
     const { done } = await finished(mockStaff);

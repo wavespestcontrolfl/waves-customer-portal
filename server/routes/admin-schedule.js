@@ -28258,7 +28258,7 @@ router.get('/:id/card-request', async (req, res, next) => {
     res.json({
       enabled: (!isTechnicianRequest(req) || require('../config/feature-gates').techQuickLinkTextsLive()) && await isSecureCardLaneReady(),
       autopayActive,
-      cardLinkSentAt: visit.card_link_sent_at || null,
+      cardLinkSentAt: visit.card_link_sent_at,
       // Non-null once the visit can no longer take a card link (tech en route
       // or on site, done, cancelled, or a past date): the panel shows why in
       // place of a send button the funnel would refuse.
