@@ -34,16 +34,19 @@ function planRefusal(req, body) {
   return { ...body, error: 'A visit on this plan is already paid or billed. Ask the office to end the plan.' };
 }
 
-function whatHappened({ toStatus, planVisits }, day) {
+function whatHappened({ toStatus, planVisits, linkedVisits }, day) {
   if (toStatus === 'skipped') return { did: `skipped the ${day} visit`, check: 'skipped visit' };
   if (planVisits) return { did: `ended the plan and canceled ${planVisits} ${planVisits === 1 ? 'visit' : 'visits'}`, check: 'ended plan' };
+  if (linkedVisits) return { did: `canceled ${linkedVisits} linked visits on ${day}`, check: 'canceled visits' };
   return { did: `canceled the ${day} visit`, check: 'canceled visit' };
 }
 
-function detailOf(req, visit, toStatus, day) {
+const feeLine = (req) => (waivesFee(req) ? 'Late-cancel fee: waived.' : 'Late-cancel fee: not waived. It is charged only if one applied.');
+
+function detailOf(req, visit, { toStatus, partlyWaived }, day) {
   const lines = [`${visit.service_type || 'Visit'}, ${day}.`];
   if (toStatus === 'cancelled') {
-    lines.push(waivesFee(req) ? 'Late-cancel fee: waived.' : 'Late-cancel fee: not waived. It is charged only if one applied.');
+    lines.push(partlyWaived ? 'Late-cancel fee: waived for one home, not for the other.' : feeLine(req));
     lines.push(req.body?.notifyCustomer === false ? 'The technician chose not to text the customer.' : 'The customer gets the usual cancellation text.');
   }
   if (req.body?.notes) lines.push(`Note: ${req.body.notes}`);
@@ -65,7 +68,7 @@ async function ringAdmins(req, visit, change) {
     who: 'person',
   }, {
     bell: true,
-    detail: detailOf(req, visit, change.toStatus, day),
+    detail: detailOf(req, visit, change, day),
     dedupeKey: `tech-cancel:${visit.id}:${change.toStatus}:${change.planVisits ? 'plan' : 'visit'}`,
     dedupeOpenOnly: true,
     metadata: { technicianId: req.technicianId, customerId: visit.customer_id },
