@@ -114,7 +114,8 @@ it("lists the documents and links an estimate to its proposal", async () => {
       estimate: linked ? { id: "e1", slug: "EST-1001", name: "Fixture Build Co", status: "draft", proposal_path: "/admin/estimates/e1/proposal" } : null,
       documents: [{ id: "a1", name: "bid-form.pdf", size: 2048, email_id: "m1", email_subject: "Invite", gmail_attachment_id: "g1" }],
     })),
-    "GET /admin/bid-desk/estimates?q=EST-1001": () => reply({ estimates: [{ id: "e1", slug: "EST-1001", name: "Fixture Build Co", proposal_path: "/admin/estimates/e1/proposal" }] }),
+    "GET /admin/bid-desk/estimates?q=EST-1001&limit=100&page=1": () => reply({ estimates: [{ id: "e0", slug: "EST-10010", name: "Other Fixture" }], total: 101 }),
+    "GET /admin/bid-desk/estimates?q=EST-1001&limit=100&page=2": () => reply({ estimates: [{ id: "e1", slug: "EST-1001", name: "Fixture Build Co", proposal_path: "/admin/estimates/e1/proposal" }], total: 101 }),
     "PATCH /admin/bid-desk/b1": (options) => { linked = true; return link(options); },
   });
   renderPage();
@@ -123,8 +124,10 @@ it("lists the documents and links an estimate to its proposal", async () => {
   expect(screen.getByRole("button", { name: "Download bid-form.pdf" })).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText("Estimate number or customer"), { target: { value: "EST-1001" } });
-  fireEvent.click(screen.getByRole("button", { name: "Search" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Link" }));
+  await screen.findByText("EST-10010 · Other Fixture");
+  fireEvent.click(screen.getByRole("button", { name: "Load" }));
+  await screen.findByText("EST-1001 · Fixture Build Co");
+  fireEvent.click(screen.getAllByRole("button", { name: "Link" })[1]);
   await waitFor(() => expect(link).toHaveBeenCalled());
   expect(link.mock.calls[0][0].body).toEqual({ estimateId: "e1", expected_updated_at: "2026-10-02T12:00:00.000Z" });
   const open = await screen.findByRole("link", { name: "Open proposal" });
@@ -148,6 +151,21 @@ it("invites the submission record when Submitted is chosen, and saves it without
   await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
   expect(patch.mock.calls[1][0].body).toEqual({ submittedAt: null, submissionConfirmation: "Receipt 55", expected_updated_at: "2026-10-02T12:00:00.000Z" });
   expect(within(screen.getByTestId("bid-checklist-panel")).getByText("Submission record")).toBeInTheDocument();
+});
+
+it("Submitted on an approved draft saves the decision and the time in one go, and leaves nothing unsaved", async () => {
+  const draft = { status: "ready", files: [], read_id: "r1", documents: [], missing: [], answers: [], rules: [], error: null, packet: { id: "p1", file_name: "Bid.pdf", by_hand: [], approved: true } };
+  const patch = vi.fn(() => reply({ ok: true, bid: bid({ status: "submitted", submitted_at: "2026-10-03T12:00:00.000Z" }) }));
+  route({ "GET /admin/bid-desk/": LIST_ON, "GET /admin/bid-desk/b1": () => reply(detail({ draft })), "PATCH /admin/bid-desk/b1": patch });
+  renderPage();
+  fireEvent.click(await screen.findByRole("button", { name: "Submitted" }));
+  await waitFor(() => expect(screen.getByLabelText("Decision")).toHaveValue("submitted"));
+  expect(patch).toHaveBeenCalledTimes(1);
+  expect(patch.mock.calls[0][0].body).toEqual({ status: "submitted", submittedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/), expected_updated_at: "2026-10-02T12:00:00.000Z" });
+  expect(screen.queryByRole("button", { name: "Submitted" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Not turned in/)).not.toBeInTheDocument();
+  const blocked = () => { const leave = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(leave); return leave.defaultPrevented; };
+  await waitFor(() => expect(blocked()).toBe(false));
 });
 
 it("shows a template-read site visit date as unconfirmed and confirms it without retyping", async () => {
@@ -494,7 +512,10 @@ it("preserves parent 409 bid recovery when a checklist refresh runs while recove
   await waitFor(() => expect(resolveRecovery).toBeTypeOf("function"));
 
   // Trigger a checklist refresh while the 409 parent recovery read is still in flight.
-  fireEvent.click(screen.getByLabelText("Line 1"));
+  // The line itself is locked then, a note is not.
+  expect(screen.getByLabelText("Line 1")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Note: Line 1"), { target: { value: "Saved checklist note" } });
+  fireEvent.blur(screen.getByLabelText("Note: Line 1"));
   await waitFor(() => expect(resolveChecklistRefresh).toBeTypeOf("function"));
   resolveChecklistRefresh();
   resolveRecovery();

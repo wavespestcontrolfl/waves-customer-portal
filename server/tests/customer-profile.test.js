@@ -547,7 +547,7 @@ describe('PUT /api/customer/profile', () => {
     ];
     mockCode.checkCode.mockResolvedValue({ outcome: 'ok', request: { id: 'req-1', new_email: NEW_EMAIL } });
     mockApplyEmail.mockImplementation(async (_trx, { customerId }) => ({
-      outcome: 'updated',
+      outcome: 'changed',
       before: customerId === SIB_MATCH ? mockSiblings[0] : holderBefore,
       emailSync: { pendingConfirmation: { id: `sub-${customerId}`, email: NEW_EMAIL } },
     }));

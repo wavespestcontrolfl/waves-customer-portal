@@ -5,6 +5,9 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import BookCostsSection from "./BookCostsSection";
 import { costsHead, leftOutHead, softwareHead } from "./bookCostHeads";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 afterEach(cleanup);
 const line = (key, label, amount, charges = []) => ({ key, label, amount, charges, jobs: [{ name: "Bank sync", failing: false }, { name: "Buy list", failing: true }] });
@@ -36,7 +39,7 @@ it("opens a line to its charges and moves one to another category, then reads th
 
 it("keeps the pop-up open and says why when a charge cannot move", async () => {
   const api = vi.fn(async (path, options) => {
-    if (options?.method === "PATCH") throw new Error("That month is closed, so its charges cannot move");
+    if (options?.method === "PATCH") throw new Error("That month is closed, so its charges cannot change");
     return path.includes("categories") ? { categories } : costs;
   });
   render(<MemoryRouter><BookCostsSection api={api} /></MemoryRouter>);

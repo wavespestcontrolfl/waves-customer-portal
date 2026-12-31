@@ -20,6 +20,7 @@
 const ENV_BEFORE = { GATE_ADMIN_BELL_POLICY: process.env.GATE_ADMIN_BELL_POLICY };
 process.env.GATE_ADMIN_BELL_POLICY = 'true';
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 // CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
 const SKIP = !process.env.DATABASE_URL;
@@ -92,7 +93,7 @@ maybeDescribe('call booking check (live Postgres)', () => {
     const customerId = randomUUID();
     const callId = randomUUID();
     const visitId = randomUUID();
-    await trx('customers').insert({ id: customerId, first_name: 'Pat', last_name: 'Synthetic', phone: `+1941${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}` });
+    await trx('customers').insert({ id: customerId, first_name: 'Pat', last_name: 'Synthetic', phone: testPhone() });
     await trx('call_log').insert({
       id: callId, direction: 'inbound', from_phone: '+19415550101', to_phone: '+19415550000', twilio_call_sid: `CA${randomUUID().replace(/-/g, '')}`,
       status: 'completed', duration_seconds: 240, customer_id: customerId, created_at: createdAt, updated_at: createdAt,

@@ -169,7 +169,7 @@ describe("Referral Partners in Quick Links", () => {
     );
 
     expect(screen.getByText(/Suncoast Mowing Test/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Heads-up: Off" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Heads-up for Suncoast Mowing Test" }));
     await waitFor(() => {
       expect(adminFetch).toHaveBeenCalledWith(
         "/admin/communications/referral-partners/1",
@@ -237,7 +237,9 @@ describe("Referral Partners in Quick Links", () => {
         <ReferralPartnersCard partners={[{ ...SAMPLE_PARTNER_ROW, active: true, notifySmsEnabled: true }]} onChanged={() => {}} />
       </MemoryRouter>,
     );
-    expect(screen.getByRole("button", { name: "Heads-up: On" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Heads-up for Suncoast Mowing Test" })).toBeChecked();
+    // Saved at once, so PageSwipe must not count it as a form's unsaved switch.
+    expect(screen.getByRole("switch", { name: "Heads-up for Suncoast Mowing Test" }).closest(".ui-switch-row")).toBeNull();
     expect(screen.queryByText("Heads-up SMS OK")).not.toBeInTheDocument();
     // The remove X is a full 44 px tap target.
     expect(screen.getByRole("button", { name: "Remove Suncoast Mowing Test" }).className).toContain("min-w-11");

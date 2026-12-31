@@ -5,6 +5,7 @@ import {
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
+import { requestReason } from "../../lib/requestReason";
 
 // Restaurants (admin only, read only). New restaurants, new owners and inspections that found pests, from the state's
 // public restaurant files, so the owner can choose who to pitch. Nothing here is sent to anyone and no AI is used.
@@ -21,7 +22,7 @@ async function readRestaurants(days) {
   const res = await adminFetch(`/admin/prospects/restaurants?days=${days}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `HTTP ${res.status}`);
+    throw new Error(requestReason(body.error, res.status));
   }
   return res.json().catch(() => { throw new Error("The answer could not be read."); });
 }

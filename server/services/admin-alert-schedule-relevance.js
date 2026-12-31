@@ -30,6 +30,17 @@ function isAcceptedVisitBookedBell(meta) {
     && !String(meta?.dedupeKey || '').startsWith('estimate-first-visit-request:');
 }
 
+// The accept that left the office nothing to do (estimate-public.js, doneWhen 'already_done').
+function isAcceptedNoticeBell(meta) {
+  return meta?.triggerKey === 'estimate_accepted' && meta?.doneWhen === 'already_done';
+}
+
+// The reschedule page's two alerts (reschedule-follow-up.js), about one visit.
+const RESCHEDULE_PAGE_ALERTS = new Set(['reschedule-request', 'reschedule-left']);
+function isReschedulePageBell(meta) {
+  return RESCHEDULE_PAGE_ALERTS.has(meta?.ownerAlert) && meta.subject?.type === 'visit';
+}
+
 function isCallBookingOverlapBell(meta) {
   return Array.isArray(meta?.conflicting_visit_ids) && meta.conflicting_visit_ids.length > 0;
 }
@@ -66,7 +77,7 @@ function collectAcceptedEstimateIds(rows, refsFromRow) {
   for (const row of rows) {
     if (row.category !== 'estimate') continue;
     const meta = parseMeta(row.metadata);
-    if (!isAcceptedVisitBookedBell(meta)) continue;
+    if (!isAcceptedVisitBookedBell(meta) && !isAcceptedNoticeBell(meta)) continue;
     const estId = refsFromRow(row).estimateId;
     if (estId) ids.add(estId);
   }
@@ -131,7 +142,19 @@ async function loadOverlapVisitData(rows, data, conn, refsFromRow) {
   }
 }
 
+async function loadReschedulePageMoves(rows, data, conn, refsFromRow) {
+  const visitIds = [...new Set(rows.filter((row) => isReschedulePageBell(parseMeta(row.metadata)))
+    .map((row) => refsFromRow(row).visitId).filter(Boolean))];
+  if (!visitIds.length) return;
+  try {
+    data.visitMovedAt = await require('./reschedule-follow-up').lastMovedByPerson(conn, visitIds);
+  } catch (err) {
+    logger.warn(`[alert-relevance] reschedule-page moves load failed (${err?.code || err?.name || 'error'})`);
+  }
+}
+
 async function loadScheduleRelevanceData(rows, data, conn, refsFromRow) {
+  await loadReschedulePageMoves(rows, data, conn, refsFromRow);
   await loadAcceptedVisitBookedData(rows, data, conn, refsFromRow);
   await loadOverlapVisitData(rows, data, conn, refsFromRow);
 }
@@ -148,6 +171,25 @@ function acceptedVisitBookedSettled(s) {
   if (status === 'expired') return 'Estimate expired';
   if (status === 'accepted' && !state.unscheduledIds.has(estId)) return 'A visit was booked';
   return null;
+}
+
+// Every accept rings (owner 2026-12-24), and one overnight rings at 8 AM, so it stays a full day before it may close.
+const NOTICE_STAYS_MS = 24 * 60 * 60 * 1000;
+function acceptedNoticeSettled(s) {
+  // Its own words: "scheduled" there also covers an accept that needs no visit.
+  return acceptedVisitBookedSettled(s) && s.bellAt && Date.now() - s.bellAt.getTime() >= NOTICE_STAYS_MS ? 'Nothing is left to schedule' : null;
+}
+
+// The visit the customer wanted to move was cancelled, ran, or was moved by them or the office since (owner 2026-12-30).
+// Only the two states the page takes no message in (reschedule-eligibility.js): a customer may write about a skipped visit.
+const PAGE_CLOSED_STATUSES = new Set(['cancelled', 'canceled', 'completed']);
+function reschedulePageSettled(s) {
+  if (!s.refs?.visitId) return null;
+  if (!s.visit) return 'Visit is gone';
+  const status = String(s.visit.status || '').toLowerCase();
+  if (PAGE_CLOSED_STATUSES.has(status)) return `Visit is ${status}`;
+  const movedAt = s.visitMovedAt?.get(String(s.refs.visitId));
+  return movedAt && s.bellAt && new Date(movedAt) > s.bellAt ? 'Visit was moved' : null;
 }
 
 function stillOverlapsAny(primary, conflictingIds, overlapVisits) {
@@ -189,9 +231,13 @@ function callBookingOverlapSettled(s) {
 
 module.exports = {
   isAcceptedVisitBookedBell,
+  isAcceptedNoticeBell,
+  isReschedulePageBell,
   isCallBookingOverlapBell,
   loadScheduleRelevanceData,
   acceptedVisitBookedSettled,
+  acceptedNoticeSettled,
+  reschedulePageSettled,
   callBookingOverlapSettled,
   windowsOverlap,
 };

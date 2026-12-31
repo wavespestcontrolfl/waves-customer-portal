@@ -41,6 +41,24 @@ const say = (text) => { globalThis.spoken = text; fireEvent.click(screen.getByRo
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('EstimateTalkPanel', () => {
+  it('finding a customer: shows every match, exact leads before sound-alikes, and New customer above the list', () => {
+    const customers = Array.from({ length: 12 }, (_, n) => ({ id: `c-${n}`, firstName: 'Richard', lastName: `Sample${n}`, address: '1 Example Way', phone: '+19415550100' }));
+    const who = {
+      search: 'Richard', setSearch: vi.fn(), status: 'done', leadStatus: 'done', pickCustomer: vi.fn(), pickLead: vi.fn(),
+      customers: [...customers, { id: 'near', firstName: 'Ricardo', lastName: 'Alike', approximate: true }],
+      leads: [{ id: 'l-1', first_name: 'Richard', last_name: 'Lead' }], paging: { shown: 13, total: 40, more: 'idle', onMore: vi.fn() },
+    };
+    render(<Screen form={{ address: '', customerName: '' }} over={{ who }} />);
+    const names = screen.getAllByRole('button').map((button) => button.textContent);
+    expect(names.filter((name) => name.startsWith('Richard Sample'))).toHaveLength(12);
+    expect(names.findIndex((name) => name.startsWith('Richard Lead'))).toBeLessThan(names.findIndex((name) => name.startsWith('Ricardo')));
+    expect(names.indexOf('New customer')).toBeLessThan(names.findIndex((name) => name.startsWith('Richard')));
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+    expect(who.paging.onMore).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: /Richard Sample11.*\(941\) 555-0100/ }));
+    expect(who.pickCustomer).toHaveBeenCalledWith(customers[11]);
+  });
+
   it('prices what was said, with the discount, and saves before it sends', async () => {
     render(<Screen />);
     say('Pest control, add the senior discount.');
@@ -82,11 +100,11 @@ describe('EstimateTalkPanel', () => {
 
   it('lists the services as soon as it opens, and a tap on one adds it, then takes it off', async () => {
     render(<Screen />);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Recurring pest control' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Recurring pest control' }));
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
     fireEvent.focus(screen.getByLabelText('Search services'));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Recurring pest control', checked: true }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Recurring pest control', checked: true }));
     expect(screen.getByText('Recurring pest control removed')).toBeInTheDocument();
   });
 
@@ -139,6 +157,36 @@ describe('EstimateTalkPanel', () => {
     expect(calls.generate.mock.calls[1][0].homeSqFt).toBe('2600');
   });
 
+  it('shows the satellite pictures and how the home is built, and nothing for what the lookup did not find', async () => {
+    const { rerender } = render(<Screen over={{ satellite: { closeUrl: 'https://maps.example/a', superCloseUrl: 'https://maps.example/b' }, profile: { constructionMaterial: 'WOOD_FRAME', foundationType: 'SLAB' } }} />);
+    expect(screen.getAllByRole('img', { name: /^The home from above/ })).toHaveLength(2);
+    expect(screen.getByText('Wood frame, slab foundation')).toBeInTheDocument();
+    expect(screen.getByText('Higher termite risk')).toBeInTheDocument();
+    rerender(<Screen over={{ satellite: null, profile: { constructionMaterial: 'UNKNOWN', foundationType: 'UNKNOWN' } }} />);
+    expect(screen.queryByRole('img', { name: /^The home from above/ })).toBeNull();
+    expect(screen.queryByText('Built')).toBeNull();
+  });
+
+  it('puts the county photos first with when they were taken, and drops one that does not load', () => {
+    render(<Screen over={{ satellite: { closeUrl: 'https://maps.example/a', countyPhotos: [{ url: 'https://county.example/lot', flown: 'Dec 2025 to Jan 2026' }] } }} />);
+    const pictures = screen.getAllByRole('img', { name: /^The home from above/ });
+    expect(pictures.map((img) => img.getAttribute('src'))).toEqual(['https://county.example/lot', 'https://maps.example/a']);
+    expect(screen.getByText('Dec 2025 to Jan 2026')).toBeInTheDocument();
+    fireEvent.error(pictures[0]);
+    expect(screen.getAllByRole('img', { name: /^The home from above/ })).toHaveLength(1);
+    expect(screen.queryByText('Dec 2025 to Jan 2026')).toBeNull();
+  });
+
+  it.each([
+    ['little lawn read from the photos', { lawnSource: 'estimate' }, { estimatedTurfSf: 800 }, true],
+    ['a size someone typed', { lawnSource: '' }, { estimatedTurfSf: 800 }, false],
+    ['a normal lawn', { lawnSource: 'estimate' }, { estimatedTurfSf: 4000 }, false],
+    ['no county records to judge by', { lawnSource: 'estimate' }, { estimatedTurfSf: 800, countyTurfCeilingSf: null }, false],
+  ])('questions the lawn size: %s', (_name, over, profile, asks) => {
+    render(<Screen over={{ ...over, profile: { turfSource: 'vision', countyTurfCeilingSf: 7000, ...profile } }} />);
+    expect(screen.queryAllByText('Photos show little lawn. Check the yard')).toHaveLength(asks ? 1 : 0);
+  });
+
   it('shows no property fact before the lookup, which starts on a tap', () => {
     render(<Screen over={{ hasProfile: false, lookupStatus: { type: '' } }} />);
     expect(screen.queryByText('Landscape')).toBeNull();
@@ -153,6 +201,19 @@ describe('EstimateTalkPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     fireEvent.click(screen.getByRole('button', { name: /^Senior Discount/ }));
     expect(await screen.findByText('5% off for the year')).toBeInTheDocument();
+  });
+
+  it('asks a technician why before it gives a discount, and gives none without a reason', async () => {
+    const ask = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce('Showed ID');
+    const applyDiscount = vi.fn();
+    render(<Screen form={{ svcPest: true }} over={{ everyDiscountNeedsReason: true, ask, applyDiscount }} />);
+    await screen.findByText('$100.00');
+    const give = () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })); fireEvent.click(screen.getByRole('button', { name: /^Senior Discount/ })); };
+    give();
+    await waitFor(() => expect(ask).toHaveBeenCalledWith('Why give Senior Discount?', { input: 'Reason', confirmLabel: 'Add' }));
+    expect(applyDiscount).not.toHaveBeenCalled();
+    give();
+    await waitFor(() => expect(applyDiscount).toHaveBeenCalledWith('senior', 'Showed ID'));
   });
 
   it('asks about words it did not understand instead of dropping them', () => {

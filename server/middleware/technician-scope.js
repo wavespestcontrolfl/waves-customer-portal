@@ -45,6 +45,9 @@ const TECHNICIAN_ALLOW_LIST = [
   // routes under it carry their own requireAdmin.
   { bucket: 'session', methods: READ, pattern: /^\/api\/admin\/feature-flags$/ },
 
+  // Their own iPhone's glasses pass (owner 2026-12-30); the router reads and ends only the caller's own.
+  { bucket: 'session', methods: ANY, pattern: /^\/api\/admin\/glasses\/(pass|passes|passes\/[^/]+|last)$/ },
+
   // Own schedule and visits (the routers scope to the assigned technician).
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/schedule(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/dispatch(\/.*)?$/ },
@@ -117,10 +120,10 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/(setup|mine|discounts)$/ },
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/pricing-config\/[a-z0-9_]+$/ },
   { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/walkup-estimates\/intakes$/ },
-  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
-  { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(property-lookup|turf-preview|calculate-estimate|estimates|send)$/i },
-  { bucket: 'estimates', methods: ['PUT'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
-  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/edit-source$/i },
+  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/(?:estimate-|visit-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
+  { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/(?:estimate-|visit-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(property-lookup|turf-preview|calculate-estimate|estimates|send)$/i },
+  { bucket: 'estimates', methods: ['PUT'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/(?:estimate-|visit-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
+  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/(?:estimate-|visit-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/edit-source$/i },
   // Review link by text (GATE_STAFF_REVIEW_TEXT): only a customer of his own visits in the last 60 days, by visit id.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/review-text\/(setup|customers|prepare)$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/review-text\/(send|ai-options)$/ },
@@ -303,10 +306,11 @@ const TECHNICIAN_ALLOW_LIST = [
   // lost or retired stays an admin write on the alert.
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
   { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-check\/photos$/ },
-  // The Truck page: the route gives a technician only their own truck and visits.
-  { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day$/ },
+  // The Truck page: the route gives a technician only their own truck and visits. /ready is how many SiteOne orders wait, a number.
+  { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day(\/ready)?$/ },
   // Its Count, Find gas and Add stop: the route acts on the login's own truck and day, whatever the request names (tech-truck-day.js).
-  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-day\/(count|gas|stops)$/ },
+  // Picked up says an order the page shows them was collected.
+  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-day\/(count|gas|stops|picked-up)$/ },
   // Sprayer calibration stays admin-only for now (owner 2026-10-03: not set
   // up yet; revisit when it is).
 ];

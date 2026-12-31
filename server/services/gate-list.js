@@ -99,7 +99,7 @@ function activeRestartBlackoutWindow(now = new Date()) {
   return null;
 }
 
-const SHOWN_WORD = /^(true|false|on|off|1|0|yes|no|shadow|auto|live|required|watch|pilot|plan|start|enforce|test)$/i;
+const SHOWN_WORD = /^(true|false|on|off|1|0|yes|no|shadow|auto|live|required|watch|pilot|plan|start|enforce|test|charge|restore|observe)$/i;
 const SHOWN_TIMESTAMP = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/;
 
 function gateSetting(name) {
@@ -216,7 +216,7 @@ function readerKinds() {
 // test-caller modes, and GATE_SCHEDULING_CAPACITY=plan, which the capacity
 // check every dependent gate needs (scheduling/policy.js capacityEnabled())
 // reads as off.
-const MODES_READ_AS_OFF = new Set(['off', 'false', '0', 'shadow', 'test', 'plan']);
+const MODES_READ_AS_OFF = new Set(['off', 'false', '0', 'shadow', 'observe', 'test', 'plan']);
 
 // Whether the code reads the variable as on. A gate with registered modes is on
 // for a valid mode other than those above. Default-ON (`!== 'false'`) gates

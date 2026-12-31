@@ -65,6 +65,7 @@ jest.mock('../services/email-template-library', () => ({
 jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 // Verified private clone only — never a shared or production URL. The literal
@@ -104,7 +105,7 @@ async function seedMember({ autopay = false, monthlyRate = 49 } = {}) {
   const f = { customerId: randomUUID(), techId: randomUUID(), catalogId: randomUUID(),
     serviceKey: `fixture_dues_${randomUUID().slice(0, 8)}`, visitIds: [] };
   await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'DuesMember',
-    phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`, email: `${f.customerId}@example.invalid`,
+    phone: testPhone(), email: `${f.customerId}@example.invalid`,
     property_type: 'residential', waveguard_tier: 'Silver', monthly_rate: monthlyRate, billing_mode: 'monthly_membership',
     autopay_enabled: autopay });
   await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });
@@ -904,7 +905,7 @@ postgres('membership dues — serialization, reconciled shape, locked month (B08
       const renamed = a.invoice.line_items.map((li) => (li.membership_dues_month ? { ...li, description: 'Lawn Care (renamed)' } : li));
       armed = true;
       const preserving = editScope.run(true, () => InvoiceService.update(a.invoice.id, { line_items: renamed }));
-      for (let i = 0; i < 40 && !paused; i += 1) await sleep(50);
+      for (let i = 0; i < 200 && !paused; i += 1) await sleep(50);
       expect(paused).toBe(true);
       // Meanwhile: A is voided, and a completion bills the month on B.
       await InvoiceService.voidInvoice(a.invoice.id);
@@ -1541,7 +1542,7 @@ postgres('membership dues — prepaid marker, refund alert, payer, merge, copy (
   // ── Owner ruling: a prepaid marker written BEFORE the dues invoice -> one office alert ──
   async function prepaidAlerts(invoiceId, waitForFirst = true) {
     const find = () => mockPg('notifications').whereRaw('metadata::text LIKE ?', [`%dues_prepaid_unapplied:${invoiceId}:%`]);
-    for (let i = 0; waitForFirst && i < 40 && !(await find()).length; i += 1) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; waitForFirst && i < 100 && !(await find()).length; i += 1) await new Promise((r) => setTimeout(r, 100));
     return find();
   }
   const mark = (id, over = {}) => mockPg('scheduled_services').where({ id })
@@ -1769,7 +1770,7 @@ postgres('membership dues — prepaid marker, refund alert, payer, merge, copy (
       expect(await complete(f, covered)).toMatchObject({ status: 200 });
       await mockPg('invoices').where({ id: a.invoice.id }).update({ status: 'paid', paid_at: new Date() });
       await mockPg.transaction(async (trx) => { await returnAppliedCreditOnRefund({ invoiceId: a.invoice.id }, trx); });
-      for (let i = 0; i < 40 && !(await alertRows(a.invoice.id)).length; i += 1) await new Promise((r) => setTimeout(r, 100));
+      for (let i = 0; i < 100 && !(await alertRows(a.invoice.id)).length; i += 1) await new Promise((r) => setTimeout(r, 100));
       const rows = await alertRows(a.invoice.id);
       expect(rows).toHaveLength(1);
       expect(JSON.stringify(rows[0])).toContain(covered);

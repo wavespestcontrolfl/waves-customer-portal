@@ -43,7 +43,7 @@ const bareLine = () => regularPest({
 });
 
 const SWEEP_LABEL = 'Swept eaves, window frames, door frames, and lanai';
-const sweepBox = () => screen.queryByRole('checkbox', { name: 'Swept eaves and webs' });
+const sweepBox = () => screen.queryByRole('switch', { name: 'Swept eaves and webs' });
 
 const draftKey = (service) => `waves_completion_draft_${service.id}`;
 const submitButton = () => screen.getAllByRole('button', { name: /^Complete (& Send (Recap|Invoice)|Service)/i }).at(-1);

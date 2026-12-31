@@ -79,7 +79,7 @@ it('Dismiss asks first, then drops the code; a refusal is said in its row', asyn
   render(page());
   await card();
   tap('Dismiss the code from Pat Sample');
-  expect(await question()).toHaveTextContent('Dismiss the code from Pat Sample?');
+  expect(await question()).toHaveTextContent("Dismiss the code from Pat Sample? It won't be saved.");
   await answer('Cancel');
   await noQuestion();
   expect(calls('dismiss')).toHaveLength(0);
@@ -195,7 +195,7 @@ it('with nobody suggested, Link opens a search; the picked customer gets the cod
   fireEvent.change(popUp.getByRole('searchbox', { name: 'Customer' }), { target: { value: 'Kim & co' } });
   const kim = await popUp.findByRole('button', { name: /^Kim Sample/ });
   expect(kim.textContent).toBe('Kim Sample12 Sample Court, (941) 555-0142');
-  expect(calls('customers')[0][0]).toBe('/admin/customers?search=Kim%20%26%20co&limit=8&sort=name');
+  expect(calls('customers')[0][0]).toBe('/admin/customers?search=Kim%20%26%20co&suggest=1&view=compact&limit=100&page=1');
   answers.link = ((link) => () => { if (sent('link').length === 1) throw refusal('That code is the same as a house number or ZIP of this customer'); return link(); })(answers.link);
   fireEvent.click(kim);
   expect(await popUp.findByRole('alert')).toHaveTextContent('Not linked. That code is the same as a house number or ZIP of this customer');

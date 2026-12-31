@@ -60,6 +60,7 @@ import { fmtMoney, quotedLineLabel, quotedTermsLabel } from '../../pages/tech/vi
 import { formatTimeWindow } from '../schedule/timeWindow';
 import { toldEarlierText } from '../schedule/dayOnlyPromise';
 import useSavedVisits from '../../hooks/useSavedVisits';
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -143,7 +144,7 @@ function VisitExtras({ extras }) {
             return (
               <div key={i}>
                 {line.estimateLabel || line.name || 'Service'}
-                {priceLabel ? <span className="text-ink-secondary"> — {priceLabel}</span> : null}
+                {priceLabel ? <span className="text-ink-secondary">: {priceLabel}</span> : null}
               </div>
             );
           })}
@@ -154,7 +155,7 @@ function VisitExtras({ extras }) {
             <div className="font-medium">{quotedTermsLabel(estimate)}</div>
           )}
           {deposit?.payerBilled && (
-            <div className="text-ink-secondary">Bills to payer — do not collect from the homeowner</div>
+            <div className="text-ink-secondary">Bills to payer. Do not collect from the homeowner</div>
           )}
           {Number(deposit?.paid) > 0 && (
             <div className="text-ink-secondary">
@@ -266,7 +267,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
       const res = await fetch(`${API_BASE}/admin/dispatch/jobs/${id}`, {
         headers: adminAuthHeaders(),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason("", res.status));
       const data = await res.json();
       // Newer fetch already in flight (or completed) — drop this one.
       if (fetchSeqRef.current !== seq) return;
@@ -431,7 +432,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
       );
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        throw new Error(body?.error || `HTTP ${res.status}`);
+        throw new Error(requestReason(body?.error, res.status, 'PUT'));
       }
       // The save went through; the body may carry warnings to show.
       const saved = await res.json().catch(() => null);
@@ -473,7 +474,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
             body: JSON.stringify({ status: nextStatus }),
           }
         );
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(requestReason("", res.status, 'PUT'));
         // Only refetch into the drawer if the user is still on the
         // same job. Otherwise the dispatch:job_update broadcast will
         // refresh the relevant pin/card without our help.

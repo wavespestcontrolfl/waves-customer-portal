@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { SearchInput, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from "../../../components/ui";
+import { HoldUntilFresh, PhoneListLoading } from "../../../hooks/usePhoneListReturn";
 import { formatPhone } from "../../../lib/formatPhone";
 import { matchesEquipmentSearch } from "../EquipmentListFilters";
 import { CountTab } from "../inventoryCompactHelpers";
@@ -100,13 +101,13 @@ function PeopleTable({ rows, view, actions, opened, setOpened }) {
 
 // view: { isAdmin, ownStaffId, uploadingId, workDaysEnabled, shiftHoursEnabled, payrollAvailable, onOpenPayroll }
 // actions: { onEdit, onEarnings, onCapabilities, onPhoto, onHire, onDeactivate, onActivate }
-export function TeamRoster({ techs, loading, loadFailed, view, actions }) {
+// held: the rows are the last copy, and the server has not answered yet.
+export function TeamRoster({ techs, loading, held, loadFailed, view, actions }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [opened, setOpened] = useState(null);
   const [workIdTech, setWorkIdTech] = useState(null);
-  if (loading) return <UiSurface density="comfortable"><p role="status" className="m-0 text-ui-body text-ink-secondary">Loading the team…</p></UiSurface>;
-  if (!techs.length) {
+  if (!loading && !techs.length) {
     // A failed first read has its own notice above; it is not an empty team.
     return loadFailed ? null : <UiSurface density="comfortable"><p className="m-0 text-ui-body text-ink-secondary">No technicians found</p></UiSurface>;
   }
@@ -121,14 +122,16 @@ export function TeamRoster({ techs, loading, loadFailed, view, actions }) {
           <div className="inv-tabs-row u-scroll-strip" role="group" aria-label="Staff view">
             {ROSTER_FILTERS.map(([key, label, match]) => {
               const count = techs.filter(match).length;
-              return <CountTab key={key} label={label} value={count} showCount alert={key === "attention" && count > 0} active={filter === key} onClick={() => setFilter(key)} />;
+              return <CountTab key={key} label={label} value={count} showCount={!loading} alert={key === "attention" && count > 0} active={filter === key} onClick={() => setFilter(key)} />;
             })}
           </div>
         )}
       </div>
-      {rows.length
-        ? <PeopleTable rows={rows} view={view} actions={{ ...actions, onWorkId: setWorkIdTech }} opened={opened} setOpened={setOpened} />
-        : <p role="status" className="m-0 py-8 text-center text-ui-body text-ink-secondary">No one found</p>}
+      {loading ? <PhoneListLoading>Loading the team…</PhoneListLoading> : <HoldUntilFresh held={held}>
+        {rows.length
+          ? <PeopleTable rows={rows} view={view} actions={{ ...actions, onWorkId: setWorkIdTech }} opened={opened} setOpened={setOpened} />
+          : <p role="status" className="m-0 py-8 text-center text-ui-body text-ink-secondary">No one found</p>}
+      </HoldUntilFresh>}
       {workIdTech && <WorkIdDialog tech={workIdTech} onClose={() => setWorkIdTech(null)} />}
     </UiSurface>
   );

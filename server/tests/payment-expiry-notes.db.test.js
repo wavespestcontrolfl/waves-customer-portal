@@ -9,6 +9,7 @@ jest.mock('../services/email-template-library', () => ({
 }));
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const suite = SKIP ? describe.skip : describe;
@@ -54,7 +55,7 @@ suite('payment expiry history notes on the real schema', () => {
     const [year, month] = etDateString(new Date()).split('-');
     await db('customers').insert({
       id, first_name: 'Card', last_name: 'Fixture', active: true, pipeline_stage: 'active_customer',
-      phone: `+1555${String(parseInt(id.slice(0, 6), 16) % 10000000).padStart(7, '0')}`,
+      phone: testPhone(),
       email: email ? `card-${id}@example.test` : null,
     });
     await db('payment_methods').insert({

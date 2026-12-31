@@ -84,3 +84,37 @@ describe('google-business isLocationConfigured', () => {
     expect(await gbpService.isLocationConfigured('parrish')).toBe(false);
   });
 });
+
+describe('google-business getListingState', () => {
+  const NAME = 'accounts/1/locations/22';
+  const json = (body, status = 200) => ({
+    ok: status < 400, status, text: async () => JSON.stringify(body), headers: { get: () => 'application/json' },
+  });
+  let fetchSpy;
+  beforeEach(() => {
+    jest.spyOn(gbpService, '_getHeaders').mockResolvedValue({ Authorization: 'Bearer test' });
+    fetchSpy = jest.spyOn(global, 'fetch');
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  test('a live listing takes one read, at the address Google still answers', async () => {
+    fetchSpy.mockResolvedValueOnce(json({ metadata: { hasVoiceOfMerchant: true } }));
+    await expect(gbpService.getListingState(NAME, 'venice')).resolves.toEqual({ live: true });
+    expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
+      'https://mybusinessbusinessinformation.googleapis.com/v1/locations/22?readMask=metadata',
+    ]);
+  });
+
+  test('a listing that is not live asks Google why', async () => {
+    const why = { complyWithGuidelines: { recommendationReason: 'BUSINESS_LOCATION_SUSPENDED' } };
+    fetchSpy.mockResolvedValueOnce(json({ metadata: { placeId: 'x' } })).mockResolvedValueOnce(json(why));
+    await expect(gbpService.getListingState(NAME, 'venice')).resolves.toEqual({ live: false, why });
+    expect(fetchSpy.mock.calls[1][0]).toBe('https://mybusinessverifications.googleapis.com/v1/locations/22/VoiceOfMerchantState');
+  });
+
+  test('a refused read or an answer with no metadata is an error, never "not live"', async () => {
+    fetchSpy.mockResolvedValueOnce(json({ error: { status: 'NOT_FOUND' } }, 404)).mockResolvedValueOnce(json({}));
+    await expect(gbpService.getListingState(NAME, 'venice')).rejects.toThrow('GBP listing read 404 NOT_FOUND');
+    await expect(gbpService.getListingState(NAME, 'venice')).rejects.toThrow('no metadata');
+  });
+});

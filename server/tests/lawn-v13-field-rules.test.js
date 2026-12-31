@@ -47,7 +47,7 @@ describe('recipe text', () => {
     for (const line of acelepryn) expect(line).toContain(wait);
   });
 
-  test.each(TRACKS)('%s: the fertilizer safety block is notes only, on the N visits', (grass) => {
+  test.each(TRACKS)('%s: the fertilizer safety block is notes only, on the feeding visits', (grass) => {
     const track = v13[grass];
     for (const text of [track.notes, track.safety_rules]) {
       const line = text.find((entry) => entry.startsWith('Fertilizer safety:'));
@@ -58,9 +58,9 @@ describe('recipe text', () => {
       expect(line).toMatch(/sweep fertilizer off driveways, sidewalks and streets back onto the lawn/);
       expect(line).toMatch(/Manatee BMP decal/);
     }
-    for (const month of ['Feb', 'Apr', 'May']) expect(visit(grass, month).notes).toMatch(/Fertilizer safety: deflector on, 10 ft water band kept/);
-    // October carries its own pre-emergent safety wording; non-N visits say nothing of fertilizer safety.
-    for (const month of ['Jan', 'Mar', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']) expect(visit(grass, month).notes).not.toMatch(/Fertilizer safety/);
+    for (const month of ['Feb', 'Apr', 'May', 'Jul']) expect(visit(grass, month).notes).toMatch(/Fertilizer safety: deflector on, 10 ft water band kept/);
+    // October carries its own pre-emergent safety wording; hose visits say nothing of fertilizer safety.
+    for (const month of ['Jan', 'Mar', 'Jun', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']) expect(visit(grass, month).notes).not.toMatch(/Fertilizer safety/);
     // No new task or tap: the visits keep the notes and lines they had.
     expect(everything(grass)).not.toMatch(/fertilizer_safety_check|checkbox/i);
   });

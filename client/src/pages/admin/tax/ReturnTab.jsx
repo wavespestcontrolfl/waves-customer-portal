@@ -19,6 +19,7 @@ import {
 } from "../../../components/ui";
 import { etParts, formatETDateOnly } from "../../../lib/timezone";
 import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
+import { requestReason } from "../../../lib/requestReason";
 
 // Federal return: the year's inputs, the return the
 // server computes from the books, the FreeTaxUSA entry sheet, the carryovers
@@ -46,7 +47,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw new Error(requestReason(detail, r.status, options.method));
     }
     return r.json();
   });

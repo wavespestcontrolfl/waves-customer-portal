@@ -25,6 +25,7 @@ const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
+const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 // 2026-08-25 role lockdown: the invoice workspace is owner-only, with three
@@ -623,21 +624,37 @@ router.get('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Archived (soft-deleted) customers keep active=true — scope on deleted_at like whereLiveCustomer (services/customer-stages.js).
+const billableCustomers = () => db('customers').where({ active: true }).whereNull('deleted_at');
+const PICKER_COLUMNS = ['id', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'address_line1', 'city', 'property_type'];
+
+// Names that sound like the typed one, the best first, when few customers match it exactly. Marked, so a picker sets them apart.
+async function soundAlikeCustomers(search, exact) {
+  if (!shouldSearchSoundAlike(search, exact.length, exact)) return [];
+  const ranked = await findSoundAlikeCustomers(db, search, { scopeQuery: billableCustomers().select('id'), exactIds: exact.map((row) => row.id) });
+  const rows = await billableCustomers().whereIn('id', ranked.map((entry) => entry.id)).select(PICKER_COLUMNS);
+  return ranked.flatMap(({ id }) => rows.filter((row) => row.id === id)).map((row) => ({ ...row, approximate: true }));
+}
+
 // GET /customers/search — quick customer search for invoice creation (admin-only via router guard)
 router.get('/customers/search', async (req, res, next) => {
   try {
     const q = normalizedSearch(req.query.q);
-    if (!q) return res.json({ customers: [] });
-    let query = db('customers')
-      .where({ active: true })
-      // Archived (soft-deleted) customers keep active=true — scope on deleted_at like whereLiveCustomer (services/customer-stages.js).
-      .whereNull('deleted_at');
-    query = applyCustomerSearchFilter(query, q, { homes: true, secondaryContacts: true });
-    query = applyCustomerNameOrder(query, q, 'asc', { secondaryContacts: true });
-    const customers = await query
-      .select('id', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'address_line1', 'city', 'property_type')
-      .limit(10);
-    res.json({ customers });
+    if (!q) return res.json({ customers: [], total: 0 });
+    const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 10), 100);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const query = applyCustomerSearchFilter(billableCustomers(), q, { homes: true, secondaryContacts: true });
+    const counted = query.clone().count('* as count').first();
+    const [customers, { count }] = await Promise.all([
+      applyCustomerNameOrder(query, q, 'asc', { secondaryContacts: true })
+        .select(PICKER_COLUMNS)
+        .limit(limit)
+        .offset((page - 1) * limit),
+      counted,
+    ]);
+    const total = Number(count);
+    const suggest = req.query.suggest === '1' && page === 1 && customers.length === total;
+    res.json({ customers: suggest ? [...customers, ...await soundAlikeCustomers(q, customers)] : customers, total });
   } catch (err) { next(err); }
 });
 
@@ -1095,7 +1112,7 @@ async function runIbPostCreateHook(trx, ibApproved, created) {
 const invoiceCreateHandler = async (req, res, next) => {
   try {
     // req.ibApprovedCreate is set only by createInvoiceFromBar (never an HTTP field): the scope the card was approved under
-    // (the total, the customer, the visit link, the invoices on the visit, no payer). The create then runs in one transaction,
+    // (the total, the customer, the visit link, the invoices on the visit, who pays). The create then runs in one transaction,
     // re-checks that scope under the mint lock before it mints, and rolls back if it or the computed total differs. The page's
     // path is unchanged.
     const ibApproved = req.ibApprovedCreate;
@@ -1154,6 +1171,7 @@ const invoiceCreateHandler = async (req, res, next) => {
           throw Object.assign(new Error('The invoice total differs from the one the card showed, so nothing was created.'),
             { isOperational: true, statusCode: 409, code: 'IB_TOTAL_MISMATCH' });
         }
+        if (ibApproved) require('../services/intelligence-bar/create-invoice-tools').assertCreatedBillTo(created, ibApproved);
         await runIbPostCreateHook(trx, ibApproved, created);
         return created;
       })
@@ -1203,7 +1221,7 @@ const invoiceFromServiceHandler = async (req, res, next) => {
 
     const mint = (database) => InvoiceService.createFromService(serviceRecordId, {
       amount: parseFloat(amount), description, taxRate,
-      ...(ibApproved ? { refuseDepositCredit: true } : {}),
+      ...(ibApproved ? { refuseDepositCredit: true, ...(ibApproved.payerDueDate ? { dueDate: ibApproved.payerDueDate } : {}) } : {}),
       ...(database ? { database } : {}),
     });
     const invoice = ibApproved
@@ -1214,6 +1232,7 @@ const invoiceFromServiceHandler = async (req, res, next) => {
           throw Object.assign(new Error('The invoice total differs from the one the card showed, so nothing was created.'),
             { isOperational: true, statusCode: 409, code: 'IB_TOTAL_MISMATCH' });
         }
+        require('../services/intelligence-bar/create-invoice-tools').assertCreatedBillTo(created, ibApproved);
         return created;
       })
       : await mint();

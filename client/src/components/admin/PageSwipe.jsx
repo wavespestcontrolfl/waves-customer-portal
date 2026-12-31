@@ -121,7 +121,12 @@ export default function PageSwipe({ sections, active, onSelect, disabled, childr
 }
 
 const TICKS = '[type="checkbox"], [type="radio"]';
-const valueOf = (field) => (field.matches(TICKS) ? field.checked : field.value);
+// A form's switch (SwitchRow, and the technician screens' FieldSwitch). A switch on its own saves at once or picks a row in a list, so it holds nothing.
+const SWITCHES = '.ui-switch-row [role="switch"], .field-switch';
+const valueOf = (field) => {
+  if (field.matches(SWITCHES)) return field.getAttribute('aria-checked') === 'true';
+  return field.matches(TICKS) ? field.checked : field.value;
+};
 
 // True while something typed, said or picked in the box is still there: opening another section would drop it.
 // A search box, and a filter marked `data-swipe-free`, are not work.
@@ -131,7 +136,7 @@ function useUnsavedFields(boxRef) {
     const box = boxRef.current;
     const fields = before.current;
     const note = (field, was) => {
-      if (field.matches?.('input, textarea, select') && field.type !== 'search' && !field.closest('[data-swipe-free]') && !fields.has(field)) fields.set(field, was);
+      if (field.matches?.(`input, textarea, select, ${SWITCHES}`) && field.type !== 'search' && !field.closest('[data-swipe-free]') && !fields.has(field)) fields.set(field, was);
     };
     // Picking one radio button clears another, so its whole group is noted.
     const noteNow = (field) => (field.type === 'radio' ? [...box.querySelectorAll('[type="radio"]')].filter((one) => one.name === field.name && one.form === field.form) : [field])
@@ -139,8 +144,8 @@ function useUnsavedFields(boxRef) {
     const onFocus = ({ target }) => noteNow(target);
     // A tick on an iPhone takes no focus, so it is noted as the finger comes down on it or its words.
     const onPress = ({ target }) => {
-      const field = target.closest?.('label')?.control || target;
-      if (field.matches?.(TICKS)) noteNow(field);
+      const field = target.closest?.('label')?.control || target.closest?.(SWITCHES) || target;
+      if (field.matches?.(`${TICKS}, ${SWITCHES}`)) noteNow(field);
     };
     // Heard only after it changed.
     const onChange = ({ target }) => note(target, target.matches(TICKS) && !target.checked);

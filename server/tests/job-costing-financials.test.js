@@ -907,6 +907,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
           return api;
         },
         whereNotNull() { return api; },
+        whereRaw() { return api; },
         whereNull(col) { state.whereNull.push(col); return api; },
         whereNotIn(col, vals) { state.whereNotIn.push([col, vals]); return api; },
         whereBetween() { return api; },

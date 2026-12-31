@@ -34,7 +34,9 @@ describe('GET /customers/search excludes archived customers', () => {
   test('builder receives both active=true and whereNull(deleted_at)', async () => {
     const q = {};
     ['where', 'whereNull', 'select', 'orderByRaw', 'orderBy'].forEach((m) => { q[m] = jest.fn(() => q); });
-    q.limit = jest.fn(async () => [{ id: 1, first_name: 'Live' }]);
+    q.clone = () => ({ count: () => ({ first: async () => ({ count: '1' }) }) });
+    q.limit = jest.fn(() => q);
+    q.offset = jest.fn(async () => [{ id: 1, first_name: 'Live' }]);
     db.mockImplementation((table) => {
       if (table !== 'customers') throw new Error(`Unexpected table ${table}`);
       return q;
@@ -43,7 +45,7 @@ describe('GET /customers/search excludes archived customers', () => {
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/invoices/customers/search?q=liv`);
       expect(res.status).toBe(200);
-      await expect(res.json()).resolves.toEqual({ customers: [{ id: 1, first_name: 'Live' }] });
+      await expect(res.json()).resolves.toEqual({ customers: [{ id: 1, first_name: 'Live' }], total: 1 });
     });
 
     expect(q.where).toHaveBeenCalledWith({ active: true });

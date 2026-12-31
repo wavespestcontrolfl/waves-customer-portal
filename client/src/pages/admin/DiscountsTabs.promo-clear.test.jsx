@@ -49,19 +49,46 @@ async function savedPut() {
 }
 
 describe("DiscountsSection promo code", () => {
-  it("sends promo_code null when an existing code is cleared", async () => {
+  it("sends promo_code null when Promo code is switched off, and brings the saved code back when switched on", async () => {
     stubDiscounts([
       { id: 7, discount_key: "summer", name: "Summer", discount_type: "percentage", amount: 10, promo_code: "SUMMER25", is_active: true },
     ]);
     renderScreen();
     const code = await openEdit();
     expect(code).toHaveValue("SUMMER25");
-    fireEvent.change(code, { target: { value: "" } });
+    const promo = screen.getByRole("switch", { name: "Promo code" });
+    fireEvent.click(promo);
+    expect(screen.queryByRole("textbox", { name: "Code" })).not.toBeInTheDocument();
+    fireEvent.click(promo);
+    expect(screen.getByRole("textbox", { name: "Code" })).toHaveValue("SUMMER25");
+    fireEvent.click(promo);
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
 
     const { url, body } = await savedPut();
     expect(url).toBe("/api/admin/discounts/7");
     expect(body).toHaveProperty("promo_code", null);
+  });
+
+  it("does not save while Promo code is on without a code", async () => {
+    stubDiscounts([
+      { id: 7, discount_key: "summer", name: "Summer", discount_type: "percentage", amount: 10, promo_code: "SUMMER25", is_active: true },
+    ]);
+    renderScreen();
+    fireEvent.change(await openEdit(), { target: { value: " " } });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("type the promo code, or switch Promo code off");
+    expect(fetch.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(false);
+  });
+
+  it("opens Advanced for a discount with a limit in it, and keeps it folded for one without", async () => {
+    const plain = { id: 7, discount_key: "summer", name: "Summer", discount_type: "percentage", amount: 10, promo_code: "SUMMER25", is_active: true };
+    for (const [row, open] of [[plain, false], [{ ...plain, min_subtotal: "200.00" }, true]]) {
+      stubDiscounts([row]);
+      renderScreen();
+      await openEdit();
+      expect(screen.getByText("Advanced").closest("details").open).toBe(open);
+      cleanup();
+    }
   });
 
   it("leaves a kept code out of the save", async () => {

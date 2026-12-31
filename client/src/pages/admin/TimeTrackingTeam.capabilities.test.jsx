@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { _resetAdminReadCacheForTests } from '../../lib/adminReadCache';
 
 import { TeamTab } from './staff/TeamTab';
 import { openPerson } from './staff/rosterTestKit';
@@ -54,6 +55,7 @@ async function openCapabilities() {
 
 describe('Roster capabilities', () => {
   beforeEach(() => {
+    _resetAdminReadCacheForTests();
     localStorage.clear();
     localStorage.setItem('waves_admin_token', 'admin-token');
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
@@ -95,7 +97,7 @@ describe('Roster capabilities', () => {
         { service_category: 'mosquito.recurring', state: 'review_required', expected_updated_at: null },
       ],
     });
-    expect(showToast).toHaveBeenCalledWith('Skills saved — 2 upcoming visits for a job now off; reassign on the Schedule');
+    expect(showToast).toHaveBeenCalledWith('Skills saved. 2 upcoming visits for a job now off; reassign on the Schedule');
   });
 
   it('"All" sets every job in the tab and leaves the clearance; a note is saved with no setting', async () => {
@@ -145,7 +147,7 @@ describe('Roster capabilities', () => {
     save(dialog);
 
     await waitFor(() => expect(capabilityReads(fetchMock)).toBe(2));
-    expect(showToast).toHaveBeenCalledWith("Someone else changed this technician's skills — reloaded, please review and save again", { error: true });
+    expect(showToast).toHaveBeenCalledWith("Someone else changed this technician's skills. The latest is loaded. Review it and save again", { error: true });
     expect(await within(dialog).findByRole('combobox', { name: 'Bed bugs' })).toHaveValue('qualified');
     expect(screen.getByRole('dialog', { name: 'Skills for River Tech' })).toBeInTheDocument();
   });

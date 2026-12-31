@@ -16,6 +16,8 @@ const HOME_SIZE_ABOVE_LIMIT_REASON = 'home_size_above_public_limit';
 
 const { generateEstimate } = require('./pricing-engine');
 const { withTrustedCatalogPricing } = require('./pricing-engine/trusted-catalog-pricing');
+const { mapV1ToLegacyShape } = require('./pricing-engine/v1-legacy-mapper');
+const { lawnChoicesStamp } = require('./lead-lawn-draft-inputs');
 const { NEW_TERMITE_BAIT_OFFER, savedTermitePlanFields } = require('./pricing-engine/new-termite-bait-offer');
 const {
   unitScopeGuardrailsEnabled,
@@ -635,7 +637,7 @@ function compactLineItem(item = {}) {
     ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
     ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
     ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', ...require('./pricing-engine/one-time-minimum').STAMPS, 'legacyBedBugSubcontractFloor', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyBahiaLawnPrice', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', ...require('./pricing-engine/one-time-minimum').STAMPS, 'legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
     annual: item.annualAfterDiscount ?? item.annual ?? null,
     monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
     price: item.priceAfterDiscount ?? item.price ?? null,
@@ -808,8 +810,8 @@ function compactLeadPricingExtraFlags(estimate) {
     ...(typeof estimate.pricingMetadata.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: estimate.pricingMetadata.legacyLawnOneLane } : {}),
     ...(typeof estimate.pricingMetadata.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 } : {}),
     ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, [
-      'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', ...require('./pricing-engine/one-time-minimum').STAMPS,
-      'legacyBedBugSubcontractFloor', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp',
+      'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyBahiaLawnPrice', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', ...require('./pricing-engine/one-time-minimum').STAMPS,
+      'legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp',
     ]),
   };
 }
@@ -855,9 +857,32 @@ function buildLeadEstimateDataBody({
   };
 }
 
-function soloPestLadderField(args) {
+// Every visit count we sell shows on the customer's page (owner 2026-12-30: "all application should show").
+// Website quarterly pest alone keeps its saved request (#10233). Every other priced plan made only of these
+// services saves the same `result` a staff quote does, which the page already reads into its choices. The page always
+// opens on quarterly pest, so a request priced on another pest count keeps the one count it was priced on. Lawn
+// alone reads its choices from the request (lead-lawn-draft-inputs.js); beside another service they are stamped.
+const VISIT_CHOICE_SERVICES = new Set(['pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'termite_bait']);
+
+function visitChoiceFields(args) {
   const engineInputs = soloResidentialPestLadderInputs(args);
-  return engineInputs ? { engineInputs } : {};
+  if (engineInputs) return { engineInputs };
+  const { engineInput, estimate, parked } = args;
+  const lines = estimate.lineItems;
+  if (parked || engineInput.input.isCommercial === true || engineInput.input.unitBandPricing) return {};
+  if (!lines.every((line) => VISIT_CHOICE_SERVICES.has(line.service)) || (lines.length === 1 && ['termite_bait', 'lawn_care'].includes(lines[0].service))) return {};
+  const pest = lines.find((line) => line.service === 'pest_control');
+  if (pest && Number(pest.visitsPerYear) !== 4) return {};
+  const { catalogPricing: _catalogPricing, ...input } = engineInput.input;
+  const result = mapV1ToLegacyShape(estimate);
+  return {
+    engineInputs: pest
+      ? { ...input, services: { ...input.services, pest: { ...input.services.pest, version: pest.pricingVersion } } }
+      : input,
+    result,
+    ...(lines.some((line) => line.service === 'lawn_care')
+      ? { lawnChoices: lawnChoicesStamp(result, lines.map(compactLineItem), provisionalTotalsForEstimate(estimate)) } : {}),
+  };
 }
 
 function soloPestLineForLadder(estimate) {
@@ -1035,7 +1060,7 @@ async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, bod
           quoteRequired,
           manualQuoteLines,
         }),
-        ...soloPestLadderField({ engineInput, mappedServices: mapped.services, estimate, parked, quoteRequired, leadSource }),
+        ...visitChoiceFields({ engineInput, mappedServices: mapped.services, estimate, parked, quoteRequired, leadSource }),
         automation: {
           leadEstimateAutomation: gateRecord,
           draftEstimateAutomation: automation,

@@ -426,7 +426,7 @@ describe('deriveProposalDraft', () => {
     // explicit billedPerApplication flag — fail, never promise per-app.
     const termite = await deriveProposalDraft({ category: 'COMMERCIAL',
       estimate_data: {
-        result: { recurring: { services: [{ service: 'commercial_termite_bait', name: 'Termite Bait', mo: 35, perTreatment: 105, visitsPerYear: 4, annualAfterDiscount: 420 }] } },
+        result: { recurring: { services: [{ service: 'termite_bait', name: 'Termite Bait', mo: 35, perTreatment: 105, visitsPerYear: 4, annualAfterDiscount: 420 }] } },
       },
     });
     expect(termite.programs).toBeNull();
@@ -496,7 +496,7 @@ describe('deriveProposalDraft', () => {
     // Rodent bait with monthly evidence = ambiguous billing, fail.
     const rodent = await deriveProposalDraft({ category: 'COMMERCIAL',
       estimate_data: {
-        result: { recurring: { services: [{ service: 'commercial_rodent_bait', name: 'Rodent Bait', mo: 45, perTreatment: 135, visitsPerYear: 4, annualAfterDiscount: 540 }] } },
+        result: { recurring: { services: [{ service: 'rodent_bait', name: 'Rodent Bait', mo: 45, perTreatment: 135, visitsPerYear: 4, annualAfterDiscount: 540 }] } },
       },
     });
     expect(rodent.programs).toBeNull();
@@ -565,7 +565,7 @@ describe('deriveProposalDraft', () => {
       },
     });
     expect(low.programs).toBeNull();
-    expect(low.warnings[0]).toMatch(/low-confidence/i);
+    expect(low.monthlyLines).toEqual([expect.objectContaining({ unitPrice: null, needsPrice: true })]);
 
     // Mapper emitted the installation into oneTime.items AND the raw
     // engineResult row still carries installation.price — one charge.
@@ -615,7 +615,7 @@ describe('deriveProposalDraft', () => {
       },
     });
     expect(capped.programs).toBeNull();
-    expect(capped.warnings[0]).toMatch(/requires manual review/i);
+    expect(capped.monthlyLines).toEqual([expect.objectContaining({ unitPrice: null, needsPrice: true })]);
 
     const lowTurf = await deriveProposalDraft({ category: 'COMMERCIAL',
       estimate_data: {
@@ -746,7 +746,7 @@ describe('deriveProposalDraft', () => {
 
   test('returns null sections for an estimate with nothing to derive', async () => {
     const draft = await deriveProposalDraft({ category: 'COMMERCIAL', estimate_data: {} });
-    expect(draft).toEqual({ propertyScope: null, programs: null, correctiveWork: null, customerResponsibilities: null, responsibilitiesByFamily: null, suggestedTaxRate: null, warnings: [] });
+    expect(draft).toEqual({ propertyScope: null, programs: null, monthlyLines: [], correctiveWork: null, customerResponsibilities: null, responsibilitiesByFamily: null, suggestedTaxRate: null, warnings: [] });
   });
 
   test('r12: review markers on the RAW twin gate the mapped canonical row; responsibilities map by family', async () => {
@@ -1025,5 +1025,60 @@ describe('businessTaxRulesFor', () => {
       programs: [{ id: 'pest-program', service: 'pest', label: 'Pest' }],
     });
     expect(rules).toEqual({ 'bed-bug': true, wdo: true, turf: false, 'pest-program': true });
+  });
+});
+
+describe('commercial plans become monthly lines', () => {
+  const lawn = { service: 'commercial_lawn', name: 'Commercial Lawn', visitsPerYear: 8 };
+  const pest = { service: 'commercial_pest', name: 'Commercial Pest', visitsPerYear: 12 };
+  const draftOf = (services, totals = {}) => deriveProposalDraft({ category: 'COMMERCIAL', ...totals, estimate_data: { result: { recurring: { services } } } });
+
+  test('the line bills the same amount each month as the estimate, even when the year does not split evenly by visits', async () => {
+    const draft = await draftOf([{ ...lawn, annualAfterDiscount: 1693.33 }], { annual_total: '1693.33', monthly_total: '141.11' });
+    expect(draft.warnings).toEqual([]);
+    expect(draft.programs).toBeNull();
+    expect(draft.monthlyLines).toEqual([{
+      description: 'Commercial Lawn: 8 applications per year.',
+      family: 'lawn', unitPrice: 141.11, taxable: false, needsPrice: false,
+    }]);
+    // Saved and loaded again, the line keeps its own tax rule: lawn work stays untaxed when the building use changes.
+    const { normalizeProposal } = require('../services/estimate-proposal');
+    const saved = normalizeProposal({ estimate_data: { proposal: { enabled: true, buildings: [{ name: 'A', lineItems: [{ ...draft.monthlyLines[0], id: 'line-1' }] }] } } });
+    expect(businessTaxRulesFor(saved)).toEqual({ 'line-1': false });
+    expect(draft.customerResponsibilities.length).toBeGreaterThan(0);
+  });
+
+  test('a pest-only line reads as pest and nothing else, so the pest agreement can be signed', async () => {
+    const { proposalServiceFamilies } = require('../services/estimate-before-you-book');
+    const draft = await draftOf([{ ...pest, annualAfterDiscount: 1200 }]);
+    expect([...proposalServiceFamilies({ buildings: [{ lineItems: draft.monthlyLines }] })]).toEqual(['pest']);
+  });
+
+  test('several lines add up to the stored monthly total to the cent', async () => {
+    const draft = await draftOf([{ ...lawn, annualAfterDiscount: 1000.04 }, { ...pest, annualAfterDiscount: 1000.04 }], { annual_total: 2000.08, monthly_total: 166.67 });
+    expect(draft.monthlyLines.map((line) => line.unitPrice)).toEqual([83.34, 83.33]);
+    expect(draft.suggestedTaxRate).toBe(0.07);
+  });
+
+  test('totals the rows do not explain still refuse', async () => {
+    for (const totals of [{ annual_total: 1100, monthly_total: 91.67 }, { annual_total: 1200, monthly_total: 90 }]) {
+      const draft = await draftOf([{ ...lawn, annualAfterDiscount: 1200 }], totals);
+      expect(draft.monthlyLines).toEqual([]);
+      expect(draft.warnings[0]).toMatch(/not generated/i);
+    }
+  });
+
+  test('a rough price is never filled in; the note names it for the person who types the price', async () => {
+    const draft = await draftOf([{ ...lawn, annualAfterDiscount: 53031.52, pricingConfidence: 'LOW' }], { annual_total: 53031.52, monthly_total: 4419.29 });
+    expect(draft.monthlyLines[0]).toMatchObject({ unitPrice: null, needsPrice: true });
+    expect(draft.warnings).toEqual(['Type the monthly price for Commercial Lawn. The rough number is $4,419.29 a month. Check it first.']);
+  });
+
+  test('a plan that mixes monthly and per-application billing refuses, and so does a comped service', async () => {
+    const mixed = await draftOf([{ ...lawn, annualAfterDiscount: 1200 }, { service: 'pest_control', name: 'Pest', visitsPerYear: 4, annualAfterDiscount: 468 }]);
+    expect(mixed).toMatchObject({ programs: null, monthlyLines: [] });
+    expect(mixed.warnings[0]).toMatch(/cannot carry both/);
+    const comped = await draftOf([{ ...lawn, annualAfterDiscount: 1200, manualFinalAnnual: 0 }]);
+    expect(comped).toMatchObject({ programs: null, monthlyLines: [] });
   });
 });

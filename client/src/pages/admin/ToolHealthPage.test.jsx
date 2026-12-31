@@ -146,7 +146,7 @@ describe("ToolHealthPage foundation migration", () => {
     fetch.mockImplementation(async () => ({ ok: false, status: 503, json: async () => ({}) }));
     // useVisiblePageRefresh refreshes on window focus.
     fireEvent(window, new Event("focus"));
-    expect(await screen.findByText(/^Refresh failed: HTTP 503\. Showing 24 hours from \S+ ago\.$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Refresh failed: The server had a problem\. Try again\. Showing 24 hours from \S+ ago\.$/)).toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url]) => url === "/api/admin/tool-health?hours=24")).toHaveLength(2);
     expect(screen.getByText("Last known: Critical")).toBeInTheDocument();
     // The red line carries it. No second line at the foot repeats it or explains the refresh.
@@ -240,7 +240,7 @@ describe("ToolHealthPage foundation migration", () => {
     await screen.findByText(/^Updated /);
     fetch.mockImplementation(async () => ({ ok: false, status: 503, json: async () => ({}) }));
     fireEvent.click(screen.getByRole("button", { name: "1 hour" }));
-    expect(await screen.findByText(/^Refresh failed: HTTP 503\. Showing 24 hours from \S+ ago\.$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Refresh failed: The server had a problem\. Try again\. Showing 24 hours from \S+ ago\.$/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "1 hour" })).toHaveAttribute("aria-current", "page");
   });
 

@@ -1,7 +1,7 @@
 // client/src/components/tech/FastCompleteWrapUp.jsx
 //
 // The "Wrap-up" section of the Fast Complete sheets: the bottom of the
-// full Complete Service form (SchedulePage's CompletionPanel, "Options" and "Next scheduled visit")
+// full Complete Service form (SchedulePage's CompletionPanel, "Options")
 // on the sheet. Always open: the sheets are made to be fast, not short. Its rows and the rules for
 // showing, disabling and posting each one are the full form's, from the same lib functions
 // (lib/completion-review-timing.js, lib/completion-invoice-prediction.js).
@@ -9,9 +9,10 @@
 // useWrapUp holds the state and yields the body fragment (`fields()`) and the submit-time guard
 // (`check()`); the sheet spreads the fragment into its /complete body in place of the fixed
 // customer-text flags, so the shared submit hook (stored attempts, retry under the same key) sees
-// one body. Untouched, the fragment is exactly those four flags (a typed next-visit note adds two keys). "One-time
+// one body. Untouched, the fragment is exactly those four flags. "One-time
 // recap + review only" changes invoicing: it stays on the full form. "Backdated closeout" (hooks/useBackdate.js) leads the section.
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { getAdminUser } from '../../lib/adminAuth';
 import {
   backfillCheckboxHint,
@@ -32,34 +33,32 @@ import {
   REENTRY_MAX,
   customTimeProblem,
   exclusionQuoteHref,
-  normalizeSkipCardCharge,
   promptsSameDayExclusion,
   previewRecheckWanted,
-  skipCardChargeChoicesForRole,
-  skipCardChargeHelperText,
   wrapUpBilling,
   wrapUpEarlyProblem,
   wrapUpFields,
+  onceDrySide,
+  reentryShown,
   wrapUpFooterStatus,
-  wrapUpShowPayLink,
 } from '../../lib/fast-complete-wrap-up';
-import { NEXT_VISIT_NOTE_MAX } from '../../lib/completion-next-visit-note';
-import { etDateString, formatETDateOnly, startCustomTime } from '../../lib/timezone';
-import { useNextVisit, useReentrySteppers, useReviewPreview } from '../../hooks/useWrapUpReads';
+import { etDateString, startCustomTime } from '../../lib/timezone';
+import { useReentrySteppers, useReviewPreview } from '../../hooks/useWrapUpReads';
 import { composerReplacesReviewTiming } from '../../lib/visit-followup-composer';
 import { isDictationPending } from '../../hooks/dictationPending';
 import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFollowUpComposer';
 import { TimeOnSite } from './FastCompleteParts';
+import ValueRow from './ValueRow';
 import { onSiteMinutesOf } from '../../lib/on-site-time';
-import { Button, Checkbox, Input, Select, buttonStyles, useUiDensity } from '../ui';
+import { Button, Input, Select, buttonStyles, useUiDensity } from '../ui';
 import useBackdate from '../../hooks/useBackdate';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 // The steppers' step, the full form's.
 const REENTRY_STEPS = { exterior: 5, interior: 15 };
-const NEXT_VISIT_DATE = { weekday: 'short', month: 'short', day: 'numeric' };
-const INITIAL_CHOICE = { sendSms: true, includePayLink: true, skipCardCharge: null, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', nextVisitNote: '', spotFlag: null };
+const INITIAL_CHOICE = { sendSms: true, skipCardCharge: false, requestReview: true, reviewOptOutReason: null, reviewTiming: REVIEW_TIMING_DEFAULT, reviewCustomAt: '', adjusted: '', spotFlag: null };
 
 function restoredSpotFlagFrom(draft) {
   const raw = draft?.fieldSpotFlag;
@@ -93,17 +92,12 @@ function initialWrapUpChoice(service) {
   const draft = service?.restoredFromUndo;
   const base = { ...INITIAL_CHOICE, adjusted: onSiteMinutesOf(service), spotFlag: initialSpotFlagFrom(service) };
   if (!draft || typeof draft !== 'object' || draft.autoGenerateReport !== true) return base;
-  const note = typeof draft.nextVisitAdjustmentNote === 'string'
-    ? draft.nextVisitAdjustmentNote
-    : (typeof draft.nextVisitNote === 'string' ? draft.nextVisitNote : null);
   return {
     ...base,
-    ...(typeof draft.includePayLink === 'boolean' ? { includePayLink: draft.includePayLink } : {}),
-    ...(typeof draft.skipCardCharge === 'string' ? { skipCardCharge: draft.skipCardCharge } : {}),
+    skipCardCharge: Boolean(draft.skipCardCharge),
     ...(typeof draft.requestReview === 'boolean' ? { requestReview: draft.requestReview } : {}),
     ...(draft.reviewOptOutReason ? { reviewOptOutReason: draft.reviewOptOutReason } : {}),
     ...(draft.reviewTiming ? { reviewTiming: draft.reviewTiming } : {}),
-    ...(note !== null ? { nextVisitNote: note } : {}),
   };
 }
 
@@ -113,13 +107,13 @@ function initialWrapUpChoice(service) {
 // a no-spray visit. `customerConcern`: the full form's fourth customer choice, which suppresses
 // the review ask (the sheets offer three choices, so they pass false). `omitAutoTiming`: the sheet
 // posted no `reviewTiming` before (the pest report flow), so the key stays absent while the timing is
-// Automatic. `visitOutcome`: how the visit ended (a declined visit asks for no review). `noPayLink`: the sheet's text carries no pay link (a pest re-service), so the row is not
-// shown and `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
+// Automatic. `visitOutcome`: how the visit ended (a declined visit asks for no review). `noPayLink`: the sheet's text carries no pay link (a pest re-service), so
+// `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
 // `wrapUpReviewAsk: true` (the server refuses it when the fixed text was asked for and not honored). `onChecking(busy)`: the sheet that owns Close and the lock
 // hears when the submit-time check starts and ends.
-// A lawn sheet names its products (`reentryProducts`): their labels set the time, so no earlier hand-set one returns.
-function initialReentryOverrides(service, products) {
-  const draft = products === undefined ? service?.restoredFromUndo : null;
+// On a lawn sheet the picked products' labels set the whole time (`reentryByLabel`), so no earlier hand-set one returns.
+function initialReentryOverrides(service, byLabel) {
+  const draft = !byLabel ? service?.restoredFromUndo : null;
   if (!draft || draft.autoGenerateReport !== true) return { initialExt: null, initialInt: null };
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   return { initialExt: num(draft.reentryExteriorMinutes), initialInt: num(draft.reentryInteriorMinutes) };
@@ -199,13 +193,13 @@ function useSubmitCheck(onChecking) {
   return { notice, setNotice, checking, aliveRef, runChecked };
 }
 
-export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, reentryProducts, customerConcern, omitAutoTiming, noPayLink, notBilled, visitOutcome, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
+export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, reentryProducts, reentryByLabel, customerConcern, omitAutoTiming, noPayLink, notBilled, visitOutcome, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
   const enabled = gate === true;
   const requestRef = useRef(request);
   requestRef.current = request;
   const isAdmin = enabled && getAdminUser()?.role === 'admin';
   const { spotFlagOn, viewFields: spotFlagView } = spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, service, requestRef, isAdmin });
-  const [choice, setChoice] = useState(() => initialWrapUpChoice(service)); useClearOwnedSpotFlag(choice, fieldFindingContext, setChoice);
+  const [choice, setChoice] = useDraftState('wrapUp', () => initialWrapUpChoice(service)); useClearOwnedSpotFlag(choice, fieldFindingContext, setChoice);
   const composer = useVisitFollowUpComposerState(); useRestoreComposerDraft(composer, service);
   const { notice, setNotice, checking, aliveRef, runChecked } = useSubmitCheck(onChecking);
   const [, confirmDialog, confirm, runLocked] = useLockedConfirm();
@@ -215,8 +209,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const billing = wrapUpBilling(service, notBilled, visitOutcome, backdated);
   const sendSms = choice.sendSms && !backdated;
   const concern = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern });
-  const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, products: reentryProducts, ...initialReentryOverrides(service, reentryProducts) });
-  const nextVisit = useNextVisit({ enabled, customerId: service?.customerId || service?.routedCustomerId, requestRef });
+  const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, products: reentryProducts, byLabel: reentryByLabel === true, ...initialReentryOverrides(service, reentryByLabel) });
   // The preview follows the tech's choice; once it says the customer is marked as already reviewed
   // (GATE_REVIEW_ALREADY_REVIEWED), the box shows that mark and no review goes out.
   const askable = completionWillReview({ requestReview: choice.requestReview, reviewSuppressionReason: concern });
@@ -233,12 +226,12 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const setReview = (checked) => (checked || !firstAsk
     ? setChoice((prev) => ({ ...prev, requestReview: checked, reviewOptOutReason: null }))
     : void runLocked(async () => {
-      const reason = await pickFirstAskOptOutReasonAsync(review.optOutReasons, (text) => confirm(text, { title: 'Turn off first review ask?', confirmLabel: 'OK', cancelLabel: 'Cancel' }));
+      const reason = await pickFirstAskOptOutReasonAsync(review.optOutReasons, (text, labels) => confirm(text, { title: 'Turn off first review ask?', ...labels }));
       if (aliveRef.current) setChoice((prev) => ({ ...prev, requestReview: !reason, reviewOptOutReason: reason || null }));
     }));
   const hint = completionReviewHint({ willReview, effectiveSendSms: sendSms, reviewTiming: choice.reviewTiming, reviewCustomAt: choice.reviewCustomAt, preview: review.preview, previewStatus: review.previewStatus, reviewAwaitsPayment: billing.reviewAwaitsPayment }).text;
 
-  const state = { ...choice, sendSms, backdated, allowFollowups: !backdated, lateCloseShown: review.lateClose, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', nextVisitNote: choice.nextVisitNote, nextVisit, isAdmin, willReview, willInvoice: billing.willInvoice, canSkipCardCharge: billing.canSkipCardCharge, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewFollowupCount: composer.reviewFollowupCount, aiSkipReason: composer.aiSkipReason, aiBusy: composer.aiBusy, followups: composer.followups };
+  const state = { ...choice, sendSms, backdated, allowFollowups: !backdated, lateCloseShown: review.lateClose, spotFlag: spotFlagOn ? choice.spotFlag : null, firstAsk, omitAutoTiming, noPayLink, reviewMarker, adjusted: isAdmin ? choice.adjusted : '', isAdmin, willReview, willInvoice: billing.willInvoice, canSkipCardCharge: billing.canSkipCardCharge, ext: stepper.ext, int: stepper.int, seeds: stepper.seeds, composerMeta: review.composerMeta, reviewCustomNote: composer.reviewCustomNote, reviewDelayDays: composer.reviewDelayDays, reviewFollowupCount: composer.reviewFollowupCount, aiSkipReason: composer.aiSkipReason, aiBusy: composer.aiBusy, followups: composer.followups };
   const latest = useRef(state);
   latest.current = state;
   useEffect(() => { setNotice(''); }, [backdated, choice.reviewTiming, choice.reviewCustomAt, choice.adjusted, choice.requestReview, composer.reviewCustomNote, composer.reviewDelayDays, composer.aiSkipReason, composer.aiBusy, composer.followups]);
@@ -271,17 +264,16 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
     // What the section draws.
     view: {
       choice,
+      paysNow: billing.canSkipCardCharge && choice.skipCardCharge,
       set: (key) => (value) => setChoice((prev) => ({ ...prev, [key]: value })),
       setReview,
       reviewLabel: reviewBoxLabel({ reviewSuppressionReason: suppression, firstAsk, lateCloseAskKept, willReview, reviewedOn: review.alreadyReviewed?.reviewedOn }),
       stepper,
-      nextVisit,
       willReview,
       suppression,
       hint, preview: review.preview,
       notice,
-      // No pay-link row where the text carries no pay link.
-      willInvoice: billing.willInvoice && !noPayLink, canSkipCardCharge: billing.canSkipCardCharge, activeCardHold: billing.activeCardHold, showPayLink: wrapUpShowPayLink({ billing, noPayLink, choice: { ...choice, sendSms }, isAdmin }),
+      willInvoice: billing.willInvoice && !noPayLink, canSkipCardCharge: billing.canSkipCardCharge, activeCardHold: billing.activeCardHold,
       ...spotFlagView,
       composerMeta: review.composerMeta, composer, previewStatus: review.previewStatus, onRetryPreview: review.retryPreview, request: (...a) => requestRef.current(...a),
       payerBanner: billing.payerBanner, confirmDialog,
@@ -290,22 +282,9 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   };
 }
 
-// Switch-only hit target: tapping the text label while scrolling never flips a toggle off
-// (owner 2026-12-19). Checkbox's u-touch-hit gives a 44px touch target on the switch itself.
-function Toggle({ checked, disabled, onChange, children, indent = false }) {
-  const labelId = useId();
-  return (
-    <div className={indent ? 'ui-choice-label tech-visit-choice tech-wrapup-toggle-row tech-wrapup-indent' : 'ui-choice-label tech-visit-choice tech-wrapup-toggle-row'}>
-      <Checkbox
-        className="tech-visit-checkbox"
-        checked={checked}
-        disabled={disabled}
-        aria-labelledby={labelId}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      <span id={labelId} className="tech-wrapup-toggle-label">{children}</span>
-    </div>
-  );
+// Tapping the words while scrolling never flips one off (owner 2026-12-19): FieldSwitchRow answers on the switch only.
+function Toggle({ children, indent = false, ...row }) {
+  return <FieldSwitchRow label={children} className={indent ? 'tech-wrapup-indent' : ''} {...row} />;
 }
 
 function ReentryRow({ label, step, value, onStep }) {
@@ -322,81 +301,33 @@ function ReentryRow({ label, step, value, onStep }) {
 }
 
 function AdjustTimeRow({ value, onChange, backdated }) {
-  const id = useId();
-  return (
-    <div className="tech-wrapup-block">
-      <label htmlFor={id} className="tech-product-editor-label">{backdated ? 'Time on site (minutes)' : 'Adjust time on site (minutes)'}</label>
-      <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="1" max="720" step="1" value={value} placeholder={backdated ? 'Unknown' : 'Use timer'} onChange={(e) => onChange(e.target.value)} />
-    </div>
-  );
+  return <ValueRow label={backdated ? 'Time on site (minutes)' : 'Adjust time on site (minutes)'} min="1" max="720" step="1" value={value} placeholder={backdated ? 'Unknown' : 'Use timer'} onChange={(e) => onChange(e.target.value)} />;
 }
 
-// Lawn: the time comes from the labels of the picked products, with nothing to set.
-function LabelReentry({ time }) {
-  return (
-    <div className="tech-wrapup-block">
-      <div className="tech-wrapup-stepper"><span className="tech-wrapup-stepper-text">Re-entry</span><span className="tech-wrapup-stepper-value">{time}</span></div>
-    </div>
-  );
+// The time the labels of the picked products say, with nothing to set.
+function LabelTimeRow({ label, time }) {
+  return <div className="tech-wrapup-stepper"><span className="tech-wrapup-stepper-text">{label}</span><span className="tech-wrapup-stepper-value">{time}</span></div>;
 }
 
 function ReentryBlock({ stepper }) {
   const { seeds } = stepper;
-  if (stepper.byLabel) return seeds?.labelTime ? <LabelReentry time={seeds.labelTime} /> : null;
-  if (!seeds || (seeds.exteriorMinutes <= 0 && seeds.interiorMinutes <= 0)) return null;
+  if (!reentryShown(seeds, stepper.ext, stepper.int)) return null;
+  if (stepper.byLabel) return seeds.labelTime ? <div className="tech-wrapup-block"><LabelTimeRow label="Re-entry" time={seeds.labelTime} /></div> : null;
   return (
     <div className="tech-wrapup-block">
-      <span className="tech-product-editor-label">Re-entry countdown</span>
-      {seeds.exteriorMinutes > 0 && (
-        <ReentryRow label="Exterior (dry-down)" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} onStep={stepper.stepExt} />
-      )}
-      {seeds.interiorMinutes > 0 && (
-        <ReentryRow label="Interior re-entry" step={REENTRY_STEPS.interior} value={stepper.int ?? seeds.interiorMinutes} onStep={stepper.stepInt} />
-      )}
+      <span className="tech-product-editor-label">Re-entry</span>
+      {seeds.exteriorMinutes > 0 && (onceDrySide(seeds, stepper.ext, seeds.exteriorMinutes)
+        ? <LabelTimeRow label="Outside" time={seeds.labelTime} />
+        : <ReentryRow label="Outside" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} onStep={stepper.stepExt} />)}
+      {seeds.interiorMinutes > 0 && (onceDrySide(seeds, stepper.int, seeds.interiorMinutes)
+        ? <LabelTimeRow label="Inside" time={seeds.labelTime} />
+        : <ReentryRow label="Inside" step={REENTRY_STEPS.interior} value={stepper.int ?? seeds.interiorMinutes} onStep={stepper.stepInt} />)}
     </div>
   );
 }
 
-function PayLinkRow({ checked, onChange }) {
-  return <Toggle checked={checked} onChange={onChange}>Include payment link</Toggle>;
-}
-
-export function SkipCardChargeBlock({ value, isAdmin, onChange }) {
-  const activeReason = normalizeSkipCardCharge(value, { isAdmin });
-  const checked = Boolean(activeReason);
-  const choices = skipCardChargeChoicesForRole(isAdmin);
-  return (
-    <div className="tech-wrapup-block" role="region" aria-label="Skip saved card charge">
-      <Toggle
-        checked={checked}
-        onChange={(nextChecked) => onChange(nextChecked ? (activeReason || 'check') : null)}
-      >
-        Don&apos;t charge saved card
-        <span className="tech-visit-muted tech-wrapup-hint">
-          {checked
-            ? skipCardChargeHelperText(activeReason)
-            : (isAdmin
-              ? 'Use if the customer is paying by check, cash, or Zelle instead.'
-              : 'Use if the customer is paying by check or Zelle instead.')}
-        </span>
-      </Toggle>
-      {checked && (
-        <div className="tech-wrapup-indent tech-followup-chips" style={{ marginTop: 8 }}>
-          {choices.map((option) => (
-            <button
-              key={option.key}
-              type="button"
-              className="tech-followup-chip"
-              aria-pressed={activeReason === option.key}
-              onClick={() => onChange(option.key)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
+export function SkipCardChargeBlock({ checked, onChange }) {
+  return <Toggle checked={checked} onChange={onChange}>Don&apos;t charge saved card</Toggle>;
 }
 
 // The routine send needs no words; a paused scheduler or a time the tech picked still says so.
@@ -418,22 +349,6 @@ function ReviewTiming({ choice, set, hint, preview }) {
         />
       )}
       {hint && !routine && <p className="tech-visit-muted">{hint}</p>}
-    </div>
-  );
-}
-
-function NextVisitBlock({ nextVisit, note, onNote }) {
-  // A note already typed keeps its box open when the section is drawn again (the pest sheet's two steps).
-  const [open, setOpen] = useState(!!note);
-  return (
-    <div className="tech-wrapup-block">
-      <span className="tech-product-editor-label">Next scheduled visit</span>
-      <p className="tech-wrapup-next">{formatETDateOnly(nextVisit.date, NEXT_VISIT_DATE) || 'N/A'}</p>
-      <p className="tech-visit-muted">{nextVisit.serviceType || 'Standard service'}</p>
-      {!open && <Button aria-label="Needs adjustment?" type="button" variant="primary" className="tech-visit-action" onClick={() => setOpen(true)}>Adjust</Button>}
-      {open && (
-        <Input className="tech-visit-control" type="text" aria-label="Next visit adjustment note" maxLength={NEXT_VISIT_NOTE_MAX} value={note} placeholder="Note about next visit adjustment…" onChange={(e) => onNote(e.target.value)} />
-      )}
     </div>
   );
 }
@@ -470,7 +385,7 @@ export function Visit1TrappingExclusionPrompt({ service }) {
 }
 
 export function SkipCardChargeSlot({
-  activeCardHold, canSkipCardCharge, payerBanner, value, isAdmin, onChange, showHoldNotice = true, noticeClassName = 'tech-visit-muted', noticeStyle, blockStyle,
+  activeCardHold, canSkipCardCharge, payerBanner, checked, onChange, showHoldNotice = true, noticeClassName = 'tech-visit-muted', noticeStyle, blockStyle,
 }) {
   if (payerBanner) return null;
   return (
@@ -480,7 +395,7 @@ export function SkipCardChargeSlot({
       )}
       {canSkipCardCharge && (
         <div style={blockStyle}>
-          <SkipCardChargeBlock value={value} isAdmin={isAdmin} onChange={onChange} />
+          <SkipCardChargeBlock checked={checked} onChange={onChange} />
         </div>
       )}
     </>
@@ -492,10 +407,7 @@ export function BackdatedCloseout({ backdate, reviewAskGoes = false }) {
   if (!backdate.offered) return null;
   return (
     <div className="tech-wrapup tech-wrapup-block">
-      <Toggle checked={backdate.on} onChange={backdate.set}>
-        {backfillCheckboxLabel(backdate.daysPast)}
-        <span className="tech-visit-muted tech-wrapup-hint">{backfillCheckboxHint({ backfillCloseout: backdate.on, reviewAskGoes })}</span>
-      </Toggle>
+      <Toggle checked={backdate.on} onChange={backdate.set} detail={backfillCheckboxHint({ backfillCloseout: backdate.on, reviewAskGoes })}>{backfillCheckboxLabel(backdate.daysPast)}</Toggle>
     </div>
   );
 }
@@ -503,7 +415,7 @@ export function BackdatedCloseout({ backdate, reviewAskGoes = false }) {
 export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   if (!wrapUp?.enabled) return null;
   const { backdate } = wrapUp;
-  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, preview, notice, showPayLink, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request, confirmDialog } = wrapUp.view;
+  const { choice, set, setReview, reviewLabel, stepper, willReview, suppression, hint, preview, notice, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request, confirmDialog } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <h3 className="sr-only">Wrap-up</h3>
@@ -516,11 +428,9 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
         activeCardHold={activeCardHold}
         canSkipCardCharge={canSkipCardCharge}
         payerBanner={payerBanner}
-        value={choice.skipCardCharge}
-        isAdmin={wrapUp.isAdmin}
+        checked={choice.skipCardCharge}
         onChange={set('skipCardCharge')}
       />
-      {showPayLink && <PayLinkRow checked={choice.includePayLink} onChange={set('includePayLink')} />}
       {suppression !== 'backfill' && (
         <Toggle checked={willReview} disabled={!!suppression} onChange={setReview}>
           {reviewLabel}
@@ -541,7 +451,6 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
           compactReview
         />
       )}
-      {nextVisit && <NextVisitBlock nextVisit={nextVisit} note={choice.nextVisitNote} onNote={set('nextVisitNote')} />}
       {notice && <p className="tech-visit-feedback" role="alert">{notice}</p>}
       {confirmDialog}
     </section>
@@ -550,35 +459,24 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
 
 // Compact status strip right above the send button: highlights accidental OFF toggles
 // in warning color and surfaces any selected estimate or queued follow-up text.
-// `undoSend` (the context's): it also says the send is held a minute, unless the button is still `waiting` on something.
-export function WrapUpFooterStrip({ wrapUp, undoSend = null, waiting = false }) {
+export function WrapUpFooterStrip({ wrapUp }) {
   const { warnings, notes } = wrapUpFooterStatus(wrapUp);
-  const held = !waiting && undoSend?.enabled === true && undoSend.acceptNew !== false;
-  if (wrapUp?.backdate?.on) return <BackdatedNote view={wrapUp.view} held={held} />;
-  if (!warnings.length && !notes.length) return held ? <SendHeldNote wrapUp={wrapUp} /> : null;
+  if (wrapUp?.backdate?.on) return <BackdatedNote view={wrapUp.view} />;
+  if (!warnings.length && !notes.length) return null;
   return (
-    <>
     <div className="tech-wrapup-footer-strip" role="status" aria-label="Wrap-up status">
       {warnings.map((text) => <span key={text} className="tech-wrapup-footer-pill tech-wrapup-footer-pill--warn">{text}</span>)}
       {notes.map((text) => <span key={text} className="tech-wrapup-footer-pill">{text}</span>)}
     </div>
-    {held && <SendHeldNote wrapUp={wrapUp} />}
-    </>
   );
 }
 
-function BackdatedNote({ view, held }) {
+function BackdatedNote({ view }) {
   const line = [
     view.willReview ? 'Only a review request may go.' : 'Nothing will be sent.',
     view.willInvoice && 'Bill stays open.',
-    held && 'You have 60 seconds to undo.',
   ].filter(Boolean).join(' ');
   return <p className="tech-visit-muted">{line}</p>;
-}
-
-function SendHeldNote({ wrapUp }) {
-  const sends = !wrapUp?.enabled || wrapUp.view?.choice?.sendSms !== false;
-  return <p className="tech-visit-muted">{sends ? 'Sends the report. You have 60 seconds to undo.' : 'You have 60 seconds to undo.'}</p>;
 }
 
 // The Time on-site clock, shown with the Wrap-up (the lawn sheet's own, shared) and nothing while it is off.

@@ -6,7 +6,7 @@
 // and 2, the two rounds that carry the spring pre-emergent, and round 3's bag is a 24-0-11 feeding with no pre-emergent in it. When that
 // first visit finds no pre-emergent (dithiopyr or prodiamine) on the lawn's application ledger since Jan 1 of its year, the plan adds ONE
 // extra selected line: Dimension 2EW at 0.5 fl oz per 1,000 sq ft, hose, 2 gal carrier, the row of the March window. It has no nitrogen, so
-// round 3 stays at 1.0 lb N. Round 4 reads May, where Tetrino is applied alone: no catch-up there, nor in any other round.
+// round 3 stays at 1.0 lb N. Round 4 reads May, where Tetrino has its own spray: no catch-up there, nor in any other round.
 //
 // This file holds the whole decision and the line's shape; the plan, the tank sheet, the brief and the report only call it. A catch-up
 // that cannot be applied (the yearly cap, an unlinked or inactive product) is dropped with a warning and never blocks the visit.
@@ -143,8 +143,8 @@ function settleCatchUp(items, { rowOf, calculates, cappedIds = new Set() }) {
 }
 
 // The catch-up is a hose pass at its own row's carrier (2 gal per 1,000 sq ft), whatever rig the round's spreader visit names, and so is a
-// product that goes out alone in its tank (Tetrino, owner 2026-12-28). Every other line keeps `fallback`.
-const carrierFor = (item, row, fallback) => ((isCatchUpItem(item) || row?.gates?.applyAlone === true) && Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : fallback);
+// product whose row sets its own water (Tetrino, gates.ownWater) or that goes out alone in its tank. Every other line keeps `fallback`.
+const carrierFor = (item, row, fallback) => ((isCatchUpItem(item) || row?.gates?.ownWater === true || row?.gates?.applyAlone === true) && Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : fallback);
 
 // The line's note, in the shape every reader of a line's gateNotes already shows (the plan panel, the tank sheet, the completion sheet).
 const catchUpNotes = (item) => (isCatchUpItem(item) ? [{ key: CATCH_UP_NOTE_KEY, severity: 'note', text: `${CATCH_UP_LABEL}. ${CATCH_UP_NOTE}` }] : []);

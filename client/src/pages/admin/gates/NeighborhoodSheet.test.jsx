@@ -178,7 +178,7 @@ it('a new entrance comes off again, so the others can be saved', async () => {
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull());
   expect(card('New entrance').getByLabelText('Name')).toHaveValue('North gate');
   tap('Cancel new entrance');
-  tap('Drop', within(await screen.findByRole('dialog', { name: 'Confirmation' })));
+  tap('Discard', within(await screen.findByRole('dialog', { name: 'Confirmation' })));
   await screen.findByRole('button', { name: 'Add' });
   tap('Save');
   await screen.findByRole('button', { name: 'Edit' });

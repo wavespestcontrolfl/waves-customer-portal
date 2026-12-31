@@ -126,7 +126,8 @@ const DEDUPE_RETRY_MS = 5 * 60 * 1000;
 // Purposes guarded by the same claim without an explicit billing leg: the payer's pay-link text (payer-invoice-sms.js)
 // is one text per accepted email row, keyed by its notificationEventKey, and two concurrent calls must send once. Its
 // accepted sms_log row carries no leg marker, so findAcceptedBillingTextLeg finds it by the pre-marker arm (key + real SID).
-const GUARDED_PURPOSES = Object.freeze(['payer_payment_link']);
+// payer_visit_notice: one text per notice, however many times the booking was saved (payer-visit-notice.js).
+const GUARDED_PURPOSES = Object.freeze(['payer_payment_link', 'payer_visit_notice']);
 // The same, for one message type of a purpose other senders share: one text per term, keyed by its notificationEventKey.
 const GUARDED_MESSAGE_TYPES = Object.freeze(['termite_annual_renewal_charge_failed']);
 const IN_FLIGHT_RETRY_MS = 2 * 60 * 1000;

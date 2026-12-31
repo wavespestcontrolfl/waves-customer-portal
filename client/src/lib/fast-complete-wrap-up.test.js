@@ -6,6 +6,8 @@ import {
   exclusionQuoteHref,
   isRodentInspectionVisit,
   isVisit1RodentTrapping,
+  onceDrySide,
+  reentryShown,
   previewRecheckWanted,
   reentrySeedsFrom,
   reviewTimeMissingProblem,
@@ -16,7 +18,7 @@ import {
   wrapUpFooterStatus,
 } from './fast-complete-wrap-up';
 
-const base = { sendSms: true, includePayLink: true, willInvoice: false, willReview: true, reviewTiming: 'auto', reviewCustomAt: '', adjusted: '', ext: null, int: null, seeds: null };
+const base = { sendSms: true, willReview: true, reviewTiming: 'auto', reviewCustomAt: '', adjusted: '', ext: null, int: null, seeds: null };
 
 describe('the Wrap-up body fragment', () => {
   test('untouched it is the four customer-text flags', () => {
@@ -34,29 +36,16 @@ describe('the Wrap-up body fragment', () => {
     expect(wrapUpFields({ ...base, omitAutoTiming: true, reviewTiming: 'tomorrow_8' })).toMatchObject({ reviewTiming: 'tomorrow_8', reviewDelayMinutes: 0 });
   });
 
-  test('the pay link posts its choice only while the visit invoices and the text is on', () => {
-    expect(wrapUpFields({ ...base, includePayLink: false }).includePayLink).toBe(true);
-    expect(wrapUpFields({ ...base, includePayLink: false, willInvoice: true }).includePayLink).toBe(false);
-    expect(wrapUpFields({ ...base, includePayLink: false, willInvoice: true, sendSms: false }).includePayLink).toBe(true);
-  });
-
   test('a re-service sheet marks its review ask (wrapUpReviewAsk) only beside requestReview true', () => {
     expect(wrapUpFields({ ...base, reviewMarker: true })).toMatchObject({ requestReview: true, wrapUpReviewAsk: true });
     expect(wrapUpFields({ ...base, reviewMarker: true, willReview: false })).not.toHaveProperty('wrapUpReviewAsk');
     expect(wrapUpFields({ ...base })).not.toHaveProperty('wrapUpReviewAsk');
   });
 
-  test('a sheet whose text carries no pay link (a pest re-service) posts false whatever the choice', () => {
+  test('a sheet whose text carries no pay link (a pest re-service) posts false; every other posts true', () => {
     expect(wrapUpFields({ ...base, noPayLink: true }).includePayLink).toBe(false);
-    expect(wrapUpFields({ ...base, noPayLink: true, willInvoice: true, includePayLink: true }).includePayLink).toBe(false);
     expect(wrapUpFields({ ...base, noPayLink: true, sendSms: false }).includePayLink).toBe(false);
     expect(wrapUpFields({ ...base, noPayLink: false, sendSms: false }).includePayLink).toBe(true);
-  });
-
-  test('a typed next-visit note posts beside the id of the visit shown; blank or untouched posts neither', () => {
-    expect(wrapUpFields({ ...base, nextVisitNote: '  Gate code changed ', nextVisit: { id: 'v2' } })).toMatchObject({ nextVisitAdjustmentNote: 'Gate code changed', nextVisitId: 'v2' });
-    expect(wrapUpFields({ ...base, nextVisitNote: 'Gate code changed' })).not.toHaveProperty('nextVisitId');
-    expect(wrapUpFields({ ...base, nextVisitNote: '   ', nextVisit: { id: 'v2' } })).toEqual(wrapUpFields(base));
   });
 });
 
@@ -159,7 +148,7 @@ describe('wrapUpFooterStatus', () => {
   const mk = (view = {}) => ({
     enabled: true,
     view: {
-      choice: { sendSms: true, includePayLink: true, requestReview: true, spotFlag: null },
+      choice: { sendSms: true, requestReview: true, spotFlag: null },
       willReview: true,
       suppression: null,
       willInvoice: false,
@@ -177,7 +166,7 @@ describe('wrapUpFooterStatus', () => {
 
   test('flags manual OFF toggles as warnings without false-warning suppressed reviews', () => {
     expect(wrapUpFooterStatus(mk({
-      choice: { sendSms: false, includePayLink: true, requestReview: false, spotFlag: null },
+      choice: { sendSms: false, requestReview: false, spotFlag: null },
       willReview: false,
     })).warnings).toEqual(['Completion text is OFF', 'Review ask is OFF']);
 
@@ -186,18 +175,28 @@ describe('wrapUpFooterStatus', () => {
       willReview: false,
       suppression: 'already_reviewed',
     })).warnings).toEqual([]);
-
-    // Invoicing visit with pay link unchecked warns
-    expect(wrapUpFooterStatus(mk({
-      willInvoice: true,
-      choice: { sendSms: true, includePayLink: false, requestReview: true, spotFlag: null },
-    })).warnings).toEqual(['Pay link is OFF']);
   });
 
   test('surfaces selected estimate, queued follow-ups, and custom review notes', () => {
     expect(wrapUpFooterStatus(mk({
-      choice: { sendSms: true, includePayLink: true, requestReview: true, spotFlag: { serviceKey: 'lawn_care' } },
+      choice: { sendSms: true, requestReview: true, spotFlag: { serviceKey: 'lawn_care' } },
       composer: { reviewCustomNote: 'Swept webs', reviewDelayDays: '', reviewChannel: '', reviewFollowupCount: '', followups: [{ id: 'f1', delayDays: '7', text: 'Checking in.' }] },
     })).notes).toEqual(['Estimate: Lawn Care', '1 follow-up text queued', 'Custom review text']);
   });
+});
+
+test('a side is once dry from the labels only while nobody set its minutes', () => {
+  const seeds = { exteriorMinutes: 30, interiorMinutes: 120, labelTime: 'Once dry' };
+  expect([null, 30, 45].map((ext) => onceDrySide(seeds, ext, 30))).toEqual([true, true, false]);
+  expect(onceDrySide({ ...seeds, labelTime: '30 minutes' }, 30, 30)).toBe(false);
+  expect(onceDrySide(null, null, undefined)).toBe(false);
+});
+
+test('the Re-entry box shows only when a side has a wait to say or set', () => {
+  const seeds = { exteriorMinutes: 30, interiorMinutes: 120, labelTime: 'Once dry' };
+  expect(reentryShown(seeds, 30, 120)).toBe(false);
+  expect(reentryShown(seeds, 30, 135)).toBe(true);
+  expect(reentryShown({ ...seeds, labelTime: '30 minutes' }, 30, 120)).toBe(true);
+  expect(reentryShown({ exteriorMinutes: 0, interiorMinutes: 0 }, 0, 0)).toBe(false);
+  expect(reentryShown(null, null, null)).toBe(false);
 });

@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useState } from "react";
 import { ActionFeedback, Card, CardHeader, CardTitle, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../components/ui";
+import { requestReason } from "../../lib/requestReason";
 
 // Territories read-out (owner 2026-10-30, Waves Territory Map build 3): stops a week per
 // technician and area, booked over the next 4 weeks and done over the last 4, so the re-cut
@@ -31,7 +32,7 @@ export default function TerritoryReadoutCard() {
       headers: { Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}` },
     })
       .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if (!r.ok) throw new Error(requestReason("", r.status));
         return r.json();
       })
       .then((body) => { if (live) setData(body); })

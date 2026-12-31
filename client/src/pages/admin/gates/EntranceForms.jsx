@@ -2,7 +2,7 @@
 // Every entrance of a neighborhood with its boxes, or only a new one's, and one Save for all of them.
 import { useEffect, useState } from 'react';
 import { FormCard } from '../../../components/staffDocuments/FormParts';
-import { ActionFeedback, Button, Checkbox, Field, Input, Select, Textarea } from '../../../components/ui';
+import { ActionFeedback, Button, Field, Input, Select, SwitchRow, Textarea } from '../../../components/ui';
 import { adminFetch } from '../../../utils/admin-fetch';
 import { KINDS, bodyOf, formOf, gatesPath, isChanged, mapHref, ownBodyOf, reason } from './gateWords';
 
@@ -98,7 +98,7 @@ export default function EntranceForms({ hood: { id, entries: all }, own = false,
   });
 
   // Its empty Name would hold back Save for the others.
-  const dropNew = async () => { if (!added || await ask('Drop the new entrance?', { confirmLabel: 'Drop' })) setDraft(NEW); };
+  const dropNew = async () => { if (!added || await ask('Discard the new entrance?', { confirmLabel: 'Discard' })) setDraft(NEW); };
 
   const failure = (key) => state.failed === key && <ActionFeedback error>{state.why}</ActionFeedback>;
   return (
@@ -117,7 +117,7 @@ export default function EntranceForms({ hood: { id, entries: all }, own = false,
         {drafts[NEW] ? (
           <FormCard title="New entrance">
             <EntranceFields own={own} form={drafts[NEW]} onChange={(form) => setDraft(NEW, form)} />
-            <Checkbox id="entrance-unconfirmed" label="I have not seen this work" checked={drafts[NEW].unconfirmed} onChange={(event) => setDraft(NEW, { ...drafts[NEW], unconfirmed: event.target.checked })} />
+            <SwitchRow label="I have not seen this work" checked={drafts[NEW].unconfirmed} onChange={(unconfirmed) => setDraft(NEW, { ...drafts[NEW], unconfirmed })} />
             {!adding && <div><Button variant="ghost" aria-label="Cancel new entrance" onClick={dropNew}>Cancel</Button></div>}
           </FormCard>
         ) : <Button className="w-full" onClick={() => setDraft(NEW, start)}>Add</Button>}

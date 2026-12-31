@@ -16,7 +16,6 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
-  'components/ConsultationOutcomeSheet.jsx',
   'components/admin/KnowledgeGapPrompt.jsx',
   'components/admin/PestProductionDiagnosticsPanel.jsx',
   'components/admin/PriceMatchDraft.jsx',
@@ -180,7 +179,6 @@ const MIGRATED_ADMIN_FILES = [
   'components/techRewards/ScoreboardGame.jsx',
   'components/techRewards/YearStatement.jsx',
   'components/techRewards/Scoreboard.jsx',
-  'components/techRewards/TechLeanScoreboardCards.jsx',
   'pages/admin/ScoreboardPage.jsx',
   'pages/admin/scoreboard/Earnings.jsx',
   'pages/admin/scoreboard/Overview.jsx',

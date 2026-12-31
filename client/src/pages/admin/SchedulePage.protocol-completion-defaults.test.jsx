@@ -107,6 +107,17 @@ it('names a product picked in Diagnose that is not on the form, and keeps the ca
   expect(screen.getAllByText(/Alpine WSG/).length).toBeGreaterThan(0);
 });
 
+// A one-time lawn visit is a typed form: it loads no lawn plan and no protocol list, so the line comes with this read.
+it.each([['bahia', 1], ['st_augustine', 0]])('a one-time lawn visit on %s says what stays off Bahia beside Celsius: %s', async (grassType, times) => {
+  const service = cockroachService({ serviceType: 'Lawn Fungicide Treatment', completionProfile: { serviceKey: 'lawn_fungicide', findingsType: 'lawn_fungicide', requiresProducts: true }, findingsSchema: { type: 'lawn_fungicide', fields: [] } });
+  const celsius = { id: 'cel', name: 'Celsius WG', category: 'Herbicide', rate_unit: 'oz' };
+  stubFetchWithImmediateDefaults({ ...cockroachDefaultsResponse, serviceId: service.id, grassType, products: [celsius] });
+  render(<CompletionPanel service={service} products={[celsius]} onClose={() => {}} onSubmit={vi.fn()} />);
+  await screen.findAllByText('Celsius WG');
+  expect(screen.queryAllByText('Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.')).toHaveLength(times);
+  expect(fetch.mock.calls.some(([url]) => /completion-actions|treatment-plans/.test(String(url)))).toBe(false);
+});
+
 it('a re-service booked for a named pest opens on that card, never the house mix', async () => {
   const service = cockroachService({ serviceType: 'Pest Control Re-Service', isCallback: true, completionProfile: { serviceKey: 'pest_re_service' }, findingsSchema: null });
   const catalog = [{ id: 'on', name: 'Onslaught Fastcap', category: 'Insecticide' }, { id: 'tau', name: 'Taurus SC', category: 'Insecticide' }, { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'Insecticide' }];
@@ -401,7 +412,7 @@ it('a report restored over card actions on a no-card visit is cleared: the recor
   // The no-card answer lands before the Restore tap.
   expect(await screen.findByText(NO_CARD_NOTE)).toBeTruthy();
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
-  expect(await screen.findByText(/the draft\s+was cleared/)).toBeTruthy();
+  expect(await screen.findByText(/The draft\s+was cleared/)).toBeTruthy();
 });
 
 it('an older draft with no seeded copy keeps its house-mix rows on a no-card visit: nothing proves them untouched', async () => {
@@ -581,7 +592,7 @@ it('a restored pre-retirement draft with Next steps chips drops its stale genera
     );
   });
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
-  await waitFor(() => expect(screen.getByText(/the draft\s+was cleared/)).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(/The draft\s+was cleared/)).toBeTruthy());
 });
 
 it('a chips-only pre-retirement draft restored after its profile went untyped drops its stale generated report (Codex r2 #5116)', async () => {
@@ -613,7 +624,7 @@ it('a chips-only pre-retirement draft restored after its profile went untyped dr
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
   expect(await screen.findByRole('dialog', { name: 'Confirmation' })).toBeTruthy();
   await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'OK' })); });
-  await waitFor(() => expect(screen.getByText(/the draft\s+was cleared/)).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(/The draft\s+was cleared/)).toBeTruthy());
 });
 
 it('a removed companion whose saved draft held only retired chips still drops the stale generated report (pre-push audit #5116)', async () => {
@@ -641,7 +652,7 @@ it('a removed companion whose saved draft held only retired chips still drops th
     );
   });
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
-  await waitFor(() => expect(screen.getByText(/the draft\s+was cleared/)).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(/The draft\s+was cleared/)).toBeTruthy());
 });
 
 it('clears the seeded rows on customer_declined, then reseeds once the outcome returns to completed (pre-push audit P1, PR #5049 r1)', async () => {

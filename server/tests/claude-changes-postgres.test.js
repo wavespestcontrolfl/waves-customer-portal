@@ -45,6 +45,7 @@ suite('a change Claude asks for', () => {
     app.use(express.json());
     app.use('/api/mcp-admin', mcpAdmin);
     app.use('/api/admin/claude-access', require('../routes/admin-claude-access'));
+    app.use('/api/admin/agents', require('../routes/admin-agents'));
     app.use('/api/admin/equipment', require('../routes/admin-equipment'));
     app.use(IB, require('../middleware/admin-auth').adminAuthenticate, require('../routes/admin-intelligence-bar'));
     server = await new Promise((resolve) => { const running = app.listen(0, '127.0.0.1', () => resolve(running)); });
@@ -56,8 +57,9 @@ suite('a change Claude asks for', () => {
     await db('ib_pending_actions').where({ requested_by: owner }).del();
     await db('ib_tasks').where({ actor_id: owner }).del();
     await db('claude_access').where({ technician_id: owner }).del();
+    await db('claude_access_keys').where({ technician_id: owner }).del();
     await db('customers').where({ id: customer }).update({ city: 'Venice' });
-    key = (await send('POST', '/api/admin/claude-access/key', staff())).body.key;
+    key = (await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Test place' })).body.key;
   });
   afterAll(async () => {
     if (server) await new Promise((resolve) => { server.close(resolve); });
@@ -99,7 +101,7 @@ suite('a change Claude asks for', () => {
   test('one bell rings for each new request and closes itself only when the last one is decided', async () => {
     await rename();
     const [first] = await bells();
-    expect(first).toMatchObject({ link: '/admin/approvals', read_at: null, done_at: null, metadata: { ownerOnly: true } });
+    expect(first).toMatchObject({ link: '/admin/agents?tab=needs-you', read_at: null, done_at: null, metadata: { ownerOnly: true } });
     await db('notifications').where({ id: first.id }).update({ read_at: new Date() });
     await rename('Osprey');
     expect(await bells()).toEqual([expect.objectContaining({ id: first.id, read_at: null, done_at: null })]);
@@ -196,7 +198,7 @@ suite('a change Claude asks for', () => {
     expect(names).not.toContain('suggest_change');
     expect(await rename()).toEqual({ error: 'unknown tool: suggest_change' });
     expect((await rpc('initialize', {})).instructions).toContain('look-ups only');
-    expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access.changes).toBe(false);
+    expect((await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Second place' })).body.access.changes).toBe(false);
     expect((await access({ changes: 'yes' })).status).toBe(400);
     expect((await access({ asksFirst: 'no' })).status).toBe(400);
     expect((await access({})).body.asksFirst).toBe(true);
@@ -224,6 +226,160 @@ suite('a change Claude asks for', () => {
     expect(found.changes.map((row) => row.change)).toContain('move_stops_to_day');
     expect(found.changes[0].input_schema.type).toBe('object');
     expect(found.every_change).toEqual(expect.arrayContaining(['send_sms', 'reschedule_appointment', 'adjust_stock']));
+  });
+
+  describe('a lead status', () => {
+    const lead = crypto.randomUUID();
+    const quote = crypto.randomUUID();
+    const hourAgo = new Date(Date.now() - 3600000);
+    const stage = async () => (await db('leads').where({ id: lead }).first('status')).status;
+    const move = (to, more = {}) => use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: to, ...more }, why: 'Fix the stage' });
+    const quoteIs = (stamps) => db('estimates').where({ id: quote }).update({ sent_at: null, viewed_at: null, ...stamps });
+    beforeAll(() => db('estimates').insert({ id: quote, customer_name: 'Fixture Lead', customer_phone: '+12025550123', token: crypto.randomUUID(), status: 'sent' }));
+    beforeEach(async () => {
+      await db('lead_activities').where({ lead_id: lead }).del();
+      await db('leads').where({ id: lead }).del();
+      await db('leads').insert({ id: lead, first_name: 'Fixture', last_name: 'Lead', phone: '+12025550123', status: 'contacted', estimate_id: quote });
+    });
+    afterAll(async () => { await db('leads').where({ id: lead }).del(); await db('estimates').where({ id: quote }).del(); });
+
+    test('its own quote proves changes at once, with its history line and no card', async () => {
+      await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+      expect((await move('estimate_viewed')).data).toMatchObject({ changed: true });
+      expect(await stage()).toBe('estimate_viewed');
+      expect(await waiting()).toEqual([]);
+      expect(await db('lead_activities').where({ lead_id: lead, activity_type: 'status_change' })).toHaveLength(1);
+    });
+
+    test.each([
+      ['a quote nobody opened', { sent_at: hourAgo }, 'estimate_viewed', {}],
+      ['a quote that never went out', {}, 'estimate_sent', {}],
+      ['won', { sent_at: hourAgo, viewed_at: hourAgo }, 'won', {}],
+      ['lost', { sent_at: hourAgo, viewed_at: hourAgo }, 'lost', { lost_reason: 'price' }],
+      ['words added to the record', { sent_at: hourAgo, viewed_at: hourAgo }, 'estimate_viewed', { notes: 'Called twice' }],
+    ])('%s still waits for the owner', async (_what, stamps, to, more) => {
+      await quoteIs(stamps);
+      expect((await move(to, more)).data).toMatchObject({ waiting_for_owner: true });
+      expect(await stage()).toBe('contacted');
+      expect(await waiting()).toHaveLength(1);
+    });
+
+    test.each([
+      ['is won', { status: 'won' }, 'won'],
+      ['gets another quote', { estimate_id: null }, 'contacted'],
+    ])('a lead that %s just after its proof was read is not changed: it asks', async (_what, moved, stays) => {
+      await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+      const bar = require('../routes/admin-intelligence-bar');
+      const propose = bar.proposeForClaude;
+      const spy = jest.spyOn(bar, 'proposeForClaude').mockImplementationOnce(async (...args) => {
+        await db('leads').where({ id: lead }).update(moved);
+        return propose(...args);
+      });
+      const { data } = await move('estimate_viewed');
+      spy.mockRestore();
+      expect(data).toMatchObject({ waiting_for_owner: true });
+      expect(await stage()).toBe(stays);
+      expect(await waiting()).toHaveLength(1);
+      expect(await db('lead_activities').where({ lead_id: lead, activity_type: 'status_change' })).toEqual([]);
+    });
+
+    test('never moves back, and the row says the status now and the one asked for', async () => {
+      await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+      await db('leads').where({ id: lead }).update({ status: 'estimate_viewed' });
+      expect((await move('estimate_sent')).data).toMatchObject({ waiting_for_owner: true });
+      expect(await stage()).toBe('estimate_viewed');
+      const [item] = await waiting();
+      expect(item).toMatchObject({ title: "Change Fixture Lead's lead status", fact: 'Quote opened → Quote sent' });
+      expect(item.card.contract.plain.lines).toBeUndefined();
+    });
+  });
+
+  describe('a check a chat promised', () => {
+    const list = (as = staff()) => send('GET', '/api/admin/agents/checks', as);
+    const soon = () => new Date(Date.now() + 3600000).toISOString();
+    const promise = async (more = {}) => (await use('promise_check', { what: 'Did the route save?', due_at: soon(), chat: 'Route chat', ...more })).data;
+    const goLate = (id) => db('agent_checks').where({ id }).update({ due_at: new Date(Date.now() - 2 * 3600000) });
+    const done = (id, as = staff()) => send('POST', `/api/admin/agents/checks/${id}/done`, as);
+    const answer = (id, needsYou, words = 'Yes, it saved.') => use('answer_check', { id, answer: words, needs_you: needsYou });
+    const ids = (rows) => rows.map((row) => row.id);
+    beforeEach(() => db('agent_checks').where({ technician_id: owner }).del());
+
+    test('waits, then shows its answer, with no bell when nothing is needed', async () => {
+      const { id } = await promise({ chat_link: 'https://claude.ai/code/session_1' });
+      expect((await list()).body).toMatchObject({ needsYou: [], waiting: [{ id, what: 'Did the route save?', chat: 'Route chat' }], answered: [] });
+      expect((await answer(id, false)).data.saved).toBe(true);
+      expect((await list()).body).toMatchObject({ needsYou: [], waiting: [], answered: [{ id, answer: 'Yes, it saved.' }] });
+      expect((await bells()).filter((bell) => !bell.done_at)).toEqual([]);
+    });
+
+    test('an answer that needs the owner rings, and Done closes the bell only when no change waits', async () => {
+      const { id } = await promise();
+      await answer(id, true, 'It did not save. Pick a day.');
+      expect(ids((await list()).body.needsYou)).toEqual([id]);
+      await rename();
+      await confirm((await waiting())[0].card);
+      expect((await bells())[0].done_at).toBeNull();
+      expect((await done(id)).status).toBe(200);
+      expect((await bells())[0].done_at).not.toBeNull();
+      expect((await list()).body).toMatchObject({ needsYou: [], answered: [{ id }] });
+      expect((await done(id)).status).toBe(404);
+    });
+
+    test('with no answer an hour past its time it waits on the owner and is in the morning email; a late answer clears both', async () => {
+      const { id } = await promise();
+      await db('agent_checks').where({ id }).update({ due_at: new Date(Date.now() - 1800000) });
+      expect(ids((await list()).body.waiting)).toEqual([id]);
+      await goLate(id);
+      expect(ids((await list()).body.needsYou)).toEqual([id]);
+      const mail = () => require('../services/agent-checks').lateSection(db, new Date());
+      expect(await mail()).toMatchObject({ lines: ['Did the route save? (Route chat)'], need: 'missed' });
+      await done(id);
+      expect(await mail()).toBeNull();
+      await answer(id, false);
+      expect((await list()).body).toMatchObject({ needsYou: [], answered: [{ id }] });
+    });
+
+    test('only the owner reads or closes them, and the key cannot', async () => {
+      const { id } = await promise();
+      expect((await list(staff(other))).status).toBe(403);
+      expect((await done(id, staff(other))).status).toBe(403);
+      expect((await list(key)).status).toBe(401);
+    });
+
+    test('a time with no offset or in the past, another site\'s link and an unknown id are refused', async () => {
+      const refused = (more) => use('promise_check', { what: 'Q', due_at: soon(), chat: 'C', ...more });
+      for (const more of [{ due_at: '2027-01-05T06:45' }, { due_at: '2020-01-05T06:45:00Z' }, { chat_link: 'https://example.com/a' }, { what: ' ' }]) expect((await refused(more)).code).toBe('invalid_input');
+      expect((await answer(crypto.randomUUID(), false)).code).toBe('not_found');
+      expect((await list()).body.waiting).toEqual([]);
+    });
+  });
+
+  test('a fix a chat suggests rings the owner; only his tap approves it, once, and then the chat can say it shipped', async () => {
+    const commit = 'c'.repeat(40);
+    const [{ id }] = await db('ai_fix_proposals').insert({ area: 'calls', surface: 'call_records', failure_mode: `synthetic_${owner.slice(0, 8)}`, fix_kind: 'tool', evidence_count: 5, evidence_cutoff_at: new Date(), proposal: 'Sample' }).returning('id');
+    const tool = async (name, args) => { const said = await use(name, args); return said.data || said; };
+    const open = async () => ((await bells())[0].done_at ? 'closed' : 'open');
+    const board = async (as = staff()) => send('GET', '/api/admin/agents/board', as);
+    const approve = (as = staff()) => send('POST', '/api/admin/agents/board/answer', as, { key: `fix:${id}:${commit}`, answer: 'yes' });
+    const said = async () => (await tool('list_fixes', {})).fixes.find((fix) => fix.id === id)?.owner_answer;
+    try {
+      expect(await tool('suggest_fix', { id, title: 'Stop making a second lead?', from: 'A new lead for every call', to: 'One lead', tested: 5, right: 5, pr_number: 12, commit })).toMatchObject({ saved: true });
+      expect((await board()).body.fixes).toEqual([expect.objectContaining({ key: `fix:${id}:${commit}`, title: 'Stop making a second lead?' })]);
+      expect(await open()).toBe('open');
+      expect([(await approve(key)).status, (await approve(staff(other))).status, (await board(staff(other))).status]).toEqual([401, 403, 403]);
+      const byScreen = await tool('make_screen_change', { method: 'POST', endpoint: '/admin/agents/board/answer', body: { key: `fix:${id}:${commit}`, answer: 'yes' }, why: 'Approve it' });
+      expect(byScreen.error).toBeTruthy();
+      expect(await tool('fix_shipped', { id })).toMatchObject({ code: 'not_found' });
+      expect(await said()).toBeNull();
+      const taps = await Promise.all([approve(), approve()]);
+      expect(taps.map(({ status }) => status).sort()).toEqual([200, 404]);
+      expect(await said()).toBe('yes');
+      expect(await open()).toBe('closed');
+      expect(await tool('fix_shipped', { id })).toEqual({ saved: true });
+      expect(await said()).toBeUndefined();
+    } finally {
+      await db('ai_fix_proposals').where({ id }).del();
+    }
   });
 
   describe('a staff document', () => {
@@ -269,6 +425,111 @@ suite('a change Claude asks for', () => {
       await db('document_template_versions').insert({ template_id: paper, version_number: 2, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
       await confirm(item.card);
       expect(await versions()).toHaveLength(2);
+    });
+
+    describe('issuing the draft', () => {
+      const day = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+      const ready = { owner_role: 'Owner', review_on: day(60), citations: [], fields: [] };
+      const issue = (tool = 'suggest_change') => use(tool, { change: 'issue_staff_document', input: { document: title }, why: 'Issue the new score wording' });
+      const save = async (metadata = ready, body = '## Score {#score}\n\nTruck care is 15%.\n\n## Phones {#phones}\n\nHands free. Hands free.') => {
+        const [{ last }] = await db('document_template_versions').where({ template_id: paper }).max('version_number as last');
+        await db('document_template_versions').insert({ template_id: paper, version_number: last + 1, title, body, staff_metadata: JSON.stringify(metadata) });
+      };
+      const inForce = async () => (await versions()).filter((row) => row.published_at).map((row) => row.version_number);
+      // An issued version refuses to be deleted, so the made-up ones go with its guard off, in this transaction only.
+      afterEach(() => db.transaction(async (trx) => {
+        await trx.raw("SET LOCAL session_replication_role = 'replica'");
+        await trx('document_template_versions').where({ template_id: paper }).del();
+      }));
+
+      test('the card shows the words that change, and the owner\'s tap puts them in force', async () => {
+        await save();
+        expect((await issue()).data).toMatchObject({ waiting_for_owner: true });
+        expect(await inForce()).toEqual([1]);
+        const [item] = await waiting();
+        const card = JSON.stringify(item.card.contract.plain);
+        expect(card).toEqual(expect.stringMatching(/The limit is 79\..*Truck care is 15%\..*has not signed this one.*cannot be taken back/));
+        expect(card).not.toContain('Hands free');
+        expect((await confirm(item.card)).status).toBe(200);
+        expect(await inForce()).toEqual([1, 2]);
+        expect((await use('read_staff_document', { document: title })).data).toMatchObject({ version: 2, waiting_draft: false });
+      });
+
+      const cardFor = async (before, after) => {
+        const at = new Date();
+        const documents = require('../services/staff-documents');
+        await db('document_template_versions').where({ template_id: paper }).del();
+        const insert = async (number, body) => (await db('document_template_versions').insert({ template_id: paper, version_number: number, title, body, staff_metadata: JSON.stringify(ready) }).returning('id'))[0].id;
+        const first = await insert(1, before);
+        const { preview_hash: seen } = await documents.preview(paper, first, at, { id: owner, role: 'admin' });
+        await documents.publish(paper, first, at, seen, { id: owner, role: 'admin' });
+        await insert(2, after);
+        await issue();
+        const [item] = await waiting();
+        return item.card.contract.plain;
+      };
+
+      test('a rule that moves to another section, or is said once more, is on the card beside another change', async () => {
+        const plain = await cardFor('## Inside {#inside}\n\nAsk first.\n\nWear gloves.\n\n## Outside {#outside}\n\nKeep off the road.',
+          '## Inside {#inside}\n\nWear gloves.\n\nWear gloves.\n\n## Outside {#outside}\n\nKeep off the road.\n\nAsk first.\n\nPark in the shade.');
+        expect(plain.rows).toEqual([{ label: 'Taken out of Inside', value: 'Ask first.' }, { label: 'New in Inside', value: 'Wear gloves.' },
+          { label: 'New in Outside', value: 'Ask first.' }, { label: '', value: 'Park in the shade.' }]);
+        expect(plain.lines).toEqual(['Anyone who signed the old version has not signed this one.', 'It is in force at once. It cannot be taken back, only replaced.']);
+      });
+
+      test('a rule taken out from under another one is on the card, with what it was under', async () => {
+        const plain = await cardFor('## Gear {#gear}\n\n- For drivers\n  - Wear gloves.\n  - Wear boots.', '## Gear {#gear}\n\n- For drivers\n  - Wear boots.\n- Wear gloves.');
+        expect(plain.rows).toEqual([{ label: 'Taken out of Gear', value: 'For drivers > Wear gloves.' }, { label: 'New in Gear', value: 'Wear gloves.' }]);
+      });
+
+      test('one changed line in a very long section makes a card, and thousands make none', async () => {
+        const long = (word, count) => Array.from({ length: 4000 }, (_, i) => `- ${i < count ? word : 'Rule'} ${i}`).join('\n');
+        const plain = await cardFor(`## Long {#long}\n\n${long('Old', 1)}`, `## Long {#long}\n\n${long('New', 1)}`);
+        expect(plain.rows).toEqual([{ label: 'Taken out of Long', value: 'Old 0' }, { label: 'New in Long', value: 'New 0' }]);
+        await save(ready, `## Long {#long}\n\n${long('Other', 4000)}`);
+        expect(JSON.stringify(await issue())).toContain('Too much changed');
+      });
+
+      test('a shared policy value is shown as the words staff read, not as its code', async () => {
+        const values = { pay_frequency: 'weekly', pay_schedule: 'Fridays, made up', pto_accrual: [{ after_years: 0, hours_per_year: 40 }], paid_holidays: [], unpaid_holidays: [], equipment_deduction_terms: 'Made up terms.' };
+        const [policy] = await db('policy_values').insert({ revision: 900000 + Math.floor(Math.random() * 90000), values: JSON.stringify(values), effective_at: new Date(Date.now() - 1000), content_hash: 'a'.repeat(64), approved_by: owner }).returning('id');
+        try {
+          const plain = await cardFor('## Pay {#pay}\n\n{{policy.pay_schedule}}', '## Pay {#pay}\n\nMondays, made up');
+          expect(plain.rows).toEqual([{ label: 'Taken out of Pay', value: 'Fridays, made up' }, { label: 'New in Pay', value: 'Mondays, made up' }]);
+        } finally {
+          await db.transaction(async (trx) => {
+            await trx.raw("SET LOCAL session_replication_role = 'replica'");
+            await trx('policy_values').where({ id: policy.id }).del();
+          });
+        }
+      });
+
+      test('a draft saved after the card was made is not issued by it', async () => {
+        await save();
+        await issue();
+        const [item] = await waiting();
+        await save(ready, '## Score {#score}\n\nSomething nobody read.');
+        await confirm(item.card);
+        expect(await inForce()).toEqual([1]);
+      });
+
+      test('with no draft, or one that is not ready, there is no card', async () => {
+        expect(JSON.stringify(await issue())).toContain('No draft of that document is waiting');
+        await save({ owner_role: null, review_on: null, citations: [], fields: [] });
+        expect(JSON.stringify(await issue())).toContain('next-review date');
+        expect(await waiting()).toEqual([]);
+        expect(await inForce()).toEqual([1]);
+      });
+
+      test('with "Ask me first" off it is issued at once, unless Staff is off', async () => {
+        await save();
+        await access({ asksFirst: false, areasOff: ['staff'] });
+        expect(JSON.stringify(await issue('make_change'))).toContain('area_off');
+        expect(await inForce()).toEqual([1]);
+        await access({ areasOff: [] });
+        expect((await issue('make_change')).data).toMatchObject({ changed: true });
+        expect(await inForce()).toEqual([1, 2]);
+      });
     });
   });
 
@@ -319,7 +580,7 @@ suite('a change Claude asks for', () => {
     test('"Make changes" off takes this away too, and a new key keeps the choice', async () => {
       await access({ changes: false });
       expect(await make()).toEqual({ error: 'unknown tool: make_change' });
-      expect((await send('POST', '/api/admin/claude-access/key', staff())).body.access).toMatchObject({ changes: false, asksFirst: false });
+      expect((await send('POST', '/api/admin/claude-access/keys', staff(), { name: 'Second place' })).body.access).toMatchObject({ changes: false, asksFirst: false });
     });
 
     describe('on a screen with no named change', () => {

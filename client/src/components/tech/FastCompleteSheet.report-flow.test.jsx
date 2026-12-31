@@ -32,7 +32,7 @@ import { perimeterFeetOf, reportParts } from './FastCompleteReport';
 import { getFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { keepExtrasOpen } from './openExtrasInTests';
 
-const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer home?' })).getAllByRole('button')[0]);
 const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
 
 keepExtrasOpen();
@@ -106,8 +106,8 @@ const SERVICE = {
   reportFlow: true, traceEligible: true, lat: 27.4, lng: -82.5, technicianName: 'Adam',
 };
 
-async function openSheet(request, service = SERVICE) {
-  render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
+async function openSheet(request, service = SERVICE, { onCompleted = () => {} } = {}) {
+  render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={onCompleted} />);
   await screen.findByRole('button', { name: /^Taurus SC/ });
   sprayBothTanks();
   expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
@@ -568,6 +568,7 @@ describe('generate and read', () => {
     const request = makeRequest({
       context: {
         fastCompletePhase1: true,
+        wrapUp: true,
         contact: { phone: '9415550190', email: 'pat@example.invalid' },
         onSiteAt: new Date(Date.now() - 12 * 60000).toISOString(),
         customerMessages: {
@@ -605,7 +606,7 @@ describe('generate and read', () => {
     expect(screen.getByRole('link', { name: 'pat@example.invalid' }).getAttribute('href')).toBe('mailto:pat@example.invalid');
 
     // Screen-1 time-on-site clock uses visit.arrivedAt even when service.onSiteAt is absent.
-    expect(screen.getByLabelText(/Stop clock \d+ of 25 minute standard/)).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Time on-site' }).textContent).toBe('Time on-site12 min');
 
     // Recent customer texts/calls/emails surface right on Screen 1.
     expect(within(screen.getByRole('region', { name: 'Customer reported' })).getByText('Garage door')).toBeTruthy();
@@ -613,7 +614,7 @@ describe('generate and read', () => {
 
     // 4th customer option: Home — didn't speak with them.
     pickCustomer("Home — didn't speak with them");
-    expect(screen.getByRole('group', { name: 'Customer' }).textContent).toBe("CustomerHome, didn't speak with them");
+    expect(screen.getByRole('group', { name: 'Customer home?' }).textContent).toBe("Customer home?Home, didn't speak with them");
 
     // Search-only Tips shows zero quick-pick chips before typing; search pick shows full copy and auto-pairs linked Waves blog post.
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
@@ -769,7 +770,7 @@ describe('generate and read', () => {
 // and a sweep heard sends the full form's one protocol action, so the report's
 // spider section can read it. This replaces the 10-05 box.
 const SWEEP_LABEL = 'Swept eaves, window frames, door frames, and lanai';
-const sweepBox = () => screen.queryByRole('checkbox', { name: 'Swept eaves and webs' });
+const sweepBox = () => screen.queryByRole('switch', { name: 'Swept eaves and webs' });
 const SWEPT_FACTS = { ...FACTS, sweptEaves: true };
 
 // Owner 2026-10-09: no chip either. The tech says it in the note or it is not
@@ -785,7 +786,7 @@ describe('the swept eaves and webs, read from the note', () => {
       await generate();
       expect(sweepOn()).toBeNull();
       expect(sweepOff()).toBeNull();
-      expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+      expect(screen.queryAllByRole('switch')).toHaveLength(0);
       cleanup();
     }
   });
@@ -875,6 +876,8 @@ describe('complete and send', () => {
     });
     expect(body.products[0]).not.toHaveProperty('areaValue');
     expect(body.products[0]).not.toHaveProperty('applicationArea');
+    await screen.findByRole('button', { name: 'Tap to Pay on iPhone' });
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByRole('heading', { name: 'Service complete' })).toBeTruthy();
     expect(screen.queryByText(/report went to the customer/)).toBeNull(); // only what needs someone is said
     expect(screen.getByText('Bill: $95.00 due.')).toBeTruthy();
@@ -947,17 +950,29 @@ describe('complete and send', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Take payment now ($95.00)' }));
-    expect(opened).not.toHaveBeenCalled();
     expect(await screen.findByRole('button', { name: 'Tap to Pay on iPhone' })).toBeTruthy();
+    expect(opened).not.toHaveBeenCalled();
     // Escape closes only the payment sheet while keeping the completion summary open.
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('button', { name: 'Tap to Pay on iPhone' })).toBeNull();
     expect(screen.getByTestId('fast-complete-sent')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Take payment now ($95.00)' })).toBeTruthy();
+  });
+
+  test('the payment screen opens with the pay link texted too, and closing it moves on', async () => {
+    const response = { success: true, invoiceId: 'inv-1', invoiceTotal: 95, invoicePaymentActionRequired: true, completionSmsStatus: 'sent', completionSmsType: 'service_report_v1_with_invoice', invoiceStatus: 'sent' };
+    const onCompleted = vi.fn();
+    await openSheet(makeRequest({ complete: [response] }), SERVICE, { onCompleted });
+    await generate();
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
+    expect(await screen.findByRole('button', { name: 'Tap to Pay on iPhone' })).toBeTruthy();
+    expect(onCompleted).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: 'Tap to Pay on iPhone' })).toBeNull();
   });
 
   test.each([
-    ['the pay link went with the report', { completionSmsStatus: 'sent', completionSmsType: 'service_report_v1_with_invoice', invoiceStatus: 'sent' }],
     ['the bill is paid', { completionSmsStatus: 'sent', invoiceStatus: 'paid', invoiceTotal: 0 }],
     ['nothing is owed now', { completionSmsStatus: 'sent', invoicePaymentActionRequired: false }],
   ])('no pay-now offer when %s', async (_label, extra) => {
@@ -1190,16 +1205,16 @@ describe('complete and send', () => {
   });
 
   test('a product set to Perimeter spray by hand gets the optional trace step even when the note says spots', async () => {
-    const products = [...CATALOG, { id: 'gentrol', name: 'Gentrol IGR', category: 'Insecticide' }];
+    const products = [...CATALOG, { id: 'demand', name: 'Demand CS', category: 'Insecticide' }];
     await openSheet(makeRequest({ products }));
-    pickProduct(/^Gentrol IGR\b/);
-    const editor = screen.getByRole('group', { name: 'Gentrol IGR' });
+    pickProduct(/^Demand CS\b/);
+    const editor = screen.getByRole('group', { name: 'Demand CS' });
     fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: '1' } });
     await generate();
     expect(screen.getByRole('button', { name: 'Trace' })).toBeTruthy();
     // offered, never required (owner 2026-10-22)
-    expect(screen.queryByText('Trace where you sprayed: Gentrol IGR is a perimeter spray.')).toBeNull();
+    expect(screen.queryByText('Trace where you sprayed: Demand CS is a perimeter spray.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 
@@ -1219,23 +1234,23 @@ describe('complete and send', () => {
   });
 
   test('a way picked by hand for an added product stays when the note is read (codex r8)', async () => {
-    const products = [...CATALOG, { id: 'gentrol', name: 'Gentrol IGR', category: 'Insecticide' }];
+    const products = [...CATALOG, { id: 'demand', name: 'Demand CS', category: 'Insecticide' }];
     const request = makeRequest({
       products,
       facts: { ...FACTS, spray: 'perimeter' },
       trace: { enabled: true, treatmentZone: { linear_ft: 150, capture_mode: 'perimeter' } },
     });
     await openSheet(request);
-    pickProduct(/^Gentrol IGR\b/);
-    const editor = screen.getByRole('group', { name: 'Gentrol IGR' });
+    pickProduct(/^Demand CS\b/);
+    const editor = screen.getByRole('group', { name: 'Demand CS' });
     fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Spot treatment' }));
     fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: '1' } });
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const body = request.bodies('/complete')[0];
-    expect(body.products.find((product) => product.productId === 'gentrol')).toMatchObject({ applicationMethod: 'spot_treatment' });
-    expect(body.products.find((product) => product.productId === 'gentrol')).not.toHaveProperty('areaValue');
+    expect(body.products.find((product) => product.productId === 'demand')).toMatchObject({ applicationMethod: 'spot_treatment' });
+    expect(body.products.find((product) => product.productId === 'demand')).not.toHaveProperty('areaValue');
     expect(body.products.find((product) => product.productId === 'taurus')).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 150 });
   });
 
@@ -1755,7 +1770,7 @@ describe('a visit already invoiced from the payment flow', () => {
     expect(body).not.toHaveProperty('invoiceAlreadySent');
   }, 20000);
 
-  test('Next stop hands the completion response to the page, so admin Dispatch can stage the payment prompt', async () => {
+  test('the payment screen opens by itself; Next stop hands the completion response to the page', async () => {
     const response = { success: true, invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 80, invoicePaymentActionRequired: true };
     const onCompleted = vi.fn();
     const request = makeRequest({ complete: [response] });
@@ -1766,6 +1781,8 @@ describe('a visit already invoiced from the payment flow', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
+    await screen.findByRole('button', { name: 'Tap to Pay on iPhone' });
+    fireEvent.keyDown(document, { key: 'Escape' }); // the payment screen that opened by itself
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalledWith(response);
   }, 20000);

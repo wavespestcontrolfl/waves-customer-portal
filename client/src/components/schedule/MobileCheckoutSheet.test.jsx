@@ -178,7 +178,7 @@ describe('MobileCheckoutSheet attached-invoice preview', () => {
     expect(screen.queryByText(/Invoice on file/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Charging collects this invoice as-is/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Charge $115.00' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'No charge — complete from job' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'No charge. Complete from job' })).toBeDisabled();
   });
 
   it('suppresses the branch when the INVOICE itself is payer-billed', () => {
@@ -216,11 +216,11 @@ describe('MobileCheckoutSheet attached-invoice preview', () => {
         onClose={() => {}}
       />,
     );
-    const button = screen.getByRole('button', { name: 'Payment processing — nothing to collect' });
+    const button = screen.getByRole('button', { name: 'Payment processing. Nothing to collect' });
     expect(button).toBeDisabled();
     // The invoice context still shows, but no tender or edit affordances.
     expect(screen.getByText(/Invoice on file · WPC-2099-0001/)).toBeInTheDocument();
-    expect(screen.getByText(/already processing — do not collect again/)).toBeInTheDocument();
+    expect(screen.getByText(/already processing\. Do not collect again/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add Service' })).not.toBeInTheDocument();
   });
 });
@@ -413,7 +413,7 @@ describe('MobileCheckoutSheet unpriced-visit billingLane.prediction fallback', (
       />,
     );
     expect(screen.queryByRole('button', { name: /^Charge \$/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'No charge — complete from job' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'No charge. Complete from job' })).toBeDisabled();
   });
 
   // Codex pre-push P1 (round 13, Codex r11 finding): feeOnlyPerApplicationPreview
@@ -633,7 +633,7 @@ describe('MobileCheckoutSheet unpriced-visit billingLane.prediction fallback', (
       />,
     );
     expect(screen.queryByRole('button', { name: 'Charge $154.00' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Bills at completion — see the invoice or set a price' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Bills at completion. See the invoice or set a price' })).toBeDisabled();
     expect(screen.getByText(/Charge Now can.t collect invoice WPC-2099-0001 here/)).toBeInTheDocument();
   });
 
@@ -668,7 +668,7 @@ describe('MobileCheckoutSheet unpriced-visit billingLane.prediction fallback', (
         onClose={() => {}}
       />,
     );
-    expect(screen.queryByRole('button', { name: 'Bills at completion — see the invoice or set a price' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Bills at completion. See the invoice or set a price' })).not.toBeInTheDocument();
     // $214 invoice total, $60 prepaid credited once.
     expect(screen.getByRole('button', { name: 'Charge $154.00' })).toBeInTheDocument();
   });
@@ -779,7 +779,7 @@ describe('MobileCheckoutSheet priced-visit sibling review', () => {
         onClose={() => {}}
       />,
     );
-    expect(screen.getByRole('button', { name: /Today’s visits only — cannot charge/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Today’s visits only. Cannot charge/i })).toBeDisabled();
 
     cleanup();
     const todayEt = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });

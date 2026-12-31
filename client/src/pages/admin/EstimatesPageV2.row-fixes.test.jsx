@@ -197,7 +197,7 @@ it("turning invoice mode on asks first, then the list asks the server again and 
   await rowShown(container, "inv-1");
   const menu = await openMenu(container, "inv-1");
   expect(within(menu).getByRole("button", { name: "Send booking link" })).toBeInTheDocument();
-  fireEvent.click(within(menu).getByRole("button", { name: "Invoice mode: Off" }));
+  fireEvent.click(within(menu).getByRole("switch", { name: "Invoice mode" }));
   const reads = listReads();
   fireEvent.click(await screen.findByRole("button", { name: "Turn on invoice mode" }));
   await waitFor(() => expect(requests).toContainEqual({
@@ -206,9 +206,30 @@ it("turning invoice mode on asks first, then the list asks the server again and 
     body: { billByInvoice: true },
   }));
   await waitFor(() => expect(listReads()).toBeGreaterThan(reads));
-  const after = await openMenu(container, "inv-1");
-  await waitFor(() => expect(within(after).getByRole("button", { name: "Invoice mode: On" })).toBeInTheDocument());
+  // The menu stays open and its slider moves once the save is in.
+  const after = screen.getByRole("dialog", { name: "Actions" });
+  await waitFor(() => expect(within(after).getByRole("switch", { name: "Invoice mode" })).toBeChecked());
   expect(within(after).queryByRole("button", { name: "Send booking link" })).not.toBeInTheDocument();
+});
+
+it("1× Option slides once it is saved; a refused save leaves it off, closes the menu and says why", async () => {
+  listRows = [quote("one-1", "Option Customer", { status: "viewed", viewedAt: ago(DAY) })];
+  const { container } = renderPage(1440);
+  await rowShown(container, "one-1");
+  const serve = globalThis.fetch.getMockImplementation();
+  globalThis.fetch.mockImplementation(async (url, init = {}) =>
+    (init.method === "PATCH" ? response({ error: "Save refused" }, false) : serve(url, init)));
+  const option = (menu) => within(menu).getByRole("switch", { name: "1× Option" });
+  fireEvent.click(option(await openMenu(container, "one-1")));
+  expect(await screen.findByText("Failed to update one-time option: Save refused")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Actions" })).not.toBeInTheDocument());
+
+  globalThis.fetch.mockImplementation(serve);
+  const menu = await openMenu(container, "one-1");
+  expect(option(menu)).not.toBeChecked();
+  fireEvent.click(option(menu));
+  await waitFor(() => expect(option(menu)).toBeChecked());
+  expect(menu).toBeInTheDocument();
 });
 
 it("Archive asks in the in-app confirm: Cancel archives nothing, and a refused archive says why", async () => {

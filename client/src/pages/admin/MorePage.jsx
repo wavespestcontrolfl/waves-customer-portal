@@ -91,11 +91,10 @@ function MenuItemRow({ item }) {
 }
 
 function MenuDirectory({ role }) {
-  const ownerLogin = useOutletContext()?.user?.ownerLogin === true;
   const office = role === "admin";
   const scoreboard = useTechScoreboardAvailability(role === "technician").status === "ready";
   const estimates = useWalkupSetup(role === "technician")?.enabled === true;
-  const menu = getAdminMobileMenu(role, { flags: { owner_login: ownerLogin }, scoreboard, estimates });
+  const menu = getAdminMobileMenu(role, { scoreboard, estimates });
   return (
     <div className={office ? "office-menu" : undefined}>
       <UiSurface className={office ? "admin-waves-panel p-1.5" : "admin-waves-panel space-y-1 p-2.5"} density="comfortable">

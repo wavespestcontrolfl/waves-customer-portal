@@ -2,7 +2,8 @@
 // for a visit's Complete service sheet (PUT /admin/dispatch/:id/stations). The save is
 // immediate, not part of the completion: the note reader and the completion both work
 // from the stations on record, so a new station has to be on record first.
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDraftPart, useDraftSaved } from './useSheetDraft';
 
 const PIN_RADIUS = 0.035; // normalized against the image's short side, as every station pin
 const NO_EDITS = Object.freeze({ added: [], moves: {}, retired: [], image: null });
@@ -50,15 +51,37 @@ function foundStations({ places, map }, registry, edits) {
   return [found, usesPins ? { ...registry.image, ...map } : edits.image];
 }
 
+const editCount = (edits) => edits.added.length + Object.keys(edits.moves).length + edits.retired.length;
+// A found pin's picture is too big for a draft; the pin and its name come back without it.
+const keptEdits = (edits, roster) => (editCount(edits) ? { roster, edits: { ...edits, added: edits.added.map(({ picture: _picture, ...pin }) => pin) } } : undefined);
+
+// Pins not saved yet come back with the sheet's draft, once the stations have loaded and are still the ones they were placed on.
+// Answers the counter new pins take their keys from.
+function useKeptPins({ name, registry, edits, setEdits, setOpen }) {
+  const seqRef = useRef(0);
+  const roster = registry.stations.map((station) => station.id).join();
+  const kept = useDraftSaved(name);
+  const [waiting, setWaiting] = useState(Boolean(kept));
+  useEffect(() => {
+    if (!waiting || registry.state !== 'ready') return;
+    setWaiting(false);
+    if (roster !== kept.roster) return;
+    seqRef.current = Math.max(0, ...kept.edits.added.map((pin) => Number(pin.key.slice('new-'.length)))); // past every kept pin's key
+    setEdits(kept.edits);
+    setOpen(true);
+  }, [waiting, registry.state, roster, kept, setEdits, setOpen]);
+  useDraftPart(name, waiting ? kept : keptEdits(edits, roster));
+  return seqRef;
+}
+
 export default function useStationMapEdits({ serviceId, request, program, registry, onRosterChanged, onMoved }) {
   const [open, setOpen] = useState(false);
   const [edits, setEdits] = useState(NO_EDITS);
   const [retiring, setRetiring] = useState(null); // the station waiting on "Retire station 4?"
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const seqRef = useRef(0);
   const planned = registry.planned === true;
-
+  const seqRef = useKeptPins({ name: `stationMap:${program}`, registry, edits, setEdits, setOpen });
   const reset = useCallback((nextOpen) => {
     setEdits(NO_EDITS);
     setRetiring(null);
@@ -95,7 +118,7 @@ export default function useStationMapEdits({ serviceId, request, program, regist
     .map((station, i) => (planned ? { ...station, id: null, number: i + 1 } : station));
   const image = edits.image || registry.image;
   const unplaced = stations.filter((station) => !station.id && !station.shape);
-  const count = edits.added.length + Object.keys(edits.moves).length + edits.retired.length;
+  const count = editCount(edits);
   const save = async () => {
     if (!count || saving || unplaced.length) return false;
     setSaving(true);

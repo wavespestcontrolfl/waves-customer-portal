@@ -80,7 +80,7 @@ async function completeVisitInBrowser(page, ctx) {
   await stop.click();
   const dialog = page.getByRole('dialog', { name: 'Complete service' });
   await dialog.getByPlaceholder('What did you do on this visit?').fill('QA Tech #2 perimeter pest closeout');
-  await dialog.getByRole('checkbox', { name: 'Send completion SMS to customer' }).uncheck();
+  await dialog.getByRole('switch', { name: 'Send completion SMS to customer' }).uncheck();
 
   const completeRes = page.waitForResponse((res) => res.url().endsWith(`/api/admin/dispatch/${fixture.techTwoCloseoutAppointmentId}/complete`) && res.request().method() === 'POST');
   await dialog.getByRole('button', { name: /^Complete/ }).last().click();

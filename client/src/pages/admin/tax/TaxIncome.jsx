@@ -9,6 +9,7 @@ import { etDateString } from "../../../lib/timezone";
 import { formatCents } from "../accounting/api";
 import StatementView from "../accounting/StatementView";
 import { taxIncome } from "../accounting/statementModels";
+import { requestReason } from "../../../lib/requestReason";
 
 const PERIODS = [
   ["mtd", "This month"],
@@ -27,7 +28,7 @@ const METHODS = [
 async function readJson(path, options) {
   const response = await adminFetch(path, options);
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  if (!response.ok) throw new Error(requestReason(body.error, response.status, options?.method));
   return body;
 }
 
@@ -83,7 +84,7 @@ function DownloadPnl({ query, period }) {
     try {
       const response = await adminFetch(`/admin/tax/export/pnl${query}`);
       // Never save an error page as a .csv a CPA might open.
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!response.ok) throw new Error(requestReason("", response.status));
       const link = document.createElement("a");
       link.href = URL.createObjectURL(await response.blob());
       link.download = `waves-pnl-${period}-${etDateString()}.csv`;
@@ -113,7 +114,7 @@ function VehicleMethod({ vehicle, onSaved }) {
     setError("");
     try {
       const yes = await ask(
-        `Record your intended vehicle deduction method as "${label}"? This P&L always reports ACTUAL vehicle costs — the setting doesn't change the totals; if you choose standard mileage it just discloses the mileage figure to apply manually with your CPA (line 9 allows one method, not both).`,
+        `Record your intended vehicle deduction method as "${label}"? This P&L always reports ACTUAL vehicle costs. The setting doesn't change the totals; if you choose standard mileage it just discloses the mileage figure to apply manually with your CPA (line 9 allows one method, not both).`,
         { confirmLabel: "Save method" },
       );
       if (yes) {

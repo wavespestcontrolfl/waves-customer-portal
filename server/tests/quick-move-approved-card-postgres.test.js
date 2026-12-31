@@ -19,6 +19,7 @@ jest.mock('../services/weather-forecast', () => ({
 }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
 jest.setTimeout(120000);
@@ -78,7 +79,7 @@ postgres('quick_move is bound to the approved card (real Postgres)', () => {
     const id = randomUUID();
     await db('customers').insert({
       id, first_name: 'Quickzq', last_name: 'Movefixture', active: true, email: `${id}@example.invalid`, address_line1: '1 Example Way', city: 'Test City', zip: '00000',
-      phone: `+1941555${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`,
+      phone: testPhone(),
     });
     made.customers.push(id);
     return id;

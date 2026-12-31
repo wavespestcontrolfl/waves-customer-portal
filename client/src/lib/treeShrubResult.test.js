@@ -53,20 +53,18 @@ describe("large palm help", () => {
 });
 
 describe("offering both programs, 4 and 6 visits", () => {
-  const office = { form: { svcTs: true }, isAdminOperator: true, commercial: false, moves: ["", null], editMode: null };
+  const quote = { form: { svcTs: true }, commercial: false, editMode: null };
 
-  it("is for the office's own home quotes, not technicians, walk-ups, moves or commercial jobs", () => {
-    expect(offersBothShrubPrograms(office)).toBe(true);
-    expect(offersBothShrubPrograms({ ...office, form: {} })).toBe(undefined);
-    expect(offersBothShrubPrograms({ ...office, isAdminOperator: false })).toBe(undefined);
-    expect(offersBothShrubPrograms({ ...office, commercial: true })).toBe(undefined);
-    expect(offersBothShrubPrograms({ ...office, moves: ["", { estimateId: "est-1" }] })).toBe(undefined);
+  it("is for every new home quote, not commercial jobs", () => {
+    expect(offersBothShrubPrograms(quote)).toBe(true);
+    expect(offersBothShrubPrograms({ ...quote, form: {} })).toBe(undefined);
+    expect(offersBothShrubPrograms({ ...quote, commercial: true })).toBe(undefined);
   });
 
   it("leaves a quote that already went out with one program at one", () => {
     const sent = { status: "sent", inputs: { svcTs: true }, engineRequest: { options: {} } };
     expect(sentWithOneShrubProgram(sent)).toBe(true);
-    expect(offersBothShrubPrograms({ ...office, editMode: { oneShrubProgram: true } })).toBe(undefined);
+    expect(offersBothShrubPrograms({ ...quote, editMode: { oneShrubProgram: true } })).toBe(undefined);
     expect(sentWithOneShrubProgram({ ...sent, status: "draft" })).toBe(false);
     expect(sentWithOneShrubProgram({ ...sent, inputs: { svcTs: false } })).toBe(false);
     expect(sentWithOneShrubProgram({ ...sent, engineRequest: { options: { treeShrubOfferFourAndSix: true } } })).toBe(false);

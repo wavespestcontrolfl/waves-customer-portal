@@ -332,11 +332,11 @@ async function main() {
       await page.close();
     });
     if (!baseline) {
-      await scenario('Older email dates stay Eastern in a UTC browser', async () => {
+      await scenario('An email from another year shows its Eastern date in a UTC browser', async () => {
         const { page, state } = await openPage(1440, { timezone: 'UTC' });
         state.emails[0].received_at = '2020-07-02T02:30:00.000Z';
         await inbox(page);
-        await row(page).getByText('Jul 1', { exact: true }).waitFor();
+        await row(page).getByText('7/1/20', { exact: true }).waitFor();
         await page.close();
       });
       await scenario('Desktop draft browsing, refresh, channels and browser history', async () => {
@@ -584,7 +584,6 @@ async function main() {
             await page.goForward(); await page.getByRole('heading', { name: b.subject, exact: true }).waitFor();
           } else {
             await page.getByRole('heading', { name: a.subject, exact: true }).waitFor();
-            await page.getByText('0 matching messages', { exact: true }).waitFor();
           }
           await page.setViewportSize({ width: 390, height: 844 });
           await page.getByRole('button', { name: 'Back', exact: true }).click();
@@ -659,20 +658,19 @@ async function main() {
         await shot(page, 'blocked-senders-390');
         await page.close();
       });
-      await scenario('Filters, pagination and sandboxed HTML keep their existing contracts', async () => {
+      await scenario('Search, pagination and sandboxed HTML keep their contracts', async () => {
         const { page, state } = await openPage(1440);
         state.total = 101;
         state.emails[0].body_html = '<p>Fixture HTML email content</p><script>parent.fixtureUnsafe = true</script>';
         await inbox(page);
         await page.getByRole('button', { name: 'Next', exact: true }).click();
         await page.getByText('Page 2 of 3', { exact: true }).waitFor();
-        await page.getByRole('button', { name: 'Unread (7)', exact: true }).click();
-        await page.getByText('Page 1 of 3', { exact: true }).waitFor();
+        assert.equal(await page.getByText(/ found$/).count(), 0);
+        const found = page.waitForResponse((response) => response.url().includes('/email/inbox?page=1&limit=50&search=question'));
         await page.getByLabel('Search emails', { exact: true }).fill('question');
-        await page.waitForResponse((response) => response.url().includes('/email/inbox?') && response.url().includes('search=question'));
-        const archivedResponse = page.waitForResponse((response) => response.url().includes('/email/inbox?') && response.url().includes('is_archived=true'));
-        await page.getByRole('button', { name: 'Archived', exact: true }).click();
-        await archivedResponse;
+        await found;
+        await page.getByText('Page 1 of 3', { exact: true }).waitFor();
+        await page.getByText('101 found', { exact: true }).waitFor();
         await row(page).click();
         await page.frameLocator('iframe[title="Email body"]').getByText('Fixture HTML email content', { exact: true }).waitFor();
         assert.equal(await page.locator('iframe[title="Email body"]').getAttribute('sandbox'), 'allow-scripts allow-popups allow-popups-to-escape-sandbox');

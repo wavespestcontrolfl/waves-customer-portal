@@ -2,8 +2,8 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
-import FastCompleteWrapUp, { SkipCardChargeBlock, useWrapUp } from './FastCompleteWrapUp';
-import { ACTIVE_CARD_HOLD_NOTICE, isChargeableSkipOutcome, wrapUpFields } from '../../lib/fast-complete-wrap-up';
+import FastCompleteWrapUp, { useWrapUp } from './FastCompleteWrapUp';
+import { ACTIVE_CARD_HOLD_NOTICE, isChargeableSkipOutcome } from '../../lib/fast-complete-wrap-up';
 import { getAdminUser } from '../../lib/adminAuth';
 
 afterEach(cleanup);
@@ -12,7 +12,6 @@ vi.mock('../../lib/adminAuth', () => ({
   getAdminUser: vi.fn(() => ({ role: 'technician' })),
 }));
 vi.mock('../../hooks/useWrapUpReads', () => ({
-  useNextVisit: () => null,
   useReentrySteppers: () => ({ ext: null, int: null, seeds: null, stepExt: () => {}, stepInt: () => {} }),
   useReviewPreview: () => ({
     firstAsk: false,
@@ -45,7 +44,7 @@ function Harness({ service, isAdmin }) {
   );
 }
 
-describe('Closeout "Don\'t charge saved card" 3-way choice', () => {
+describe('Closeout "Don\'t charge saved card"', () => {
   it('hides the skip switch when server billingLane.canSkipCardCharge is absent (gate off / untouched)', () => {
     render(
       <Harness
@@ -70,44 +69,21 @@ describe('Closeout "Don\'t charge saved card" 3-way choice', () => {
     expect(screen.queryByText(/Don't charge saved card/i)).toBeNull();
   });
 
-  it('shows Check and Zelle later (hiding Cash) for technicians, and derives includePayLink from the selected tender', () => {
-    render(
-      <Harness
-        isAdmin={false}
-        service={{ id: 's3', estimatedPrice: 117, createInvoiceOnComplete: true, billingLane: { activeCardHold: false, canSkipCardCharge: true, prediction: { kind: 'auto_charge', amount: 117 } } }}
-      />,
-    );
-    const toggle = screen.getByLabelText(/Don't charge saved card/i);
-    fireEvent.click(toggle);
-
-    // Default choice when toggled ON is Check -> includePayLink forced false, Cash hidden for tech
-    expect(screen.getByRole('button', { name: 'Check' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Zelle later' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Cash' })).toBeNull();
-    expect(screen.queryByLabelText(/Include payment link/i)).toBeNull();
-    expect(JSON.parse(screen.getByTestId('posted').textContent)).toMatchObject({
-      skipCardCharge: 'check',
-      includePayLink: false,
-    });
-
-    // Switch to Zelle later -> includePayLink forced true
-    fireEvent.click(screen.getByRole('button', { name: 'Zelle later' }));
-    expect(JSON.parse(screen.getByTestId('posted').textContent)).toMatchObject({
-      skipCardCharge: 'zelle',
-      includePayLink: true,
-    });
-  });
-
-  it('shows Cash option for admins and omits skipCardCharge from wrapUpFields if role lacks permission', () => {
-    const onChange = vi.fn();
-    render(<SkipCardChargeBlock value="cash" isAdmin onChange={onChange} />);
-    expect(screen.getByRole('button', { name: 'Cash' })).toBeTruthy();
-
-    const techBody = wrapUpFields({
-      sendSms: true, includePayLink: true, willInvoice: true, willReview: true,
-      canSkipCardCharge: true, skipCardCharge: 'cash', isAdmin: false,
-    });
-    expect(techBody.skipCardCharge).toBeUndefined();
+  it('is one switch with only its words, for the office and the technician: ticked, no card is charged and no pay link is texted', () => {
+    const service = { id: 's3', estimatedPrice: 117, createInvoiceOnComplete: true, billingLane: { activeCardHold: false, canSkipCardCharge: true, prediction: { kind: 'auto_charge', amount: 117 } } };
+    for (const isAdmin of [false, true]) {
+      render(<Harness isAdmin={isAdmin} service={service} />);
+      const posted = () => JSON.parse(screen.getByTestId('posted').textContent);
+      const box = screen.getByRole('switch', { name: "Don't charge saved card" });
+      expect(posted()).toMatchObject({ includePayLink: true });
+      expect(posted()).not.toHaveProperty('skipCardCharge');
+      fireEvent.click(box);
+      expect(posted()).toMatchObject({ skipCardCharge: 'other', includePayLink: false });
+      expect(screen.queryByText(/check, cash|Zelle|AutoPay/)).toBeNull();
+      fireEvent.click(box);
+      expect(posted()).not.toHaveProperty('skipCardCharge');
+      cleanup();
+    }
   });
 
   it('allows saved-card skip on every chargeable performed outcome and hides it on non-chargeable outcomes', () => {

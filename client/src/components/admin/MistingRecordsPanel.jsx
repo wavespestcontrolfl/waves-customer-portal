@@ -9,7 +9,7 @@
 // so staff see the refusal coming. Rows are never deleted; an admin voids one with a reason.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
-import { Button, Checkbox, Field, Input, Select, Textarea, cn } from "../ui";
+import { Button, Field, Input, Select, SwitchRow, Textarea, cn } from "../ui";
 import ActionSlider from "./ActionSlider";
 import { swipeHold } from "./PageSwipe";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
@@ -58,7 +58,7 @@ function blankCalibration() {
   };
 }
 
-// A new calibration starts from the current one. The three install checks start unticked: they are
+// A new calibration starts from the current one. The three install checks start off: they are
 // confirmed again each time.
 function fromCalibration(cal) {
   const text = (v) => (v === null || v === undefined ? "" : String(v));
@@ -276,10 +276,10 @@ function CalibrationForm({ initial, properties, onSaved, onCancel, customerId })
         </div>
       )}
 
-      <div className="flex flex-col gap-2">
-        <Checkbox id="misting-check-cabinet" label="Lock the cabinet" checked={form.cabinetLocked} onChange={(e) => set({ cabinetLocked: e.target.checked })} />
-        <Checkbox id="misting-check-label" label="Post the label and dilution statement at the unit" checked={form.labelPosted} onChange={(e) => set({ labelPosted: e.target.checked })} />
-        <Checkbox id="misting-check-schedule" label="Set mist times when people and pets are not outside" checked={form.scheduleAvoidsPeople} onChange={(e) => set({ scheduleAvoidsPeople: e.target.checked })} />
+      <div>
+        <SwitchRow label="Lock the cabinet" checked={form.cabinetLocked} onChange={(cabinetLocked) => set({ cabinetLocked })} />
+        <SwitchRow label="Post the label and dilution statement at the unit" checked={form.labelPosted} onChange={(labelPosted) => set({ labelPosted })} />
+        <SwitchRow label="Set mist times when people and pets are not outside" checked={form.scheduleAvoidsPeople} onChange={(scheduleAvoidsPeople) => set({ scheduleAvoidsPeople })} />
       </div>
 
       <Field label="Notes"><Textarea rows={2} maxLength={2000} {...text("notes")} /></Field>
@@ -346,7 +346,7 @@ function RefillForm({ calibration, onSaved, onCancel, onNewCalibration, customer
         <Field label="Water added (gal)" required><Input type="number" inputMode="decimal" min="0" step="any" {...text("waterGallonsAdded")} /></Field>
         <Field label="Level before (%)"><Input type="number" inputMode="numeric" min="0" max="100" step="1" {...text("levelBeforePct")} /></Field>
       </div>
-      <Checkbox id="misting-counter-reset" label="Counter reset" checked={form.counterReset} onChange={(e) => set({ counterReset: e.target.checked })} />
+      <SwitchRow label="Counter reset" checked={form.counterReset} onChange={(counterReset) => set({ counterReset })} />
       <Field label="Notes"><Textarea rows={2} maxLength={2000} {...text("notes")} /></Field>
       <div className="grid grid-cols-2 gap-2">
         <Button variant="ghost" className="w-full" onClick={onCancel} disabled={saving}>Cancel</Button>

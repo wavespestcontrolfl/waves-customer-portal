@@ -406,7 +406,7 @@ async function loadActiveCatalogWithAliases(db) {
     })
     .select(
       'id', 'name', 'category', 'formulation', 'application_method',
-      'default_rate_per_1000', 'rate_unit', 'default_rate', 'default_unit', 'epa_reg_number', 'inventory_on_hand',
+      'default_rate_per_1000', 'rate_unit', 'default_rate', 'default_unit', 'epa_reg_number', 'inventory_on_hand', 'inventory_unit',
     )
     .catch(() => []);
   if (!rows.length) return rows;
@@ -516,7 +516,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
     const scheduled = await db('scheduled_services')
       .where({ id: serviceId })
       .first(
-        'id', 'customer_id', 'property_id', 'service_id', 'service_type', 'service_key_snapshot',
+        'id', 'customer_id', 'property_id', 'service_id', 'technician_id', 'service_type', 'service_key_snapshot',
         'scheduled_date', 'followup_source_service_id', 'recurring_parent_id', 'recurring_ongoing', ...CARD_COLUMNS,
       );
     if (!scheduled) return empty;
@@ -552,7 +552,8 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
       Object.entries(resolved.labelRateMetaByName).map(([name, meta]) => [name, labelRateFor(meta, hints)]),
     );
 
-    const catalogRows = await loadActiveCatalogWithAliases(db);
+    // A backup is picked by the technician's own truck, as the job card picks it.
+    const catalogRows = await require('./truck-limits').withOwnStock(scheduled.technician_id, await loadActiveCatalogWithAliases(db), db);
     const { products, unresolved } = resolveCatalogEntries(entriesOnHand(resolved, catalogRows), resolved, catalogRows);
     const cardRates = cardRatesFor(rateLines, catalogRows, hints);
     const cardSprayers = cardSprayersFor(resolved.sprayerRows, catalogRows);

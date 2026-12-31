@@ -670,7 +670,7 @@ function DeclinePanel({ onSubmit, onCancel, busy, frozen, locked, error }) {
   const [reason, setReason] = useState('');
   return (
     <div role="group" aria-label="Decline this offer" style={{ marginTop: 16, padding: 14, border: '1px solid var(--border-strong, #C7D7E2)', borderRadius: 'var(--radius-md, 10px)' }}>
-      <p style={BODY_STYLE}>Are you sure you want to decline this offer?</p>
+      <p style={BODY_STYLE}>Decline this offer? This also withdraws your application.</p>
       <NoteField id="offer-decline-reason" label="Reason (optional)" value={reason} onChange={setReason} disabled={frozen} />
       {error && <div style={ERROR_BANNER_STYLE} role="alert">{error}</div>}
       <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>

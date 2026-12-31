@@ -1,4 +1,4 @@
-// A new staff quote with tree & shrub saves both programs, 4 and 6 visits, and the customer
+// A new quote with tree & shrub saves both programs, 4 and 6 visits, and the customer
 // picks (owner 2026-12-28). Real accepts are in estimate-accept-multi-unit-per-unit-pricing.
 // Here: each program costs what it costs alone, and nobody else gets the choice.
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -7,8 +7,9 @@ const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
 const { generateEstimate } = require('../services/pricing-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
-const { acceptedEstimateDataForSelection, buildPricingBundle, retiredTreeShrubRequoteNeeded } =require('../routes/estimate-public');
+const { acceptedEstimateDataForSelection, buildPricingBundle, buildPricingServices, retiredTreeShrubRequoteNeeded } = require('../routes/estimate-public');
 const { movePick } = require('../services/tree-shrub-visit-choice');
+const { withBothShrubPrograms, bothShrubProgramsSaved } = require('../services/pricing-engine/new-tree-shrub-offer');
 
 const PROFILE = {
   address: 'TEST-VISIT-CHOICE', propertyType: 'single_family', category: 'residential', homeSqFt: 2000, lotSqFt: 9000,
@@ -53,16 +54,43 @@ describe('both programs on one quote', () => {
     }
   });
 
-  test('without pest the shrub picker varies alone, and the lawn price never moves', async () => {
-    const bundle = await page(quote(['LAWN', 'TREE_SHRUB'], BOTH));
-    expect(bundle.serviceCadenceCombos.map((combo) => combo.selection)).toEqual([{ tree_shrub: 'standard' }, { tree_shrub: 'four_x' }]);
-    const lawn = bundle.serviceCadenceCombos.map((combo) => combo.perServiceTreatments.find((line) => line.service === 'lawn_care').displayPrice);
-    expect(lawn[0]).toBe(lawn[1]);
-    for (const combo of bundle.serviceCadenceCombos) {
-      const year = combo.perServiceTreatments.reduce((sum, line) => sum + line.displayPrice * line.visitsPerYear, 0);
-      expect(Math.abs(year - combo.annual)).toBeLessThan(0.1);
+  // Every visit count we sell shows, whatever else is on the quote (owner 2026-12-30).
+  const SOLD = { pest_control: [4, 6, 12], lawn_care: [9, 12], tree_shrub: [4, 6], mosquito: [9, 12] };
+  const SERVICES = ['PEST', 'LAWN', 'TREE_SHRUB', 'MOSQUITO', 'TERMITE_BAIT'];
+  const MIXES = Array.from({ length: 2 ** SERVICES.length - 1 }, (_, i) => SERVICES.filter((_s, bit) => (i + 1) & (1 << bit)));
+  test.each(MIXES.map((mix) => [mix.join(' + '), mix]))('%s: every sold visit count shows, and each combination adds up', async (_name, mix) => {
+    const bundle = await page(quote(mix, BOTH));
+    for (const { key, frequencies } of bundle.services.filter((section) => SOLD[section.key])) {
+      expect([key, frequencies.map((entry) => entry.visitsPerYear).sort((a, b) => a - b)]).toEqual([key, SOLD[key]]);
     }
-    expect(bundle.services.find((section) => section.key === 'lawn_care').frequencies).toHaveLength(1);
+    for (const combo of bundle.serviceCadenceCombos || []) {
+      const visits = Object.fromEntries(combo.perServiceTreatments.map((line) => [line.service, line.visitsPerYear]));
+      const yearly = combo.perServiceTreatments.reduce((sum, line) => sum + line.displayPrice * line.visitsPerYear, 0);
+      // Cent rounding only: half a cent a visit, and half a cent a month for each service.
+      const rounding = combo.perServiceTreatments.reduce((sum, line) => sum + (line.visitsPerYear + 12) * 0.005, 0);
+      expect(Math.abs(combo.annual - yearly)).toBeLessThanOrEqual(rounding);
+      expect(Math.abs(combo.monthly * 12 - combo.annual)).toBeLessThanOrEqual(0.07);
+      for (const [key, tier] of Object.entries(combo.selection)) {
+        expect(visits[key]).toBe(bundle.services.find((section) => section.key === key).frequencies.find((entry) => entry.key === tier).visitsPerYear);
+      }
+    }
+  });
+
+  // The page also sends "quarterly", its plan word on a quote with no pest.
+  test('without pest, the first-visit buttons name the service, not a plan the customer did not pick', () => {
+    const { resolveEstimateSlotProfile } = require('../services/estimate-slot-availability');
+    const { firstVisitChoices } = resolveEstimateSlotProfile({ id: 'q', estimate_data: quote(['LAWN', 'TREE_SHRUB'], BOTH) },
+      { serviceMode: 'recurring', selectedFrequency: 'quarterly', serviceCadences: { lawn_care: 'premium', tree_shrub: 'four_x' } });
+    expect(firstVisitChoices).toEqual([{ service: 'lawn_care', label: 'Lawn Care' }, { service: 'tree_shrub', label: 'Tree & Shrub' }]);
+  });
+
+  test('a page copy frozen when only the shrubs varied keeps the one lawn plan it can price', async () => {
+    const saved = quote(['LAWN', 'TREE_SHRUB'], BOTH);
+    const live = await page(saved);
+    const shrubsOnly = live.serviceCadenceCombos.filter((combo) => combo.selection.lawn_care === 'enhanced')
+      .map((combo) => ({ ...combo, selection: { tree_shrub: combo.selection.tree_shrub } }));
+    const sections = buildPricingServices({ ...live, services: undefined, serviceCadenceCombos: shrubsOnly }, {}, saved);
+    expect(sections.map((section) => [section.key, section.frequencies.length])).toEqual([['lawn_care', 1], ['tree_shrub', 2]]);
   });
 
   test('staff booking an open quote by hand get the program staff picked, at its page price', () => {
@@ -210,15 +238,54 @@ describe('who is not offered the choice', () => {
     expect(engine.lineItems.some((line) => line.offerFourAndSix)).toBe(false);
   });
 
-  test('a technician, when it prices and when it saves, and the Intelligence Bar', () => {
-    const { assertNoOperatorPriceAdjustments: check } = require('../services/pricing-engine/operator-price-adjustments');
-    for (const payload of [
-      { options: BOTH },
-      { estimateData: { engineRequest: { options: BOTH } } },
-      { estimateData: { engineInputs: { services: { treeShrub: { offerFourAndSix: true } } } } },
-    ]) expect(() => check(payload)).toThrow(expect.objectContaining({ code: 'TECH_OFFICE_ONLY_PROGRAM', statusCode: 403 }));
+  // `result` is what lets the customer accept: a lawn sized by a guess stays with the office.
+  test('a new quote whose lawn still needs the office keeps its hold', () => {
+    const services = withBothShrubPrograms({ lawn: { track: 'st_augustine', tier: 'enhanced' }, treeShrub: { tier: 'standard' } });
+    const home = { homeSqFt: 2137, lotSqFt: 9311, stories: 1, propertyType: 'single_family', features: {}, services };
+    expect(bothShrubProgramsSaved(generateEstimate(home))).toEqual({});
+    expect(bothShrubProgramsSaved(generateEstimate({ ...home, measuredTurfSf: 4711 })).result.results.ts.map((row) => row.tier)).toEqual(['standard', 'four_x']);
+  });
+});
+
+describe('every new quote made outside the staff tool asks for both', () => {
+  const home = { homeSqFt: 2137, lotSqFt: 9311, stories: 1, propertyType: 'single_family' };
+
+  test('a member adding shrubs keeps the 6-visit year the one-program quote showed', async () => {
+    const priced = (treeShrub) => generateEstimate({ ...home, priorQualifyingServices: ['pest_control'], recurringCustomer: true, services: { treeShrub } });
+    const shown = async (id, engineResult, saved) => {
+      const { recurringMonthlyAfterDiscount: monthly_total, recurringAnnualAfterDiscount: annual_total } = engineResult.summary;
+      const engineInputs = { ...home, services: { treeShrub: { tier: 'standard' } } };
+      const { frequencies } = await buildPricingBundle({ id, token: id, status: 'draft', monthly_total, annual_total, onetime_total: 0, estimate_data: { engineInputs, engineResult, priorQualifyingServices: ['pest_control'], ...saved } });
+      return frequencies.map((entry) => entry.annual);
+    };
+    const one = priced({ tier: 'standard' });
+    const both = priced({ tier: 'standard', offerFourAndSix: true });
+    const [year] = await shown('member-one', one, {});
+    expect(year).toBe(one.lineItems[0].annualAfterDiscount);
+    expect(year).toBeLessThan(one.lineItems[0].annual);
+    expect((await shown('member-both', both, bothShrubProgramsSaved(both)))[1]).toBe(year);
+  });
+
+  test('Ask Waves takes the request it handed back, with the choice on it', () => {
     const { validateAgentEngineInput } = require('../services/intelligence-bar/estimate-tools')._private;
-    expect(validateAgentEngineInput({ homeSqFt: 2000, services: { treeShrub: { offerFourAndSix: true } } })).toMatch(/Leave it out/);
-    expect(validateAgentEngineInput({ homeSqFt: 2000, services: { treeShrub: {} } })).toBeNull();
+    expect(validateAgentEngineInput({ ...home, services: { treeShrub: { offerFourAndSix: true } } })).toBeNull();
+  });
+
+  test('a call or text draft, and never a commercial one', () => {
+    const { buildEngineInput } = require('../services/estimator-engine/draft-builder');
+    const build = (commercial) => buildEngineInput({ intent: { is_commercial: commercial, services: { treeShrub: { tier: 'standard' } } }, propertyFacts: home }).services.treeShrub.offerFourAndSix;
+    expect([build(false), build(true)]).toEqual([true, undefined]);
+  });
+
+  // Its beds were never measured. The office finishes it in the estimate tool, which offers both.
+  test('a lead that asked for shrub care waits for the office, so it saves no choice to accept', async () => {
+    const { buildAutomatedLeadDraftEstimate, evaluateLeadEstimateAutomationReadiness } = require('../services/lead-estimate-automation');
+    const intake = {
+      email: 'lead@example.com', serviceInterest: 'Tree & Shrub Care', fullAddress: '123 Main St, Venice, FL 34285',
+      normalizedAddress: { line1: '123 Main St', city: 'Venice', state: 'FL', zip: '34285' },
+    };
+    const readiness = evaluateLeadEstimateAutomationReadiness({ phone: '+19415550199', intake });
+    const draft = await buildAutomatedLeadDraftEstimate({ readiness, intake, body: { homeSqFt: 2200, lotSqFt: 9000 }, measurements: null });
+    expect([draft.quoteRequired, draft.monthly]).toEqual([true, 0]);
   });
 });

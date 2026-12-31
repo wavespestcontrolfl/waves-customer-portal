@@ -96,3 +96,13 @@ describe('variantsForService — lawn_care', () => {
       .toEqual(SOLD_LADDER);
   });
 });
+
+describe('variantsForService — tree_shrub', () => {
+  test('offers 6 and 4 visits together with 6 first; a caller that takes one plan gets 6 (owner 2026-12-30)', () => {
+    const all = variantsForService('tree_shrub', 'tree and shrub care');
+    expect(all.map((o) => [o.id, o.tier, o.cadence])).toEqual([
+      ['tree-standard', 'standard', '6 visits/year'], ['tree-four', 'four_x', '4 visits/year'],
+    ]);
+    expect(variantsForService('tree_shrub', '', true).map((o) => o.id)).toEqual(['tree-standard']);
+  });
+});

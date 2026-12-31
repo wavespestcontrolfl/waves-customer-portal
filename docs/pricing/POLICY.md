@@ -72,7 +72,8 @@ the annual admin allocation. Sent quotes replay their stamped
 | Tier | Visits/yr | Monthly floor | Status |
 |---|---|---|---|
 | **Standard** | **6** | **$35** | **mandated default** |
-| Enhanced | 9 | $48 | live upsell (un-retired 2026-07-23), never auto-recommended |
+| Four visits (`four_x`) | 4 | $22 | beside 6 on every new home quote; the customer picks |
+| ~~Enhanced~~ | ~~9~~ | ~~$48~~ | retired for new sales 2026-12-24 (saved plans only) |
 | ~~Light~~ | ~~4~~ | ~~$22~~ | retired for new sales 2026-09-24 (grandfathered quarterly plans only) |
 | ~~Premium~~ | ~~12~~ | — | retired (→ Standard) |
 
@@ -81,8 +82,8 @@ $/sqft rate.
 
 **Meaning.** The 6-visit Standard program is the mandated default and the only
 auto-recommended tier — it matches the `six_x` cadence in the "10/10 SWFL Tree
-& Shrub Protocol" (`server/config/protocols.json`). A new staff quote also offers 4 visits (`four_x`,
-owner 2026-12-22, `officeOnly`) beside it, and the customer picks (owner 2026-12-28). Two programs are retired for new sales: Light
+& Shrub Protocol" (`server/config/protocols.json`). Every new home quote,
+whoever or whatever makes it, also offers 4 visits (`four_x`) beside it, and the customer picks (owner 2026-12-28, 2026-12-29). Two programs are retired for new sales: Light
 (the old 4x, owner 2026-09-24) and Enhanced (9x, every 6 weeks, owner
 2026-12-24, replacing the 2026-07-23 upsell). `TREE_SHRUB.tiers[...].hidden`
 drops both from every offering surface and `RETIRED_SALE_SERVICE_KEYS`
@@ -277,6 +278,8 @@ compute the labor cost contribution from drive in
 `service-pricing.js`. This is a fleet average, not a per-property value
 — service zones remain routing/metadata labels and do not change price.
 
+Margin reports use 12 minutes instead (`GLOBAL.REPORTING_DRIVE_MINUTES`); prices keep 20.
+
 **`ADMIN_ANNUAL`**: $51 per service per year for billing, scheduling,
 CRM, and dispatch overhead. Allocated annually because the underlying
 costs (Stripe fees on recurring billing, Twilio SMS, hosting) are
@@ -333,8 +336,9 @@ first-visit line.
   one-time service discount target. It is not waived by annual prepay and
   is excluded from recurring-customer one-time percentage discounts.
 - Standalone regular roach is the same one price for homes as the cleanout.
-- Standalone German roach is the separate German Roach Cleanout program,
-  one price for homes (see German Roach Cleanout below).
+- Homes buy one Cockroach Treatment for any roach. German Roach Cleanout left
+  new home sales on 2026-12-27; quotes already sent keep it (see German Roach
+  Cleanout below).
 
 **Brackets.**
 - Recurring native roach initial: `$119` under 1,500 sqft, `$139` from
@@ -379,20 +383,24 @@ shadow-only until calibrated against Bouncie/time-tracking actuals.
 ### Lawn brackets — `LAWN_BRACKETS`
 **Where:** `constants.js`, separately for `st_augustine`, `bermuda`,
 `zoysia`, `bahia`. Each code-default track has 20 size rows and three source
-columns: Standard 6x/yr, Enhanced 9x/yr, and Premium 12x/yr. Basic 4x is
-retired. Standard 6x remains an internal pricing anchor but is hidden from new
-residential offers by default; new offers present Enhanced 9x and Premium 12x.
+columns: Standard 6x/yr, Enhanced 9x/yr, and Premium 12x/yr. New quotes price
+every grass on the St. Augustine rows (`LAWN_ONE_LANE`: Bermuda and Zoysia
+since 2026-11-26, Bahia since 2026-12-30); the other rows price only older
+saved quotes. Basic 4x is retired. Standard 6x remains an internal pricing
+anchor but is hidden from new residential offers by default; new offers present
+Enhanced 9x and Premium 12x.
 
 **Rationale.** Bracketing is by raw lawn square footage. Shade affects the
 agronomic protocol and product selection, but it is not a pricing input. The
 tier-pricing structure matches industry norms but the absolute $/visit
-numbers are calibrated to SWFL-specific factors:
+numbers are calibrated to SWFL-specific factors. The Bermuda, Zoysia and
+Bahia notes explain their older rows, not what a new quote pays:
 - St. Augustine dominates the local turf mix (>70% of yards) and is the
   most chemical-intensive (chinch bug + brown patch). Highest baseline.
 - Bermuda is rarer locally; less intensive treatment.
 - Zoysia is premium turf with lower bug pressure but higher fertility
   needs — middle pricing.
-- Bahia is low-input pasture grass; lowest pricing.
+- Bahia is low-input pasture grass; lowest of the older rows.
 
 **How to change.** Update via the admin `/admin/pricing-config/lawn-brackets`
 UI. Changes write to the `lawn_pricing_brackets` table and bust the
@@ -440,7 +448,7 @@ never a price.
 
 ### `pricing_version` column on `estimates`
 Every estimate row stamps the engine version it was priced under
-(currently `v4.2`, with v4.3 mid-rollout). When pricing changes, existing
+(currently `v4.2`). When pricing changes, existing
 estimates keep their stamped version — they aren't re-priced
 retroactively. Customers and admins can always look up "what was
 quoted on date X under what rules" by joining `estimates.pricing_version`
@@ -478,5 +486,5 @@ benefit from deeper write-ups:
 - Initial fees / setup fees: `PEST.initialFee = $99`, rodent setup $99
   (non-WaveGuard members only, 2026-08-29).
   (German Roach Cleanout no longer carries a separate setup charge — its
-  severity-tier price is all-in.) Are these calibrated against acquisition
+  one flat price is all-in.) Are these calibrated against acquisition
   cost recovery or against a typical CAC payback target?

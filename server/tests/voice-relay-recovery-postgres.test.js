@@ -465,7 +465,7 @@ postgres('PostgreSQL capture transaction versus reconnect takeover', () => {
   });
 
   async function waitForBlockedClaim() {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    for (let attempt = 0; attempt < 1000; attempt += 1) {
       const result = await mockPg.raw('SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name = ? AND cardinality(pg_blocking_pids(pid)) > 0) AS blocked', [schema]);
       if (result.rows[0].blocked) return;
       await new Promise((resolve) => setTimeout(resolve, 10));

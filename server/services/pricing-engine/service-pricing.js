@@ -10,7 +10,7 @@ const {
   LAWN_ENHANCED_MONTHLY_CAP_RATIO, LAWN_PREMIUM_MONTHLY_CAP_RATIO,
   TREE_SHRUB, COMMERCIAL_LAWN, COMMERCIAL_TREE_SHRUB, COMMERCIAL_PEST,
   COMMERCIAL_MOSQUITO, COMMERCIAL_TERMITE_BAIT, COMMERCIAL_RODENT_BAIT,
-  BED_DENSITY, BED_AREA_REVIEW_SQFT, TREE_SHRUB_FALLBACK_BED_SQFT, PALM, MOSQUITO, MOSQUITO_MISTING, TERMITE, RODENT, ONE_TIME, AREA_ADDONS, SPECIALTY, BED_BUG, URGENCY,
+  BED_DENSITY, BED_AREA_REVIEW_SQFT, TREE_SHRUB_FALLBACK_BED_SQFT, PALM, MOSQUITO, MOSQUITO_MISTING, TERMITE, RODENT, ONE_TIME, AREA_ADDONS, SPECIALTY, BED_BUG, POWDERPOST_BEETLE, URGENCY,
   WAVEGUARD,
 } = require('./constants');
 const { newRuleListPrice } = require('./one-time-pest-price');
@@ -2145,6 +2145,14 @@ function matchGrassTrack(grassType) {
   return null;
 }
 
+// A new lawn plan reads the plain names for Bahia as Bahia. The exact names only: a text that names anything else too still parks for
+// review. New plans only (the engine stamps legacyBahiaLawnPrice false on them): a saved quote, and the one-time anchor, which carries no
+// such stamp, read the grass as they always did.
+function lawnPlanTrack(grassType, options) {
+  const named = options.legacyBahiaLawnPrice === false && require('../lawn-program').isPlainBahiaName(grassType);
+  return named ? 'bahia' : matchGrassTrack(grassType);
+}
+
 function normalizeGrassType(grassType) {
   return matchGrassTrack(grassType) || 'st_augustine';
 }
@@ -2354,16 +2362,16 @@ function lawnCostFloorTuning(visits, property, options) {
   };
 }
 
-// The cost behind the REPORTED lawn margin: the owner's visit minutes for this lawn and the default callback reserve, never a price input.
+// The cost behind the REPORTED lawn margin: today's program and the owner's visit minutes for this lawn, never a price input.
+// A material cost typed by the operator (options.lawnMaterialCostPerK, so no annual budget) replaces the program's.
 // A saved cost-plus quote (options.costPlusBasis) keeps reporting the cost it was priced on.
 function lawnReportedCost(tune, floorCosts, { lawnSqFt, visits, materialCostPerVisit, costPlus }) {
   if (costPlus) return floorCosts;
   const reported = computeLawnReportedCost({
     lawnSqFt,
     visits,
-    materialCostPerVisit,
+    annualMaterial: tune.annualMaterialBudget === null ? materialCostPerVisit * visits : undefined,
     laborRate: tune.laborRate,
-    callbackReservePerVisit: tune.callbackReserveDefault,
     equipmentReservePerVisit: tune.equipmentReserve,
     adminAnnual: tune.annualAdmin,
     driveMinutes: reportingDriveMinutes(),
@@ -2485,11 +2493,12 @@ function lawnPriceBasis(options) {
 
 // One lawn price lane (owner 2026-11-26, new quotes only): the rows of the market table that price this lawn. A quote saved
 // before the rule (options.legacyLawnOneLane === true, read from its own stamp) reads its grass's own rows, so its lookup is the
-// one it was sold on, unchanged. A new bermuda or zoysia plan reads the LAWN_ONE_LANE.priceTrack rows, and the one-time anchor
+// one it was sold on, unchanged. A new bermuda, zoysia or bahia plan reads the LAWN_ONE_LANE.priceTrack rows, and the one-time anchor
 // (options.oneLaneAnchor, set only by priceOneTimeLawn) reads them for every grass. Only the market lookup moves: the material
-// budget, the cost floor, the cost-plus list, the Bermuda add-on, the bahia review and the track the line reports keep the real grass.
+// budget, the cost floor, the cost-plus list, the Bermuda add-on and the track the line reports keep the real grass.
 function lawnMarketTrack(track, options) {
   if (options.legacyLawnOneLane === true) return track;
+  if (track === 'bahia' && options.legacyBahiaLawnPrice === true) return track; // quoted before bahia joined, 2026-12-30
   if (options.oneLaneAnchor === true || LAWN_ONE_LANE.recurringTracks.includes(track)) return LAWN_ONE_LANE.priceTrack;
   return track;
 }
@@ -2519,16 +2528,13 @@ function priceLawnCare(property, options = {}) {
     // St. Augustine track only — the Recognition + Fusilade II 2(ee) is a
     // remove-bermuda-FROM-St.-Augustine program.
     bermudaSuppression = false,
-    // Callers that re-price something already sold (a stored estimate replay) or that are not the
-    // v13 program (the one-time anchor) skip the v13 bahia review below.
-    skipBahiaNoProgramReview = false,
   } = options;
   // Cost-plus mode reads the market schedule from its basis, so a saved
   // quote replays against the table it was priced with.
   const { costPlusBasis, costPlusKnobs, marketSchedule } = lawnPriceBasis(options);
 
   const requestedGrassType = String(track || '').trim();
-  const matchedTrack = matchGrassTrack(track);
+  const matchedTrack = lawnPlanTrack(track, options);
   // An EXPLICIT unmatched grass type (paspalum etc.) prices off the
   // St. Augustine table as before but must say so and park for review —
   // never a silent substitution. An empty/absent track is the ordinary
@@ -2791,12 +2797,7 @@ function priceLawnCare(property, options = {}) {
   // softer signal is an open owner ruling.
   const lowConfidenceTurf = String(property.turfConfidence || '').toUpperCase() === 'LOW'
     || (Array.isArray(property.turfFlags) && property.turfFlags.includes('FIELD_VERIFY_TURF_SQFT'));
-  // GATE_LAWN_V13 has no bahia program (Celsius and Blindside are not labeled for bahiagrass), so a
-  // new bahia lawn plan is never a normal priced quote: it parks for review (owner 2026-09-30:
-  // bahia is dropped from the lawn program). The table price stays for the reviewer.
-  const bahiaNoProgram = !skipBahiaNoProgramReview && require('../lawn-program').bahiaHasNoProgram(matchedTrack);
   const manualReviewReasons = [
-    ...(bahiaNoProgram ? ['lawn_v13_bahia_no_program'] : []),
     ...(grassTypeWasDefaulted ? ['unknown_grass_type_priced_st_augustine'] : []),
     ...(lowConfidenceTurf ? ['low_confidence_turf_requires_field_verification'] : []),
   ];
@@ -2843,9 +2844,6 @@ function priceLawnCare(property, options = {}) {
     notes: [
       ...(customQuoteFlag
         ? [`Turf area exceeds ${LAWN_TABLE_MAX_SQFT.toLocaleString()} sq ft. Pricing was extrapolated and requires field verification/custom quote.`]
-        : []),
-      ...(bahiaNoProgram
-        ? ['Bahiagrass has no v13 lawn program (Celsius and Blindside are not labeled for bahiagrass). A new bahia lawn plan needs review before it is sold.']
         : []),
       ...(grassTypeWasDefaulted
         ? [`Grass type "${requestedGrassType}" is not a supported track — priced off the St. Augustine table pending review.`]
@@ -7538,8 +7536,6 @@ function priceOneTimeLawn(property, options = {}) {
     track,
     // The market rows the anchor reads: the one price lane for a new quote, the grass's own for a quote saved before the rule.
     ...rule.anchor,
-    // The one-time anchor is not the v13 lawn program: no bahia review here.
-    skipBahiaNoProgramReview: true,
     // One-time work anchors on the STANDARD (6x) per-app — the column the
     // cadence frequency discount never moves (codex #3274 r4 P1). A
     // standalone treatment makes no frequency commitment, so deriving from
@@ -8499,8 +8495,9 @@ function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOn
 function finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis, rawPrice }) {
   const k = allowedPricerKnobs(options);
   const pinned = k ? Number(k.pinnedPrice) : NaN;
-  const hasScope = k && (k.pinnedAtticSqFt !== undefined || k.pinnedSurfaceSqFt !== undefined);
-  if (Number.isFinite(pinned) && pinned > 0 && hasScope) {
+  // A pin is the price of a Bora-Care job sold before the price stamp, so it never held beetle work.
+  const hasScope = k && !options.beetleWork && (k.pinnedAtticSqFt !== undefined || k.pinnedSurfaceSqFt !== undefined);
+  if (pinned > 0 && hasScope) {
     const atticMatch = (k.pinnedAtticSqFt ?? 0) === (atticSqFt ?? 0);
     const surfaceMatch = (k.pinnedSurfaceSqFt ?? 0) === (surfaceSqFt ?? 0);
     if (atticMatch && surfaceMatch) {
@@ -8512,7 +8509,7 @@ function finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, b
     }
   }
   return {
-    price: surfaceOnly ? Math.max(basis.minJobPrice, rawPrice) : rawPrice,
+    price: (surfaceOnly ? Math.max(basis.minJobPrice, rawPrice) : rawPrice) + (options.beetleWork === true ? POWDERPOST_BEETLE.bareWoodAddOn : 0),
     pricingKnobs: basis,
   };
 }
@@ -9426,11 +9423,9 @@ function normalizeBedBugOptions(property = {}, options) {
     assertEnum(equipment, BED_BUG.heat.allowedEquipment, 'equipment');
     if (!heatScope) throw buildPricingError('heatScope is required for HEAT and HYBRID bed bug pricing', { field: 'heatScope' });
     assertEnum(heatScope, BED_BUG.heat.heatScope.allowed, 'heatScope');
-    if (heatScope === 'WHOLE_HOME') {
-      heatAreaSqFt = readBedBugPropertyNumber(
-        options.heatAreaSqFt ?? options.heatSqFt ?? options.homeSqFt ?? wholeHomeHeatAreaSqFt ?? property.squareFootage,
-      );
-    }
+    heatAreaSqFt = readBedBugPropertyNumber(heatScope === 'WHOLE_HOME'
+      ? options.heatAreaSqFt ?? options.heatSqFt ?? options.homeSqFt ?? wholeHomeHeatAreaSqFt ?? property.squareFootage
+      : options.heatAreaSqFt);
   }
 
   const subcontractCostValue = allowedBedBugSubcontractCost(options);
@@ -9787,14 +9782,14 @@ function bedBugChemicalCost(normalized, rooms) {
 // prep, occupancy, story and urgency), and each room after the first adds the flat BED_BUG.chemical.addedRoomPrice ($349) to that
 // FINAL price. The added rooms take no factor. options.legacySpecialty1126 (estimate stamp legacySpecialty1126, estimate-engine.js)
 // keeps the old per-room cost curve for a quote priced before the rule.
-function resolveChemicalPrice(normalized, { legacyRoomRate = false } = {}) {
+function resolveChemicalPrice(normalized, { legacyRoomRate = false, firstRoomMinimum = 0 } = {}) {
   const chemical = BED_BUG.chemical;
   const rooms = normalized.rooms;
   const extraRooms = rooms - 1;
   const { directCost, includedVisits, basePrice: curvePrice } = bedBugChemicalCost(normalized, rooms);
   const useFlatRooms = !legacyRoomRate && extraRooms > 0;
   // The first-room base: the one-room cost curve under the new rule, the whole curve (all rooms) under the old one.
-  const baseChemicalPrice = useFlatRooms ? bedBugChemicalCost(normalized, 1).basePrice : curvePrice;
+  const baseChemicalPrice = Math.max(firstRoomMinimum, useFlatRooms ? bedBugChemicalCost(normalized, 1).basePrice : curvePrice);
   const multipliers = getBedBugMultipliers(normalized, chemical.sizeModifiers);
   const addedRoomsTotal = useFlatRooms ? chemical.addedRoomPrice * extraRooms : 0;
   const price = roundPrice(applyBedBugMultipliers(baseChemicalPrice, multipliers)) + addedRoomsTotal;
@@ -9843,7 +9838,7 @@ function getHeatRoomRate(rooms) {
 }
 
 function resolveHeatPrice(property, normalized, options = {}) {
-  const { applyCommonModifiers = true, legacySubcontractFloor = false } = options;
+  const { applyCommonModifiers = true, legacySubcontractFloor = false, tablePrice } = options;
   const heat = BED_BUG.heat;
   const rooms = normalized.rooms;
   const extraRooms = rooms - 1;
@@ -9871,8 +9866,10 @@ function resolveHeatPrice(property, normalized, options = {}) {
     sqftBasedPrice = heatAreaSqFt * sqftRate;
     baseHeatPrice = Math.max(roomBasedPrice, sqftBasedPrice);
   }
+  baseHeatPrice = tablePrice ?? baseHeatPrice;
 
-  const multipliers = getBedBugMultipliers(normalized, heat.sizeModifiers);
+  // The table already prices the size, so the home-size step does not apply to it.
+  const multipliers = getBedBugMultipliers(normalized, tablePrice ? [] : heat.sizeModifiers);
   const price = applyCommonModifiers
     ? applySubcontractHeatFloor(
       roundPrice(applyBedBugMultipliers(baseHeatPrice, multipliers)),
@@ -9923,13 +9920,13 @@ function resolveHeatPrice(property, normalized, options = {}) {
 }
 
 function resolveHybridPrice(property, normalized, options = {}) {
-  const { legacySubcontractFloor = false } = options;
-  const heatBase = resolveHeatPrice(property, normalized, { applyCommonModifiers: false });
-  const residualAddOnBase =
-    BED_BUG.hybrid.residualAddOn.base
-    + BED_BUG.hybrid.residualAddOn.perRoom * normalized.rooms;
+  const { legacySubcontractFloor = false, tablePrice } = options;
+  const heatBase = resolveHeatPrice(property, normalized, { applyCommonModifiers: false, tablePrice });
+  const residualAddOnBase = tablePrice
+    ? BED_BUG.newPrices.sprayWithHeat
+    : BED_BUG.hybrid.residualAddOn.base + BED_BUG.hybrid.residualAddOn.perRoom * normalized.rooms;
   const combinedBase = heatBase.basePrice + residualAddOnBase;
-  const multipliers = getBedBugMultipliers(normalized, BED_BUG.heat.sizeModifiers);
+  const multipliers = getBedBugMultipliers(normalized, tablePrice ? [] : BED_BUG.heat.sizeModifiers);
   const residualAddonScaled = roundPrice(applyBedBugMultipliers(residualAddOnBase, multipliers));
   const price = applySubcontractHeatFloor(
     roundPrice(applyBedBugMultipliers(combinedBase, multipliers)),
@@ -9984,15 +9981,15 @@ function priceBedBugTreatment(property, options) {
   const normalized = normalizeBedBugOptions(property, options);
   // The size the modifier used. Whole-home basis (sized): the total living area, the resolver's source, and the review mark when a
   // building measurement on a multi-story home may be the ground floor only. Ground-floor basis: the footprint as given.
-  const sized = normalized.homeSizeResolution;
+  const sized = normalized.homeSizeResolution || { source: 'footprint', sizeReviewReasons: [], sizeWarnings: [] };
   const footprintResolution = normalized.footprint
     ? {
         footprint: normalized.footprint,
-        source: sized ? sized.source : 'footprint',
+        source: sized.source,
         wasDefaulted: false,
-        requiresManualReview: sized ? sized.sizeReviewReasons.length > 0 : false,
-        manualReviewReasons: sized ? sized.sizeReviewReasons : [],
-        warnings: sized ? sized.sizeWarnings : [],
+        requiresManualReview: sized.sizeReviewReasons.length > 0,
+        manualReviewReasons: sized.sizeReviewReasons,
+        warnings: sized.sizeWarnings,
       }
     : resolvePestFootprint(property);
   const severityConfig = BED_BUG.severity[normalized.severity];
@@ -10005,7 +10002,7 @@ function priceBedBugTreatment(property, options) {
     footprintSource: footprintResolution.source,
     footprintWasDefaulted: footprintResolution.wasDefaulted,
     homeSizeBasis: normalized.homeSizeBasis,
-    ...sized?.postedSizeFields,
+    ...sized.postedSizeFields,
   };
 
   if (severityConfig.quoteRequired) {
@@ -10033,11 +10030,26 @@ function priceBedBugTreatment(property, options) {
     };
   }
 
+  const legacyPrices = options.legacyBedBugPrices1228 === true;
+  const newHeat = require('./bed-bug-prices').newHeatPrice(normalized, legacyPrices);
+  if (newHeat.reason) {
+    return {
+      ...buildBedBugQuoteRequired(normalized, newHeat.reason, [newHeat.message]),
+      ...sizeEvidence,
+      requiresManualReview: true,
+      manualReviewReasons: [newHeat.reason],
+    };
+  }
+
   let result;
-  const legacySubcontractFloor = allowedPricerFlag(options, 'legacyBedBugSubcontractFloor');
-  if (normalized.method === 'CHEMICAL') result = resolveChemicalPrice(normalized, { legacyRoomRate: options.legacySpecialty1126 === true });
-  else if (normalized.method === 'HEAT') result = resolveHeatPrice(property, normalized, { legacySubcontractFloor });
-  else result = resolveHybridPrice(property, normalized, { legacySubcontractFloor });
+  const heatPricing = { legacySubcontractFloor: allowedPricerFlag(options, 'legacyBedBugSubcontractFloor'), tablePrice: newHeat.price };
+  if (normalized.method === 'CHEMICAL') {
+    result = resolveChemicalPrice(normalized, {
+      legacyRoomRate: options.legacySpecialty1126 === true,
+      firstRoomMinimum: legacyPrices ? 0 : BED_BUG.newPrices.chemicalFirstRoomMinimum,
+    });
+  } else if (normalized.method === 'HEAT') result = resolveHeatPrice(property, normalized, heatPricing);
+  else result = resolveHybridPrice(property, normalized, heatPricing);
 
   if (normalized.includeInternalCostBasis && normalized.isInternal) {
     result.internalCostBasis = BED_BUG.internalCostBasis;
@@ -10050,7 +10062,8 @@ function priceBedBugTreatment(property, options) {
   result.requiresManualReview = footprintResolution.requiresManualReview;
   result.manualReviewReasons = footprintResolution.manualReviewReasons;
   result.warnings = uniqueWarnings(result.warnings, footprintResolution.warnings);
-  applyBedBugHeatUnitCapacityReview(normalized, result, footprintResolution.footprint);
+  // The new sizes stop at what one heater covers.
+  if (!newHeat.price) applyBedBugHeatUnitCapacityReview(normalized, result, footprintResolution.footprint);
   return result;
 }
 

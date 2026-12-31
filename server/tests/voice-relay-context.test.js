@@ -1507,6 +1507,8 @@ describe('GATE ON — get_pricing (estimator read path only)', () => {
     expect(out).toMatch(/custom quote/i);
     expect(out).toMatch(/do not state a price/i);
     expect(out).not.toContain('$90');
+    // Both visit counts are named even when the price waits for the office (owner 2026-12-30).
+    expect(out).toContain('4 or 6 visits a year');
   });
 
   test('engine throwing → generic fail-closed reply, never a number', async () => {

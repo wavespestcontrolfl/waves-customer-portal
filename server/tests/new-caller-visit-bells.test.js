@@ -238,7 +238,7 @@ maybeDescribe('the timed bell on Postgres', () => {
     }).returning(['id']);
     made.callIds.push(row.id);
     const service = require('../services/booking/new-caller-visit');
-    const svc = await db('services').whereNot('service_key', 'mosquito_one_time').whereNotNull('name').first('id');
+    const svc = await db('services').where({ service_key: 'pest_general_quarterly' }).first('id');
     const booked = await service.bookNewCallerVisit({ input: { scheduledDate: '2031-05-07', windowStart: '13:00', serviceId: svc.id, address: ADDRESS, callLogId: row.id } });
     made.visitIds.push(booked.visit.id);
     const key = `new-caller-visit:${booked.visit.id}`;

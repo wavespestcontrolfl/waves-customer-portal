@@ -192,7 +192,7 @@ describe('Automations panel editor', () => {
     expect(within(editor).getByRole('textbox', { name: 'Test address' })).toHaveValue('contact@wavespestcontrol.com');
     // A step the new-lead switch controls says so in plain words and has no tick of its own: only step 1 has one.
     expect(editor).toHaveTextContent('Sent only while new-lead follow-ups are switched on.');
-    expect(within(editor).getAllByRole('checkbox', { name: 'Send this step' })).toHaveLength(1);
+    expect(within(editor).getAllByRole('switch', { name: 'Send this step' })).toHaveLength(1);
 
     expect(editor).not.toHaveTextContent(/Sent after sign-up|Onboarding|key:|GATE_|SendGrid|Fires |skipped/);
     expect(editor.querySelectorAll('[class~="uppercase"], [placeholder]')).toHaveLength(0);
@@ -332,7 +332,7 @@ describe('Automations panel actions', () => {
   const CUSTOMER = { id: 'cust-1', firstName: 'Blake', lastName: 'Sample', email: 'blake@example.invalid' };
   const openSendBox = async (extra = {}) => {
     const stub = stubPanel({ writes: {
-      'GET /admin/customers?search=blake&limit=8&suggest=1': response({ customers: [CUSTOMER, { ...CUSTOMER, id: 'cust-2', lastName: 'Noaddress', email: null }] }),
+      'GET /admin/customers?search=blake&suggest=1&view=compact&limit=100&page=1': response({ customers: [CUSTOMER, { ...CUSTOMER, id: 'cust-2', lastName: 'Noaddress', email: null }] }),
       ...extra,
     } });
     render(<EmailAutomationsPanelV2 />);

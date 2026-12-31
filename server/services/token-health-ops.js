@@ -14,9 +14,11 @@ const jwt = require('jsonwebtoken');
 const config = require('../config');
 const db = require('../models/db');
 const { parseWidgetSecrets } = require('../utils/turnstile');
+const { etDateString, formatETDateWithYear } = require('../utils/datetime-et');
 
 const PROBE_TIMEOUT_MS = 8000;
 const CERT_WARN_DAYS = 30;
+const EXPIRY_WARN_DAYS = 14;
 const SECRET_RE = /(Bearer\s+\S+|(?:apikey|api_key|access_token|refresh_token|token|key|secret|password)=[^&\s]+)/gi;
 
 const DEFAULT_RAILWAY_GQL = 'https://backboard.railway.com/graphql/v2';
@@ -55,6 +57,17 @@ async function saveAndReturn(upsertResult, payload) {
     lastError: payload.lastError || null,
     expiresAt: payload.expiresAt || null,
   };
+}
+
+const dayOf = (date) => formatETDateWithYear(etDateString(new Date(date)));
+
+// The status of a key that works: 'healthy', or 'expiring-soon' in its last 14 days. Only for a date the key does not
+// renew by itself. The text names the day, never the days left: new text would ring the same alert again every morning.
+function workingUntil(expiresAt) {
+  const soon = expiresAt && new Date(expiresAt).getTime() - Date.now() <= EXPIRY_WARN_DAYS * 86_400_000;
+  return soon
+    ? { status: 'expiring-soon', lastError: `Expires ${dayOf(expiresAt)}. Renew it before then.`, expiresAt }
+    : { status: 'healthy', lastError: null, expiresAt: expiresAt || null };
 }
 
 function statusFromHttp(statusCode) {
@@ -309,7 +322,7 @@ async function checkAppleWallet(upsert) {
       return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'expired', expiresAt, lastError: `Apple Wallet Pass ${label} certificate is expired.` });
     }
     if (daysLeft <= CERT_WARN_DAYS) {
-      return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'expiring-soon', expiresAt, lastError: `Apple Wallet Pass ${label} certificate expires in ${daysLeft} days.` });
+      return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'expiring-soon', expiresAt, lastError: `Apple Wallet Pass ${label} certificate expires ${dayOf(expiresAt)}.` });
     }
     return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'healthy', expiresAt });
   } catch (err) {
@@ -522,6 +535,53 @@ async function checkIndexNow(upsert) {
   }
 }
 
+// A free read with a bearer key: it works when the service answers it.
+async function checkBearerRead(platform, envVarName, url, upsert) {
+  const key = (process.env[envVarName] || '').trim();
+  if (!key) return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName, status: 'not_configured', lastError: `Missing ${envVarName}` });
+  try {
+    const res = await fetchWithTimeout(url, { headers: { Authorization: `Bearer ${key}` } });
+    if (res.ok) return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName, status: 'healthy' });
+    return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName, status: statusFromHttp(res.status), lastError: `HTTP ${res.status}` });
+  } catch (err) {
+    return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName, status: 'error', lastError: cleanErr(err.message) });
+  }
+}
+
+// Asks for the property itself, so a service account that lost access to it fails here too.
+async function checkGoogleAnalytics(upsert) {
+  const save = (result) => saveAndReturn(upsert, { platform: 'google_analytics', tokenType: 'service_account', envVarName: 'GOOGLE_SERVICE_ACCOUNT_JSON', ...result });
+  const property = (process.env.GA4_PROPERTY_ID || '').trim();
+  const raw = (process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (!property || !raw) return save({ status: 'not_configured', lastError: `Missing ${property ? 'GOOGLE_SERVICE_ACCOUNT_JSON' : 'GA4_PROPERTY_ID'}` });
+  try {
+    const { google } = require('googleapis');
+    const auth = new google.auth.GoogleAuth({
+      credentials: parseGoogleServiceAccount(raw, false),
+      scopes: ['https://www.googleapis.com/auth/analytics.readonly'],
+      clientOptions: { transporterOptions: { timeout: PROBE_TIMEOUT_MS } },
+    });
+    const answer = await withTimeout(auth.getClient().then((client) => client.getAccessToken()), PROBE_TIMEOUT_MS, 'Google OAuth token exchange timed out');
+    const res = await fetchWithTimeout(`https://analyticsdata.googleapis.com/v1beta/properties/${encodeURIComponent(property)}/metadata`, { headers: { Authorization: `Bearer ${answer?.token || answer}` } });
+    return save(res.ok ? { status: 'healthy' } : { status: statusFromHttp(res.status), lastError: `HTTP ${res.status}` });
+  } catch (err) {
+    return save({ status: /invalid_grant|unauthorized|401|403/i.test(err.message || '') ? 'expired' : 'error', lastError: cleanErr(err.message) });
+  }
+}
+
+// Through the one Mercury client, which sends its key to Mercury's own host only. Reads the account, moves nothing.
+async function checkMercury(upsert) {
+  const save = (result) => saveAndReturn(upsert, { platform: 'mercury', tokenType: 'api_key', envVarName: 'MERCURY_API_TOKEN', ...result });
+  const mercury = require('./mercury-client').createClient();
+  if (!mercury.configured) return save({ status: 'not_configured', lastError: 'Missing MERCURY_API_TOKEN or MERCURY_ACCOUNT_ID' });
+  try {
+    await mercury.getBalance();
+    return save({ status: 'healthy' });
+  } catch (err) {
+    return save({ status: err.kind === 'auth' ? 'expired' : 'error', lastError: cleanErr(err.message) });
+  }
+}
+
 const OPS_CHECKERS = {
   railway: checkRailway,
   aws_s3: checkAwsS3,
@@ -541,6 +601,11 @@ const OPS_CHECKERS = {
   google_smtp: checkGoogleSmtp,
   open_meteo: checkOpenMeteo,
   indexnow: checkIndexNow,
+  apify: (u) => checkBearerRead('apify', 'APIFY_API_TOKEN', 'https://api.apify.com/v2/users/me/limits', u),
+  sticker_mule: (u) => checkBearerRead('sticker_mule', 'STICKERMULE_API_KEY', 'https://www.stickermule.com/api/orders?limit=1', u),
+  zernio: (u) => checkBearerRead('zernio', 'ZERNIO_API_KEY', 'https://api.zernio.com/v2/accounts', u),
+  google_analytics: checkGoogleAnalytics,
+  mercury: checkMercury,
 };
 
 const OPS_PLATFORMS = Object.keys(OPS_CHECKERS);
@@ -563,4 +628,5 @@ module.exports = {
   OPS_PLATFORMS,
   checkOpsPlatform,
   checkAllOps,
+  workingUntil,
 };

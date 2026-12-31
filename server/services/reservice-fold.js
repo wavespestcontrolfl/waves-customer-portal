@@ -309,6 +309,7 @@ async function moveFoldTargetForCustomer({ conn = db, target, svc, elig, lane, d
       technicianId: slot.technician_id,
       seriesPolicy: 'single',
       travelGap: true,
+      routeOffers: true,
       capacityPlacement: true,
       placeInRoute: bookingPlacesInRoute(),
       expect: { ...foldExpect(target), window_start: target.window_start, technician_id: target.technician_id },

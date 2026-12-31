@@ -90,7 +90,7 @@ describe('CustomerInfoCard', () => {
     expect(puts()[0].body.changes).toEqual({ irrigationZones: '7' });
     await screen.findByText('Saved.');
     click('Edit sprinklers');
-    fireEvent.click(screen.getByRole('checkbox', { name: /I checked the timer here/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /I checked the timer here/ }));
     click('Save sprinklers');
     await waitFor(() => expect(puts()).toHaveLength(2));
     expect(puts()[1].body.changes).not.toHaveProperty('checkedHere');
@@ -103,7 +103,7 @@ describe('CustomerInfoCard', () => {
     await show();
     click('Edit sprinklers');
     expect(screen.getByText(/old home/)).toBeTruthy();
-    expect(screen.queryByRole('checkbox', { name: /I checked the timer here/ })).toBeNull();
+    expect(screen.queryByRole('switch', { name: /I checked the timer here/ })).toBeNull();
   });
 
   it('two sections saved together go one after the other', async () => {
@@ -163,7 +163,7 @@ describe('CustomerInfoCard', () => {
     info.pets = { pets: [], petsSecuredPlan: '', petDetails: 'Animal on property', version: 'p1' };
     await show();
     click('Edit pets');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'No pets here' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'No pets here' }));
     click('Save pets');
     expect(screen.getByText('This removes all pets and the note “Animal on property” from the file.')).toBeTruthy();
     click('Remove and save');

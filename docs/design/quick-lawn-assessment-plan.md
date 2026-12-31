@@ -215,15 +215,13 @@ Tech access uses the **same REST endpoints** under tech auth (not the read-only 
 
 ## 8. Tech UI (the field entry point)
 
-- New page `client/src/pages/tech/TechQuickAssessmentPage.jsx`; lazy route under `/tech`
-  (e.g. `/tech/lawn`), added in `client/src/App.jsx` and surfaced via `TechLayout` nav or a
-  `TechHomePage` quick action.
+- New page in `/admin/*`, with a lazy route in `client/src/App.jsx` (the tech portal is
+  retired, §2).
 - Screens: **Start** (optional customer lookup / lead fields / or skip) → **Capture** (reuse the
   resize-to-1600 + upload pattern from `LawnAssessmentPanel.jsx`) → **AI feedback** (scores, weed
   pressure, color/health, fungus indicators, photo-quality warnings, next steps) → **Decision**
   (Save internally / Create lead / Link customer / Generate report / Send / Archive).
-- Style: tech portal is **legacy/Tier-2** — Montserrat headings + `D` dark palette, matching
-  `TechHomePage`. **Not** the admin V2 monochrome system.
+- Style: Waves Admin V2, like every field screen in `/admin/*` (`CLAUDE.md`).
 
 ---
 
@@ -289,9 +287,7 @@ benchmark opt-in, MMS preview, and de-duplication with the service-report rail.
 - Report send: new `purpose` in messaging + SendGrid template key + PDF render for the quick-report shape.
 
 **Frontend**
-- `client/src/pages/tech/TechQuickAssessmentPage.jsx` — new tech flow (§8).
-- `client/src/App.jsx` — lazy route under `/tech`.
-- Nav/quick-action entry in `/admin/*` (the tech portal is retired, §2).
+- New page and lazy route in `/admin/*` (§8), with a nav or quick-action entry.
 - Admin lawn-assessment surface — quick-assessment filter/tab + promote/archive/resend.
 - Customer 360 — show baseline-excluded quick assessments.
 - New customer-facing quick-report view (warm tone).

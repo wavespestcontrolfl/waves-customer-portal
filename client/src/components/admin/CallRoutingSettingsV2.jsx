@@ -9,10 +9,12 @@
 // The env gate (GATE_VOICE_AI_AGENT) is the hard master switch and is shown
 // read-only here — these toggles only tune behavior WHEN the gate is on.
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useSwipeHold } from "./PageSwipe";
 import { ActionFeedback, Badge, Button, Card, CardBody, Input, Switch } from "../../components/ui";
+import SettingsRead from "../../pages/admin/settings/SettingsRead";
 import StaffCallRingCard from "./StaffCallRingCard";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -25,7 +27,7 @@ function adminFetch(path, options = {}) {
     },
     ...options,
   }).then((r) => {
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(requestReason("", r.status, options.method)), { status: r.status });
     return r.json();
   });
 }
@@ -43,8 +45,8 @@ const MODE_LABEL = {
 };
 
 // The settings on screen. A stray swipe must not drop a choice that is not saved.
-function useRoutingConfig() {
-  const [config, setConfig] = useState(null);
+function useRoutingConfig(initial) {
+  const [config, setConfig] = useState(initial);
   const [unsaved, setUnsaved] = useState(false);
   useSwipeHold(unsaved);
   return {
@@ -54,27 +56,38 @@ function useRoutingConfig() {
   };
 }
 
-export default function CallRoutingSettingsV2() {
-  const { config, loaded, edit } = useRoutingConfig();
+const readStatus = () => adminFetch("/admin/settings/call-routing/status").catch(() => null);
+const readRouting = async () => {
+  const [settings, status] = await Promise.all([adminFetch("/admin/settings/call-routing"), readStatus()]);
+  if (!settings?.config) throw new Error("The reply had no settings.");
+  return { config: settings.config, gateEnabled: !!settings.gateEnabled, status };
+};
+
+export default function CallRoutingPanel() {
+  return (
+    <div className="space-y-4">
+      <StaffCallRingCard />
+      <SettingsRead name="call-routing" what="call routing settings" read={readRouting}>
+        {(routing, keep) => <CallRoutingSettingsV2 initial={routing} keep={keep} />}
+      </SettingsRead>
+    </div>
+  );
+}
+
+function CallRoutingSettingsV2({ initial, keep }) {
+  const { gateEnabled } = initial;
+  const { config, loaded, edit } = useRoutingConfig(initial.config);
   const { ask, dialog, inform } = useAdminDialogs(config);
-  const [gateEnabled, setGateEnabled] = useState(false);
-  const [status, setStatus] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState(initial.status);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
 
-  const loadStatus = () => adminFetch("/admin/settings/call-routing/status").then(setStatus).catch(() => setStatus(null));
-
-  useEffect(() => {
-    adminFetch("/admin/settings/call-routing")
-      .then((r) => {
-        loaded(r.config);
-        setGateEnabled(!!r.gateEnabled);
-      })
-      .catch(() => loaded(null))
-      .finally(() => setLoading(false));
-    loadStatus();
-  }, []);
+  const settle = async (next) => {
+    loaded(next);
+    const now = await readStatus();
+    setStatus(now);
+    keep({ config: next, gateEnabled, status: now });
+  };
 
   const showToast = (msg) => {
     setToast(msg);
@@ -97,8 +110,7 @@ export default function CallRoutingSettingsV2() {
         method: "PUT",
         body: JSON.stringify({ config }),
       });
-      loaded(r.config);
-      await loadStatus();
+      await settle(r.config);
       showToast("Call routing saved");
     } catch (e) {
       await inform("Save failed: " + e.message);
@@ -108,12 +120,11 @@ export default function CallRoutingSettingsV2() {
   };
 
   const reset = async () => {
-    if (!(await ask("Reset call routing to defaults?", { confirmLabel: "Reset routing" }))) return;
+    if (!(await ask("The AI phone number is cleared. Ring time, AI answering and the Spanish menu go back to their defaults.", { title: "Reset call routing?", confirmLabel: "Reset routing" }))) return;
     setSaving(true);
     try {
       const r = await adminFetch("/admin/settings/call-routing/reset", { method: "POST" });
-      loaded(r.config);
-      await loadStatus();
+      await settle(r.config);
       showToast("Reset to defaults");
     } catch (e) {
       await inform("Reset failed: " + e.message);
@@ -122,15 +133,11 @@ export default function CallRoutingSettingsV2() {
     }
   };
 
-  if (loading) return <div className="space-y-4"><StaffCallRingCard /><Card><CardBody><div className="text-14 text-ink-tertiary">Loading…</div></CardBody></Card></div>;
-  if (!config) return <div className="space-y-4"><StaffCallRingCard /><Card><CardBody><ActionFeedback error>Couldn't load call routing settings.</ActionFeedback></CardBody></Card></div>;
-
   const sched = config.answerFirstSchedule || { enabled: false, startHourET: 18, endHourET: 8, openDays: [] };
 
   return (
-    <div className="space-y-4">
+    <>
       {dialog}
-      <StaffCallRingCard />
       <Card id="call_routing" className="ui-tags-plain">
       <CardBody>
         <div className="flex justify-between items-center mb-4 gap-3 flex-wrap">
@@ -244,18 +251,18 @@ export default function CallRoutingSettingsV2() {
           )}
 
           {/* Agent connect timeout */}
-          <Row label="Agent answer timeout">
+          <Row label="Wait for AI to answer">
             <div className="flex items-center gap-2">
-              <div className="w-20"><Input type="number" min={5} max={30} value={config.agentTimeoutSec} aria-label="Agent answer timeout, seconds"
+              <div className="w-20"><Input type="number" min={5} max={30} value={config.agentTimeoutSec} aria-label="Wait for AI to answer, seconds"
                 onChange={(e) => setField("agentTimeoutSec", Number(e.target.value))} /></div>
-              <span className="text-14 text-ink-tertiary">s</span>
+              <span className="text-14 text-ink-tertiary">seconds</span>
             </div>
           </Row>
         </div>
 
       </CardBody>
     </Card>
-    </div>
+    </>
   );
 }
 

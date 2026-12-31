@@ -1,22 +1,22 @@
-// Property-sized product auto-fill badge, the feet choice for a home with no size on file, and
+// Property-sized product auto-fill badge and
 // TopChoice 1x/12-mo EPA limit warning for FastCompleteSheet (PR 3,
 // GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL). Extracted out of FastCompleteSheet.jsx
 // to keep god-file growth minimal and avoid complexity bumps in legacy components.
 
 import React from 'react';
-import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote,
+import { pestGallonsPatches, pestTankRows, productSizingBadge, topchoiceLimitNote,
 } from '../../lib/fast-complete-dosage';
-import { gallonsText, pestHomeSize, pickedFeetByStop, pickerFeet } from '../../lib/pest-tanks';
+import { gallonsText, pestHomeSize } from '../../lib/pest-tanks';
 import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { gallonsPatch, needsLabel, perGallonOf } from '../../lib/spray-gallons';
+import { gallonsPatch, needsLabel, overLabelMix, perGallonOf } from '../../lib/spray-gallons';
 import { rowAmount } from '../../lib/fast-complete-products';
+import { gallonsShown, ownMixPatches, pickerRow } from '../../lib/amount-gallons';
 import { onPestLines } from '../../lib/protocol-sheet-rows';
-import useHomeFeetSave from '../../hooks/useHomeFeetSave';
 import GallonsPicker from './GallonsPicker';
+import { OwnMix } from './LawnProductTabs';
 import { ProductWarning } from '../ProductWarnings';
-import SlideRow from './SlideRow';
-import { Chip, isSendableRateUnit } from './FastCompleteParts';
+import { isSendableRateUnit } from './FastCompleteParts';
 
 /** What a product's line says: "1½ gal · 0.6 fl oz", or just the amount. */
 export function rowAmountText(row) {
@@ -38,7 +38,8 @@ function mixText(amount, unit) {
 export function SprayGallons({ row, method, locked, onChange }) {
   const each = perGallonOf(row, method);
   if (!each) return needsLabel(row, method) ? <p className="tech-visit-muted">Check the label for the amount.</p> : null;
-  const gallons = gallonsOf(row);
+  const gallons = gallonsShown(row, each);
+  const comesTo = gallonsOf(row) ? mixText(round3(each.amount * gallons), each.unit) : mixText(Number(row.totalAmount), row.amountUnit);
   // What a full tank takes. The 1 gal sprayer's own line is the amount per gallon, so it is not said twice.
   const tanks = (row.sprayers || []).filter((sprayer) => sprayer.gallons > 1);
   const hint = [
@@ -46,9 +47,21 @@ export function SprayGallons({ row, method, locked, onChange }) {
     ...tanks.map(({ label, gallons: size }) => `Full ${label}: ${mixText(round3(each.amount * size), each.unit)}`),
   ].map((line) => <span key={line} className="tech-mix-line">{line}</span>);
   return (
-    <GallonsPicker row={row} hint={hint} planned={row.plannedGallons || null} locked={locked} onChange={(patch) => onChange(gallonsPatch(row, each, patch))}>
-      {gallons && <p className="tech-visit-muted" role="status">{`${gallonsText(gallons)} = ${mixText(round3(each.amount * gallons), each.unit)}`}</p>}
+    <GallonsPicker row={pickerRow(row, each)} hint={hint} planned={row.plannedGallons || null} locked={locked} onChange={(patch) => onChange(row.ownMix ? patch : gallonsPatch(row, each, patch))}>
+      {gallons && !row.ownMix && <p className="tech-visit-muted" role="status">{`${gallonsText(gallons)} = ${comesTo}`}</p>}
     </GallonsPicker>
+  );
+}
+
+/** Lets such a product's amount and gallons be entered apart. */
+export function SprayOwnMix({ row, method, locked, onChange }) {
+  if (!perGallonOf(row, method)) return null;
+  const over = overLabelMix(row);
+  return (
+    <>
+      <OwnMix label="Different mix" name={`Different mix: ${row.name}`} checked={!!row.ownMix} locked={locked} onChange={() => onChange(ownMixPatches([row], row, method)[row.productId])} />
+      {over && <ProductWarning><p className="tech-visit-warning" role="status">{over}</p></ProductWarning>}
+    </>
   );
 }
 
@@ -89,32 +102,6 @@ export function TopchoiceLimitNotice({ note }) {
   );
 }
 
-/**
- * The amounts come from the home's size, so nothing is asked when it is known. With none on file (a condo or townhome shares its
- * walls) one line says so and offers the feet: a tap sizes this visit's sprays and is kept for the home (owner 2026-12-24).
- */
-function HomeFeetChoice({ rows, dosageCtx, locked, onScale }) {
-  const { dosageHints, visitId, saveHomeFeet } = dosageCtx;
-  const { kept, keep } = useHomeFeetSave(visitId, saveHomeFeet);
-  const { feet: typical } = pestHomeSize(dosageHints);
-  const band = dosageHints?.pestBand;
-  const inUse = pestFeetInUse(rows, typical, band);
-  const pick = (feet) => {
-    onScale(pestTankPatches(rows, feet, band));
-    // The next spray added on this visit is sized for the same home.
-    if (visitId) pickedFeetByStop.set(visitId, feet);
-    keep(feet);
-  };
-  return (
-    <>
-      <p className={kept ? 'tech-visit-muted' : 'tech-visit-warning tech-visit-missing'} role="status">{kept || 'Linear feet missing'}</p>
-      <SlideRow role="group" aria-label="Feet around the home">
-        {pickerFeet(typical).map((feet) => <Chip key={feet} disabled={locked} label={`${feet} ft`} pressed={inUse === feet} onClick={() => pick(feet)} />)}
-      </SlideRow>
-    </>
-  );
-}
-
 const takesFeet = (rows) => (rows || []).some((row) => row?.takesFeet && row.active);
 
 export function sizingUiFor(ctx, rows) {
@@ -135,13 +122,13 @@ export function sizingUiFor(ctx, rows) {
   };
 }
 
-export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
+export function ProductSizingControls({ rows, dosageCtx }) {
   const { badge, topchoiceNote } = sizingUiFor(dosageCtx, rows);
-  const askFeet = !dosageCtx?.blankStart && (dosageCtx?.houseMix || takesFeet(rows) || rows.some((row) => row.homeSized)) && !pestHomeSize(dosageCtx.dosageHints).known;
+  // With no size on file the sheet asks nothing: the outside tanks open on a typical home's amounts, and their gallons can be tapped (owner 2026-12-29).
+  const feetUnknown = !dosageCtx?.blankStart && (dosageCtx?.houseMix || takesFeet(rows) || rows.some((row) => row.homeSized)) && !pestHomeSize(dosageCtx.dosageHints).known;
   return (
     <>
-      {askFeet && <HomeFeetChoice rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={onScale} />}
-      {!askFeet && !dosageCtx?.houseMix && !onPestLines(dosageCtx) && <ProductSizingBadge badge={badge} />}
+      {!feetUnknown && !dosageCtx?.houseMix && !onPestLines(dosageCtx) && <ProductSizingBadge badge={badge} />}
       <TopchoiceLimitNotice note={topchoiceNote} />
     </>
   );
@@ -166,7 +153,6 @@ export function dosageCtxFor(ctx, stationBaits) {
     blankStart: ctx.blankStart === true,
     propertySizedAutofill: ctx.propertySizedAutofill === true,
     topchoiceYearly: ctx.topchoiceYearly,
-    saveHomeFeet: ctx.saveHomeFeet || null,
     visitId: ctx.visit?.id || null,
   };
 }
@@ -180,14 +166,15 @@ export function autoSizedRateUnit(row, typed, fallbackUnit) {
 
 export function mergeRowPatch(row, change) {
   if (!change) return row;
+  const isAmount = 'totalAmount' in change || 'amountUnit' in change;
   // An amount typed over the worked-out one no longer belongs to those gallons.
-  const patch = 'totalAmount' in change || 'amountUnit' in change ? { sprayedGallons: '', gallonsOther: false, ...change } : change;
+  const patch = isAmount ? { ...(!row?.ownMix && { sprayedGallons: '', gallonsOther: false }), workedGallons: null, ...change } : change;
   if ('rateInput' in patch) {
     const autoSized = patch.rateAutoSized === true;
     const nextUnit = 'rateUnitOverride' in patch ? patch.rateUnitOverride : (autoSized ? null : (row?.rateUnitOverride ?? null));
     return { ...row, ...patch, rateAutoSized: autoSized, rateUnitOverride: nextUnit };
   }
-  if (row?.rateAutoSized && ('totalAmount' in patch || 'amountUnit' in patch) && patch.rateAutoSized !== true) {
+  if (row?.rateAutoSized && isAmount && patch.rateAutoSized !== true) {
     return { ...row, ...patch, rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false };
   }
   return { ...row, ...patch };

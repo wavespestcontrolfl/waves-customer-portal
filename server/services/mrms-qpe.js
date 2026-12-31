@@ -34,9 +34,17 @@
  */
 
 const logger = require('./logger');
+const { fetchFailureReason, retryDroppedConnection } = require('../utils/fetch-failure');
+const { patientFetch } = require('../utils/patient-fetch');
 
 const IEMRE_BASE = 'https://mesonet.agron.iastate.edu/iemre/multiday';
 const FETCH_TIMEOUT_MS = 6000;
+// With `askLater`, a dropped connection is asked once more after this wait, for
+// the same window: IEM stays silent for several seconds at a time, and a second
+// try 2 seconds after the first rescued 0 of 11 (2026-12-30). Only a caller
+// nobody is waiting on asks later. A refusal or a timeout is never asked again.
+const ASK_LATER_MS = [6000];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function round2(n) {
   return Number.isFinite(Number(n)) ? Math.round(Number(n) * 100) / 100 : null;
@@ -172,11 +180,30 @@ function* retryWindows({ start, end }, cell) {
   }
 }
 
-// One request per attempt, each under its own timeout: a slow request ends
-// only itself, never another year's request in flight. `signal` is the
-// caller's cancellation and ends every attempt. Returns the rows read at this
-// property's cell, or null (unreachable, or another cell every time).
-async function fetchOwnCellRows({ lat, lon, segment, cell, signal }) {
+// One request under its own timeout: a slow request ends only itself, never
+// another year's request in flight. `signal` is the caller's cancellation.
+// Returns the reply, or null when the relay refused.
+async function requestWindow(url, signal) {
+  const controller = new AbortController();
+  const onCallerAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await patientFetch(url, { signal: controller.signal });
+    return response.ok ? await response.json() : null;
+  } finally {
+    clearTimeout(timeout);
+    if (signal) signal.removeEventListener('abort', onCallerAbort);
+  }
+}
+
+// `signal` is the caller's cancellation and ends every attempt. Returns the
+// rows read at this property's cell, or null (unreachable, or another cell
+// every time).
+async function fetchOwnCellRows({ lat, lon, segment, cell, signal, askLater }) {
   const cacheCells = iemreCacheCells(lat, lon);
   const holder = `${cell.i}:${cell.j}`;
   const seen = new Set();
@@ -191,23 +218,15 @@ async function fetchOwnCellRows({ lat, lon, segment, cell, signal }) {
     holdWindow(cacheCells, key, holder, Date.now());
     requests += 1;
     const url = `${IEMRE_BASE}/${key}/${lat.toFixed(4)}/${lon.toFixed(4)}/json`;
-    const controller = new AbortController();
-    const onCallerAbort = () => controller.abort();
-    if (signal) {
-      if (signal.aborted) controller.abort();
-      else signal.addEventListener('abort', onCallerAbort, { once: true });
-    }
-    const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    try {
-      const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) return null;
-      const payload = await response.json();
-      if (responseCellMatches(payload, cell) !== false) return Array.isArray(payload?.data) ? payload.data : null;
-      holdWindow(cacheCells, key, FOREIGN, Date.now());
-    } finally {
-      clearTimeout(timeout);
-      if (signal) signal.removeEventListener('abort', onCallerAbort);
-    }
+    const payload = await retryDroppedConnection(() => requestWindow(url, signal), {
+      delays: askLater ? ASK_LATER_MS : [],
+      sleep,
+      signal,
+      onRetry: (err) => logger.info(`[mrms-qpe] connection dropped, asking again: ${fetchFailureReason(err)}`),
+    });
+    if (!payload) return null;
+    if (responseCellMatches(payload, cell) !== false) return Array.isArray(payload.data) ? payload.data : null;
+    holdWindow(cacheCells, key, FOREIGN, Date.now());
   }
   logger.warn(requests
     ? `[mrms-qpe] relay answered with another cell on all ${requests} request(s); no MRMS value`
@@ -220,9 +239,9 @@ async function fetchOwnCellRows({ lat, lon, segment, cell, signal }) {
  * at a lat/lng. Returns { days: [{ date, inches|null }], complete } or null
  * when the service is unreachable / the payload is unusable / the relay kept
  * answering with another property's cell. `complete` is true only when every
- * requested day carries a finite value.
+ * requested day carries a finite value. `askLater`: see ASK_LATER_MS.
  */
-async function fetchMrmsDailyRain({ latitude, longitude, start, end, signal } = {}) {
+async function fetchMrmsDailyRain({ latitude, longitude, start, end, signal, askLater } = {}) {
   const lat = Number(latitude);
   const lon = Number(longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || !start || !end) return null;
@@ -230,8 +249,8 @@ async function fetchMrmsDailyRain({ latitude, longitude, start, end, signal } = 
     const cell = expectedMrmsCell(lat, lon);
     // A year whose request fails leaves its days as gaps; the other year's
     // observations still stand.
-    const perYear = await Promise.all(yearSegments(start, end).map((segment) => fetchOwnCellRows({ lat, lon, segment, cell, signal })
-      .catch((err) => { logger.warn(`[mrms-qpe] fetch failed: ${err.message}`); return null; })));
+    const perYear = await Promise.all(yearSegments(start, end).map((segment) => fetchOwnCellRows({ lat, lon, segment, cell, signal, askLater })
+      .catch((err) => { logger.warn(`[mrms-qpe] fetch failed: ${fetchFailureReason(err)}`); return null; })));
     const rows = perYear.flatMap((part) => part || []);
     if (!rows.length) return null;
     const byDate = new Map();
@@ -257,7 +276,7 @@ async function fetchMrmsDailyRain({ latitude, longitude, start, end, signal } = 
     }
     return { days, complete: days.every((d) => d.inches != null) };
   } catch (err) {
-    logger.warn(`[mrms-qpe] fetch failed: ${err.message}`);
+    logger.warn(`[mrms-qpe] fetch failed: ${fetchFailureReason(err)}`);
     return null;
   }
 }

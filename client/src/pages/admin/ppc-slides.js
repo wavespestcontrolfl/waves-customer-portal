@@ -15,7 +15,7 @@ function budgetWords(buckets, spent) {
 }
 
 // A week or month with a budget that could not be worked out shows its spend alone.
-function spend(feed) {
+export function spend(feed) {
   const spent = sum(feed.buckets, (b) => b.spend);
   if (!spent) return { say: "Nothing spent yet" };
   const known = feed.buckets.some((b) => b.budget > 0);

@@ -731,10 +731,8 @@ describe('scheduler wiring', () => {
     expect(scheduler).not.toMatch(/^const \w+ = require\('\.\/call-estimate-link-shadow'\);/m);
   });
 
-  test('a skipped tick writes the job-health rows, like the booking-link tick', () => {
+  test('a skipped tick is raised to the log, like the booking-link tick (runExclusive records the miss)', () => {
     const at = scheduler.indexOf("runExclusive('call-estimate-link-shadow'");
-    const body = scheduler.slice(at, at + 900);
-    expect(body).toContain("recordJobStart('call-estimate-link-shadow')");
-    expect(body).toContain("recordJobEnd('call-estimate-link-shadow'");
+    expect(scheduler.slice(at, at + 900)).toMatch(/result\.reason !== 'lease_held'\)[\s\S]{0,200}?throw error;/);
   });
 });

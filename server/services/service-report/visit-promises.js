@@ -117,7 +117,8 @@ async function openVisitPromises(conn, { customerId }) {
   if (isEnabled('callCommitments')) {
     const { listOpenCommitments } = require('../call-commitments');
     const callRows = await allLedgerPages((page) => listOpenCommitments(conn, {
-      party: 'waves', kinds: VISIT_PROMISE_KINDS, customerId, prepare: false, ...page,
+      // withBooked: the visit booked for it may be this one.
+      party: 'waves', kinds: VISIT_PROMISE_KINDS, customerId, withBooked: true, prepare: false, ...page,
     }));
     for (const row of callRows) {
       rows.push({ id: row.id, description: row.description, source: 'call', madeAt: row.call_started_at || row.created_at, callId: row.call_log_id });
@@ -302,7 +303,7 @@ async function lockOwnedOpenPromise(trx, id, { customerId, source, version, lock
   const owner = sourceRow && (sourceRow.customer_id || (source === 'email' ? initial.email_customer_id : null));
   if (String(owner || '') !== String(customerId)) return null;
   const row = await trx('call_commitments').where({ id }).forUpdate()
-    .first('status', 'party', 'kind', 'description', 'human_note', 'human_state', 'reviewed_at', column);
+    .first('status', 'party', 'kind', 'description', 'human_note', 'human_state', 'reviewed_at', 'fulfillment', column);
   const unchanged = row?.status === 'open' && row.party === 'waves' && VISIT_PROMISE_KINDS.includes(row.kind)
     && promiseVersion(row.description, row.reviewed_at) === version
     // The promise still points at the source just checked.
@@ -310,7 +311,11 @@ async function lockOwnedOpenPromise(trx, id, { customerId, source, version, lock
   return unchanged ? row : null;
 }
 
-// Partly: the promise stays open and carries the technician's note, added
+// A person has judged it: the automatic checks leave it alone, so a booked visit's day (promise-visit-done.js) goes too.
+const judgedByPerson = (row) => ({ human_state: row.human_state || 'confirmed', updated_at: new Date(),
+  ...(row.fulfillment?.awaiting_visit ? { fulfillment: null } : {}) });
+
+// Partly, or Done on a promise only the owner clears: the promise stays open and carries the technician's note, added
 // once (a resumed completion finds it already there). A Partly mark is a
 // person's verdict, so the row takes the ledger's human-review state
 // (human_state, kept when one is already set): the automatic checks (the
@@ -322,7 +327,7 @@ async function addStillLeftNote(conn, promise, customerId, line) {
   return conn.transaction(async (trx) => {
     const row = await lockOwnedOpenPromise(trx, promise.id, { customerId, source: promise.source, version: promise.version });
     if (!row) return false;
-    const reviewed = { human_state: row.human_state || 'confirmed', updated_at: new Date() };
+    const reviewed = judgedByPerson(row);
     const current = String(row.human_note || '');
     const combined = current ? `${current}\n${line}` : line;
     // Already there (a resumed completion): the mark stands. The office's
@@ -344,7 +349,7 @@ async function keepPromiseOpen(conn, promise, customerId) {
     const row = await lockOwnedOpenPromise(trx, promise.id, { customerId, source: promise.source, version: promise.version });
     if (!row) return false;
     if (!row.human_state) {
-      await trx('call_commitments').where({ id: promise.id }).update({ human_state: 'confirmed', updated_at: new Date() });
+      await trx('call_commitments').where({ id: promise.id }).update(judgedByPerson(row));
     }
     return true;
   });
@@ -361,7 +366,11 @@ async function applyVisitPromiseMarks(conn, { customerId, marks, visitDate = nul
   const results = [];
   for (const promise of resolved) {
     try {
-      if (promise.mark === 'not_yet') {
+      if (promise.mark === 'done' && await require('../promise-owner-only').isOwnerOnly(conn, promise.id)) {
+        // Money, damage or a complaint: only the owner clears it, so the technician's line is a note and it stays open.
+        const line = `Done at ${visit} (marked by the technician).`;
+        results.push({ id: promise.id, mark: 'done', applied: await addStillLeftNote(conn, promise, customerId, line), stays_open: true });
+      } else if (promise.mark === 'not_yet') {
         results.push({ id: promise.id, mark: 'not_yet', applied: await keepPromiseOpen(conn, promise, customerId) });
       } else if (promise.mark === 'done') {
         const doneLine = `Done at ${visit} (marked by the technician).`;
@@ -404,15 +413,16 @@ async function applyVisitPromiseMarks(conn, { customerId, marks, visitDate = nul
 }
 
 // The marks that did not reach the office's list, after the write: a Done
-// promise still open, or a Partly one still open without its line. A
+// promise still open (unless only the owner clears it and the line is on it), or a Partly one still open without its line. A
 // promise closed or moved meanwhile has nothing left open. When the list
 // cannot be read, every Done or Partly mark counts, so a failure surfaces
 // rather than hides.
 async function unsavedVisitPromiseMarks(conn, { customerId, marks, results = null }) {
   const kept = promiseMarksFromBody(marks).filter((entry) => entry.mark !== 'not_yet');
   if (!kept.length) return [];
-  const applied = new Set((Array.isArray(results) ? results : [])
-    .filter((result) => result.applied === true).map((result) => String(result.id).toLowerCase()));
+  // Saved as a note, so still open is right: a Partly mark, and a Done on a promise only the owner clears.
+  const noted = new Set((Array.isArray(results) ? results : [])
+    .filter((result) => result.applied === true && (result.mark === 'partly' || result.stays_open)).map((result) => String(result.id).toLowerCase()));
   let open;
   try {
     open = new Map((await openVisitPromises(conn, { customerId })).map((row) => [String(row.id).toLowerCase(), row]));
@@ -422,8 +432,7 @@ async function unsavedVisitPromiseMarks(conn, { customerId, marks, results = nul
   }
   return kept.flatMap((entry) => {
     const promise = open.get(entry.id.toLowerCase());
-    if (!promise) return [];
-    if (entry.mark === 'partly' && applied.has(entry.id.toLowerCase())) return [];
+    if (!promise || noted.has(entry.id.toLowerCase())) return [];
     return [{ id: promise.id, mark: entry.mark, stillLeft: entry.stillLeft || null, description: promise.description }];
   });
 }

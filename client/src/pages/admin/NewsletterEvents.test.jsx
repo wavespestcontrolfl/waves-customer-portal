@@ -38,7 +38,7 @@ const openEvents = () => render(
 );
 const queue = (name) => within(screen.getByRole('navigation', { name: 'Events queue' })).getByRole('button', { name });
 const row = (title) => screen.getByText(title).closest('li');
-const tick = (title) => fireEvent.click(within(row(title)).getByRole('checkbox'));
+const tick = (title) => fireEvent.click(within(row(title)).getByRole('switch'));
 const bulk = (count, name) => within(screen.getByText(`${count} selected`).closest('div')).getByRole('button', { name });
 const sent = (fetchMock, suffix) => fetchMock.mock.calls
   .filter(([url]) => String(url).endsWith(suffix))
@@ -161,20 +161,20 @@ describe('Newsletter events list', () => {
     stubInbox(() => response({ events: range(0, 3), counts: {} }));
     openEvents();
     await screen.findByText('Event 0');
-    const all = screen.getByRole('checkbox', { name: 'Select all' });
+    const all = screen.getByRole('switch', { name: 'Select all' });
     const strip = all.closest('div');
     expect(within(strip).queryByRole('button')).not.toBeInTheDocument();
 
     tick('Event 0');
-    expect(within(strip).getByRole('checkbox', { name: '1 selected' })).not.toBeChecked();
+    expect(within(strip).getByRole('switch', { name: '1 selected' })).not.toBeChecked();
     expect(within(strip).getAllByRole('button').map((button) => button.textContent)).toEqual(['Approve', 'Feature', 'Reject']);
 
-    fireEvent.click(within(strip).getByRole('checkbox'));
-    expect(within(strip).getByRole('checkbox', { name: '3 selected' })).toBeChecked();
+    fireEvent.click(within(strip).getByRole('switch'));
+    expect(within(strip).getByRole('switch', { name: '3 selected' })).toBeChecked();
     expect(within(strip).getAllByRole('button').map((button) => button.textContent)).toEqual(['Approve', 'Feature', 'Merge', 'Reject']);
 
-    fireEvent.click(within(strip).getByRole('checkbox'));
-    expect(screen.getByRole('checkbox', { name: 'Select all' })).not.toBeChecked();
+    fireEvent.click(within(strip).getByRole('switch'));
+    expect(screen.getByRole('switch', { name: 'Select all' })).not.toBeChecked();
     expect(within(strip).queryByRole('button')).not.toBeInTheDocument();
   });
 

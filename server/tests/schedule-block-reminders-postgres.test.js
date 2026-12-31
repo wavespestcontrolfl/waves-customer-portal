@@ -262,7 +262,7 @@ describeDb('schedule-block-reminders (Postgres)', () => {
     // Admin received admin bell + push (no tech_notifications row)
     expect(adminBells).toHaveLength(1);
     expect(adminBells[0].spec.action).toBe('CareerSource OJT at 2:00 PM');
-    expect(adminBells[0].opts.dedupeKey).toBe(`schedule-block-reminder:${adminBlock.id}`);
+    expect(adminBells[0].opts.dedupeKey).toBe(`schedule-block-reminder:${adminBlock.id}:${adminId}:${adminBlock.reminder_at.getTime()}`);
 
     // Tech received tech_notifications row + push
     const techCards = await db('tech_notifications').where({ technician_id: techId, type: 'schedule_block_reminder' });
@@ -271,7 +271,62 @@ describeDb('schedule-block-reminders (Postgres)', () => {
 
     // Push sent to admin and active tech only (never inactive tech)
     expect(pushCalls.map((c) => c.id).sort()).toEqual([adminId, techId].sort());
-    expect(pushCalls.find((c) => c.id === techId).payload.tag).toBe(`schedule-block-reminder:${techBlock.id}`);
+    expect(pushCalls.find((c) => c.id === techId).payload.tag).toBe(`schedule-block-reminder:${techBlock.id}:${techId}:${techBlock.reminder_at.getTime()}`);
+  });
+
+  const add = (fields = {}) => service.createBlock({ technicianId: adminId, date: `${NEXT_YEAR}-03-02`, startTime: '10:00', endTime: '10:30', title: 'Dentist', ...fields });
+  const edit = (block, fields = {}) => service.updateBlock({
+    id: block.id, technicianId: block.technician_id, date: block.date, startTime: block.start_time, endTime: block.end_time,
+    title: block.title, notes: block.notes, reminderMinutesBefore: block.reminder_minutes_before, actorId: adminId, ...fields,
+  });
+  const visit = (window) => db('scheduled_services').insert({
+    customer_id: customerId, technician_id: adminId, scheduled_date: `${NEXT_YEAR}-03-02`, service_type: 'General Pest Control', status: 'confirmed', ...window,
+  });
+
+  test('an edit moves the block and its alert, and keeps what it was in the audit log', async () => {
+    const block = await add();
+    await db('tech_schedule_blocks').where({ id: block.id }).update({ reminder_sent_at: new Date() });
+    const renamed = await edit(block, { title: 'Dentist, Sarasota', notes: 'Bring card' });
+    expect([renamed.title, renamed.notes, Boolean(renamed.reminder_sent_at)]).toEqual(['Dentist, Sarasota', 'Bring card', true]);
+    const moved = await edit(renamed, { technicianId: techId, date: `${NEXT_YEAR}-03-03`, startTime: '13:00', endTime: '14:00' });
+    expect([moved.technician_name, moved.date, moved.start_time, moved.end_time, moved.reminder_sent_at]).toEqual(['Test Tech', `${NEXT_YEAR}-03-03`, '13:00:00', '14:00:00', null]);
+    expect(moved.reminder_at.toISOString()).toBe(`${NEXT_YEAR}-03-03T17:45:00.000Z`);
+    const audit = await db('audit_log').where({ resource_id: block.id, action: 'schedule_block.updated' }).orderBy('created_at', 'desc').first('metadata');
+    expect([audit.metadata.before.date, audit.metadata.after.date]).toEqual([`${NEXT_YEAR}-03-02`, `${NEXT_YEAR}-03-03`]);
+  });
+
+  test('an edit never moves a block over a visit, but a title can change beside one booked since', async () => {
+    const block = await add();
+    await visit({ window_start: '12:00', window_end: '13:00' });
+    await expect(edit(block, { startTime: '12:15', endTime: '12:45' })).rejects.toMatchObject({ status: 409, code: 'OVERLAPS_SCHEDULED_VISITS' });
+    await visit({ window_start: '10:00', window_end: '11:00' });
+    expect((await edit(block, { title: 'Dentist again' })).title).toBe('Dentist again');
+  });
+
+  test('a block that has started keeps its start and takes a new end; a new start must be ahead', async () => {
+    const block = await add();
+    await db('tech_schedule_blocks').where({ id: block.id }).update({ date: `${NEXT_YEAR - 2}-03-02` });
+    const started = { ...block, date: `${NEXT_YEAR - 2}-03-02` };
+    expect((await edit(started, { endTime: '11:00' })).end_time).toBe('11:00:00');
+    await expect(edit(started, { startTime: '10:15' })).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('a booked callback and an unknown block are not edited', async () => {
+    const block = await add();
+    await db('tech_schedule_blocks').where({ id: block.id }).update({ block_type: 'reminder' });
+    await expect(edit(block, { title: 'Changed' })).rejects.toMatchObject({ status: 409 });
+    await expect(edit({ ...block, id: randomUUID() })).rejects.toMatchObject({ status: 404 });
+  });
+
+  test('the office edits a block over the route; a technician cannot', async () => {
+    const block = await add();
+    const put = (id, role) => fetch(`${baseUrl}/api/admin/schedule/blocks/${block.id}`, {
+      method: 'PUT', headers: { Authorization: `Bearer ${signToken(id, role)}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ technician_id: adminId, date: block.date, start_time: '15:00', end_time: '15:30', title: 'Dentist', reminder_minutes_before: null }),
+    });
+    expect((await put(techId, 'technician')).status).toBe(403);
+    const res = await put(adminId, 'admin');
+    expect([res.status, (await res.json()).block.start_time]).toEqual([200, '15:00:00']);
   });
 
   test('tech-role token receives 403 on GET, POST, and DELETE /api/admin/schedule/blocks', async () => {

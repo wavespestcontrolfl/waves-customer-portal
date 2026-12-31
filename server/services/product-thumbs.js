@@ -7,6 +7,9 @@
  * plain word or a size, so another formulation (Headway G, Acelepryn G) never borrows the wrong picture.
  * Later pictures come from other shops and the makers; the pull request that added each one lists its source page.
  *
+ * The Bora-Care attic sprayer is one we put together, so no shop shows it: its picture was made with ChatGPT until there is a photo of ours
+ * (owner 2026-12-30).
+ *
  * The van is plain white with no lettering (owner 2026-12-25). It is a photo by Elise240SX, "2023 Ford Transit 250 Medium Roof 130" WB AWD in Oxford
  * White", https://commons.wikimedia.org/wiki/File:2023_Ford_Transit_250_Medium_Roof_130%22_WB_AWD_in_Oxford_White,_front_right,_2025-05-02.jpg,
  * CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Changed here: lettering, plate and background taken out, brightened. Same license.
@@ -22,6 +25,8 @@ const PLAIN_WORDS = new Set(['omri', 'insecticide', 'herbicide', 'fungicide', 't
 // Catalog names that start another way than the file's own name.
 const ALSO = {
   'mosquito-dunks': ['summit mosquito dunk', 'mosquito dunks', 'mosquito dunk'],
+  // The van's row says RWD, which it is; the picture was filed under its first name.
+  'ford-transit-250-awd': ['ford transit 250 rwd'],
   in2care: ['in2care mosquito station'],
   'strobe-pro-sc': ['quali pro strobe pro sc'],
   'advance-termite-inspection-cartridge': ['advance termite inspection cartridge tic'],
@@ -211,6 +216,8 @@ const TO_BUY = {
   'Termite notice stickers, 5.5 x 4 in': 'termite-protection-notice-sticker',
   'Advance termite inspection cartridges': 'advance-termite-inspection-cartridge',
   'Advion ant gel': 'advion-ant-bait-gel',
+  // Another model from the same maker.
+  'Assured Automation flow meter, 1/2 in (DM-P-050)': 'digiflow-8300t-flow-meter',
 };
 
 const wordsOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

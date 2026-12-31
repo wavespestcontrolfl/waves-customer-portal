@@ -40,7 +40,8 @@ it('traps focus, closes on Escape, restores the opener, and locks background scr
   expect(document.activeElement).toBe(dialog);
   expect(document.body.style.position).toBe('fixed');
 
-  const buttons = within(dialog).getAllByRole('button');
+  // A button locked until the job card is read is not a stop.
+  const buttons = within(dialog).getAllByRole('button').filter((button) => !button.matches(':disabled'));
   const first = buttons[0];
   const last = buttons[buttons.length - 1];
   last.focus();
@@ -75,7 +76,10 @@ it.each([
   [{ grass_type: 'zoysia', lawn_sqft: 5000 }, undefined, 'zoysia'],
   [null, 'Bermuda', 'bermuda'],
   [{ track_key: 'bahia', lawn_sqft: 5000 }, undefined, 'bahia'],
-  // Gate off (the server sends no lawn_v13_no_program): the old resolution, the first recorded track wins.
+  [{ track_key: 'D', lawn_sqft: 5000 }, 'St. Augustine', 'bahia'],
+  [null, 'Argentine', 'bahia'],
+  [null, 'Pensacola', 'bahia'],
+  // The first recorded track wins; the server reads the one program for a bahia track.
   [{ grass_type: 'bahia', track_key: 'st_augustine', lawn_sqft: 5000 }, undefined, 'st_augustine'],
   [{ grass_type: 'st_augustine', track_key: 'bahia', lawn_sqft: 5000 }, undefined, 'bahia'],
 ])('loads the matching protocol for profile %j and customer type %s', async (profile, lawnType, track) => {
@@ -107,20 +111,6 @@ it('does not load a default protocol after a failed profile lookup', async () =>
   render(<ProtocolPanel service={{ id: 'test-visit', customerId: 'test-property', serviceType: 'Lawn Care', lawnSqft: 5000 }} onClose={() => {}} />);
   await screen.findByRole('alert');
   expect(fetchMock.mock.calls.some(([url]) => url.includes('/protocols/programs') || url.includes('/protocols/lawn-mix'))).toBe(false);
-});
-
-// GATE_LAWN_V13: the server says the lawn records bahia (any spelling, any field), so the track is bahia
-// whatever other track the profile names, and the program and mix requests ask for bahia.
-it.each([
-  [{ grass_type: 'bahia', track_key: 'st_augustine', lawn_sqft: 5000 }],
-  [{ grass_type: 'st_augustine', track_key: 'bahia', lawn_sqft: 5000 }],
-  [{ grass_type: 'zoysia', track_key: 'D', lawn_sqft: 5000 }],
-])('loads the bahia track for %j when the server reports the v13 no-program lawn', async (profile) => {
-  const fetchMock = vi.fn(async (url) => ({ ok: true, json: async () => url.includes('turf-profile') ? { profile, lawn_v13_no_program: true } : {} }));
-  vi.stubGlobal('fetch', fetchMock);
-  render(<ProtocolPanel service={{ id: 'test-visit', customerId: 'test-property', serviceType: 'Lawn Care', lawnSqft: 5000 }} onClose={() => {}} />);
-  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/protocols/lawn-mix?track=bahia&'))).toBe(true));
-  expect(fetchMock.mock.calls.some(([url]) => url.includes('/protocols/lawn-mix?track=st_augustine&'))).toBe(false);
 });
 
 it.each(['unknown', 'mixed'])('does not replace explicit %s turf with legacy St. Augustine', async (grass_type) => {

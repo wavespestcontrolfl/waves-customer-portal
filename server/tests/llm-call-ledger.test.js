@@ -55,6 +55,7 @@ function load() {
       call: require('../services/llm/call'),
       deep: require('../services/llm/deep'),
       context: require('../services/agent-control/context'),
+      pool: require('../services/llm/credit-key-pool'),
     };
   });
   return mods;
@@ -145,6 +146,20 @@ describe('llm call ledger', () => {
       });
       expect(row.latency_ms).toBeGreaterThanOrEqual(0);
       expect(typeof row.latency_ms).toBe('number');
+    });
+
+    it('records the key that paid: the free credit, or the main key once the credit is gone', async () => {
+      const spent = { ok: false, status: 429, clone: () => ({ json: async () => ({ error: { code: 'insufficient_quota' } }) }) };
+      let creditLeft = true;
+      const { call, pool } = load();
+      global.fetch = pool.createCreditKeyFetch(async (url, init) => (
+        !creditLeft && new Headers(init.headers).get('authorization') === 'Bearer free' ? spent : fetchJson(OPENAI_BODY)()
+      ), { env: { OPENAI_API_KEY: process.env.OPENAI_API_KEY, OPENAI_CREDIT_KEYS: 'free' }, logger: {} });
+      await call.callOpenAI({ model: 'm', text: 't' });
+      creditLeft = false;
+      await call.callOpenAI({ model: 'm', text: 't' });
+      await flush();
+      expect(callRows().map((r) => r.billed_key)).toEqual(['credit', 'main']);
     });
 
     it('records openai_incomplete as a failed call WITH usage (tokens were billed)', async () => {

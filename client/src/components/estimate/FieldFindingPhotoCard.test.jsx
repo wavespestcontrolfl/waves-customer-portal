@@ -98,17 +98,20 @@ describe('FieldFindingSendSection & FieldFindingPreviewCard gated admin controls
     expect(screen.getByRole('alert')).toHaveTextContent(/Different payer or rental/i);
     expect(screen.getByRole('status')).toHaveTextContent(/Marketing text unavailable/i);
 
-    expect(screen.getByRole('checkbox')).toBeDisabled();
+    expect(screen.getByRole('switch')).toBeDisabled();
     fireEvent.load(screen.getByAltText('Yard finding photo'));
-    expect(screen.getByRole('checkbox')).not.toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('switch')).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('switch'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       '/api/admin/estimates/est-77/field-finding-photo',
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ showPhotoToCustomer: true }) }),
     ));
-    expect(onUpdated).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onUpdated).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove photo from customer view' }));
+    // Off until the first save has finished.
+    const removePhoto = screen.getByRole('button', { name: 'Remove photo from customer view' });
+    await waitFor(() => expect(removePhoto).toBeEnabled());
+    fireEvent.click(removePhoto);
     await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
       '/api/admin/estimates/est-77/field-finding-photo',
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ removePhoto: true }) }),
@@ -135,7 +138,7 @@ describe('FieldFindingSendSection & FieldFindingPreviewCard gated admin controls
     const { rerender } = render(
       <FieldFindingPreviewCard state={{ est: baseFinding, setFromEdit }} editMode={{ id: 'est-9', status: 'draft' }} />,
     );
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove photo from customer view' })).toBeNull();
     expect(screen.getByText(/inspect and enable in Send/i)).toBeInTheDocument();
 
@@ -153,7 +156,7 @@ describe('FieldFindingSendSection & FieldFindingPreviewCard gated admin controls
     rerender(
       <FieldFindingPreviewCard state={{ est: { ...baseFinding, gateMode: 'off' }, setFromEdit }} editMode={{ id: 'est-9', status: 'draft' }} />,
     );
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.getByText(/Office preview only/)).toBeInTheDocument();
   });
 });

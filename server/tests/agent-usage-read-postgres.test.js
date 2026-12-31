@@ -39,6 +39,7 @@ postgres('usage rows (PostgreSQL)', () => {
       for (const c of ['input_tokens', 'cached_input_tokens', 'cache_write_tokens', 'output_tokens', 'reasoning_tokens']) t.integer(c);
       t.timestamp('created_at', { useTz: true }).notNullable();
     });
+    await require('../models/migrations/20261230030000_llm_dispatch_log_billed_key').up(app);
     await require('../models/migrations/20261001190000_llm_model_prices').up(app);
     await require('../models/migrations/20261126130000_llm_model_prices_audio_input').up(app);
   });
@@ -106,6 +107,24 @@ postgres('usage rows (PostgreSQL)', () => {
       expect(mine.reduce((n, r) => n + r.calls, 0)).toBe(byLane.get(lane).calls);
     }
     expect(byLane.get('sms_draft').usd).toBeGreaterThan(0);
+  });
+
+  test('the cost is split by the key that paid, and unmarked calls stay out of both', async () => {
+    await app('llm_model_prices').insert([price('gemini-3-8-flash', 'gemini', JSON.stringify([{ min_prompt_tokens: 5000, input_per_mtok: 3, output_per_mtok: 30 }]))]);
+    const at = '2026-12-24T14:00:00Z';
+    await app('llm_dispatch_log').insert([
+      call(at, { billed_key: 'credit' }),
+      call(at, { billed_key: 'credit', input_tokens: 6000 }), // read one by one: its own tier
+      call(at, { billed_key: 'main' }),
+      call(at),
+    ]);
+    const { rows } = await readUsage({ window: '7d', now: NOW, conn: app });
+    expect(rows).toHaveLength(1);
+    const one = (600 + 400 * 0.5 + 150 * 10) / 1e6;
+    const long = (6000 - 400) * 3 / 1e6 + (400 * 3 + 150 * 30) / 1e6;
+    expect(rows[0].mainUsd).toBeCloseTo(one, 6);
+    expect(rows[0].creditUsd).toBeCloseTo(one + long, 6);
+    expect(rows[0].usd).toBeCloseTo(3 * one + long, 6);
   });
 
   test('today is split by ET hour; with no prices or the gate off the cost is null', async () => {

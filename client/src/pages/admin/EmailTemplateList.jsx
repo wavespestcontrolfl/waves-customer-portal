@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
 import { useEffect, useRef } from "react";
 import { Badge, Button, Card, SearchInput, Switch, cn } from "../../components/ui";
+import { byName } from "../../lib/by-name";
+import KeptRows from "../../components/admin/KeptRows";
 import { categoryLabel, matchesSearch } from "./SmsTemplateList";
 
 const rowId = (key) => `email-template-row-${key}`;
@@ -38,11 +40,19 @@ function TemplateRow({ template: t, selected, busy, onSelect, onToggleStatus }) 
   );
 }
 
-export function EmailTemplateList({ templates, search, onSearch, selectedKey, busy, onSelect, onToggleStatus }) {
+// A view's rows: the last ones at once, locked until the server has answered. A failed read says so above the card, so
+// here it shows no row and no "none" that nobody read.
+export function ViewRows({ read, what, held = !read.known, children }) {
+  if (read.error && !read.known) return null;
+  return <KeptRows read={{ ...read, error: null }} what={what} held={held}>{children}</KeptRows>;
+}
+
+export function EmailTemplateList({ read, templates, search, onSearch, selectedKey, busy, onSelect, onToggleStatus }) {
   const found = templates.filter((t) => matchesSearch(search, [t.name, t.template_key, t.mode, t.purpose, t.description]));
   return (
     <div className="flex flex-col gap-3">
       <SearchInput aria-label="Search email templates" value={search} onChange={(e) => onSearch(e.target.value)} />
+      <ViewRows read={read} what="email templates"><div className="flex flex-col gap-3">
       <div role="status" className="text-14 text-ink-secondary">
         {search.trim() ? `${found.length} of ${templates.length}` : templates.length} email templates
       </div>
@@ -53,7 +63,7 @@ export function EmailTemplateList({ templates, search, onSearch, selectedKey, bu
         </div>
       )}
       {["service", "marketing"].map((mode) => {
-        const rows = found.filter((t) => (t.mode === "marketing" ? "marketing" : "service") === mode);
+        const rows = found.filter((t) => (t.mode === "marketing" ? "marketing" : "service") === mode).sort(byName);
         return rows.length ? (
           <section key={mode} aria-label={categoryLabel(mode)}>
             <h3 className="mb-1 text-14 font-medium text-ink-primary">
@@ -76,6 +86,7 @@ export function EmailTemplateList({ templates, search, onSearch, selectedKey, bu
           </section>
         ) : null;
       })}
+      </div></ViewRows>
     </div>
   );
 }

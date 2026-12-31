@@ -21,6 +21,7 @@ import {
   hashCloseoutNote,
   parseDeterministicGapAnswer,
 } from '../../lib/closeout-gap-prompts';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 function appendOfficeLine(prev, nextLine) {
   const existingLines = String(prev || '').split('\n').map((l) => l.trim()).filter(Boolean);
@@ -142,15 +143,18 @@ export function useOneBreathCloseout(opts) {
     else if (typeof setForm === 'function') setForm((prev) => ({ ...prev, note: v }));
   }, [noteOutcome, setNote, setForm]);
   const [extracting, setExtracting] = useState(false);
-  const [extractedHash, setExtractedHash] = useState('');
-  const [officeNote, setOfficeNote] = useState(() => initialOffice);
-  const [internalChecks, setInternalChecks] = useState([]);
-  const [pendingEstimate, setPendingEstimate] = useState(null);
+  const [extractedHash, setExtractedHash] = useDraftState('closeoutRead', '');
+  const [officeNote, setOfficeNote] = useDraftState('officeNote', initialOffice);
+  const [internalChecks, setInternalChecks] = useDraftState('internalChecks', []);
+  const [pendingEstimate, setPendingEstimate] = useDraftState('pendingEstimate', null);
   const prevDictatingRef = useRef(dictationPending);
   const reqSeqRef = useRef(0);
   latestRef.current = { note, setNote: updateNote, productVoice, wrapUp, defaultMethod };
 
+  const openedFor = useRef([serviceId, initialOffice].join());
   useEffect(() => {
+    if (openedFor.current === [serviceId, initialOffice].join()) return;
+    openedFor.current = [serviceId, initialOffice].join();
     setExtractedHash(''); setOfficeNote(initialOffice); setInternalChecks([]); setPendingEstimate(null);
   }, [serviceId, initialOffice]);
 
@@ -212,7 +216,7 @@ function CloseoutTriggerBar({ closeout, locked }) {
   const copy = closeout.extracting
     ? 'Reading closeout details from your note…'
     : closeout.leftoverMarker
-      ? 'Office note marker found in customer note — split before writing report.'
+      ? 'Office note marker found in customer note. Split before writing report.'
       : 'Fill products, office note, and estimate prompts from your note.';
   const btn = closeout.leftoverMarker ? 'Move to office note' : closeout.extracting ? 'Reading…' : 'Fill closeout';
   return (

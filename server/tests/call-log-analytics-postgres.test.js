@@ -9,7 +9,8 @@ const knexFactory = require('knex');
 const { randomUUID } = require('crypto');
 const {
   addSourceRegistryJoin, applyCallListOrder, decorateCalls, loadCurrentMonth, sourceSelectColumns,
-  _private: { currentETMonthWindow, displayEvidence, sourceEvidence, sourceSortExpression },
+  sourceEvidence,
+  _private: { currentETMonthWindow, displayEvidence, sourceSortExpression },
 } = require('../services/call-log-analytics');
 const { loadRelatedVisits } = require('../services/related-visit-links');
 const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol');

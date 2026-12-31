@@ -10,6 +10,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const db = require('../models/db');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { executeTechTool } = require('../services/intelligence-bar/tech-tools');
@@ -31,7 +32,7 @@ const day = (n) => etDateString(addETDays(new Date(), n));
   afterAll(async () => { await knex?.destroy(); });
 
   async function customer(first_name, last_name, address_line1, more = {}) {
-    const [row] = await trx('customers').insert({ first_name, last_name, address_line1, city: 'Bradenton', state: 'FL', zip: '34202', phone: `+1941555${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`, ...more }).returning('*');
+    const [row] = await trx('customers').insert({ first_name, last_name, address_line1, city: 'Bradenton', state: 'FL', zip: '34202', phone: testPhone(), ...more }).returning('*');
     return row;
   }
   async function visit(who, when, more = {}) {

@@ -154,7 +154,7 @@ describe('AdsHealthCard', () => {
   it('a failed read says so and retries', async () => {
     reply({ error: 'boom' }, 500);
     render(<AdsHealthCard />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Ad health could not load: HTTP 500');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ad health could not load: The server had a problem. Try again.');
     reply(payload());
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Campaign paused')).toBeInTheDocument();

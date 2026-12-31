@@ -135,7 +135,7 @@ export default function HouseholdLinkStrip({ thread, isAdmin, hasInbound, adminF
       const check = await verifyLinkSuggestionCurrent(adminFetch, contactPhone, payload);
       if (!check.current) {
         setSuggestion(check.freshMatch);
-        setActionError("Thread changed — review updated match before linking");
+        setActionError("Thread changed. Review the updated match before linking");
         if (typeof onChanged === "function") onChanged(check.messages);
         return;
       }

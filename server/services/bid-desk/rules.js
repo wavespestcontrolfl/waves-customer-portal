@@ -36,7 +36,7 @@ function attachPatch(bid, parsed, kind) {
     if (bid.due_at == null) {
       // Fills a due date that was never read; it stays unconfirmed (due_confirmed is untouched, false for a null date)
       // and is flagged, so the office hears about a date that appeared after the first email (an unconfirmed date
-      // never reminds).
+      // reminds only a bid marked Bid).
       patch.due_at = parsed.due_at;
       patch.due_source_line = parsed.due_source_line;
       needsConfirmation = true;
@@ -47,21 +47,24 @@ function attachPatch(bid, parsed, kind) {
   if (needsConfirmation && !bid.needs_date_confirmation) patch.needs_date_confirmation = true;
   const open = OPEN_STATUSES.includes(bid.status) && !bid.historical;
   // Ring for every addendum, and for any email that newly flags the date (a provider "Reminder" carrying a
-  // different Bid Due line flags it too, and a flag pauses the reminders, so the office must hear about it).
+  // different Bid Due line flags it too, and a flag pauses the reminders of a bid not marked Bid, so the office must hear about it).
   return { patch, notifyAddendum: open && (kind === 'addendum' || patch.needs_date_confirmation === true) };
 }
 
+// The due date is confirmed and no later email or notice has questioned it.
+const dueDateSettled = (bid) => bid.due_confirmed === true && !bid.needs_date_confirmation;
+
 /**
- * '14d' | '7d' | '2d' | null. A reminder needs a due date the operator
- * confirmed, an open status, a bid that is not historical, and (a SAM.gov bid) a notice still open on SAM.gov. Each
+ * '14d' | '7d' | '2d' | null. A reminder needs a due date the operator confirmed (a bid marked Bid is reminded on the date
+ * we have, and the words say it is not confirmed), an open status, a bid that is not historical, and (a SAM.gov bid) a notice still open on SAM.gov. Each
  * fires once: a bid already inside 2 days that never had the 7-day reminder gets the 2-day one only, and the 14-day
  * reminder is only for a date still more than 7 days away.
  */
 function reminderDue(bid, now = new Date()) {
-  if (!bid || bid.historical || bid.due_confirmed !== true || !bid.due_at || bid.needs_date_confirmation) return null;
+  if (!bid || bid.historical || !bid.due_at) return null;
+  if (!{ new: dueDateSettled(bid), bid: true }[bid.status]) return null;
   // A notice SAM.gov lists as closed (archived, awarded, gone) never reminds, even after the date is confirmed.
   if (bid.source_active === false) return null;
-  if (!OPEN_STATUSES.includes(bid.status)) return null;
   const left = new Date(bid.due_at).getTime() - new Date(now).getTime();
   if (!(left > 0)) return null;
   if (left <= 2 * DAY_MS) return bid.reminder_2d_sent_at ? null : '2d';
@@ -99,15 +102,18 @@ const AUTO_CLOSE_NOTE = 'Closed by itself';
 const LAPSED_AFTER_MS = DAY_MS;
 // A date still waiting on an addendum check (needs_date_confirmation) is given this long before the bid closes.
 const LAPSED_FLAGGED_AFTER_MS = 30 * DAY_MS;
+// A Check bid (trade_unclear) with no due date closes after this long.
+const UNCLEAR_AFTER_MS = 14 * DAY_MS;
 
 /**
  * True when an open bid should close itself as 'no_bid': still 'new' (never marked 'bid'), a due date more than 1 day
  * past (more than 30 days past when the date is flagged for confirmation), no submission recorded, and not closed by
- * itself before. A bid with no date never closes. Pure.
+ * itself before. With no date only a Check bid (trade_unclear) closes, 14 days after it came. Pure.
  */
 function lapsedBid(bid, now = new Date()) {
-  if (!bid || bid.status !== 'new' || !bid.due_at || bid.submitted_at) return false;
+  if (!bid || bid.status !== 'new' || bid.submitted_at) return false;
   if (String(bid.decision_note || '').startsWith(AUTO_CLOSE_NOTE)) return false;
+  if (!bid.due_at) return bid.trade_unclear === true && new Date(now).getTime() - new Date(bid.created_at).getTime() > UNCLEAR_AFTER_MS;
   const past = new Date(now).getTime() - new Date(bid.due_at).getTime();
   return past > (bid.needs_date_confirmation ? LAPSED_FLAGGED_AFTER_MS : LAPSED_AFTER_MS);
 }
@@ -153,6 +159,6 @@ function notOurWork(title) {
 }
 
 module.exports = {
-  attachPatch, reminderDue, datesDue, daysLeft, lapsedBid, OPEN_STATUSES, FILL_FIELDS, AUTO_CLOSE_NOTE, LAPSED_AFTER_MS, LAPSED_FLAGGED_AFTER_MS,
+  attachPatch, reminderDue, dueDateSettled, datesDue, daysLeft, lapsedBid, OPEN_STATUSES, FILL_FIELDS, AUTO_CLOSE_NOTE, LAPSED_AFTER_MS, LAPSED_FLAGGED_AFTER_MS, UNCLEAR_AFTER_MS,
   notOurWork, NOT_OUR_WORK_NOTE,
 };

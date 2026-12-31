@@ -1,5 +1,6 @@
 const SKIP = !process.env.DATABASE_URL;
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { createLawnVisitDb } = require('./helpers/lawn-visit-db');
 const { answer, finding, photo } = require('./helpers/lawn-visit-fixtures');
 
@@ -69,7 +70,7 @@ jest.mock('../services/lawn-protocol-operating-layer', () => ({ getProtocolWindo
 
   async function customer(knex = mockKnex) {
     const id = randomUUID();
-    await knex('customers').insert({ id, first_name: 'Assess fixture', phone: `+1555${String(parseInt(id.slice(0, 6), 16) % 10000000).padStart(7, '0')}` });
+    await knex('customers').insert({ id, first_name: 'Assess fixture', phone: testPhone() });
     return id;
   }
   async function request(body) {

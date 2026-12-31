@@ -1343,7 +1343,14 @@ postgres('visit completion packet records on PostgreSQL', () => {
     expect(day.body.services).toEqual(expect.arrayContaining(fixture.serviceIds.map((id) => (
       expect.objectContaining({ id, visitId: fixture.visitId, visitCloseoutEnabled: true })
     ))));
-    const result = await request(path, { method: 'POST', auth, body: { items: submission().items } });
+    let result = await request(path, { method: 'POST', auth, body: { items: submission().items } });
+    // A write left over from completing the visit can still hold one of its rows. The charge never waits for a row lock
+    // (55P03, retryable), so the closeout answers payment_pending and is resumed, as the recovery sweep does (CI 2026-12-29).
+    let attempts = 1;
+    for (; attempts < 5 && result.status === 202 && result.body.payment?.state === 'payment_pending'; attempts += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempts));
+      result = await request(`${path}/resume`, { method: 'POST', auth, body: {} });
+    }
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ state: 'done', payment: { state: fullBehavior ? 'paid' : 'payment_needed' } });
     expect(result.headers['cache-control']).toContain('no-store');
@@ -1367,7 +1374,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
     expect(require('../services/email-template-library').sendTemplate).toHaveBeenCalledTimes(1);
     expect(await mockPg('service_records').where({ customer_id: fixture.customerId })).toHaveLength(2);
     expect(await mockPg('invoices').where({ customer_id: fixture.customerId })).toHaveLength(1);
-    expect(chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(fullBehavior ? 1 : 0);
+    expect(chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(fullBehavior ? attempts : 0);
     const summaryPath = result.body.summaryUrl.replace('/visit/', '/api/visit-summary/');
     const summary = await request(summaryPath);
     expect(summary.status).toBe(200);
@@ -1934,8 +1941,10 @@ postgres('visit completion packet records on PostgreSQL', () => {
   test('a bermuda removal Recognition spray that brings the year past its label-rate warning still completes: the response carries the warning in completionAdvisories, never a block', async () => {
     const recognition = await mockPg('products_catalog').where({ name: 'Recognition Post Emergent Herbicide' }).first('id');
     expect(recognition).toBeTruthy(); // the migrations seed it (20261006190400)
-    const priorDate = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-    await mockPg('property_application_history').insert({ customer_id: fixture.customerId, product_id: recognition.id, application_date: priorDate, application_rate: 0.12, rate_unit: 'oz' });
+    // 60 days ago, or 60 days ahead when that was last year: the total is for one calendar year and reads both sides.
+    const [today, before, after] = [0, -60, 60].map((days) => etDateString(addETDays(new Date(), days)));
+    const otherSpray = before.slice(0, 4) === today.slice(0, 4) ? before : after;
+    await mockPg('property_application_history').insert({ customer_id: fixture.customerId, product_id: recognition.id, application_date: otherSpray, application_rate: 0.12, rate_unit: 'oz' });
     const childId = randomUUID();
     const savedGate = process.env.GATE_LAWN_BERMUDA_REMOVAL;
     process.env.GATE_LAWN_BERMUDA_REMOVAL = 'true';
@@ -1992,7 +2001,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
         { customer_id: fixture.customerId, address_line1: '2 Fixture Way', city: 'Fixture City', zip: '34201', is_primary: false },
       ]).returning('*');
       const [priorVisit] = await mockPg('scheduled_services').insert({ customer_id: fixture.customerId, property_id: propertyA.id,
-        service_id: fixture.catalogId, service_type: 'Fixture General Pest Control', scheduled_date: etDateString(addETDays(new Date(), -3)),
+        service_id: fixture.catalogId, service_type: 'Fixture General Pest Control', scheduled_date: etDateString(), // the cap is for one calendar year
         window_start: '09:00', window_end: '10:00', status: 'completed', estimated_price: 60 }).returning('*');
       extra.push(priorVisit.id);
       const [priorRecord] = await mockPg('service_records').insert({ customer_id: fixture.customerId, scheduled_service_id: priorVisit.id,

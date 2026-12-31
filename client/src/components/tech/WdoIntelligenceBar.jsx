@@ -156,7 +156,7 @@ export default function WdoIntelligenceBar({
       if (!res.ok) throw new Error(data?.error || 'WDO history lookup failed');
       setHistory(data.history || null);
       if (data.history) onHistoryLoaded?.(data.history);
-      if (!data.history) setHistoryMsg(data.message || 'No prior treatment or permit history found — verify on site.');
+      if (!data.history) setHistoryMsg(data.message || 'No prior treatment or permit history found. Verify on site.');
     } catch (e) {
       if (!mountedRef.current || contextRef.current !== startedFor) return;
       setError(e.message || 'WDO history lookup failed');
@@ -269,7 +269,7 @@ export default function WdoIntelligenceBar({
           rows={specRows}
           confidence={profile.confidence}
           sourceUrl={profile.sourceUrl}
-          caution="Auto-pulled — verify on site."
+          caution="Auto-pulled. Verify on site."
           applyLabel="Apply to report"
           onApply={onApplyProfile && applyProfile}
           appliedText={specsApplied && 'Specs applied to the report fields.'}
@@ -283,7 +283,7 @@ export default function WdoIntelligenceBar({
           rows={historyRows}
           confidence={history.confidence}
           sourceUrl={history.sources?.[0]}
-          caution="Auto-pulled — verify on site before filing."
+          caution="Auto-pulled. Verify on site before filing."
           applyLabel="Apply to Section 4"
           onApply={onApplyHistory && applyHistory}
           appliedText={historyApplied && 'Applied to Section 4 fields.'}

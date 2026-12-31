@@ -135,7 +135,7 @@ active: listed === 1 ? [row()] : [], found: [] });
     });
     render(<CustomerAccessCodesBlock customerId="customer-a" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
-    expect(await question()).toHaveTextContent('Retire this code?');
+    expect(await question()).toHaveTextContent('Retire this code? It stops showing on visits.');
     expect(posted()).toHaveLength(0);
     await answer('Retire');
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retire' })).not.toBeInTheDocument());
@@ -217,7 +217,7 @@ active: [], found: dismissed ? [] : [found()] });
     });
     render(<CustomerAccessCodesBlock customerId="customer-a" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
-    expect(await question()).toHaveTextContent('Dismiss this code?');
+    expect(await question()).toHaveTextContent("Dismiss this code? It won't be saved.");
     await answer('Cancel');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull());
     // The customer's code is still there, and nothing was sent.

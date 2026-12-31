@@ -1,5 +1,8 @@
 'use strict';
 // Gemini Transcribe 1 (v1beta/interactions) adapter inside server/services/llm/ (Rule 20).
+const { ledgerFetchJson } = require('./ledger-fetch');
+const { ledgerCallRejected } = require('../llm-dispatch-metrics');
+
 const GEMINI_TRANSCRIBE_API = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 const GEMINI_TRANSCRIBE_MODEL = 'gemini-transcribe-1';
 const DEFAULT_TIMEOUT_MS = 60 * 1000;
@@ -47,7 +50,7 @@ function buildTimeoutSignal(timeoutMs) {
   return { signal: AbortSignal.timeout(timeoutMs) };
 }
 
-async function transcribeGeminiClip({ buffer, model = GEMINI_TRANSCRIBE_MODEL, mimeType = 'audio/webm', customVocabulary = [], apiKey, timeoutMs = DEFAULT_TIMEOUT_MS, wordTimes = false, fetchImpl = fetch }) {
+async function transcribeGeminiClip({ buffer, model = GEMINI_TRANSCRIBE_MODEL, mimeType = 'audio/webm', customVocabulary = [], apiKey, timeoutMs = DEFAULT_TIMEOUT_MS, wordTimes = false, fetchImpl = fetch, laneId }) {
   if (!apiKey) throw new Error('Missing Gemini API key');
   const vocab = customVocabulary.map((v) => String(v || '').trim()).filter(Boolean).slice(0, 1000);
   const body = {
@@ -63,15 +66,14 @@ async function transcribeGeminiClip({ buffer, model = GEMINI_TRANSCRIBE_MODEL, m
       },
     },
   };
-  const resp = await fetchImpl(GEMINI_TRANSCRIBE_API, {
+  const data = await ledgerFetchJson('gemini', model, () => fetchImpl(GEMINI_TRANSCRIBE_API, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
     body: JSON.stringify(body),
     ...buildTimeoutSignal(timeoutMs),
-  });
-  if (!resp.ok) throw new Error(`Gemini transcribe HTTP ${resp.status}`);
-  const data = await resp.json();
+  }), { laneId });
   const heard = parseGeminiTranscript(data);
+  if (heard.status && heard.status !== 'completed') ledgerCallRejected(data, 'gemini_incomplete');
   return wordTimes ? { ...heard, timedWords: timedWords(data?.steps || []) } : heard;
 }
 

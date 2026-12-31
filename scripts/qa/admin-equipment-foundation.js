@@ -788,12 +788,12 @@ async function geometry(page, state, surface) {
     // wrapper (ui-workspace.css), never from the 16px input, and the controls
     // sweep above deliberately excludes checkbox inputs — so without this the
     // Record maintenance choices have no size or labelling check at all.
-    const choices = [...root.querySelectorAll(".ui-choice-label")]
+    const choices = [...root.querySelectorAll(".ui-choice-label, .ui-switch-row")]
       .filter(visible)
       .map((n) => {
         const r = n.getBoundingClientRect(),
           box = n.querySelector(
-            'input[type="checkbox"],input[type="radio"]',
+            'input[type="checkbox"],input[type="radio"],[role="switch"]',
           );
         return {
           name: n.textContent.trim(),

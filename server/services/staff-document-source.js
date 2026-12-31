@@ -372,5 +372,5 @@ function checkRelease(source, rendered, effectiveAt) {
 
 module.exports = {
   sourceSchema, policySchema, validate, reject, hash, escapeHtml, sections, renderSource, checkRelease,
-  parseSignedName, isRequiredSignatureField, hasSignatureField,
+  parseSignedName, isRequiredSignatureField, hasSignatureField, parseListLine,
 };

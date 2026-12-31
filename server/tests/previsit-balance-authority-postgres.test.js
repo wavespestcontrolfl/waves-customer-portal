@@ -305,6 +305,18 @@ postgres('previsit billing quote authority (PostgreSQL)', () => {
     } finally { await mockPg(table).where({ id }).update(original); }
   }, 15000);
 
+  test.each([
+    ['active', 1], ['completed', 1], ['paused', 0], ['stopped', 0],
+  ])('a bill whose reminder sequence is %s is quoted %i time(s) and its frozen quote is rechecked the same way', async (status, count) => {
+    await mockPg('invoice_followup_sequences').insert({ invoice_id: invoiceId, customer_id: customerId, status, step_index: 0 });
+    try {
+      expect(await _test.freshOverdueRecurringInvoices(customerId)).toHaveLength(count);
+      // Paused or stopped after the quote was frozen: the last check before Twilio refuses it.
+      await expect(runAtProviderBoundary()).resolves.toMatchObject({ sent: count === 1 });
+      expect(mockCreate).toHaveBeenCalledTimes(count);
+    } finally { await mockPg('invoice_followup_sequences').where({ invoice_id: invoiceId }).del(); }
+  }, 15000);
+
   test('a live monthly collector advisory claim refuses without entering provider dispatch', async () => {
     mockProbeParent = true;
     const payment = await mockPg('payments').where({ id: failedPaymentId }).first();

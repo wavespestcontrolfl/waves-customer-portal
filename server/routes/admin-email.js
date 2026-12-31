@@ -13,8 +13,11 @@ const { withLikes, likeEmail } = require('../services/email/email-like');
 const { copyRecipients } = require('../services/email/copy-recipients');
 const { receiveFile, storeFile, chosenFiles } = require('../services/email/email-files');
 const { applyListSearch } = require('../services/list-search-sql');
+const { wherePeriod } = require('../services/typed-search');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
+const { emailSearchWords } = require('../services/email/email-search-words');
 const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
+const { unansweredIds, WAIT_DAYS } = require('../services/email/no-reply');
 const { DRAFT_READY_SQL, readyDraft } = require('../services/email/agent-drafts');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
@@ -46,6 +49,68 @@ function applyBusinessBillingFilter(query) {
   }
   return q;
 }
+// One view of the list: `category`, or read and unread mail. Spam Hold is a list of its own.
+function applyView(query, { category, is_read: isRead }) {
+  if (category === 'unread') return query.where('is_read', false);
+  if (category === 'starred') return query.where('is_starred', true);
+  if (category === 'business') return applyBusinessBillingFilter(query);
+  if (Object.hasOwn(LABEL_FILTERS, category)) return query.whereIn('classification', LABEL_FILTERS[category]);
+  if (category !== 'quarantine' && ['true', 'false'].includes(isRead)) return query.where('is_read', isRead === 'true');
+  return query;
+}
+// A snoozed email is out of the inbox until its time, then on top of it. No job runs: the list reads the time.
+// Archived mail in it is sent mail with no answer: it stands where its wait ended.
+const SNOOZED_SQL = 'COALESCE(emails.snoozed_until > now(), false)';
+const INBOX_ORDER_SQL = `${SNOOZED_SQL}, GREATEST(emails.received_at, emails.snoozed_until, CASE WHEN emails.is_archived THEN emails.received_at + interval '${WAIT_DAYS} days' END) DESC`;
+function snoozeView({ inInbox, narrowed, snoozed }) {
+  // What waits, the next to come back first.
+  if (snoozed) return { where: SNOOZED_SQL, order: 'emails.snoozed_until, emails.received_at DESC' };
+  if (!inInbox) return { order: 'emails.received_at DESC' };
+  // Words find a snoozed email too, as in Gmail.
+  return { where: narrowed ? null : `NOT ${SNOOZED_SQL}`, order: INBOX_ORDER_SQL };
+}
+// The states typed in the search. Important is Gmail's own mark, kept in step by the mail sync.
+function applyTypedStates(query, { unread, starred, important, sent }) {
+  if (unread) query.where('is_read', false);
+  if (starred) query.where('is_starred', true);
+  if (important) query.whereRaw(hasLabelSql('IMPORTANT'));
+  if (sent) query.whereRaw(hasLabelSql('SENT'));
+  return query;
+}
+// Who, what file and when, as typed: "from richard", "cc sam", "has attachment", "last week". A website form comes from our
+// own address and carries the customer as reply-to, so "from" reads that too.
+const FIELD_COLUMNS = {
+  from: ['emails.from_name', 'emails.from_address', 'emails.reply_to'], to: ['emails.to_address'], cc: ['emails.cc_address'], subject: ['emails.subject'],
+};
+function applyTypedFields(query, { fields, hasFile, since, until }) {
+  for (const [field, words] of Object.entries(fields)) query = applyListSearch(query, words, { textExprs: FIELD_COLUMNS[field] });
+  if (hasFile) query.where('emails.has_attachments', true);
+  return wherePeriod(query, 'emails.received_at', { from: since, to: until });
+}
+// Which mail a request reads: Spam Hold, all mail, the archive or the inbox. A search reads all mail, as Gmail does: archived
+// and sent too, but no spam, trash or held mail. "Unread" and "snoozed" stay in the inbox: put-away newsletters are unread
+// by the hundred.
+// Mail the portal itself trashed keeps its old labels until the next sync.
+const ALL_MAIL_SQL = `NOT ${hasLabelSql('SPAM', 'TRASH')} AND NOT (COALESCE(emails.auto_action, '') = ANY (?))
+  AND NOT (emails.is_archived AND COALESCE(emails.auto_action, '') ~ 'trash(ed|ing)')`;
+function listScope({ category, is_archived: isArchived, is_read: isRead, search }, typed) {
+  if (category === 'quarantine') return 'held';
+  if (typed.archived || isArchived === 'true') return 'archive';
+  const asksForInbox = [category, isArchived, isRead, typed.unread, typed.snoozed].some(Boolean);
+  return !asksForInbox && cleanSearchInput(search) ? 'all' : 'inbox';
+}
+function applyScope(query, scope, { narrowed, waiting }) {
+  if (scope === 'held') return query.whereIn('auto_action', SPAM_HOLD_ACTIONS);
+  if (scope === 'all') return query.whereRaw(ALL_MAIL_SQL, [SPAM_HOLD_ACTIONS]);
+  query.where((mail) => mail.where('is_archived', scope === 'archive').orWhereIn('emails.id', waiting));
+  return scope === 'archive' && !narrowed ? query.whereRaw(PUT_AWAY_SQL) : query;
+}
+// A word that stands for several labels: "customer" is scheduling mail too, and "billing" is the Business & Billing view.
+const inClasses = (classes) => `emails.classification IN (${classes.map((name) => `'${name}'`).join(', ')})`;
+const LABEL_GROUP_SEARCH_SQL = `CASE lower(btrim(?::text, '%'))
+  WHEN 'customer' THEN ${inClasses(LABEL_FILTERS.customer)} WHEN 'customers' THEN ${inClasses(LABEL_FILTERS.customer)}
+  WHEN 'billing' THEN ${inClasses(BUSINESS_BILLING_CLASSES)} AND LOWER(COALESCE(emails.from_address, '')) !~ '@github\\.com([>\\s]|$)'
+  ELSE false END`;
 // Spam Hold: mail held for the 8 PM sweep, and mail whose hold or release did not
 // finish. Staff must be able to find both.
 const SPAM_HOLD_ACTIONS = ['spam_quarantined', 'spam_quarantine_ambiguous', 'spam_reclass_retry'];
@@ -61,13 +126,16 @@ const LABEL_SEARCH_SQL = "regexp_replace(lower(btrim(?::text, '%')), 's$', '') =
 const SEARCH_WORD_REGEX_SQL = "regexp_replace(regexp_replace(?::text, '^%|%$', '', 'g'), '([.+*\\?()[\\]{}|^$])', '\\\\\\1', 'g')";
 const HTML_WORDS_SQL = `(COALESCE(emails.body_text, '') = '' AND (NOT emails.is_archived OR ${hasLabelSql('SENT')})
   AND emails.body_html ~* ('(^|>)[^<]*' || ${SEARCH_WORD_REGEX_SQL} || '[^<]*($|<(\\?!/style))'))`;
+// Read on its own so it can use emails_body_text_trgm_idx: beside the other checks every message would be opened.
+const BODY_TEXT_SQL = 'emails.id IN (SELECT found.id FROM emails found WHERE found.body_text ILIKE ?)';
+const FILE_NAME_SQL = 'EXISTS (SELECT 1 FROM email_attachments file WHERE file.email_id = emails.id AND file.filename ILIKE ?)';
 const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address',
   'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
-  'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids', 'draft_office_note'];
+  'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids', 'draft_office_note', 'snoozed_until'];
 // One read gives the page and the count: a search reads every message, so it must not run twice.
-async function readListPage(query, { offset, limit }) {
+async function readListPage(query, { offset, limit, order, waiting }) {
   const rows = await query.clone()
-    .orderBy('received_at', 'desc')
+    .orderByRaw(order)
     .offset(offset)
     .limit(limit)
     .select([...LIST_COLUMNS, db.raw(`${DRAFT_READY_SQL} AS draft_ready`), db.raw('count(*) OVER ()::int AS total')]);
@@ -76,7 +144,21 @@ async function readListPage(query, { offset, limit }) {
     const [{ count }] = await query.count('* as count');
     return { emails: [], total: parseInt(count) };
   }
-  return { emails: rows.map(({ total, ...email }) => email), total: rows[0]?.total || 0 };
+  const files = await attachmentNames(rows);
+  return {
+    emails: rows.map(({ total, ...email }) => ({ ...email, attachment_names: files.get(email.id) || [], ...(waiting.includes(email.id) && { no_reply: true }) })),
+    total: rows[0]?.total || 0,
+  };
+}
+// The file names each row of the list shows, read once for the whole page.
+async function attachmentNames(rows) {
+  const ids = rows.filter((row) => row.has_attachments).map((row) => row.id);
+  const names = new Map();
+  if (!ids.length) return names;
+  const files = await db('email_attachments').whereIn('email_id', ids).whereNotNull('filename')
+    .orderBy(['created_at', 'filename']).select('email_id', 'filename');
+  for (const { email_id: id, filename } of files) names.set(id, [...(names.get(id) || []), filename]);
+  return names;
 }
 // "Today" is the Eastern day: the server runs in UTC, where local midnight
 // is 8 PM (EDT) or 7 PM (EST) the evening before.
@@ -206,32 +288,29 @@ router.get('/oauth/status', async (req, res) => {
 router.get('/inbox', async (req, res) => {
   try {
     const { category, is_read, is_archived, page = 1, limit = 50 } = req.query;
-    const search = cleanSearchInput(req.query.search);
+    const typed = emailSearchWords(req.query.search, etDateString());
+    const search = typed.text;
+    const scope = listScope(req.query, typed);
     const parsedLimit = Math.min(Math.max(parseInt(limit) || 50, 1), MAX_PAGE_LIMIT);
     const parsedPage = Math.max(parseInt(page) || 1, 1);
     const offset = (parsedPage - 1) * parsedLimit;
 
-    let query = category === 'quarantine'
-      ? db('emails').whereIn('auto_action', SPAM_HOLD_ACTIONS)
-      : db('emails').where('is_archived', is_archived === 'true');
-    query = query.whereRaw(NOT_A_DRAFT_SQL);
-    if (category !== 'quarantine' && is_archived === 'true' && !search) query = query.whereRaw(PUT_AWAY_SQL);
-
-    if (category === 'unread') query = query.where('is_read', false);
-    else if (category === 'starred') query = query.where('is_starred', true);
-    else if (category === 'business') query = applyBusinessBillingFilter(query);
-    else if (Object.hasOwn(LABEL_FILTERS, category)) query = query.whereIn('classification', LABEL_FILTERS[category]);
-    else if (category !== 'quarantine' && is_read === 'false') query = query.where('is_read', false);
-    else if (category !== 'quarantine' && is_read === 'true') query = query.where('is_read', true);
-
+    // The plain inbox also holds sent mail nobody has answered.
+    const plain = ![category, is_read, is_archived, req.query.search].some(Boolean);
+    const waiting = plain ? await unansweredIds(db) : [];
+    let query = applyScope(db('emails').whereRaw(NOT_A_DRAFT_SQL), scope, { narrowed: typed.narrowed, waiting });
+    query = applyView(query, { category, is_read });
+    query = applyTypedFields(applyTypedStates(query, typed), typed);
+    const snooze = snoozeView({ inInbox: scope === 'inbox', narrowed: typed.narrowed, snoozed: typed.snoozed });
+    if (snooze.where) query = query.whereRaw(snooze.where);
     if (search) {
       query = applyListSearch(query, search, {
-        textExprs: ['emails.subject', 'emails.from_name', 'emails.from_address', 'emails.to_address', 'emails.reply_to', 'emails.snippet'],
-        unitExistsSqls: [LABEL_SEARCH_SQL, 'emails.body_text ILIKE ?', HTML_WORDS_SQL],
+        textExprs: ['emails.subject', 'emails.from_name', 'emails.from_address', 'emails.to_address', 'emails.cc_address', 'emails.bcc_address', 'emails.reply_to', 'emails.snippet'],
+        unitExistsSqls: [LABEL_SEARCH_SQL, LABEL_GROUP_SEARCH_SQL, BODY_TEXT_SQL, FILE_NAME_SQL, HTML_WORDS_SQL],
       });
     }
 
-    const { emails, total } = await readListPage(query, { offset, limit: parsedLimit });
+    const { emails, total } = await readListPage(query, { offset, limit: parsedLimit, order: snooze.order, waiting });
 
     res.json({ emails, total, page: parsedPage, limit: parsedLimit });
   } catch (err) {
@@ -302,7 +381,9 @@ router.get('/message/:id', async (req, res) => {
       if (isRead) await db('emails').where('id', email.id).update({ is_read: true });
     }
 
-    res.json({ ...email, is_read: isRead, attachments });
+    // Reopened by its address, a reminder still offers Dismiss.
+    const noReply = email.is_archived && (await unansweredIds(db, email.id)).length > 0;
+    res.json({ ...email, is_read: isRead, attachments, no_reply: noReply });
   } catch (err) {
     logger.error(`[email] Message error: ${err.message}`);
     res.status(500).json({ error: err.message });
@@ -414,6 +495,53 @@ router.post('/message/:id/star', async (req, res) => {
     res.json({ is_starred: newStarred });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /message/:id/important { important } — Gmail's Important mark, Gmail first.
+router.post('/message/:id/important', async (req, res) => {
+  try {
+    const { important } = req.body || {};
+    if (typeof important !== 'boolean') return res.status(400).json({ error: 'important must be true or false' });
+    const email = await db('emails').where('id', req.params.id).first('id', 'gmail_id');
+    if (!email) return res.status(404).json({ error: 'Not found' });
+    const applied = await applyInGmail(() => gmailClient.modifyLabels(email.gmail_id, important ? ['IMPORTANT'] : [], important ? [] : ['IMPORTANT']));
+    if (!applied) return res.status(502).json({ error: GMAIL_REFUSED });
+    // Only this label changes: the mail sync may have written the others since the read above.
+    const [row] = await db('emails').where('id', email.id)
+      .update({ label_ids: db.raw("(COALESCE(label_ids, '[]'::jsonb) - 'IMPORTANT') || ?::jsonb", [JSON.stringify(important ? ['IMPORTANT'] : [])]) }, ['label_ids']);
+    res.json({ label_ids: row?.label_ids || [] });
+  } catch (err) {
+    logger.error(`[email] Important failed (${err.code || 'error'})`);
+    res.status(500).json({ error: 'The email could not be updated.' });
+  }
+});
+
+// POST /message/:id/snooze { until } — Eastern wall clock (YYYY-MM-DDTHH:MM), or null to take the snooze back.
+// Only the portal's list knows it: Google gives other apps no way to snooze in Gmail.
+router.post('/message/:id/snooze', async (req, res) => {
+  try {
+    const { until } = req.body || {};
+    const { when = null, error } = until === null ? {} : scheduleTimeError(until);
+    if (error) return res.status(400).json({ error });
+    const [row] = await db('emails').where({ id: req.params.id, is_archived: false }).update({ snoozed_until: when }, ['snoozed_until']);
+    if (!row) return res.status(404).json({ error: 'This email is not in the inbox.' });
+    res.json(row);
+  } catch (err) {
+    logger.error(`[email] Snooze failed (${err.code || 'error'})`);
+    res.status(500).json({ error: 'The email could not be snoozed.' });
+  }
+});
+
+// POST /message/:id/no-reply-done — staff put away "No reply yet" on a sent email.
+router.post('/message/:id/no-reply-done', async (req, res) => {
+  try {
+    const changed = await db('emails').where('id', req.params.id).update({ no_reply_dismissed_at: db.fn.now() });
+    if (!changed) return res.status(404).json({ error: 'Not found' });
+    res.json({ dismissed: true });
+  } catch (err) {
+    logger.error(`[email] No-reply dismiss failed (${err.code || 'error'})`);
+    res.status(500).json({ error: 'The reminder could not be dismissed.' });
   }
 });
 
@@ -708,7 +836,7 @@ router.post('/scheduled/:id/cancel', async (req, res) => {
 
 router.get('/stats', async (req, res) => {
   try {
-    const [unread] = await db('emails').where({ is_read: false, is_archived: false }).count('* as count');
+    const [unread] = await db('emails').where({ is_read: false, is_archived: false }).whereRaw(`NOT ${SNOOZED_SQL}`).count('* as count');
     const [total] = await db('emails').where({ is_archived: false }).count('* as count');
     const [vendor] = await db('emails')
       .where({ is_archived: false })
@@ -721,7 +849,12 @@ router.get('/stats', async (req, res) => {
     const [todayCount] = await db('emails').where('received_at', '>=', etMidnight()).count('* as count');
     const [quarantined] = await db('emails').whereIn('auto_action', SPAM_HOLD_ACTIONS).count('* as count');
 
+    // How long until the next snoozed email is back, by the database's clock: an open page reloads its list then.
+    const [nextBack] = await db('emails').where({ is_archived: false }).whereRaw(SNOOZED_SQL)
+      .select(db.raw('(EXTRACT(EPOCH FROM min(emails.snoozed_until) - now()) * 1000)::float8 AS ms'));
+
     res.json({
+      snooze_back_in_ms: nextBack?.ms ?? null,
       unread: parseInt(unread.count),
       total: parseInt(total.count),
       vendor: parseInt(vendor.count),

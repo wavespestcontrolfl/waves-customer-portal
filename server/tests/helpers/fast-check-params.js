@@ -3,7 +3,8 @@
 // Shared fast-check settings for the property tests (tests/*.property.test.js).
 //
 // CI uses a fixed seed, so every run checks the same generated cases and an
-// unrelated PR never turns red on a new random case. To search new cases, run a
+// unrelated PR never turns red on a new random case. scripts/random-cases.js searches
+// new ones once a week (docs/ci-flakes.md). To search by hand, run a
 // property file with PBT_SEED set to any integer, and PBT_RUNS for a deeper
 // search (default 100 cases per property). A failure prints the seed and the
 // shrunk counterexample, so the same case can be replayed with that seed.

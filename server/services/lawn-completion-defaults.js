@@ -250,10 +250,10 @@ function lawnPlanAttributesVisit(plan) {
 // substitute where one applies), mix, method and gate notes. The lawn Fast
 // Complete sheet offers them as one-tap add-ons ("Also in this month's
 // protocol"), so an add-on row and a planned row come from one plan.
-function completionAddOns(plan, defaults, protocolProductFor) {
+function completionAddOns(mix, defaults, protocolProductFor) {
   const seen = new Set(defaults.map((item) => String(item.product.id)));
   const addOns = [];
-  for (const item of [...plan.mixCalculator.items, ...(plan.mixCalculator.conditionalOptions || [])]) {
+  for (const item of [...mix.items, ...(mix.conditionalOptions || [])]) {
     const id = item.product?.id ? String(item.product.id) : null;
     // The bermuda removal step's three lines are one grouped selection (the `options`, with their
     // group, spot mode, no-prefill marker and spray conditions), never three loose one-tap add-ons:
@@ -270,18 +270,23 @@ function buildLawnCompletionDefaults(plan, context) {
   const assigned = plan.appointmentAssignment;
   const programApplies = lawnPlanProgramApplies(plan);
   const protocolMatches = matchesLawnCompletionProtocol(protocol, assigned, plan.propertyGate.trackKey);
-  const eligible = context.isLawn && context.propertyMatchesProfile && programApplies && protocolMatches;
+  const known = context.isLawn && context.propertyMatchesProfile && protocolMatches;
+  const eligible = known && programApplies;
   const products = protocol?.products || [];
   // A step line reads the step's own row, an ordinary line its own (the two may name one product).
   const protocolProductFor = (item) => bermudaRemoval.productRowFor(products, item.substitution?.originalProductId || item.product?.id, item.bermudaStep === true);
-  const items = eligible ? plan.mixCalculator.items.filter((item) => {
+  const mix = known ? plan.mixCalculator : { items: [] };
+  const planned = mix.items.filter((item) => {
     const product = protocolProductFor(item);
     // defaultInPlan distinguishes defaults from opt-in rows. Gates can also
     // carry annual counters or safety metadata on a selected base product.
     // `productSwapIn` (GATE_LAWN_DEC_LARGE_PATCH_K): the plan swapped this bag in for the window's default, so it is the visit's default.
     return item.selected === true && item.product?.active !== false && !!product && (product.defaultInPlan || item.productSwapIn === true);
-  }).map((item) => completionItem(item, protocolProductFor(item))) : [];
-  const addOns = eligible ? completionAddOns(plan, items, protocolProductFor) : [];
+  }).map((item) => completionItem(item, protocolProductFor(item)));
+  const offered = completionAddOns(mix, planned, protocolProductFor);
+  // `monthLines`: a lawn no program is assigned to starts with nothing planned. These are what its month calls for, in the protocol's order,
+  // so a list of products can put them first (owner 2026-12-29). They are never a default and never recorded as the visit's protocol.
+  const [items, addOns, monthLines] = eligible ? [planned, offered, []] : [[], [], [...planned, ...offered]];
   // The planner's recipe comes from the field reference (protocols.json);
   // the defaults list is the owner-edited operating layer. When a live
   // window registers none of the recipe's selected products as defaults,
@@ -298,7 +303,7 @@ function buildLawnCompletionDefaults(plan, context) {
     eligible: !!eligible,
     lawnSqft: context.propertyMatchesProfile ? plan.mixCalculator.lawnSqft : null,
     propertyMatchesProfile: context.propertyMatchesProfile,
-    items, addOns, history: context.history,
+    items, addOns, monthLines, history: context.history,
     // An option carries the protocol row's application mode: the catalog
     // category alone reads a broadcast herbicide (SpeedZone in its window) as
     // spot work, and the closeout must record the mode the protocol prescribes.

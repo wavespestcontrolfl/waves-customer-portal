@@ -13,6 +13,7 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const fs = require('fs');
+const { testPhone } = require('./helpers/test-phone');
 const knex = require('knex');
 const { randomUUID } = require('crypto');
 const {
@@ -225,7 +226,7 @@ const SKIP = !process.env.DATABASE_URL;
       id,
       first_name: 'Angelina',
       last_name: 'Testerson',
-      phone: `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      phone: testPhone(),
       city: 'Sarasota',
       address_line1: '100 Example Loop',
       zip: '34240',

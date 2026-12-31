@@ -187,14 +187,17 @@ async function plannedMove(conn, service, best, record) {
   };
 }
 
-// What the audit row keeps of an answer: ids and codes, never a quote or the
-// model's sentence (both can hold customer words).
+// What the audit row keeps of an answer: ids and codes, never a quote. An unsure answer also keeps the model's one-sentence
+// reason, for the nightly audit email (owner 2026-12-30). It can hold customer words, so it goes to staff only, never to a log.
+// An allow the code turned down keeps none: its reason says why the move was fine.
+const REASON_KEPT = 300;
 function auditOf(answer) {
   return {
     verdict: answer.verdict, why: answer.why, entry_id: answer.entry_id || null, model: answer.model || null, prompt_version: answer.prompt_version || null,
     ...(answer.unread && answer.unread.length ? { unread: answer.unread } : {}),
     // The question of a hold or a kept unsure answer (questionPrint): the key a later run finds it by (keptAnswer).
     ...(answer.question ? { question: answer.question } : {}),
+    ...(answer.verdict === 'unknown' && answer.model_verdict !== 'allow' && answer.reason ? { reason: String(answer.reason).slice(0, REASON_KEPT) } : {}),
   };
 }
 
@@ -354,7 +357,7 @@ async function keptAnswer(conn, service, question, record) {
     if (!why) return null;
     if (!record.unread.length && Array.isArray(was.unread) && was.unread.length) return null;
     return {
-      verdict: was.verdict, why, entry_id: was.entry_id || null, model: was.model || null, prompt_version: was.prompt_version || null, question,
+      verdict: was.verdict, why, entry_id: was.entry_id || null, model: was.model || null, prompt_version: was.prompt_version || null, question, reason: was.reason || null,
     };
   } catch (err) {
     logger.warn(`[auto-dispatch] move proofreader could not read the earlier answers of ${service.id}: ${safeError(err)}`);

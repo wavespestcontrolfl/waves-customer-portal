@@ -1,36 +1,44 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useMemo, useRef } from "react";
 import ServiceLinesCard from "../ServiceLinesCard";
 import TerritoryReadoutCard from "../TerritoryReadoutCard";
 import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import { Button, UiSurface } from "../../../components/ui";
-import { API_BASE, adminFetch, errMessage, readStaffProfile } from "./staffShared";
+import { HoldUntilFresh } from "../../../hooks/usePhoneListReturn";
+import useKeptRead from "../../../hooks/useKeptRead";
+import { ANY_WIDTH, API_BASE, KeptReadFailed, adminFetch, errMessage, readStaffProfile } from "./staffShared";
 import { CapabilitiesDialog, DeactivateStaffDialog, EarningsDialog, HireStaffDialog } from "./TeamDialogs";
 import { TechnicianFormDialog, visitWarningText } from "./TeamForm";
 import { TeamRoster } from "./TeamRoster";
+import { requestReason } from "../../../lib/requestReason";
 
 // ═══════════════════════════════════════════════════════════════════
 // TEAM TAB — Manage technicians
 // ═══════════════════════════════════════════════════════════════════
-export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onOpenPayroll = null, mobileActionTarget }) {
-  const [techs, setTechs] = useState([]);
-  const [loading, setLoading] = useState(true);
+const NO_ROSTER = {};
+const NO_TECHS = [];
+const readTeam = () => adminFetch("/admin/timetracking/technicians");
+
+function useRoster() {
+  const read = useKeptRead("staff:team", readTeam, ANY_WIDTH);
+  const { value: roster = NO_ROSTER, known, reread } = read;
+  const techs = roster.technicians || NO_TECHS;
   // A failed roster read is not an empty team: the empty-state invitation to
   // add a first technician shows only after a read that succeeded.
-  const [loadFailed, setLoadFailed] = useState(false);
-  const loadRequestRef = useRef(0);
+  const loadFailed = Boolean(read.error);
+  // The server marks the roster response when each of these is on; off, its rows, summary and card never render and
+  // nothing is sent: GATE_TECH_WORK_DAYS, GATE_TECH_SHIFT_HOURS, GATE_SERVICE_LINE_MAP=shadow.
+  const workDaysEnabled = roster.workDaysEnabled === true;
+  const shiftHoursEnabled = roster.shiftHoursEnabled === true;
+  const serviceLinesEnabled = roster.serviceLinesEnabled === true;
+  const googleSigninEnabled = roster.googleSigninEnabled === true;
+  return { read, techs, known, load: reread, loadFailed, workDaysEnabled, shiftHoursEnabled, serviceLinesEnabled, googleSigninEnabled };
+}
+
+export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onOpenPayroll = null, mobileActionTarget }) {
+  const { read, techs, known, load, loadFailed, workDaysEnabled, shiftHoursEnabled, serviceLinesEnabled, googleSigninEnabled } = useRoster();
   // The Add/Edit dialog: null = closed, { tech: null } = Add, { tech } = Edit.
   const [formFor, setFormFor] = useState(null);
-  // GATE_TECH_WORK_DAYS: the server marks the roster response when the gate is
-  // on; off, the Work days row and summary never render and nothing is sent.
-  const [workDaysEnabled, setWorkDaysEnabled] = useState(false);
-  // GATE_TECH_SHIFT_HOURS: the server marks the roster response when the gate is
-  // on; off, the Shift hours row and summary never render and nothing is sent.
-  const [shiftHoursEnabled, setShiftHoursEnabled] = useState(false);
-  // GATE_SERVICE_LINE_MAP=shadow: the server marks the roster response; off, the
-  // Service lines card never renders and nothing is fetched.
-  const [serviceLinesEnabled, setServiceLinesEnabled] = useState(false);
-  const [googleSigninEnabled, setGoogleSigninEnabled] = useState(false);
   const [earningsTech, setEarningsTech] = useState(null);
   const [capabilitiesTech, setCapabilitiesTech] = useState(null);
   const [deactivateTech, setDeactivateTech] = useState(null);
@@ -88,12 +96,12 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
         },
       );
       if (!res.ok) {
-        let detail = `HTTP ${res.status}`;
+        let detail = "";
         try {
           const body = await res.json();
           if (body?.error) detail = body.error;
         } catch { /* non-JSON error */ }
-        throw new Error(detail);
+        throw new Error(requestReason(detail, res.status, "POST"));
       }
       showToast("Photo uploaded");
       load();
@@ -103,31 +111,6 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
     setUploadingId(null);
     setPhotoTargetId(null);
   };
-
-  const load = useCallback(async () => {
-    // Saves, hires and Retry each reload the roster; only the latest read
-    // may set it or the failure notice.
-    const request = ++loadRequestRef.current;
-    try {
-      const res = await adminFetch("/admin/timetracking/technicians");
-      if (request !== loadRequestRef.current) return;
-      setTechs(res.technicians || []);
-      setWorkDaysEnabled(res.workDaysEnabled === true);
-      setShiftHoursEnabled(res.shiftHoursEnabled === true);
-      setServiceLinesEnabled(res.serviceLinesEnabled === true);
-      setGoogleSigninEnabled(res.googleSigninEnabled === true);
-      setLoadFailed(false);
-    } catch {
-      if (request !== loadRequestRef.current) return;
-      // A roster already on screen stays; the notice says it may be stale.
-      setLoadFailed(true);
-    }
-    setLoading(false);
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   const handleActivate = async (tech) => {
     try {
@@ -157,7 +140,7 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
         res?.futureAssignedVisits,
         "still assigned; reassign on the Schedule",
       );
-      showToast(warning ? `${tech.name} deactivated — ${warning}` : `${tech.name} deactivated`);
+      showToast(warning ? `${tech.name} deactivated. ${warning}` : `${tech.name} deactivated`);
       setDeactivateTech(null);
       load();
     } catch (e) {
@@ -204,18 +187,17 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
           </div>
         </AdminMobileAction>
       )}
-      {loadFailed && (
-        <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
-          {techs.length === 0 ? "Could not load the team." : "Could not refresh the team. This list may be out of date."}
-          <Button variant="ghost" onClick={load}>Retry</Button>
-        </p>
-      )}
+      {/* A roster already on screen stays; the notice says it may be stale. */}
+      <KeptReadFailed read={read}>
+        {techs.length === 0 ? "Could not load the team." : "Could not refresh the team. This list may be out of date."}
+      </KeptReadFailed>
       {/* Hidden file input shared across all photo-upload buttons.
           Triggered via fileInputRef + photoTargetId state. */}
       <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handlePhotoSelected} />
       <TeamRoster
         techs={techs}
-        loading={loading}
+        loading={!read.answered}
+        held={!known}
         loadFailed={loadFailed}
         view={{ isAdmin, ownStaffId, uploadingId, workDaysEnabled, shiftHoursEnabled, payrollAvailable, onOpenPayroll }}
         actions={{
@@ -237,9 +219,9 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
         }}
       />
       {isAdmin && serviceLinesEnabled && (
-        <ServiceLinesCard techs={techs} showToast={showToast} />
+        <HoldUntilFresh held={!known} noted><ServiceLinesCard techs={techs} showToast={showToast} /></HoldUntilFresh>
       )}
-      {isAdmin && !loading && !loadFailed && <TerritoryReadoutCard />}
+      {isAdmin && known && !loadFailed && <TerritoryReadoutCard />}
       {formFor && (
         <TechnicianFormDialog
           key={formFor.tech?.id || "new"}

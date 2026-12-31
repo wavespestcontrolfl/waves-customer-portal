@@ -308,18 +308,16 @@ describe('NEW lead_webhook solo residential pest 3-plan frequency ladder', () =>
     ]);
   });
 
-  test('scope guards: excludes email_inquiry, non-solo, non-pest, parked/quoteRequired, and non-quarterly requests', async () => {
-    // 1. email_inquiry excluded
-    const emailDraft = await buildAutomatedLeadDraftEstimate(
-      buildReferenceLeadInput({ leadSource: 'email_inquiry' }),
-    );
-    expect(emailDraft.estimateData.engineInputs).toBeUndefined();
-
-    // 2. Multi-service (pest + mosquito) excluded
-    const bundleDraft = await buildAutomatedLeadDraftEstimate(
-      buildReferenceLeadInput({ serviceInterest: 'Recurring Pest Control and Mosquito Control' }),
-    );
-    expect(bundleDraft.estimateData.engineInputs).toBeUndefined();
+  test('scope guards: email and pest + mosquito save the staff quote shape (owner 2026-12-30); parked and non-quarterly requests stay excluded', async () => {
+    // 1 and 2. Every visit count shows there too (lead-draft-visit-choices.test.js), read from `result`
+    for (const overrides of [
+      { leadSource: 'email_inquiry' },
+      { serviceInterest: 'Recurring Pest Control and Mosquito Control' },
+    ]) {
+      const draft = await buildAutomatedLeadDraftEstimate(buildReferenceLeadInput(overrides));
+      expect(draft.estimateData.result.results.pestTiers).toHaveLength(3);
+      expect(draft.estimateData.engineInputs.services.pest.version).toBe('v2');
+    }
 
     // 3. PR C (owner ruling 2026-12-21): NEW residential one-time general pest gets the
     //    dual-option 3-plan ladder (one-time preselected + showOneTimeOption=true);

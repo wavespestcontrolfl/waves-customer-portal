@@ -1,4 +1,7 @@
 // admin-ui-standard: v1
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
+import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Gift } from "lucide-react";
@@ -24,6 +27,7 @@ import { useNotice } from "./referrals/useNotice";
 import { useReferralDraft } from "./referrals/useReferralDraft";
 import { useReferralSettings } from "./referrals/useReferralSettings";
 import { useReferralsData } from "./referrals/useReferralsData";
+import { requestReason } from "../../lib/requestReason";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -41,7 +45,7 @@ function af(path, opts = {}) {
         .json()
         .catch(() => ({}))
         .then((body) => {
-          throw new Error(body?.error || `HTTP ${r.status}`);
+          throw new Error(requestReason(body?.error, r.status, opts.method));
         });
     }
     return r.json();
@@ -73,7 +77,7 @@ function adminPost(path, body) {
     body: JSON.stringify(body || {}),
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(data.error, r.status, "POST"));
     return data;
   });
 }
@@ -132,28 +136,14 @@ const SUGGESTION_HEADINGS = { link: "Owner of the link code", code: "Owner of th
 function InboundReferralCard({ item, step2, onDone, onResult }) {
   const [chosen, setChosen] = useState(null);
   const [search, setSearch] = useState(item.evidence.spokenName || "");
-  const [results, setResults] = useState([]);
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const [error, setError] = useState(""); // why the last search, confirm or removal failed
   const running = useRef(false);
 
-  const searchSeq = useRef(0); // only the newest text's answer shows, never older rows under new text
-  const runSearch = async (q) => {
-    const seq = ++searchSeq.current;
-    setSearch(q);
-    setResults([]);
-    if (q.trim().length < 2) return;
-    try {
-      const r = await af(
-        `/admin/customers?search=${encodeURIComponent(q.trim())}&limit=8`,
-      );
-      if (seq !== searchSeq.current) return;
-      setResults((r.customers || []).filter((c) => c.id !== item.customerId));
-    } catch (e) {
-      if (seq === searchSeq.current) setError(e.message);
-    }
-  };
+  // The customer who came in is not the one who referred them.
+  const found = useCustomerSuggestions(search);
+  const results = found.results.filter((c) => c.id !== item.customerId);
 
   // One request at a time. The card stays busy until the lists are read again, so a confirmed customer cannot be
   // confirmed twice; a refusal shows on the card, with the choice kept for another try.
@@ -241,8 +231,9 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
               )}
             </div>
           )}
-          <SearchInput aria-label="Search referrers" value={search} onChange={(e) => runSearch(e.target.value)} />
-          {results.map((c) =>
+          <SearchInput aria-label="Search referrers" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {found.failed && <ActionFeedback error>Customers could not be searched. Change the text to try again.</ActionFeedback>}
+          {renderWithDidYouMean(results, (c) =>
             pickRow({
               customerId: c.id,
               name: `${c.firstName || ""} ${c.lastName || ""}`.trim(),
@@ -250,6 +241,7 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
               phone: c.phone,
             }),
           )}
+          <MoreMatches {...found.paging} />
           {dismissing ? (
             <div className="space-y-2">
               <div>Remove {firstName} from this list for good?</div>
@@ -451,7 +443,7 @@ export default function ReferralsPageV2() {
   const [convertModal, setConvertModal] = useState(null);
   const [enrollModal, setEnrollModal] = useState(false);
 
-  const { custSearch, setCustSearch, custResults, setCustResults, custReq, resetCustSearch } = useCustomerSearch();
+  const { custSearch, custFound, setCustSearch, resetCustSearch } = useCustomerSearch();
 
   // Dialog + payout request state. A request in flight disables its control;
   // a failure stays inside the dialog (or beside the payout) with the draft kept.
@@ -537,22 +529,9 @@ export default function ReferralsPageV2() {
 
   // Editing the text also drops the convert dialog's picked customer, so the
   // field can never show one name while Convert sends another customer's id.
-  const searchCustomers = async (q) => {
-    const req = ++custReq.current;
+  const searchCustomers = (q) => {
     setCustSearch(q);
-    setCustResults([]);
     setConvertModal((m) => (m?.customerId ? { ...m, customerId: "" } : m));
-    if (q.trim().length < 2) return;
-    try {
-      const r = await af(
-        `/admin/customers?search=${encodeURIComponent(q)}&limit=8`,
-      );
-      if (req !== custReq.current) return;
-      setCustResults(r.customers?.length ? r.customers : "none");
-    } catch {
-      if (req !== custReq.current) return;
-      setCustResults(null); // null = the search failed
-    }
   };
 
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -740,11 +719,11 @@ export default function ReferralsPageV2() {
         }[tab]()}
       </div>
       {convertModal && <ConvertDialog draft={convertModal} onDraft={(change) => setConvertModal((m) => ({ ...m, ...change }))}
-        search={custSearch} onSearch={searchCustomers} results={custResults} onPick={pickConvertCustomer} tierRef={tierSelectRef}
+        search={custSearch} onSearch={searchCustomers} found={custFound} onPick={pickConvertCustomer} tierRef={tierSelectRef}
         pending={convertPending} error={convertError} onConvert={handleConvert} onClose={closeConvert} />}
-      {enrollModal && <EnrollDialog search={custSearch} onSearch={searchCustomers} results={custResults} onPick={handleEnroll}
+      {enrollModal && <EnrollDialog search={custSearch} onSearch={searchCustomers} found={custFound} onPick={handleEnroll}
         pending={enrollPending} error={enrollError} onClose={closeEnroll} />}
-      {submitOpen && <SubmitDialog draft={draft} search={custSearch} onSearch={searchCustomers} results={custResults}
+      {submitOpen && <SubmitDialog draft={draft} search={custSearch} onSearch={searchCustomers} found={custFound}
         onPick={(c) => { draft.pick(c); resetCustSearch(); }}
         submitting={submitting} error={submitError} onSubmit={handleSubmitRef} onClose={closeSubmit} />}
       {confirmDialog}

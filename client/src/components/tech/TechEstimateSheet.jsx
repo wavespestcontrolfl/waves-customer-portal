@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { createPortal } from 'react-dom';
 import { useFieldPortalClass } from './fieldPortal';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -31,7 +32,9 @@ const FACTS = [
 const FACT_PHRASE = { homeSqFt: 'the home size', lotSqFt: 'the lot size', stories: 'the number of stories', perimeterLF: 'the termite perimeter' };
 const PRICE_CHANGED = 'The price changed. Check it, then save.';
 const RAISE_LIST_CHANGED = 'List prices changed. Check the new list prices and re-enter any price raise.';
-const RETRY = 'Something went wrong. Try again.';
+const PRICE_FAILED = 'Could not get the price. Try again.';
+// A dropped save may have landed. Saving again is safe: the server answers the same estimate for the same draft id.
+const SAVE_UNKNOWN = 'The app cannot tell if this saved. Tap Save again. It will not save twice.';
 
 // The verdict, in plain words. Only the three server codes are known; anything else reads as the office check.
 function reasonLine(code, holdDollars) {
@@ -196,11 +199,12 @@ function Problem({ problem, onHandOff }) {
 
 // Why a call failed, as words for the technician. The server's own message stands except for the two fixed answers.
 // `visit` is true for a quote through a visit: a 404 then means the visit left his route. `final` hides the actions.
-function problemOf(err, visit = false) {
+// `fallback` is what to say when the server gave no reason.
+function problemOf(err, visit, fallback) {
   if (err.status === 422 && err.code === 'office_prices') return { office: true, text: 'The office needs to price this one.' };
   if (err.status === 429 && err.code === 'daily_limit') return { office: true, final: true, text: err.message };
   if (err.status === 404 && visit && err.enabled !== false) return { final: true, text: 'This visit is no longer on your route.' };
-  return { text: err.status && err.message ? err.message : RETRY };
+  return { text: err.status && err.message ? err.message : fallback };
 }
 
 function SubjectSection({ customer, prospect, busy, onProspectChange }) {
@@ -234,13 +238,7 @@ function ServicesPicker({ services, keys, busy, onToggle }) {
     <fieldset style={{ border: 'none', padding: 0, margin: '0 0 14px' }} disabled={busy}>
       <legend style={s.label}>Services</legend>
       {services.map((svc) => (
-        <label key={svc.key} className="tf-estimate-service">
-          <input
-            type="checkbox" style={{ width: 20, height: 20 }} checked={keys.includes(svc.key)}
-            onChange={(e) => onToggle(svc.key, e.target.checked)}
-          />
-          {svc.label}
-        </label>
+        <FieldSwitchRow key={svc.key} label={svc.label} checked={keys.includes(svc.key)} onChange={(on) => onToggle(svc.key, on)} />
       ))}
     </fieldset>
   );
@@ -284,7 +282,7 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
         return;
       }
       applyPriced(body, answer, note);
-    } catch (err) { setProblem(problemOf(err, Boolean(customer))); }
+    } catch (err) { setProblem(problemOf(err, Boolean(customer), PRICE_FAILED)); }
   });
 
   const getPrice = () => {
@@ -313,10 +311,10 @@ function NewEstimate({ setup, customer, service, onHandOff, onMine }) {
           const retryBody = hadRaises ? baseBody : priced.body;
           const answer = await techEstimateRequest('/price', { method: 'POST', body: retryBody });
           applyPriced(retryBody, answer, hadRaises ? RAISE_LIST_CHANGED : PRICE_CHANGED);
-        } catch (again) { setProblem(problemOf(again, Boolean(customer))); }
+        } catch (again) { setProblem(problemOf(again, Boolean(customer), PRICE_FAILED)); }
         return;
       }
-      setProblem(problemOf(err, Boolean(customer)));
+      setProblem(problemOf(err, Boolean(customer), SAVE_UNKNOWN));
     }
   });
 

@@ -103,7 +103,7 @@ async function main() {
     if (api === '/admin/communications/unread-count') return { conversations: 0, messages: 0 };
     if (api === '/admin/usage/track') return { ok: true };
     if (api === '/tech/dictation/availability') return { available: false };
-    if (api === '/admin/claude-access') return { on: true, changes: true, asksFirst: true, key: null, areas: [] };
+    if (api === '/admin/claude-access') return { on: true, changes: true, asksFirst: true, keys: [], areas: [] };
     if (api === '/admin/glasses/passes') return { phones: [] };
     if (api === '/admin/communications/referral-partners') return { partners: [] };
     if (api === '/admin/schedule/departure-time') return { departureTime: '08:00', inUse: true };

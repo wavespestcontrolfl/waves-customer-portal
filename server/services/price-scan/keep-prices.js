@@ -1,4 +1,4 @@
-// Keeps every price the daily check proves, for a known size, with whether it can be bought now (owner plan 2026-12-23), so it can be looked up later instead of being lost with
+// Keeps every price the daily check proves, for a known size (ours and every other pack on the page), with whether it can be bought now (owner plan 2026-12-23), so it can be looked up later instead of being lost with
 // the run. Each one is a price_snapshots row that still needs approval, and nothing else: no price list row, no approval card,
 // no best price. So it can change no cost and no customer price, and a day's 100 or so prices are not 100 cards to decide.
 const dbModule = require('../../models/db');
@@ -34,7 +34,7 @@ const sameOffer = (row) => [listingOf(row), Number(row.price), row.availability_
 /** Saves a run's proven prices. The same offer read again within two days is not added again. Never throws: returns how many. */
 async function keepPrices(results, { conn = dbModule, now = new Date() } = {}) {
   try {
-    const rows = (results || []).flatMap(({ product, scan }) => (scan?.verified || []).map((c) => rowOf(product, c, now))).filter(Boolean);
+    const rows = (results || []).flatMap(({ product, scan }) => [...(scan?.verified || []), ...(scan?.otherPacks || [])].map((c) => rowOf(product, c, now))).filter(Boolean);
     if (!rows.length) return 0;
     const recent = await conn('price_snapshots').where({ source_type: SOURCE }).where('captured_at', '>', addETDays(now, -2)).orderBy('captured_at')
       .select('product_id', 'vendor_id', 'price', 'quantity', 'source_url', 'availability_status', 'shipping_estimate', 'metadata');

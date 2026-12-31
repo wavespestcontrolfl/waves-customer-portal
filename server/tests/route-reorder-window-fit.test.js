@@ -814,7 +814,7 @@ test('unit: an UNSTAMPED row inherits the customer premise — it does not merge
   expect(isCoVisitPair(effectiveWindowRange, blankA, blankB)).toBe(false);
 });
 
-// ── Nightly canonicalization mode (GATE_ROUTE_REORDER_STALE_ORDER) — the
+// ── Canonicalization mode (the route-order-cleanup script) — the
 // shared decomposition/baseline behind arrival-route.js's storedOrderStale
 // and clockOrder (see scheduling-planning-minutes.test.js's own coverage of
 // those two, which now runs against these same functions). ──

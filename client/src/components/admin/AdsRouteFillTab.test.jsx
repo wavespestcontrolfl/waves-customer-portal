@@ -324,7 +324,7 @@ describe("AdsRouteFillTab", () => {
         }],
       }));
     render(<AdsRouteFillTab />);
-    expect(await screen.findByText(/Recovery skipped — manual Google budget edit detected; keeping current budget/)).toBeInTheDocument();
+    expect(await screen.findByText(/Recovery skipped: manual Google budget edit detected; keeping current budget/)).toBeInTheDocument();
     expect(screen.queryByText(/restoring base/)).not.toBeInTheDocument();
   });
 });

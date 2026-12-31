@@ -112,4 +112,4 @@ async function listBetweenStops({ fullAccess = false } = {}) {
   return { items: lists.flat(), failed };
 }
 
-module.exports = { listBetweenStops, shortName };
+module.exports = { listBetweenStops, priceOf, shortName };

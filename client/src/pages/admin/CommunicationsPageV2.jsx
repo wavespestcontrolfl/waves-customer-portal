@@ -1,4 +1,6 @@
 // admin-ui-standard: v1
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { usePhoneInbox, useReplyPages, useReplyLayout, requestInboxPreview, unpackInboxPage } from "../../hooks/usePhoneInbox";
 import { HoldUntilFresh, useKeepLastList, usePhoneListReturn, usePhoneListPosition, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { readLastList, warmLastList } from "../../lib/adminReadCache";
@@ -66,7 +68,6 @@ import AiDraftMetaPanel, {
 } from "./AiDraftMetaPanel";
 import {
   describeMatchedRecipient,
-  fetchRecipientMatches,
   isPhoneLikeRecipient,
   normalizeDirectPhoneInput,
   recipientSearchQuery,
@@ -182,6 +183,7 @@ import { OfficeLikeButton, SmsLikeBadges } from "../../components/admin/SmsLikeC
 import { smsLikeThread } from "../../lib/smsLikes";
 import { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
 import { formatBytes } from "../../utils/imageCompression";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -232,7 +234,7 @@ function adminFetch(path, options = {}) {
           /* ignore */
         }
       }
-      const err = new Error(serverMsg || `HTTP ${r.status}`);
+      const err = new Error(requestReason(serverMsg, r.status, options.method));
       err.status = r.status;
       throw err;
     }
@@ -859,7 +861,7 @@ function SenderField({ threadLock, onOverride, fromNumber, onPick, groups, disab
         <optgroup key={group.group} label={group.group}>
           {group.numbers.map((n) => (
             <option key={n.number} value={n.number}>
-              {n.formatted} — {n.label}
+              {n.formatted} · {n.label}
             </option>
           ))}
         </optgroup>
@@ -1435,7 +1437,10 @@ export function SmsTab({
       : normalizeDirectPhoneInput(new URLSearchParams(window.location.search).get("phone") || ""),
   );
   const [toSearch, setToSearch] = useState("");
-  const [toResults, setToResults] = useState([]);
+  // The words the To box searches for: empty once a recipient is picked. While a name gets longer its rows stay on screen.
+  const [toLookup, setToLookup] = useState("");
+  const toFound = useCustomerSuggestions(toLookup, true, { keepRows: !isPhoneLikeRecipient(toLookup) });
+  const toResults = toFound.results;
   const previousSenderRef = useRef(null);
   const automaticCustomerSenderRef = useRef(null);
   // The inbox row a "Text" answers — sent as replyToMessageId so the
@@ -1581,10 +1586,6 @@ export function SmsTab({
   const [smsLoadingMore, setSmsLoadingMore] = useState(false);
   const smsSearchRef = useRef(smsSearch.trim());
   const smsLoadSeqRef = useRef(0);
-  // Latest "To" box action: a search reply applies only if no keystroke or pick came after it.
-  const toSearchSeqRef = useRef(0);
-  const toSearchAbortRef = useRef(null);
-  useEffect(() => () => toSearchAbortRef.current?.abort(), []);
   const smsRequestRef = useRef(null);
   const deepLinkRequestRef = useRef(0);
   const toInputRef = useRef(null);
@@ -1612,8 +1613,7 @@ export function SmsTab({
   const selectSmsRecipient = (contactPhone, ourNumber, customerId, replyTo) => {
     if (sending || uploading || hearing) return;
     deepLinkRequestRef.current += 1;
-    toSearchAbortRef.current?.abort();
-    toSearchSeqRef.current += 1;
+    setToLookup("");
     const selectedDraft = setDraftForRecipient(contactPhone ? smsThreadKey(contactPhone) : "", (draft) => {
       const hasDraft = draft.msgBody.trim() || draft.attachments.length || draft.loadedMessageDraft;
       if (hasDraft && (draft.selectedCustomerId || null) !== (customerId || null)) {
@@ -2272,9 +2272,7 @@ export function SmsTab({
   // else it starts over. Only the answered text's reference keeps a second
   // text to a job applicant on the recruiting rail.
   const resetComposer = (applicantContext) => {
-    toSearchAbortRef.current?.abort();
-    toSearchSeqRef.current += 1;
-    setToResults([]);
+    setToLookup("");
     setToSearch("");
     if (customer) {
       setToNumber(customer.phone || "");
@@ -2315,7 +2313,7 @@ export function SmsTab({
     if (scheduledFor && attachments.length > 0) {
       setSendResult({
         ok: false,
-        text: "Attachments aren't supported on scheduled sends yet — send now, or remove attachments.",
+        text: "Attachments aren't supported on scheduled sends yet. Send now, or remove attachments.",
       });
       return;
     }
@@ -2334,7 +2332,7 @@ export function SmsTab({
     if (insertedCustomerLinks.review_request && (scheduledFor || loadedMessageDraft?.id)) {
       setSendResult({
         ok: false,
-        text: "Review request links can only go on an immediate send — send now, or remove the review link first.",
+        text: "Review request links can only go on an immediate send. Send now, or remove the review link first.",
       });
       return;
     }
@@ -2351,7 +2349,7 @@ export function SmsTab({
         const name = CUSTOMER_COMPOSER_LINKS.find((l) => l.key === bearer[0])?.name || "This";
         setSendResult({
           ok: false,
-          text: `${name}s are re-checked at delivery — send now, or remove that link first.`,
+          text: `${name}s are re-checked at delivery. Send now, or remove that link first.`,
         });
         return;
       }
@@ -2375,7 +2373,7 @@ export function SmsTab({
       if (staleLink) {
         setSendResult({
           ok: false,
-          text: "A customer link in this message was minted for a different recipient — remove it and re-insert before sending.",
+          text: "A customer link in this message was minted for a different recipient. Remove it and re-insert before sending.",
         });
         return;
       }
@@ -2644,7 +2642,7 @@ export function SmsTab({
       setInsertedResched(null);
       setSendResult({
         ok: true,
-        text: "Reschedule link removed — the recipient changed.",
+        text: "Reschedule link removed. The recipient changed.",
       });
     }
   }, [insertedResched, msgBody, toNumber, selectedCustomerId]);
@@ -2750,7 +2748,7 @@ export function SmsTab({
       setInsertedReservice(null);
       setSendResult({
         ok: true,
-        text: "Re-service link removed — the recipient changed.",
+        text: "Re-service link removed. The recipient changed.",
       });
     }
   }, [insertedReservice, msgBody, toNumber, selectedCustomerId]);
@@ -2850,7 +2848,7 @@ export function SmsTab({
       setInsertedMoving(null);
       setSendResult({
         ok: true,
-        text: "Moving link removed — the recipient changed.",
+        text: "Moving link removed. The recipient changed.",
       });
     }
   }, [insertedMoving, msgBody, toNumber, selectedCustomerId]);
@@ -3015,8 +3013,8 @@ export function SmsTab({
         setSendResult({
           ok: true,
           text: kind === "card_request"
-            ? "A consented card was already on file — the appointment is secured, no link needed."
-            : "A consented card was already on file — Auto Pay is now enrolled, no link needed.",
+            ? "A consented card was already on file. The appointment is secured, no link needed."
+            : "A consented card was already on file. Auto Pay is now enrolled, no link needed.",
         });
         return;
       }
@@ -3066,7 +3064,7 @@ export function SmsTab({
     if (Object.keys(kept).length !== entries.length) {
       setInsertedCustomerLinks(kept);
       if (removedForRecipient) {
-        setSendResult({ ok: true, text: "Customer link removed — the recipient changed." });
+        setSendResult({ ok: true, text: "Customer link removed. The recipient changed." });
       }
     }
   }, [insertedCustomerLinks, msgBody, toNumber, selectedCustomerId, sending]);
@@ -3084,7 +3082,7 @@ export function SmsTab({
     const stripped = removeConsultationClause(msgBody, remembered.line);
     if (stripped !== msgBody) {
       setMsgBody(stripped);
-      setSendResult({ ok: true, text: "Customer link removed — the recipient changed." });
+      setSendResult({ ok: true, text: "Customer link removed. The recipient changed." });
     }
   }, [msgBody, toNumber, selectedCustomerId, sending]);
 
@@ -3573,39 +3571,16 @@ export function SmsTab({
           aria-label="Search by name or enter phone number"
           disabled={sending || uploading || hearing}
           value={toSearch || toNumber}
-          onChange={async (e) => {
+          onChange={(e) => {
             const val = e.target.value;
-            toSearchAbortRef.current?.abort();
-            const searchSeq = ++toSearchSeqRef.current;
-            const phoneLike = isPhoneLikeRecipient(val);
-            const wasPhoneLike = Boolean(toNumber && !toSearch);
-            const refiningSameName =
-              !phoneLike &&
-              !wasPhoneLike &&
-              Boolean(toSearch) &&
-              val.toLowerCase().startsWith(toSearch.toLowerCase());
-            if (phoneLike) {
+            if (isPhoneLikeRecipient(val)) {
               setToNumber(normalizeDirectPhoneInput(val));
               setToSearch("");
             } else {
               setToSearch(val);
               setToNumber("");
             }
-            const lookup = recipientSearchQuery(val);
-            if (!lookup || !refiningSameName) setToResults([]);
-            if (!lookup) return;
-            const controller = new AbortController();
-            toSearchAbortRef.current = controller;
-            try {
-              const customers = await fetchRecipientMatches({
-                apiBase: API_BASE,
-                query: lookup,
-                signal: controller.signal,
-              });
-              if (searchSeq === toSearchSeqRef.current) setToResults(customers || []);
-            } catch {
-              if (searchSeq === toSearchSeqRef.current) setToResults([]);
-            }
+            setToLookup(recipientSearchQuery(val));
           }}
           className={cn(
             "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
@@ -3627,14 +3602,12 @@ export function SmsTab({
                   aria-disabled={!selectable}
                   onClick={() => {
                     if (sending || uploading || hearing || !selectable) return;
-                    toSearchAbortRef.current?.abort();
-                    toSearchSeqRef.current += 1;
                     const name = getCustomerOptionName(c);
                     const selectedDraft = selectSmsRecipient(selection.phone, null, selection.customerId);
                     if ((selectedDraft?.selectedCustomerId || null) === (selection.customerId || null)) {
-                      setToSearch(`${name} — ${selection.phone}`);
+                      setToSearch(`${name}, ${selection.phone}`);
                     }
-                    setToResults([]);
+                    setToLookup("");
                   }}
                   className={cn(
                     "px-3 py-2 border-b border-hairline border-zinc-200 text-ui-body text-zinc-900",
@@ -3656,6 +3629,7 @@ export function SmsTab({
                 </div>
               );
             })}
+            <MoreMatches {...toFound.paging} />
           </div>
         )}
         {activeThread &&

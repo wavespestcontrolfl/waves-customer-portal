@@ -87,6 +87,20 @@ From the company's own website, unaltered. Fetched: 2026-12-22.
 | `whitespark.png` | Whitespark | `https://whitespark.ca/fav-192x192.png` (fetched 2026-12-26) |
 | `x.png` | X | `https://x.com/apple-touch-icon.png` (fetched 2026-12-26) |
 | `zernio.png` | Zernio | `https://zernio.com/apple-icon.png?v=2` (fetched 2026-12-26) |
+| `charles-schwab.png` | Charles Schwab | `https://www.youtube.com/@CharlesSchwab` (channel picture, margin cropped, resized; fetched 2026-12-29) |
+| `clearview.png` | Clearview Federal Credit Union | `https://www.youtube.com/@ClearviewFederalCreditUnion` (channel picture, margin cropped, resized; fetched 2026-12-29) |
+| `commercial-savings-bank.png` | The Commercial & Savings Bank (Millersburg, Ohio) | `https://www.youtube.com/@thecommercialsavingsbankcs8491` (channel picture, cropped to the CSB letters only, on white, resized; fetched 2026-12-29) |
+| `fifth-third.png` | Fifth Third Bank | `https://www.youtube.com/@fifththirdbank` (channel picture, margin cropped, resized; fetched 2026-12-29) |
+| `huntington.png` | Huntington National Bank | `https://www.youtube.com/@HuntingtonBank` (channel picture, margin cropped, resized; fetched 2026-12-29) |
+| `navy-federal.png` | Navy Federal Credit Union | `https://www.youtube.com/@navyfederal` (channel picture, margin cropped, resized; fetched 2026-12-29) |
+| `pnc.png` | PNC Bank | `https://www.youtube.com/@pnc` (channel picture, margin cropped, resized; fetched 2026-12-29) |
+| `publix-credit-union.png` | Publix Employees Federal Credit Union | `https://www.youtube.com/@PublixCU` (channel picture, margin cropped, resized; fetched 2026-12-29) |
+| `regions.png` | Regions Bank | `https://www.youtube.com/@regionsbank` (channel picture, cropped to the pyramid only, resized; fetched 2026-12-29) |
+| `sofi.png` | SoFi | `https://www.youtube.com/@SoFi` (channel picture, margin cropped, resized; fetched 2026-12-29) |
+| `suncoast.png` | Suncoast Credit Union | `https://www.youtube.com/@SuncoastCU` (channel picture, resized; fetched 2026-12-29) |
+| `td-bank.png` | TD Bank | `https://www.youtube.com/@TDBankUS` (channel picture, margin cropped, resized; fetched 2026-12-29) |
+| `truist.png` | Truist | `https://www.youtube.com/@truist` (channel picture, margin cropped, resized; fetched 2026-12-29) |
+| `usaa.png` | USAA | `https://www.youtube.com/@usaa` (channel picture, margin cropped, resized; fetched 2026-12-29) |
 
 From the CC0 icon packages `simple-icons` 16.41.0 (one shape in the brand's listed color) and `@iconify-json/logos` 1.2.21 (`adobe`, `microsoft`, `slack`):
 `adobe`, `american-express`, `att`, `autozone`, `bank-of-america`, `chase`, `cursor`, `dropbox`, `elevenlabs`, `fedex`, `fiverr`, `godaddy`, `mailchimp`, `microsoft`, `namecheap`, `paypal`, `quickbooks`, `sams-club`, `semrush`, `shell`, `slack`, `target`, `thumbtack`, `uber`, `ups`, `upwork`, `usps`, `verizon`, `wells-fargo`, `yelp`, `zoom` (all `.svg`).
@@ -147,3 +161,23 @@ From the maker's own website, or its own YouTube channel where the site could no
 | `zoecon.svg` | Zoecon | `https://www.zoecon.com/-/media/project/oneweb/zoecon/images/home/zoecon-logo.svg` (fetched 2026-12-27) |
 
 From `simple-icons` 16.41.0 (CC0), in the brand's listed color: `ford.svg`, `honda.svg`.
+
+# Bid sites (Bids > Sites)
+
+The site's own icon, read through Google's icon service (`t0.gstatic.com/faviconV2?url=<site>`), unaltered. `server/services/bid-desk/sites.js` names the file for each site. Fetched 2026-12-30.
+
+| File | Site | Icon of |
+| --- | --- | --- |
+| `beacon-bid.png` | Beacon Bid | `www.beaconbid.com` |
+| `blue-book.png` | Blue Book | `www.thebluebook.com` |
+| `bonfire.png` | Bonfire | `vendor.bonfirehub.com` |
+| `buildingconnected.png` | BuildingConnected | `www.buildingconnected.com` |
+| `charlotte-county.png` | Charlotte County | `www.charlottecountyfl.gov` |
+| `city-of-punta-gorda.png` | City of Punta Gorda | `www.cityofpuntagordafl.com` |
+| `euna.jpg` | Euna OpenBids | `eunasolutions.com` |
+| `housing-agency-marketplace.png` | Housing Agency Marketplace | `www.housingagencymarketplace.com` |
+| `myfloridamarketplace.png` | MyFloridaMarketPlace | `vendor.myfloridamarketplace.com` |
+| `opengov.png` | OpenGov | `opengov.com` |
+| `procore.png` | Procore | `www.procore.com` |
+| `sam-gov.png` | SAM.gov | `sam.gov` |
+| `vendorlink.png` | VendorLink | `www.myvendorlink.com` |

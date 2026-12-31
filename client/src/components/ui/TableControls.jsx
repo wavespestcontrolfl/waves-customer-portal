@@ -1,9 +1,9 @@
 // admin-ui-standard: v1
 import React, { useState } from 'react';
 import { Button } from './Button';
-import { Checkbox } from './Checkbox';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from './Dialog';
 import { Field } from './Field';
+import { SwitchRow } from './FormParts';
 import { SearchInput } from './SearchInput';
 import { Select } from './Select';
 
@@ -65,10 +65,10 @@ export function TableColumnPicker({ label, columns, visibleColumns, onChange }) 
     <Dialog open={open} onClose={close} size="sm">
       <DialogHeader><DialogTitle>{label} columns</DialogTitle></DialogHeader>
       <DialogBody>
-        <div className="grid gap-2">
-          {columns.map((column) => <Checkbox key={column.id} label={column.label}
-            checked={Boolean(column.required || visibleColumns.includes(column.id))} disabled={column.required}
-            onChange={(event) => toggle(column.id, event.target.checked)} />)}
+        <div>
+          {columns.map((column) => <SwitchRow key={column.id} label={column.label}
+            checked={column.required || visibleColumns.includes(column.id)} disabled={column.required}
+            onChange={(on) => toggle(column.id, on)} />)}
         </div>
       </DialogBody>
       <DialogFooter>

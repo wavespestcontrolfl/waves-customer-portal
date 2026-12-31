@@ -1,6 +1,7 @@
 // Every product picture by catalog id, read once and shared: many screens name a product without carrying its picture.
 import { useEffect, useState } from 'react';
 import { adminFetch } from './adminFetch';
+import { requestReason } from './requestReason';
 
 // Under the day a signed link lasts.
 const KEEP_MS = 12 * 60 * 60 * 1000;
@@ -9,7 +10,7 @@ let readAt = 0;
 
 async function read() {
   const res = await adminFetch('/admin/inventory/photos');
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason("", res.status));
   return (await res.json()).photos || {};
 }
 

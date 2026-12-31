@@ -52,7 +52,7 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       { homeSqFt: 900, stories: 1 },
       {
         rooms: 1,
-        method: 'HEAT',
+        legacyBedBugPrices1228: true, method: 'HEAT',
         severity: 'light',
         prepStatus: 'ready',
         occupancyType: 'singleFamily',
@@ -65,7 +65,7 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       { homeSqFt: 1500, stories: 1 },
       {
         rooms: 1,
-        method: 'HEAT',
+        legacyBedBugPrices1228: true, method: 'HEAT',
         severity: 'light',
         prepStatus: 'ready',
         occupancyType: 'singleFamily',
@@ -78,7 +78,7 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       { homeSqFt: 900, stories: 1 },
       {
         rooms: 3,
-        method: 'HEAT',
+        legacyBedBugPrices1228: true, method: 'HEAT',
         severity: 'light',
         prepStatus: 'ready',
         occupancyType: 'singleFamily',
@@ -91,7 +91,7 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       { homeSqFt: 900, stories: 1 },
       {
         rooms: 1,
-        method: 'HYBRID',
+        legacyBedBugPrices1228: true, method: 'HYBRID',
         severity: 'light',
         prepStatus: 'ready',
         occupancyType: 'singleFamily',
@@ -104,7 +104,7 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       { homeSqFt: 900, stories: 1 },
       {
         rooms: 1,
-        method: 'HEAT',
+        legacyBedBugPrices1228: true, method: 'HEAT',
         severity: 'light',
         prepStatus: 'ready',
         occupancyType: 'singleFamily',
@@ -234,7 +234,7 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       { homeSqFt: 1500, stories: 1 },
       {
         rooms: 1,
-        method: 'HEAT',
+        legacyBedBugPrices1228: true, method: 'HEAT',
         severity: 'light',
         prepStatus: 'ready',
         occupancyType: 'singleFamily',
@@ -246,7 +246,7 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       { homeSqFt: 1500, stories: 1 },
       {
         rooms: 2,
-        method: 'HEAT',
+        legacyBedBugPrices1228: true, method: 'HEAT',
         severity: 'light',
         prepStatus: 'ready',
         occupancyType: 'singleFamily',
@@ -258,7 +258,7 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       { homeSqFt: 850, stories: 1 },
       {
         rooms: 1,
-        method: 'HEAT',
+        legacyBedBugPrices1228: true, method: 'HEAT',
         severity: 'light',
         prepStatus: 'ready',
         occupancyType: 'singleFamily',
@@ -270,7 +270,7 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       { homeSqFt: 1200, stories: 1 },
       {
         rooms: 1,
-        method: 'HEAT',
+        legacyBedBugPrices1228: true, method: 'HEAT',
         severity: 'light',
         prepStatus: 'ready',
         occupancyType: 'singleFamily',
@@ -282,7 +282,7 @@ describe('Specialty household pests fix pack (2026-12-02 all rec)', () => {
       { homeSqFt: 1500, stories: 1 },
       {
         rooms: 3,
-        method: 'HYBRID',
+        legacyBedBugPrices1228: true, method: 'HYBRID',
         severity: 'light',
         prepStatus: 'ready',
         occupancyType: 'singleFamily',

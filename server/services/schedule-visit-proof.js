@@ -153,4 +153,4 @@ async function agreedTimes(conn, rows) {
   return agreed;
 }
 
-module.exports = { OFF_BOOKS, whereMadeSince, promisedPropertyId, atProperty, liveVisitSince, agreedAt, agreedTimes };
+module.exports = { PERSON_MOVERS, OFF_BOOKS, whereMadeSince, promisedPropertyId, atProperty, liveVisitSince, agreedAt, agreedTimes };

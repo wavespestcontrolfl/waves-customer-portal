@@ -75,10 +75,10 @@ describe('MobileAppointmentDetailSheet billing-lane card', () => {
     );
     expect(screen.getByText(/Monthly membership/)).toBeInTheDocument();
     expect(screen.getByText(/\$33\.33\/mo dues/)).toBeInTheDocument();
-    expect(screen.getByText(/no invoice — covered by membership dues/i)).toBeInTheDocument();
+    expect(screen.getByText(/no invoice, covered by membership dues/i)).toBeInTheDocument();
     expect(screen.getByText(/the stamp will be ignored, not billed/i)).toBeInTheDocument();
     expect(screen.getByText(/This month's dues: collected/i)).toBeInTheDocument();
-    expect(screen.getByText(/Open balance: \$96\.60 across 1 unpaid invoice — includes overdue/i)).toBeInTheDocument();
+    expect(screen.getByText(/Open balance: \$96\.60 across 1 unpaid invoice, includes overdue/i)).toBeInTheDocument();
     expect(screen.queryByText(/Membership autopay is not active/i)).not.toBeInTheDocument();
   });
 
@@ -153,7 +153,7 @@ describe('MobileAppointmentDetailSheet billing-lane card', () => {
     );
     expect(screen.getByText(/Pays per visit/)).toBeInTheDocument();
     expect(screen.getByText(/sends the customer a \$138\.00 invoice/i)).toBeInTheDocument();
-    expect(screen.getByText(/inferred — set it on the customer profile/i)).toBeInTheDocument();
+    expect(screen.getByText(/inferred, set it on the customer profile/i)).toBeInTheDocument();
     expect(screen.queryByText(/stamp will be ignored/i)).not.toBeInTheDocument();
   });
 
@@ -174,7 +174,7 @@ describe('MobileAppointmentDetailSheet billing-lane card', () => {
         onClose={() => {}}
       />,
     );
-    expect(screen.getByText(/BILLING HOLD — service is paused/i)).toBeInTheDocument();
+    expect(screen.getByText(/BILLING HOLD: service is paused/i)).toBeInTheDocument();
   });
 
   it('renders nothing extra when the payload has no billingLane (older cached payloads)', () => {
@@ -331,9 +331,9 @@ describe('MobileAppointmentDetailSheet sibling-covered first-application visit',
     },
   };
 
-  it('reads "no charge — covered by invoice" instead of the money-gap warning', () => {
+  it('reads "no charge, covered by invoice" instead of the money-gap warning', () => {
     render(<MobileAppointmentDetailSheet service={SIBLING_COVERED_SERVICE} onClose={() => {}} />);
-    expect(screen.getByText(/no charge —.*WPC-TEST-0001.*Quarterly Pest Control.*same trip/i)).toBeInTheDocument();
+    expect(screen.getByText(/no charge\. Invoice WPC-TEST-0001.*Quarterly Pest Control.*same trip/i)).toBeInTheDocument();
     expect(screen.queryByText(/Nothing will bill for this visit/i)).not.toBeInTheDocument();
   });
 
@@ -356,7 +356,7 @@ describe('MobileAppointmentDetailSheet sibling-covered first-application visit',
     render(<MobileAppointmentDetailSheet service={SIBLING_COVERED_SERVICE} onClose={() => {}} />);
     expect(screen.queryByText(/Covered by WaveGuard/i)).not.toBeInTheDocument();
     expect(
-      screen.getByText(/Covered by invoice WPC-TEST-0001 on the Quarterly Pest Control visit — no charge needed/i),
+      screen.getByText(/Covered by invoice WPC-TEST-0001 on the Quarterly Pest Control visit\. No charge needed/i),
     ).toBeInTheDocument();
   });
 });

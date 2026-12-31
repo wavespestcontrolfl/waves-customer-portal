@@ -11,6 +11,7 @@ import CancelFeeNotice from './CancelFeeNotice';
 import SkipVisitOption from './SkipVisitOption';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { formatTimeWindow } from './timeWindow';
+import { requestReason } from '../../lib/requestReason';
 
 const SCOPES = [
   ['this_only', 'This visit'],
@@ -47,7 +48,7 @@ function useArmed(waitToArm) {
 async function sendCancel(serviceId, body) {
   const r = await adminFetch(`/admin/dispatch/${serviceId}/status`, { method: 'PUT', body: { status: 'cancelled', ...body } });
   const json = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(json?.error || `HTTP ${r.status}`);
+  if (!r.ok) throw new Error(requestReason(json?.error, r.status, 'PUT'));
   if (body.notifyCustomer && json?.notificationSent === false) {
     showScheduleSaveNotice(`Appointment cancelled, but the text failed: ${json.notificationError || 'customer was not notified'}`);
   }

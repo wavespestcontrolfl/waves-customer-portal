@@ -55,16 +55,16 @@ describe('leadAddressUnverified', () => {
 
   it('shows the audit\'s own reason, then what to do — never a paraphrase', () => {
     expect(leadAddressUnverifiedNotice({ extracted_data: { address_unverified: flag } })).toBe(
-      'Address unverified — The Sample county roll could not match house number 1260 on EXAMPLE ST. Confirm the address on the callback before sending an estimate.',
+      'Address unverified. The Sample county roll could not match house number 1260 on EXAMPLE ST. Confirm the address on the callback before sending an estimate.',
     );
     // A snap to a neighbour where BOTH numbers exist is a different ask and
     // must reach the card as written.
     const snapped = 'Typed house number 1260, but the property record below describes 1250 — the geocoder snapped to a nearby premise. Both numbers exist on the Sample county roll — confirm which property is the customer\'s before pricing';
     expect(leadAddressUnverifiedNotice({ extracted_data: { address_unverified: { reason: snapped } } })).toBe(
-      `Address unverified — ${snapped}. Confirm the address on the callback before sending an estimate.`,
+      `Address unverified. ${snapped}. Confirm the address on the callback before sending an estimate.`,
     );
     expect(leadAddressUnverifiedNotice({ extracted_data: { address_unverified: { reason: '  spaced   out  ' } } })).toBe(
-      'Address unverified — spaced out. Confirm the address on the callback before sending an estimate.',
+      'Address unverified. spaced out. Confirm the address on the callback before sending an estimate.',
     );
     expect(leadAddressUnverifiedNotice({ extracted_data: {} })).toBeNull();
   });

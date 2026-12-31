@@ -10,6 +10,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from "../../lib/timezone";
 import { ITEM_BY_KEY, STATUS_LABEL, SIGN_OFF_REFUSAL, LIMIT_DOLLAR_KEYS, WORKERS_COMP_VALUES, PUBLIC_OR_PRIVATE, REFERENCE_DETAIL_KEYS } from "@bid-kit-catalog";
+import { requestReason } from "../../lib/requestReason";
 
 // Bid kit (admin only). The papers and facts every government bid asks for. Nothing here is public and
 // nothing is sent to anyone. A status comes from the server; a sign-off belongs to the version of the item you looked at,
@@ -54,7 +55,7 @@ class ApiError extends Error {
 async function api(path, options = {}) {
   const res = await adminFetch(`/admin/bid-kit${path}`, options);
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(body.error || `HTTP ${res.status}`, res.status, Boolean(body.error) && (res.status < 500 || body.nothingSaved === true));
+  if (!res.ok) throw new ApiError(requestReason(body.error, res.status, options?.method), res.status, Boolean(body.error) && (res.status < 500 || body.nothingSaved === true));
   return body;
 }
 
@@ -502,7 +503,7 @@ function RowActions({ entry, busy, handlers }) {
 function Row({ entry, busy, editing, highlighted, handlers }) {
   const { item, row, status } = entry;
   return (
-    <li id={row ? `bid-kit-${row.id}` : undefined} className={`ui-card rounded-md border-hairline px-4 py-3 ${highlighted ? "border-zinc-900 bg-zinc-50" : "border-zinc-200 bg-white"}`}>
+    <li id={`bid-kit-${row ? row.id : item.key}`} className={`ui-card rounded-md border-hairline px-4 py-3 ${highlighted ? "border-zinc-900 bg-zinc-50" : "border-zinc-200 bg-white"}`}>
       <div className="grid gap-3 md:flex md:items-start md:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2">
@@ -533,7 +534,7 @@ function Section({ section, counts, editing, busy, focusId, handlers }) {
       <ul className="m-0 grid list-none gap-2 p-0">
         {section.entries.map((entry) => {
           const id = entry.row ? entry.row.id : `new:${entry.item.key}`;
-          return <Row key={id} entry={entry} busy={busy} editing={editing === id} highlighted={!!entry.row && entry.row.id === focusId} handlers={handlers} />;
+          return <Row key={id} entry={entry} busy={busy} editing={editing === id} highlighted={(entry.row ? entry.row.id : entry.item.key) === focusId} handlers={handlers} />;
         })}
       </ul>
     </section>

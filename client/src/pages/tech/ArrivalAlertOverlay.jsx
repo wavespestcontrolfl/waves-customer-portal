@@ -2,33 +2,47 @@ import ActionSlider from '../../components/admin/ActionSlider';
 import { Dialog, DialogBody } from '../../components/ui/Dialog';
 import arrivalAlertTitle from '../../components/schedule/arrivalAlertTitle';
 import { buildScheduleMessageTarget } from '../../components/schedule/customerMessageHref';
+import { stopDirectionsHref } from '../../lib/directionsHref';
+import { visitCall } from '../../components/schedule/visitCall';
+import { formatETTime } from '../../lib/timezone';
 import { findStopMember, findTrackingNoticeForVisit, resolveAlertVisitTarget, serviceWindowLabel } from './routeStops';
 
-function alertSummaryMeta(service, notice) {
+// "Arrive by 2:00 PM · 12 min drive": the drive from the truck, as the server read it with the alert. Left out when unknown.
+function leaveNowWhen(service, notice) {
+  const minutes = notice.visits?.find((visit) => String(visit.id) === String(service.id))?.driveMinutes;
+  const arriveBy = `Arrive by ${formatETTime(notice.payload.promised_window.end_at)}`;
+  return minutes > 0 ? `${arriveBy} · ${minutes} min drive` : arriveBy;
+}
+
+function alertSummaryMeta(service, notice, canEnRoute) {
   const p = notice?.payload || {};
+  const title = arrivalAlertTitle(p);
+  const leaveNow = title === 'Leave now';
   return {
-    title: arrivalAlertTitle(p),
-    stage: Number(p.stage) === 2 ? 2 : 1,
-    serviceType: p.service_type || service.serviceTypeDisplay || service.serviceType || service.service_type || 'Service',
-    when: p.when || serviceWindowLabel(service) || '',
+    title,
+    customerName: service.customerName || service.customer_name || '',
+    address: service.address || '',
+    when: leaveNow ? leaveNowWhen(service, notice) : p.when || serviceWindowLabel(service) || '',
+    mapHref: service.address ? stopDirectionsHref(service) : null,
+    // Not on the way yet: finishing the visit waits until they are.
+    beforeLeaving: leaveNow && Boolean(canEnRoute),
   };
 }
 
-export function buildArrivalAlertProps({ target, isAdminRole, callBridge, onClose, onQuickMove, onMessage, onEnRoute, onOpenFullStop, onDismissNotice }) {
+export function buildArrivalAlertProps({ target, isAdminRole, onClose, onQuickMove, onMessage, onEnRoute, onDismissNotice }) {
   if (!target || target.status !== 'ready') return null;
-  const { stop, service, notice, canEnRoute } = target;
-  const meta = alertSummaryMeta(service, notice);
-  const dismissNotice = notice && onDismissNotice ? () => onDismissNotice(notice.id) : null;
+  const { service, notice, canEnRoute } = target;
+  const meta = alertSummaryMeta(service, notice, canEnRoute);
   const canMessage = Boolean(buildScheduleMessageTarget(service, isAdminRole));
   return {
     ...meta,
-    callAction: callBridge.forService(service),
+    onCall: visitCall(service, isAdminRole),
     // Without its own Move, the sheet's Move is used (ArrivalAlertHeader `onMoveHere`).
     onQuickMove: onQuickMove ? () => { onClose(); onQuickMove(service, 'running_late'); } : null,
     onMessage: canMessage ? () => { onClose(); onMessage(service); } : null,
     onEnRoute: canEnRoute ? () => { onClose(); onEnRoute(service.id); } : null,
-    onOpenFullStop: onOpenFullStop ? () => { onClose(); onOpenFullStop(stop, service); } : null,
-    onDismissAlert: dismissNotice ? () => { dismissNotice(); onClose(); } : null,
+    // The visit stays open under the alert.
+    onDismissAlert: notice && onDismissNotice ? () => onDismissNotice(notice.id) : null,
   };
 }
 

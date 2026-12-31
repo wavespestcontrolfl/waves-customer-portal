@@ -1,3 +1,4 @@
+import { requestReason } from '../../../lib/requestReason';
 /**
  * Shared client API and formatting helpers for the General Ledger / Accounting suite.
  */
@@ -22,7 +23,7 @@ export async function accountingFetch(path, options = {}) {
     } catch {
       /* non-JSON response */
     }
-    const err = new Error(body?.error || `HTTP ${response.status}`);
+    const err = new Error(requestReason(body?.error, response.status, rest.method));
     err.status = response.status;
     err.code = body?.code;
     throw err;
@@ -49,7 +50,7 @@ export async function downloadCsv(path, fallbackFilename) {
     } catch {
       /* non-JSON response */
     }
-    const err = new Error(detail || `HTTP ${response.status}`);
+    const err = new Error(requestReason(detail, response.status));
     err.status = response.status;
     throw err;
   }

@@ -8,6 +8,7 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'voicemail-reminder-postgres-only';
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -24,7 +25,7 @@ maybeDescribe('voicemail callback reminder vs the Voicemail tab (live Postgres)'
   let db;
   let reminder;
 
-  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  const phone = testPhone;
   async function call(fields) {
     const [row] = await db('call_log').insert({ to_phone: '+19412975749', transcription: `synthetic ${RUN}`, ...fields }).returning('id');
     ids.push(row.id);

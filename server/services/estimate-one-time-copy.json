@@ -226,7 +226,7 @@
     "includes": [
       "Full home inspection — roofline, soffits, vents, utility chases, garage",
       "Sealing with materials matched to the entry point: steel mesh, mortar, sheet metal — not one-size-fits-all foam",
-      "Vent screening on dryer, attic, gable, and soffit vents",
+      "Vent screening on attic, gable, and soffit vents",
       "Photo documentation of every closure in your service report"
     ],
     "assurance": null,
@@ -244,7 +244,7 @@
       "h1": "Hello {first}, your rodent exclusion quote is ready!",
       "sub": "Every entry point sealed with the right material, priced from your home’s roofline and access points — approve online and pick a day. Licensed & insured."
     },
-    "screeningBullet": "Vent screening on dryer, attic, gable, and soffit vents",
+    "screeningBullet": "Vent screening on attic, gable, and soffit vents",
     "reentryBullet": "Includes a 1-year re-entry guarantee: if a rodent gets back in through the work we sealed, Waves reseals and traps at no extra charge.",
     "termsReentry": "Pay on service day. Renew the guarantee yearly for ${renewal}."
   },

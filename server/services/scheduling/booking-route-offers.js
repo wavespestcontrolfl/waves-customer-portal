@@ -54,11 +54,12 @@ function minutesOf(value) {
 const hhmm = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
 // One technician-day with the new visit as its candidate: the route, its blocks and its limits; null when unreadable.
-async function loadRouteDay(conn, { date, techId, role, point, durationMinutes, prospectiveService, estimateId, now, shiftOf, goOn = () => {} }) {
+// `excludeServiceIds`: the visit being moved (picker-route-offers.js), which leaves its old place.
+async function loadRouteDay(conn, { date, techId, role, point, durationMinutes, prospectiveService, estimateId, excludeServiceIds = [], now, shiftOf, goOn = () => {} }) {
   const arrivalRoute = require('./arrival-route');
   // The saved route: a stop staff booked counts as booked even when its row kept an old hold expiry.
   const loaded = await arrivalRoute.loadSavedRouteContext({
-    conn, date, technicianId: techId, now, cacheLocation: true,
+    conn, date, technicianId: techId, now, cacheLocation: true, excludeServiceIds,
     prospective: { lat: point.lat, lng: point.lng, estimated_duration_minutes: durationMinutes, ...(prospectiveService || {}) },
     ...(estimateId ? { excludeEstimateId: estimateId } : {}),
   });
@@ -131,7 +132,7 @@ function routeKeepsHour(day, startMin, durationMinutes) {
  * visit in it. Not proven, gate off, or any error: no ids, so those probes decide as they always did. Never throws.
  * @returns {Promise<{ ids: string[], fit: object|null, toldLater: boolean }>}
  */
-async function proveRouteHour(conn, { date, windowStart, techId, durationMinutes, point, prospectiveService, estimateId, now = new Date() }) {
+async function proveRouteHour(conn, { date, windowStart, techId, durationMinutes, point, prospectiveService, estimateId, excludeServiceIds, now = new Date() }) {
   const lat = Number(point?.lat);
   const lng = Number(point?.lng);
   const startMin = minutesOf(windowStart);
@@ -141,7 +142,7 @@ async function proveRouteHour(conn, { date, windowStart, techId, durationMinutes
       const tech = await dbh('technicians').where({ id: techId }).first('role');
       const shiftOf = await require('../technician-eligibility').loadTechShifts(dbh, { technicianIds: [techId], now });
       const day = await loadRouteDay(dbh, {
-        date, techId, role: tech?.role || null, point: { lat, lng }, durationMinutes, prospectiveService, estimateId, now, shiftOf,
+        date, techId, role: tech?.role || null, point: { lat, lng }, durationMinutes, prospectiveService, estimateId, excludeServiceIds, now, shiftOf,
       });
       const fit = day && routeKeepsHour(day, startMin, durationMinutes);
       if (!fit) return NOTHING;
@@ -176,7 +177,7 @@ async function keepProvenOrder(conn, proof, serviceId) {
 const slotKey = (slot, onePerHour) => `${slot.date}|${String(slot.windowStart).slice(0, 5)}|${onePerHour ? '' : slot.techId}`;
 
 // The request's technician-days worth a route, earliest first: those the free list uses, and those with a booked stop.
-async function techDaysFor(conn, { pool, dateFrom, dateTo, capabilityRows }) {
+async function techDaysFor(conn, { pool, dateFrom, dateTo, capabilityRows, technicianId = null }) {
   const first = new Date(`${dateFrom}T12:00:00Z`);
   const dates = Array.from({ length: MAX_DATES }, (_, i) => etDateString(addETDays(first, i))).filter((date) => date <= dateTo);
   if (!dates.length) return [];
@@ -190,7 +191,7 @@ async function techDaysFor(conn, { pool, dateFrom, dateTo, capabilityRows }) {
     ...booked.map((row) => `${dateOnlyString(row.scheduled_date)}|${row.technician_id}`),
   ]);
   return [...keys].sort().map((key) => { const [date, techId] = key.split('|'); return { date, techId }; })
-    .filter(({ date, techId }) => isOpen(date, techId));
+    .filter(({ date, techId }) => (!technicianId || techId === String(technicianId)) && isOpen(date, techId));
 }
 
 // Added hours follow the packed-ends rule (owner 2026-09-23, estimate-slot-availability.js packEnds): only an hour that
@@ -269,7 +270,7 @@ async function readTechDays(techDays, deadline, readOne) {
 }
 
 async function buildList(pool, args, deadline) {
-  const { conn, coords, durationMinutes, prospectiveService, estimateId, onePerHour, pageRules, now = new Date() } = args;
+  const { conn, coords, durationMinutes, prospectiveService, estimateId, excludeServiceIds, onePerHour, pageRules, keepListed = false, now = new Date() } = args;
   const techDays = await techDaysFor(conn, { ...args, pool });
   const techs = new Map((await conn('technicians').whereIn('id', [...new Set(techDays.map((d) => d.techId))]).select('id', 'name', 'role')).map((t) => [String(t.id), t]));
   const shiftOf = await require('../technician-eligibility').loadTechShifts(conn, { now });
@@ -277,7 +278,7 @@ async function buildList(pool, args, deadline) {
   const read = await readTechDays(techDays, deadline, async ({ date, techId }) => {
     const tech = techs.get(String(techId));
     const goOn = () => { if (Date.now() >= deadline) throw new Error('the time for this list is spent'); };
-    const day = await loadRouteDay(conn, { date, techId, role: tech?.role || null, point: coords, durationMinutes, prospectiveService, estimateId, now, shiftOf, goOn });
+    const day = await loadRouteDay(conn, { date, techId, role: tech?.role || null, point: coords, durationMinutes, prospectiveService, estimateId, excludeServiceIds, now, shiftOf, goOn });
     if (!day) return { drive: new Map(), extra: [] };
     goOn();
     const found = readTechDay(day, { ...args, pool, listed, techName: tech?.name });
@@ -287,7 +288,7 @@ async function buildList(pool, args, deadline) {
   const drive = new Map(read.flatMap((day) => [...day.drive]));
   const added = oneExtraPerHour(read.flatMap((day) => day.extra), drive, onePerHour);
   const all = [...pool, ...added];
-  const hidden = costlyHours(all, drive);
+  const hidden = keepListed ? new Set() : costlyHours(all, drive);
   return { slots: all.filter((slot) => !hidden.has(slot)), added: added.length, hidden: hidden.size, days: read.length, of: techDays.length };
 }
 
@@ -297,7 +298,8 @@ async function buildList(pool, args, deadline) {
  * @param {Array} pool  the final free list ({ date, windowStart, techId, ... })
  * @param {object} args conn, coords, durationMinutes, prospectiveService, estimateId, dateFrom, dateTo, capabilityRows,
  *   onePerHour, nearMinutes, admit (slot -> true when the page could offer it), pageRules (async (slots, ownStopIds) ->
- *   the slots the page's own collision rules allow with those stops left out)
+ *   the slots the page's own collision rules allow with those stops left out); for a visit being moved also
+ *   excludeServiceIds and technicianId (one technician's days only); keepListed: add hours, hide none
  */
 async function withRouteOffers(pool, args) {
   if (!args.coords || !bookingRouteOffersOn()) return pool;

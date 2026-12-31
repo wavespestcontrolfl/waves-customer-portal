@@ -368,7 +368,7 @@ function ActivityList({
       ) : data?.unavailable ? (
         <ActionFeedback error>The review queue could not be read.</ActionFeedback>
       ) : items.length === 0 ? (
-        <Empty>No runs found</Empty>
+        <Empty>{status === "all" ? "No activity yet" : "No activity with this status"}</Empty>
       ) : (
         <Card className="divide-y divide-hairline divide-zinc-200 overflow-hidden">
           {items.map((item) => (

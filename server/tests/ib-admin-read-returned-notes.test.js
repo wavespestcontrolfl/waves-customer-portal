@@ -15,7 +15,7 @@ const catalog = require('../services/intelligence-bar/admin-read-catalog.json');
 const { executeAdminReadTool } = require('../services/intelligence-bar/admin-read-tools');
 const { scrubNote, maskCardNumbers, NOTE_CAP, CUT } = require('../utils/note-secret-scrubber');
 const { noteUntrustedRead, newRequestTaint } = require('../services/intelligence-bar/owner-direct');
-const { expectCpuUnder } = require('./helpers/cpu-cost');
+const { expectCpuUnder, expectAsyncCpuUnder } = require('./helpers/cpu-cost');
 
 const AUTH = 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJ0ZXN0IjoidG9rZW4ifQ.c2lnbmF0dXJl';
 const READER = { fullAccess: true, isAdmin: true, staffAuthorization: AUTH };
@@ -666,24 +666,14 @@ describe('Codex #6375 r10: scan-limit cut, JSON-escaped links, long digit runs, 
       'labelled run': `password: ${'a'.repeat(19990)}`,
       'labelled dotted run': `token=${'a.'.repeat(9990)}`,
     };
-    for (const [label, note] of Object.entries(shapes)) {
-      // The best of three runs: this machine runs many jobs at once, and a pause (garbage collection, a busy
-      // core) must not look like a slow algorithm. A quadratic path is slow on every run.
-      const times = [];
-      for (let run = 0; run < 3; run += 1) {
-        const started = process.hrtime.bigint();
-        await read(ENTRY, { id: 1, notes: note });
-        times.push(Number(process.hrtime.bigint() - started) / 1e6);
-      }
-      expect({ label, fast: Math.min(...times) < 200 }).toEqual({ label, fast: true });
+    for (const note of Object.values(shapes)) {
+      await expectAsyncCpuUnder(200, () => read(ENTRY, { id: 1, notes: note }));
     }
   });
 
   test('a note of 1,300 links stays quick (r24: the own-host set is cached)', async () => {
     const note = 'ab.cd/ef?g=h#i '.repeat(1300).slice(0, 20000);
-    const started = process.hrtime.bigint();
-    await read(ENTRY, { id: 1, notes: note });
-    expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(1000);
+    await expectAsyncCpuUnder(1000, () => read(ENTRY, { id: 1, notes: note }));
   });
 
   test('a double-serialized value with an embedded quote loses everything after the separator (r20)', async () => {
@@ -798,15 +788,9 @@ describe('Codex #6375 r10: scan-limit cut, JSON-escaped links, long digit runs, 
       'a 50,000-key object': Object.fromEntries(Array.from({ length: 50000 }, (_, i) => [`key${i}`, i % 2 ? true : 'v'])),
       'deep nested lists': Array.from({ length: 3000 }, () => [['a']]),
     };
-    for (const [label, note] of Object.entries(huge)) {
-      const times = [];
+    for (const note of Object.values(huge)) {
       let output;
-      for (let run = 0; run < 3; run += 1) {
-        const started = process.hrtime.bigint();
-        output = redactSecrets({ notes: note }, newState(), 0, { freeText: {} });
-        times.push(Number(process.hrtime.bigint() - started) / 1e6);
-      }
-      expect({ label, fast: Math.min(...times) < 200 }).toEqual({ label, fast: true });
+      expectCpuUnder(200, () => { output = redactSecrets({ notes: note }, newState(), 0, { freeText: {} }); });
       const text = typeof output.notes === 'string' ? output.notes : JSON.stringify(output.notes);
       expect(text).toContain('[cut]');
       expect(text.replace(/\[cut\]/g, '').length).toBeLessThanOrEqual(1100);

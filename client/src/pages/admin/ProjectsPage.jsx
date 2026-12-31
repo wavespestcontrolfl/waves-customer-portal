@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { Calendar, Pencil, Trash2 } from "lucide-react";
 import DocumentsHeader from "../../components/admin/DocumentsHeader";
 import {
-  ActionFeedback, Badge, Button, DialogTitle, DialogHeader, CloseButton, Card, Checkbox, Dialog, DialogBody, Field, Input, SearchInput, Textarea, UiSurface,
+  ActionFeedback, Badge, Button, DialogTitle, DialogHeader, CloseButton, Card, Dialog, DialogBody, Field, Input, SearchInput, SwitchRow, Textarea, UiSurface,
   buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
@@ -1419,7 +1419,7 @@ function ReportList({ reports, query, onQuery, typesRegistry, selectedId, onSele
     return () => clearTimeout(timer);
   }, [rows]);
 
-  const shown = rows.filter(({ tokens }) => reportMatches(tokens, query));
+  const shown = rows.filter(({ report, tokens }) => reportMatches(report, tokens, query));
   const overdueCount = rows.filter(({ display }) => display.overdue).length;
   const showsOverdue = query === "overdue";
   return (
@@ -1737,7 +1737,7 @@ export function ProjectDetail({
     if (!readiness.missing.length) return { overrideReason: "" };
     const overrideReason = await confirmAsk(
       "Enter the reason for sending this incomplete report:",
-      { input: "Override reason", confirmLabel: "Continue" },
+      { input: "Override reason", confirmLabel: "Send anyway" },
     );
     return overrideReason ? { overrideReason } : null;
   }
@@ -1782,7 +1782,7 @@ export function ProjectDetail({
       const routingLines = [
         routing.recipient
           ? `Email to: ${routing.recipient}`
-          : "⚠ No customer email on file — the report email can't deliver.",
+          : "No customer email on file. The report email can't deliver.",
         routing.report_copies?.length
           ? `Report-only copy, no invoice: ${routing.report_copies.join(", ")}`
           : null,
@@ -1973,7 +1973,7 @@ export function ProjectDetail({
       setError("Admin access required to send portal invites.");
       return;
     }
-    if (!(await confirmAsk("Send a customer portal invite email for this project?", { confirmLabel: "Send" }))) return;
+    if (!(await confirmAsk(`Email a portal invite to ${project?.customer_name || "the customer"}?`, { confirmLabel: "Send" }))) return;
     setSaving(true);
     setError("");
     setNotice("");
@@ -2096,7 +2096,7 @@ export function ProjectDetail({
   }
 
   async function handlePhotoDelete(photoId) {
-    if (saving || !(await confirmAsk("Remove this photo?", { confirmLabel: "Remove" }))) return;
+    if (saving || !(await confirmAsk("Remove this photo? It’s deleted from the project for good.", { confirmLabel: "Remove" }))) return;
     setSaving(true);
     setError("");
     setNotice("");
@@ -2340,9 +2340,9 @@ export function ProjectDetail({
             )}
           </div>
           {aiWriteOffered && (
-            <div className="flex flex-wrap gap-x-4">
-              <Checkbox id={`${idPrefix}-ai-comms`} label="Include recent calls/texts/emails" checked={aiUseComms} onChange={(e) => setAiUseComms(e.target.checked)} />
-              <Checkbox id={`${idPrefix}-ai-photos`} label="Include photos" checked={aiUsePhotos} onChange={(e) => setAiUsePhotos(e.target.checked)} />
+            <div>
+              <SwitchRow label="Include recent calls/texts/emails" checked={aiUseComms} onChange={setAiUseComms} />
+              <SwitchRow label="Include photos" checked={aiUsePhotos} onChange={setAiUsePhotos} />
             </div>
           )}
           <Textarea
@@ -2770,8 +2770,8 @@ function sendWithInvoiceNotice(d) {
   }
   if (d.channels?.email?.uncertain) {
     return d.sent === false
-      ? `Invoice ${number}: email delivery outcome is unknown — check that the customer got it before resending or closing. ${summary}`.trim()
-      : `Report + invoice ${number} delivered. Email delivery outcome is unknown — check that the customer got it before closing. ${summary}`.trim();
+      ? `Invoice ${number}: email delivery outcome is unknown. Check that the customer got it before resending or closing. ${summary}`.trim()
+      : `Report + invoice ${number} delivered. Email delivery outcome is unknown. Check that the customer got it before closing. ${summary}`.trim();
   }
   return d.report_held
     ? `Invoice ${number} sent. The report is held and goes out by itself once the invoice is paid. ${summary}`.trim()

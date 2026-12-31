@@ -4,10 +4,12 @@ import { ActionFeedback, Badge, Button, Card } from "../ui";
 import KeptRows from "./KeptRows";
 import useKeptRead from "../../hooks/useKeptRead";
 import AdsGapRulePanel from "./AdsGapRulePanel";
+import AdsLsaAgentPanel from "./AdsLsaAgentPanel";
 import AdsLsaSimulationPanel from "./AdsLsaSimulationPanel";
 import { ChartGrid } from "../dashboard/ChartsTab";
 import { routeFillSlides } from "./route-fill-slides";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const STATUS_META = {
@@ -152,7 +154,7 @@ function recoveryRowText(hold) {
 function skippedPushMessage(c) {
   const skipped = c.decision?.push?.skipped || c.decision?.pushSkipped;
   if (!skipped) return null;
-  if (skipped === "manual_budget_edit") return "Recovery skipped — manual Google budget edit detected; keeping current budget.";
+  if (skipped === "manual_budget_edit") return "Recovery skipped: manual Google budget edit detected; keeping current budget.";
   return `Budget update skipped (${String(skipped).replace(/_/g, " ")}); no change sent.`;
 }
 
@@ -214,7 +216,7 @@ function RecentChangesCard({ changes }) {
 async function readRouteFill() {
   const res = await fetch(`${API_BASE}/admin/ads/route-fill`, { headers: authHeaders() });
   const body = await res.json().catch(() => null);
-  if (!res.ok || !body) throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), { status: res.ok ? 502 : res.status });
+  if (!res.ok || !body) throw Object.assign(new Error(requestReason(body?.error, res.status)), { status: res.ok ? 502 : res.status });
   return body;
 }
 
@@ -235,6 +237,7 @@ function RouteFill({ data }) {
           ))}
         </div>
       )}
+      <AdsLsaAgentPanel agent={data.lsaAgent} />
       <AdsLsaSimulationPanel pool={data.capacityPool} />
       <ChartGrid slides={routeFillSlides(data)} fit />
       <StatusCard data={data} />

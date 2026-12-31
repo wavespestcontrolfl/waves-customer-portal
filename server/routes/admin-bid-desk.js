@@ -7,10 +7,20 @@ const { markEmailAsBid, columnsFor } = require('../services/bid-desk');
 const checklist = require('../services/bid-desk/checklist');
 const { TYPES: SOLICITATION_TYPES } = require('../models/migrations/20261023130000_bid_desk_checklist');
 const { daysLeft } = require('../services/bid-desk/rules');
+const { tradesOf } = require('../services/bid-desk/trades');
+const { listSites } = require('../services/bid-desk/sites');
 const { loadBidPacketReadiness } = require('../services/bid-desk/packet-readiness');
 const { parseETDateTime, validCalendarDate, etParts, etWallClockOccurrences } = require('../utils/datetime-et');
 const { closeDoneAlerts } = require('../services/bid-desk/close-alerts');
 const { errorTag } = require('../services/bid-kit-log');
+const multer = require('multer');
+const { loadDraft, startDraft, startSavedQuote, saveAnswer, draftPacket, approvePacket } = require('../services/bid-desk/draft');
+const { PacketError } = require('../services/bid-desk/packet');
+const { MAX_BYTES } = require('../services/bid-desk/draft-reader');
+const { looksRight } = require('../services/bid-desk/draft-files');
+const { bidDraftLive } = require('../config/feature-gates');
+const { applyListSearch } = require('../services/list-search-sql');
+const { cleanSearchInput } = require('../../shared/search-query.cjs');
 
 // Scrub raw DB error messages (which can quote buyer names/emails or notes) before handing to errorHandler.
 function scrubBidDeskError(err) {
@@ -203,10 +213,19 @@ router.get('/', async (req, res, next) => {
       .limit(LIST_LIMIT);
     const progress = await checklist.progressForBids(db, rows.map((row) => row.id));
     return res.json({
-      bids: rows.map((row) => present({ ...row, email_count: Number(row.email_count) }, { checklist_progress: progress[row.id] || { checked: 0, required: 0 } })),
+      bids: rows.map((row) => present({ ...row, email_count: Number(row.email_count) }, { trades: tradesOf(row), checklist_progress: progress[row.id] || { checked: 0, required: 0 } })),
     });
   } catch (err) {
     return next(err);
+  }
+});
+
+// The bid sites, and whether we are signed up (Bids > Sites). Registered before '/:id'.
+router.get('/sites', async (req, res, next) => {
+  try {
+    res.json({ sites: await listSites() });
+  } catch (err) {
+    next(err);
   }
 });
 
@@ -223,21 +242,22 @@ router.post('/from-email', async (req, res, next) => {
   }
 });
 
-// Estimates the operator can link to a bid, by estimate number (slug), id or customer name.
+// Estimates the operator can link to a bid, by estimate number (slug), id, customer name or address, one page at a time.
 // Registered before '/:id'. Lightweight rows only; the proposal itself opens on its own page.
 router.get('/estimates', async (req, res, next) => {
   try {
-    const q = String(req.query.q || '').trim().slice(0, 100);
-    if (q.length < 2) return res.json({ estimates: [] });
-    const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
-    const rows = await db('estimates')
-      .whereNull('archived_at')
-      .where((w) => {
-        w.whereILike('estimate_slug', like).orWhereILike('customer_name', like);
-        if (UUID.test(q)) w.orWhere({ id: q });
-      })
-      .orderBy('created_at', 'desc').limit(10).select('id', 'estimate_slug', 'customer_name', 'status');
-    res.json({ estimates: rows.map(estimateSummary) });
+    const q = cleanSearchInput(req.query.q).slice(0, 100);
+    if (q.length < 2) return res.json({ estimates: [], total: 0 });
+    const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 10), 100);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const live = db('estimates').whereNull('archived_at');
+    const found = UUID.test(q) ? live.where({ id: q })
+      : applyListSearch(live, q, { nameExprs: ['customer_name'], textExprs: ['estimate_slug', 'customer_name', 'address'] });
+    const [rows, { count }] = await Promise.all([
+      found.clone().orderBy('created_at', 'desc').orderBy('id').limit(limit).offset((page - 1) * limit).select('id', 'estimate_slug', 'customer_name', 'status'),
+      found.clone().count('* as count').first(),
+    ]);
+    res.json({ estimates: rows.map(estimateSummary), total: Number(count) });
   } catch (err) {
     next(err);
   }
@@ -313,11 +333,24 @@ router.get('/:id', async (req, res, next) => {
       estimate: estimate ? estimateSummary(estimate) : null,
       documents: await bidDocuments(db, bid.id),
       readiness,
+      draft: await loadDraft(bid),
     });
   } catch (err) {
     return next(err);
   }
 });
+
+async function closeAlertsOf(trx, bid, updated) {
+  try {
+    await trx.raw('SAVEPOINT bid_desk_close_alerts');
+    await closeDoneAlerts(trx, bid.id, bid, updated);
+    await trx.raw('RELEASE SAVEPOINT bid_desk_close_alerts');
+  } catch (err) {
+    // The save stands; an alert left open is closed by hand. Class and code only (row values stay out of logs).
+    await trx.raw('ROLLBACK TO SAVEPOINT bid_desk_close_alerts').catch(() => {});
+    logger.warn(`[bid-desk] closing done alerts for ${bid.id} failed: ${err?.name || 'Error'}${err?.code ? ` ${err.code}` : ''}`);
+  }
+}
 
 // The Bid desk's save step (the page's Save decision and date edits, and the bell's No bid / Bid buttons in
 // services/bid-desk/alert-buttons.js, so a tap has the page's checks). The read, the write, the fresh read and the
@@ -357,16 +390,9 @@ async function saveBidUpdate(trx, bidId, value, { precheck = null } = {}) {
     .modify((q) => { if (fenced) q.whereRaw("date_trunc('milliseconds', updated_at) = ?::timestamptz", [value.expected_updated_at]); })
     .update({ ...patch, updated_at: trx.raw('clock_timestamp()') });
   if (!written) return { status: 409, body: { error: dateFenced ? DATE_CHANGED : BID_CHANGED } };
+  if (patch.status === 'bid' && bid.status !== 'bid') await startSavedQuote(trx, bid.id);
   const updated = await trx('bid_opportunities').where({ id: bid.id }).first(columnsFor());
-  try {
-    await trx.raw('SAVEPOINT bid_desk_close_alerts');
-    await closeDoneAlerts(trx, bid.id, bid, updated);
-    await trx.raw('RELEASE SAVEPOINT bid_desk_close_alerts');
-  } catch (err) {
-    // The save stands; an alert left open is closed by hand. Class and code only (row values stay out of logs).
-    await trx.raw('ROLLBACK TO SAVEPOINT bid_desk_close_alerts').catch(() => {});
-    logger.warn(`[bid-desk] closing done alerts for ${bid.id} failed: ${err?.name || 'Error'}${err?.code ? ` ${err.code}` : ''}`);
-  }
+  await closeAlertsOf(trx, bid, updated);
   return { status: 200, body: { ok: true, bid: present(updated) } };
 }
 
@@ -490,6 +516,91 @@ router.delete('/:id/checklist/:itemId', async (req, res, next) => {
     });
     if (!outcome) return notFound(res);
     return res.json({ ok: true, checklist_progress: checklist.progressOf(outcome.items) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// ---------- the draft (services/bid-desk/draft.js); every route is a 404 while GATE_BID_DRAFT is off ----------
+
+const draftGate = (req, res, next) => (bidDraftLive() && UUID.test(req.params.id) ? next() : notFound(res));
+// Every file on the bid is chosen by default, copies too, so this is far above any real bid; the reader's own limits hold the cost.
+const startDraftSchema = Joi.object({ attachment_ids: Joi.array().items(Joi.string().uuid()).single().max(200).unique().default([]) }).unknown(false);
+const answerSchema = Joi.object({
+  read_id: Joi.string().uuid().required(),
+  item_id: Joi.string().max(120).required(),
+  value: Joi.string().trim().max(12000).allow('').required(),
+}).unknown(false);
+
+const approveSchema = Joi.object({ packet: Joi.string().hex().length(64).required() }).unknown(false);
+const draftBid = (id) => db('bid_opportunities').where({ id }).first(columnsFor());
+
+const draftUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_BYTES, files: 10 } }).array('files', 10);
+function receiveDraftFiles(req, res, next) {
+  draftUpload(req, res, (err) => {
+    if (err?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'That file is over 20 MB.' });
+    if (err instanceof multer.MulterError) return res.status(400).json({ error: 'Add up to 10 files.' });
+    if (err) return next(err);
+    if ((req.files || []).some((file) => !looksRight(file.originalname, file.buffer))) return res.status(400).json({ error: 'Add PDF, Word (.docx), Excel (.xlsx) or text files only.' });
+    return next();
+  });
+}
+
+router.get('/:id/draft', draftGate, async (req, res, next) => {
+  try {
+    const bid = await draftBid(req.params.id);
+    if (!bid) return notFound(res);
+    return res.json({ draft: await loadDraft(bid) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// One tap, one paid read. Answers at once; the page asks again until the read is done.
+router.post('/:id/draft', draftGate, receiveDraftFiles, async (req, res, next) => {
+  try {
+    const { error, value } = startDraftSchema.validate({ ...req.body });
+    if (error) return res.status(400).json({ error: 'Invalid draft request' });
+    const added = (req.files || []).map((file) => ({ name: file.originalname.slice(0, 200), data: file.buffer }));
+    const outcome = await startDraft({ bidId: req.params.id, attachmentIds: value.attachment_ids, added, actorId: req.technicianId });
+    if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+    return res.status(202).json({ ok: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch('/:id/draft/answer', draftGate, async (req, res, next) => {
+  try {
+    const { error, value } = answerSchema.validate(req.body || {});
+    if (error) return res.status(400).json({ error: 'Invalid answer' });
+    const outcome = await saveAnswer({ bidId: req.params.id, readId: value.read_id, itemId: value.item_id, value: value.value });
+    if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+    return res.json({ draft: await loadDraft(await draftBid(req.params.id)) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// The packet as one PDF, built now. It can hold the W-9, so nothing on the way may keep a copy.
+router.get('/:id/draft/packet', draftGate, async (req, res, next) => {
+  try {
+    const bid = await draftBid(req.params.id);
+    const pdf = bid && await draftPacket(bid, { prices: req.query.part === 'prices' });
+    if (!pdf) return notFound(res);
+    return res.set('Cache-Control', 'private, no-store').type('application/pdf').send(pdf);
+  } catch (err) {
+    return err instanceof PacketError ? res.status(409).json({ error: err.message }) : next(err);
+  }
+});
+
+router.post('/:id/draft/approve', draftGate, async (req, res, next) => {
+  try {
+    const { error, value } = approveSchema.validate(req.body || {});
+    if (error) return res.status(400).json({ error: 'Invalid approval' });
+    const outcome = await approvePacket({ bidId: req.params.id, packetId: value.packet, actorId: req.technicianId });
+    if (outcome.error) return res.status(outcome.status).json({ error: outcome.error });
+    return res.json({ draft: await loadDraft(await draftBid(req.params.id)) });
   } catch (err) {
     return next(err);
   }

@@ -130,13 +130,15 @@ describe('a German roach cleanout', () => {
     expect(visitPicks(id, 'pest')).toEqual([]);
   });
 
-  test('a typed amount stays when the level changes', async () => {
+  test('a typed amount stays when the level changes, and its gallons are worked out again', async () => {
     await openVisit('german');
     tapGallons(ANTAPEX, '1');
     fireEvent.change(amountIn(productLine(ANTAPEX)), { target: { value: '25' } });
-    tapIn(ANTAPEX, '30 g');
-    shows(ANTAPEX, '25 g');
-    expect(isMixed('30 g')).toBe(true);
+    shows(ANTAPEX, '2½ gal · 25 g');
+    tapIn(ANTAPEX, '20 g');
+    shows(ANTAPEX, '1¼ gal · 25 g');
+    shows(GENTROL, '1¼ gal · 1.25 fl oz');
+    expect(isMixed('20 g')).toBe(true);
   });
 
   test('a product taken off stays off when the gallons change, and takes the tank\'s gallons when it comes back', async () => {
@@ -166,7 +168,6 @@ describe('a German roach cleanout', () => {
 describe('the other cockroach visits', () => {
   test('palmetto bugs: Crosscheck is planned for the home at the house strength, the granules in pounds at their rate', async () => {
     const sheet = await openVisit('palmetto');
-    expect(screen.getByLabelText('Feet around home (estimate)').value).toBe('215');
     shows(CROSSCHECK, '0.625 fl oz per gallon');
     shows(CROSSCHECK, '1¾ gal · 1.09 fl oz');
     shows(GRANULE, '2.3 lb per 1,000 sq ft');
@@ -182,9 +183,10 @@ describe('the other cockroach visits', () => {
     shows(CROSSCHECK, '0.25 fl oz per gallon');
   });
 
-  test('palmetto bugs at a home with no size on file: the feet are asked', async () => {
+  test('palmetto bugs at a home with no size on file: nothing is asked', async () => {
     await openVisit('palmetto', { feet: null });
-    expect(screen.getByText('Linear feet missing')).toBeTruthy();
+    expect(screen.queryByText('Linear feet missing')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Feet around the home' })).toBeNull();
   });
 
   test('a follow-up offers Antapex and the gel, both off, and no growth regulator', async () => {
@@ -282,6 +284,16 @@ describe('fire ant, and bee and wasp visits, on the same lines', () => {
     const sent = await sentProducts(sheet);
     expect(sent.antapex).toMatchObject({ totalAmount: 15, amountUnit: 'g' });
     expect(sent.antapex).not.toHaveProperty('rate');
+  });
+
+  test('an amount typed over the gallons keeps the strength shown on the line', async () => {
+    const sheet = await openVisit('wasp', { cardRates: [{ id: 'antapex', cardStartRate: 10 }] });
+    tapProduct(ANTAPEX);
+    tapGallons(ANTAPEX, '½');
+    expect(within(productLine(ANTAPEX)).getByText(/10 g per gallon/)).toBeTruthy();
+    fireEvent.change(amountIn(productLine(ANTAPEX)), { target: { value: '7' } });
+    const sent = await sentProducts(sheet);
+    expect(sent.antapex).toMatchObject({ totalAmount: 7, amountUnit: 'g', rate: 10, rateUnit: 'g/gal' });
   });
 
   test('a nest product is recorded at the strength picked on the mix sheet', async () => {

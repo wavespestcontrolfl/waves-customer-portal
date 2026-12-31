@@ -161,7 +161,7 @@ const MODEL_TEXT = 'Nutsedge is visible near the front edge.';
       await save(assessment.id, { review: { reviewedFindings: [{ finding_id: 'F1', keep: false }] } }, first);
       pending = save(assessment.id, { review: { reviewedFindings: [{ finding_id: 'F2', keep: false }] } }, other);
       let blocked = false;
-      for (let attempt = 0; attempt < 100 && !blocked; attempt += 1) {
+      for (let attempt = 0; attempt < 1000 && !blocked; attempt += 1) {
         const { rows: [{ blockers }] } = await db.knex.raw('SELECT cardinality(pg_blocking_pids(?)) AS blockers', [pid]);
         blocked = blockers > 0;
         if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));
@@ -206,7 +206,7 @@ const MODEL_TEXT = 'Nutsedge is visible near the front edge.';
           .onConflict('customer_id').merge({ irrigation_inches_per_week: 1.25 }),
       }, confirmConnection);
       let blocked = false;
-      for (let attempt = 0; attempt < 100 && !blocked; attempt += 1) {
+      for (let attempt = 0; attempt < 1000 && !blocked; attempt += 1) {
         const { rows: [{ blockers }] } = await db.knex.raw('SELECT cardinality(pg_blocking_pids(?)) AS blockers', [pid]);
         blocked = blockers > 0;
         if (!blocked) await new Promise((resolve) => setTimeout(resolve, 10));

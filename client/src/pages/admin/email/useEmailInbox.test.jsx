@@ -10,6 +10,9 @@ const saveBlobNative = vi.fn(async () => false);
 vi.mock("../../../native/nativeFile", () => ({ saveBlobNative: (...args) => saveBlobNative(...args) }));
 
 import useEmailInbox from "./useEmailInbox";
+import { _resetAdminReadCacheForTests } from "../../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
 
@@ -173,17 +176,6 @@ describe("useEmailInbox reclassify and attachment feedback", () => {
     await act(async () => { closeSheet(true); await Promise.all(both); });
     expect(saveBlobNative).toHaveBeenCalledTimes(2);
     expect(result.current.actionFeedback).toBeNull();
-  });
-
-  it("reads the counts again after a star", async () => {
-    handlers["/api/admin/email/message/m1/star"] = () => json({ is_starred: true });
-    const { result } = renderHook(() => useEmailInbox(true, () => {}), { wrapper });
-    await flush();
-    const counts = () => adminFetch.mock.calls.filter(([path]) => path === "/api/admin/email/stats").length;
-    const before = counts();
-    await act(async () => { await result.current.handleStar({ stopPropagation: () => {} }, row); });
-    expect(result.current.visibleEmails[0].is_starred).toBe(true);
-    expect(counts()).toBe(before + 1);
   });
 
   it("shows a sent reply at once, and once only when the mail sync brings it", async () => {

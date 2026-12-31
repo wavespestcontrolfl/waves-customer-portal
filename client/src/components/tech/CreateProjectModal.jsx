@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { X } from 'lucide-react';
 import { renderWithDidYouMean } from '../admin/DidYouMean';
+import MoreMatches from '../admin/MoreMatches';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { wdoFeeIsExplicitZero } from '@waves/report-redaction';
 import { cleanSearchInput } from '@search-query';
@@ -21,7 +22,7 @@ import StickerButton from './StickerButton';
 import CertificateFields from './CertificateFields';
 import useCertificateAnswers from '../../hooks/useCertificateAnswers';
 import { certificateIssue } from '../../lib/certificateAnswers';
-import { wdoAnswersLine } from '../../lib/officialFormLabels';
+import { wdoAnswersLine, wdoBlankBoxes, wdoBlankQuestion } from '../../lib/officialFormLabels';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { VisitDetailsContext } from './FastCompleteHeaderParts';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings, applyRecordedTreatment, withPreviousTreatment } from '../../lib/wdoProfileToFindings';
@@ -240,7 +241,7 @@ async function deliverHeldInvoice(call, ask) {
     await call({ prepare_invoice: true, hold_report_until_paid: true }, fallback);
     preview = await call(dryRun, fallback);
   }
-  if (!(await ask(heldSendConfirmText(preview)))) return null;
+  if (!(await ask(heldSendConfirmText(preview), { confirmLabel: 'Send invoice' }))) return null;
   const fingerprint = preview?.invoice?.billing_fingerprint;
   const sent = await call({
     ...(preview?.invoice?.id ? { invoice_id: preview.invoice.id } : {}),
@@ -259,11 +260,11 @@ async function deliverHeldInvoice(call, ask) {
 function chemistryNote(key, chemistry) {
   const notes = {
     ok: {
-      concentration_pct: 'Auto-filled with the label’s standard pre-construction dilution — overtype to record a different labeled rate.',
+      concentration_pct: 'Auto-filled with the label’s standard pre-construction dilution. Overtype to record a different labeled rate.',
     },
     not_applicable: {
       product_name: chemistry?.note,
-      concentration_pct: 'Not applicable for this product — kept blank on the certificate.',
+      concentration_pct: 'Not applicable for this product, kept blank on the certificate.',
     },
   };
   return notes[chemistry?.status]?.[key];
@@ -429,7 +430,7 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
 }
 
 // The customer of a report that was not opened from a visit.
-function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed, onPick, onChange }) {
+function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, setCustomerQuery, customerSearch, onPick, onChange }) {
   if (customerId) {
     return (
       <div className="flex items-center justify-between gap-3">
@@ -446,10 +447,10 @@ function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, s
       <Field id="create-project-customer" label="Customer" required>
         <SearchInput aria-label="Search customers" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
       </Field>
-      {customerSearchFailed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
-      {customerResults.length > 0 && (
+      {customerSearch.failed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
+      {customerSearch.results.length > 0 && (
         <div className={RESULTS}>
-          {renderWithDidYouMean(customerResults, (customer) => (
+          {renderWithDidYouMean(customerSearch.results, (customer) => (
             <ResultRow
               title={formatCustomerName(customer) || formatPhone(customer.phone) || 'Unnamed customer'}
               onPick={() => onPick(customer)}
@@ -457,6 +458,7 @@ function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, s
               {[formatCustomerName(customer) && formatPhone(customer.phone), customer.city].filter(Boolean).join(' · ')}
             </ResultRow>
           ))}
+          <MoreMatches {...customerSearch.paging} />
         </div>
       )}
     </div>
@@ -464,6 +466,15 @@ function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, s
 }
 
 const fieldNote = (key, lookupNotes, chemistry) => lookupNotes[key] || chemistryNote(key, chemistry);
+
+// Asks about blank boxes before a WDO report goes out. "Fill in" opens the first one.
+async function sendsWithBlanks(findings, confirm) {
+  const blanks = wdoBlankBoxes(findings);
+  if (!blanks.length || await confirm(wdoBlankQuestion(blanks), { confirmLabel: 'Send anyway', cancelLabel: 'Fill in' })) return true;
+  // After the save lock lifts: a disabled box cannot take the cursor.
+  setTimeout(() => document.getElementById(`create-project-${WDO_PROJECT_TYPE}-${blanks[0]}`)?.focus());
+  return false;
+}
 
 export default function CreateProjectModal({
   onClose, onCreated, onPendingPhotosChange,
@@ -522,7 +533,7 @@ export default function CreateProjectModal({
     ? `${cardOnFileTitle(savedCard).replace(/\s+\d{4}$/, '')} •••• ${savedCard.last_four}`
     : '';
   const [customerQuery, setCustomerQuery] = useState('');
-  const { results: customerResults, failed: customerSearchFailed } = useCustomerSuggestions(customerQuery);
+  const customerSearch = useCustomerSuggestions(customerQuery);
   const [customerLabel, setCustomerLabel] = useState(defaultCustomerLabel || '');
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   // Tracks the most recently requested prefill client so a slow, stale
@@ -1535,7 +1546,7 @@ export default function CreateProjectModal({
       const notes = String(suggested.previous_treatment_notes || '').trim();
       const evidence = String(suggested.previous_treatment_evidence || '').trim();
       if (!notes && !evidence) {
-        setTreatmentExtract({ status: 'done', message: 'No treatment details could be read from that photo — verify on site.' });
+        setTreatmentExtract({ status: 'done', message: 'No treatment details could be read from that photo. Verify on site.' });
         return;
       }
       // The tech explicitly asked to read THIS photo, so a readable sticker
@@ -1595,7 +1606,7 @@ export default function CreateProjectModal({
         status: 'done',
         message: [
           evidenceUpgraded ? 'Evidence of previous treatment changed to "Yes" based on the photo.' : '',
-          'Extracted from photo — verify before filing.',
+          'Extracted from photo. Verify before filing.',
           ...reviewNotes,
         ].filter(Boolean).join(' '),
       });
@@ -1614,7 +1625,7 @@ export default function CreateProjectModal({
     // close the modal, silently discarding the AI-read treatment details
     // (Codex P2 on #2748) — the save is a moment behind the photo anyway.
     if (treatmentExtract.status === 'working') {
-      return 'Photo extraction is still running — it fills the Previous Treatment fields when it finishes.';
+      return 'Photo extraction is still running. It fills the Previous Treatment fields when it finishes.';
     }
     if (projectType === WDO_PROJECT_TYPE) {
       const contradiction = wdoSectionTwoContradictionClient(findings);
@@ -1712,7 +1723,7 @@ export default function CreateProjectModal({
     const issue = isWdo ? wdoSectionTwoIssueClient(findings) : certificateIssue(findings);
     if (issue) throw new Error(issue);
     const ink = isWdo ? signaturePadRef.current.read() : null;
-    const project = await persistReport();
+    const project = (!isWdo || await sendsWithBlanks(findings, confirm)) && await persistReport();
     const step = project && await loadSendStep(project);
     // The billing request is another moment a native photo picker can finish in.
     if (!step || holdSaveForQueuedPhotos()) return;
@@ -2165,7 +2176,7 @@ export default function CreateProjectModal({
           )}
           {!visitCustomer && (
             <CustomerPicker
-              {...{ customerId, customerLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed }}
+              {...{ customerId, customerLabel, customerQuery, setCustomerQuery, customerSearch }}
               typeLabel={typeCfg?.label} onPick={pickCustomer} onChange={saving || createdProject ? null : changeCustomer}
             />
           )}
@@ -2246,7 +2257,7 @@ export default function CreateProjectModal({
               />
               {projectType === WDO_PROJECT_TYPE && (
                 <>
-                  <WdoPreviews {...{ findings, projectDate }} padRef={signaturePadRef} onForm={previewFdacsPdf} formDisabled={readingPhoto || dictationPending} />
+                  <WdoPreviews {...{ findings, projectDate }} onForm={previewFdacsPdf} formDisabled={readingPhoto || dictationPending} />
                   <p className="m-0 text-ink-secondary">{wdoAnswersLine(findings)}</p>
                   <WdoSignaturePad projectId="new" captureRef={signaturePadRef} {...signer} />
                 </>
@@ -2280,11 +2291,11 @@ export default function CreateProjectModal({
   );
 }
 
-function WdoPreviews({ findings, projectDate, padRef, onForm, formDisabled }) {
+function WdoPreviews({ findings, projectDate, onForm, formDisabled }) {
   return (
     <div className="grid grid-cols-2 gap-2">
       <Button onClick={onForm} disabled={formDisabled}>Preview form</Button>
-      <StickerButton findings={findings} projectDate={projectDate} readInspector={() => padRef.current?.signerName()}>Preview sticker</StickerButton>
+      <StickerButton findings={findings} projectDate={projectDate}>Preview sticker</StickerButton>
     </div>
   );
 }

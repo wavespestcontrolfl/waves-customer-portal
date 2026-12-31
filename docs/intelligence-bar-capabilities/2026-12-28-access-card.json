@@ -1,34 +1,10 @@
 [
   {
-    "id": "1afbccdbf141c849d80519ee",
-    "module": "AccessCard.jsx",
-    "ui": {
-      "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 90,
-      "handler": "deleteKey"
-    },
-    "operation": {
-      "method": "DELETE",
-      "endpoint": "/admin/claude-access/key",
-      "resolution": "literal_or_template"
-    },
-    "status": "reviewed_unmapped",
-    "reviewedFingerprint": "l6xXt2FDuqGoX4xpP8YRs4dTdSlROlnaI1eNizizYzI",
-    "evidence": [
-      "client/src/components/admin/AccessCard.test.jsx",
-      "server/tests/claude-access-postgres.test.js"
-    ],
-    "exception": {
-      "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
-      "reason": "Ends a sign-in: the key Claude uses, or the pass of one iPhone. A login's own access is not an Intelligence Bar action."
-    }
-  },
-  {
     "id": "6f6b6c4ebdbc6e2343147d05",
     "module": "AccessCard.jsx",
     "ui": {
       "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 151,
+      "line": 178,
       "handler": "AccessCard"
     },
     "operation": {
@@ -52,7 +28,7 @@
     "module": "AccessCard.jsx",
     "ui": {
       "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 77,
+      "line": 96,
       "handler": "save"
     },
     "operation": {
@@ -72,35 +48,11 @@
     }
   },
   {
-    "id": "89915a6da68240f0a70e15f7",
-    "module": "AccessCard.jsx",
-    "ui": {
-      "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 82,
-      "handler": "makeKey"
-    },
-    "operation": {
-      "method": "POST",
-      "endpoint": "/admin/claude-access/key",
-      "resolution": "literal_or_template"
-    },
-    "status": "reviewed_unmapped",
-    "reviewedFingerprint": "4UyKJQ7OZ1RAFsj_PK1GXMO0YTOzEM7sp_bjLjqRVnM",
-    "evidence": [
-      "client/src/components/admin/AccessCard.test.jsx",
-      "server/tests/claude-access-postgres.test.js"
-    ],
-    "exception": {
-      "review": "Settings > Account > Access, the owner's login only: source review plus AccessCard.test.jsx; the routes in claude-access-postgres.test.js and glasses-pass-db.test.js.",
-      "reason": "Makes the key Claude uses and shows it once. A key must never pass through a model."
-    }
-  },
-  {
     "id": "c38e0d6b195e98ff43dabb0e",
     "module": "AccessCard.jsx",
     "ui": {
       "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 124,
+      "line": 153,
       "handler": "turnOff"
     },
     "operation": {
@@ -124,7 +76,7 @@
     "module": "AccessCard.jsx",
     "ui": {
       "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 157,
+      "line": 180,
       "handler": "AccessCard"
     },
     "operation": {
@@ -148,7 +100,7 @@
     "module": "AccessCard.jsx",
     "ui": {
       "file": "client/src/components/admin/AccessCard.jsx",
-      "line": 15,
+      "line": 18,
       "handler": "call"
     },
     "operation": {

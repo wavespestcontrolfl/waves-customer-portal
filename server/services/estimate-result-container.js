@@ -145,6 +145,13 @@ function storedTermiticideRows(estimateData, options, line) {
 }
 const storedPreSlabTermiticideRows = (estimateData, options = {}) => storedTermiticideRows(estimateData, options, PRE_SLAB_ROWS);
 const storedTrenchingRows = (estimateData, options = {}) => storedTermiticideRows(estimateData, options, TRENCHING_ROWS);
+// The soil and concrete feet a trenching line was priced at. An estimate built on the phone keeps them only in its words: "120 LF dirt + 40 LF concrete".
+function trenchingRowFeet(row) {
+  const said = /(\d+(?:\.\d+)?) LF dirt \+ (\d+(?:\.\d+)?) LF concrete/.exec(String(row.detail || '')) || [];
+  const kept = [row.dirtLF, row.concreteLF].map((feet) => Number(feet) || 0);
+  const [soil, concrete] = kept.some((feet) => feet > 0) ? kept : [Number(said[1]) || 0, Number(said[2]) || 0];
+  return { soil, concrete };
+}
 const storedBoraCareRows = (estimateData, options = {}) => storedTermiticideRows(estimateData, options, BORA_CARE_ROWS);
 const storedFoamDrillRows = (estimateData, options = {}) => storedTermiticideRows(estimateData, options, FOAM_DRILL_ROWS);
 const storedFoamRecurringRows = (estimateData, options = {}) => storedTermiticideRows(estimateData, options, FOAM_RECURRING_ROWS);
@@ -299,5 +306,5 @@ function resolveEstimateLines(data, { pricingAuthority = null, collectors, setup
 const proposalIsAuthoritative = (data) => data?.proposal?.enabled === true;
 
 module.exports = {
-  proposalIsAuthoritative, authoritativeEstimateResult, resolveEstimateLines, containerPricesAnything, storedEstimateContainer, storedAreaAddOnRows, storedStandaloneFireAntRows, storedPreSlabTermiticideRows, storedTrenchingRows, storedBoraCareRows, storedFoamDrillRows, storedFoamRecurringRows, storedMistingRows, storedRodentExclusionRows, storedPluggingRows, exclusionRowsIn,
+  proposalIsAuthoritative, authoritativeEstimateResult, resolveEstimateLines, containerPricesAnything, storedEstimateContainer, storedAreaAddOnRows, storedStandaloneFireAntRows, storedPreSlabTermiticideRows, storedTrenchingRows, trenchingRowFeet, storedBoraCareRows, storedFoamDrillRows, storedFoamRecurringRows, storedMistingRows, storedRodentExclusionRows, storedPluggingRows, exclusionRowsIn,
 };

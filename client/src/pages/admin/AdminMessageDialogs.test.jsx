@@ -15,7 +15,7 @@ beforeEach(_resetAdminReadCacheForTests);
 vi.mock("../../components/admin/StaffCallRingCard", () => ({ default: () => null }));
 const reply = (value) => ({ ok: true, json: async () => value });
 const writes = () => fetch.mock.calls.filter(([, init]) => ["DELETE", "PUT", "POST"].includes(init?.method));
-const question = () => within(screen.getByRole("dialog", { name: "Confirmation" }));
+const question = (name = "Confirmation") => within(screen.getByRole("dialog", { name }));
 async function cancel() {
   await act(async () => { fireEvent.click(question().getByRole("button", { name: "Cancel" })); });
   expect(writes()).toHaveLength(0);
@@ -143,10 +143,13 @@ it("leaves routing unchanged on cancel and reports a failed reset", async () => 
   render(<CallRoutingSettingsV2 />);
   const reset = await screen.findByRole("button", { name: "Reset" });
   fireEvent.click(reset);
-  await cancel();
+  expect(question("Reset call routing?").getByText(/AI phone number is cleared/)).toBeVisible();
+  fireEvent.click(question("Reset call routing?").getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(fetch.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
   fetch.mockRejectedValueOnce(new Error("Unavailable"));
   fireEvent.click(reset);
-  fireEvent.click(question().getByRole("button", { name: "Reset routing" }));
+  fireEvent.click(question("Reset call routing?").getByRole("button", { name: "Reset routing" }));
   expect(await screen.findByText("Reset failed: Unavailable")).toBeVisible();
 });
 

@@ -21,6 +21,7 @@
  * Reads only. The result rides the tech context (plannedProducts.weedMix); no customer payload.
  */
 const logger = require('./logger');
+const { isValidRateUnit } = require('./inventory-units');
 
 // Celsius WG label: no adjuvant at 90 F air temperature or above (lawn-program-scope label checks,
 // 2026-10-01).
@@ -292,6 +293,14 @@ async function reserviceWeedMix(svc, knex) {
 
 // Ten fills of the 4 gallon backpack: anything above is a typing slip.
 const MAX_SPRAYED_GALLONS = 40;
+// The application record's rate column holds nothing above this (decimal(8,4)): a larger one would fail the whole completion.
+const MAX_RECORDED_RATE = 9999;
+
+/** Gallons as sent, a number or its text, else null: anything else (true, a list) is no measurement. */
+function measuredGallons(value) {
+  const gallons = ['number', 'string'].includes(typeof value) ? Number(value) : NaN;
+  return gallons > 0 && gallons <= MAX_SPRAYED_GALLONS ? gallons : null;
+}
 
 /**
  * What the technician measured on a weed spot: `{ lawnSprayedGallons: { v: 1, rows: [{ productId, gallons }] } }` to spread into
@@ -301,8 +310,8 @@ function sprayedGallonsFreeze(products) {
   const rows = new Map();
   for (const row of Array.isArray(products) ? products : []) {
     if (!row?.productId || row.sprayedGallons == null || row.sprayedGallons === '') continue;
-    const gallons = Number(row.sprayedGallons);
-    if (gallons > 0 && gallons <= MAX_SPRAYED_GALLONS) rows.set(String(row.productId).toLowerCase(), gallons);
+    const gallons = measuredGallons(row.sprayedGallons);
+    if (gallons) rows.set(String(row.productId).toLowerCase(), gallons);
     else logger.warn('[lawn-weed-mix] sprayed gallons dropped: not a number from 0 to 40');
   }
   return rows.size ? { lawnSprayedGallons: { v: 1, rows: [...rows].map(([productId, gallons]) => ({ productId, gallons })) } } : {};
@@ -310,13 +319,103 @@ function sprayedGallonsFreeze(products) {
 
 /** The gallons saved for one product of a visit, or null. */
 function sprayedGallonsOf(structuredNotes, productId) {
-  let notes = structuredNotes;
-  if (typeof notes === 'string') { try { notes = JSON.parse(notes); } catch { return null; } }
-  const rows = notes?.lawnSprayedGallons?.rows;
+  const rows = parsedNotes(structuredNotes)?.lawnSprayedGallons?.rows;
   const row = Array.isArray(rows) ? rows.find((entry) => String(entry?.productId).toLowerCase() === String(productId).toLowerCase()) : null;
   return Number(row?.gallons) > 0 ? Number(row.gallons) : null;
 }
 
+// More than any lawn takes (lawn-sheet-rows.js MOST_LAWN_GALLONS, MAX_SQFT): anything above is a slip.
+const MOST_ENTRY_GALLONS = 1000;
+const MOST_ENTRY_SQFT = 500000;
+const numberTo = (value, most) => (Number(value) > 0 && Number(value) <= most ? Number(value) : null);
+
+/**
+ * What the technician entered for each lawn product, and what the sheet worked out from it (owner 2026-12-30):
+ * `{ lawnSprayEntries: { v: 1, rows: [{ productId, entered, typed, gallons, estimatedSqft }] } }` to spread into structured_notes, or `{}`.
+ * `entered` 'amount', 'gallons', 'sqft' or 'mix'; `typed` the numbers typed for this product. `estimatedSqft` nobody measured: it is
+ * kept here for a spot spray, and is never printed for a customer (estimatedAreaIds).
+ */
+function sprayEntriesFreeze(products) {
+  const rows = new Map();
+  for (const { productId, sprayEntry: entry } of (Array.isArray(products) ? products : []).filter((row) => row?.productId && row.sprayEntry)) {
+    if (!['amount', 'gallons', 'sqft', 'mix'].includes(entry.entered)) continue;
+    const typed = ['amount', 'gallons', 'sqft'].filter((kind) => Array.isArray(entry.typed) && entry.typed.includes(kind));
+    rows.set(String(productId).toLowerCase(), {
+      entered: entry.entered, typed, gallons: numberTo(entry.gallons, MOST_ENTRY_GALLONS), estimatedSqft: numberTo(entry.estimatedSqft, MOST_ENTRY_SQFT),
+    });
+  }
+  return rows.size ? { lawnSprayEntries: { v: 1, rows: [...rows].map(([productId, row]) => ({ productId, ...row })) } } : {};
+}
+
+function parsedNotes(structuredNotes) {
+  if (typeof structuredNotes !== 'string') return structuredNotes;
+  try { return JSON.parse(structuredNotes); } catch { return null; }
+}
+
+function entryRows(structuredNotes) {
+  const rows = parsedNotes(structuredNotes)?.lawnSprayEntries?.rows;
+  return Array.isArray(rows) ? rows.filter(Boolean) : [];
+}
+
+// Ids are lower case.
+const idsOf = (rows) => new Set(rows.map((row) => String(row.productId).toLowerCase()));
+
+/** What was entered for one product of a visit, as the sheet sends it, or null. */
+function sprayEntryOf(structuredNotes, productId) {
+  const row = entryRows(structuredNotes).find((entry) => String(entry.productId).toLowerCase() === String(productId).toLowerCase());
+  return row ? { entered: row.entered, typed: row.typed, gallons: row.gallons, estimatedSqft: row.estimatedSqft } : null;
+}
+
+/** The products of a visit whose square feet were worked out, not measured. */
+const estimatedAreaIds = (structuredNotes) => idsOf(entryRows(structuredNotes).filter((row) => row.estimatedSqft > 0));
+
+/** The products something was entered for: with no area on the record, theirs is not known, and is not the whole lawn. */
+const enteredIds = (structuredNotes) => idsOf(entryRows(structuredNotes));
+
+/** Saved product rows as a customer may read them: worked-out square feet are left out. A row whose product has left the catalog has no id to tell by. */
+function withoutEstimatedAreas(rows, structuredNotes) {
+  const estimated = estimatedAreaIds(structuredNotes);
+  return estimated.size ? rows.map((row) => (!row.product_id || estimated.has(String(row.product_id).toLowerCase()) ? { ...row, area_value: null, area_unit: null } : row)) : rows;
+}
+
+/**
+ * The products added to a visit after its report existed: they are on the visit's record, never on the report the customer already has
+ * (owner 2026-12-30). By product, so a recap that rewrites the lines keeps them off; an add-on's own line of the same product stays on.
+ * `rows` carry product_id and area_addon_key.
+ */
+function withoutLateLines(rows, notes) {
+  const late = new Set(parsedNotes(notes)?.lateProductIds || []);
+  return late.size && Array.isArray(rows) ? rows.filter((row) => row?.area_addon_key || !late.has(row?.product_id)) : rows;
+}
+
+/** The visit's notes as they are once its products were read: a product added in between is named in them. */
+async function notesNow(conn, service) {
+  try {
+    return (await conn('service_records').where({ id: service.id }).first('structured_notes'))?.structured_notes || service.structured_notes;
+  } catch {
+    return service.structured_notes;
+  }
+}
+
+/** For a report's product read: `.then(lateLinesOut(conn, record))` leaves the late ones off, by the notes as they are then. */
+const lateLinesOut = (conn, record) => async (rows) => (rows?.length ? withoutLateLines(rows, await notesNow(conn, record)) : rows);
+
+/**
+ * The rate columns of a product line. The rate that was sent stands. With none, the amount over the gallons it went in is its strength
+ * (0.602 g in half a gallon = 1.204 g/gal). A line with a treated area, no gallons or an amount over its limit gets none: never a guess.
+ */
+function recordedStrength(line, { amount, unit, overCeiling = false }) {
+  const rate = line.rate ? parseFloat(line.rate) : null;
+  // One the column cannot hold is left off: the amount and the area still say it.
+  const sent = Math.abs(rate) > MAX_RECORDED_RATE ? { application_rate: null, rate_unit: null } : { application_rate: rate, rate_unit: line.rateUnit || null };
+  const gallons = measuredGallons(line.sprayedGallons);
+  if (sent.application_rate || overCeiling || Number(line.areaValue) > 0 || !gallons) return sent;
+  // The column keeps three decimals.
+  const strength = Math.round((Number(amount) / gallons) * 1000) / 1000;
+  return strength > 0 && strength <= MAX_RECORDED_RATE && isValidRateUnit(`${unit}/gal`) ? { application_rate: strength, rate_unit: `${unit}/gal` } : sent;
+}
+
 module.exports = {
-  SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, goToAddOns, buildWeedMix, currentTempF, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf,
+  SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, goToAddOns, buildWeedMix, currentTempF, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf, recordedStrength,
+  sprayEntriesFreeze, sprayEntryOf, estimatedAreaIds, enteredIds, withoutEstimatedAreas, withoutLateLines, lateLinesOut, notesNow,
 };

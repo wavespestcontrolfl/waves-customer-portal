@@ -79,7 +79,7 @@ describe('completion draft departure', () => {
     await mount();
     fireEvent.click(screen.getByRole('button', { name: 'Restore', exact: true }));
     expect(notes().value).toBe('Latest unsaved note');
-    expect(screen.getByLabelText('Send completion SMS to customer').checked).toBe(false);
+    expect(screen.getByLabelText('Send completion SMS to customer').getAttribute('aria-checked')).toBe('false');
   });
 
   it('restores edits newer than the prepared form and retains its photos', async () => {

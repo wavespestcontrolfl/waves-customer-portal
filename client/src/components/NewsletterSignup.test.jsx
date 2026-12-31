@@ -123,6 +123,17 @@ describe('NewsletterSignup Turnstile integration', () => {
     expect(mockReset).not.toHaveBeenCalled();
   });
 
+  it('says the signup failed only when the server refused it', async () => {
+    mockGetToken.mockResolvedValue('');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 400, json: async () => ({}) })));
+
+    render(<NewsletterSignup source="public_form" />);
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'reader@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Subscribe' }));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent("We couldn't sign you up."));
+  });
+
   it('disables email input during verification wait and retries Turnstile mount after script load failure', async () => {
     let resolveToken;
     mockGetToken.mockImplementation(() => new Promise((r) => { resolveToken = r; }));

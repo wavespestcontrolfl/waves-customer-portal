@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useRef } from "react";
+import KeptRows from "../../../components/admin/KeptRows";
 import ActionSlider from "../../../components/admin/ActionSlider";
 import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
@@ -8,12 +9,23 @@ import {
   ActionFeedback, Badge, Button, Field, Input, Select, Table, TablePagination, TBody, TD, TH, THead, TR, UiSurface,
 } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
+import useKeptRead from "../../../hooks/useKeptRead";
 import { AddShiftDialog, EditEntryDialog, ENTRY_TYPES } from "./EntryDialogs";
-import { PHONE_HIDDEN, STATUS_TONE, adminFetch, entryDay, fmtHrs, sentenceCase, timeRange } from "./staffShared";
+import { ANY_WIDTH, PHONE_HIDDEN, STATUS_TONE, adminFetch, entryDay, fmtHrs, sentenceCase, timeRange } from "./staffShared";
 
 const AUTO_CLOCK_IN_SOURCES = new Set(["truck_gps", "geofence_auto"]);
 const ENTRY_STATUSES = ["active", "completed", "edited", "voided"];
 const NO_FILTERS = { technicianId: "", startDate: "", endDate: "", entryType: "", status: "" };
+
+const LIMIT = 30;
+const NO_ENTRIES = [];
+function entriesQuery(filters, page) {
+  const params = new URLSearchParams({ limit: LIMIT, offset: page * LIMIT });
+  ["technicianId", "startDate", "endDate", "entryType", "status"].forEach((key) => {
+    if (filters[key]) params.set(key, filters[key]);
+  });
+  return params.toString();
+}
 
 function EntriesAddAction({ mobileActionTarget, onAdd }) {
   return (
@@ -101,53 +113,20 @@ function EntryFilters({ filters, techs, setFilter }) {
 }
 
 function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = null }) {
-  const [entries, setEntries] = useState([]);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
   const [filters, setFilters] = useState(NO_FILTERS);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
   const [editModal, setEditModal] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [techs, setTechs] = useState([]);
   const isMobile = useIsMobile();
-  const LIMIT = 30;
-  // Only the newest request may write rows or clear "Loading...", so a slow
-  // response for an earlier filter cannot replace the current results.
-  const loadSequence = useRef(0);
-
-  const load = useCallback(async () => {
-    const sequence = ++loadSequence.current;
-    setLoading(true);
-    setFailed(false);
-    try {
-      const params = new URLSearchParams();
-      params.set("limit", LIMIT);
-      params.set("offset", page * LIMIT);
-      if (filters.technicianId)
-        params.set("technicianId", filters.technicianId);
-      if (filters.startDate) params.set("startDate", filters.startDate);
-      if (filters.endDate) params.set("endDate", filters.endDate);
-      if (filters.entryType) params.set("entryType", filters.entryType);
-      if (filters.status) params.set("status", filters.status);
-      const res = await adminFetch(
-        `/admin/timetracking/entries?${params.toString()}`,
-      );
-      if (sequence !== loadSequence.current) return;
-      setEntries(res.entries || []);
-      setTotal(res.total || 0);
-    } catch (e) {
-      if (sequence !== loadSequence.current) return;
-      setEntries([]);
-      setTotal(0);
-      setFailed(true);
-    }
-    setLoading(false);
-  }, [page, filters]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const query = entriesQuery(filters, page);
+  const read = useKeptRead(`staff:entries:${query}`, () => adminFetch(`/admin/timetracking/entries?${query}`), ANY_WIDTH);
+  const load = read.reread;
+  const entries = read.value?.entries || NO_ENTRIES;
+  // The paging row stays in place while another page is read.
+  const totalRef = useRef(0);
+  if (read.value) totalRef.current = read.value.total || 0;
+  const total = read.error ? 0 : totalRef.current;
 
   useEffect(() => {
     adminFetch("/admin/timetracking")
@@ -157,7 +136,7 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
 
   const handleVoid = useCallback(
     async (id) => {
-      if (!(await confirm("Void this entry?", { confirmLabel: "Void entry" }))) return;
+      if (!(await confirm("The day and week totals are worked out again without it. If the technician signed off the week, they must sign again.", { title: "Void this entry?", confirmLabel: "Void entry" }))) return;
       try {
         await adminFetch(`/admin/timetracking/entries/${id}`, {
           method: "DELETE",
@@ -238,10 +217,8 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
       ) : (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] items-end gap-3">{filterFields}</div>
       )}
-      {loading && <p role="status" className="text-ui-body text-ink-secondary">Loading entries…</p>}
-      {failed && <ActionFeedback error onRetry={load}>Could not load the entries.</ActionFeedback>}
-      {!loading && !failed && entries.length === 0 && <p className="text-ui-body text-ink-secondary">No entries found</p>}
-      {!loading && entries.length > 0 && (
+      <KeptRows read={read} what="entries" failed={(_why, retry) => <ActionFeedback error onRetry={retry}>Could not load the entries.</ActionFeedback>}>
+      {entries.length === 0 ? <p className="text-ui-body text-ink-secondary">No entries found</p> : (
         <Table aria-label="Time entries" layout="records" className="[&_td]:align-middle">
           <THead>
             <TR>
@@ -260,6 +237,7 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
           </TBody>
         </Table>
       )}
+      </KeptRows>
       {total > 0 && (
         <TablePagination
           label="Time entries"
@@ -269,7 +247,7 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
           pageSize={LIMIT}
           onPageChange={(next) => setPage(next - 1)}
           itemLabel="entries"
-          disabled={loading}
+          disabled={!read.fresh}
         />
       )}
       {editModal && (

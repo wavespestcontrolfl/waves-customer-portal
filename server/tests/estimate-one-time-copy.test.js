@@ -284,10 +284,14 @@ describe('resolveOneTimeServiceCopy', () => {
 
   test('exclusion: vent screening is promised only when priced (flag, or the legacy "+screening" detail via the normalizer)', () => {
     const screened = resolveOneTimeServiceCopy({ service: 'exclusion_v2', label: 'Full Rodent Exclusion', includesScreening: true });
-    expect(screened.includes).toContain('Vent screening on dryer, attic, gable, and soffit vents');
+    expect(screened.includes).toContain('Vent screening on attic, gable, and soffit vents');
     const bare = resolveOneTimeServiceCopy({ service: 'exclusion_v2', label: 'Full Rodent Exclusion', includesScreening: false });
-    expect(bare.includes).not.toContain('Vent screening on dryer, attic, gable, and soffit vents');
-    expect(resolveOneTimeServiceCopy({ service: 'rodent_exclusion', label: 'Rodent Exclusion' }).includes).not.toContain('Vent screening on dryer, attic, gable, and soffit vents');
+    expect(bare.includes).not.toContain('Vent screening on attic, gable, and soffit vents');
+    expect(resolveOneTimeServiceCopy({ service: 'rodent_exclusion', label: 'Rodent Exclusion' }).includes).not.toContain('Vent screening on attic, gable, and soffit vents');
+  });
+
+  test('no quote promises a screen on a dryer vent: mesh there catches lint (owner 2026-12-30)', () => {
+    expect(JSON.stringify(require('../services/estimate-one-time-copy.json'))).not.toMatch(/dryer/i);
   });
 
   test('sanitation never promises insulation replacement; termite bait spacing is system-neutral', () => {

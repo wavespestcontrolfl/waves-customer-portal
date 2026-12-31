@@ -50,17 +50,17 @@ describe('lawn pricing golden master', () => {
     }
   });
 
-  // One lawn price lane (owner 2026-11-26, new quotes only): a new bermuda or zoysia plan prices from the St. Augustine rows, so
+  // One lawn price lane (owner 2026-11-26, bahia 2026-12-30; new quotes only): a new plan of any grass prices from the St. Augustine rows, so
   // its price fields equal the St. Augustine case of the same size, tier and route density; the line still reports its own grass.
-  // St. Augustine and bahia new quotes price exactly as the fixture.
+  // A St. Augustine new quote prices exactly as the fixture.
   const LANE_PRICE_FIELDS = ['perApp', 'annual', 'monthly', 'tier', 'pricingBasis', 'pricingSource', 'pricingVersion',
     'customQuoteFlag', 'marketMonthly', 'marketAnnual'];
   const stAugustineTwin = (c) => cases.find((o) => o.in.options.track === 'st_augustine'
-    && o.label === c.label.replace(/^(bermuda|zoysia)\//, 'st_augustine/'));
+    && o.label === c.label.replace(/^(bermuda|zoysia|bahia)\//, 'st_augustine/'));
   it.each(cases.map((c) => [c.label, c]))('new quote: %s', (_label, c) => {
     const r = priceLawnCare(c.in.property, { ...c.in.options, includeHiddenTiers: true });
     const track = c.in.options.track;
-    const expected = ['bermuda', 'zoysia'].includes(track) ? stAugustineTwin(c).out : c.out;
+    const expected = ['bermuda', 'zoysia', 'bahia'].includes(track) ? stAugustineTwin(c).out : c.out;
     for (const k of LANE_PRICE_FIELDS) expect({ [k]: r[k] }).toEqual({ [k]: expected[k] });
     expect(r.frequency).toBe(expected.freq);
     expect(r.track).toBe(c.out.track);
@@ -129,10 +129,10 @@ describe('lawn pricing golden master', () => {
       expect(c.out.programMinimumApplied).not.toBe(true);
       expect(c.out.costFloorApplied).not.toBe(true);
     }
-    // The old worst case — small Bahia — collects its market-table price
-    // ($34/mo); the owner raises anything that looks low in the estimator.
+    // The old worst case — small Bahia on its own rows, as a saved quote replays it —
+    // collects its market-table price ($34/mo); the owner raises anything that looks low in the estimator.
     // 6x anchor cell read explicitly (standard is hidden for new sales 2026-09-24).
-    const r = priceLawnCare({ turfSf: 3000 }, { track: 'bahia', tier: 'standard', includeHiddenTiers: true });
+    const r = priceLawnCare({ turfSf: 3000 }, { track: 'bahia', tier: 'standard', includeHiddenTiers: true, legacyBahiaLawnPrice: true });
     expect(r.monthly).toBe(34);
     expect(r.annual).toBe(408);
     expect(r.pricingSource).toBe('MARKET_TABLE');

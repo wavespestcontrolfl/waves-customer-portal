@@ -12,7 +12,7 @@ const hasLawnSize = (tool) => Number(tool.form.lotSqFt) > 0 || tool.lawnSqFt > 0
 
 // Priced from their own inputs when they are the only service (lib/estimate-footprint.js). Everything else needs the
 // home or the lot: Generate refuses without one of them, also when the lawn was measured.
-const PRICED_ALONE = new Set(['svcBedbug', 'svcPreslab', 'svcBoracare', 'svcFoamRecurring', 'svcMisting', 'svcFireAnt', 'svcTickControl', 'svcPlugging']);
+const PRICED_ALONE = new Set(['svcBedbug', 'svcBeetle', 'svcPreslab', 'svcBoracare', 'svcFoamRecurring', 'svcMisting', 'svcFireAnt', 'svcTickControl', 'svcPlugging']);
 // A vehicle's cockroach treatment is one flat price; a home's reads the home.
 const isVehicle = (tool, service) => service.key === 'svcRoach' && tool.form.roachPlace === 'VEHICLE' && !tool.commercial;
 const pricedAlone = (tool, service) => PRICED_ALONE.has(service.key) || isVehicle(tool, service);
@@ -172,10 +172,14 @@ export default function useQuickEstimate(tool) {
   // A discount this person cannot give or keep (the office typed it, or it left the list).
   const foreignDiscount = tool.discountsReady && !tool.canCustomDiscount && tool.form.manualDiscountType !== 'NONE' && !tool.discounts.some((row) => row.discount_key === given);
 
-  const setDiscount = (key) => {
+  const setDiscount = async (key) => {
     const before = given;
-    tool.applyDiscount(key || '');
-    edits.setRemoved(!key && before ? { label: tool.form.manualDiscountLabel || 'Discount', undo: () => tool.applyDiscount(before) } : null);
+    const saidWhy = tool.form.manualDiscountInternalReason;
+    const name = tool.discounts.find((row) => row.discount_key === key)?.name;
+    const reason = key && tool.everyDiscountNeedsReason ? await tool.ask(`Why give ${name}?`, { input: 'Reason', confirmLabel: before ? 'Change' : 'Add' }) : '';
+    if (reason === null) return;
+    tool.applyDiscount(key || '', reason);
+    edits.setRemoved(!key && before ? { label: tool.form.manualDiscountLabel || 'Discount', undo: () => tool.applyDiscount(before, saidWhy) } : null);
   };
 
   const hear = (text) => {

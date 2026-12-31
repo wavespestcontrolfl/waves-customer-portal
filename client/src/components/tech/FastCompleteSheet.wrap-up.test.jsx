@@ -186,16 +186,12 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Quarterly Pest Control' } });
     await openSheet(request);
     await expandWrapUp();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Include payment link' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Needs adjustment?' }));
-    fireEvent.change(screen.getByLabelText('Next visit adjustment note'), { target: { value: 'Gate code changed' } });
     await generate();
     expect(wrapUpHeading()).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: 'Include payment link' })).toBeNull();
     const body = await send(request);
     expect(body).toMatchObject({
-      includePayLink: false, requestReview: true, reviewTiming: 'customer_requested', nextVisitAdjustmentNote: 'Gate code changed', nextVisitId: 'svc-2',
+      includePayLink: true, requestReview: true, reviewTiming: 'customer_requested',
     });
   });
 
@@ -205,29 +201,42 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     await openSheet(request);
     await expandWrapUp();
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '40' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Increase Exterior (dry-down) by 5 minutes' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Include payment link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Increase Outside by 5 minutes' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
-    expect(await screen.findByText('Thu, Nov 5')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Needs adjustment?' })).toBeTruthy();
     await generate();
     const body = await send(request);
     expect(body).toMatchObject({
-      sendCompletionSms: true, includePayLink: false, requestReview: true, reviewTiming: 'customer_requested', reviewDelayMinutes: 0, reviewScheduledFor: null,
+      sendCompletionSms: true, includePayLink: true, requestReview: true, reviewTiming: 'customer_requested', reviewDelayMinutes: 0, reviewScheduledFor: null,
       timeOnSite: 40, reentryExteriorMinutes: 35,
     });
-    expect(body).not.toHaveProperty('nextVisitAdjustmentNote');
   });
 
-  test('a note typed under the next visit rides the body with the id of the visit shown', async () => {
-    const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Quarterly Pest Control' } });
+  test('labels that all say until dry leave no Re-entry box, and no minutes post', async () => {
+    const request = makeRequest({ seeds: { exteriorMinutes: 30, interiorMinutes: 120, labelTime: 'Once dry' } });
     await openSheet(request);
     await expandWrapUp();
-    fireEvent.click(await screen.findByRole('button', { name: 'Needs adjustment?' }));
-    fireEvent.change(screen.getByLabelText('Next visit adjustment note'), { target: { value: 'Gate code changed' } });
     await generate();
+    expect(screen.queryByText('Re-entry')).toBeNull();
     const body = await send(request);
-    expect(body).toMatchObject({ nextVisitAdjustmentNote: 'Gate code changed', nextVisitId: 'svc-2' });
+    expect(body).not.toHaveProperty('reentryExteriorMinutes');
+    expect(body).not.toHaveProperty('reentryInteriorMinutes');
+  });
+
+  test('outside minutes set by hand win over labels read later, and stay on the screen', async () => {
+    const seeds = { exteriorMinutes: 30, interiorMinutes: 120 };
+    const request = makeRequest({ seeds });
+    await openSheet(request);
+    await expandWrapUp();
+    fireEvent.click(await screen.findByRole('button', { name: 'Increase Outside by 5 minutes' }));
+    Object.assign(seeds, { labelTime: 'Once dry' });
+    const readsBefore = request.mock.calls.filter(([url]) => url.includes('reentry-defaults')).length;
+    pickProduct('Example Termite Bait Cartridge');
+    fireEvent.change(within(screen.getByRole('group', { name: 'Example Termite Bait Cartridge' })).getByLabelText('How much?'), { target: { value: '1' } });
+    await waitFor(() => expect(request.mock.calls.filter(([url]) => url.includes('reentry-defaults')).length).toBeGreaterThan(readsBefore));
+    expect((await screen.findByText('Inside', { selector: '.tech-wrapup-stepper-text' })).nextSibling.textContent).toBe('Once dry');
+    expect(screen.getByRole('button', { name: 'Increase Outside by 5 minutes' })).toBeTruthy();
+    await generate();
+    expect((await send(request)).reentryExteriorMinutes).toBe(35);
   });
 
   test('picking another timing and back to Automatic posts no reviewTiming, as before', async () => {
@@ -279,8 +288,7 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: { ...RESERVICE_VISIT, estimatedPrice: 95, createInvoiceOnComplete: true } });
     await openSheet(request, { ...RESERVICE_SERVICE, estimatedPrice: 95, createInvoiceOnComplete: true });
     expect(wrapUpHeading()).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
-    expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
+    expect(screen.getByRole('switch', { name: 'Send review request' }).getAttribute('aria-checked')).toBe('true');
     await generate();
     const body = await send(request);
     expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: false, requestReview: true, wrapUpReviewAsk: true });
@@ -301,7 +309,7 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     const request = makeRequest({ service: RESERVICE_VISIT });
     await openSheet(request, RESERVICE_SERVICE);
     await expandWrapUp();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Send review request' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Send review request' }));
     await generate();
     const body = await send(request);
     expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: false, requestReview: false });
@@ -366,9 +374,8 @@ describe('the re-entry steppers are asked for with the same spray evidence the f
     await openSheet(request, TERMITE_SERVICE);
     await waitFor(() => expect(seedReads(request)).toEqual(['applicationsRecorded=0']));
     addProduct('Example Termite Bait Cartridge', '1');
-    await act(async () => { await Promise.resolve(); });
-    expect(seedReads(request)).toEqual(['applicationsRecorded=0']);
+    await waitFor(() => expect(seedReads(request).slice(1)).toEqual(['applicationsRecorded=0&products=bait%3Abait_placement']));
     addProduct('Taurus SC', '1');
-    await waitFor(() => expect(seedReads(request)).toEqual(['applicationsRecorded=0', 'applicationsRecorded=1']));
+    await waitFor(() => expect(seedReads(request).slice(2)).toEqual([expect.stringMatching(/^applicationsRecorded=1&products=bait%3Abait_placement%2C/)]));
   });
 });

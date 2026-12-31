@@ -1,7 +1,7 @@
 'use strict';
 
-// A staff tree & shrub quote saves both programs, 4 and 6 visits a year, and the
-// customer picks one (owner 2026-12-28), the way a lawn quote saves 9 and 12.
+// A new home tree & shrub quote saves both programs, 4 and 6 visits a year, and the
+// customer picks one (owner 2026-12-28, 2026-12-29), the way a lawn quote saves 9 and 12.
 // This module is the one home for what such a quote looks like and for what has to
 // move when the customer picks the program staff did not.
 
@@ -97,6 +97,16 @@ function staffDiscounted(line, to, card, shares) {
   return { ...line, manualFinalAnnual: cents(year - split.share) };
 }
 
+// The saved request, asking for the accepted program: the staff tool's (`engineRequest`), or the
+// engine's own (`engineInputs`) on a quote made anywhere else.
+function movedRequest({ engineRequest, engineInputs }, tier) {
+  const moved = {};
+  if (engineRequest?.options) moved.engineRequest = { ...engineRequest, options: { ...engineRequest.options, treeShrubTier: tier } };
+  const services = engineInputs?.services;
+  if (services?.treeShrub) moved.engineInputs = { ...engineInputs, services: { ...services, treeShrub: { ...services.treeShrub, tier } } };
+  return moved;
+}
+
 // The customer accepted the program staff did not pick. The caller restamps the plan row;
 // this moves what that restamp leaves behind: the engine's price line (the booking code reads
 // its dollars over the row's), the staff-discounted years and the saved request. A quote with
@@ -118,16 +128,14 @@ function movePick(estData, card = {}, combo = null) {
     engineResult: moveIn(estData.engineResult, 'lineItems', engineLine),
     result: { ...moveIn(result, 'lineItems', engineLine), recurring: moveIn(result.recurring, 'services', (row) => row) },
   };
-  if (estData.engineRequest?.options) {
-    moved.engineRequest = { ...estData.engineRequest, options: { ...estData.engineRequest.options, treeShrubTier: card.key } };
-  }
-  return moved;
+  return { ...moved, ...movedRequest(estData, card.key) };
 }
 
 // Each service's restamp writes its own price over the plan's totals. An accepted combination
 // has its own: the plan's totals are those.
 function withPlanTotals(estData, combo) {
-  if (!isVisitChoice(estData?.result?.results?.ts)) return estData;
+  const picksWithoutPest = combo.selection && !combo.selection.pest_control;
+  if (!picksWithoutPest && !isVisitChoice(estData?.result?.results?.ts)) return estData;
   const totals = {
     monthlyTotal: combo.monthly, grandTotal: combo.monthly, mo: combo.monthly,
     annualTotal: combo.annual, annualAfterDiscount: combo.annual, annual: combo.annual, ann: combo.annual,

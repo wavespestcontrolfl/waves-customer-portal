@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   MAX_FOLLOWUP_DAYS,
   MAX_PENDING_FOLLOWUPS,
@@ -15,6 +15,7 @@ import ReviewAiRewriteBar from './ReviewAiRewriteBar';
 import TapBar from './TapBar';
 import { FollowUpVisitCard, VisitLineSwitch, useFollowUpVisit } from './FollowUpVisitCard';
 import '../../styles/tech-workflow.css';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 const REVIEW_DAY_CHIPS = [
   { label: 'Auto', value: '' },
@@ -30,12 +31,12 @@ const FOLLOWUP_DAY_CHIPS = [
 ];
 
 export function useVisitFollowUpComposerState() {
-  const [reviewCustomNote, setReviewCustomNote] = useState('');
-  const [reviewDelayDays, setReviewDelayDays] = useState('');
-  const [reviewFollowupCount, setReviewFollowupCount] = useState('');
+  const [reviewCustomNote, setReviewCustomNote] = useDraftState('reviewNote', '');
+  const [reviewDelayDays, setReviewDelayDays] = useDraftState('reviewDelay', '');
+  const [reviewFollowupCount, setReviewFollowupCount] = useDraftState('reviewFollowups', '');
   const [aiSkipReason, setAiSkipReason] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
-  const [followups, setFollowups] = useState([]);
+  const [followups, setFollowups] = useDraftState('followups', []);
   const addFollowup = () => setFollowups((prev) => [...prev, { id: `fu-${Date.now()}-${prev.length}`, delayDays: '7', text: '' }]);
   const setFirstFollowup = (text, delayDays = '7') => setFollowups((prev) => {
     if (!prev.length) return text ? [{ id: 'fu-slot-0', delayDays: String(delayDays ?? '7'), text }] : [];
@@ -136,7 +137,7 @@ function ReviewComposerCard({ state, disabled, ...rest }) {
         disabled={disabled}
         note={(
           <>
-            <label htmlFor={noteId} className="tech-visit-muted">Personal middle line (optional — Waves adds greeting &amp; link)</label>
+            <label htmlFor={noteId} className="tech-visit-muted">Personal middle line (optional, Waves adds greeting &amp; link)</label>
             <textarea id={noteId} rows={2} disabled={disabled} className="ui-control tech-visit-control tech-followup-textarea" placeholder="e.g. Swept the spider webs around your lanai" value={state.reviewCustomNote} onChange={(e) => state.setReviewCustomNote(e.target.value)} />
           </>
         )}

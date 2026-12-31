@@ -6,7 +6,7 @@ Single source of truth for what this engine prices, how, and with what constants
 
 **Public callers:**
 - `server/routes/public-quote.js` — wavespestcontrol.com estimate and quote forms
-- `client/src/pages/admin/EstimatePage.jsx` — admin estimate tool (full coverage)
+- `client/src/pages/admin/EstimateToolViewV2.jsx` — admin estimate tool (full coverage), through `server/routes/property-lookup-v2.js`
 
 ---
 
@@ -45,16 +45,18 @@ Single source of truth for what this engine prices, how, and with what constants
 
 ## 2. Services Priced
 
+Priced here does not mean sold. The engine keeps prices for services taken off sale so saved quotes replay. The list of those is `REMOVED_SERVICES` and `RETIRED_SALE_SERVICE_KEYS` in `retired-sale-catalog.js`.
+
 | Service | Recurring? | One-Time? | Tier qualifier (WG)? |
 |---|---|---|---|
 | Pest Control | ✅ quarterly / bimonthly / monthly | ✅ | ✅ |
 | Lawn Care | ✅ enhanced 9x / premium 12x (standard 6x is a hidden internal anchor; basic 4x retired) | ✅ per-treatment | ✅ |
-| Tree & Shrub | ✅ standard 6x and 4x `four_x`, both on a staff quote for the customer to pick; every other surface sells 6x (light retired 2026-09-24, 9x 2026-12-24) | — | ✅ |
+| Tree & Shrub | ✅ standard 6x and 4x `four_x`, both on every new home quote for the customer to pick (`new-tree-shrub-offer.js`); instant prices show 6x (light retired 2026-09-24, 9x 2026-12-24) | — | ✅ |
 | Palm Injection | ✅ (see the treatment table in §6; public quote is assessment-only) | — | ❌ flat credit in V1 only; $0 under `GATE_PALM_PRICING_V2` |
 | Mosquito | ✅ Seasonal/Monthly | ✅ treatable area | ✅ |
-| Termite Bait | ✅ quarterly monitoring billed per application | install only | ✅ |
+| Termite Bait | ✅ new home quotes: the yearly plan (station setup, one yearly fee); businesses and saved quotes: quarterly monitoring billed per application (§8) | install or station setup | ✅ |
 | Rodent | ✅ quarterly bait program + one-time trapping | — | ✅ bait program; trapping is separate |
-| WDO Inspection | — | ✅ ($250 flat code default) | — |
+| WDO Inspection | — | ✅ $150 to $275 by size and construction (§13) | — |
 | Dead Rodent Removal (`GATE_DEAD_ANIMAL_REMOVAL`; see §9) | — | ✅ one fixed price per tier: easy reach $199, attic search $299, inside a wall or ceiling = custom quote; other rodent work does not lower it | — (no tier credit; takes the one-time recurring-customer perk like other rodent one-time lines) |
 | Specialty (plugging, trenching, BoraCare, pre-slab Termidor, foam-drill, German roach, bed bug, flea, wasp, exclusion) | varies | mostly one-time | varies |
 
@@ -103,9 +105,9 @@ hidden internal anchor; new residential offers expose Enhanced 9x and Premium
 
 **Tracks:** `st_augustine` · `bermuda` · `zoysia` · `bahia` (bracket tables in `constants.js:LAWN_BRACKETS`)
 
-**One lawn price lane (new quotes only, owner 2026-11-26):** a `bermuda` or `zoysia` plan reads the `st_augustine` rows of the market table (`LAWN_ONE_LANE`, `lawnMarketTrack` in `service-pricing.js`), at every size and cadence, so the three grasses quote one price. `bahia` keeps its own rows. Only the market rows move: the line's `track` and `grassType`, the program, the Bermuda add-ons, the cost floor and the cost-plus list still read the real grass. A quote saved before the rule runs the existing code on its own grass's rows (estimate stamp `pricingMetadata.legacyLawnOneLane`; a priced estimate with no stamp, or inputs that ask for lawn, read as saved before). The `bermuda` and `zoysia` tables stay for those quotes.
+**One lawn price lane (new quotes only, owner 2026-11-26; `bahia` added 2026-12-30):** a `bermuda`, `zoysia` or `bahia` plan reads the `st_augustine` rows of the market table (`LAWN_ONE_LANE`, `lawnMarketTrack` in `service-pricing.js`), at every size and cadence, so every grass quotes one price. A new `bahia` plan needs no review (owner 2026-12-30). Only the market rows move: the line's `track` and `grassType`, the program, the Bermuda add-ons, the cost floor and the cost-plus list still read the real grass. A quote saved before the rule runs the existing code on its own grass's rows (estimate stamp `pricingMetadata.legacyLawnOneLane`; a priced estimate with no stamp, or inputs that ask for lawn, read as saved before). A bahia quote made before 2026-12-30 replays on the bahia rows by its own stamp, `pricingMetadata.legacyBahiaLawnPrice`. The `bermuda`, `zoysia` and `bahia` tables stay for those quotes.
 
-**Reported cost and margin:** `computeLawnReportedCost` (`@waves/lawn-cost-floor`): material + the owner's minutes for that lawn (`lawnPlanVisitMinutes`: 4 spreader visits a year, the rest with the sprayer; 5,000 sq ft = 25 / 29) + 12 minutes drive at the loaded labor rate + the default callback reserve + admin. It never sets a price. The cost floor (`minimumCollectedAnnualPrice`) and saved cost-plus quotes keep their own minutes and callback adders, described below.
+**Reported cost and margin:** `computeLawnReportedCost` (`@waves/lawn-cost-floor`): today's program material, one figure for every grass (`LAWN_REPORTED_MATERIAL`, owner 2026-12-30: whole-lawn products by size plus a flat spot-spray amount a visit) + the owner's minutes for that lawn (`lawnPlanVisitMinutes`: 4 spreader visits a year, the rest with the sprayer; 5,000 sq ft = 25 / 29) + 12 minutes drive at the loaded labor rate + admin, with no allowance for return visits. It never sets a price. The cost floor (`minimumCollectedAnnualPrice`) and saved cost-plus quotes keep their own material budgets (`LAWN_MATERIAL_BUDGETS`, frozen: armed saved quotes price from them), minutes and callback adders, described below.
 
 **St. Augustine shade handling (PROTOCOL ONLY — not a pricing input):** sun/shade
 affects the agronomic protocol (nitrogen rate / product selection) but NOT price —
@@ -122,7 +124,7 @@ residential recurring lawn care only. New quotes always price off the market tab
   by cadence, one program for every grass) + labor with `spotMinutesPerVisit` more
   minutes a visit + the usual drive, callback and admin costs.
 - List annual = `max(market table, ceil(annualCost / (1 - listMargin) / visits) * visits, minimumPerVisit * visits)`.
-  Defaults: `listMargin` 0.45, `minimumPerVisit` $55, `spotMinutesPerVisit` 10. The lawn size is not rounded.
+  Defaults: `listMargin` 0.45, `minimumPerVisit` $0 (off), `spotMinutesPerVisit` 10. The lawn size is not rounded.
 - The program minimum, the cadence-ladder lift and the Bermuda adder then apply as before.
 - The mode no longer arms the cost floor (owner 2026-11-02, "remove this"): WaveGuard and manual
   discounts on the lawn line apply in full. A discounted line under `minimumCollectedAnnualPrice` =
@@ -166,9 +168,9 @@ allocation and before final discounts. Database pricing config (`global_margin_t
 | Tier (sold) | Freq | Floor (monthly, pre-discount) |
 |---|---|---|
 | Standard (default) | 6x | $35 |
-| Staff quotes only (`four_x`) | 4x | $22 |
+| Beside 6x on every new home quote (`four_x`) | 4x | $22 |
 
-A new staff quote saves both programs and the customer picks one, the way lawn offers 9 and 12 (owner 2026-12-28). 6x is picked first unless staff pick 4x. The staff tool asks with `options.treeShrubOfferFourAndSix`; without it a quote carries the one program it named, so an older quote replays as it was sold. Moves, walk-up quotes, technicians, the Intelligence Bar, the website and commercial jobs quote one program.
+A new staff quote saves both programs and the customer picks one, the way lawn offers 9 and 12 (owner 2026-12-28). 6x is picked first unless staff pick 4x. The staff tool asks with `options.treeShrubOfferFourAndSix`; without it a quote carries the one program it named, so an older quote replays as it was sold. Every other new home quote offers both too (owner 2026-12-29): the website, the Intelligence Bar, calls, texts and field flags ask with `services.treeShrub.offerFourAndSix`. Commercial jobs, and a quote already sent with one program, quote one.
 
 Material is a bottom-up model (`TREE_SHRUB.materialModel` in `constants.js`), not a flat $/sqft rate. Light (4x, $22 floor) and Enhanced (9x, $48 floor) remain in `constants.js` only to replay saved data; neither is a sales tier.
 
@@ -201,6 +203,8 @@ The call pipeline (`estimator-engine/draft-builder.js`) puts a trusted lookup pa
 ## 5a. Area Add-On Treatments
 
 `priceAreaAddOn(addOnKey, { areaSqFt, visitContext, carriesDrive, carriesAdmin })` — one-time treatments sold on top of a base program (owner rulings 2026-10-08). **Version 1 sells ONE application per add-on per estimate**: the price is for one visit and bills once, exactly like plugging; a second application is a new estimate, and recurring add-ons are a later PR. There is no application count in the pricer, the list pricer or the mapper, and a caller that sends `applications` is refused (400), never priced as one. The yearly limit (`maxPerYear`, `minDaysApart`, `limitProduct`) is stated once in `AREA_ADDONS` and read by the pricer, the catalog payload (`areaAddOnCatalog()`), the job card and the accept recheck (below).
+
+Retired 2026-12-28 (#11653): all six area add-ons are off new sales (`REMOVED_SERVICES` in `retired-sale-catalog.js`).
 
 **Estimate input (dark, `GATE_AREA_ADDONS`):** `generateEstimate({ services: { areaAddOns: [{ key, areaSqFt }, ...], areaAddOnVisit } })` prices one `area_addon` line per entry; several add-ons can share an estimate and each stays its own line (a repeated key is refused). **The visit is a property of the GROUP** (`areaAddOnVisit`: `'standalone'` default | `'sameTripAddOn'`), not of each add-on: several add-ons are one visit and one trip. On their own visit the group carries exactly ONE drive allowance, on the FIRST listed add-on that is priced (a custom-quote or commercial manual-quote add-on never carries it); every other add-on prices with no drive. On a same visit no add-on carries a drive. A per-entry `visitContext` is refused (400, `metadata.reason` `AREA_ADDON_VISIT_PER_ENTRY`) so an old client cannot double-charge. Each line keeps the `visitContext` it was priced as, `carriesVisitDrive` (the one line that carries the drive) and `carriesJobAdmin` (the one priced line that carries the visit's $8 admin; on a same visit it is the only overhead any add-on carries). A grass of `null` on a label-bound entry means "not chosen" (a custom quote, like the client's `unknown`); only an ABSENT grass takes the estimate's. The gate is read at call time inside the pricer, so with it off `priceAreaAddOn` and any non-empty `areaAddOns` throw a 400 `AREA_ADDONS_GATED` (`failClosed`). A non-array `areaAddOns`, an entry that is not a plain object, an unknown or differently cased `key`, a bad `visitContext`/`areaSqFt`, or the same `key` listed twice throws a 400 `PricingError`; nothing is skipped (one shared normaliser, `normalizeAreaAddOnInput`, validates for both `priceAreaAddOn` and the engine, and it runs before the commercial manual-quote branch). **Same-visit add-ons need a ONE-TIME host (Codex round 9):** `areaAddOnVisit: 'sameTripAddOn'` is valid in `generateEstimate` only when the same estimate has a priced ONE-TIME service line that is not an area add-on (`one_time_pest`, another specialty). The add-ons are booked by the one-time accept (a recurring accept of an estimate that carries an add-on is refused, `AREA_ADDONS_ONE_TIME_ACCEPT_ONLY`), so a recurring service (`RECURRING_SERVICES` in `v1-legacy-mapper.js`), the first-visit roach fee that rides a recurring plan (`pest_initial_roach` with `standalone: false`; the Cockroach Treatment sold ALONE, `standalone: true`, is priced field work booked as its own visit and DOES host (Codex round 18)), a fee, bond, rental, rider, surcharge or setup (`rodent_bait_setup`, `termite_bond`, `termite_station_rental`, `rodent_guarantee`, `rodent_trapping_emergency_surcharge`, the trap-only retainer, setup and callback lines, `waveguard_setup`), a discount row, an add-on, and a custom-quote or commercial manual-quote line are never a host. A pest estimate that only OFFERS the one-time choice (`show_one_time_option` is a flag on the saved row, not a priced line) has no host either, so the customer's choice can never change which price applies. With no host it throws a 400 `AREA_ADDON_HOST_MISSING` with the staff message "Same visit needs a one-time service on this estimate. Sell the add-on on its own visit, or on its own estimate." (list order does not matter; the check runs on the final line list). A recurring-host booking path would lift this; until it exists the add-on is sold on its own visit or its own estimate. Selling a same-visit add-on to an EXISTING customer against an already booked visit is not supported yet (it needs scheduling evidence), so `priorQualifyingServices` is not a host. A direct `priceAreaAddOn` call still prices same-trip; the engine owns the host check. With the gate off, a SAVED estimate that carries an add-on is refused at send, accept, manual accept, linked booking, slots/card intents and re-price (`estimateDataCarriesAreaAddOns` / `estimateAreaAddOnsGated` in `v1-legacy-mapper.js`; see `docs/gates-and-env.md`). Add-on lines never count toward the WaveGuard tier.
 
@@ -264,7 +268,7 @@ Palm injection pricing requires explicit `treatmentType` and positive integer `p
 
 **Live V1 baseline (default when `GATE_PALM_PRICING_V2` is unset):**
 - **Minimum per visit:** $75 (`annual = max(rawPerVisit, 75) x appsPerYear`). Palm services are not WaveGuard tier qualifiers and are excluded from percentage discounts. Gold+ members get a capped $10/palm/year flat credit after gross annual pricing is calculated.
-- **Treatments:** Palm Nutrition ($35/palm, 1x or 2x/yr), Preventive Palm Insecticide ($45/$55/$75, 2x/yr), Palm Fungal Treatment (quote-based, `PHOSPHO-Jet` or `Propizol`), Lethal Bronzing Preventive OTC ($125+/palm/app, 4x/yr, 24-month minimum), Tree-Age G-4 (DBH <=10 $65, <=15 $85, <=20 $110, >20 custom, 24-month interval). Nutrition + Insecticide `combo` is retired on new quotes (preserved only on legacy replay).
+- **Treatments:** Palm Nutrition ($35/palm, 1x or 2x/yr), Preventive Palm Insecticide ($45/$55/$75, 1x/yr per the IMA-jet label), Palm Fungal Treatment (quote-based, `PHOSPHO-Jet` or `Propizol`), Lethal Bronzing Preventive OTC ($125+/palm/app, 4x/yr, 24-month minimum), Tree-Age G-4 (DBH <=10 $65, <=15 $85, <=20 $110, >20 custom, 1x/yr; a saved 24-month quote replays as sold). Nutrition + Insecticide `combo` is retired on new quotes (preserved only on legacy replay).
 
 **Gated V2 rules (`GATE_PALM_PRICING_V2=true`, owner flips):**
 - Retires trunk `nutrition` on fresh quotes (saved pre-V2 nutrition quotes replay cleanly via `palmPricingV2` / `palmLegacyNutritionReplay`).
@@ -315,13 +319,15 @@ anchor at their top edge. The terminal ACRE anchor location is derived by
 - **Advance compatibility default:** $13.16/station, $5.25 labor/material, $0.75 misc
 - **Trelona config fallback:** $24/station, same labor/misc. Fresh quotes may use an approved catalog-linked cost, and saved estimates may replay a stamped pricing snapshot.
 
+**New home quotes sell the yearly plan** (`annual_monitoring`, `new-termite-bait-offer.js`, #10857): a one-time setup per station, one yearly fee and one yearly inspection. The install and quarterly prices here still price saved quotes, and a new quote only when the office names the quarterly plan. Business bait has its own pricer.
+
 **Quarterly monitoring:** the legacy Basic/Premier price distinction is
 retired. The code-default monthly equivalent is
 `$19 + $5 × max(0, ceil(stations / 5) − 2)` (≤10 stations $19; 11–15 $24;
 16–20 $29; 21–25 $34; and so on). The customer-facing amount is displayed
 and billed per quarterly application: monthly equivalent × 12 ÷ 4.
 
-The gated annual protection plan is a distinct model. See
+The gated annual protection plan (`annual_protection`) is a third model. See
 [`docs/TERMITE-PRICING.md`](../../../docs/TERMITE-PRICING.md); do not infer
 that its gate is enabled from the presence of engine support.
 
@@ -507,6 +513,8 @@ Required inputs: positive integer `rooms`, `method`, `severity` (`light`, `moder
 
 Heat and hybrid require `equipment` (`INHOUSE` or `SUBCONTRACT`) and `heatScope` (`ROOMS_ONLY` or `WHOLE_HOME`). Subcontract heat requires positive `subcontractCost`.
 
+**Prices of 2026-12-28 (new quotes only, `BED_BUG.newPrices`, code constants, estimate stamp `legacyBedBugPrices1228`):** our own heat is priced by the sq ft heated (`heatAreaSqFt`; whole-home heat falls back to the home's size): up to 200 $1,295, 300 $1,395, 400 $1,495, 500 $1,595, 600 $1,695; over 600, or no size entered, is a custom quote. Hybrid is that price + $250. The home-size modifier does not apply to it; the other modifiers do. The first chemical room is the higher of the cost-ratio price and $549, before the modifiers. Heat by a vendor is unchanged (cost x 1.25). Powderpost beetle heat reads the same sizes. Quotes made before keep the room prices below.
+
 Chemical is a 35% cost-ratio model: `price = directCost / 0.35`, which produces roughly 65% gross margin before modifiers. Light chemical infestations include 2 visits; moderate and heavy include 3 visits. Severe infestations require quote/inspection. Since 2026-11-26 (new quotes only, estimate stamp `legacySpecialty1126`) the price is the one-room price (with the modifiers below) plus `BED_BUG.chemical.addedRoomPrice` ($349, flat, no modifier) for each room after the first.
 
 Modifiers apply after base price: footprint, severity, prep, occupancy, stories, then urgency. Since 2026-11-26 (new quotes only, estimate stamp `legacyWholeHomeSizing`) the footprint modifier steps on the home's total living area, not the ground-floor footprint; the story modifier is a separate labor factor and is unchanged. Whole-home heat with no separate heat area uses the same total. Prep refused requires quote/inspection. Poor prep adds a callback-risk warning.
@@ -562,9 +570,9 @@ tiers, bracket tables, or fixed floors as identified below.
 | Pre-slab Termidor | 55% | — | bottle $152.10, 1250 sqft; volume disc 10+ 15% / 5+ 10% |
 | Foam-drill | 55% | none (default floor 0) | cost/margin formula; tiered by treatment points (5/10/15/20) |
 | German roach cleanout (`german_roach`) | fixed | $350 all-in | homes, 2 visits; saved quotes keep their own price and visits; no setup or footprint factor |
-| Bed bug chemical/IPM | 65% gross margin from 35% cost ratio | room 1: cost-ratio price or $400 minimum, with the modifiers; +$349 flat per extra room on that final price (new quotes from 2026-11-26; older quotes: $400 + $250/extra room curve) | 2 visits light; 3 visits moderate/heavy; severe quote |
-| Bed bug heat | — | $1000/$850/$750 by room count | requires equipment and heat scope; post-inspection included |
-| Bed bug hybrid | — | heat base + $175 + $75/room residual add-on | explicit method only; not full heat + full chemical |
+| Bed bug chemical/IPM | 65% gross margin from 35% cost ratio | room 1: cost-ratio price or $400 minimum, with the modifiers; +$349 flat per extra room on that final price (new quotes from 2026-11-26; older quotes: $400 + $250/extra room curve); the room 1 minimum is $549 on new quotes from 2026-12-28 | 2 visits light; 3 visits moderate/heavy; severe quote |
+| Bed bug heat | — | $1,295 to $1,695 by sq ft heated, up to 600 (quotes before 2026-12-28: $1000/$850/$750 by room count) | requires equipment and heat scope; post-inspection included |
+| Bed bug hybrid | — | heat + $250 (quotes before 2026-12-28: heat base + $175 + $75/room) | explicit method only; not full heat + full chemical |
 | Flea initial | — | floor $185 (base $225) | follow-up floor $95 |
 | Wasp / hornet / yellow jacket | — | tiered $150/$275/$435/$775 (level 2 was $250 before 2026-11-26) | free with recurring pest (tier-1 paper wasp / mud dauber only) |
 | Rodent exclusion V2 | fixed item/bracket model | $195 point-only; $295 with linear mesh | mesh points, bird boxes, and linear feet from `RODENT.exclusionV2`; new spot repairs charge $175 a spot with `GATE_SEAL_SPOT_PRICE_175` on (`seal-spot-price.js`; two-story or tile roof spots keep their higher rate, whole-home seals keep $75 / $150); $75 inspection subject to waiver rules |
@@ -593,8 +601,7 @@ the quoted base amount with no surcharge.
 
 ## TODOs in the engine (for v4.4 documentation)
 
-`constants.js` flags several policy values as deserving written rationale:
+`constants.js` flags these policy values as deserving written rationale. What is written so far is in [`docs/pricing/POLICY.md`](../../../docs/pricing/POLICY.md):
 - MARGIN_FLOOR 35% threshold justification
 - URGENCY multiplier values (why 1.25/1.50/2.00)
 - PEST base/floor anchor (market analysis vs historical)
-- ONE_TIME pest multiplier (2.2× off quarterly) + floor rationale

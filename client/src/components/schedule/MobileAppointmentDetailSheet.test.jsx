@@ -448,13 +448,13 @@ describe('mobile access to appointment availability', () => {
     }
   });
 
-  it('puts the words on the report and texts nobody unless Text customer is ticked', async () => {
+  it('puts the words on the report and texts nobody unless Text customer is on', async () => {
     const fetchMock = noTreatmentFetch();
     vi.stubGlobal('fetch', fetchMock);
     const onDone = vi.fn();
     try {
       openNoTreatment('The lawn needs plugs before treatments will help.\n\nOur website: https://wavespestcontrol.com', onDone, { text: false });
-      expect(screen.getByLabelText('Text customer').checked).toBe(false);
+      expect(screen.getByLabelText('Text customer').getAttribute('aria-checked')).toBe('false');
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
       await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
       // A link belongs to a text, never to the report.
@@ -841,5 +841,26 @@ describe('Customer row navigation', () => {
     const sheet = screen.getByTestId('mobile-customer-detail-sheet');
     expect(sheet.getAttribute('data-customer-id')).toBe('9');
     expect(sheet.getAttribute('data-focus-service-id')).toBe('55');
+  });
+});
+
+describe('finishing a visit under a "Leave now" alert', () => {
+  const finishing = () => ['Complete service', 'Review & checkout'].filter((name) => screen.queryByRole('button', { name }));
+  const show = (arrivalAlert, beforeLeaving) => render(
+    <MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed', estimatedPrice: 117 }} arrivalAlert={arrivalAlert} beforeLeaving={beforeLeaving} onClose={() => {}} onCompleteService={() => {}} onReviewCheckout={() => {}} />,
+  );
+  const alert = { title: 'Leave now', when: 'Arrive by 2:00 PM', onDismissAlert: () => {} };
+  afterEach(cleanup);
+
+  it('waits before leaving, and is back once the alert is dismissed', () => {
+    const { rerender } = show(alert, true);
+    expect(finishing()).toEqual([]);
+    rerender(<MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed', estimatedPrice: 117 }} onClose={() => {}} onCompleteService={() => {}} onReviewCheckout={() => {}} />);
+    expect(finishing()).toEqual(['Complete service', 'Review & checkout']);
+  });
+
+  it('stays under an alert whose window has passed', () => {
+    show({ ...alert, title: 'Arrival window passed' }, false);
+    expect(finishing()).toEqual(['Complete service', 'Review & checkout']);
   });
 });

@@ -41,6 +41,26 @@ const db = require('../models/db');
     expect(await executeLeadsTool('query_leads', { search: MARK, limit: 100 })).toMatchObject({ total: 45, returned_count: 45, has_more: false });
   });
 
+  test('why leads were lost: declined and unanswered estimates, people who went quiet, and the competitors named', async () => {
+    const ask = () => executeLeadsTool('get_lost_analysis', { days: 90 });
+    const countOf = (answer, reason) => answer.reasons.find((r) => r.reason === reason)?.count || 0;
+    const before = await ask();
+    expect(before.error).toBeUndefined();
+    const lead = (i, status, fields) => ({ id: randomUUID(), first_name: MARK, last_name: String(i), phone: `+1202555020${i}`, status, first_contact_at: daysAgo(9), ...fields });
+    await trx('leads').insert([
+      lead(1, 'lost', { lost_reason: 'price' }), lead(2, 'lost', { lost_reason: 'competitor', lost_to_competitor: MARK }),
+      lead(3, 'unresponsive', { lost_reason: 'no_response' }), lead(4, 'contacted'),
+    ]);
+    await trx('estimates').insert({
+      id: randomUUID(), token: randomUUID(), customer_name: MARK, status: 'expired', disposition: 'expired_viewed',
+      created_at: daysAgo(20), sent_at: daysAgo(20), viewed_at: daysAgo(19), expires_at: daysAgo(5),
+    });
+    const after = await ask();
+    expect(after.total_lost).toBe(before.total_lost + 4);
+    for (const reason of ['price', 'competitor', 'no_response', 'expired_viewed']) expect(countOf(after, reason)).toBe(countOf(before, reason) + 1);
+    expect(after.competitors_named).toContain(MARK);
+  });
+
   test('emails', async () => {
     await trx('emails').insert(many(25, (i) => ({ id: randomUUID(), gmail_id: `${MARK}-${i}`, gmail_thread_id: `${MARK}-${i}`, to_address: 'b@example.com', from_address: 'a@example.com', subject: MARK, received_at: daysAgo(1) })));
     expect(await executeEmailTool('search_emails', { search: MARK })).toMatchObject({ total: 25, returned_count: 20, has_more: true, days_searched: 30 });

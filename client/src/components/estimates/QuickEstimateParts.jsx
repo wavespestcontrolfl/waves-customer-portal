@@ -5,7 +5,7 @@ import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import { WavesFace } from '../WavesIcons';
 import AskBarTools from '../admin/AskBarTools';
 import DictationButton from '../tech/DictationButton';
-import { Button, Card, Checkbox, Input, SearchInput, Tab, TabList, Tabs, cn } from '../ui';
+import { Button, Card, Input, SearchInput, Switch, Tab, TabList, Tabs, cn } from '../ui';
 import { lawnSizeText } from '../../lib/savedPropertyFacts';
 import { SERVICE_GROUPS } from '../../lib/estimateServiceCatalog';
 import { searchServices } from '../../lib/estimateSpeech';
@@ -94,7 +94,7 @@ function ServiceTicks({ rows, onList, onService }) {
       {rows.map(({ key, name }) => (
         <label key={key} className="flex min-h-14 w-full cursor-pointer items-center gap-3 px-4 py-3 text-16 font-medium text-ink-primary hover:bg-[var(--surface-hover)]">
           <span className="min-w-0 flex-1">{name}</span>
-          <Checkbox checked={onList.has(key)} onChange={() => onService(key)} />
+          <Switch aria-label={name} checked={onList.has(key)} onChange={() => onService(key)} />
         </label>
       ))}
     </div>
@@ -102,7 +102,7 @@ function ServiceTicks({ rows, onList, onService }) {
 }
 
 // Every service we offer, A to Z inside its group; the groups are a row to swipe. Typing searches all of them, and the
-// discounts. What is on the estimate is ticked, and a tap takes it off.
+// discounts. What is on the estimate is switched on, and a tap takes it off.
 export function ServiceList({ text, services, onList, discounts, onService, onDiscount }) {
   const [group, setGroup] = useState('Pest');
   if (!text.trim()) {
@@ -122,6 +122,19 @@ export function ServiceList({ text, services, onList, discounts, onService, onDi
       {found.length > 0 && <ServiceTicks rows={found.map((service) => ({ key: service.key, name: service.label }))} onList={onList} onService={onService} />}
       {deals.map(({ row }) => <DiscountPick key={row.discount_key} row={row} onDiscount={onDiscount} />)}
     </Card>
+  );
+}
+
+// A customer or lead in the search: name and phone on one line, the address on the next.
+export function PersonPick({ name, phone, facts, onPick }) {
+  return (
+    <button type="button" className="block min-h-12 w-full px-4 py-1.5 text-left hover:bg-[var(--surface-hover)] u-focus-ring" onClick={onPick}>
+      <span className="flex items-baseline justify-between gap-3">
+        <span className="min-w-0 truncate text-16 font-medium text-ink-primary">{name}</span>
+        {phone && <span className="u-nums shrink-0 whitespace-nowrap text-14 text-ink-secondary">{phone}</span>}
+      </span>
+      {facts && <span className="block truncate text-14 text-ink-secondary">{facts}</span>}
+    </button>
   );
 }
 

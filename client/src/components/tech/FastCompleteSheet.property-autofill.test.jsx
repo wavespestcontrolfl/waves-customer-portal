@@ -117,37 +117,20 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
   });
 
-  test('new feet around the home move the planned gallons and leave the tapped ones', async () => {
-    const svc = { id: 'svc-feet', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest', reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed' };
-    render(<FastCompleteSheet service={svc} request={mockSheetRequest({ service: svc, dosageHints: { linearFtPerimeter: 240 } })} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' });
-    typeGallons('LESCO Crosscheck Plus', '6');
-    fireEvent.change(screen.getByLabelText('Feet around home (estimate)'), { target: { value: '400' } });
-    expect(screen.getByRole('button', { name: 'Taurus SC — 1¼ gal · 0.5 fl oz' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'LESCO Crosscheck Plus — 6 gal · 3.75 fl oz' })).toBeTruthy();
-    shownFeetByStop.clear();
-    pickedFeetByStop.clear();
-  });
-
-  test('a tap on a spray\'s amount opens its box; what is typed stands when the feet change, until gallons are tapped', async () => {
+  test('an amount typed on a spray works out its gallons, and stands until gallons are tapped', async () => {
     const svc = { id: 'svc-typed', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest', reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed' };
     const base = mockSheetRequest({ service: svc, dosageHints: { linearFtPerimeter: 240 } });
     render(<FastCompleteSheet service={svc} request={base} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' });
-    expect(within(productLine('Taurus SC')).queryByLabelText('How much?')).toBeNull();
-    fireEvent.click(within(productLine('Taurus SC')).getByRole('button', { name: 'Change amount' }));
-    const box = within(productLine('Taurus SC')).getByLabelText('How much?');
-    expect(document.activeElement).toBe(box);
-    fireEvent.change(box, { target: { value: '0.45' } });
-    fireEvent.change(screen.getByLabelText('Feet around home (estimate)'), { target: { value: '400' } });
-    expect(screen.getByRole('button', { name: 'Taurus SC — 0.45 fl oz' })).toBeTruthy();
+    fireEvent.change(within(productLine('Taurus SC')).getByLabelText('How much?'), { target: { value: '0.6' } });
+    expect(screen.getByRole('button', { name: 'Taurus SC — 1½ gal · 0.6 fl oz' })).toBeTruthy();
     tapGallons('Taurus SC', '2');
     expect(screen.getByRole('button', { name: 'Taurus SC — 2 gal · 0.8 fl oz' })).toBeTruthy();
     shownFeetByStop.clear();
     pickedFeetByStop.clear();
   });
 
-  test('a re-service records the amount typed on a spray, with no gallons and no made-up rate', async () => {
+  test('a re-service records the amount typed on a spray at the strength its line shows, with no gallons (owner 2026-12-30)', async () => {
     const svc = { id: 'svc-typed-re', customerName: 'Pat Jones', serviceType: 'Pest Re-Service', serviceKey: 'pest_re_service', reportFlow: false, laneFlow: false, typedFlow: false, status: 'confirmed', isCallback: true };
     let sent = null;
     const base = mockSheetRequest({ service: svc, dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' } });
@@ -156,6 +139,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     await screen.findByRole('button', { name: 'Taurus SC — How much?' });
     fireEvent.click(within(productLine('Taurus SC')).getByRole('button', { name: 'Change amount' }));
     fireEvent.change(within(productLine('Taurus SC')).getByLabelText('How much?'), { target: { value: '0.45' } });
+    expect(within(productLine('Taurus SC')).getByText(/0\.4 fl oz per gallon/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
@@ -164,7 +148,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     await vi.waitFor(() => expect(sent).toBeTruthy());
     expect(sent.products.map((p) => [p.productId, p.totalAmount, p.amountUnit])).toEqual([['tau', 0.45, 'fl_oz']]);
     expect(sent.products[0]).not.toHaveProperty('sprayedGallons');
-    expect(sent.products[0].rate ?? null).toBeNull();
+    expect(sent.products[0]).toMatchObject({ rate: 0.4, rateUnit: 'fl_oz/gal' });
   });
 
   test('General Pest perimeter_spray preserves fl_oz/gal rate unit on Taurus SC through warning check and submission', async () => {
@@ -220,7 +204,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     });
   });
 
-  test('General Pest with unknown home size says so once and respects Taurus 4x/yr cap', async () => {
+  test('General Pest with unknown home size asks no feet, opens on the usual amounts and respects Taurus 4x/yr cap', async () => {
     const svc = {
       id: 'svc-gp-unk', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',
       reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed',
@@ -233,8 +217,9 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect(await screen.findByText('Linear feet missing')).toBeTruthy();
-    expect(screen.getByText(/Skip Taurus: yearly label limit reached/)).toBeTruthy();
+    expect(await screen.findByText(/Skip Taurus: yearly label limit reached/)).toBeTruthy();
+    expect(screen.queryByText('Linear feet missing')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Feet around the home' })).toBeNull();
 
     // Its Crosscheck and surfactant stay; the capped Taurus is not on the sheet.
     expect(screen.queryByRole('group', { name: 'Taurus SC' })).toBeNull();

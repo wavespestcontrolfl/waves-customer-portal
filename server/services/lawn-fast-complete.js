@@ -562,8 +562,9 @@ function programRateFor(item, programRows) {
   if (row.gates?.concentration) {
     const concentrationPct = parseConcentrationPct(row.gates.concentration);
     if (concentrationPct == null) return water;
-    const carrierGalPer1000 = Number(row.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : 2;
-    return { concentrationPct, carrierGalPer1000 };
+    // Nobody's rate: the usual water, which says nothing of how far the gallons went (`carrierAssumed`).
+    if (!(Number(row.carrierGalPer1000) > 0)) return { concentrationPct, carrierGalPer1000: 2, carrierAssumed: true };
+    return { concentrationPct, carrierGalPer1000: Number(row.carrierGalPer1000) };
   }
   // The plan's own spot rate first: it carries Tetrino's raised rate, the stored row does not.
   const rate = Number(item.spot?.ratePer1000 || row.ratePer1000);
@@ -898,12 +899,14 @@ async function loadPlan(svc, knex, tetrinoScout) {
   // Only May's row waits for the scouting record (tetrinoDecision); the backup row of another month has no scouting block.
   const tetrinoLine = [...withProduct(plan?.mixCalculator?.items), ...withProduct(plan?.mixCalculator?.conditionalOptions)]
     .find((item) => item.product?.name === TETRINO_NAME && item.tetrinoDecision);
+  const defaults = plan?.completionDefaults || {};
   return {
     plan,
     // The plan's own eligibility for this visit: the rule behind the items and the add-ons.
-    eligible: plan?.completionDefaults?.eligible === true,
-    items: withProduct(plan?.completionDefaults?.items),
-    addOns: withProduct(plan?.completionDefaults?.addOns),
+    eligible: defaults.eligible === true,
+    items: withProduct(defaults.items),
+    addOns: withProduct(defaults.addOns),
+    monthLines: withProduct(defaults.monthLines),
     tetrinoScout: tetrinoLine ? {
       offered: true,
       decision,
@@ -984,6 +987,18 @@ async function sheetPlanned({ plan, items, addOns }, knex) {
   };
 }
 
+// A recurring lawn with no WaveGuard tier has no program for its sheet to start with, and its month's own products still come first in the
+// tabs (owner 2026-12-29), less what is never put first on any lawn: a take-all fungicide, which is for mapped areas only, and a Group 11 row
+// this lawn is held from (`takeAllMapped`: fungicideHolds). `{ monthProductIds }`, or `{}`.
+function monthOrderOf({ plan, monthLines }, { takeAllMapped }) {
+  if (!monthLines.length) return {};
+  const guide = require('./lawn-treatment-guide');
+  const rows = require('./waveguard-plan-engine').v13ProtocolRows(plan?.protocol?.structured);
+  const candidates = monthLines.map((raw) => ({ raw, item: { line: raw.raw } }));
+  const notFirst = [...guide.takeAllAddOns(candidates, rows), ...guide.group11HeldAddOns(candidates, rows, { takeAllMapped })];
+  return { monthProductIds: candidates.filter((candidate) => !notFirst.includes(candidate)).map(({ raw }) => raw.product.id) };
+}
+
 /**
  * The visit's planned products with each one's watering rule: `{ source, items,
  * unavailable }`. Only a recurring program appointment has a plan: with the
@@ -1025,6 +1040,7 @@ async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoSc
       // substitute, the plan's mix and method), offered as one-tap add-ons, with
       // the protocol's own words for when they go down and the plan's gate notes.
       addOns: sheet.addOns,
+      ...monthOrderOf(loaded, holds),
       ...(loaded.tetrinoScout ? { tetrinoScout: loaded.tetrinoScout } : {}),
       ...weed,
       ...chinch,
@@ -1158,7 +1174,8 @@ async function grassProductWarningsKey(svc, knex, profile = null) {
 // has no UI for, so a visit that OFFERS it (decided from the visit's step eligibility, whatever the
 // completion defaults say) takes the full form. A read error while checking it fails CLOSED to the
 // full form (where the warning and the account check live), never an eligible quick sheet.
-async function fullFormOutcome(knex, svc, reason) {
+async function fullFormOutcome(knex, svc, reason, finished) {
+  if (finished && reason !== 'profile_unavailable') return null;
   if (reason) return { reason };
   const mixOffered = await bermudaRemoval.stepOffered(knex, svc.id).catch((err) => {
     logger.warn(`[lawn-fast] bermuda eligibility unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
@@ -1206,7 +1223,8 @@ function loadHasPriorTreatmentZone(svc, knex) {
 
 const onSiteAtOf = (svc) => svc?.actual_start_time || svc?.arrived_at || svc?.check_in_time || null;
 
-async function buildLawnFastContext(serviceId, { knex = db, technicianId = null, sodAware, tetrinoScout, confirmedChinchNymphs } = {}) {
+// `finished`: the products of a visit already finished (visit-late-products.js), so nothing about finishing it holds the sheet back.
+async function buildLawnFastContext(serviceId, { knex = db, technicianId = null, sodAware, tetrinoScout, confirmedChinchNymphs, finished } = {}) {
   const base = await resolveLawnFastEligibility(serviceId, knex);
   if (!base.ok) return { ok: false, reason: base.reason };
   const { svc, profile, reason, visitType, readFailures } = base;
@@ -1215,7 +1233,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
   const service = { ...recapServiceIdentity(svc, profile), technicianId: svc.technician_id ?? null };
   // Why this visit takes the full form, if it does: the eligibility's own reason, or the bermuda
   // removal mix (fullFormOutcome).
-  const fullForm = await fullFormOutcome(knex, svc, reason);
+  const fullForm = await fullFormOutcome(knex, svc, reason, finished);
   if (fullForm) return { ok: true, eligible: false, ...fullForm, visitType, service };
 
   const { assessmentRow, assessmentReadFailed, assessmentUnusable } = await loadAssessmentState(svc, knex, readFailures);

@@ -8,6 +8,7 @@
 //     not arm it.
 // Synthetic customers only; every row this suite writes is removed afterwards.
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const knex = require('knex');
 
 let mockDatabase;
@@ -69,7 +70,7 @@ postgres('customer-level reminders leave every member row with what was delivere
   async function customer() {
     const id = randomUUID();
     created.customers.add(id);
-    await mockDatabase('customers').insert({ id, first_name: 'Synthetic', last_name: 'Member', phone: `+1999570${String(Math.floor(Math.random() * 9000) + 1000)}` });
+    await mockDatabase('customers').insert({ id, first_name: 'Synthetic', last_name: 'Member', phone: testPhone() });
     return id;
   }
   // An open invoice; with `seq`, its per-invoice row ({ status, step, ... }), else none at all.

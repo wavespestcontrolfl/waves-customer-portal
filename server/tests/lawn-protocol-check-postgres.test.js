@@ -57,6 +57,17 @@ describe('one product against the protocol', () => {
     expect(used(1, { product_name: 'Sample Nonionic Surfactant', planned_rate_per_1000: null }, { planRate: null })).toEqual({ fine: true }); // on the protocol, with no rate
   });
 
+  test('square feet worked out from the amount always come to the planned rate, so that is no proof of it; a rate off on them still is', () => {
+    expect(used(30, {}, { areaEstimated: true })).toEqual({});
+    expect(used(50, {}, { areaEstimated: true }).problem).toEqual(OFF); // held to the lawn's own size
+  });
+
+  test('an area the technician left unknown is not the whole lawn, whatever went down', () => {
+    const unknown = { areaValue: null, applicationMethod: 'broadcast_spray' };
+    expect(used(9, { treated_sqft: 10000 }, unknown).problem).toEqual(OFF);
+    expect(used(9, { treated_sqft: 10000 }, { ...unknown, areaUnknown: true })).toEqual({});
+  });
+
   test('what cannot be compared is not called fine', () => {
     expect(used(30, { actual_amount_unit: 'lb' })).toEqual({});
     expect(used(30, { actual_rate_per_1000: null }, { areaUnit: 'gal' })).toEqual({});

@@ -231,7 +231,7 @@ function classifyReceiptLegs(smsResult, emailResult) {
 const LICENSE_CATEGORY_ALIASES = {
   ghp: 'ghp', generalhouseholdpest: 'ghp', generalhouseholdpestcontrol: 'ghp', householdpest: 'ghp',
   lo: 'lo', lawnornamental: 'lo', lawnandornamental: 'lo', lawnornamentalpest: 'lo',
-  termite: 'termite', wdo: 'termite', termiteandotherwdo: 'termite', termiteotherwdo: 'termite', termiteandotherwooddestroyingorganisms: 'termite',
+  termite: 'termite', wdo: 'termite', termitewdo: 'termite', termiteandotherwdo: 'termite', termiteotherwdo: 'termite', termiteandotherwooddestroyingorganisms: 'termite',
 };
 function canonicalLicenseCategory(value) {
   const key = String(value || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '').replace(/^lawnand/, 'lawn').replace(/^lawnornamental$/, 'lawnornamental');

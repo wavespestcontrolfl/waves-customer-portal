@@ -47,6 +47,7 @@
 // customer to the office, so a missed limit costs less than a wrong refusal.
 
 const { gateEnvValue, rescheduleCapAllLive } = require('../../config/feature-gates');
+const logger = require('../logger');
 const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 const { intervalDaysForPattern, normalizeRecurringPattern } = require('../recurring-appointment-seeder');
 const { LAWN_ROUNDS_9, roundOf } = require('../lawn-rounds');
@@ -238,6 +239,11 @@ function moveCapAllEnabled() {
   return rescheduleCapAllLive();
 }
 
+// Every limit here lets the move through when its history cannot be read. That is deliberate, but it must show in the log.
+function logUnreadable(check, svc, err) {
+  logger.warn(`[customer-move-limits] ${check} not applied to visit ${svc.id}, history unreadable: ${err.message}`);
+}
+
 // The customer's slot-changing picks of this visit made at or after `since`.
 // `database` may be the commit's own transaction, so the count is read under
 // the visit's row lock. Throws on an unreadable history; callers fail open.
@@ -259,7 +265,8 @@ async function dayCapReached(svc, { database, now = new Date() } = {}) {
   try {
     const since = parseETDateTime(`${etDateString(now)}T00:00`);
     return (await savepointRead(database, (dbh) => customerMovesSinceTime(svc, { database: dbh, since }))).length >= DAY_MOVE_CAP;
-  } catch {
+  } catch (err) {
+    logUnreadable('daily move cap', svc, err);
     return false;
   }
 }
@@ -273,7 +280,8 @@ async function repeatMoveInWindow(svc, { database, now = new Date() } = {}) {
   try {
     const since = new Date(now.getTime() - CORRECTION_MINUTES * 60 * 1000);
     return (await savepointRead(database, (dbh) => customerMovesSinceTime(svc, { database: dbh, since }))).length >= 2;
-  } catch {
+  } catch (err) {
+    logUnreadable('repeat-move check', svc, err);
     return false;
   }
 }
@@ -313,7 +321,8 @@ async function loadMoveLimit(svc, { database, missed = false, now = new Date() }
       }
       return { dueDate, lastDate, firstVisitBlocked };
     });
-  } catch {
+  } catch (err) {
+    logUnreadable('move limit', svc, err);
     return null;
   }
 }

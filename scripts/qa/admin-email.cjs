@@ -163,7 +163,8 @@ async function main() {
         await picker.getByRole('button', { name: /^Open Flea treatment/ }).click();
         await picker.getByRole('textbox', { name: 'Search customer' }).fill('Guide Fixture');
         await picker.getByRole('button', { name: /Guide Fixture/ }).click();
-        assert.equal(await picker.getByRole('radio', { name: 'Email and text', exact: true }).isChecked(), true);
+        assert.equal(await picker.getByRole('switch', { name: 'Email', exact: true }).isChecked(), true);
+        assert.equal(await picker.getByRole('switch', { name: 'Text message', exact: true }).isChecked(), true);
         await shot(sms, `quick-links-prep-${width}`);
         assert.equal(report.requests.filter((request) => request.path === '/admin/communications/send-prep').length, before);
         await picker.getByRole('button', { name: 'Send email and text', exact: true }).click();
@@ -194,7 +195,8 @@ async function main() {
         await picker.getByRole('button', { name: /^Sprinkler timer guide/ }).click();
         assert.equal(await picker.getByRole('textbox', { name: 'Search customer' }).inputValue(), guideCustomer.email);
         await picker.getByRole('button', { name: /Guide Fixture/ }).click();
-        assert.equal(await picker.getByRole('radio', { name: 'Email only', exact: true }).isChecked(), true);
+        assert.equal(await picker.getByRole('switch', { name: 'Email', exact: true }).isChecked(), true);
+        assert.equal(await picker.getByRole('switch', { name: 'Text message', exact: true }).isChecked(), false);
         await shot(email, `quick-links-email-guide-${width}`);
         await picker.getByRole('button', { name: 'Send by email', exact: true }).click();
         await picker.getByText('Synthetic guide delivered by email.', { exact: true }).waitFor();

@@ -3,6 +3,7 @@
  * naming an isolated waves_ib_platform_* database (CI: waves_test).
  */
 const crypto = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const mockModel = jest.fn();
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -59,7 +60,7 @@ suite('several confirm cards in one answer (scripted model)', () => {
       const id = crypto.randomUUID();
       customers.push(id);
       await db('customers').insert({ id, first_name: 'MultiCard', last_name: `Fixture${i}${id.slice(0, 6)}`,
-        phone: `+155503${Math.floor(Math.random() * 100000).toString().padStart(5, '0')}`, address_line1: `${300 + i} Example Street`, city: 'Bradenton', state: 'FL', zip: '34202',
+        phone: testPhone(), address_line1: `${300 + i} Example Street`, city: 'Bradenton', state: 'FL', zip: '34202',
         crm_notes: `Original note ${i}` });
     }
     ownerToken = require('jsonwebtoken').sign({ type: 'access', tokenVersion: 1, technicianId: owner }, process.env.JWT_SECRET, { expiresIn: '1h' });

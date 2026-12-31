@@ -55,8 +55,13 @@ const BELL_BANNER_KINDS = Object.freeze({
   // A customer accepted an estimate online (routes/estimate-public.js, owner 2026-12-24): good news keeps until morning,
   // when its own banner goes out.
   estimate_accepted: Object.freeze({ nightQuiet: true, nextMorning: true }),
+  // Bids with no decision (bid-desk/undecided-alert.js): one a day for all of them, rung in office hours.
+  bids_undecided: Object.freeze({ nightQuiet: true }),
   // A chargeback opened (routes/stripe-webhook.js, owner 2026-12-24): days to answer it, so no banner at night.
   dispute_opened: Object.freeze({ nightQuiet: true, nextMorning: true }),
+  // Something of ours that touches customers, money or the schedule broke (broken-work-alert.js, owner 2026-12-30).
+  // Its check runs 7:05 AM to 10:05 PM, so what breaks late waits for morning.
+  broken_work: Object.freeze({ nightQuiet: true, nextMorning: true }),
   // What a technician's own phone would have said (tech-alerts.js, owner 2026-12-26): at the hour it happens, as it was.
   tech_alert_office: Object.freeze({ nightQuiet: true }),
 });

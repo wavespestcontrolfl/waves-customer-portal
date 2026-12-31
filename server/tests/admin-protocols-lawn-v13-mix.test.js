@@ -472,11 +472,9 @@ describe('the city hold on the tank sheet', () => {
   });
 });
 
-test('July is the scout visit on the tank sheet: no whole-lawn product, the inspection line, and no 0-0-50 anywhere (20261007189000)', async () => {
+test('July is a spreader visit on the tank sheet: one whole-lawn line, the 0-0-50 at 1.0 lb (20261230223000)', async () => {
   const body = await lawnMix({ month: '7' });
-  expect(JSON.stringify(body)).not.toMatch(/0-0-50|[Pp]otash/);
-  expect(body.items.filter((item) => item.role === 'base' && item.product)).toEqual([]);
-  expect(body.items.some((item) => item.role === 'base' && /^Scout visit/.test(item.raw))).toBe(true);
+  expect(body.items.filter((item) => item.role === 'base').map((item) => item.raw)).toEqual(['LESCO Elite 0-0-50 AM 18% S SOP Turfgrass Granular Fertilizer — 1.0 lb per 1,000 sq ft (0.5 lb K2O), spreader']);
 });
 
 // A visit on a 9x rounds series (recurring_pattern lawn_rounds_9) takes the step of its ROUND whatever calendar month the client sends

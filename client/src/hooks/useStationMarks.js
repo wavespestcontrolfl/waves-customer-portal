@@ -1,9 +1,10 @@
 // The tech's marks on the stations (what the note named, what they tapped) and
 // the typed counts they give (lib/station-checks.js), for one visit.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   EMPTY_STATION_MARKS, checkedStatuses, checkEveryStation, flagStationMark, mergeHeardStationExceptions, stationAutoCounts, tapInspectedStation, tapStationMark,
 } from '../lib/station-checks';
+import { useDraftState } from './useSheetDraft';
 
 // The stations a visit counts: an install's planned ones only when the visit is completed, which is what installs them.
 const countedIds = (registry, visitOutcome) => (registry.planned && visitOutcome !== 'completed' ? [] : pinnedIds(registry));
@@ -11,7 +12,7 @@ const pinnedIds = (registry) => registry.stations.filter((station) => station.pi
 
 export default function useStationMarks({ program, registry, registryRef, visitOutcome = 'completed' }) {
   const inspectionOnly = visitOutcome === 'inspection_only';
-  const [marks, setMarks] = useState(EMPTY_STATION_MARKS);
+  const [marks, setMarks] = useDraftState(program && `stationMarks:${program}`, EMPTY_STATION_MARKS);
   const marksRef = useRef(marks);
   marksRef.current = marks;
   const commit = useCallback((next) => {

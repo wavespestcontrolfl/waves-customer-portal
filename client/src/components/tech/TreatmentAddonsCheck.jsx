@@ -1,7 +1,8 @@
 // client/src/components/tech/TreatmentAddonsCheck.jsx
 // Combined-visit treatment add-on confirmation + office-only skip tracking (Same-Driveway PR 1C).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 const NON_TREATMENT_ONE_TIME_ADDON_KEYS = new Set(['waveguard_membership', 'waveguard_initial_setup']);
 const NON_TREATMENT_ADDON_RE = /(termite_bond|\bbond\b|waveguard_membership|waveguard_initial_setup|waveguard\s+(?:membership|initial\s+setup|plan|tier|enrollment|fee)|membership|setup_fee|setup fee|enrollment|onboarding|annual_prepay|^area_addon_|wdo_inspection|assessment|consultation)/i;
@@ -51,7 +52,7 @@ function addonHoldReason(addon, ans) {
 }
 
 export function treatmentAddonsHoldReason(addons, answers, unavailable = false) {
-  if (unavailable) return 'Could not verify additional treatments on this visit — reload before closing';
+  if (unavailable) return 'Could not verify additional treatments on this visit. Reload before closing';
   if (!Array.isArray(addons) || !addons.length) return '';
   for (const addon of addons) {
     const reason = addonHoldReason(addon, answers?.[addonKeyOf(addon)]);
@@ -72,9 +73,14 @@ export function appendTreatmentAddonsToNote(baseNote, addons, answers) {
   return prefix ? `${prefix}\n${doneLines.join(' ')}` : doneLines.join(' ');
 }
 
+// Kept answers for today's add-ons. A nest count comes back only when the visit already has it: opening a sheet never sets a price.
+const addonAnswersFrom = (saved, list) => Object.fromEntries(list
+  .filter((addon) => saved[addonKeyOf(addon)] && (!addon.nests || saved[addonKeyOf(addon)].count === addon.nests.count))
+  .map((addon) => [addonKeyOf(addon), { ...saved[addonKeyOf(addon)], saving: false, saved: undefined, saveError: false }]));
+
 export function useTreatmentAddonsCheck(addons, unavailable = false) {
   const list = Array.isArray(addons) ? addons : [];
-  const [answers, setAnswers] = useState({});
+  const [answers, setAnswers] = useDraftState('addons', {}, (saved) => addonAnswersFrom(saved, list));
   const setAnswer = useCallback((key, patch) => setAnswers((prev) => ({ ...prev, [key]: { ...(prev[key] || {}), ...patch } })), []);
   useEffect(() => {
     for (const addon of list) {
@@ -156,11 +162,11 @@ export function TreatmentAddonsSection({ check, locked = false, onlyWhenHeld = f
   if (!check || (!check.addons.length && !check.unavailable)) return null;
   if (onlyWhenHeld && !check.holdReason('')) return null;
   if (check.unavailable) {
-    return <section className="tech-addon-check" role="alert"><h4 className="tech-addon-check-title">Could not load additional treatments — reload before closing.</h4></section>;
+    return <section className="tech-addon-check" role="alert"><h4 className="tech-addon-check-title">Could not load additional treatments. Reload before closing.</h4></section>;
   }
   return (
     <section className="tech-addon-check" aria-label="Additional treatments on this visit">
-      <h4 className="tech-addon-check-title">Also on this visit — confirm each treatment</h4>
+      <h4 className="tech-addon-check-title">Also on this visit. Confirm each treatment</h4>
       {check.addons.map((addon) => {
         const key = addonKeyOf(addon);
         const ans = check.answers[key] || {};
@@ -170,7 +176,7 @@ export function TreatmentAddonsSection({ check, locked = false, onlyWhenHeld = f
             <div className="tech-addon-check-name">{addon.serviceName}</div>
             <div className="tech-addon-check-pills" role="group" aria-label={`Status for ${addon.serviceName}`}>
               <button type="button" className={`tech-addon-pill${ans.status === 'done' ? ' is-selected' : ''}`} aria-pressed={ans.status === 'done'} disabled={locked} onClick={() => check.setAnswer(key, { status: 'done' })}>Done</button>
-              <button type="button" className={`tech-addon-pill${ans.status === 'not_done' ? ' is-selected' : ''}`} aria-pressed={ans.status === 'not_done'} disabled={locked} onClick={() => check.setAnswer(key, { status: 'not_done' })}>Not done — tell office</button>
+              <button type="button" className={`tech-addon-pill${ans.status === 'not_done' ? ' is-selected' : ''}`} aria-pressed={ans.status === 'not_done'} disabled={locked} onClick={() => check.setAnswer(key, { status: 'not_done' })}>Not done, tell office</button>
             </div>
             {ans.status === 'done' && <input type="text" className="tech-addon-input" aria-label={`Treatment note for ${addon.serviceName}`} placeholder={`Product / work done for ${addon.serviceName} (required)`} value={ans.doneNote || ''} disabled={locked} onChange={(e) => check.setAnswer(key, { doneNote: e.target.value })} />}
             {ans.status === 'not_done' && <input type="text" className="tech-addon-input" aria-label={`Office note for ${addon.serviceName}`} placeholder="Optional note for office (never texted to customer)" value={ans.officeReason || ''} disabled={locked} onChange={(e) => check.setAnswer(key, { officeReason: e.target.value })} />}

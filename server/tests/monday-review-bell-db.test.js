@@ -10,6 +10,7 @@ process.env.GATE_ADMIN_BELL_POLICY = 'true'; // read once, when feature-gates lo
 // This alert is Off since 2026-12-24 (admin-alert-levels.js); the writer's own rules are tested with that lifted.
 jest.mock('../services/admin-alert-levels', () => ({ alertLevel: () => null, LIST_TRIGGERS: new Set() }));
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -62,7 +63,7 @@ maybeDescribe('monday review bell (live Postgres)', () => {
     };
 
     beforeAll(async () => {
-      const [customer] = await db('customers').insert({ first_name: 'Monday', last_name: 'Fixture', phone: `+1555${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}` }).returning('id');
+      const [customer] = await db('customers').insert({ first_name: 'Monday', last_name: 'Fixture', phone: testPhone() }).returning('id');
       customerId = customer.id;
       created.customers.push(customerId);
     });
@@ -92,7 +93,7 @@ maybeDescribe('monday review bell (live Postgres)', () => {
 
   describe('list 4: past-dated visits still open', () => {
     test('counts open visits dated before today, adds up the priced ones, and finds the oldest date', async () => {
-      const [customer] = await db('customers').insert({ first_name: 'Monday', last_name: 'Open', phone: `+1555${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}` }).returning('id');
+      const [customer] = await db('customers').insert({ first_name: 'Monday', last_name: 'Open', phone: testPhone() }).returning('id');
       created.customers.push(customer.id);
       const before = await Review._private.loadOpenPastVisits({ now: NOW });
       const visit = async (status, scheduled_date, estimated_price = null) => {

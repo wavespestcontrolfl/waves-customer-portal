@@ -41,7 +41,7 @@ describe('signStepActions', () => {
 
   it('locks the charge when its result is unknown', () => {
     expect(signStepActions({ ...signed, cardCompletion: { blocked: true, charged: false } }, card)).toEqual([
-      ['card', 'Payment needs verification — do not retry'],
+      ['card', 'Payment needs verification. Do not retry'],
     ]);
   });
 });

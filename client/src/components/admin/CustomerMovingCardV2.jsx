@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AdminLink from "./AdminLink";
 import { Button, Input, buttonStyles, useUiDensity } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
+import { requestReason } from "../../lib/requestReason";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -209,7 +210,7 @@ function ApplyMoveAction({ move, customerId, onDone }) {
     try {
       const res = await adminFetch(`/admin/customers/${encodeURIComponent(customerId)}/moves/${encodeURIComponent(move.id)}/apply-preview`);
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status));
       setPreview(data);
     } catch (e) {
       setNote(e?.message || "Could not read what Apply move would do.");
@@ -229,8 +230,8 @@ function ApplyMoveAction({ move, customerId, onDone }) {
       setPreview(null);
       if (!res.ok) {
         // Part of the move already happened: reload so the card shows what is left.
-        if (data.progress) await onDone(data.error || `HTTP ${res.status}`);
-        else setNote(data.error || `HTTP ${res.status}`);
+        if (data.progress) await onDone(requestReason(data.error, res.status, "POST"));
+        else setNote(requestReason(data.error, res.status, "POST"));
         return;
       }
       await onDone(`Move applied. ${data.summary || ""}`.trim());
@@ -332,7 +333,7 @@ export default function CustomerMovingCardV2({ customerId, onChanged }) {
       const res = await adminFetch(`/admin/customers/${encodeURIComponent(targetId)}/moving-email`, { method: "POST", body: "{}" });
       const data = await res.json().catch(() => ({}));
       if (activeCustomerRef.current !== targetId) return;
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, "POST"));
       setNote(data.sent ? "Moving link emailed." : `Email not sent. ${EMAIL_REASONS[data.reason] || "It could not be sent."}`);
       await load();
     } catch (e) {
@@ -350,7 +351,7 @@ export default function CustomerMovingCardV2({ customerId, onChanged }) {
       const res = await adminFetch(`/admin/customers/${encodeURIComponent(targetId)}/moving-link`, { method: "POST", body: "{}" });
       const data = await res.json().catch(() => ({}));
       if (activeCustomerRef.current !== targetId) return;
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(data.error, res.status, "POST"));
       try {
         await navigator.clipboard.writeText(data.url);
         if (activeCustomerRef.current !== targetId) return;

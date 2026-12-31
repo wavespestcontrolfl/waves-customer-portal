@@ -100,6 +100,25 @@ describeDb('Bid Desk SAM.gov reader (PostgreSQL)', () => {
     await mockPg('bid_opportunities').insert({ source: 'gov_email' });
   });
 
+  test('the files a notice lists are kept by name, a new one is added, and a notice that lists none changes nothing', async () => {
+    const link = (hex) => `https://sam.gov/api/prod/opps/v3/opportunities/resources/files/${hex}/download`;
+    const [one, two] = ['a'.repeat(32), 'b'.repeat(32)];
+    const run = (over) => {
+      const search = fakeFetch([notice('n-f', over)]);
+      const fetchImpl = jest.fn((url, options) => (String(url).includes('/resources/files/')
+        ? Promise.resolve({ headers: new Headers({ location: `https://files.example/x?response-content-disposition=attachment%3B%20filename%3D${String(url).includes(one) ? 'PWS.docx' : 'QA.pdf'}` }) })
+        : search(url, options)));
+      return sam.runSamGovPoll({ now: NOW, fetchImpl, apiKey: 'test-key' }).then(() => fetchImpl.mock.calls.filter(([url]) => String(url).includes('/resources/files/')).length);
+    };
+    const names = async () => (await mockPg('bid_opportunities').where({ external_id: 'n-f' }).first()).source_files.map((file) => file.name);
+    expect(await run({ resourceLinks: [link(one)] })).toBe(1);
+    expect(await names()).toEqual(['PWS.docx']);
+    expect(await run({ resourceLinks: [link(one), link(two)] })).toBe(1);
+    expect(await names()).toEqual(['PWS.docx', 'QA.pdf']);
+    expect(await run({ resourceLinks: null })).toBe(0);
+    expect(await names()).toEqual(['PWS.docx', 'QA.pdf']);
+  });
+
   test('a notice is filed once, rings once, and the cursor moves to yesterday', async () => {
     const fetchImpl = fakeFetch([notice('n-1'), notice('n-2', { placeOfPerformance: { state: { code: 'FL' }, zip: '32202' } })]);
     const first = await sam.runSamGovPoll({ now: NOW, fetchImpl, apiKey: 'test-key' });
@@ -163,7 +182,7 @@ describeDb('Bid Desk SAM.gov reader (PostgreSQL)', () => {
   test('a republished notice refreshes the bid: a new deadline replaces an unconfirmed date and rings an addendum', async () => {
     await sam.runSamGovPoll({ now: NOW, fetchImpl: fakeFetch([notice('n-6')]), apiKey: 'test-key' });
     // A filed deadline arrives confirmed; put it back to unconfirmed, the state this test is about.
-    await mockPg('bid_opportunities').where({ external_id: 'n-6' }).update({ due_confirmed: false });
+    await mockPg('bid_opportunities').where({ external_id: 'n-6' }).update({ due_confirmed: false, reminder_7d_sent_at: NOW, reminder_2d_sent_at: NOW });
     raiseAdminAlert.mockClear();
     const moved = notice('n-6', { title: 'Pest Control Services n-6 (amended)', responseDeadLine: '2026-11-12T14:00:00-05:00' });
     const result = await sam.runSamGovPoll({ now: NOW, fetchImpl: fakeFetch([moved]), apiKey: 'test-key' });
@@ -173,6 +192,8 @@ describeDb('Bid Desk SAM.gov reader (PostgreSQL)', () => {
     expect(new Date(bid.due_at).toISOString()).toBe('2026-11-12T19:00:00.000Z');
     expect(bid.due_confirmed).toBe(false);
     expect(bid.needs_date_confirmation).toBe(true);
+    // Reminders start over for the new date.
+    expect(await mockPg('bid_opportunities').where({ id: bid.id }).first('reminder_7d_sent_at', 'reminder_2d_sent_at')).toEqual({ reminder_7d_sent_at: null, reminder_2d_sent_at: null });
     // A date change rings through the reopening path (SAM.gov can move a deadline away and back).
     expect(raiseAdminAlert).not.toHaveBeenCalled();
     const [, headline, why, opts] = raiseAdminAlertWithReopen.mock.calls[0];

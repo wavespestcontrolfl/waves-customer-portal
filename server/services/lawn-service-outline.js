@@ -1,6 +1,5 @@
 const crypto = require('crypto');
 const {
-  bahiaHasNoProgram,
   isBahiaGrass,
   lawnProtocols,
   lawnV13AnyGrassTrack,
@@ -20,7 +19,7 @@ const { currentRestrictionPolicy } = require('../config/irrigation-restrictions'
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const TEMPLATE_VERSION = 'mvp-1';
 const CONTENT_LIBRARY_VERSION = 'seed-v1';
-const V13_VISUAL_CONTENT_LIBRARY_VERSION = 'lawn-v13-visual-5';
+const V13_VISUAL_CONTENT_LIBRARY_VERSION = 'lawn-v13-visual-6';
 const PRODUCT_REGISTRY_VERSION = 'public-facts-v1';
 const PROTOCOL_VERSION = 'lawn-v4';
 const V13_PROTOCOL_VERSION = 'lawn-v13';
@@ -212,14 +211,14 @@ function normalizeTurfTypeV13(value) {
 }
 
 // The v13 outline: the composer's pick, else the grass the estimate records for its lawn plan,
-// read from the stored shapes the send path's bahia review reads (estimate-bahia-review.js). Never a
+// read from the stored shapes estimate-bahia-review.js lists. Never a
 // guess from the rest of the estimate: a scan of the whole estimate read the bermudaSuppression
 // add-on flag as Bermuda on most St. Augustine estimates, and a note can name a grass the lawn does
 // not have. A pest-only estimate's default grassType is not a lawn plan and is not read.
 function resolveTurfV13({ estimateData = {}, input = {} }) {
   const picked = firstNonEmpty(input.turfType, input.turf_type);
   const source = picked || firstNonEmpty(...estimateLawnGrassValues(estimateData));
-  // With no composer pick, any bahia record is the bahia lawn the send path parks for review.
+  // With no composer pick, any bahia record is a bahia lawn: its outline must not list a product kept off Bahia.
   const recordedBahia = !picked && estimateHasBahiaLawn(estimateData);
   const turfType = recordedBahia ? 'bahia' : (source ? normalizeTurfTypeV13(source) : 'unknown');
   return {
@@ -230,10 +229,10 @@ function resolveTurfV13({ estimateData = {}, input = {} }) {
   };
 }
 
-// v13 files its one program under the three grass keys. A mixed or unknown lawn plans from
-// the shared key, as the plan engine does; bahiagrass has no v13 program and gets none.
+// v13 files its one program under the three grass keys. A bahia, mixed or unknown lawn plans from
+// the shared key, as the plan engine does.
 function v13TrackKey(turfType) {
-  return lawnProtocols()?.[turfType] ? turfType : lawnV13AnyGrassTrack(turfType);
+  return lawnProtocols()?.[turfType] ? turfType : lawnV13AnyGrassTrack();
 }
 
 function resolveJurisdictionId(address) {
@@ -624,8 +623,8 @@ const V13_COPY = Object.freeze({
 
 // The treatment cards: the steps the year chart draws, in its order, plus the report.
 const V13_TREATMENT_CATEGORIES = Object.freeze([
-  { key: 'inspection', reason: 'A full walk at every visit: color, density, weeds, insects, disease, irrigation coverage, and thatch. July visits are inspection and spot treatment only.' },
-  { key: 'feeding', reason: 'Granular, polymer-coated slow-release nitrogen, usually with potassium. Never during the local summer limits on nitrogen and phosphorus.' },
+  { key: 'inspection', reason: 'A full walk at every visit: color, density, weeds, insects, disease, irrigation coverage, and thatch.' },
+  { key: 'feeding', reason: 'Granular, polymer-coated slow-release nitrogen, usually with potassium. During the local summer limits on nitrogen and phosphorus, the July feeding on a 12-visit plan is potassium only.' },
   { key: 'barrier', reason: 'A herbicide barrier at the soil surface that stops weed seeds as they sprout. It needs about 1/2 inch of rain or irrigation within 14 days to activate; your regular watering counts. Never on new sod or thin turf.' },
   { key: 'micros', reason: 'Iron and other micronutrients for color without forcing growth. They carry the lawn through the summer limits on nitrogen.' },
   { key: 'weeds', reason: 'Post-emergent herbicide on existing weeds only, by backpack sprayer, never across the whole lawn.' },
@@ -687,7 +686,6 @@ function v13YearLines(visual) {
 
 const titledLines = (items) => items.map((item) => `${item.title}: ${item.text}`);
 
-const V13_NO_BAHIA_PROGRAM_ERROR = 'Bahiagrass has no lawn program (Celsius and Blindside are not labeled for bahiagrass); the office reviews each bahia lawn before quoting. Pick the grass the lawn has to send an outline.';
 
 function productNeedlesFromVisit(visit) {
   const text = `${visit?.primary || ''}\n${visit?.secondary || ''}`;
@@ -802,14 +800,13 @@ const jurisdictionValidationWarnings = (rule, serviceLine = 'lawn_care') => ['la
   ? ['Confirm the service property\'s city or county before relying on fertilizer dates.']
   : [];
 
-function validateContent(content, { turfType, includeProductCards, jurisdictionRule, noProgram = false }) {
+function validateContent(content, { turfType, includeProductCards, jurisdictionRule }) {
   const text = JSON.stringify(content).toLowerCase();
   const errors = [];
   const warnings = jurisdictionValidationWarnings(jurisdictionRule, content.serviceLine);
   for (const phrase of BANNED_PHRASES) {
     if (text.includes(phrase)) errors.push(`Banned phrase detected: ${phrase}`);
   }
-  if (noProgram) errors.push(V13_NO_BAHIA_PROGRAM_ERROR);
   if (includeProductCards && ['unknown', 'mixed'].includes(turfType)) {
     errors.push('Product cards cannot be sent until turf type is confirmed for unknown or mixed turf.');
   }
@@ -1041,6 +1038,9 @@ function v13MonthLines(visual) {
 const NOT_PROGRAM_LINE_RE = /optional add-on/i;
 const NOT_PROGRAM_NAME_RE = /nonionic surfactant/i;
 
+// A Bahia lawn runs the shared program, less the products its label keeps off Bahia: its outline never lists one as used there.
+const keptOffBahia = (name, turfType) => turfType === 'bahia' && require('../config/grass-notes').grassNotes(name)?.bahia?.stop === true;
+
 function v13TrackProducts(trackKey, rule) {
   const byName = new Map();
   for (const visit of lawnProtocols()?.[trackKey]?.visits || []) {
@@ -1095,8 +1095,8 @@ async function loadActiveCatalogRows(db, names) {
 
 // The catalog read is one query by exact name (the v13 recipe uses catalog names). A failed read leaves the section
 // out rather than showing names without their ingredients.
-async function loadV13ProductList(db, trackKey, rule) {
-  const products = v13TrackProducts(trackKey, rule);
+async function loadV13ProductList(db, trackKey, rule, turfType) {
+  const products = v13TrackProducts(trackKey, rule).filter((product) => !keptOffBahia(product.name, turfType));
   if (!products.length) return [];
   let rows;
   try {
@@ -1131,7 +1131,7 @@ function v13ProductsSection(productList) {
 // The v13 outline: the one v13 program for every lawn, every section boxed (owner 2026-10-24):
 // the detailed layout's cards and month list, the visit as four
 // steps, rule, safety and after-visit tiles, and the exclusions as tags. Nothing in it depends on the
-// grass: the grass only blocks a bahia lawn, which has no v13 program. Each drawn section keeps text
+// grass. Each drawn section keeps text
 // bullets for readers that draw none (the composer preview, the stored HTML).
 function v13Sections({ month, trackKey, jurisdictionRule, productList = [], now = new Date(), visualPlan = null }) {
   const typicalVisit = makeSection('typical_visit', 'What A Typical Visit Includes', '', titledLines(V13_COPY.visitSteps), { type: 'steps', items: V13_COPY.visitSteps });
@@ -1194,7 +1194,6 @@ const OUTLINES = Object.freeze({
     property: (turf) => ({ turfType: turf.label }),
     treatmentCategories: ({ turf, visit, seasonBand }) => buildTreatmentCategories({ turfType: turf.turfType, visit, seasonBand }),
     productCardReason: (name, visit, turfType) => `${name} appears in the ${visit.month} ${TURF_LABELS[turfType]} protocol as a conditional or seasonal option.`,
-    noProgram: () => false,
     regenerationTurfType: (packet, snapshot) => packet?.turf_type || snapshot.turfType || null,
   }),
   v13: Object.freeze({
@@ -1207,7 +1206,6 @@ const OUTLINES = Object.freeze({
     property: () => ({ turfType: null, programLabel: V13_COPY.programLabel }),
     treatmentCategories: () => V13_TREATMENT_CATEGORIES.map((item) => ({ ...item })),
     productCardReason: (name, visit) => `${name} appears in the ${visit.month} lawn program as a conditional or seasonal option.`,
-    noProgram: (turf) => bahiaHasNoProgram(turf.turfType),
     // Only the staff's own pick: the packet's turf_type may be a grass the old outline guessed.
     regenerationTurfType: (_packet, snapshot) => snapshot.turfType || null,
   }),
@@ -1239,8 +1237,8 @@ async function buildOutline({ db, estimate, input = {}, now = new Date() }) {
   const track = protocolTrack(trackKey);
   const visit = monthlyOutlineVisit(protocolVisitForMonth(trackKey, month), jurisdictionRule);
   const includeProductCards = input.includeProductCards === true;
-  const productCards = await loadEligibleProductCards(db, { turfType: turf.turfType, visit, includeProductCards, productCardReason: variant.productCardReason });
-  const productList = outlineV13Live() ? await loadV13ProductList(db, trackKey, jurisdictionRule) : [];
+  const productCards = (await loadEligibleProductCards(db, { turfType: turf.turfType, visit, includeProductCards, productCardReason: variant.productCardReason })).filter(({ name }) => !keptOffBahia(name, turf.turfType));
+  const productList = outlineV13Live() ? await loadV13ProductList(db, trackKey, jurisdictionRule, turf.turfType) : [];
   const visualPlan = visualPlanFor(estimateData);
   const seasonText = approvedModuleText(modules, SEASON_MODULE_KEYS[seasonBand]);
   const turfText = approvedModuleText(modules, TURF_MODULE_KEYS[turf.turfType], approvedModuleText(modules, 'unknown_turf_summary'));
@@ -1309,7 +1307,7 @@ async function buildOutline({ db, estimate, input = {}, now = new Date() }) {
 
   applyVisualContent(content, visualPlan);
 
-  const validation = validateContent(content, { turfType: turf.turfType, includeProductCards, jurisdictionRule, noProgram: variant.noProgram(turf) });
+  const validation = validateContent(content, { turfType: turf.turfType, includeProductCards, jurisdictionRule });
 
   return {
     estimateData,

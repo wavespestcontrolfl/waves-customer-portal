@@ -12,7 +12,7 @@ async function accountPayer(req) {
   const { customerId } = req.query;
   if (!customerId || req.techRole !== 'admin') return {};
   const payer = await db('payers as p').join('customers as c', 'c.payer_id', 'p.id').where({ 'c.id': customerId, 'p.active': true })
-    .first('p.id', 'p.display_name', 'p.company_name', 'p.ap_email');
+    .first('p.id', 'p.display_name', 'p.company_name', 'p.ap_email', 'p.ap_phone');
   return payer ? { payer } : {};
 }
 

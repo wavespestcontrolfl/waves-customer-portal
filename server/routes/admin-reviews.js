@@ -13,6 +13,7 @@ const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../servic
 const { WAVES_LOCATIONS, resolveReviewLocationId } = require('../config/locations');
 const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
+const { applyReviewSearch } = require('../services/review-search');
 const { etDateString, addETDays, startOfETMonth } = require('../utils/datetime-et');
 const { getServiceContact, getServiceContactSmsRecipient, phoneKeyOf } = require('../services/customer-contact');
 const { runExclusive } = require('../utils/cron-lock');
@@ -303,21 +304,7 @@ router.get('/', async (req, res, next) => {
       // Open lists what can still be answered. A review Google removed cannot be, so it is left to the Removed
       // list (missing=true), which is where the removal alert opens.
       if (responded === 'false') q = q.modify(whereNeedsRealReply).whereNull('google_reviews.missing_since');
-      if (search) {
-        q = applyListSearch(q, search, {
-          nameGroups: [
-            ['google_reviews.reviewer_name'],
-            ['customers.first_name', 'customers.last_name'],
-          ],
-          textExprs: [
-            'google_reviews.reviewer_name',
-            'google_reviews.review_text',
-            'customers.first_name',
-            'customers.last_name',
-            "CONCAT_WS(' ', customers.first_name, customers.last_name)",
-          ],
-        });
-      }
+      if (search) q = applyReviewSearch(q, search);
       return q;
     };
     query = withFilters(query);

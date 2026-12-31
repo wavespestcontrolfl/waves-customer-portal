@@ -1,29 +1,16 @@
-import { useEffect, useState } from 'react';
-import { adminFetch } from '../lib/adminFetch';
+import { adminFetch } from '../utils/admin-fetch';
+import usePagedSearch from './usePagedSearch';
 
-// Customer matches for a typed name, phone or email. An answer to older text never
-// replaces a newer one, and a failed search says so instead of looking like no match.
-export default function useCustomerSuggestions(query, enabled = true) {
-  const [state, setState] = useState({ results: [], failed: false });
-  const term = String(query || '').trim();
+// `suggest=1` adds sound-alike names, marked `approximate`, when few names match exactly: a list of these rows goes through
+// renderWithDidYouMean.
+const finder = (extra) => async (words, page, { limit, signal }) => {
+  const data = await adminFetch(`/admin/customers?search=${encodeURIComponent(words)}&suggest=1&view=compact&limit=${limit}&page=${page}${extra}`, { signal });
+  return { rows: data?.customers || [], total: Number(data?.total) || 0 };
+};
+export const findCustomers = finder('');
+const findCustomersWithEmail = finder('&hasEmail=1');
 
-  useEffect(() => {
-    if (!enabled || term.length < 2) {
-      setState({ results: [], failed: false });
-      return undefined;
-    }
-    let active = true;
-    const timer = setTimeout(async () => {
-      let next = { results: [], failed: true };
-      try {
-        const response = await adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=8&suggest=1`);
-        const body = await response.json();
-        if (response.ok) next = { results: (body.customers || []).slice(0, 8), failed: false };
-      } catch { /* next already says it failed */ }
-      if (active) setState(next);
-    }, 250);
-    return () => { active = false; clearTimeout(timer); };
-  }, [term, enabled]);
-
-  return state;
+// Customers matching a typed name, phone or email, for every picker.
+export default function useCustomerSuggestions(query, enabled = true, { withEmail = false, keepRows = false } = {}) {
+  return usePagedSearch({ search: query, off: !enabled, ask: withEmail ? findCustomersWithEmail : findCustomers, keepRows });
 }

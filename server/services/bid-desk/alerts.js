@@ -8,7 +8,7 @@
 const { raiseAdminAlert, composeAdminAlert, cutAtWord, breaksAlertRules, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { raiseAdminAlertWithReopen } = require('../admin-alert-episodes');
 const { fitAction, shortDateET } = require('../admin-alert-names');
-const { daysLeft } = require('./rules');
+const { daysLeft, dueDateSettled } = require('./rules');
 
 const AREA = 'Estimates';
 const CATEGORY = 'lead';
@@ -116,18 +116,19 @@ function dueInWords(bid, now) {
 function reminderSpec(bid, window, now = new Date()) {
   const title = titleOf(bid, null);
   const due = dueInWords(bid, now);
+  const date = `${shortDateET(bid.due_at)}${etTimeWords(bid.due_at)}${dueDateSettled(bid) ? '' : ' (not confirmed)'}`;
   return {
     spec: {
       area: AREA,
       action: fitAction(AREA, title, [(n) => `${due}: ${n}`, (n) => `${due}, ${n}`]),
-      why: cutAtWord(`Due ${shortDateET(bid.due_at)}${etTimeWords(bid.due_at)}; ${STATUS_LABEL[bid.status] || bid.status}.`, MAX_WHY_CHARS),
+      why: cutAtWord(`Due ${date}; ${STATUS_LABEL[bid.status] || bid.status}.`, MAX_WHY_CHARS),
       severity: 'needs-you',
       link: linkFor(bid),
       subject: subjectFor(bid),
       doneWhen: 'bid_decided',
       who: 'person',
     },
-    detail: `Bid reminder (${WINDOW_LABEL[window] || '7-day'}): ${title} is due ${shortDateET(bid.due_at)}${etTimeWords(bid.due_at)}. Status: ${bid.status}.`,
+    detail: `Bid reminder (${WINDOW_LABEL[window] || '7-day'}): ${title} is due ${date}. Status: ${bid.status}.`,
   };
 }
 
@@ -177,6 +178,33 @@ function jobWalkReminderSpec(bid, now = new Date()) {
   };
 }
 
+// Every bid still waiting on a decision, in one alert (undecided-alert.js). `bids` come soonest due first and carry
+// their first email's subject and sender, which name a bid whose template had no project. The caller adds doneWhen.
+function undecidedSpec(bids) {
+  const [first] = bids;
+  const emailOf = (bid) => ({ subject: bid.first_subject, from_name: bid.first_from_name, from_address: bid.first_from_address });
+  const lineOf = (bid) => `${titleOf(bid, emailOf(bid))} from ${buyerOf(bid, emailOf(bid))}, ${dueWords(bid)}`;
+  const title = titleOf(first, emailOf(first));
+  const undated = bids.filter((bid) => !bid.due_at).length;
+  const next = first.due_at ? `Next is ${cutAtWord(title, 45)}, ${dueWords(first)}` : '';
+  const missing = undated ? `${undated} ${undated === 1 ? 'has' : 'have'} no due date` : '';
+  const one = bids.length === 1;
+  return {
+    spec: {
+      area: AREA,
+      action: one
+        ? fitAction(AREA, title, [(n) => `bid or no bid: ${n}`, (n) => `bid or no bid, ${n}`])
+        : `${bids.length} bids need a decision`,
+      why: cutAtWord(one ? `No decision yet, ${dueWords(first)}.` : `${[next, missing].filter(Boolean).join('; ')}.`, MAX_WHY_CHARS),
+      severity: 'needs-you',
+      link: one ? linkFor(first) : '/admin/bids',
+      subject: subjectFor(first),
+      who: 'person',
+    },
+    detail: `Waiting for a decision: ${bids.map(lineOf).join('; ')}`,
+  };
+}
+
 // Rings once per key: the dedupe key is the bid (and email or window), so a retry never rings twice.
 async function raise({ spec, detail }, dedupeKey, trx) {
   return raiseAdminAlert(CATEGORY, spec, { bell: true, dedupeKey, detail, metadata: { bidId: spec.subject.id }, trx });
@@ -192,4 +220,4 @@ async function raiseReopening({ spec, detail }, dedupeKey, trx) {
   });
 }
 
-module.exports = { newBidSpec, addendumSpec, reminderSpec, questionsReminderSpec, jobWalkReminderSpec, raise, raiseReopening, linkFor };
+module.exports = { plain, undecidedSpec, newBidSpec, addendumSpec, reminderSpec, questionsReminderSpec, jobWalkReminderSpec, raise, raiseReopening, linkFor };

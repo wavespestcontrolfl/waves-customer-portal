@@ -1,0 +1,26 @@
+[
+  {
+    "id": "63541984e2cbbf35386b785a",
+    "module": "email",
+    "ui": {
+      "file": "client/src/pages/admin/email/useEmailInbox.js",
+      "line": 107,
+      "handler": "handleImportant"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/email/message/:param/important",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "LkGcebnzlgzBNMknGfRcV_Ht70SwBdl-4BL0cdU0kGA",
+    "tools": [],
+    "evidence": [
+      "server/tests/admin-email-search-postgres.test.js"
+    ],
+    "exception": {
+      "review": "2026-12-29: new button on an open email.",
+      "reason": "Staff-only change of one Gmail label, undone by the same button. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

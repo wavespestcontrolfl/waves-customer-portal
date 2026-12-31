@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { feetEstimated, gallonsText, pestHomeSize, pestTanks, pickerFeet, tankFills } from './pest-tanks';
+import { gallonsText, pestHomeSize, pestTanks, pickerFeet, tankFills } from './pest-tanks';
 import { shownTanks } from './pest-sheet-rows';
 
 describe('pest tanks', () => {
@@ -29,14 +29,6 @@ describe('pest tanks', () => {
     expect(shownTanks('stop-1', { pestBand: band })).toEqual(pestTanks(240, band));
     expect(shownTanks('stop-1', { pestBand: { ...band, status: 'target' } })).toBeNull();
     expect(shownTanks('stop-1', { pestBand: band, pestSizing: { linearFtPerimeter: 200 } })).toEqual(pestTanks(200, band));
-  });
-
-  it('calls the feet an estimate unless someone saved them or the county drew them', () => {
-    const feet = (source) => feetEstimated({ homeSqft: 2350, linearFtPerimeter: 221, linearFtSource: source });
-    expect(['property', 'customer', 'county_walls'].map(feet)).toEqual([false, false, false]);
-    expect(['estimate', 'estimate_sizing', 'footprint'].map(feet)).toEqual([true, true, true]);
-    expect(feetEstimated({ homeSqft: 2350 })).toBe(true);
-    expect(feetEstimated(undefined)).toBe(false);
   });
 
   it('uses measured feet first, then the square feet, then a typical home', () => {

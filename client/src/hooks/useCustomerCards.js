@@ -13,6 +13,7 @@
 //                  first): { id, method_type, brand, last_four,
 //                  exp_month, exp_year, bank_name, is_default }.
 import { useEffect, useState } from 'react';
+import { requestReason } from '../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -52,7 +53,7 @@ export function useCustomerCards(customerId) {
     fetch(`${API_BASE}/admin/customers/${customerId}/cards`, {
       headers: { Authorization: `Bearer ${localStorage.getItem('waves_admin_token')}` },
     })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(requestReason("", r.status)))))
       .then((d) => { if (!cancelled) setCards(Array.isArray(d.cards) ? d.cards : null); })
       .catch(() => {}); // stay null — unknown, not "none"
     return () => { cancelled = true; };

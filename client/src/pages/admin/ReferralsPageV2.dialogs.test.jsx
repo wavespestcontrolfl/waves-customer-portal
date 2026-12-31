@@ -301,6 +301,7 @@ describe('Referrals dialogs and payout feedback', () => {
     const field = within(dialog).getByLabelText("Friend's customer record");
 
     fireEvent.change(field, { target: { value: 'ada' } });
+    await waitFor(() => expect(held).toHaveLength(1));
     fireEvent.change(field, { target: { value: 'jor' } });
     await within(dialog).findByRole('button', { name: /Jordan Reyes/ });
     held.shift()();
@@ -309,6 +310,7 @@ describe('Referrals dialogs and payout feedback', () => {
     expect(within(dialog).getByRole('button', { name: /Jordan Reyes/ })).toBeInTheDocument();
 
     fireEvent.change(field, { target: { value: 'ada' } });
+    await waitFor(() => expect(held).toHaveLength(1));
     fireEvent.change(field, { target: { value: '' } });
     held.shift()();
     await new Promise((r) => setTimeout(r, 0));
@@ -321,8 +323,8 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Settings/ }));
     expect(await screen.findByLabelText('Referral link starts with')).toBeInTheDocument();
     expect(screen.getByLabelText('Invite text')).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: 'Program active' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Program active' })).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Program active' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Program active' })).toBeDisabled();
   });
 
   it('Settings: money reads in dollars and saves whole cents; only the changed amount is sent', async () => {

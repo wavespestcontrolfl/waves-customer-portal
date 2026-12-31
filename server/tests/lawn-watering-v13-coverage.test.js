@@ -13,7 +13,10 @@ const crosscheckFill = require('../models/migrations/20261027190000_watering_rul
 // products the program named on the day it was cut.
 const BAG = 'LESCO Stonewall 0.37% 18-0-10';
 const bagFill = require('../models/migrations/20261022120000_watering_rule_lawn_label_pass').FILL.find((item) => item.name === BAG);
-const RULES = { ...FIXTURE_RULES, 'LESCO Crosscheck Plus': crosscheckFill.rule, [BAG]: bagFill.rule };
+// The July bag (owner 2026-12-30) has its rule from label pass 2 as well.
+const JULY_BAG = 'LESCO Elite 0-0-50 AM 18% S SOP Turfgrass Granular Fertilizer';
+const julyRule = require('../models/migrations/20261027190000_watering_rule_lawn_label_pass_2').FILL.find((item) => item.name === JULY_BAG).rule;
+const RULES = { ...FIXTURE_RULES, 'LESCO Crosscheck Plus': crosscheckFill.rule, [BAG]: bagFill.rule, [JULY_BAG]: julyRule };
 const { validateRule, rulesForTargets } = require('../services/service-report/lawn-watering-rule');
 const { buildWateringInstruction } = require('../services/service-report/lawn-watering-instruction');
 const { V13_TROUBLE_PRODUCT_SWAPS } = require('../config/lawn-v13-trouble-product-swaps');

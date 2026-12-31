@@ -108,6 +108,16 @@ describe('checkMix', () => {
     ]);
   });
 
+  test('a note the label facts carry is not repeated; one the office wrote keeps its caution', async () => {
+    const read = { ...DEMAND, epa_reg_number: '100-1066' };
+    const checked = async (demand) => {
+      mockTables.products_catalog = mockTables.products_catalog.map((p) => (p.id === DEMAND.id ? demand : p));
+      return (await mix.checkMix([CELSIUS.id, DEMAND.id])).pairs[0].entries.map((e) => e.field).filter(Boolean);
+    };
+    expect(await checked(read)).toEqual([]);
+    expect(await checked({ ...read, compatibility_notes: 'Clogged the tank twice.' })).toEqual(['compatibility_notes']);
+  });
+
   test('under a pair rule a compatibility note is an older note only, and a do-not-mix item still raises a Yes to Caution', async () => {
     // Demand CS has only compatibility_notes: a pair Yes stands, the note is listed without a verdict.
     // The Demand row was last changed before the rule.

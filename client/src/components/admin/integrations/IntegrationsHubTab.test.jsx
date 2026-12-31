@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UiSurface } from "../../ui";
 import { INTEGRATION_CATEGORIES, buildHubItems, filterHubItems, normalizeCategoryKey } from "./integrationsHubCatalog";
 import IntegrationsHubTab from "./IntegrationsHubTab";
+import { _resetAdminReadCacheForTests } from "../../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../../hooks/useIsMobile", () => ({ default: () => false }));
 
@@ -129,6 +132,22 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe("expiration on the card", () => {
+  const build = (id, linkedinStatus) => buildHubItems({
+    integrations: [{ id, name: id, category: "Social & Listings", health: { status: "connected", lastCheckedAt: new Date().toISOString(), expiresAt: "2027-08-10T12:00:00Z", children: [] }, gates: [], env: [] }],
+    linkedinStatus,
+  }).find((item) => item.id === id).footerText;
+  const signedIn = { configured: true, connected: true, tokenExpiresAt: "2027-02-24T12:00:00Z" };
+
+  it("shows the day for a key someone has to renew, and not for one that renews itself", () => {
+    expect(build("apple_wallet")).toMatch(/^Checked .+ · Expires 8\/10\/2027$/);
+    expect(build("linkedin", signedIn)).toBe("Expires 2/24/2027");
+    expect(build("linkedin", { ...signedIn, hasRefreshToken: true })).toBe("Sign-in renews itself");
+    expect(build("bouncie")).not.toMatch(/Expires/);
+    expect(build("google_business_profile")).not.toMatch(/Expires/);
+  });
 });
 
 describe("integration tabs", () => {

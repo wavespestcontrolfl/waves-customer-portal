@@ -1,0 +1,290 @@
+[
+  {
+    "id": "baaab6a1a0c480d21597a131",
+    "module": "CallRoutingSettingsV2.jsx",
+    "ui": {
+      "file": "client/src/components/admin/CallRoutingSettingsV2.jsx",
+      "line": 60,
+      "handler": "readRouting"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/settings/call-routing",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "AlocGVcEP4n7VGeJaIE2DZA8T0Uio25OWF4ZK4pIDkQ",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "e3960c7425916c799ed93d70",
+    "module": "CallRoutingSettingsV2.jsx",
+    "ui": {
+      "file": "client/src/components/admin/CallRoutingSettingsV2.jsx",
+      "line": 58,
+      "handler": "readStatus"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/settings/call-routing/status",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "hVSbMZtAEWD7XX36-6C2BLrploObuwp99YrdoxtEX00",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "0ef9a39a01c22e9700fc2d8f",
+    "module": "integrations",
+    "ui": {
+      "file": "client/src/components/admin/integrations/IntegrationsHubTab.jsx",
+      "line": 78,
+      "handler": "readGbp"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/gbp/locations",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ejIVuIU2aJnKn_UCxfdUk9n0vkBgM1sYO_dOTLBe7mE",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "845ea2ac6f0006d5bde5ca24",
+    "module": "integrations",
+    "ui": {
+      "file": "client/src/components/admin/integrations/IntegrationsHubTab.jsx",
+      "line": 79,
+      "handler": "readTokens"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/kb/tokens/status",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "DCh2kXwjHzdj7KUyxp7oiFLCO9k_40GVdJ8zSNg2KwQ",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "b3ac86b9f88b1da34d579135",
+    "module": "integrations",
+    "ui": {
+      "file": "client/src/components/admin/integrations/IntegrationsHubTab.jsx",
+      "line": 77,
+      "handler": "readHealth"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/integrations/health",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "za00erGguRVGh_IipQNYE11PEsOqf9LphTeH2u6XHtw",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "19005f0f6920307f03312e3c",
+    "module": "SettingsPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SettingsPage.jsx",
+      "line": 1430,
+      "handler": "readBlackoutDays"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/schedule/blackout-dates",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Pd42SbTls-J7oiGqerVjuplbbOzW9usWcpdX-bqsNlo",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "6932c7d2d9aefaef93fd91d6",
+    "module": "SettingsPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SettingsPage.jsx",
+      "line": 1215,
+      "handler": "KpiTargetsPanel"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/kpi-targets",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "VzPE7-1nLF9QgvwLbBUtfxBC8-MQJZk9XU5b03HE5KE",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "80ea9f377b53920a3e617edc",
+    "module": "SettingsPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SettingsPage.jsx",
+      "line": 1939,
+      "handler": "ReportSettingsTab"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/settings/visit-timeline",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "YycMC0elCx5ww5JFhmzdjE-txTxGVKa0IPlPWE0r6U4",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "858c20486a92cc2d4a21a64d",
+    "module": "SettingsPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SettingsPage.jsx",
+      "line": 1942,
+      "handler": "ReportSettingsTab"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/settings/service-coverage",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "wvIADSgkj_KWKbVCSq2kYT1PuW8NeGHoNQE_XYUB5cY",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "8e484d22b151b55fa88feb47",
+    "module": "SettingsPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SettingsPage.jsx",
+      "line": 1029,
+      "handler": "OperatingCostsPanel"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/revenue/settings",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "fqh6okAPs2fNFX_JnCyUehtT7pGjld0hyZz-fUB20Co",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "a9083990355d5a9b392d7a29",
+    "module": "SettingsPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SettingsPage.jsx",
+      "line": 255,
+      "handler": "useSettingsProfile"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/auth/me",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "U8D2WRTNtfKym_uyVFjoynO-LDuK98WRTkBSOCAx_XY",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "bcca30b1f44751f7daeda41f",
+    "module": "SettingsPage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/SettingsPage.jsx",
+      "line": 1246,
+      "handler": "readLinkLibrary"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/communications/link-library",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "g13DBVrWyLVcmjpOra4dRrB5jEJpFjpxOQHk5dO5LJw",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/SettingsPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, moved out of its hook so the page can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of settings, usage or connection status. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

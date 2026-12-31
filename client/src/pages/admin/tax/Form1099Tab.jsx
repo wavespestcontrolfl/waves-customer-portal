@@ -19,6 +19,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { etParts } from "../../../lib/timezone";
+import { requestReason } from "../../../lib/requestReason";
 
 // 1099-NEC and 1099-MISC Box 1 (Rents) worksheets with $0 W-9 and filing-status
 // tracking. Reads expenses/bank feeds and writes only tracking metadata to
@@ -44,7 +45,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw new Error(requestReason(detail, r.status, options.method));
     }
     return r.json();
   });

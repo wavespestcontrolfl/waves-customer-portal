@@ -9,6 +9,8 @@ const { sendCharts } = require('../services/chart-window');
 const { rankCapitalAllocation } = require('../services/capital-allocation');
 const { INTERNAL_TEST_CUSTOMERS } = require('../services/internal-test-customers');
 const { whereAdLead } = require('../services/ads/ad-results');
+const { reportedService } = require('../utils/service-line-infer');
+const { primaryServiceInterest } = require('../utils/lead-service-interest');
 
 // Lazy-load heavy Google Ads modules (~87MB) — only loaded on first request
 let _BudgetManager, _CampaignAdvisor, _googleAds;
@@ -373,8 +375,10 @@ router.post('/campaigns/:id/budget', requireAdmin, async (req, res, next) => {
     // setBudget now performs the mode-aware Google push itself (editing the base
     // while a campaign is throttled must not blast the raw new base live), so the
     // route no longer pushes separately with the raw value.
-    const result = await getBudgetManager().setBudget(req.params.id, budget, req.body.reason || 'manual');
-    res.json(result);
+    // requireLivePush: Google takes it or nothing is saved, as with pause and enable below.
+    const result = await applyLive(() => getBudgetManager().setBudget(req.params.id, budget, req.body.reason || 'manual', { requireLivePush: true }), res);
+    if (result === APPLY_FAILED) return undefined;
+    return res.json(result);
   } catch (err) { next(err); }
 });
 
@@ -842,7 +846,12 @@ let _routeFillStatus;
 function getRouteFillStatus() { return _routeFillStatus || (_routeFillStatus = require('../services/ads/route-fill-status')); }
 router.get('/route-fill', async (req, res, next) => {
   try {
-    return res.json(await getRouteFillStatus().buildRouteFillStatus());
+    // The Local Services agent comes with it, so the screen asks no fourth time. When it cannot be read, the rest still shows.
+    const [status, lsaAgent] = await Promise.all([
+      getRouteFillStatus().buildRouteFillStatus(),
+      require('../services/ads/lsa-gap-fill').loadAgentPanel().catch((err) => { logger.error(`[ads] Local Services agent panel: ${err.message}`); return { failed: true }; }),
+    ]);
+    return res.json({ ...status, lsaAgent });
   } catch (err) { return next(err); }
 });
 
@@ -948,7 +957,7 @@ router.post('/call-bridge/apply', requireAdmin, async (req, res, next) => {
 // search, a friend or the website cost no ad money and say nothing about what the ads bring in.
 const paidLeadsSince = (since) => db('ad_service_attribution as asa').where('asa.lead_date', '>=', since)
   .modify(whereAdLead).modify(applyAttributionExclusions, LSA_SUMMARY_EXCLUDE)
-  .orderBy('asa.lead_date', 'desc').select('asa.*');
+  .orderBy('asa.lead_date', 'desc').select('asa.*', 'l.service_interest as asked_for');
 
 // What to make of a kind of job. A kind without the number it is judged by gets no words.
 const BUCKET_VERDICTS = {
@@ -979,8 +988,7 @@ router.get('/service-lines', async (req, res, next) => {
     const byService = {};
 
     for (const a of attributions) {
-      const bucket = a.service_bucket || 'unknown';
-      const svc = a.specific_service || a.service_line || 'unknown';
+      const { service: svc, bucket } = reportedService(a, a.lead_id ? primaryServiceInterest(a.asked_for) : undefined);
 
       // Bucket aggregation
       if (!buckets[bucket]) {
@@ -1708,7 +1716,7 @@ function round(n, decimals) {
 }
 
 function formatServiceName(key) {
-  if (!key) return 'Unknown';
+  if (!key || key === 'unknown') return 'No service named';
   return key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 

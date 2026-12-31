@@ -15,6 +15,7 @@ const { pnlPayRunWagesLive } = require('../../config/feature-gates');
 const { PAY_RUN_CATEGORY_NAME, payRunTotals, leaveOutPayRunCategory } = require('../pay-run-books');
 const { dateOnlyString, diffDateOnlyDays, validDateOnly } = require('../../utils/date-only');
 const { buildPnlReport, computeQuarterlyEstimate, getPeriodRange } = require('../pnl-report');
+const { activeEquipment } = require('../tax-equipment');
 const { getIrsRate } = require('../bouncie-mileage');
 const { executeDashboardTool } = require('./dashboard-tools');
 const { etDateString, etParts, addETDays } = require('../../utils/datetime-et');
@@ -182,13 +183,7 @@ async function getTaxDashboard(yearInput) {
   const gaps = [];
   const [snapshot, equipment, deadlines, alerts, latestReport] = await Promise.all([
     require('../tax-advisor').gatherFinancialSnapshot(gaps, year),
-    db('equipment_register').where('active', true).select(
-      db.raw('COUNT(*) as count'),
-      db.raw('COALESCE(SUM(purchase_cost), 0) as total_cost'),
-      db.raw('COALESCE(SUM(current_book_value), 0) as book_value'),
-      db.raw('COALESCE(SUM(accumulated_depreciation), 0) as depreciation'),
-      db.raw("COUNT(*) FILTER (WHERE current_book_value <= 0) as fully_depreciated"),
-    ).first().catch(() => { gaps.push('equipment'); return null; }),
+    activeEquipment(db).catch(() => { gaps.push('equipment'); return null; }),
 
     db('tax_filing_calendar').where('due_date', '>=', today).whereNotIn('status', ['filed', 'paid', 'skipped'])
       .orderBy('due_date').limit(5).catch(() => { gaps.push('filing deadlines'); return null; }),
@@ -203,9 +198,9 @@ async function getTaxDashboard(yearInput) {
     ytd_revenue: snapshot.ytdRevenue,
     expenses: { total: snapshot.ytdExpenses, deductible: snapshot.ytdDeductibleExpenses, count: snapshot.expenseCount },
     equipment: equipment && {
-      count: parseInt(equipment.count), total_cost: parseFloat(equipment.total_cost),
-      book_value: parseFloat(equipment.book_value), depreciation: parseFloat(equipment.depreciation),
-      fully_depreciated: parseInt(equipment.fully_depreciated || 0),
+      count: equipment.items.length, total_cost: equipment.totalCost,
+      book_value: equipment.bookValue, depreciation: equipment.writtenOff,
+      fully_depreciated: equipment.fullyWrittenOff,
     },
     upcoming_deadlines: deadlines && deadlines.map(d => ({
       type: d.filing_type, title: d.title, due_date: d.due_date, status: d.status,
@@ -278,13 +273,12 @@ async function getExpenses(input) {
 async function getEquipmentDepreciation(input) {
   const { fully_depreciated, sort = 'book_value' } = input;
 
-  let query = db('equipment_register').where('active', true);
-  if (fully_depreciated) query = query.where('current_book_value', '<=', 0);
+  const { items } = await activeEquipment(db);
 
   const sortCol = { book_value: 'current_book_value', purchase_cost: 'purchase_cost', name: 'name', depreciation: 'accumulated_depreciation' }[sort] || 'current_book_value';
-  query = query.orderBy(sortCol, sort === 'name' ? 'asc' : 'desc');
-
-  const equipment = await query;
+  const equipment = items
+    .filter(e => !fully_depreciated || e.current_book_value <= 0)
+    .sort((a, b) => (sortCol === 'name' ? String(a.name).localeCompare(String(b.name)) : Number(b[sortCol]) - Number(a[sortCol])));
 
   return {
     equipment: equipment.map(e => ({

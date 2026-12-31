@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render as renderPlain, screen, waitFor, within } fr
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../utils/admin-fetch';
-import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, LongDriveEvidence, NameSpellingEvidence, NewNumberEvidence, PhoneYesEvidence } from './TriageInboxTabV2';
+import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, LongDriveEvidence, NameSpellingEvidence, NewNumberEvidence, PhoneYesEvidence, visitWhenText } from './TriageInboxTabV2';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 
@@ -213,7 +213,7 @@ describe('email-disagreement confirm form', () => {
       email_disagreement: { v1: 'janedoee@example.com', v2: 'janedoe@example.com' },
     }) };
 
-  it('renders candidates as radio choices and no Accept/Deny controls are needed to confirm', async () => {
+  it('renders candidates as switches and no Accept/Deny controls are needed to confirm', async () => {
     adminFetch.mockImplementation(async (url) => (url.startsWith('/admin/triage?')
       ? { items: [disagreementCard], counts: { open: 1, resolved: 0, dismissed: 0 } }
       : { ok: true }));
@@ -260,6 +260,7 @@ describe('email-disagreement confirm form', () => {
     const card = (await screen.findByText('Email Disagree')).closest('.py-4');
     const confirmButton = within(card).getByRole('button', { name: /confirm email/i });
     expect(confirmButton).toBeDisabled();
+    fireEvent.click(within(card).getByRole('switch', { name: 'Other' }));
     fireEvent.change(within(card).getByPlaceholderText(/type the correct address/i), { target: { value: 'correct@example.com' } });
     expect(confirmButton).not.toBeDisabled();
     fireEvent.click(confirmButton);
@@ -339,6 +340,7 @@ describe('typed email confirm on a plain email card', () => {
     render(<TriageInboxTabV2 isAdmin />);
     const card = (await screen.findByText('Email Plain')).closest('.py-4');
     expect(within(card).getByLabelText('heard@example.com')).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('switch', { name: 'Other' }));
     fireEvent.change(within(card).getByPlaceholderText(/type the correct address/i), { target: { value: 'right@example.com' } });
     fireEvent.click(within(card).getByRole('button', { name: /confirm email/i }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/triage/email-2/confirm-email', expect.anything()));
@@ -763,7 +765,7 @@ describe('FamilyEvidence — family account suggestions', () => {
   });
   it('says so when more accounts share the name than the card lists', () => {
     render(<FamilyEvidence payload={{ ...payload, more_accounts: true }} />);
-    expect(screen.getByText(/more accounts share this name — search by name/)).toBeInTheDocument();
+    expect(screen.getByText(/more accounts share this name, search by name/)).toBeInTheDocument();
   });
   it('opens the server-resolved survivor for a merged candidate', () => {
     render(<FamilyEvidence payload={payload} openCustomerIds={[B, A]} />);
@@ -885,7 +887,7 @@ describe('ConfirmEvidence — dispute recovery task', () => {
       follow_up_plan: { scheduled_date: '2026-10-09', window_start: '10:00:00' },
     }} />);
     expect(screen.getByText('Promised follow-up:')).toBeInTheDocument();
-    expect(screen.getByText(/Visit 2 was promised for 2026-10-09 at 10:00/)).toBeInTheDocument();
+    expect(screen.getByText(/Visit 2 was promised for Fri, Oct 9, 10:00 AM/)).toBeInTheDocument();
   });
 });
 
@@ -914,7 +916,7 @@ describe('ConfirmEvidence — house-number conflict', () => {
       on_file_address: { address_line1: '1260 Example Street' },
     }} />);
     expect(screen.getByText('Caller said:')).toBeInTheDocument();
-    expect(screen.getByText('1240 Example Street — validated as 1250 Example Street')).toBeInTheDocument();
+    expect(screen.getByText('1240 Example Street, validated as 1250 Example Street')).toBeInTheDocument();
   });
 });
 
@@ -1010,12 +1012,26 @@ describe('street-level address hold card', () => {
     visit_link: '/admin/dispatch?tab=schedule&date=2026-10-05&appointment=visit-1',
   };
 
-  it('ConfirmEvidence shows the form address, the visit, the instruction and an Open visit link', () => {
+  it('ConfirmEvidence shows the form address, the visit and an Open visit link', () => {
     render(<ConfirmEvidence payload={holdPayload} />);
     expect(screen.getByText('Form address:').parentElement).toHaveTextContent('1234 Sample Newbuild Trl, Parrish, FL, 34219');
-    expect(screen.getByText('Visit:').parentElement).toHaveTextContent('2026-10-05 13:00');
-    expect(screen.getByText(/Confirm, correct, or cancel the visit to close this\./)).toBeInTheDocument();
+    expect(screen.getByText('Visit:').parentElement).toHaveTextContent('Visit: Mon, Oct 5, 1:00 PM');
+    expect(screen.queryByText('To resolve:')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open visit' })).toHaveAttribute('href', holdPayload.visit_link);
+  });
+
+  it.each([['2027-01-13 13:00', 'Wed, Jan 13, 1:00 PM'], ['2026-07-04 00:30', 'Sat, Jul 4, 12:30 AM'], ['2027-01-13', 'Wed, Jan 13'], ['Mon Oct 5, 1 PM', 'Mon Oct 5, 1 PM'], [null, '']])('writes the visit slot %s as "%s"', (when, text) => {
+    expect(visitWhenText(when)).toBe(text);
+  });
+
+  it('names a held address apart from an ordinary AI booking, and leaves out a missing call summary', async () => {
+    const card = (id, payload) => ({ ...ordinary, id, first_name: id, last_name: 'Card', reason_code: 'outbound_booking_review', summary: null, payload: JSON.stringify(payload) });
+    adminFetch.mockImplementation(async () => ({ items: [card('Hold', holdPayload), card('Plain', { scheduled_service_id: 'visit-2' })], counts: { open: 2, resolved: 0, dismissed: 0 } }));
+    render(<TriageInboxTabV2 />);
+    const of = async (name) => within((await screen.findByText(name)).closest('.py-4'));
+    expect((await of('Hold Card')).getByText('Address not confirmed')).toBeInTheDocument();
+    expect((await of('Plain Card')).getByText('Booking not confirmed')).toBeInTheDocument();
+    expect(screen.queryByText(/No summary/)).not.toBeInTheDocument();
   });
 
   it('does not render a link that leaves the admin app', () => {
@@ -1154,7 +1170,7 @@ describe('street-level address hold: office confirm', () => {
     render(<TriageInboxTabV2 isAdmin />);
     const card = (await screen.findByText('Hold Card')).closest('.py-4');
     fireEvent.click(within(card).getByRole('button', { name: /confirm address/i }));
-    expect(await screen.findByText('Visit: 2026-10-12 14:00')).toBeInTheDocument();
+    expect(await screen.findByText('Visit: Mon, Oct 12, 2:00 PM')).toBeInTheDocument();
     expect(screen.queryByText(/Mon Oct 5, 1 PM/)).not.toBeInTheDocument();
   });
 
@@ -1407,7 +1423,7 @@ describe('call_prepay_choice card', () => {
     load();
     render(<TriageInboxTabV2 isAdmin />);
     const el = (await screen.findByText('Pat Sampleton')).closest('.py-4');
-    expect(within(el).getByText('Caller chose annual prepay — accept the estimate')).toBeInTheDocument();
+    expect(within(el).getByText('Caller chose annual prepay: accept the estimate')).toBeInTheDocument();
     expect(within(el).getByText(/Quarterly Pest Control Service · quarterly · 4 visits a year/)).toBeInTheDocument();
     expect(within(el).getByText(/\$472 \(a draft; it is not sent\)/)).toBeInTheDocument();
     expect(within(el).queryByRole('button', { name: /^accept$/i })).toBeNull();

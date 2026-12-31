@@ -180,7 +180,7 @@ it("uses field-size shared controls for turf profile editing and preserves save 
     view.container.querySelector('[data-ui-density="touch"]'),
   ).toBeInTheDocument();
   expect(
-    [...view.container.querySelectorAll("button")].every((button) =>
+    [...view.container.querySelectorAll("button:not([role=switch])")].every((button) =>
       button.classList.contains("ui-control"),
     ),
   ).toBe(true);
@@ -219,7 +219,7 @@ it.each(["st_augustine", "zoysia"])("shows the bermuda removal switch for %s and
   render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
   const box = await screen.findByLabelText(/Bermuda removal add-on/);
-  expect(box.checked).toBe(false);
+  expect(box).toHaveAttribute("aria-checked", "false");
   fireEvent.click(box);
   await waitFor(() => {
     const call = fetch.mock.calls.find(([url]) => String(url).endsWith("/turf-profile/bermuda-removal"));
@@ -227,7 +227,7 @@ it.each(["st_augustine", "zoysia"])("shows the bermuda removal switch for %s and
     expect(call[1].method).toBe("PUT");
     expect(JSON.parse(call[1].body)).toEqual({ enabled: true });
   });
-  await waitFor(() => expect(screen.getByLabelText(/Bermuda removal add-on/).checked).toBe(true));
+  await waitFor(() => expect(screen.getByLabelText(/Bermuda removal add-on/)).toHaveAttribute("aria-checked", "true"));
 });
 
 it.each([
@@ -248,7 +248,7 @@ it.each(["bermuda", "bahia"])("an already-enabled bermuda removal switch stays v
   render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
   const box = await screen.findByLabelText(/Bermuda removal add-on/);
-  expect(box.checked).toBe(true);
+  expect(box).toHaveAttribute("aria-checked", "true");
   expect(screen.getByText(/does not cover/)).toBeTruthy();
   fireEvent.click(box);
   await waitFor(() => {

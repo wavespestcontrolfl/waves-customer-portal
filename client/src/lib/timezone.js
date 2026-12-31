@@ -100,6 +100,15 @@ export function formatETTime(date, options = {}) {
   });
 }
 
+// The time on a row of a list, as Gmail writes it: the clock today, the day this year, else the full date.
+export function formatETListTime(date, now = new Date()) {
+  const then = etDateString(new Date(date));
+  const today = etDateString(now);
+  if (then === today) return formatETTime(date);
+  if (then.slice(0, 4) === today.slice(0, 4)) return formatETDate(date, { month: 'short', day: 'numeric' });
+  return formatETDate(date, { month: 'numeric', day: 'numeric', year: '2-digit' });
+}
+
 // Full human timestamp, ET-anchored. Useful for log lines / audit
 // displays where you want "Apr 20, 2026, 2:15 PM".
 export function formatETDateTime(date, options = {}) {

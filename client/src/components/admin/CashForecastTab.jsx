@@ -15,6 +15,7 @@ import { MobileCreateAction, MobileInlineFormReveal } from "./AdminMobileActionS
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import { ChartGrid } from "../dashboard/ChartsTab";
 import { LINE_WORDS, forecastSlides } from "./forecast-slides";
+import { midSentence, requestReason } from "../../lib/requestReason";
 
 // Is the tab available? Owner only: the Banking page asks once per load, and the forecast inputs read
 // answers 200 (other staff get 403).
@@ -38,7 +39,7 @@ export function useCashForecastAvailable() {
 async function readJson(path, options) {
   const r = await adminFetch(path, options);
   const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+  if (!r.ok) throw new Error(requestReason(body.error, r.status, options?.method));
   return body;
 }
 
@@ -440,7 +441,7 @@ export default function CashForecastTab() {
   return (
     <div>
       <div className="mb-3" style={muted}>As of {formatETDateTime(forecast.fetched_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET</div>
-      {error && <ActionFeedback error onRetry={load} className="mb-4">The forecast could not be read again: {error}. These numbers are from the last read.</ActionFeedback>}
+      {error && <ActionFeedback error onRetry={load} className="mb-4">The forecast could not be read again: {midSentence(error)}. These numbers are from the last read.</ActionFeedback>}
       <div style={{ opacity: loading ? 0.6 : 1 }}>
         <div className="mb-4"><ChartGrid slides={forecastSlides(forecast, { floorCents, hasHire })} fit /></div>
         <MissingData missing={forecast.missing} />

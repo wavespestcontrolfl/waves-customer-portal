@@ -75,13 +75,13 @@ export default function AreaAddOnFields({ service, selectedProducts, products, o
         borderRadius: 10,
         padding: 10,
         color: warnColor,
-        fontSize: 13,
+        fontSize: 14,
         lineHeight: 1.4,
       }}
     >
       {addOnWarnings.map((warning) => <div key={warning}>{warning}</div>)}
-      <div style={{ marginTop: 4, fontSize: 12 }}>
-        Warning only — you can still complete this visit. If a chemical add-on has no recorded application, automatic invoicing will be held for office review.
+      <div style={{ marginTop: 4, fontSize: 14 }}>
+        Warning only: you can still complete this visit. If a chemical add-on has no recorded application, automatic invoicing will be held for office review.
       </div>
     </div>
   ) : null;

@@ -109,6 +109,31 @@ describe('MobileDispatchList technician workflow', () => {
   });
 });
 
+describe('MobileDispatchList skipped visits', () => {
+  const next = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech' };
+  const skip = { ...next, id: 'svc-skip', customerName: 'Sky Skipped', status: 'skipped' };
+  const places = (container) => [...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId);
+
+  it('leaves a skipped visit off the route, under one line that opens it', () => {
+    const onEdit = vi.fn();
+    const { container } = render(<MobileDispatchList date="2026-07-15" compactDay services={[skip, next]} onEdit={onEdit} />);
+    expect(places(container)).toEqual([next.id]);
+    fireEvent.click(screen.getByRole('button', { name: '1 skipped' }));
+    expect(places(container)).toEqual([next.id, skip.id]);
+    expect(screen.getByText('Skipped')).toBeVisible();
+    fireEvent.click(screen.getByText('Sky Skipped'));
+    expect(onEdit).toHaveBeenCalledWith(skip);
+  });
+
+  it("counts only the shown person's skips, and shows no line on a day without one", () => {
+    const theirs = { ...skip, id: 'svc-theirs', technicianId: 'tech-2' };
+    const { rerender } = render(<MobileDispatchList date="2026-07-15" compactDay onlyTechId="tech-1" services={[next, skip, theirs]} />);
+    expect(screen.getByRole('button', { name: '1 skipped' })).toBeVisible();
+    rerender(<MobileDispatchList date="2026-07-15" compactDay onlyTechId="tech-1" services={[next, theirs]} />);
+    expect(screen.queryByText(/skipped/)).toBeNull();
+  });
+});
+
 describe('MobileDispatchList day card tags', () => {
   const visit = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech', rainAtStop: 9, prepaidAmount: 100 };
   const renderCard = (service, props) => render(<MobileDispatchList date="2026-07-15" compactDay services={[service]} {...props} />);
@@ -341,6 +366,29 @@ describe('MobileDispatchList tie-proximity display order', () => {
     const names = screen.getAllByText(/Customer$/).map((el) => el.textContent)
       .filter((n) => n.startsWith('A '));
     expect(names).toEqual(['A Near Customer', 'A Far Customer']);
+  });
+
+  it('keeps jobs linked at one home together: no other tech, open hour or reminder between them', () => {
+    fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
+    const job = (id, windowStart, more) => ({
+      ...SERVICE, id, customerName: `${id} Customer`, technicianId: 'tech-1', windowStart, windowEnd: `${Number(windowStart.slice(0, 2)) + 1}:00`, ...more,
+    });
+    const { container } = render(
+      <MobileDispatchList
+        date="2099-07-15"
+        services={[
+          job('Other', '11:00', { technicianId: 'tech-2', displayOrder: 0 }), job('Termite', '14:00', { displayOrder: 1, linkedBeside: 'Pest', linkedJobs: true }),
+          job('Next', '12:00', { displayOrder: 2 }), job('Pest', '10:00', { displayOrder: 0, linkedJobs: true }),
+        ]}
+        reminders={[{ id: 'r1', kind: 'reminder', title: 'Reminder Customer', status: 'active', reminderDate: '2099-07-15', reminderTime: '10:30' }]}
+        technicians={[{ id: 'tech-1', name: 'Tech One' }, { id: 'tech-2', name: 'Tech Two' }]}
+        onCreateSlot={vi.fn()}
+      />,
+    );
+    const text = container.textContent;
+    const order = ['Pest Customer', 'Termite Customer', 'Reminder Customer', 'Other Customer', 'Next Customer'];
+    expect([...order].sort((a, b) => text.indexOf(a) - text.indexOf(b))).toEqual(order);
+    expect(text.slice(text.indexOf('Pest Customer'), text.indexOf('Termite Customer'))).not.toContain('+ Book');
   });
 
   it('falls back to plain windowStart order when displayOrder is absent (gate off)', () => {

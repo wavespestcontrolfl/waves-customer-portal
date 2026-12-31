@@ -7,15 +7,18 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createVisitReview, visitReviewPayload } from "./LawnVisitReview";
 import { Button, Input, Select, UiSurface } from "../ui";
+import ValueRow from "../tech/ValueRow";
 
 import "./lawn-assessment-controls.css";
 
 const PILL = "lawn-assessment-action";
 const PILL_OUTLINE = `${PILL} lawn-assessment-outline`;
 const FIELD = "!rounded-[12px] !border !border-[#E5E5E5]";
+const MENU = "flex min-w-0 flex-1 flex-col gap-1 text-14 text-ink-secondary";
+const MENU_SELECT = "!pl-3 !pr-6";
 import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads } from "../../lib/lawn-photo-shots";
 import { extractPhotoExif } from "../../lib/photo-exif";
-import LawnSideBySideSlots from "./LawnSideBySideSlots";
+import LawnSideBySideSlots, { RemovePhoto } from "./LawnSideBySideSlots";
 import { assignMissingRequiredZones, hasRequiredLawnPhotos, lawnPhotoReadiness } from "./lawnPhotoRequirement";
 import useAutoLawnComparison from "./useAutoLawnComparison";
 import { adminFetch } from "../../utils/admin-fetch";
@@ -103,6 +106,31 @@ export async function readLawnAssessmentPhoto(file) {
 
 // The lawn sheet (compact) is a field screen with 48px targets; the Schedule form keeps 44px.
 const SURFACE_DENSITY = { true: "touch", false: "comfortable" };
+
+// Under a photo: which shot it is (all optional, and only one photo holds "front" at a time: setPhotoZone) and, with
+// GATE_LAWN_PHOTO_LABEL_PICK, what the customer reads under it, which starts as the shot's own words.
+function PhotoMenus({ photo, index, shotList, labelPick, disabled, labelDisabled, onZone, onLabel, className }) {
+  const shots = shotList ? LAWN_SHOTS.map((shot) => ({ value: shot.key, label: shot.label })) : LAWN_PHOTO_ZONES;
+  return (
+    <div className={className}>
+      <label className={MENU}>
+        Photo
+        <Select value={photo.zone || ""} disabled={disabled} onChange={(e) => onZone(index, e.target.value || null)} aria-label={`Slot for photo ${index + 1}`} className={MENU_SELECT}>
+          <option value="">No slot</option>
+          {shots.map((zone) => <option key={zone.value} value={zone.value}>{zone.label}</option>)}
+        </Select>
+      </label>
+      {labelPick && shotList && photo.zone && (
+        <label className={MENU}>
+          Customer sees
+          <Select value={pickedKey(photo)} disabled={labelDisabled} onChange={(e) => onLabel(index, e.target.value)} aria-label={`Shown to the customer as, photo ${index + 1}`} className={MENU_SELECT}>
+            {pickOptions().map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </Select>
+        </label>
+      )}
+    </div>
+  );
+}
 
 // Quietly archive full-res phone originals in the background after /assess
 // succeeds. Sequential with one silent retry on network/5xx error; never
@@ -527,28 +555,26 @@ function LawnAssessmentCompletionBlock({
   useEffect(() => {
     onProgress?.({ photos: photos.length + readsInFlight, assessed: hasResult, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
   }, [photos.length, readsInFlight, hasResult, photosReady, missingPhotoLabel, can.addPhoto, can.confirm, confirming]);
-  // The lawn sheet (compact, with the shot list) shows lawn length as one more
-  // row under the photo slots; everywhere else it stays beside the photo button.
   const showQuickSlots = compact || shotList;
-  const gaugeInSlots = compact && !hasResult;
-  const gaugeInput = (
-    <Input
-      type="number"
-      inputMode="decimal"
-      step="0.25"
-      min="0.5"
-      max="8"
-      value={gaugeHeightIn ?? ""}
-      disabled={disabled || confirming}
-      placeholder="e.g. 4"
-      aria-label="Lawn length in inches"
-      onChange={(e) => onGaugeHeight?.(e.target.value === "" ? null : Number(e.target.value))}
-      className={`!w-20 ${FIELD}`}
+  // Lawn length: on the lawn sheet (compact) a row of its own under the photos, before and after they are
+  // confirmed; everywhere else beside the photo button.
+  const gauge = {
+    "aria-label": "Lawn length in inches",
+    inputMode: "decimal", step: "0.25", min: "0.5", max: "8", placeholder: "e.g. 4", value: gaugeHeightIn ?? "", disabled: disabled || confirming,
+    onChange: (e) => onGaugeHeight?.(e.target.value === "" ? null : Number(e.target.value)),
+  };
+
+  const removePhoto = (index) => setPhotos((prev) => prev.filter((_, i) => i !== index));
+  const menusFor = (index) => (
+    <PhotoMenus
+      photo={photos[index]} index={index} shotList={shotList} labelPick={labelPick} className={showQuickSlots ? "lawn-photo-menus" : "mt-1 flex flex-col gap-1"}
+      disabled={disabled || confirming} labelDisabled={disabled || analyzing || hasResult || confirmed || confirming}
+      onZone={setPhotoZone} onLabel={(i, key) => setPhotos((prev) => setLabelPick(prev, i, key))}
     />
   );
 
   return (
-    <UiSurface density={SURFACE_DENSITY[Boolean(compact)]} className="flex flex-col gap-3 text-zinc-900">
+    <UiSurface density={SURFACE_DENSITY[Boolean(compact)]} className="lawn-assessment-block flex flex-col gap-3 text-zinc-900">
       {loading && (
         <div className="text-14 text-zinc-500">Checking existing assessment...</div>
       )}
@@ -579,10 +605,10 @@ function LawnAssessmentCompletionBlock({
           </>
         )}
         {!modeKnown && <span role="status" data-testid="lawn-photo-mode-pending" className="text-14 text-zinc-500">Checking photo options…</span>}
-        {showGaugeReading && !gaugeInSlots && (
+        {showGaugeReading && !compact && (
           <>
             <span className="text-14 font-medium text-zinc-500">Lawn length</span>
-            {gaugeInput}
+            <Input type="number" className={`!w-20 ${FIELD}`} {...gauge} />
             <span className="text-14 text-zinc-500">inches</span>
           </>
         )}
@@ -594,76 +620,28 @@ function LawnAssessmentCompletionBlock({
             <LawnSideBySideSlots
               slots={slots} photos={photos} photoCap={photoCap}
               lastVisitPhotos={lastVisitPhotos} baselineFrontPhoto={baselineFrontPhoto}
-              troubleAnchor={troubleAnchor} readingShots={readingShots}
+              readingShots={readingShots}
               disabled={disabled} confirming={confirming}
               onAddSlot={(key) => { pendingShotRef.current = key; fileRef.current?.click(); }}
-              onRemovePhoto={(idx) => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
+              onRemovePhoto={removePhoto} menusFor={menusFor}
               troubleRow={<ProblemSpotAnchorRow photos={photos} shotList={shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />}
-              gaugeRow={showGaugeReading && gaugeInSlots ? (
-                <div data-testid="lawn-length-row" className="flex items-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-white px-3 py-2">
-                  <div className="min-w-0 flex-1 text-14 font-medium text-zinc-900">Lawn length (inches)</div>
-                  {gaugeInput}
-                </div>
-              ) : null}
             />
           )}
           <ProblemSpotAnchorRow show={!showQuickSlots} photos={photos} shotList={shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />
-          {photos.length > 0 && (
+          {!showQuickSlots && photos.length > 0 && (
             <div className="u-scroll-strip flex gap-3 pr-2 pt-2">
               {photos.map((photo, index) => (
                 <div key={`${photo.name}-${index}`} className="relative w-28">
-                  <img
-                    src={photo.preview}
-                    alt=""
-                    className="block h-20 w-28 rounded-[12px] border border-[#E5E5E5] object-cover"
-                  />
-                  <button
-                    type="button"
-                    disabled={disabled || confirming}
-                    onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== index))}
-                    aria-label="Remove assessment photo"
-                    className="absolute right-0 top-0 flex h-12 w-12 items-start justify-end border-0 bg-transparent p-1 disabled:opacity-50"
-                  >
-                    <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-14 leading-none text-white">×</span>
-                  </button>
-                  {/* Optional slot label — all optional, no count requirement.
-                      Only one photo may hold "front" at a time (setPhotoZone). */}
-                  <Select
-                    value={photo.zone || ""}
-                    disabled={disabled || confirming}
-                    onChange={(e) => setPhotoZone(index, e.target.value || null)}
-                    aria-label={`Slot for photo ${index + 1}`}
-                    className={`mt-1 !pl-2 !pr-6 !text-14 ${FIELD}`}
-                  >
-                    <option value="">No slot</option>
-                    {(shotList ? LAWN_SHOTS.map((shot) => ({ value: shot.key, label: shot.label })) : LAWN_PHOTO_ZONES).map((zone) => (
-                      <option key={zone.value} value={zone.value}>{zone.label}</option>
-                    ))}
-                  </Select>
-                  {/* GATE_LAWN_PHOTO_LABEL_PICK: what the customer reads under this photo.
-                      Defaults to the slot's own wording; the slot itself is unchanged. */}
-                  {labelPick && shotList && photo.zone && (
-                    <div className="mt-1 text-14 leading-snug text-zinc-500">Customer sees</div>
-                  )}
-                  {labelPick && shotList && photo.zone && (
-                    <Select
-                      value={pickedKey(photo)}
-                      disabled={disabled || analyzing || hasResult || confirmed || confirming}
-                      onChange={(e) => setPhotos((prev) => setLabelPick(prev, index, e.target.value))}
-                      aria-label={`Shown to the customer as, photo ${index + 1}`}
-                      className={`!pl-2 !pr-6 !text-14 ${FIELD}`}
-                    >
-                      {pickOptions().map((option) => (
-                        <option key={option.value} value={option.value}>{option.label}</option>
-                      ))}
-                    </Select>
-                  )}
+                  <img src={photo.preview} alt="" className="block h-20 w-28 rounded-[12px] border border-[#E5E5E5] object-cover" />
+                  <RemovePhoto label="Remove assessment photo" disabled={disabled || confirming} onClick={() => removePhoto(index)} />
+                  {menusFor(index)}
                 </div>
               ))}
             </div>
           )}
         </>
       )}
+      {showGaugeReading && compact && <div data-testid="lawn-length-row"><ValueRow label="Lawn length (inches)" {...gauge} /></div>}
       {!loading && (
         <>
           <div className="flex gap-2">
@@ -693,7 +671,8 @@ function LawnAssessmentCompletionBlock({
                 {confirming ? "Confirming..." : "Confirm photos"}
               </Button>
             )}
-            {(hasResult || confirmed || photos.length > 0) && (
+            {/* On the sheet each photo has its own ×, so this starts over only once they are read. */}
+            {(hasResult || (!compact && photos.length > 0)) && (
               <Button
                 variant="primary"
                 className={PILL}

@@ -54,7 +54,7 @@ test('a failed stats refresh drops the old counts and says the stats failed', as
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh inventory' }));
   await waitFor(() => expect(statsCalls).toBe(2));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load inventory stats: HTTP 503');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load inventory stats: The server had a problem. Try again.');
   expect(screen.queryByRole('button', { name: /All 17/ })).not.toBeInTheDocument();
 
   statsCalls = 0;
@@ -163,7 +163,7 @@ test('a decision that finishes after a page change refreshes the page on screen 
   expect(await screen.findByText('Synthetic product 101')).toBeInTheDocument();
 
   // Bulk on page 2, move to page 3, then the POST fails one id: no page-2 id is selected on page 3.
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Synthetic product 102 from Synthetic Vendor' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Select Synthetic product 102 from Synthetic Vendor' }));
   fireEvent.click(screen.getByRole('button', { name: 'Approve selected' }));
   fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
   expect(await screen.findByText('Synthetic product 201')).toBeInTheDocument();

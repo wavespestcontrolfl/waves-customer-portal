@@ -191,7 +191,8 @@ describe('Enter W-4 dialog', () => {
     const labels = ['Form year', 'Step 1(c) filing status', 'Step 2(c) box checked', 'Step 3 total credits ($)', 'Step 4(a) other income ($)',
       'Step 4(b) deductions ($)', 'Step 4(c) extra withholding per pay period ($)', 'Exempt', 'Date the employee signed', 'First pay date (blank: date signed)', 'Note'];
     const found = labels.map(label => view.getByLabelText(new RegExp(`^${label.replace(/[()$]/g, '\\$&')}`)));
-    const order = found.map(el => Array.prototype.indexOf.call(dialog.querySelectorAll('input, select, textarea'), el));
+    const order = found.map(el => Array.prototype.indexOf.call(dialog.querySelectorAll('input, select, textarea, [role="switch"]'), el));
+    expect(order).not.toContain(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(Array.from(view.getByLabelText(/Step 1\(c\)/).querySelectorAll('option')).map(o => o.textContent))
       .toEqual(['Single or Married filing separately', 'Married filing jointly', 'Head of household']);

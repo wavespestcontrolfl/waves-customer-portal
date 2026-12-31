@@ -9,6 +9,8 @@ const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
 const { isGenericProduct } = require('./invoice-check');
 const { loadAllPrices, rankOffers, brandPriceOf, isProven, isComparable, isCheaper } = require('./find-prices');
 
+const { findNewProducts } = require('./new-products');
+
 const SAME_STRENGTH = 0.02; // 40.7% and 40.8% are one strength
 
 // The pairs a price can decide: approved now, or switched off for its price alone. One switched off for its label is not asked about.
@@ -93,7 +95,12 @@ async function checkGenerics({ conn = dbModule, now = new Date(), items = [], sc
     const product = byId.get(pair.product_id);
     return { genericId: products.find((p) => p.id !== product.id && isGenericProduct(p, pair))?.id ?? null, ...checkPair(pair, product, context), bought: spentOn(product, pair) > 0 };
   });
-  return { pairs: checked, possible: possibleGenerics(spend, pairs, context) };
+  // The best price we may buy one product at: its own or an approved generic's, else what we last paid.
+  const priceOf = (id) => {
+    const { offers } = rankOffers(byId.get(id), context);
+    return offers.find((offer) => offer.action === 'buy' && isProven(offer)) || brandPriceOf(byId.get(id), offers, context);
+  };
+  return { pairs: checked, possible: possibleGenerics(spend, pairs, context), found: await findNewProducts(spend, { conn, now, priceOf, isCheaper }) };
 }
 
 /** The generics' own products to look up at the stores each run: those of the brands we bought, the most bought first. */

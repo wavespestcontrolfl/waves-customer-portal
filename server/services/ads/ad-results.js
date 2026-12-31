@@ -222,11 +222,11 @@ async function creditPaid(conn, rows, firstLead, customers) {
 }
 
 /**
- * The report. `since` and `until` are ET dates (YYYY-MM-DD), both inclusive. Returns
+ * The report. `since` and `until` are ET dates (YYYY-MM-DD), both inclusive. `listMax` is the most customers a row lists. Returns
  * { since, until, rows, totals, services, leads_booked }; each row is described in rowFor, services counts the same leads by
  * service line, and leads_booked is how many of them booked (totals.booked also has the repeat bookings, which are no lead).
  */
-async function adResults({ since, until, conn = db } = {}) {
+async function adResults({ since, until, conn = db, listMax = LIST_MAX } = {}) {
   const rows = new Map();
 
   for (const r of await loadSpend(conn, since, until)) {
@@ -288,7 +288,7 @@ async function adResults({ since, until, conn = db } = {}) {
   const totals = sumTotals([...rows.values()]);
   const out = [...rows.values()].map((row) => ({
     ...row,
-    customers: row.customers.slice(0, LIST_MAX),
+    customers: row.customers.slice(0, listMax),
   }));
   out.sort((a, b) => a.campaign.localeCompare(b.campaign) || b.date.localeCompare(a.date));
 

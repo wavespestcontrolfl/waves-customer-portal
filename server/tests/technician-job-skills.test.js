@@ -69,6 +69,11 @@ describe('which job a service is', () => {
     ['Termite Trenching Service', 'termite.foam_spot'],
   ])('booked before, %s is %s', (name, job) => expect(jobOf(name)).toBe(job));
 
+  test('powderpost beetle work is the Bora-Care job, by its library row', () => {
+    const catalog = { service_key: 'powderpost_beetle', category: 'termite', name: 'Powderpost Beetle Treatment Service' };
+    expect(skillNeeds({ catalog, serviceKey: catalog.service_key, serviceType: catalog.name })).toEqual(['termite.bora_care', 'termite']);
+  });
+
   test('a combined visit needs every job it names in the group', () => {
     expect(skillNeeds({ serviceType: 'Lawn Care + Tree & Shrub' })).toEqual(['lawn.lawn_care', 'lawn.tree_shrub', 'lawn']);
     expect(skillNeeds({ serviceType: 'lawn_care+tree_shrub' })).toEqual(['lawn.lawn_care', 'lawn.tree_shrub', 'lawn']);

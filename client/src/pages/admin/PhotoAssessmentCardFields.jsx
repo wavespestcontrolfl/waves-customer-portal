@@ -1,5 +1,4 @@
-import { useId } from "react";
-import { Checkbox, Field, Input, Select, Textarea } from "../../components/ui";
+import { Field, Input, Select, SwitchRow, Textarea } from "../../components/ui";
 
 // Staff fields for a lawn assessment made of photo cards (server/services/lawn-cards/):
 // what staff know when they create one, and the edits to its cards before it is sent.
@@ -32,11 +31,10 @@ const CARD_LINES = [
 ];
 
 function CardFields({ card, index, limits, disabled, onLine, onShow }) {
-  const id = useId();
   return (
     <fieldset className="m-0 min-w-0 border-0 border-t border-hairline border-zinc-200 p-0 pt-3 flex flex-col gap-3">
       <legend className="ui-label p-0">Card {index + 1}</legend>
-      <Checkbox id={id} label="Show this card" checked={!card.hidden} disabled={disabled} onChange={(event) => onShow(event.target.checked)} />
+      <SwitchRow label="Show this card" name={`Show card ${index + 1}`} checked={!card.hidden} disabled={disabled} onChange={onShow} />
       {card.hidden ? null : CARD_LINES.map(({ key, label, rows }) => {
         const Control = rows ? Textarea : Input;
         return (

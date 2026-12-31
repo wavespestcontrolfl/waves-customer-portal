@@ -177,7 +177,7 @@ it('Add equipment with no purchase date says what is missing beside Save and sen
   fireEvent.change(screen.getByLabelText('Purchase date *'), { target: { value: '' } });
   fireEvent.click(save);
   expect(await screen.findByText('Enter a name, a purchase date and a purchase cost.')).toBeInTheDocument();
-  expect(messageBefore(save)).toHaveTextContent('Enter a name, a purchase date and a purchase cost.');
+  expect(messageBefore(save.parentElement)).toHaveTextContent('Enter a name, a purchase date and a purchase cost.');
   expect(posts()).toHaveLength(0);
 
   fireEvent.change(screen.getByLabelText('Purchase date *'), { target: { value: '2026-11-02' } });
@@ -243,6 +243,9 @@ it('an old A/R link and the Customer invoices tile both open Recovery > Unpaid',
 
   open('/admin/tax');
   const tile = await screen.findByRole('button', { name: /Customer invoices/ });
+  // First of the boxes that swipe, so unpaid money in red is never off the screen.
+  expect(tile.previousElementSibling).toBeNull();
+  expect(tile.parentElement.childElementCount).toBeGreaterThan(1);
   await waitFor(() => expect(tile).toHaveTextContent('$840.00'));
   expect(tile).toHaveTextContent('6 unpaid');
   fireEvent.click(tile);

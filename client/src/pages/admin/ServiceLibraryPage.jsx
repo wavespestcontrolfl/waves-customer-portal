@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { Suspense, useEffect, useId, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { swipeHold } from "../../components/admin/PageSwipe";
 import { lazyPanel } from "../../components/LazyPanel";
@@ -11,17 +11,12 @@ import {
   ActionFeedback,
   Badge,
   Button,
-  Checkbox,
-  Field,
-  Input,
-  Select,
-  Textarea,
+  Switch,
   UiSurface,
   useConfirmDialog,
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
-import { SERVICE_CATEGORIES as CATEGORIES } from "../../constants/serviceCategories";
 import { changedFields, keepEdits } from "../../lib/formChanges";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { DiscountsSection } from "./DiscountsTabs";
@@ -31,6 +26,7 @@ import { categoryLabel, cleanName, stillUsedBy } from "./service-library/catalog
 import { request } from "./service-library/request";
 import SaveActions from "./service-library/SaveActions";
 import { assertWholeCents } from "./service-library/servicePrices";
+import ServiceFields from "./service-library/ServiceFields";
 import useOpenService, { NEW } from "./service-library/useOpenService";
 
 const TREATMENT_SCREENS = {
@@ -138,15 +134,6 @@ function closeoutSourceLabel(service) {
   return service?.closeout_requirements_source === "manual" ? "Set by hand" : "Set by a system update";
 }
 
-function FormSection({ title, children }) {
-  return (
-    <section className="space-y-3 border-t border-hairline border-zinc-200 pt-4 first:border-0 first:pt-0">
-      <h3 className="text-ui-body font-medium text-ink-primary">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
 function jsonForEdit(value) {
   if (value === null || value === undefined || value === "") return "";
   if (typeof value === "string") return value;
@@ -174,8 +161,6 @@ function serviceFormValues(svc) {
 }
 
 function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoadLatest, onCancel, isNew }) {
-  const rawFormId = useId().replace(/:/g, "");
-  const fieldId = (key) => rawFormId + "-" + key;
   const [form, setForm] = useState(() => serviceFormValues(svc));
   // The values last read or saved. A save sends only what differs from them.
   const [saved, setSaved] = useState(form);
@@ -224,218 +209,9 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
     return onLoadLatest().catch(() => setLatestFailed(true)).finally(() => setSaving(false));
   };
 
-  const input = (key, type = "text", extra = {}) => (
-    <Input
-      id={fieldId(key)}
-      name={key}
-      type={type}
-      value={form[key] ?? ""}
-      disabled={extra.disabled}
-      title={extra.title}
-      onChange={(event) =>
-        set(
-          key,
-          type === "number"
-            ? event.target.value === ""
-              ? ""
-              : Number(event.target.value)
-            : event.target.value,
-        )
-      }
-    />
-  );
-  const select = (key, options) => (
-    <Select
-      id={fieldId(key)}
-      name={key}
-      value={form[key] || ""}
-      onChange={(event) => set(key, event.target.value)}
-    >
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </Select>
-  );
-  // A choice that does not apply to this service is left out.
-  const choice = (key, label, hidden) =>
-    !hidden && (
-      <Checkbox
-        id={fieldId(key)}
-        name={key}
-        label={label}
-        checked={!!form[key]}
-        onChange={(event) => set(key, event.target.checked)}
-      />
-    );
-
   return (
     <div className="space-y-5">
-      <FormSection title="Definition">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Name" required>
-            {input("name")}
-          </Field>
-          <Field label="Service Key">
-            {input("service_key", "text", {
-              disabled: !isNew,
-              title: "Service keys are locked after creation",
-            })}
-          </Field>
-          <Field label="Short Name">{input("short_name")}</Field>
-          <Field label="Category">{select("category", CATEGORIES)}</Field>
-          <Field label="Subcategory">{input("subcategory")}</Field>
-          <Field label="Billing Type">
-            {select("billing_type", [
-              { value: "recurring", label: "Recurring" },
-              { value: "one_time", label: "One-Time" },
-              { value: "free", label: "Free" },
-            ])}
-          </Field>
-          <Field label="Frequency">
-            {select("frequency", [
-              { value: "", label: "N/A" },
-              { value: "monthly", label: "Monthly" },
-              { value: "every_6_weeks", label: "Every 6 Weeks" },
-              { value: "seasonal_feb_oct", label: "Seasonal (Feb–Oct)" },
-              { value: "bimonthly", label: "Bi-Monthly" },
-              { value: "quarterly", label: "Quarterly" },
-              { value: "semiannual", label: "Semiannual" },
-              { value: "annual", label: "Annual" },
-            ])}
-          </Field>
-          <Field label="Visits/Year">
-            {input("visits_per_year", "number")}
-          </Field>
-          <Field label="Duration (min)">
-            {input("default_duration_minutes", "number")}
-          </Field>
-          <Field label="Min Duration">
-            {input("min_duration_minutes", "number")}
-          </Field>
-          <Field label="Max Duration">
-            {input("max_duration_minutes", "number")}
-          </Field>
-        </div>
-      </FormSection>
-
-      <FormSection title="Pricing">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Pricing Type">
-            {select("pricing_type", [
-              { value: "variable", label: "Variable" },
-              { value: "fixed", label: "Fixed" },
-              { value: "quoted", label: "Quoted" },
-            ])}
-          </Field>
-          <Field label="Price">{input("base_price", "number")}</Field>
-          <Field label="Price Range Min">
-            {input("price_range_min", "number")}
-          </Field>
-          <Field label="Price Range Max">
-            {input("price_range_max", "number")}
-          </Field>
-          <Field label="Sort Order">{input("sort_order", "number")}</Field>
-        </div>
-        <Field label="Default Products (JSON)">
-          <Textarea
-            id={fieldId("default_products")}
-            name="default_products"
-            rows={3}
-            value={form.default_products}
-            onChange={(event) => set("default_products", event.target.value)}
-            placeholder='["Example"]'
-          />
-        </Field>
-      </FormSection>
-
-      <FormSection title="Compliance & Skills">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="License Category">{input("license_category")}</Field>
-          <Field label="Min Tech Skill Level">
-            {input("min_tech_skill_level", "number")}
-          </Field>
-          <Field label="Color">
-            <Input
-              id={fieldId("color")}
-              name="color"
-              type="color"
-              className="px-1"
-              value={form.color || "#18181B"}
-              onChange={(event) => set("color", event.target.value)}
-            />
-          </Field>
-        </div>
-        <div className="flex flex-wrap gap-x-5 gap-y-3">
-          {choice("is_waveguard", "WaveGuard")}
-          {choice("requires_license", "Requires License")}
-          {choice("requires_follow_up", "Requires Follow-up")}
-          {choice("customer_visible", "Customer Visible")}
-          {choice("booking_enabled", "Booking Enabled")}
-          {choice("public_quote_selectable", "Quote Form Selectable")}
-          {/* An archived service stays off: Restore is how it comes back on. */}
-          {choice("is_active", "Active", svc?.is_archived)}
-        </div>
-        {form.requires_follow_up && (
-          <div className="max-w-sm">
-            <Field label="Follow-up Interval (days)">
-              {input("follow_up_interval_days", "number")}
-            </Field>
-          </div>
-        )}
-      </FormSection>
-
-      {!isNew && (
-        <FormSection title="Closeout Requirements">
-          <div className="flex flex-wrap gap-x-5 gap-y-3">
-            {choice("requires_service_report", "Service report")}
-            {choice("requires_application_log", "Application/material log")}
-            {choice("requires_customer_signature", "Customer signature")}
-            {choice("requires_customer_notice", "Customer notice")}
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label="Required Photos">
-              <Input
-                id={fieldId("required_photo_count")}
-                name="required_photo_count"
-                type="number"
-                min="0"
-                step="1"
-                value={form.required_photo_count}
-                onChange={(event) =>
-                  set(
-                    "required_photo_count",
-                    event.target.value === "" ? 0 : Number(event.target.value),
-                  )
-                }
-              />
-            </Field>
-            <Field label="Where these rules come from" help="Changing any box sets all of them by hand.">
-              <Input id={fieldId("closeout_requirements_source")} value={closeoutSourceLabel(svc)} disabled />
-            </Field>
-          </div>
-        </FormSection>
-      )}
-
-      <Field label="Description">
-        <Textarea
-          id={fieldId("description")}
-          name="description"
-          rows={3}
-          value={form.description || ""}
-          onChange={(event) => set("description", event.target.value)}
-        />
-      </Field>
-      <Field label="Internal Notes">
-        <Textarea
-          id={fieldId("internal_notes")}
-          name="internal_notes"
-          rows={2}
-          value={form.internal_notes || ""}
-          onChange={(event) => set("internal_notes", event.target.value)}
-        />
-      </Field>
+      <ServiceFields form={form} saved={saved} set={set} isNew={isNew} closeoutSource={closeoutSourceLabel(svc)} blankColor={EMPTY_SVC.color} />
       {message && <ActionFeedback error>{message}</ActionFeedback>}
       <SaveActions
         outdated={outdated}
@@ -671,13 +447,10 @@ function DetailPane({
           {svc.is_archived ? (
             <Badge>Archived</Badge>
           ) : (
-            <Button
-              aria-pressed={!!svc.is_active}
-              onClick={handleToggleActive}
-              title="Toggle active status"
-            >
-              {svc.is_active ? "● Active" : "○ Inactive"}
-            </Button>
+            <label className="-my-2 flex min-h-11 cursor-pointer items-center gap-2 text-ui-body text-zinc-900">
+              <span>Active</span>
+              <Switch aria-label="Service active" checked={!!svc.is_active} onChange={handleToggleActive} />
+            </label>
           )}
         </div>
         {failure?.place === "status" && <ActionFeedback error className="mt-2">{failure.text}</ActionFeedback>}

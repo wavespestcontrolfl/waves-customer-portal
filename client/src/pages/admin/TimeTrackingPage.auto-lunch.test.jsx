@@ -13,6 +13,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
 import { DashboardTab } from "./staff/DashboardTab";
 import { TimesheetTab } from "./staff/TimesheetTab";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 // Wednesday 2026-10-28, 11:00 ET: this week starts Monday 2026-10-26.
 const NOW = new Date("2026-10-28T15:00:00Z");
@@ -47,6 +48,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
 });
 afterEach(() => {
+  _resetAdminReadCacheForTests();
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();

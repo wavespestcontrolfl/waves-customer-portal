@@ -130,6 +130,23 @@ describeDb('Technician training dates (PostgreSQL)', () => {
       expect((await call('GET', `/licenses/${id}/training-days`)).body.days).toHaveLength(1);
     });
 
+    test('a training day is corrected in place, and what it said before stays in the audit log', async () => {
+      const id = await employee();
+      const first = (await call('POST', `/licenses/${id}/training-days`, day())).body.day;
+      await call('POST', `/licenses/${id}/training-days`, day({ training_date: '2026-10-05' }));
+      const url = `/licenses/${id}/training-days/${first.id}`;
+      const saved = await call('PUT', url, day({ hours: 6.5, topics: 'PPE only', materials: null }));
+      expect(saved.status).toBe(200);
+      expect(saved.body.day).toMatchObject({ id: first.id, trainingDate: '2026-10-02', hours: 6.5, topics: 'PPE only', materials: null, createdBy: mockAdminId });
+      const audit = await mockPg('audit_log').where({ action: 'training_day_edited', resource_id: first.id }).first();
+      expect(audit.metadata.before).toMatchObject({ hours: 8, topics: 'Label reading, PPE' });
+
+      expect((await call('PUT', url, day({ training_date: '2026-10-05' }))).status).toBe(409);
+      expect((await call('PUT', url, day({ hours: 0 }))).status).toBe(400);
+      expect((await call('PUT', `/licenses/${randomUUID()}/training-days/${first.id}`, day())).status).toBe(404);
+      expect((await call('GET', `/licenses/${id}/training-days`)).body.summary).toMatchObject({ days: 2, hours: 14.5 });
+    });
+
     test('GET /licenses carries the blocks for an employee and nothing new for a row with no hire date; the dates save and read back', async () => {
       const id = await employee({ license_expiry: '2027-06-30' });
       const owner = await employee({ name: 'Fixture owner', hire_date: null });

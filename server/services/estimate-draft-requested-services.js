@@ -40,6 +40,7 @@ const SERVICE_KEY_GROUPS = Object.freeze([
   ['svcFireAnt', ['fireant']],
   ['svcTickControl', ['tickcontrol']],
   ['svcBedbug', ['bedbug']],
+  ['svcBeetle', ['powderpostbeetle']],
   ['svcWasp', ['stinging', 'stingingv2', 'stinginginsect', 'stinginginsectv2', 'wasp']],
   ['svcPlugging', ['plugging', 'lawnplugging']],
 ]);

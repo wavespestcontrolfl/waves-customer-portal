@@ -35,6 +35,7 @@ const EmailTemplateLibrary = require('./email-template-library');
 const { contactEmailDeclines } = require('./contact-notification-prefs');
 const { optedInIrrigationContactRecipients, reconcileMissingContactCopies } = require('./irrigation-email-contacts');
 const { RECENT_WATER_IN_VISIT_SQL, verdictGuardKeys, withOrderDayFallback, applyWeeklyVerdictEnhancements } = require('./irrigation-weekly-verdict');
+const { LAWN_WATERING_VISITS_SQL, treatmentInputs, publishedTreatment, withRainAnswers } = require('./irrigation-treatment-watering');
 const { buildIrrigationAdvice } = require('./service-report/irrigation-advice');
 const { decideWeekPlan, renderWeekPlanEmail, persistWeekPlan, markWeekPlanSent, hasSentWeekPlan, discardUnsentWeekPlan, weekPlanDeliveryState, planCategory, renewWeekPlanClaimWithRetry, loadPriorWeekPlan, loadCurrentWeekPlan, planBindsToService, samePolicy } = require('./irrigation-week-plan');
 
@@ -552,10 +553,18 @@ const WITHHELD_SCHEDULE_INPUTS = Object.freeze({
 });
 function buildWeeklyEmailDecision(args = {}) {
   const prepared = withOrderDayFallback(args);
-  const raw = prepared.scheduleUnconfirmed && !prepared.weekPlanEnabled
+  const raw = decidePrepared(prepared);
+  // Steps still due and no plan to carry them: the rain report shows them, never a template that prescribes water beside them.
+  if (args.treatmentWatering?.open && !args.recentWaterInVisit && !raw.weekPlan?.treatment) {
+    return buildWeeklyEmailDecision({ ...args, recentWaterInVisit: true });
+  }
+  return applyWeeklyVerdictEnhancements(raw, prepared);
+}
+
+function decidePrepared(prepared) {
+  return prepared.scheduleUnconfirmed && !prepared.weekPlanEnabled
     ? decideWeeklyEmail({ ...prepared, ...WITHHELD_SCHEDULE_INPUTS }, prepared)
     : decideWeeklyEmail(prepared, prepared);
-  return applyWeeklyVerdictEnhancements(raw, prepared);
 }
 
 function decideWeeklyEmail({
@@ -609,7 +618,7 @@ function decideWeeklyEmail({
   // due this week, so a setup email goes out as the plain rain report.
   setupAskQuiet = false,
   // true = the sweep found the mowing ask due (mowingAskLive), or a replay's frozen answer.
-  mowingAsk,
+  mowingAsk, treatmentWatering,
   now = new Date(),
 } = {}, rawArgs = {}) {
   const table = resolveRateTable(rateTable);
@@ -947,7 +956,7 @@ function decideWeeklyEmail({
       lawnSqft,
       waterSaved,
       waterSource,
-      now,
+      now, treatmentWatering,
     });
     // A moved home's schedule is not quoted as last week's watering — the
     // narrative is rain-only until the settings are re-saved.
@@ -1341,6 +1350,7 @@ async function findEligibleCustomers({ now = new Date(), customerId = null, incl
       // What the customer saved under Mowing: the mowing-days ask shows only when all three are empty.
       'pp.mowing_days', 'pp.mowing_time_of_day', 'pp.mowing_notes', 'pp.sod_laid_on', 'pp.sod_rooted_on',
       conn.raw(RECENT_WATER_IN_VISIT_SQL),
+      conn.raw(LAWN_WATERING_VISITS_SQL),
       // A schedule can also have been recorded by a tech rather than typed by
       // the customer (codex #3138 r1 P2). The lawn report already treats
       // portal → turf profile → assessment as one fallback chain
@@ -1388,7 +1398,7 @@ async function findEligibleCustomers({ now = new Date(), customerId = null, incl
 // the sweep pins the live one once per customer. Omitted = a NEW decision: the live gate is read ONCE here, and that one
 // table feeds both the move guard below and (through the returned `rateTable`) the decision, so the two can never
 // disagree about a runtime near the plausibility ceiling.
-function weeklyInputsForCustomer(customer, { weekEnding, weekWeather, priorWeek = null, weekPlanEnabled, planWeekEnd, now, rateTable = undefined, waterSaved = undefined, setupAskQuiet = false, mowingAsk = false }) {
+function weeklyInputsForCustomer(customer, { weekEnding, weekWeather, priorWeek = null, weekPlanEnabled, planWeekEnd, now, rateTable = undefined, waterSaved = undefined, setupAskQuiet = false, mowingAsk = false, treatment }) {
   const table = resolveRateTable(rateTable);
   // After a move, every NON-NULL sizing field must have been re-saved
   // (irrigation_confirmed_fields, reset by the move, accrues one field
@@ -1457,6 +1467,8 @@ function weeklyInputsForCustomer(customer, { weekEnding, weekWeather, priorWeek 
     // Likewise only when the mowing ask shows: decided once per customer-week, then frozen.
     ...mowingAskKey(mowingAsk),
     ...verdictGuardKeys(customer, now),
+    // A visit whose steps are known lifts that guard and is counted instead.
+    ...treatmentInputs(customer, { weekEnding, now, frozen: treatment, priorWeek }),
     now,
   };
 }
@@ -1481,6 +1493,7 @@ function replayWeekPlanForCustomer(snapshot, current) {
       waterSaved: inputs.waterSaved ?? null,
       // The frozen mowing-ask answer: a mowing edit after publication must not change the email.
       mowingAsk: inputs.mowingAsk === true,
+      treatment: publishedTreatment(inputs),
     }),
     forecastRainInches: inputs.forecastRainInches,
     forecastEt0Inches: inputs.forecastEt0Inches,
@@ -1704,7 +1717,7 @@ async function runWeeklyIrrigationEmailSweep({ now = null, clock = null, maxSend
         const currentDecision = snapshotArgs
           ? replayWeekPlanForCustomer(snapshotArgs, current)
           : buildWeeklyEmailDecision({
-            ...weeklyInputsForCustomer(current, { weekEnding, weekWeather, priorWeek, weekPlanEnabled: false, planWeekEnd, now: decisionInputs.now, rateTable: decisionInputs.rateTable, setupAskQuiet: decisionInputs.setupAskQuiet === true, mowingAsk: decisionInputs.mowingAsk === true }),
+            ...weeklyInputsForCustomer(current, { weekEnding, weekWeather, priorWeek, weekPlanEnabled: false, planWeekEnd, now: decisionInputs.now, rateTable: decisionInputs.rateTable, setupAskQuiet: decisionInputs.setupAskQuiet === true, mowingAsk: decisionInputs.mowingAsk === true, treatment: decisionInputs.treatmentWatering }),
             forecastRainInches, forecastEt0Inches,
           });
         if (!currentDecision || !isDeepStrictEqual(currentDecision.payload, decision.payload)) {
@@ -2000,7 +2013,7 @@ async function runWeeklyIrrigationEmailSweep({ now = null, clock = null, maxSend
         : await fetchServiceWeekWeather({ latitude: customer.latitude, longitude: customer.longitude, serviceDate: weekEnding, openMeteoRetry });
       const priorWeek = frozen ? { events: frozen.priorWeekEvents, prescribedInches: frozen.priorWeekPrescribedInches }
         : weekPlanEnabled ? await loadPriorWeekPlan({ customerId: customer.id, weekEnding, home: { addressLine1: customer.address_line1, addressLine2: customer.address_line2, city: customer.city, zip: customer.zip } }) : null;
-      const decisionInputs = weeklyInputsForCustomer(customer, {
+      const decisionInputs = weeklyInputsForCustomer(await withRainAnswers(customer, frozen), {
         weekEnding, weekWeather, priorWeek, weekPlanEnabled, planWeekEnd, now: saved ? new Date(saved.planAsOf) : planAsOf,
         // A published row keeps the table it was decided on; a new decision pins today's gate once for every pass below.
         rateTable: frozen ? storedRateTable(frozen) : resolveRateTable(),
@@ -2009,7 +2022,7 @@ async function runWeeklyIrrigationEmailSweep({ now = null, clock = null, maxSend
         // A published row keeps its own answer; a new decision asks the history once.
         setupAskQuiet: frozen ? frozen.setupAskQuiet === true
           : !setupAskDue(await loadSetupAskHistory({ customerId: customer.id, weekEnding }), tick()),
-        mowingAsk: frozen ? frozen.mowingAsk === true : await mowingAskLive(customer, { weekEnding, now: tick() }),
+        mowingAsk: frozen ? frozen.mowingAsk === true : await mowingAskLive(customer, { weekEnding, now: tick() }), treatment: publishedTreatment(frozen),
       });
       // Replay already validated this premise and the current settings. Keep
       // its saved spelling so a formatting edit cannot change the claim hash.

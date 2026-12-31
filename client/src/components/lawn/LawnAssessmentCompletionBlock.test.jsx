@@ -97,6 +97,15 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.getByTestId('lawn-shot-list').nextElementSibling.getAttribute('data-testid')).toBe('lawn-length-row');
   });
 
+  it('lawn length keeps its one row on the sheet once the photos are confirmed', async () => {
+    const assessment = { id: 'la-1', confirmed_by_tech: true, turf_density: 80, weed_suppression: 80, color_health: 80 };
+    mount({ compact: true, request: vi.fn(async () => ({ shotListEnabled: true, assessment })) });
+    await screen.findByText('Photos confirmed');
+    expect(screen.getByTestId('lawn-length-row').textContent).toBe('Lawn length (inches)');
+    expect(screen.getAllByLabelText('Lawn length in inches')).toHaveLength(1);
+    expect(screen.queryByText('inches')).toBeNull();
+  });
+
   const twoTurfFiles = () => [
     new File(['a'], 'front.jpg', { type: 'image/jpeg' }),
     new File(['b'], 'closeup.jpg', { type: 'image/jpeg' }),
@@ -300,7 +309,7 @@ describe('LawnAssessmentCompletionBlock', () => {
     await waitFor(() => expect(releaseAssess).toBeTypeOf('function'));
     // A slot that holds its photo has no Add button; the photo itself cannot come off either.
     expect(screen.queryByRole('button', { name: 'Add photo for Front' })).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'Remove assessment photo' })[0].disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Remove Front photo' }).disabled).toBe(true);
     expect(screen.getByLabelText('Slot for photo 1').disabled).toBe(true);
 
     await act(async () => { releaseAssess(); });

@@ -1,6 +1,6 @@
 /**
  * Completion-lane decision registry — B0 of the universal one-time services
- * plan (docs/design/universal-onetime-services-plan.md §5 Phase B, ratified
+ * plan (docs/archive/universal-onetime-services-plan.md §5 Phase B, ratified
  * 2026-07-12).
  *
  * Coverage principle (owner directive 2026-07-12: "encompass ALL the
@@ -179,6 +179,9 @@ const ONE_TIME_GENERIC_BY_DESIGN = [
   // mechanical actions / the termite form gains the WDO target list.
   'plugging',
   'bora_care',
+  // Beetle heat and vendor work (migration 20261228235500): no typed form records a heat treatment.
+  'powderpost_beetle',
+  'powderpost_beetle_furniture',
   // Area add-on treatments (owner rulings 2026-10-08, migration
   // 20261008200000), generic for the same truthfulness rule: the typed
   // one_time_lawn_treatment form records fertilizer/pesticide/amendment/

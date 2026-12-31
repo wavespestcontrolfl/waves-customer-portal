@@ -53,7 +53,7 @@ stale active review stays UNKNOWN instead of falling back to an older stamp.
 Inventory, Job Card, and mix-calculator reads validate active evidence against
 the latest PPLS filename and PDF checksum. A newer document, changed bytes, or
 cancelled registration makes the review inactive and the weather verdict UNKNOWN.
-Checks are coalesced in a bounded 128-entry cache for at most 60 seconds; no PDF
+Checks of EPA are coalesced in a bounded 128-entry cache for at most 60 seconds; no PDF
 bytes are retained there. Approval always bypasses that cache. EPA's own record of
 a cancelled or inactive registration, or of a label it no longer lists, is an
 answer (`inactive`, "EPA registration cancelled or label removed"), not an outage.
@@ -63,7 +63,10 @@ the same filename and checksum, up to 7 days old (owner 2026-10-30,
 (`epa_label_check:*`), so a deploy does not lose it. Answers are ordered by the
 time EPA gave them (`checkEpaSource`; a cached answer keeps its time): a newer
 `superseded` or `inactive` is written at once, a newer `current` at most once an
-hour, and a write never replaces a newer stored answer. With no kept answer the
+hour, and a write never replaces a newer stored answer. A read uses the newest
+answer under 7 days old at once and asks EPA again behind it, so a changed label
+shows on the next read, not the first (owner 2026-12-30, `docs/design/decisions/2026-12-30-label-check-answers-at-once.md`).
+Older or none, the read waits for EPA. With no kept answer the
 review is inactive and the verdict UNKNOWN. Approval always checks fresh and never
 uses a kept answer; its own answer is kept for the reads that follow. Source
 requests happen outside catalog transactions and make no model calls.

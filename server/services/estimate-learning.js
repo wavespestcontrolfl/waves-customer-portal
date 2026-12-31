@@ -428,6 +428,18 @@ function ledgerCutoverMs() {
  * skipped, so a first-send stamp that was lost to a transient failure can
  * never be back-filled later by a resend's post-edit composition.
  */
+// How far above the calculated price each repeating service went out (learned-prices.js), on a draft the engine made from a
+// call or a text and a person sent. An automatic send says nothing about what a person would charge.
+function lineRaisesSent(baseline, row) {
+  const sent = parseData(row.estimate_data);
+  const drafted = baseline ? parseData(baseline.baseline_estimate_data) : sent;
+  const { callLogId, smsThreadKey } = drafted?.estimatorEngine || {};
+  if (!callLogId && !smsThreadKey) return {};
+  if (sent?.automation?.autoSend?.claimedAt) return {};
+  const lineRaises = require('./learned-prices').lineRaisesOf(sent, serviceKeysFrom(sent));
+  return Object.keys(lineRaises).length ? { lineRaises } : {};
+}
+
 async function recordSentLearningEvent({ estimateId, sentRow = null }) {
   try {
     if (!estimateId || !sentRow) return null;
@@ -463,6 +475,7 @@ async function recordSentLearningEvent({ estimateId, sentRow = null }) {
         summary = computeEditSummary({ baseline: null, sentRow: row });
       }
     }
+    Object.assign(summary, lineRaisesSent(baseline, row));
     const lane = (baseline && parseData(baseline.baseline_estimate_data)?.estimatorEngine?.lane)
       || parseData(row.estimate_data)?.estimatorEngine?.lane
       || null;

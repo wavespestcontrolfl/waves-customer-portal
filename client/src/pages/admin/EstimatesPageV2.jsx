@@ -129,7 +129,8 @@ import {
 } from "./estimateRowActions";
 import { canFollowUp, estimateStage, isOpenEstimate, isOutWithCustomer } from "./quotes/quote-people";
 import QuotesDashboard from "./quotes/QuotesDashboard";
-import { estimateListWords, estimateSearchFinds, readEstimateSearch } from "./quotes/estimateSearch";
+import { estimateListWords, estimateSearchFinds, isTypedAmount, readEstimateSearch } from "./quotes/estimateSearch";
+import { requestReason } from "../../lib/requestReason";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -151,7 +152,7 @@ function adminFetch(path, options = {}) {
           /* ignore */
         }
       }
-      throw new Error(serverMsg || `HTTP ${r.status}`);
+      throw new Error(requestReason(serverMsg, r.status, options.method));
     }
     return r.json();
   });
@@ -392,9 +393,9 @@ export function useCallOutcomes({ setEstimates, refresh, onNotInterested, notify
     },
     [held],
   );
-  // `lead` goes with this save alone: another row can be saving at the same time.
+  // `leads` go with this save alone: another row can be saving at the same time.
   const save = useCallback(
-    async (estimate, outcome, lead = null) => {
+    async (estimate, outcome, leads = null) => {
       setSaving((prev) => new Set(prev).add(estimate.id));
       try {
         const r = await adminFetch(`/admin/estimates/${estimate.id}/call-outcome`, {
@@ -406,7 +407,7 @@ export function useCallOutcomes({ setEstimates, refresh, onNotInterested, notify
           prev.map((e) => (e.id === estimate.id ? { ...e, lastCallOutcome: r.callOutcome } : e)),
         );
         refresh({ silent: true });
-        if (outcome === "not_interested") onNotInterested(estimate, lead);
+        if (outcome === "not_interested") onNotInterested(estimate, leads);
       } catch (err) {
         notify({ error: true, text: "Could not save the call outcome: " + err.message });
       } finally {
@@ -1233,7 +1234,7 @@ function EstimateSource({ source }) {
 // the public endpoint. Whether staff should read it before sending:
 export function draftNeedsReview(engine, agentReview) {
   return Boolean(
-    (engine && engine.lane !== "green") ||
+    (engine?.lane && engine.lane !== "green") ||
     (engine?.marginWarnings || []).length > 0 ||
     (agentReview?.uncertainty || []).length > 0 ||
     (agentReview?.belowTargetServices || []).length > 0 ||
@@ -1300,7 +1301,7 @@ export function EngineReviewModal({ estimate, onClose }) {
         {(engine.marginWarnings || []).length > 0 && (
           <div>
             <div className="text-ui-body text-ink-tertiary mb-2">
-              Margin review (report-only — nothing moved the price)
+              Margin review (report only, nothing moved the price)
             </div>
             <ul className="list-disc pl-5 space-y-1 text-ui-body text-zinc-800">
               {engine.marginWarnings.map((warning, i) => (
@@ -1371,8 +1372,8 @@ export function EngineReviewModal({ estimate, onClose }) {
         {(agentReview?.unverifiedLineCount || 0) > 0 && (
           <div className="text-ui-body text-zinc-800">
             Margin could not be verified on {agentReview.unverifiedLineCount}{" "}
-            priced line{agentReview.unverifiedLineCount === 1 ? "" : "s"} —
-            check the pricing audit before sending.
+            priced line{agentReview.unverifiedLineCount === 1 ? "" : "s"}.
+            Check the pricing audit before sending.
           </div>
         )}
         {!engine.reviewNotes &&
@@ -1398,6 +1399,7 @@ const ESTIMATE_STATUS_SEARCH_WORDS = { accepted: "won", declined: "lost" };
 function estimateMatchesTableSearch(estimate, query) {
   const cleaned = cleanSearchInput(query);
   if (!cleaned) return true;
+  if (isTypedAmount([estimate.monthlyTotal, estimate.annualTotal, estimate.onetimeTotal], cleaned)) return true;
   const fields = [
     estimate.customerName,
     estimate.address,
@@ -1540,7 +1542,7 @@ function estimateProblems(e, on) {
     risk.missingCogsCount > 0 && { label: "Missing cost", onClick: audit("missing_cogs") },
     risk.lowMarginCount > 0 && { label: "Low margin", onClick: audit("low_margin") },
     (price || auto) && { label: auto || "Check price", onClick: audit("all") },
-    draftNeedsReview(e.estimatorEngine, e.agentDraftReview) && { label: "Check AI draft", onClick: () => on.review(e) },
+    ["draft", "send_failed", "scheduled"].includes(e.status) && draftNeedsReview(e.estimatorEngine, e.agentDraftReview) && { label: "Check AI draft", onClick: () => on.review(e) },
     e.riskTypeNeedsReview && { label: "Set business type", onClick: () => on.edit(e) },
   ].filter(Boolean);
 }
@@ -1563,7 +1565,7 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
       key: "edit",
       label: "Edit",
       icon: <Pencil size={16} strokeWidth={1.75} />,
-      title: "Reopen in the builder — saving updates this estimate and its existing customer link",
+      title: "Reopen in the builder. Saving updates this estimate and its existing customer link",
       onClick: () => on.edit(estimate),
     },
     ...estimateOptionMenuItems(estimate, toggles),
@@ -1845,7 +1847,7 @@ function useEstimateSaves({ confirm, notify, refreshEstimates, actionLocks }) {
     },
   });
   const link = (e) => {
-    if (!e.customerPhone) return notify({ error: true, text: "No phone on file for this estimate — can't text a booking link." });
+    if (!e.customerPhone) return notify({ error: true, text: "No phone on file for this estimate, so we can't text a booking link." });
     return save(e, {
       key: "send-booking", ask: `Text ${e.customerName || "the customer"} a booking link so they can self-schedule?`,
       confirmLabel: "Text booking link", failed: "Send booking link failed",
@@ -1864,7 +1866,7 @@ function useEstimateSaves({ confirm, notify, refreshEstimates, actionLocks }) {
   });
   const call = (e, onCalled) => save(e, {
     key: "call", confirmLabel: "Call", failed: "Call failed",
-    ask: `Call ${e.customerName || "customer"} at ${e.customerPhone}?\n\nWaves will call your phone first — press 1 to connect.`,
+    ask: `Call ${e.customerName || "customer"} at ${e.customerPhone}?\n\nWaves will call your phone first. Press 1 to connect.`,
     work: async () => {
       const r = await adminFetch("/admin/communications/call", {
         method: "POST",
@@ -1892,11 +1894,11 @@ function usePopups() {
 
 function EstimatePopups({ popup, show, refreshEstimates, onFollowedUp, notify }) {
   const saved = (kind) => () => { show(kind)(null); refreshEstimates(); };
-  // Marks the estimate lost, and its lead with it, so the person leaves the open list once.
+  // Marks the estimate lost, and its person's leads with it, so the person leaves the open list once.
   const loseLead = async (reason) => {
-    const { lead } = popup.lost;
+    const { leads } = popup.lost;
     show("lost")(null);
-    if (lead) await markLeadLost(lead, reason).catch((err) => notify({ error: true, text: `The estimate is lost. The lead is still open: ${err.message}` }));
+    await Promise.all((leads || []).map((lead) => markLeadLost(lead, reason))).catch((err) => notify({ error: true, text: `The estimate is lost. The lead is still open: ${err.message}` }));
     refreshEstimates();
   };
   return (
@@ -1936,7 +1938,7 @@ function useEstimateDesk({ search, selectedId }) {
   const callOutcomes = useCallOutcomes({
     setEstimates,
     refresh: refreshEstimates,
-    onNotInterested: (estimate, lead) => show("lost")({ estimate, lead }),
+    onNotInterested: (estimate, leads) => show("lost")({ estimate, leads }),
     notify: setNotice,
   });
   const toggles = useEstimateToggles({ adminFetch, applyToRows: setEstimates, refreshEstimates, confirm, notify: setNotice });
@@ -1964,7 +1966,7 @@ function useEstimateDesk({ search, selectedId }) {
     again: (e) => navigate(newEstimateHref(e)),
     copy: (e) => copyEstimateLink(e, setNotice),
     audit: (estimate, focus = "all") => show("audit")({ estimate, focus }),
-    lost: (estimate, lead) => show("lost")({ estimate, lead }),
+    lost: (estimate, leads) => show("lost")({ estimate, leads }),
   };
   const reload = useCallback(() => refreshEstimates({ silent: true }), [refreshEstimates]);
   return {
@@ -1984,9 +1986,9 @@ function useEstimateDesk({ search, selectedId }) {
     source: (e) => <EstimateSource source={e?.source} />,
     problem: (e) => (e && isOpenEstimate(e) ? estimateProblems(e, on)[0] : null),
     buttons: (e) => estimateButtons(e, on, actionLocks, filter),
-    renderEstimate: (e, lead) => <EstimateLine key={e.id} estimate={e} on={{ ...on, lost: (row) => on.lost(row, lead) }} toggles={toggles} onSoldByChanged={refreshEstimates} />,
-    outcomes: (e, lead) => filter === "call_today" && e && (
-      <CallOutcomeButtons estimate={e} onPick={(row, outcome) => callOutcomes.save(row, outcome, lead)} saving={callOutcomes.saving.has(e.id)} className="mt-2" />
+    renderEstimate: (e, leads) => <EstimateLine key={e.id} estimate={e} on={{ ...on, lost: (row) => on.lost(row, leads) }} toggles={toggles} onSoldByChanged={refreshEstimates} />,
+    outcomes: (e, leads) => filter === "call_today" && e && (
+      <CallOutcomeButtons estimate={e} onPick={(row, outcome) => callOutcomes.save(row, outcome, leads)} saving={callOutcomes.saving.has(e.id)} className="mt-2" />
     ),
     above: (
       <>

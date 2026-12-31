@@ -62,6 +62,31 @@ describe('AdminPageFinder customer lookup', () => {
     expect(screen.getByText('No matching quotes. Archived quotes are not searched.')).toBeVisible();
   });
 
+  it('sets names that only sound like the typed one apart from the matches', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ok({
+      customers: [{ id: 'c1', firstName: 'Fixture', lastName: 'Alpha' }, { id: 'c2', firstName: 'Fixcher', lastName: 'Alpha', approximate: true }],
+      total: 1,
+    })));
+    renderFinder();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search pages' }), { target: { value: 'Fixture' } });
+    await act(async () => { vi.advanceTimersByTime(200); });
+    const divider = screen.getByRole('separator', { name: 'Did you mean' });
+    const [exact, alike] = screen.getAllByRole('link', { name: /Alpha/ });
+    expect(exact.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(divider.compareDocumentPosition(alike) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/^Showing/)).toBeNull();
+  });
+
+  it('shows every name that only sounds like the typed one', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ok({
+      customers: Array.from({ length: 8 }, (_, i) => ({ id: `c${i}`, firstName: 'Fixcher', lastName: `Alpha${i}`, approximate: true })), total: 0,
+    })));
+    renderFinder();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search pages' }), { target: { value: 'Fixture' } });
+    await act(async () => { vi.advanceTimersByTime(200); });
+    expect(screen.getAllByRole('link', { name: /Alpha/ })).toHaveLength(8);
+  });
+
   it('debounces 2+ trimmed chars, renders phone/matched home/matched contact/same names, narrows, and navigates without PII', async () => {
     const fetchMock = vi.fn(async () => ok({
       customers: [
@@ -93,7 +118,7 @@ describe('AdminPageFinder customer lookup', () => {
 
     await act(async () => { vi.advanceTimersByTime(200); });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/customers?search=Fixture&limit=5&view=compact');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/customers?search=Fixture&limit=5&page=1&view=compact&suggest=1');
 
     const links = screen.getAllByRole('link', { name: /Fixture Alpha/ });
     expect(links).toHaveLength(2);
@@ -103,7 +128,7 @@ describe('AdminPageFinder customer lookup', () => {
     expect(links[1]).toHaveAttribute('href', '/admin/customers?customerId=cust-2');
     expect(links[1]).toHaveTextContent('Service contact (Pat) (941) 555-0199');
     expect(links[1]).toHaveTextContent('200 Pine Rd, Bradenton, FL 34205');
-    expect(screen.getByText('Showing 2 of 8. Keep typing to narrow results.')).toBeVisible();
+    expect(screen.getByText('Showing 2 of 8')).toBeVisible();
     expect(localStorage.setItem).not.toHaveBeenCalled();
 
     fireEvent.click(links[0], { metaKey: true });
@@ -242,7 +267,7 @@ describe('AdminPageFinder customer lookup', () => {
     await act(async () => complete(ok({ customers: [{ firstName: 'Stale', id: 'old' }] })));
     expect(screen.queryByText('Stale')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[1][0]).toBe('/api/admin/schedule/list?search=Oak%20Ave&limit=5');
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/admin/schedule/list?search=Oak%20Ave&limit=5&page=1');
     const visit = screen.getByRole('link', { name: /Jamie Reed.*Dec 24.*9:00 AM.*Pest.*19 Oak Ave/ });
     expect(visit).toHaveAttribute('href', '/admin/dispatch?tab=schedule&date=2026-12-24&appointment=v%2F2');
     fireEvent.keyDown(input, { key: 'Enter' });
@@ -264,13 +289,46 @@ describe('AdminPageFinder customer lookup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Quotes' }));
     await act(() => vi.advanceTimersByTimeAsync(250));
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/estimates?search=Jamie&limit=6');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/estimates?search=Jamie&limit=6&page=1');
     const quotes = screen.getAllByRole('link', { name: /Jamie Reed.*Bayside.*sent/ });
     expect(quotes).toHaveLength(5);
     expect(quotes[1]).toHaveAttribute('href', '/admin/pipeline?tab=estimates&selectedQuote=e%2F1');
     expect(screen.getByText(/Showing the first 5/)).toBeVisible();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
     expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it.each([
+    ['customers', null, (id) => ({ id, firstName: `Match ${id}` }), true],
+    ['estimates', 'Quotes', (id) => ({ id, customerName: `Match ${id}` }), false],
+  ])('Load reaches every one of the %s, once each', async (key, category, rowOf, counted) => {
+    const all = Array.from({ length: 73 }, (_, at) => rowOf(`r${at}`));
+    let down = false;
+    const fetchMock = vi.fn(async (url) => {
+      if (down) throw new TypeError('Failed to fetch');
+      const params = new URL(url, 'http://x').searchParams;
+      const [page, limit] = [Number(params.get('page')), Number(params.get('limit'))];
+      return ok({ [key]: all.slice((page - 1) * limit, page * limit), ...(counted && { total: all.length }) });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderFinder();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Match' } });
+    if (category) fireEvent.click(screen.getByRole('button', { name: category }));
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    const matches = () => screen.getAllByRole('link', { name: /Match r/ });
+    const load = async () => { fireEvent.click(screen.getByRole('button', { name: 'Load' })); await act(() => vi.advanceTimersByTimeAsync(10)); };
+    expect(matches()).toHaveLength(5);
+    down = true;
+    await load();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load more. Try again.');
+    expect(matches()).toHaveLength(5);
+    down = false;
+    await load();
+    expect(matches()).toHaveLength(50);
+    expect(screen.getByText(counted ? 'Showing 50 of 73' : 'Showing the first 50')).toBeVisible();
+    await load();
+    expect(matches().map((link) => link.textContent)).toEqual(all.map(({ id }) => `Match ${id}`));
+    expect(screen.queryByRole('button', { name: 'Load' })).toBeNull();
   });
 
   it('reuses only the last matching results per category for 15 seconds while open', async () => {

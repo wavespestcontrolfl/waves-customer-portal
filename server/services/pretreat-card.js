@@ -28,9 +28,9 @@ const PICTURES = {
 const isPretreat = ({ programKey, visitNumber }) => programKey === 'termite' && String(visitNumber) === '7';
 
 // EPA number -> the label on file. Not read: the label's row opens nothing.
-async function labelLinks(conn) {
+async function labelLinks(conn, products) {
   try {
-    const rows = await conn('products_catalog').whereIn('epa_reg_number', PRODUCTS.map(({ epa }) => epa)).where({ active: true }).select('epa_reg_number', 'label_url');
+    const rows = await conn('products_catalog').whereIn('epa_reg_number', products.map(({ epa }) => epa)).where({ active: true }).select('epa_reg_number', 'label_url');
     return new Map(rows.map((row) => [row.epa_reg_number, documentLink(row.label_url)]));
   } catch (err) {
     logger.warn(`[pretreat-card] labels not read: ${err.message}`);
@@ -40,7 +40,7 @@ async function labelLinks(conn) {
 
 /** The card with no job behind it, for the library. The second argument is what the estimate sold. */
 async function pretreatCard(conn, { squareFootage = null, productName = null } = {}) {
-  const labels = await labelLinks(conn);
+  const labels = await labelLinks(conn, PRODUCTS);
   const ready = PRODUCTS.filter(({ name }) => name !== 'LESCO Crosscheck Plus' || pretreatCrosscheckLive());
   const sold = productName && ready.filter(({ name }) => name === productName);
   return {
@@ -79,4 +79,4 @@ async function withPretreatCard(sop, conn, visitId = null) {
   return { ...sop, pretreat: await (visitId ? pretreatCardForVisit(conn, visitId) : pretreatCard(conn)) };
 }
 
-module.exports = { attachPretreatCards, pretreatCard, withPretreatCard };
+module.exports = { attachPretreatCards, labelLinks, pretreatCard, withPretreatCard };

@@ -41,7 +41,7 @@ export default function ChemicalReviewHoldBanner({
         method: "PUT",
         body: JSON.stringify({ releaseChemicalReviewHold: true }),
       });
-      showToast?.("Chemical review hold released — ready to send or collect");
+      showToast?.("Chemical review hold released, ready to send or collect");
       onReleased?.();
     } catch (err) {
       showToast?.(`Could not release review hold: ${err.message}`, "error");

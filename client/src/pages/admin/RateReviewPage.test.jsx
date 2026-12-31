@@ -195,7 +195,7 @@ describe("RateReviewPage", () => {
     expect(within(table).getByText("Jan 6, 2027")).toBeInTheDocument();
     expect(within(table).queryByText("Fixture Lima")).not.toBeInTheDocument();
     expect(within(table).queryByText("Fixture Unpriced")).not.toBeInTheDocument();
-    expect(screen.getByText("1 line skipped — could not be priced.")).toBeInTheDocument();
+    expect(screen.getByText("1 line skipped: could not be priced.")).toBeInTheDocument();
     expect(screen.getByText(/B within 5% of list → year pass-through \(\+3.5%\)\. C under list ≤10% → to list\. D under >10% or bottom-quartile \$\/hr → cap \+12% or \+\$15 per application/)).toBeInTheDocument();
     expect(screen.getByText("Draft")).toBeInTheDocument();
 
@@ -262,7 +262,7 @@ describe("RateReviewPage", () => {
     expect(screen.getByLabelText("Proposed per application for Fixture Fournier")).toHaveValue(130.5);
   });
 
-  it("the Include checkbox toggles green ↔ skipped through one PUT", async () => {
+  it("the Include switch toggles green ↔ skipped through one PUT", async () => {
     await renderLoaded();
     fireEvent.click(screen.getByLabelText("Include Fixture Whitfield"));
     await screen.findByText("Fixture Whitfield skipped this cycle.");
@@ -289,7 +289,7 @@ describe("RateReviewPage", () => {
     expect(within(dialog).getByText(/earliest Jan 6, 2027/)).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Approve 3 rate changes" }));
-    await screen.findByText("Batch approved: 2 rate changes marked approved (+$111 per year). Nothing has been sent yet — use Send letters below the table.");
+    await screen.findByText("Batch approved: 2 rate changes marked approved (+$111 per year). Nothing has been sent yet. Use Send letters below the table.");
     const post = calls.find((c) => c.method === "POST");
     expect(post.path).toMatch(/\/admin\/rate-review\/batches\/2027-01\/approve$/);
     expect(post.body).toEqual({ expectedDigest: DIGEST });
@@ -394,7 +394,7 @@ describe("RateReviewPage", () => {
     batchGetStatusAfterFirst = 500;
     fireEvent.click(screen.getByRole("button", { name: "Approve all 3 rate changes" }));
     fireEvent.click(await screen.findByRole("button", { name: "Approve 3 rate changes" }));
-    await screen.findByText("Batch approved: 2 rate changes marked approved (+$111 per year). Nothing has been sent yet — use Send letters below the table. The batch could not be reloaded — use Retry.");
+    await screen.findByText("Batch approved: 2 rate changes marked approved (+$111 per year). Nothing has been sent yet. Use Send letters below the table. The batch could not be reloaded. Use Retry.");
     expect(screen.getByText("Could not read the rate review batch")).toBeInTheDocument();
     expect(screen.queryByText("Fixture Whitfield")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Nothing to approve" })).toBeDisabled();
@@ -410,7 +410,7 @@ describe("RateReviewPage", () => {
     await renderLoaded();
     batchGetStatusAfterFirst = 500;
     fireEvent.click(screen.getByLabelText("Include Fixture Whitfield"));
-    await screen.findByText("Fixture Whitfield skipped this cycle. The batch could not be reloaded — use Retry.");
+    await screen.findByText("Fixture Whitfield skipped this cycle. The batch could not be reloaded. Use Retry.");
     expect(screen.queryByText("Fixture Whitfield")).not.toBeInTheDocument();
     expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);
   });
@@ -670,18 +670,18 @@ describe("RateReviewPage", () => {
     fireEvent.change(screen.getByLabelText("Cost block text"), { target: { value: "Technician pay is up 6% since last January." } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    await screen.findByText("Settings saved. They apply to the next build; this batch keeps the values it was ranked with. Cost block updated — the current batch's send preview and letters now use it.");
+    await screen.findByText("Settings saved. They apply to the next build; this batch keeps the values it was ranked with. Cost block updated. The current batch's send preview and letters now use it.");
     const put = calls.find((c) => c.method === "PUT" && /\/config$/.test(c.path));
     expect(put.body).toEqual({ cap_cents: 2000, cost_block: "Technician pay is up 6% since last January." });
     expect(screen.getByRole("button", { name: "Cost block" })).toHaveTextContent("Set Oct 28 by Owner · Edit");
   });
 
-  it("a row whose letter bounced shows Bounced — re-send (the delivery_bounced flag); other rows do not", async () => {
+  it("a row whose letter bounced shows Bounced, re-send (the delivery_bounced flag); other rows do not", async () => {
     rows = fixtureRows();
     rows[0] = { ...rows[0], flags: [...rows[0].flags, "delivery_bounced"] };
     renderPage();
     await screen.findByText("Fixture Whitfield");
-    const badges = screen.getAllByText("Bounced — re-send");
+    const badges = screen.getAllByText("Bounced, re-send");
     expect(badges).toHaveLength(1);
     expect(badges[0].closest("tr")).toHaveTextContent("Fixture Whitfield");
   });
@@ -691,7 +691,7 @@ describe("RateReviewPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cost block" }));
     fireEvent.change(screen.getByLabelText("Cost block text"), { target: { value: "Costs went up 6%." } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText("Cost block updated — the current batch's send preview and letters now use it.");
+    await screen.findByText("Cost block updated. The current batch's send preview and letters now use it.");
     expect(screen.queryByText(/^Settings saved\./)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Cap ($ per application)"), { target: { value: "20" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

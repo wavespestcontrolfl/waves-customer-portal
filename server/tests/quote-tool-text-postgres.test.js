@@ -21,6 +21,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({
 }));
 
 const { createHash, randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { withdrawFlaggedPublications } = require('../services/website-quote-withdrawal');
 const { mintEstimateHandoffToken } = require('../utils/estimate-handoff-token');
@@ -77,7 +78,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     trx = await database.transaction();
     mockConnection = trx;
     process.env[GATE] = '2026-12-01T00:00:00Z';
-    digits = `941556${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`;
+    digits = testPhone().slice(2);
     phone = `+1${digits}`;
     leadId = randomUUID();
     [{ id: customerId }] = await trx('customers').insert({ first_name: 'Sam', last_name: 'Sample', phone }).returning('id');

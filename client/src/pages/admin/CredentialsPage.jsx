@@ -2,11 +2,12 @@
 // Virginia's admin surface for the business_credentials single source of truth.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActionFeedback, Button, Checkbox, Dialog, DialogBody,
-  DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea, UiSurface, useConfirmDialog,
+  ActionFeedback, AdvancedFields, Button, Dialog, DialogBody,
+  DialogFooter, DialogHeader, DialogTitle, Field, FormGrid, FormSection, Input, Select, SwitchRow, Textarea, UiSurface, useConfirmDialog,
 } from "../../components/ui";
 import { MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
 import { CredentialList, TYPE_LABELS, customersSeeIt } from "./compliance/CredentialList";
+import { requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -21,7 +22,7 @@ async function adminFetch(path, options = {}) {
     ...options,
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+  if (!response.ok) throw new Error(requestReason(body.error, response.status, options.method));
   return body;
 }
 
@@ -71,30 +72,34 @@ function CredentialForm({ initial, onSave, onCancel, saving, error }) {
 
   return <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
     <DialogBody className="flex-1 space-y-4">
-      <div className="grid gap-4 md:grid-cols-2">
-        <Field label="Display name" required><Input value={form.displayName} onChange={(event) => setName(event.target.value)} placeholder="FDACS Pest Control Operator License" /></Field>
-        {initial
-          ? <div className="text-ui-body"><div className="font-medium text-zinc-900">Slug</div><div className="break-words text-ink-secondary">{form.slug}</div></div>
-          : <Field label="Slug (reports and sites find it by this)" required><Input value={form.slug} onChange={(event) => { setSlugTyped(true); set("slug", event.target.value); }} placeholder="fdacs_pest_control" /></Field>}
+      <FormGrid>
+        <div className="col-span-2"><Field label="Display name" required><Input value={form.displayName} onChange={(event) => setName(event.target.value)} placeholder="FDACS Pest Control Operator License" /></Field></div>
         <Field label="Type" required><Select value={form.credentialType} onChange={(event) => set("credentialType", event.target.value)}>
           {Object.entries(TYPE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </Select></Field>
         <Field label="Status"><Select value={form.status} onChange={(event) => set("status", event.target.value)}>
           {Object.entries(STATUS_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </Select></Field>
-        <Field label="Issuing authority"><Input value={form.issuingAuthority} onChange={(event) => set("issuingAuthority", event.target.value)} /></Field>
         <Field label="Credential number" required><Input value={form.credentialNumber} onChange={(event) => set("credentialNumber", event.target.value)} /></Field>
         <Field label="Holder name"><Input value={form.holderName} onChange={(event) => set("holderName", event.target.value)} /></Field>
-        <Field label="Jurisdictions"><Input value={form.jurisdictions} onChange={(event) => set("jurisdictions", event.target.value)} placeholder="FL, GA" /></Field>
         <Field label="Issued date"><Input type="date" value={form.issuedDate} onChange={(event) => set("issuedDate", event.target.value)} /></Field>
         <Field label="Expiration date"><Input type="date" value={form.expirationDate} onChange={(event) => set("expirationDate", event.target.value)} /></Field>
-        <Field label="Sort order"><Input type="number" value={form.sortOrder} onChange={(event) => set("sortOrder", event.target.value)} /></Field>
-        <div className="flex items-end"><Checkbox id="credential-public" label="Public: customers see it on our sites and service reports" checked={form.isPublic} onChange={(event) => set("isPublic", event.target.checked)} /></div>
-      </div>
-      <Field label="Short format (customers see it)"><Input value={form.displayFormatShort} onChange={(event) => set("displayFormatShort", event.target.value)} placeholder="License #JB351547" /></Field>
-      <Field label="Long format"><Input value={form.displayFormatLong} onChange={(event) => set("displayFormatLong", event.target.value)} placeholder="FDACS Pest Control License #JB351547" /></Field>
-      <Field label="Legal format (site footers)"><Textarea rows={2} value={form.displayFormatLegal} onChange={(event) => set("displayFormatLegal", event.target.value)} placeholder="Licensed and regulated by the Florida Department of Agriculture and Consumer Services, License #JB351547" /></Field>
+        <div className="col-span-2"><Field label="Issuing authority"><Input value={form.issuingAuthority} onChange={(event) => set("issuingAuthority", event.target.value)} /></Field></div>
+      </FormGrid>
+      <FormSection title="Websites and reports">
+        <SwitchRow label="Customers see it" checked={form.isPublic} onChange={(on) => set("isPublic", on)} />
+        <Field label="Short format"><Input value={form.displayFormatShort} onChange={(event) => set("displayFormatShort", event.target.value)} placeholder="License #JB351547" /></Field>
+        <Field label="Long format"><Input value={form.displayFormatLong} onChange={(event) => set("displayFormatLong", event.target.value)} placeholder="FDACS Pest Control License #JB351547" /></Field>
+        <Field label="Legal format (site footers)"><Textarea rows={2} value={form.displayFormatLegal} onChange={(event) => set("displayFormatLegal", event.target.value)} placeholder="Licensed and regulated by the Florida Department of Agriculture and Consumer Services, License #JB351547" /></Field>
+      </FormSection>
       <Field label="Notes (admin only)"><Textarea rows={2} value={form.notes} onChange={(event) => set("notes", event.target.value)} /></Field>
+      <AdvancedFields startOpen={!initial && Boolean(form.displayName) && !form.slug}>
+        <Field label="Slug (reports and sites find it by this)" required={!initial}><Input value={form.slug} disabled={Boolean(initial)} onChange={(event) => { setSlugTyped(true); set("slug", event.target.value); }} placeholder="fdacs_pest_control" /></Field>
+        <FormGrid>
+          <Field label="Jurisdictions"><Input value={form.jurisdictions} onChange={(event) => set("jurisdictions", event.target.value)} placeholder="FL, GA" /></Field>
+          <Field label="Website order"><Input type="number" value={form.sortOrder} onChange={(event) => set("sortOrder", event.target.value)} /></Field>
+        </FormGrid>
+      </AdvancedFields>
     </DialogBody>
     {/* Outside the scrolling body: a refused save must show without scrolling past 16 fields on a phone. */}
     {error && <ActionFeedback error className="shrink-0 px-5 py-2">{error}</ActionFeedback>}

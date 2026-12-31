@@ -119,7 +119,13 @@ maybeDescribe('one alert (live Postgres)', () => {
     const quote = { id: randomUUID(), kind: 'send_estimate', call_log_id: call.id };
     const callback = { id: randomUUID(), kind: 'callback', call_log_id: call.id };
     const own = await bell('lead', { quote_promised: true, callSid: sid }, minsAgo(90), { read_at: minsAgo(80) });
-    const remind = async (now) => { const found = await promises.ownAlertsFor([quote, callback]); await promises.remindOwnAlerts(found, { now, clock: () => now }); await new Promise((r) => setTimeout(r, 50)); return found; };
+    // The push goes out behind the reminder, so wait for as many as it says it started.
+    const remind = async (now) => {
+      const found = await promises.ownAlertsFor([quote, callback]);
+      const due = mockPushed.length + await promises.remindOwnAlerts(found, { now, clock: () => now });
+      for (let attempt = 0; attempt < 400 && mockPushed.length < due; attempt += 1) await new Promise((r) => setTimeout(r, 25));
+      return found;
+    };
     const found = await remind(NOW);
     // The callback made on the same call is another promise: the list still has it.
     expect([...found.keys()]).toEqual([quote.id]);

@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import React from "react";
+import AssessmentCard from "./AssessmentCard";
 import BedBugCard from "./BedBugCard";
 import BeeWaspCard from "./BeeWaspCard";
 import BoraCareCard from "./BoraCareCard";
@@ -8,11 +9,17 @@ import LawnCard from "./LawnCard";
 import MosquitoCard from "./MosquitoCard";
 import PalmInjectionCard from "./PalmInjectionCard";
 import PestCard from "./PestCard";
+import PluggingCard from "./PluggingCard";
 import PretreatCard from "./PretreatCard";
 import RoachCard from "./RoachCard";
+import RodentSealCard from "./RodentSealCard";
+import SoilTestCard from "./SoilTestCard";
 import TermiteBaitCard from "./TermiteBaitCard";
 import TermiteFoamCard from "./TermiteFoamCard";
+import TermiteInspectionCard from "./TermiteInspectionCard";
 import TreeShrubCard from "./TreeShrubCard";
+import TrenchingCard from "./TrenchingCard";
+import WdoCard from "./WdoCard";
 
 // The step-by-step cards, by the key each has on a procedure and on an SOP (server/services/step-cards.js).
 const CARDS = {
@@ -26,9 +33,16 @@ const CARDS = {
   bedBug: BedBugCard,
   roachCard: RoachCard,
   foam: TermiteFoamCard,
+  trenching: TrenchingCard,
   mosquito: MosquitoCard,
   beeWasp: BeeWaspCard,
+  rodentSeal: RodentSealCard,
   boraCare: BoraCareCard,
+  termiteInspection: TermiteInspectionCard,
+  wdo: WdoCard,
+  plugging: PluggingCard,
+  soilTest: SoilTestCard,
+  assessment: AssessmentCard,
 };
 
 /** The key of the step card a procedure or an SOP has, or undefined. */

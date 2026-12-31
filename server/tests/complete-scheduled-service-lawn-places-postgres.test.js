@@ -50,6 +50,7 @@ jest.mock('../services/email-template-library', () => ({
 jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { etDateString } = require('../utils/datetime-et');
 const { randomUUID } = require('crypto');
 
@@ -72,13 +73,16 @@ const postgres = SKIP ? describe.skip : describe;
 let mockPg;
 jest.setTimeout(90000);
 
+// The yearly amounts count one calendar year, so "40 days ago" and January 2 have to be in it, in the past. Only Date is held.
+beforeAll(() => { jest.useFakeTimers({ now: new Date('2026-12-28T17:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] }); });
+afterAll(() => { jest.useRealTimers(); });
 const LAWN_TYPE = 'Every 6 Weeks Lawn Care Service';
 const GATES = ['GATE_LAWN_V13', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_TREATMENT_GUIDE'];
 
 async function seedLawnVisit({ daysAgo = 0, unlinked = false, otherProperty = false } = {}) {
   const today = etDateString(new Date(Date.now() - daysAgo * 86400000));
   const f = { customerId: randomUUID(), techId: randomUUID(), catalogId: randomUUID(), serviceId: randomUUID(), serviceKey: `fixture_lawn_${randomUUID().slice(0, 8)}` };
-  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Places', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Places', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false });
   const [property] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('*');
   f.propertyId = property.id;

@@ -102,7 +102,7 @@ describe('spreader or sprayer', () => {
 
   test('a monthly plan takes its calendar month', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].filter((month) => (
-      lawnVisitMethod(lawn('Monthly Lawn Care Service', `2027-${String(month).padStart(2, '0')}-10`)) === 'granular'))).toEqual([2, 4, 5, 10]);
+      lawnVisitMethod({ ...lawn('Monthly Lawn Care Service', `2027-${String(month).padStart(2, '0')}-10`), recurring_pattern: 'monthly' }) === 'granular'))).toEqual([2, 4, 5, 7, 10]);
   });
 
   test('only a stored nine-rounds pattern takes the step of its round; the name decides nothing', () => {
@@ -129,9 +129,9 @@ describe('spreader or sprayer', () => {
   });
 
   test('planning and job costing give the same visit the same minutes', () => {
-    for (const [date, minutes] of [['2027-04-10', 25], ['2027-07-10', 29]]) {
-      expect(plannedWorkMinutes(lawn('Monthly Lawn Care Service', date))).toBe(minutes);
-      expect(standardLaborMinutesFor(lawn('Monthly Lawn Care Service', date))).toBe(minutes);
+    for (const [date, minutes] of [['2027-04-10', 25], ['2027-06-10', 29], ['2027-07-10', 25]]) {
+      const visit = { ...lawn('Monthly Lawn Care Service', date), recurring_pattern: 'monthly' };
+      expect([plannedWorkMinutes(visit), standardLaborMinutesFor(visit)]).toEqual([minutes, minutes]);
     }
   });
 

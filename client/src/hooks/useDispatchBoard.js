@@ -54,6 +54,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { bindStaffSocketTokenExpiry, subscribeAdminTokenRefresh } from '../lib/adminAuth';
+import { requestReason } from '../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const DISPATCH_LOCATION_FRESH_MS = 24 * 60 * 60 * 1000;
@@ -335,7 +336,7 @@ export function useDispatchBoard() {
       const res = await fetch(`${API_BASE}/admin/dispatch/board`, {
         headers: adminAuthHeaders(),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason("", res.status));
       const data = await res.json();
       // A newer load started while this one was pending: its response is
       // the fresher server reading, so this one applies nothing.
@@ -560,21 +561,18 @@ export function useDispatchBoard() {
     };
   }, [refreshTechs, applyTechStatus, applyJobUpdate, requestResync, markMaybeStale, socketAuthEpoch]);
 
+  // Jobs lookup by ID, for a tech's current_job_id → address.
+  const jobsById = useMemo(() => new Map(jobs.map((job) => [job.id, job])), [jobs]);
+
   // Derived: stable array snapshot for consumers. Sorted by name to
   // match the API endpoint's ORDER BY so the roster doesn't reshuffle
   // when a single tech updates.
-  const techs = useMemo(() => {
-    return Array.from(techsMap.values()).sort((a, b) =>
-      (a.name || '').localeCompare(b.name || '')
-    );
-  }, [techsMap]);
-
-  // Jobs lookup by ID, for a tech's current_job_id → address.
-  const jobsById = useMemo(() => {
-    const m = new Map();
-    for (const j of jobs) m.set(j.id, j);
-    return m;
-  }, [jobs]);
+  // A visit left open on an earlier day keeps its technician "on site" in
+  // tech_status, and every GPS ping sends that again. The board holds only
+  // today's visits, so a status about any other visit is not said here.
+  const techs = useMemo(() => Array.from(techsMap.values(), (tech) => (
+    !tech.current_job_id || jobsById.has(tech.current_job_id) ? tech : { ...tech, status: 'idle', current_job_id: null, eta_minutes: null }
+  )).sort((a, b) => (a.name || '').localeCompare(b.name || '')), [techsMap, jobsById]);
 
   return {
     techs,

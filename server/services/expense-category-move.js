@@ -19,11 +19,11 @@ function usualDeductible(categoryName, expense) {
 async function assertOpenBooks(trx, expenseDate) {
   const day = dateOnlyString(expenseDate);
   const filed = await trx('tax_years').where({ tax_year: Number(day.slice(0, 4)), status: 'filed' }).first('tax_year');
-  if (filed) throw stop(409, `${day.slice(0, 4)} taxes are filed, so its charges cannot move`);
+  if (filed) throw stop(409, `${day.slice(0, 4)} taxes are filed, so its charges cannot change`);
   // The lock closing a month takes: the month cannot close between this check and the move.
   await acquirePeriodLock(trx, day.slice(0, 7));
   const closed = await trx('gl_periods').where({ period_month: day.slice(0, 7) }).whereIn('status', ['soft_closed', 'locked']).first('period_month');
-  if (closed) throw stop(409, 'That month is closed, so its charges cannot move');
+  if (closed) throw stop(409, 'That month is closed, so its charges cannot change');
 }
 
 /** Returns { from, to } category names. Throws an error carrying `status` when the move is not allowed. */
@@ -47,4 +47,4 @@ async function moveExpense(db, id, categoryId) {
   });
 }
 
-module.exports = { moveExpense };
+module.exports = { moveExpense, usualDeductible, assertOpenBooks, stop };

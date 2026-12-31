@@ -60,8 +60,12 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'save_field_dev_note',
   // What the owner decided about a customer (owner 2026-12-26): only his login may write "the owner said", always a card.
   'remember_customer_decision',
-  // A new draft of a staff document (owner "Yes." 2026-12-28): owner login only, always a card; he issues it himself.
+  // What a service starts at on new AI drafts (owner 2026-12-30): a price, so owner login only, always a card.
+  'set_learned_price',
+  // A new draft of a staff document (owner "Yes." 2026-12-28): owner login only, always a card. Issuing it is its own card
+  // (owner "Yes, build the one-tap issue button" 2026-12-30).
   'draft_staff_document',
+  'issue_staff_document',
   // Money actions from the bar (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'refund_payment',
   'charge_saved_card',
@@ -91,7 +95,7 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
 // named here beside FULL_ACCESS_TWO_STEP_TOOL_NAMES because they use the same
 // one predicate (ibFullAccess). action-registry.js allowed() refuses them
 // without fullAccess, so no tool list offers them to another login.
-const FULL_ACCESS_READ_TOOL_NAMES = new Set(['find_admin_reads', 'read_admin_data', 'find_admin_edits', 'list_field_dev_notes', 'read_staff_document']);
+const FULL_ACCESS_READ_TOOL_NAMES = new Set(['find_admin_reads', 'read_admin_data', 'find_admin_edits', 'list_field_dev_notes', 'read_staff_document', 'get_bank_accounts', 'get_mercury_account']);
 
 // Writes with a structural preview→confirmed two-step in their executor.
 // Their no-confirmed call produces the rich preview shown to the operator.
@@ -119,8 +123,14 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // The technician's own cart on Schedule (owner 2026-12-28), technician logins only (tech-cart-action.js).
   'change_my_cart',
   'order_my_cart',
+  // Cancel, price and payment on a technician's own visit (owner 2026-12-30), technician logins only (tech-visit-actions.js).
+  'cancel_my_visit',
+  'change_visit_price',
+  'take_visit_payment',
   'remember_customer_decision',
+  'set_learned_price',
   'draft_staff_document',
+  'issue_staff_document',
   'optimize_all_routes',
   'optimize_tech_route',
   'assign_technician',
@@ -147,6 +157,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // quick_move (owner 2026-12-21, build 3): the Quick Move sheet's own commit (POST /admin/dispatch/:id/rain-out), run in
   // process behind a card; one of today's visits, no text unless the operator asked (the card says which).
   'quick_move',
+  // add_visit_service (owner 2026-12-30): the Schedule visit edit's own save, one more priced line on one booked visit; it raises that visit's bill.
+  'add_visit_service',
   // send_estimate (owner ruling 2026-11-24): one unsent draft, through the estimate page's own Send handler.
   'send_estimate',
   // send_invoice (owner ruling 2026-10-07): an existing invoice only,

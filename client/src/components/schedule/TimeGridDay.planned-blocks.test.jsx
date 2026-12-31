@@ -100,7 +100,7 @@ describe('TimeGridDay planned blocks', () => {
     ]);
     const late = block('Late Lou');
     expect(late.style.borderLeft).toBe('3px solid rgb(220, 38, 38)');
-    expect(late.getAttribute('title')).toMatch(/Planned arrival 12:15 · 35 min — outside the window 10–12/);
+    expect(late.getAttribute('title')).toMatch(/Planned arrival 12:15 · 35 min, outside the window 10–12/);
     const fine = block('Fine Fay');
     expect(fine.style.borderLeft).not.toContain('220, 38, 38');
     expect(fine.getAttribute('title')).toMatch(/Planned arrival 2:40 · 35 min$|Planned arrival 2:40 · 35 min\n/);

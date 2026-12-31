@@ -184,6 +184,7 @@ function reentryFacts(data = {}, now = new Date()) {
   const zone = reentry.displayTimezone || 'America/New_York';
   const rows = targets.map((target) => {
     const place = /interior/i.test(target.key || target.label) ? 'inside' : 'outside';
+    if (target.untilDry) return { area: place, status: 'ready once dry' };
     const readyAt = Date.parse(target.readyAt);
     if (!Number.isFinite(readyAt)) return null;
     if (readyAt <= now.getTime()) return { area: place, status: 'dry time has passed' };

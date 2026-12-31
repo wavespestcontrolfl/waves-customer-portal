@@ -8,6 +8,7 @@ import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import ContractSendPanel from "./ContractSendPanel";
 import ContractTemplateEditor from "./ContractTemplateEditor";
 import { extractTemplateVariables, filterAndSortTemplates } from "./contractSendFields";
+import { requestReason } from "../../lib/requestReason";
 
 const EMPTY_TEMPLATE = {
   templateKey: "",
@@ -55,7 +56,7 @@ function api(path, options = {}) {
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       const missing = body.unresolvedVariables?.length ? ` Missing: ${body.unresolvedVariables.join(", ")}.` : "";
-      throw new Error(`${body.error || `HTTP ${res.status}`}${missing}`);
+      throw new Error(`${requestReason(body.error, res.status, options?.method)}${missing}`);
     }
     return body;
   });

@@ -55,7 +55,7 @@ describe('recipe: mole cricket nymphs move to June and the July scout visit, wit
     expect(visit(grass, 'Aug').notes).not.toMatch(/Talak/);
     expect(lineFor(visit(grass, 'Oct').secondary, N.DYL)).toBe(`${N.DYL} — grubs or mole crickets, spreader visit only, water in`);
     const notes = v13Recipe[grass].notes.join('\n');
-    expect(notes).toMatch(/Mole cricket nymphs, June and the July scout visit/);
+    expect(notes).toMatch(/Mole cricket nymphs, the June and July visits/);
     expect(notes).toMatch(/Advion Insect Granule \(indoxacarb, Group 22A\) on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand spreader/);
     expect(notes).toMatch(/so the one-tool rule holds/);
     expect(notes).toMatch(/Label yearly maximum: 4\.6 lb per 1,000 sq ft, so Advion goes on a spot once a year, at 3 lb\. The July visit is for new tunnel areas that were not baited in June\./);

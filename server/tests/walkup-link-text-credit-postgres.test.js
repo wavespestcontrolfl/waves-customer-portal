@@ -5,12 +5,17 @@ const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
+const { randomInt } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { resolveFormTech } = require('../services/lead-webhook-intake');
 const { checkWalkupScan, stampWalkupScan, ringWalkupScanReview, walkupScanNote } = require('../services/walkup-scan-credit');
 const { autoFillSoldBy } = require('../services/estimate-sold-by');
 
 jest.setTimeout(60000);
-const PHONE = '+19415550177';
+// The matcher reads every customer another suite left behind, so the number and the house are made for this run.
+const PHONE = testPhone();
+const TEN = PHONE.slice(2);
+const HOUSE = randomInt(20000, 90000);
 const HOUR = 3600000;
 const ago = (hours) => new Date(Date.now() - hours * HOUR);
 
@@ -21,12 +26,12 @@ postgres('credit for a texted quote link', () => {
   const text = (patch = {}, hours = 2) => add('walkup_link_texts', {
     phone: PHONE, requested_by: tech, technician_id: tech, consent_text: 'x', outcome: 'sent', created_at: ago(hours), sent_at: ago(hours), ...patch,
   });
-  const form = (patch = {}, receivedAt = undefined) => resolveFormTech({ walkupTechId: null, formSource: 'astro-walkup', rawPhone: '(941) 555-0177', ...patch }, { database: trx, receivedAt });
+  const form = (patch = {}, receivedAt = undefined) => resolveFormTech({ walkupTechId: null, formSource: 'astro-walkup', rawPhone: `(${TEN.slice(0, 3)}) ${TEN.slice(3, 6)}-${TEN.slice(6)}`, ...patch }, { database: trx, receivedAt });
   // The form saved its customer, then checks who gets the credit.
   const submit = async (walkupTech, customer = {}) => {
-    const customerId = await add('customers', { first_name: 'Sample', last_name: 'Customer', phone: PHONE, address_line1: '77 Sample Way', city: 'Bradenton', zip: '34202', pipeline_stage: 'new_lead' });
+    const customerId = await add('customers', { first_name: 'Sample', last_name: 'Customer', phone: PHONE, address_line1: `${HOUSE} Sample Way`, city: 'Bradenton', zip: '34202', pipeline_stage: 'new_lead' });
     const scan = await checkWalkupScan({
-      walkupTech, account: { created: true }, phoneFormatted: PHONE, customerId, fullAddress: '77 Sample Way, Bradenton, FL 34202', zip: '34202', database: trx, ...customer,
+      walkupTech, account: { created: true }, phoneFormatted: PHONE, customerId, fullAddress: `${HOUSE} Sample Way, Bradenton, FL 34202`, zip: '34202', database: trx, ...customer,
     });
     return { customerId, scan };
   };
@@ -48,7 +53,7 @@ postgres('credit for a texted quote link', () => {
     const stamp = stampWalkupScan({}, scan, { customerId });
     expect(stamp.walkup_tech).toMatchObject({ id: tech, credit: 'new', via: 'text' });
     expect(walkupScanNote(found)).toBe('Walk-up quote link texted by Sample Alpha');
-    const estimate = await add('estimates', { customer_name: 'Sample Customer', status: 'draft', address: '77 Sample Way', customer_id: customerId });
+    const estimate = await add('estimates', { customer_name: 'Sample Customer', status: 'draft', address: `${HOUSE} Sample Way`, customer_id: customerId });
     await add('leads', { first_name: 'Sample', phone: PHONE, lead_type: 'form_submission', status: 'new', customer_id: customerId, estimate_id: estimate, extracted_data: stamp });
     expect(await autoFillSoldBy(trx, await trx('estimates').where({ id: estimate }).first())).toMatchObject({ sold_by_source: 'scan', sold_by_technician_id: tech });
   });
@@ -73,13 +78,13 @@ postgres('credit for a texted quote link', () => {
   it('nobody for another number, another form, or no text', async () => {
     expect(await form()).toBeNull();
     await text();
-    expect(await form({ rawPhone: '9415550178' })).toBeNull();
+    expect(await form({ rawPhone: testPhone().slice(2) })).toBeNull();
     expect(await form({ rawPhone: '' })).toBeNull();
     expect(await form({ formSource: 'contact' })).toBeNull();
     expect(await form({ utmMedium: 'qr' })).toBeNull(); // an office login's code was scanned: it credits nobody
   });
 
-  it.each(['09415550177', '119415550177', '+449415550177', '5519415550177'])('nobody for %s: it only ends like the number that got the text', async (rawPhone) => {
+  it.each([`0${TEN}`, `11${TEN}`, `+44${TEN}`, `551${TEN}`])('nobody for %s: it only ends like the number that got the text', async (rawPhone) => {
     await text();
     expect(await form({ rawPhone })).toBeNull();
   });

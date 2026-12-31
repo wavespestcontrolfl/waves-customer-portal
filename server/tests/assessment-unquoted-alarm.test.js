@@ -30,6 +30,7 @@ function makeChain(rows = []) {
     whereNull: jest.fn(() => c),
     whereNotNull: jest.fn(() => c),
     whereRaw: jest.fn(() => c),
+    modify: jest.fn(() => c),
     select: jest.fn(() => c),
     then: (res, rej) => Promise.resolve(rows).then(res, rej),
   };

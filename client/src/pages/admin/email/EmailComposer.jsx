@@ -4,7 +4,10 @@ import { cleanSearchInput } from "@search-query";
 import { createPortal } from "react-dom";
 import useIsMobile from "../../../hooks/useIsMobile";
 import useModalFocus from "../../../hooks/useModalFocus";
-import { adminFetch } from "./emailApi";
+import useCustomerSuggestions from "../../../hooks/useCustomerSuggestions";
+import { renderWithDidYouMean } from "../../../components/admin/DidYouMean";
+import MoreMatches from "../../../components/admin/MoreMatches";
+import PickerStatus from "../../../components/admin/PickerStatus";
 import { X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
 import { Field } from "../../../components/ui/Field";
@@ -43,8 +46,6 @@ export default function EmailComposer({ active, editor, onSent }) {
   const visible = active && showCompose;
   const close = () => { if (!composeLocked) setShowCompose(false); };
   const composeRef = useModalFocus(visible, close);
-  const [toResults, setToResults] = useState([]);
-  const [toSearching, setToSearching] = useState(false);
   const [toDropdownOpen, setToDropdownOpen] = useState(false);
   const toFieldRef = useRef(null);
   const scheduleDisabled =
@@ -53,39 +54,8 @@ export default function EmailComposer({ active, editor, onSent }) {
   // same email again reuses its key, so the server keeps one row.
   const sendDisabled = scheduleDisabled || editor.scheduleUnconfirmed();
 
-  // Debounced customer lookup for the "To" field. Searches by name or
-  // partial email via the customers list endpoint and keeps only matches
-  // that actually have an email on file (the only ones we can send to).
-  useEffect(() => {
-    if (!active || !showCompose) return undefined;
-    const q = cleanSearchInput(composeForm.to);
-    if (q.length < 2) {
-      setToResults([]);
-      setToSearching(false);
-      return undefined;
-    }
-    let cancelled = false;
-    setToSearching(true);
-    const t = setTimeout(async () => {
-      try {
-        const r = await adminFetch(
-          `/api/admin/customers?search=${encodeURIComponent(q)}&limit=8&hasEmail=1&view=compact`,
-        );
-        const d = await r.json();
-        if (cancelled) return;
-        setToResults((d.customers || []).filter((c) => c.email));
-        setToSearching(false);
-      } catch {
-        if (cancelled) return;
-        setToResults([]);
-        setToSearching(false);
-      }
-    }, 250);
-    return () => {
-      cancelled = true;
-      clearTimeout(t);
-    };
-  }, [active, composeForm.to, showCompose]);
+  // Customers for the "To" field, by name or partial email: only those with an email on file.
+  const toFound = useCustomerSuggestions(cleanSearchInput(composeForm.to), visible && toDropdownOpen, { withEmail: true });
 
   // Dismiss the customer dropdown on an outside click/tap.
   useEffect(() => {
@@ -101,7 +71,7 @@ export default function EmailComposer({ active, editor, onSent }) {
 
   const handleSelectCustomer = (customer) => {
     setComposeForm((f) => ({ ...f, to: customer.email }));
-    setToDropdownOpen(false); setToResults([]);
+    setToDropdownOpen(false);
   };
 
   return createPortal(
@@ -127,13 +97,13 @@ export default function EmailComposer({ active, editor, onSent }) {
               }} onFocus={() => setToDropdownOpen(true)} autoComplete="off" />
             </Field>
             {toDropdownOpen && composeForm.to.trim().length >= 2 && <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-60 overflow-y-auto rounded-md border-hairline border-zinc-200 bg-white">
-              {toSearching && toResults.length === 0 ? <p className="p-3 text-ink-secondary" role="status">Searching…</p>
-                : toResults.length === 0 ? <p className="p-3 text-ink-secondary">No matching customers with an email</p>
-                : toResults.map((customer) => <button key={customer.id} type="button" onClick={() => handleSelectCustomer(customer)}
+              <PickerStatus search={toFound} none="No matching customers with an email" className="p-3" />
+              {renderWithDidYouMean(toFound.results, (customer) => <button key={customer.id} type="button" onClick={() => handleSelectCustomer(customer)}
                     className="u-focus-ring block min-h-11 w-full appearance-none border-0 border-b-hairline border-zinc-200 bg-white px-3 py-2 text-left text-ui-body hover:bg-zinc-50">
                     <span className="block truncate font-medium">{[customer.firstName, customer.lastName].filter(Boolean).join(" ") || customer.companyName || "Customer"}</span>
                     <span className="block truncate text-ink-secondary">{customer.email}</span>
                   </button>)}
+              <MoreMatches {...toFound.paging} />
             </div>}
           </div>
           <CopyFields id="email-compose" copies={composeForm} disabled={composeBusy} onChange={editor.setComposeCopies} />

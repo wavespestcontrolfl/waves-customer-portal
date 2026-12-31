@@ -44,6 +44,8 @@ const ENGINE_PRICE_ADJUSTMENT_KEYS = Object.freeze({
     'useLawnCostFloor',
     'costPlusList',
     'lawnCostPlusList',
+    'beetlePriceReviewed',
+    'priceReviewed',
   ]),
   valueCarriers: Object.freeze([
     'priceOverride',
@@ -60,6 +62,7 @@ const ENGINE_PRICE_ADJUSTMENT_KEYS = Object.freeze({
     'palmCustomPricePerPalm',
     'subcontractCost',
     'bedbugSubcontractCost',
+    'beetleSubcontractCost',
     'targetLawnGrossMargin',
     'lawnMaterialCostPerK',
     'lawnLaborMinutesBase',
@@ -207,22 +210,7 @@ function findActiveOperatorPriceAdjustment(payload) {
     || findTranslatedV2Adjustment(ed?.engineRequest);
 }
 
-// The 4x tree & shrub program is the office's to offer (owner 2026-12-22): a
-// technician can neither price it nor save it, alone or beside 6x.
-function assertNoOfficeOnlyProgram(payload) {
-  const { isOfficeOnlyTreeShrubTier } = require('./retired-sale-catalog');
-  const data = payload?.estimateData;
-  // Each place a request names the program, by whichever field names that place uses.
-  const asks = [payload?.options, data?.engineRequest?.options, data?.engineInputs?.services?.treeShrub, data?.inputs]
-    .filter(isObj);
-  if (asks.some((ask) => [ask.treeShrubTier, ask.tier, ask.tsTier].some(isOfficeOnlyTreeShrubTier)
-    || [ask.treeShrubOfferFourAndSix, ask.offerFourAndSix].includes(true))) {
-    throw policyError('The 4x tree & shrub program is quoted by the office. Pick 6x, or ask the office.', 403, 'TECH_OFFICE_ONLY_PROGRAM');
-  }
-}
-
 function assertNoOperatorPriceAdjustments(payload) {
-  assertNoOfficeOnlyProgram(payload);
   const hit = findActiveOperatorPriceAdjustment(payload);
   if (!hit) return;
   throw policyError(
@@ -340,6 +328,7 @@ const DISALLOWED_OPERATOR_INPUT_KEYS = Object.freeze([
     'floorsArmed',
     'legacyPriceReplay',
     'legacyBedBugSubcontractFloor',
+    'legacyBedBugPrices1228',
     'storyMultiplier',
     'storyMult',
     'roofMultiplier',
@@ -387,6 +376,7 @@ const DISALLOWED_OPERATOR_INPUT_KEYS = Object.freeze([
     'palmLabTestPalmCountReplay',
     'legacyTermiteBaitPercentDiscount',
     'legacyLawnMinRaiseList',
+    'legacyBahiaLawnPrice',
     'legacyMosquitoWaterFlat',
     'legacyMosquitoPlanPrices',
     'legacySealSpotPrice',
@@ -617,7 +607,6 @@ module.exports = {
   ENGINE_PRICE_ADJUSTMENT_KEYS,
   DISALLOWED_OPERATOR_INPUT_KEYS,
   findActiveOperatorPriceAdjustment,
-  assertNoOfficeOnlyProgram,
   assertNoOperatorPriceAdjustments,
   enforceEstimateSavePolicy,
   assertResolvedSavePolicy,

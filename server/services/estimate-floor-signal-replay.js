@@ -627,6 +627,14 @@ function savedLegacyLawnOneLaneSignal(rawEstData) {
   return { legacyLawnOneLane: flag };
 }
 
+// Bahia joined the one lawn price (new quotes only, owner 2026-12-30): its own stamp, because a bahia quote made since 2026-11-26
+// carries legacyLawnOneLane false yet was priced on the bahia rows. Only the bahia plan reads it.
+function savedLegacyBahiaLawnPriceSignal(rawEstData) {
+  const estData = normalizeStored(rawEstData);
+  const { flag } = readRuleStamp(estData, 'legacyBahiaLawnPrice');
+  return { legacyBahiaLawnPrice: flag === undefined && storedRequestsLawn(estData) ? true : flag };
+}
+
 // Termite bait excluded from WaveGuard % discounts (new quotes only, owner 2026-11-28): termite_bait still counts toward
 // the WaveGuard tier, but receives 0% tier/bundle discount on fresh quotes. Its own stamp, read by the same reader:
 // true = priced before the rule (receives WaveGuard tier %), false = priced under it (0% on termite_bait). An estimate
@@ -789,6 +797,7 @@ function dropAddedServiceRules(input) {
   const added = input.addedServiceKeys || [];
   if (added.includes('mosquito')) delete input[require('./pricing-engine/mosquito-plan-prices').QUOTED_ON_OLD_PRICES];
   if (added.includes('rodent_exclusion')) delete input[require('./pricing-engine/seal-spot-price').QUOTED_ON_OLD_SPOT_PRICE];
+  if (added.includes('bed_bug')) delete input[require('./pricing-engine/bed-bug-prices').QUOTED_ON_OLD_BED_BUG_PRICES];
   for (const rule of require('./pricing-engine/one-time-minimum').RULES) if (added.includes(rule.service)) delete input[rule.quoted];
   return input;
 }
@@ -826,25 +835,37 @@ function snapshotHasBedBug(estData) {
   return Array.isArray(items) && items.some(isBedBugRow);
 }
 
-function savedLegacyBedBugSubcontractFloorSignal(rawEstData) {
+// A bed bug rule's stamp on a saved quote: the bed bug line's own, else the estimate's. A bed bug quote with no stamp was made before it.
+function savedBedBugStamp(rawEstData, stamp) {
   const estData = normalizeStored(rawEstData);
-  const { container, flag, from } = readRuleStamp(estData, 'legacyBedBugSubcontractFloor');
+  const { container, flag, from } = readRuleStamp(estData, stamp);
   const nestedOneTime = container.results?.oneTime;
-  const bbLines = [].concat(
-    container.lineItems || [],
-    container.specItems || [],
-    container.oneTime?.items || [],
-    container.oneTime?.specItems || [],
-    Array.isArray(nestedOneTime) ? nestedOneTime : [].concat(nestedOneTime?.items || [], nestedOneTime?.specItems || []),
-  ).filter(isBedBugRow);
-  if (bbLines.some((line) => line.legacyBedBugSubcontractFloor === false)) {
-    return { legacyBedBugSubcontractFloor: false };
-  }
-  if (from === 'priced') {
-    const hasBedBugEvidence = bbLines.length > 0 || storedRequestsBedBug(estData) || snapshotHasBedBug(estData);
-    return { legacyBedBugSubcontractFloor: hasBedBugEvidence ? true : undefined };
-  }
-  return { legacyBedBugSubcontractFloor: flag };
+  // The older saves kept results.oneTime as the list of rows itself.
+  const bbLines = [container, container.oneTime, nestedOneTime]
+    .flatMap((held) => [held?.lineItems, held?.specItems, held?.items])
+    .concat(nestedOneTime)
+    .flat()
+    .filter(isBedBugRow);
+  if (bbLines.some((line) => line[stamp] === false)) return false;
+  if (from !== 'priced') return flag;
+  return bbLines.length > 0 || storedRequestsBedBug(estData) || snapshotHasBedBug(estData) ? true : undefined;
+}
+
+const savedLegacyBedBugSubcontractFloorSignal = (estData) => ({
+  legacyBedBugSubcontractFloor: savedBedBugStamp(estData, 'legacyBedBugSubcontractFloor'),
+});
+
+// Bed bug prices of 2026-12-28 (new quotes only): a quote that kept only its inputs and asks for bed bug work was made before them too.
+function savedLegacyBedBugPricesSignal(rawEstData) {
+  const stamp = savedBedBugStamp(rawEstData, 'legacyBedBugPrices1228');
+  return { legacyBedBugPrices1228: stamp ?? (storedRequestsBedBug(rawEstData) || snapshotHasBedBug(normalizeStored(rawEstData)) ? true : undefined) };
+}
+
+// The bed bug prices a revised quote stays on, for the engine's own input; empty when the quote had no bed bug work.
+function quotedBedBugRule(rawEstData) {
+  const { legacyBedBugPrices1228 } = savedLegacyBedBugPricesSignal(rawEstData);
+  if (legacyBedBugPrices1228 === undefined) return {};
+  return { [require('./pricing-engine/bed-bug-prices').QUOTED_ON_OLD_BED_BUG_PRICES]: legacyBedBugPrices1228 };
 }
 
 // Existing recurring pest member free Tier-1 Paper Wasp / Mud Dauber (GATE_MEMBER_FREE_TIER1_WASP, 2026-12-02).
@@ -993,6 +1014,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacyPestAboveTable', (data) => savedLegacyPestAboveTableSignal(data).legacyPestAboveTable],
   ['legacyWholeHomeSizing', (data) => savedLegacyWholeHomeSizingSignal(data).legacyWholeHomeSizing],
   ['legacyLawnOneLane', (data) => savedLegacyLawnOneLaneSignal(data).legacyLawnOneLane],
+  ['legacyBahiaLawnPrice', (data) => savedLegacyBahiaLawnPriceSignal(data).legacyBahiaLawnPrice],
   ['legacySpecialty1126', (data) => savedLegacySpecialty1126Signal(data).legacySpecialty1126],
   ['legacyTermiteBaitPercentDiscount', (data) => savedLegacyTermiteBaitPercentDiscountSignal(data).legacyTermiteBaitPercentDiscount],
   ['legacyLawnMinRaiseList', (data) => savedLegacyLawnMinRaiseListSignal(data).legacyLawnMinRaiseList],
@@ -1001,6 +1023,7 @@ const FROZEN_RULE_STAMPS = [
   ['legacySealSpotPrice', (data) => savedLegacySealSpotPriceSignal(data).legacySealSpotPrice],
   ...require('./pricing-engine/one-time-minimum').STAMPS.map((stamp) => [stamp, (data) => savedOneTimeMinimumSignals(data)[stamp]]),
   ['legacyBedBugSubcontractFloor', (data) => savedLegacyBedBugSubcontractFloorSignal(data).legacyBedBugSubcontractFloor],
+  ['legacyBedBugPrices1228', (data) => savedLegacyBedBugPricesSignal(data).legacyBedBugPrices1228],
   ['memberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).memberFreeTier1Wasp],
   ['legacyMemberFreeTier1Wasp', (data) => savedMemberFreeTier1WaspSignal(data).legacyMemberFreeTier1Wasp],
   ['preSlabLargeRules', (data) => require('./estimate-tree-shrub-knob-replay').preSlabLargeRulesSignalForReplay(data)],
@@ -1258,15 +1281,15 @@ function savedFloorReplaySignals(estData, opts) {
   Object.assign(signals, savedLegacyOneTimePestBufferSignal(estData));
   Object.assign(signals, savedLegacyPestAboveTableSignal(estData));
   Object.assign(signals, savedLegacyWholeHomeSizingSignal(estData));
-  Object.assign(signals, savedLegacyLawnOneLaneSignal(estData));
+  Object.assign(signals, savedLegacyLawnOneLaneSignal(estData), savedLegacyBahiaLawnPriceSignal(estData));
   Object.assign(signals, savedLegacySpecialty1126Signal(estData));
   Object.assign(signals, savedLegacyTermiteBaitPercentDiscountSignal(estData));
   Object.assign(signals, savedLegacyLawnMinRaiseListSignal(estData));
   Object.assign(signals, savedLegacyMosquitoWaterFlatSignal(estData), savedLegacyMosquitoPlanPricesSignal(estData), savedLegacySealSpotPriceSignal(estData));
   Object.assign(signals, savedOneTimeMinimumSignals(estData));
   // The same rules in the form that survives a technician's quote, whose named rules the engine drops.
-  Object.assign(signals, quotedMosquitoRule(estData), quotedSealRule(estData), quotedOneTimeMinimums(estData));
-  Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData));
+  Object.assign(signals, quotedMosquitoRule(estData), quotedSealRule(estData), quotedOneTimeMinimums(estData), quotedBedBugRule(estData));
+  Object.assign(signals, savedLegacyBedBugSubcontractFloorSignal(estData), savedLegacyBedBugPricesSignal(estData));
   Object.assign(signals, savedMemberFreeTier1WaspSignal(estData));
   const currentSpecialty = savedSpecialty1126CurrentServices(estData);
   if (currentSpecialty.length) signals.specialty1126CurrentServices = currentSpecialty;
@@ -1322,6 +1345,7 @@ module.exports = {
   savedLegacyPestAboveTableSignal,
   savedLegacyWholeHomeSizingSignal,
   savedLegacyLawnOneLaneSignal,
+  savedLegacyBahiaLawnPriceSignal,
   savedLegacySpecialty1126Signal,
   savedLegacyTermiteBaitPercentDiscountSignal,
   savedLegacyLawnMinRaiseListSignal,
@@ -1335,6 +1359,8 @@ module.exports = {
   dropAddedServiceRules,
   quotedSealRule,
   savedLegacyBedBugSubcontractFloorSignal,
+  savedLegacyBedBugPricesSignal,
+  quotedBedBugRule,
   savedMemberFreeTier1WaspSignal,
   savedSpecialty1126CurrentServices,
   savedOneTimePestRuleLegacy,

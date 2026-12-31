@@ -15,11 +15,12 @@ export function sentWithOneShrubProgram(source) {
     && source.engineRequest?.options?.treeShrubOfferFourAndSix !== true;
 }
 
-// Whether the customer gets both programs, 4 and 6 visits, to pick from (owner 2026-12-28). The builder then
-// has no Program field: 6x is marked, and staff mark 4x by tapping its price row (owner 2026-12-29).
-// Technicians, walk-up quotes, moves and commercial jobs quote one program: undefined, so the request leaves it out.
-export function offersBothShrubPrograms({ form, isAdminOperator, commercial, moves, editMode }) {
-  return (form.svcTs && isAdminOperator && !commercial && !moves.some(Boolean) && !editMode?.oneShrubProgram) || undefined;
+// Whether the customer gets both programs, 4 and 6 visits, to pick from: every new home quote, whoever
+// makes it (owner 2026-12-29). The builder then has no Program field: 6x is marked, and staff mark 4x by
+// tapping its price row. Commercial jobs, and a quote that went out with one program, quote one:
+// undefined, so the request leaves it out.
+export function offersBothShrubPrograms({ form, commercial, editMode }) {
+  return (form.svcTs && !commercial && !editMode?.oneShrubProgram) || undefined;
 }
 
 function countOf(n, noun) {

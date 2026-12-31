@@ -183,7 +183,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
   return (
     <RowCard>
       {rows.map(({ slug, name, note, photo, caution, answer }) => (
-        <OpenRow key={slug} picture={photo && <PestPhotoThumb photo={photo} large />} name={name} note={note} expanded={open === slug} onOpen={() => tap(slug)}>
+        <OpenRow key={slug} picture={photo && <PestPhotoThumb photo={photo} size="large" />} name={name} note={note} expanded={open === slug} onOpen={() => tap(slug)}>
           <div className="px-4 pb-4">
             {caution && <div className="mb-3">{caution}</div>}
             <DiagnoseAnswer answer={answer} order={order} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} line={line} slug={slug} readAt={readAt} onUse={(on) => use(slug, on)} ask={order} />} />

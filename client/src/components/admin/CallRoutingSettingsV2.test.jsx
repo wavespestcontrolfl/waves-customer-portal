@@ -3,6 +3,9 @@ import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/re
 import "@testing-library/jest-dom/vitest";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import CallRoutingSettingsV2 from "./CallRoutingSettingsV2";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 const ADAM_PHONE = "+19415550101";
 const VIRGINIA_PHONE = "+19415550102";

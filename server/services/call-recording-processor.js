@@ -158,6 +158,8 @@ const { scrubPansDetailed, scrubSegments } = require('../utils/pan-scrub');
 const { buildExtractionPrompt, buildExtractionPromptParts, buildPriorCallBlock, extractionPromptVersion, PROMPT_HASH } = require('./prompts/call-extraction-v1');
 const { appointmentConfirmedRules } = require('./prompts/appointment-confirmed-rules');
 const { dispatchWithFallback } = require('./llm/call');
+const { ledgerFetchJson } = require('./llm/ledger-fetch');
+const { ledgerCallRejected } = require('./llm-dispatch-metrics');
 const { writeLegacyShadowRouteDecision } = require('./call-route-decisions');
 const { stageCustomerFieldCandidates } = require('./call-field-candidates');
 const modelOutputSchema = require('../schemas/call-extraction.model-output.schema.json');
@@ -2702,7 +2704,7 @@ async function summarizeKnownCallerWithPropertyCount(customer, callContactPhone 
   } catch {
     summary.propertyCount = null;
   }
-  return summary;
+  return noteOpenEstimateOnFile(db, summary, customer);
 }
 
 function persistedKnownCallerPropertyCount(call) {
@@ -3261,7 +3263,7 @@ function dateOnlyISO(v) {
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   return String(v).slice(0, 10);
 }
-const { isOpenProspectForOnFileAddressTrust } = require('./call-onfile-locality');
+const { isOpenProspectForOnFileAddressTrust, noteOpenEstimateOnFile } = require('./call-onfile-locality');
 
 function applyOnFileAddressVerdict(knownCaller, verdict, extraction = null) {
   if (!knownCaller) return knownCaller;
@@ -3358,6 +3360,7 @@ function failOpenKnownCustomer(knownCaller) {
     addressZip: knownCaller.addressZip || null,
     ...(Number.isFinite(knownCaller.propertyCount) ? { propertyCount: knownCaller.propertyCount } : {}),
     ...(knownCaller.sharedPhoneAmbiguous === true ? { sharedPhoneAmbiguous: true } : {}),
+    ...(knownCaller.openEstimateOnFile === true ? { openEstimateOnFile: true } : {}),
   };
 }
 
@@ -3456,6 +3459,7 @@ function knownCallerAuditFields(knownCaller) {
   if (knownCaller && typeof knownCaller.sharedPhoneAmbiguous === 'boolean') {
     out.known_caller_shared_phone = knownCaller.sharedPhoneAmbiguous;
   }
+  if (knownCaller?.openEstimateOnFile === true) out.known_caller_open_estimate_on_file = true;
   return out;
 }
 
@@ -3465,6 +3469,7 @@ function applyKnownCallerReplayContext(knownCaller, { call, onFileAddressVerdict
   if (Number.isFinite(replayCount) && replayCount > 0) knownCaller.propertyCount = replayCount;
   const replaySharedPhone = sharedPhoneAmbiguous !== undefined ? Boolean(sharedPhoneAmbiguous) : persistedKnownCallerSharedPhone(call);
   if (replaySharedPhone) knownCaller.sharedPhoneAmbiguous = true;
+  if (parseJsonObjectSafe(call?.ai_validation)?.known_caller_open_estimate_on_file === true) knownCaller.openEstimateOnFile = true;
   const verdict = onFileAddressVerdict !== undefined ? onFileAddressVerdict : persistedOnFileAddressVerdict(call);
   const effectiveExtraction = extraction !== undefined ? extraction : parseJsonObjectSafe(call?.ai_extraction_enriched);
   applyOnFileAddressVerdict(knownCaller, verdict, effectiveExtraction);
@@ -10122,7 +10127,7 @@ async function labelTranscriptWithOpenAI(transcript, opts = {}) {
   const contactPhone = resolveCallContactPhone(opts.call || {}, opts.contactPhone);
 
   try {
-    const res = await fetch(OPENAI_RESPONSES_API, {
+    const data = await ledgerFetchJson('openai', OPENAI_TRANSCRIPT_LABEL_MODEL, () => fetch(OPENAI_RESPONSES_API, {
       method: 'POST',
       signal: providerTimeoutSignal('transcript_label'),
       headers: {
@@ -10146,17 +10151,10 @@ Rules:
 Transcript:
 ${text}`,
       }),
-    });
-
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      logger.warn(`[call-proc] OpenAI transcript labeling failed: ${res.status} ${errBody.slice(0, 200)}`);
-      return null;
-    }
-
-    const data = await res.json();
+    }), { laneId: 'transcript_label' });
     const labeled = extractOpenAIText(data).trim();
     if (!transcriptHasAgentCallerLabels(labeled)) {
+      ledgerCallRejected(data, labeled ? 'invalid_output' : 'empty_text');
       logger.warn('[call-proc] OpenAI transcript labeling returned no Agent/Caller labels');
       return null;
     }
@@ -10168,12 +10166,13 @@ ${text}`,
     // must be identical. Any content drift → discard the labeled version and
     // let callers fall back to the raw transcript (labels lost, words safe).
     if (!labeledTranscriptPreservesWords(text, labeled)) {
+      ledgerCallRejected(data, 'invalid_output');
       logger.warn('[call-proc] OpenAI transcript labeling altered spoken words — discarding labeled version');
       return null;
     }
     return labeled;
   } catch (err) {
-    logger.error(`[call-proc] OpenAI transcript labeling error: ${err.message}`);
+    logger.error(`[call-proc] OpenAI transcript labeling error: ${err.message}${err.detail ? ` ${err.detail}` : ''}`);
     return null;
   }
 }
@@ -10242,25 +10241,20 @@ async function transcribeWithOpenAI(audioBuffer, opts = {}) {
     }
     form.append('temperature', '0');
 
-    const res = await fetch(OPENAI_TRANSCRIPTIONS_API, {
+    const data = await ledgerFetchJson('openai', model, () => fetch(OPENAI_TRANSCRIPTIONS_API, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}` },
       body: form,
       signal: providerTimeoutSignal('transcription'),
-    });
-
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      logger.warn(`[call-proc] OpenAI transcription failed: ${res.status} ${errBody.slice(0, 200)}`);
-      return null;
-    }
-
-    const contentType = res.headers.get('content-type') || '';
-    const data = contentType.includes('application/json') ? await res.json() : await res.text();
+    }), { laneId: opts.laneId || 'transcription' });
     const text = normalizeOpenAITranscript(data);
     // A successful response with no words. Callers that must tell silence from a
     // provider failure (Fast Complete voice fill) ask for it with opts.emptyOk.
-    if (!text) return opts.emptyOk ? { text: '', segments: [] } : null;
+    if (!text && opts.emptyOk) return { text: '', segments: [] };
+    if (!text) {
+      ledgerCallRejected(data, 'empty_text');
+      return null;
+    }
     // PAN redaction guard — applied at the PROVIDER RETURN, before any other
     // LLM sees the text: the labeling pass (labelTranscriptWithOpenAI)
     // consumes this raw transcript, so scrubbing only at persistence would
@@ -10290,7 +10284,7 @@ async function transcribeWithOpenAI(audioBuffer, opts = {}) {
       panCount: panScrub.count + segScrubCount,
     };
   } catch (err) {
-    logger.error(`[call-proc] OpenAI transcription error: ${err.message}`);
+    logger.error(`[call-proc] OpenAI transcription error: ${err.message}${err.detail ? ` ${err.detail}` : ''}`);
     return null;
   }
 }
@@ -10304,7 +10298,7 @@ async function transcribeWithGemini(audioBuffer, opts = {}) {
     const audioBase64 = audioBuffer.toString('base64');
     const direction = isOutboundCall(opts.call) ? 'outbound' : 'inbound';
     const contactPhone = resolveCallContactPhone(opts.call || {}, opts.contactPhone);
-    const res = await fetch(
+    const data = await ledgerFetchJson('gemini', GEMINI_TRANSCRIPTION_MODEL, () => fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TRANSCRIPTION_MODEL}:generateContent`,
       {
         method: 'POST',
@@ -10332,23 +10326,20 @@ Rules:
           generationConfig: { temperature: 0 },
         }),
       }
-    );
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      logger.warn(`[call-proc] Gemini fallback transcription failed: ${res.status} ${errBody.slice(0, 200)}`);
-      return null;
-    }
-    const data = await res.json();
+    ), { laneId: 'transcription' });
     // Gemini 2.5 may return thinking parts — skip those
     const parts = data.candidates?.[0]?.content?.parts || [];
     const textPart = parts.find(p => p.text && !p.thought);
     const raw = (textPart?.text || parts[0]?.text || '').trim() || null;
-    if (!raw) return null;
+    if (!raw) {
+      ledgerCallRejected(data, 'empty_text');
+      return null;
+    }
     // PAN redaction guard at the provider return (see the OpenAI twin above).
     const panScrub = scrubPansDetailed(raw);
     return { text: panScrub.text, panCount: panScrub.count };
   } catch (err) {
-    logger.error(`[call-proc] Gemini fallback transcription error: ${err.message}`);
+    logger.error(`[call-proc] Gemini fallback transcription error: ${err.message}${err.detail ? ` ${err.detail}` : ''}`);
     return null;
   }
 }
@@ -11276,7 +11267,7 @@ Return ONLY valid JSON.`;
   // One generation attempt: HTTP/timeout failures THROW (the extraction_failed
   // sweep + triage machinery owns those); only the parse verdict is retried.
   const generateOnce = async () => {
-    const res = await fetch(
+    const data = await ledgerFetchJson('gemini', GEMINI_EXTRACTION_V1_MODEL, () => fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_EXTRACTION_V1_MODEL}:generateContent`,
       {
         method: 'POST',
@@ -11290,18 +11281,14 @@ Return ONLY valid JSON.`;
           },
         }),
       }
-    );
-
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      throw new Error(`Gemini HTTP ${res.status}: ${body.slice(0, 240)}`);
-    }
-
-    const data = await res.json();
+    ), { laneId: 'call_extraction_v1' }).catch((err) => {
+      if (err.status) err.message = `Gemini HTTP ${err.status}: ${err.detail}`;
+      throw err;
+    });
     const text = data?.candidates?.[0]?.content?.parts?.find((p) => p.text)?.text?.trim() || '{}';
     // response_mime_type:application/json usually prevents fences, but strip
     // defensively in case the model falls back to markdown.
-    return text.replace(/^```json?\n?/i, '').replace(/\n?```$/i, '').trim();
+    return { data, cleaned: text.replace(/^```json?\n?/i, '').replace(/\n?```$/i, '').trim() };
   };
 
   // Invalid JSON gets ONE immediate fresh-request retry before falling back
@@ -11316,24 +11303,25 @@ Return ONLY valid JSON.`;
   const runGemini = async () => {
     if (!process.env.GEMINI_API_KEY) return { why: 'key_missing', error: new Error('GEMINI_API_KEY not configured') };
     for (let attempt = 1; attempt <= V1_PARSE_ATTEMPTS; attempt += 1) {
-      let cleaned;
+      let answer;
       try {
-        cleaned = await generateOnce();
+        answer = await generateOnce();
       } catch (err) {
         return { why: geminiFailureReason(err), error: err };
       }
       try {
-        return { extracted: normalizeCallExtraction(JSON.parse(cleaned), { callerPhone }) };
+        return { extracted: normalizeCallExtraction(JSON.parse(answer.cleaned), { callerPhone }) };
       } catch (e) {
+        ledgerCallRejected(answer.data, 'invalid_json');
         // Fixed message + length ONLY — the raw model output is a call
         // extraction carrying the caller's name/phone/address, and JSON.parse
         // error messages themselves echo a fragment of the rejected input
         // (`Unexpected token 'J', "John Smith"…`), so e.message can't be
         // logged either (AGENTS.md PII-in-logs).
         if (attempt < V1_PARSE_ATTEMPTS) {
-          logger.warn(`[call-proc] Invalid JSON from Gemini (${cleaned.length} chars) — retrying (${attempt + 1}/${V1_PARSE_ATTEMPTS})`);
+          logger.warn(`[call-proc] Invalid JSON from Gemini (${answer.cleaned.length} chars) — retrying (${attempt + 1}/${V1_PARSE_ATTEMPTS})`);
         } else {
-          logger.error(`[call-proc] Invalid JSON from Gemini (${cleaned.length} chars) after ${V1_PARSE_ATTEMPTS} attempts`);
+          logger.error(`[call-proc] Invalid JSON from Gemini (${answer.cleaned.length} chars) after ${V1_PARSE_ATTEMPTS} attempts`);
         }
       }
     }
@@ -12190,7 +12178,7 @@ async function applyCallRescheduleStep({ call, callSid, customerId, extracted, v
   if (v2Result?.status !== 'valid' || !v2Result.extraction) return;
   if (!(call?.customer_id || customerId)) return;
   try {
-    const result = await require('./call-reschedule-apply').applyCallReschedule({
+    const result = await require('./call-move-live').applyCallMove({
       conn: db,
       call,
       procGeneration,
@@ -28221,6 +28209,8 @@ CallRecordingProcessor.reconcileCorrectedCallbackVerdicts = reconcileCorrectedCa
 // exact post-finalization step; it was never exported, so every replay threw
 // "recordCommitmentsStep is not a function" (first apply 2026-10-20, 0 written).
 CallRecordingProcessor.recordCommitmentsStep = recordCommitmentsStep;
+// outbound-review-confirm.js marks the call's lead won when the office confirms the booking.
+CallRecordingProcessor.convertCallLeadOnPhoneBooking = convertCallLeadOnPhoneBooking;
 
 CallRecordingProcessor.whereUnattendedClaim = whereUnattendedClaim;
 CallRecordingProcessor.cardAddCustomerInitiated = cardAddCustomerInitiated;

@@ -27,8 +27,8 @@ export function ChartGrid({ slides, old, fit, id = "", waiting = false }) {
   );
 }
 
-/** `path` is the feed. `slides({ value, error })` answers its cards, also before it is read. A failed read with nothing to show is its red line alone. `after(value)` goes below them. */
-export default function ChartsTab({ path, usual, slides, after }) {
+/** `path` is the feed. `slides({ value, error })` answers its cards, also before it is read. A failed read with nothing to show is its red line alone. `after(value)` goes below them. `below(value)` does too, and also stands while there is no answer. */
+export default function ChartsTab({ path, usual, slides, after, below }) {
   const [period, setPeriod] = usePeriod(usual);
   const charts = useRead(`${path}:${period}`, useCallback(() => readCharts(path, period), [path, period]), useSaves());
   return (
@@ -37,6 +37,7 @@ export default function ChartsTab({ path, usual, slides, after }) {
       {charts.error && <ActionFeedback error onRetry={charts.retry}>The charts could not be loaded.</ActionFeedback>}
       {(charts.value || !charts.error) && <ChartGrid slides={slides(charts)} old={charts.old} fit id={path} waiting={!charts.value} />}
       {charts.value && after?.(charts.value)}
+      {below?.(charts.value, { waiting: !charts.value && !charts.error, old: charts.old })}
     </div>
   );
 }

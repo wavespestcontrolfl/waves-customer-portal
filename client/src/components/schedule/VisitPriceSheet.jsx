@@ -53,7 +53,7 @@ export default function VisitPriceSheet({ service, onClose, onSaved }) {
         <Field label="Price" error={error}>
           <Input type="text" inputMode="decimal" value={price} placeholder="0.00" onChange={(e) => setPrice(e.target.value.replace(/[^0-9.]/g, ''))} />
         </Field>
-        <Field label="Reason" help="The office is told about each price change.">
+        <Field label="Reason">
           <Textarea rows={3} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
         </Field>
       </div>

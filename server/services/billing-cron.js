@@ -38,12 +38,10 @@ const {
 /**
  * Billing Cron Service
  *
- * processMonthlyBilling() — Run on the 1st of each month at 8 AM
- * processPaymentRetries() — Run daily at 10 AM
+ * processMonthlyBilling() — runs every day at 8 AM ET and charges the customers whose billing_day is today
+ * processPaymentRetries() — runs every day at 10:07 AM ET
  *
- * Hook these into server/services/scheduler.js:
- *   cron.schedule('0 8 1 * *', () => BillingCron.processMonthlyBilling());
- *   cron.schedule('0 10 * * *', () => BillingCron.processPaymentRetries());
+ * Both are scheduled in server/services/scheduler.js.
  */
 
 // Retry schedule: Day 1 → retry Day 3, Day 3 → retry Day 5

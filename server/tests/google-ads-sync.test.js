@@ -412,6 +412,14 @@ describe('Google Ads campaign sync', () => {
     expect(gaql).not.toMatch(/segments\.date >=/);
   });
 
+  test('missed searches are their own query, and a failure there keeps the night\'s spend', async () => {
+    mockCustomerQuery.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('share refused'));
+    await expect(GoogleAds.syncDailyPerformance(7, { throwOnError: true })).resolves.toEqual([]);
+    const [spend, share] = mockCustomerQuery.mock.calls.slice(-2).map(([gaql]) => gaql);
+    expect(spend).not.toContain('impression_share');
+    expect(share).toMatch(/search_impression_share[\s\S]*segments\.date BETWEEN '\d{4}-\d{2}-\d{2}' AND/);
+  });
+
   test('syncSearchTerms also uses a bounded BETWEEN range', async () => {
     mockCustomerQuery.mockResolvedValue([]);
     await GoogleAds.syncSearchTerms(30);

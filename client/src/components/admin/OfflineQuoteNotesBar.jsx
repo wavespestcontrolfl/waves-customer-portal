@@ -38,6 +38,7 @@ const SERVICE_FLAG_LABELS = [
   ['svcWasp', 'Wasp / Hornet'],
   ['svcRoach', 'Cockroach Treatment'],
   ['svcBedbug', 'Bed Bug'],
+  ['svcBeetle', 'Powderpost Beetle'],
   ['svcExclusion', 'Rodent Exclusion'],
   ['svcRodentGuarantee', 'Rodent Guarantee'],
 ];

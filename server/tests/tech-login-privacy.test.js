@@ -240,7 +240,7 @@ describe('M5: the promise routes answer 404 for a customer outside the technicia
         call_log: { id: CALL_ID, customer_id: callCustomer },
         triage_items: { call_log_id: CALL_ID },
       }[table];
-      const chain = { where: jest.fn(() => chain), first: jest.fn(async () => row) };
+      const chain = { where: jest.fn(() => chain), whereRaw: jest.fn(() => ({ first: async () => null })), first: jest.fn(async () => row) };
       return chain;
     });
   }
@@ -274,7 +274,7 @@ describe('M5: the promise routes answer 404 for a customer outside the technicia
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
     tables({ callCustomer: OWN_CUSTOMER_ID });
     await withServer(async (base) => {
-      expect((await send(base, 'PATCH', `/commitments/${COMMITMENT_ID}`, { action: 'dismiss' })).status).toBe(200);
+      expect((await send(base, 'PATCH', `/commitments/${COMMITMENT_ID}`, { action: 'dismiss', ending: 'duplicate' })).status).toBe(200);
     });
     expect(commitments.applyHumanUpdate).toHaveBeenCalledTimes(1);
   });
@@ -284,7 +284,7 @@ describe('M5: the promise routes answer 404 for a customer outside the technicia
     global.__privacyRole = 'admin';
     tables({ callCustomer: OTHER_CUSTOMER_ID });
     await withServer(async (base) => {
-      expect((await send(base, 'PATCH', `/commitments/${COMMITMENT_ID}`, { action: 'dismiss' })).status).toBe(200);
+      expect((await send(base, 'PATCH', `/commitments/${COMMITMENT_ID}`, { action: 'dismiss', ending: 'duplicate' })).status).toBe(200);
     });
     expect(scope.technicianServicesCustomer).not.toHaveBeenCalled();
   });

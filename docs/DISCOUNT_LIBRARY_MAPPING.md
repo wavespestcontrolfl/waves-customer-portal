@@ -35,7 +35,10 @@
 |---|---|---|
 | `waveguard_bronze` | WaveGuard Bronze | 0% — Bronze tier placeholder (no discount) |
 | `senior` | Senior Discount | 5% for 65+. Not in Square; seed eligibility uses `is_senior`, but current source disables auto-apply |
+| `neighbor_same_street` | Neighbor / Same-Street Discount | 5%, for neighbors on a street Waves already serves. Picked by staff (migration `20261129210000`). |
 | `free_termite_inspection` | Free Termite Inspection | Legacy record — now superseded by `waveguard_member_wdo`. Still active for backward compat. |
+
+**Not on the estimate picker since 2026-11-29** (migration `20261129210000`): `prepayment` and `referral`. Both rows stay active and still show for invoices.
 
 ---
 

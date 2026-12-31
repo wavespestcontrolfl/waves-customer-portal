@@ -15,7 +15,7 @@ import { buildMigrationSet, discoveredEntry, modelLabel } from "./modelDraft";
 const GROUPS = [
   { key: "eligible", label: "Eligible", help: "Verified by a deterministic check, unlocked, no customer content." },
   { key: "shadow", label: "Run shadow first", help: "A judge can score the new model before it takes over." },
-  { key: "approval", label: "Change per lane", help: "Carries customer content or is unchecked after a switch — change these one lane at a time." },
+  { key: "approval", label: "Change per lane", help: "Carries customer content or is unchecked after a switch: change these one lane at a time." },
   { key: "blocked", label: "Cannot move", help: "Locked, fixed in code, or the target cannot serve the lane." },
 ];
 

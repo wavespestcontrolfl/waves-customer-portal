@@ -162,6 +162,9 @@ module.exports = {
     ...never(['Large patch'], ['lawn'], 'Large patch is not on this label. Use another product.'),
   ],
   'Torque SC': never(['Home lawns'], ['lawn'], 'Golf courses only. Not on home lawns.'),
+  // EPA 432-941 and 53883-377 (owner 2026-12-30)
+  'Prograss EC 180': never(['Home lawns'], ['lawn'], 'Not for home lawns.'),
+  'Quali-Pro 2-D': never(['Home lawns'], ['lawn'], 'Not for home lawns.'),
   'LESCO T-Storm Flowable Thiophanate-Methyl 46.2 Systemic Liquid Fungicide': [
     ...each(['Large brown patch', 'Zoysia patch', 'Dollar spot', 'Anthracnose on the leaves'], [null, null, 1.75], T_STORM),
     ...never(['Gray leaf spot', 'Take-all patch', 'Summer patch'], ['lawn'], 'Not on home lawns for this disease. Use another product.'),

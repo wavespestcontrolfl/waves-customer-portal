@@ -6,7 +6,7 @@ import {
   ActionFeedback,
   Badge,
   Button,
-  Checkbox,
+  Switch,
   Card,
   CloseButton,
   Dialog,
@@ -36,6 +36,7 @@ import useOutreachPipeline from "./useOutreachPipeline";
 import { reviewSlides } from "./review-slides";
 import { formatETDateOnly } from "../../lib/timezone";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
+import { midSentence, requestReason } from "../../lib/requestReason";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -54,11 +55,11 @@ function adminFetch(path, options = {}) {
         throw new Error(
           r.ok
             ? "Unexpected non-JSON response from server"
-            : `HTTP ${r.status}`,
+            : requestReason("", r.status, options.method),
         );
       }
     }
-    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(requestReason(data.error, r.status, options.method));
     return data;
   });
 }
@@ -1128,7 +1129,7 @@ function Dashboard({
           className="flex flex-wrap items-center justify-between gap-[8px] p-[12px] text-ui-body text-alert-fg"
         >
           <span>
-            Scans could not be loaded: {analyticsError}.
+            Scans could not be loaded: {midSentence(analyticsError)}.
             {analytics ? " Showing the last numbers loaded." : ""}
           </span>
           <Button onClick={onRetryAnalytics}>Retry</Button>
@@ -1307,12 +1308,11 @@ function Pipeline({
           <THead>
             <TR>
               <TH>
-                <Checkbox
+                <Switch
                   checked={allVisibleSelected}
                   disabled={customers.length === 0}
                   aria-label="Select all customers"
-                  onChange={(e) => toggleAll(e.target.checked)}
-                  className="cursor-pointer"
+                  onChange={toggleAll}
                 />
               </TH>
               <TH>Customer</TH>
@@ -1336,9 +1336,9 @@ function Pipeline({
                     onClick={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => e.stopPropagation()}
                   >
-                    <Checkbox
+                    <Switch
+                      aria-label={`Select ${c.name}`}
                       checked={isSelected}
-                      onClick={(e) => e.stopPropagation()}
                       onChange={() => toggleSel(c.id)}
                     />
                   </TD>
@@ -1841,7 +1841,7 @@ function BatchModal({
     const said = batchSaid(results);
     addLog("batch", said);
     showToast(said);
-    // The customers it could not text stay ticked.
+    // The customers it could not text stay picked.
     setSelectedIds(new Set(targets.filter((_, i) => !results[i].ok).map((c) => c.id)));
     onClose();
   };

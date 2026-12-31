@@ -65,6 +65,7 @@ jest.mock('../services/email-template-library', () => ({
 jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
 
 const knex = require('knex');
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('crypto');
 
 // Verified private clone only — never a shared or production URL. Accepts this
@@ -98,7 +99,7 @@ async function seed({ stamp = SETUP_FEE, withDeferredMarker = true, childCount =
     pmId: randomUUID(), parentId: randomUUID(), childIds: [], serviceKey: `fixture_pest_${randomUUID().slice(0, 8)}`,
   };
   await mockPg('customers').insert({
-    id: f.customerId, first_name: 'Fixture', last_name: 'PafSetup', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+    id: f.customerId, first_name: 'Fixture', last_name: 'PafSetup', phone: testPhone(),
     email: `${f.customerId}@example.invalid`, property_type: 'residential', billing_mode: 'per_application',
     autopay_enabled: true, waveguard_tier: 'Bronze', active: true,
   });

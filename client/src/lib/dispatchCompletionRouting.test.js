@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  invoicedSheetResponse, isProjectBackedCompletion, mergePostPaymentService, fastCompleteSheetFor, shortFormKindOf, shouldOpenLawnReserviceFastComplete, shouldOpenPestFastComplete, shouldOpenSpecialtyFastComplete, shouldReopenCompletionAfterPayment,
+  isProjectBackedCompletion, mergePostPaymentService, fastCompleteSheetFor, shortFormKindOf, shouldOpenLawnReserviceFastComplete, shouldOpenPestFastComplete, shouldOpenSpecialtyFastComplete, shouldReopenCompletionAfterPayment,
 } from "./dispatchCompletionRouting";
 import { reportFlowFields, stationMapKnownOff } from "./pest-fast-complete";
 
@@ -381,21 +381,6 @@ describe("mergePostPaymentService and the routing flags", () => {
 
   it("no fresh row: the snapshot is used as it is", () => {
     expect(mergePostPaymentService(null, snapshot)).toBe(snapshot);
-  });
-});
-
-describe("invoicedSheetResponse", () => {
-  const response = { invoiceId: "inv-fixture", invoicePaymentActionRequired: true };
-  it("passes the response on for a visit the gate admitted for its invoice", () => {
-    for (const marker of [{ checkoutInvoiceId: "inv" }, { checkoutInvoiceToken: "tok" }, { completionInvoiceAlreadySent: true }]) {
-      expect(invoicedSheetResponse({ ...marker, invoicedVisitFastCompleteEnabled: true }, response)).toBe(response);
-    }
-  });
-  it("drops it with the gate off or for a visit with no invoice marker, as before", () => {
-    expect(invoicedSheetResponse({ checkoutInvoiceId: "inv" }, response)).toBeNull();
-    expect(invoicedSheetResponse({ checkoutInvoiceId: "inv", invoicedVisitFastCompleteEnabled: false }, response)).toBeNull();
-    expect(invoicedSheetResponse({ invoicedVisitFastCompleteEnabled: true }, response)).toBeNull();
-    expect(invoicedSheetResponse(null, response)).toBeNull();
   });
 });
 

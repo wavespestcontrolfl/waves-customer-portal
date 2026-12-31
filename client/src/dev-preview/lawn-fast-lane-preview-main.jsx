@@ -81,7 +81,7 @@ const CATALOG = [
   { id: '77777777-7777-4777-8777-000000000004', name: 'Velista', category: 'fungicide', formulation: 'WDG', service_lines: ['lawn'], inventory_on_hand: '20.0000', inventory_unit: 'oz' },
   { id: '77777777-7777-4777-8777-000000000005', name: 'Dylox 6.2 G Granular Insecticide', category: 'insecticide', formulation: 'granular', service_lines: ['lawn'], inventory_on_hand: '30.0000', inventory_unit: 'lb' },
   { id: '77777777-7777-4777-8777-000000000006', name: 'Certainty Turf Herbicide', category: 'herbicide', formulation: 'WG', service_lines: ['lawn'], inventory_on_hand: '1.2500', inventory_unit: 'oz' },
-  { id: '77777777-7777-4777-8777-000000000007', name: 'LESCO 90/10 Nonionic Surfactant', category: 'surfactant', formulation: 'liquid', service_lines: ['lawn'], inventory_on_hand: '128.0000', inventory_unit: 'fl_oz' },
+  { id: '77777777-7777-4777-8777-000000000007', name: 'LESCO 90/10 Nonionic Surfactant', category: 'surfactant', formulation: 'liquid', service_lines: ['lawn'], inventory_on_hand: '128.0000', inventory_unit: 'fl_oz', default_rate: '0.32', default_unit: 'fl_oz/gal' },
   { id: '77777777-7777-4777-8777-000000000008', name: 'SedgeHammer Halosulfuron-methyl 75%', category: 'herbicide', formulation: 'WDG', service_lines: ['lawn'], default_rate_per_1000: 0.9, rate_unit: 'g', inventory_on_hand: '12.5', inventory_unit: 'g' },
   { id: '77777777-7777-4777-8777-000000000009', name: 'Recognition Post Emergent Herbicide', category: 'herbicide', formulation: 'WG', service_lines: ['lawn'], default_rate_per_1000: 1.06, rate_unit: 'g', inventory_on_hand: '0', inventory_unit: 'g' },
   { id: '77777777-7777-4777-8777-000000000010', name: 'Armada 50 WDG', category: 'fungicide', formulation: 'WDG', service_lines: ['lawn'], default_rate_per_1000: 1.35, rate_unit: 'oz', inventory_on_hand: '0.9', low_stock_threshold: '1', inventory_unit: 'lb' },
@@ -121,7 +121,7 @@ const FUNGUS_ITEMS = [['77777777-7777-4777-8777-000000000004', 'Velista', 0.5, '
 const ARENA = { productId: '77777777-7777-4777-8777-000000000001', name: 'Arena 50 WDG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.147, rateUnit: 'oz', carrierGalPer1000: 4, gateNotes: [] };
 const TETRINO = {
   productId: '77777777-7777-4777-8777-000000000008', name: 'Tetrino Insecticide', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'fl_oz', ratePer1000: 0.367, rateUnit: 'fl_oz', carrierGalPer1000: 2,
-  gateNotes: ['Keep 25 ft from ponds, lakes and canals; skip that strip.', 'Spray it from FlowZone #2 or #3, never the hose.', 'Apply alone: no other product in the tank.'],
+  gateNotes: ['Keep 25 ft from ponds, lakes and canals; skip that strip.', 'Spray it from FlowZone #2 or #3, never the hose.'],
 };
 const CHINCH_RUNGS = [ARENA.productId, TETRINO.productId];
 const CHINCH = new URLSearchParams(window.location.search).get('arena') === 'used'

@@ -1,10 +1,13 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ActionFeedback, Badge, Button, Checkbox, Field, Input, SearchInput, Select } from "../../components/ui";
+import { ActionFeedback, Badge, Button, Field, Input, SearchInput, Select, SwitchRow } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { buildKitIndex, pillForLine } from "./bidChecklistKit";
 import { etDatetimeLocalValue } from "../../lib/timezone";
+import usePagedSearch from "../../hooks/usePagedSearch";
+import MoreMatches from "../../components/admin/MoreMatches";
+import { requestReason } from "../../lib/requestReason";
 
 // Bid Desk checklist panel. It records what the operator knows about a bid: the solicitation type, the
 // questions and site-visit dates, the estimate and proposal, the documents that came by email, a checklist and the
@@ -114,11 +117,12 @@ function Details({ bid, busy, save, onDirtyChange }) {
     onDirtyChange?.("details", dirty);
     return () => onDirtyChange?.("details", false);
   }, [dirty, onDirtyChange]);
-  const set = (key) => (event) => {
+  const put = (key, value) => {
     setUnchanged(false);
     setConflictNote("");
-    setForm((f) => ({ ...f, [key]: event.target.type === "checkbox" ? event.target.checked : event.target.value }));
+    setForm((f) => ({ ...f, [key]: value }));
   };
+  const set = (key) => (event) => put(key, event.target.value);
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <Field id="bid-type" label="Solicitation type">
@@ -141,7 +145,7 @@ function Details({ bid, busy, save, onDirtyChange }) {
         <Field id="bid-walk" label="Site visit or job walk (Eastern time)">
           <Input type="datetime-local" value={form.walk ?? ""} onChange={set("walk")} />
         </Field>
-        <Checkbox id="bid-walk-mandatory" label="Mandatory" checked={!!form.mandatory} onChange={set("mandatory")} />
+        <SwitchRow label="Mandatory" checked={form.mandatory} onChange={(on) => put("mandatory", on)} />
         {bid.job_walk_at && !bid.job_walk_confirmed && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-ui-body text-warn-fg">No reminder until you confirm it.</span>
@@ -174,30 +178,16 @@ function Details({ bid, busy, save, onDirtyChange }) {
   );
 }
 
+const findEstimates = async (words, page, { limit }) => {
+  const res = await adminFetch(`/admin/bid-desk/estimates?q=${encodeURIComponent(words)}&limit=${limit}&page=${page}`);
+  if (!res.ok) throw new Error(requestReason("", res.status));
+  const { estimates, total } = await res.json();
+  return { rows: estimates, total };
+};
+
 function EstimateLink({ bid, estimate, busy, save }) {
   const [query, setQuery] = useState("");
-  const [found, setFound] = useState(null);
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState("");
-  const searchSeqRef = useRef(0);
-  const search = async () => {
-    const seq = ++searchSeqRef.current;
-    setSearching(true);
-    setError("");
-    try {
-      const res = await adminFetch(`/admin/bid-desk/estimates?q=${encodeURIComponent(query.trim())}`);
-      const body = await res.json().catch(() => ({}));
-      if (seq !== searchSeqRef.current) return;
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      setFound(body.estimates || []);
-    } catch (err) {
-      if (seq !== searchSeqRef.current) return;
-      setFound(null);
-      setError(`Search failed: ${err.message}`);
-    } finally {
-      if (seq === searchSeqRef.current) setSearching(false);
-    }
-  };
+  const found = usePagedSearch({ search: query, ask: findEstimates, off: Boolean(bid.estimate_id && estimate) });
   if (bid.estimate_id && estimate) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-ui-body">
@@ -216,20 +206,23 @@ function EstimateLink({ bid, estimate, busy, save }) {
             <SearchInput aria-label="Estimate number or customer" value={query} onChange={(event) => setQuery(event.target.value)} />
           </Field>
         </div>
-        <Button disabled={busy || searching || query.trim().length < 2} onClick={search}>Search</Button>
         <Link className="pb-1 text-ui-body text-[var(--waves-ocean)] underline" to="/admin/pipeline?tab=new">Create commercial proposal</Link>
       </div>
-      {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {found && found.length === 0 && <div className="text-ui-body text-ink-secondary">No estimate matches.</div>}
-      {found && found.length > 0 && (
-        <ul className="grid gap-1">
-          {found.map((row) => (
-            <li key={row.id} className="flex flex-wrap items-center gap-2 text-ui-body">
-              <span>{[row.slug, row.name].filter(Boolean).join(" · ") || row.id}</span>
-              <Button size="sm" disabled={busy} onClick={() => save({ estimateId: row.id }, "Estimate linked")}>Link</Button>
-            </li>
-          ))}
-        </ul>
+      {found.loading && <ActionFeedback>Searching…</ActionFeedback>}
+      {found.failed && <ActionFeedback error onRetry={found.retry}>Search failed.</ActionFeedback>}
+      {found.status === "done" && found.results.length === 0 && <div className="text-ui-body text-ink-secondary">No estimate matches.</div>}
+      {found.results.length > 0 && (
+        <div className="max-h-72 overflow-y-auto rounded-md border-hairline border-zinc-200">
+          <ul className="m-0 list-none divide-y divide-zinc-200 p-0">
+            {found.results.map((row) => (
+              <li key={row.id} className="flex min-h-11 items-center justify-between gap-2 px-3 py-1 text-ui-body">
+                <span className="min-w-0 truncate">{[row.slug, row.name].filter(Boolean).join(" · ") || row.id}</span>
+                <Button size="sm" className="shrink-0" disabled={busy} onClick={() => save({ estimateId: row.id }, "Estimate linked")}>Link</Button>
+              </li>
+            ))}
+          </ul>
+          <MoreMatches {...found.paging} />
+        </div>
       )}
     </div>
   );
@@ -304,7 +297,7 @@ function EditRow({ item, busy, onSave, onCancel }) {
       <Field id={`edit-source-${item.id}`} label="Quote or page from the solicitation">
         <Input value={source} maxLength={2000} onChange={(event) => setSource(event.target.value)} />
       </Field>
-      <Checkbox id={`edit-required-${item.id}`} label="Required" checked={required} onChange={(event) => setRequired(event.target.checked)} />
+      <SwitchRow label="Required" checked={required} onChange={setRequired} />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={busy || !label.trim()}>Save</Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
@@ -374,7 +367,7 @@ function ChecklistRow({ item, kit, first, last, busy, onTick, onNotes, onArchive
     // A stop check (a go / no-go question) sits first and is shaded so it reads apart from the paperwork lines.
     <li data-section={item.section} className={`grid gap-1 border-b-hairline border-zinc-200 py-3${item.section === "stop" ? " bg-zinc-50" : ""}`}>
       <div className="flex flex-wrap items-start gap-2">
-        <Checkbox data-swipe-free id={`check-${item.id}`} label={item.label} checked={!!item.checked_at} disabled={busy} onChange={(event) => onTick(item, event.target.checked)} />
+        <div data-swipe-free className="w-full"><SwitchRow label={item.label} checked={!!item.checked_at} disabled={busy} onChange={(on) => onTick(item, on)} /></div>
         {!item.required && <Badge>Optional</Badge>}
         <KitPill templateKey={item.template_key} kit={kit} />
         <span className="flex gap-1 max-md:w-full md:ml-auto">
@@ -585,7 +578,7 @@ export default function BidChecklistPanel({ bidId, bid, extras, save, busy: pare
         return false;
       }
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(body.error, res.status, "POST"));
       await refresh();
       // A plain answer from the server (for example, every template line was removed) is shown, not an error.
       if (body.message) setMessage({ text: body.message, error: false });

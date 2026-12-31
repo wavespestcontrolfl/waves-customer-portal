@@ -2,7 +2,7 @@
  * pricing-audit-golden-cases.test.js
  *
  * Golden and boundary cases from the 2026-09-02 estimator pricing audit
- * (docs/estimator-pricing-audit.md). Every expected number below is
+ * (docs/archive/estimator-pricing-audit.md). Every expected number below is
  * reconstructed INDEPENDENTLY of the engine by scripts/audit-estimator-pricing.js
  * (constants + documented formula), so a test failure means the engine and the
  * documented formula have diverged — not that a baseline JSON was regenerated.
@@ -120,12 +120,12 @@ describe('pricing audit — lawn care golden + boundary cases', () => {
     }
   });
 
-  test('Lawn V13 cost basis: at the 2026-12-25 visit times the 4,500 sq ft reference lawn reports under 35% on 9 visits and over it on 12, landscaping and route density leave it alone, and Zoysia costs more', () => {
+  test('Lawn reported cost: the 4,500 sq ft reference lawn reports over 35% on 9 and 12 visits, and landscaping, route density and grass leave it alone', () => {
     const ref = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'enhanced' } } }), 'lawn_care');
-    expect(ref.margin).toBe(0.325);
-    expect(ref.marginFloorOk).toBe(false);
+    expect(ref.margin).toBe(0.414);
+    expect(ref.marginFloorOk).toBe(true);
     const twelve = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'premium' } } }), 'lawn_care');
-    expect(twelve.margin).toBe(0.368);
+    expect(twelve.margin).toBe(0.452);
     expect(twelve.marginFloorOk).toBe(true);
 
     const complexSparse = line(generateEstimate({
@@ -136,8 +136,7 @@ describe('pricing audit — lawn care golden + boundary cases', () => {
     expect(complexSparse.margin).toBe(ref.margin);
 
     const zoysia = line(generateEstimate({ ...BASE, measuredTurfSf: 4500, services: { lawn: { track: 'zoysia', tier: 'enhanced' } } }), 'lawn_care');
-    expect(zoysia.marginFloorOk).toBe(false);
-    expect(zoysia.margin).toBeLessThan(ref.margin);
+    expect(zoysia.margin).toBe(ref.margin);
   });
 });
 

@@ -374,7 +374,7 @@ function buildTankSheet(plan, safetyRules = []) {
   if (!products.length) sections[1].blocks.push({ text: "No mapped products are available for this month." });
   return {
     title: "110-gallon tank mixing reference",
-    subtitle: `St. Augustine · ${plan.month} · ${plan.equipment?.systemName || "No sprayer selected"}`,
+    subtitle: `${plan.track?.lawnGrass || "St. Augustine"} · ${plan.month} · ${plan.equipment?.systemName || "No sprayer selected"}`,
     sections: sections.filter((section) => section.blocks.length),
   };
 }

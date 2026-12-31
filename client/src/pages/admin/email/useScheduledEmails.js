@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { keepLastList, readLastList } from "../../../lib/adminReadCache";
 import { adminFetch } from "./emailApi";
 
 export const LIST_RETRY_MS = 30 * 1000;
+const TAB_KEY = "email:scheduled-tab";
+const ANY_WIDTH = { anyWidth: true };
 
 // The Email > Scheduled list. `enabled` stays false until the list loads, so
 // the Send arrow and the tab stay hidden while the list is unreadable.
 export default function useScheduledEmails(active) {
   const [state, setState] = useState({ enabled: false, emails: [], loading: false, error: false });
+  // The tab was there last time, so it keeps its place while the list is read. The arrow still waits for the list.
+  const [hadTab] = useState(() => readLastList(TAB_KEY, ANY_WIDTH) === true);
   const [pendingId, setPendingId] = useState(null);
   // Reloads can finish out of order: only the newest one publishes.
   const latest = useRef(0);
@@ -19,6 +24,7 @@ export default function useScheduledEmails(active) {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       if (seq !== latest.current) return;
+      keepLastList(TAB_KEY, true, ANY_WIDTH);
       setState({ enabled: true, emails: Array.isArray(data.emails) ? data.emails : [], loading: false, error: false });
     } catch {
       if (seq !== latest.current) return;
@@ -61,7 +67,7 @@ export default function useScheduledEmails(active) {
   };
 
   const queued = state.emails.filter((row) => row.status === "scheduled").length;
-  return { ...state, reload, cancel, pendingId, tabLabel: queued ? `Scheduled (${queued})` : "Scheduled" };
+  return { ...state, tabVisible: state.enabled || state.emails.length > 0 || (hadTab && !state.error), reload, cancel, pendingId, tabLabel: queued ? `Scheduled (${queued})` : "Scheduled" };
 }
 
 // The Email page's view of schedule send: its tab (between Inbox and Blocked,
@@ -71,7 +77,7 @@ export function useScheduledSection({ active, tab, editor, baseSections }) {
   const scheduled = useScheduledEmails(active);
   // The tab and the arrow show once the list has loaded, and the tab also
   // shows while emails remain to manage after a failed reload.
-  const tabVisible = scheduled.enabled || scheduled.emails.length > 0;
+  const { tabVisible } = scheduled;
   const showScheduled = tab === "scheduled" && tabVisible;
   // Scheduled with nothing to show falls back to Inbox.
   const pane = tab === "blocked" ? "blocked" : showScheduled ? "scheduled" : "inbox";

@@ -15,9 +15,11 @@ import { adminFetch } from "../../lib/adminFetch";
 import { etDateString, etDatetimeLocalValue, formatETDate, formatETTime } from "../../lib/timezone";
 import BidChecklistPanel, { UNCONFIRMED_MESSAGE } from "./BidChecklistPanel";
 import { BidEmails, BidSummary, DecisionForm, DueDateForm } from "./BidDetailParts";
+import BidDraftSection from "./BidDraftSection";
 import BidReadinessCard from "./BidReadinessCard";
 import BidWorkflowBanners from "./BidWorkflowBanners";
-import { STATUS_LABEL, SOURCE_LABEL, buyerOf, daysText, dueText, titleOf } from "./bidWords";
+import { requestReason, thenTryAgain } from "../../lib/requestReason";
+import { STATUS_LABEL, SOURCE_LABEL, buyerOf, daysText, dueText, statusOf, titleOf, tradeOf } from "./bidWords";
 
 // Bid Desk. Bid invites the email sync stored, filed by a job. The page only reads them and
 // records the operator's decisions; nothing here sends a message to a buyer or a contractor.
@@ -30,6 +32,7 @@ const FILTERS = [
 ];
 const BID_COLUMNS = [
   { id: "project", label: "Project / action", required: true },
+  { id: "trade", label: "Trade" },
   { id: "buyer", label: "Buyer" },
   { id: "source", label: "Source" },
   { id: "due", label: "Due" },
@@ -37,7 +40,7 @@ const BID_COLUMNS = [
   { id: "status", label: "Status" },
 ];
 const ALL_BID_COLUMNS = BID_COLUMNS.map((column) => column.id);
-const BID_COLUMN_WIDTHS = { project: 280, buyer: 180, source: 160, due: 240, deadline: 120, status: 120 };
+const BID_COLUMN_WIDTHS = { project: 250, trade: 130, buyer: 160, source: 155, due: 210, deadline: 95, status: 100 };
 const SORTS = [
   { value: "workflow", label: "Default order" },
   { value: "due", label: "Due soonest" },
@@ -83,13 +86,14 @@ class ApiError extends Error {
 async function api(path, options = {}) {
   const res = await adminFetch(`/admin/bid-desk${path}`, options);
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(body.error || `HTTP ${res.status}`, res.status);
+  if (!res.ok) throw new ApiError(requestReason(body.error, res.status, options?.method), res.status);
   return body;
 }
 
 const searchTextOf = (bid) => [
   bid.project_title,
   bid.package_name,
+  tradeOf(bid),
   bid.first_subject,
   bid.gc_or_agency,
   bid.buyer_name,
@@ -155,11 +159,12 @@ function BidTable({ bids, onSelect, visibleColumns = ALL_BID_COLUMNS, adaptiveCo
       <THead>
         <TR>
           <TH scope="col">Project</TH>
-          {visible.has("buyer") && <TH scope="col" className="w-[180px]">Buyer</TH>}
-          {visible.has("source") && <TH scope="col" className="w-[160px]">Source</TH>}
-          {visible.has("due") && <TH scope="col" className="w-[240px]">Due</TH>}
-          {visible.has("deadline") && <TH scope="col" className="w-[120px]">Deadline</TH>}
-          {visible.has("status") && <TH scope="col" className="w-[120px]">Status</TH>}
+          {visible.has("trade") && <TH scope="col" className="w-[130px]">Trade</TH>}
+          {visible.has("buyer") && <TH scope="col" className="w-[160px]">Buyer</TH>}
+          {visible.has("source") && <TH scope="col" className="w-[155px]">Source</TH>}
+          {visible.has("due") && <TH scope="col" className="w-[210px]">Due</TH>}
+          {visible.has("deadline") && <TH scope="col" className="w-[95px]">Deadline</TH>}
+          {visible.has("status") && <TH scope="col" className="w-[100px]">Status</TH>}
         </TR>
       </THead>
       <TBody>
@@ -176,23 +181,22 @@ function BidTable({ bids, onSelect, visibleColumns = ALL_BID_COLUMNS, adaptiveCo
                 >
                   <span className="min-w-0 break-words">{titleOf(bid)}</span>
                 </Button>
-                {(bid.historical || bid.checklist_progress?.required > 0) && (
-                  <span className="flex flex-wrap gap-x-3 gap-y-1">
-                    {bid.historical && <Badge className="whitespace-nowrap">Earlier</Badge>}
-                    {bid.checklist_progress?.required > 0 && (
-                      <Badge className="whitespace-nowrap" tone={bid.checklist_progress.checked === bid.checklist_progress.required ? "strong" : "neutral"}>
-                        {`${bid.checklist_progress.checked} of ${bid.checklist_progress.required} checked`}
-                      </Badge>
-                    )}
-                  </span>
-                )}
+                <span className="flex flex-wrap gap-x-3 gap-y-1 empty:hidden">
+                  {bid.historical && <Badge className="whitespace-nowrap">Earlier</Badge>}
+                  {bid.checklist_progress?.required > 0 && (
+                    <Badge className="whitespace-nowrap" tone={bid.checklist_progress.checked === bid.checklist_progress.required ? "strong" : "neutral"}>
+                      {`${bid.checklist_progress.checked} of ${bid.checklist_progress.required} checked`}
+                    </Badge>
+                  )}
+                </span>
               </div>
             </TD>
+            {visible.has("trade") && <TD data-label="Trade">{tradeOf(bid)}</TD>}
             {visible.has("buyer") && <TD data-label="Buyer">{buyerOf(bid)}</TD>}
             {visible.has("source") && <TD data-label="Source">{SOURCE_LABEL[bid.source] || bid.source}</TD>}
             {visible.has("due") && <TD data-label="Due" className="bid-desk-due-cell"><DueCell bid={bid} /></TD>}
             {visible.has("deadline") && <TD data-label="Deadline" nums className="whitespace-nowrap">{OPEN.includes(bid.status) ? daysText(bid.days_left) : ""}</TD>}
-            {visible.has("status") && <TD data-label="Status" className="whitespace-nowrap">{STATUS_LABEL[bid.status] || bid.status}</TD>}
+            {visible.has("status") && <TD data-label="Status" className="whitespace-nowrap">{statusOf(bid)}</TD>}
           </TR>
         ))}
       </TBody>
@@ -200,7 +204,7 @@ function BidTable({ bids, onSelect, visibleColumns = ALL_BID_COLUMNS, adaptiveCo
   );
 }
 
-// The phone's list: the name, who is asking and when it is due. The rest is in the bid, one tap away.
+// The phone's list: the name, the trade, who is asking and when it is due. The rest is in the bid, one tap away.
 function BidRows({ bids, onSelect }) {
   return (
     <ul className="m-0 grid list-none gap-2 p-0" aria-label="Bid desk projects">
@@ -211,12 +215,12 @@ function BidRows({ bids, onSelect }) {
             className="ui-card u-focus-ring rounded-md grid w-full gap-0.5 border-hairline border-zinc-200 bg-white px-4 py-3 text-left text-ui-body text-zinc-900"
           >
             <span className="break-words font-semibold">{titleOf(bid)}</span>
-            {buyerOf(bid) && <span className="break-words text-ink-secondary">{buyerOf(bid)}</span>}
+            <span className="break-words text-ink-secondary">{[tradeOf(bid), buyerOf(bid)].filter(Boolean).join(" · ")}</span>
             <span className="flex flex-wrap items-center gap-x-2">
               {bid.due_at && <span>{[dueText(bid.due_at), OPEN.includes(bid.status) && daysText(bid.days_left)].filter(Boolean).join(" · ")}</span>}
               {dateWarning(bid) && <Badge tone="warn">{dateWarning(bid)}</Badge>}
             </span>
-            {bid.status !== "bid" && <span><Badge tone={bid.status === "new" ? "accent" : "neutral"}>{STATUS_LABEL[bid.status] || bid.status}</Badge></span>}
+            {bid.status !== "bid" && <span><Badge tone={bid.status === "new" ? "accent" : "neutral"}>{statusOf(bid)}</Badge></span>}
           </button>
         </li>
       ))}
@@ -227,6 +231,11 @@ function BidRows({ bids, onSelect }) {
 // A lost reply whose recovery read failed too (the connection is still down): the bid on screen is not refreshed.
 const RELOAD_FAILED_MESSAGE = "Could not confirm the save, and the bid could not be reloaded. What you typed is kept: save again when the connection is back.";
 const isFailure = (message) => message.startsWith("Not saved") || message.startsWith(UNCONFIRMED_MESSAGE) || message === RELOAD_FAILED_MESSAGE;
+// Every save names the version of the bid the page shows, so a stale page is refused.
+const withVersion = (body, bid) => (bid?.updated_at ? { expected_updated_at: bid.updated_at, ...body } : body);
+// Turned in, now, by the person who tapped. A time already on the submission record stays.
+const submittedNow = (bid) => ({ status: "submitted", ...(bid.submitted_at ? {} : { submittedAt: etDatetimeLocalValue(new Date()) }) });
+
 const isBidDetailDirty = (bid, dueEditedAt, status, note, checklistDirty = false) => Boolean(
   bid && (checklistDirty || dueEditedAt !== null || status !== bid.status || note !== (bid.decision_note || "")),
 );
@@ -261,6 +270,7 @@ function buildLoadedExtras(data, seq) {
     missing: data.checklist_missing ?? 0,
     estimate: data.estimate || null,
     documents: data.documents || [],
+    draft: data.draft || null,
   };
 }
 
@@ -302,6 +312,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
   const [status, setStatus] = useState("new");
   const [note, setNote] = useState("");
   const [checklistDirty, setChecklistDirty] = useState(false);
+  const [draftDirty, setDraftDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const headingRef = useRef(null);
@@ -396,12 +407,11 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     heading.focus({ preventScroll: true });
   }, [state.bid]);
 
-  const save = async (body, done) => {
+  // `say` is where the outcome shows: the page's own line, or beside the button that was tapped.
+  const save = async (body, done, say = setMessage) => {
     setBusy(true);
-    setMessage("");
-    const payload = !("expected_updated_at" in body) && state.bid?.updated_at
-      ? { ...body, expected_updated_at: state.bid.updated_at }
-      : body;
+    say("");
+    const payload = withVersion(body, state.bid);
     const saveOrder = ++readinessOrderRef.current;
     try {
       const data = await api(`/${bidId}`, { method: "PATCH", body: payload });
@@ -421,12 +431,12 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
         setDueInput(etDatetimeLocalValue(data.bid.due_at));
         setDueEditedAt(null);
       }
-      setMessage(done);
+      say(done);
       onChanged();
       return true;
     } catch (err) {
       if (err instanceof ApiError) {
-        setMessage(`Not saved: ${err.message}`);
+        say(`Not saved: ${err.message}`);
         if (err.status === 409) {
           onChanged();
           const conflictNote = await load({
@@ -434,15 +444,15 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
             resetDueDraft: false,
             preserveDueOnConflict: Boolean(dueEditedAtNow.current),
           });
-          if (conflictNote) setMessage(`Not saved: ${err.message} ${conflictNote}`);
+          if (conflictNote) say(`Not saved: ${err.message} ${conflictNote}`);
         }
       } else {
         // No answer arrived (the network dropped): the server may have written the change, so show what it has.
         // Awaited before the saves unlock (finally): a save made meanwhile would be overwritten by this older read.
-        setMessage(UNCONFIRMED_MESSAGE);
+        say(UNCONFIRMED_MESSAGE);
         onChanged();
         const conflictNote = await load({ keepDrafts: true, resetDueDraft: "due_at" in body || body.confirm_due === true });
-        if (conflictNote) setMessage(`${UNCONFIRMED_MESSAGE} ${conflictNote}`);
+        if (conflictNote) say(`${UNCONFIRMED_MESSAGE} ${conflictNote}`);
       }
       return false;
     } finally {
@@ -450,8 +460,10 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     }
   };
 
+  const markSubmitted = (say) => save(submittedNow(state.bid), "", say).then((ok) => { if (ok) setStatus("submitted"); return ok; });
+
   const { bid, emails, extras, readiness } = state;
-  const dirty = isBidDetailDirty(bid, dueEditedAt, status, note, checklistDirty);
+  const dirty = isBidDetailDirty(bid, dueEditedAt, status, note, checklistDirty || draftDirty);
   useUnsavedLeaveGuard(dirty, "Leave this bid with unsaved changes?");
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -473,6 +485,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     <Card data-bid-detail className="scroll-mt-4 md:scroll-mt-40">
       <CardBody>
         <BidSummary bid={bid} headingRef={headingRef} onClose={onClose} />
+        {extras?.draft && <BidDraftSection bidId={bidId} dueAt={bid.due_at} bidStatus={bid.status} initial={extras.draft} onDirtyChange={setDraftDirty} onSubmitted={markSubmitted} onRead={() => { onChanged(); load({ keepDrafts: true }); }} />}
         <DueDateForm
           bid={bid} busy={busy} value={dueInput} editedAt={dueEditedAt} save={save}
           onType={(value) => { setDueInput(value); setDueEditedAt((at) => at || bid.updated_at); }}
@@ -484,9 +497,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
         <BidReadinessCard readiness={readiness} />
         <BidWorkflowBanners bid={bid} />
 
-        {extras && (
-          <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} onReadiness={applyReadiness} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />
-        )}
+        {extras && <BidChecklistPanel key={bid.id} bidId={bidId} bid={bid} extras={extras} save={save} busy={busy} invite={status === "submitted"} onProgress={onProgress} onReadiness={applyReadiness} reloadSeqRef={reloadSeqRef} onDirtyChange={setChecklistDirty} />}
 
         <BidEmails emails={emails} />
       </CardBody>
@@ -515,7 +526,7 @@ function MarkEmail({ onMarked }) {
     } catch (err) {
       const text = err.status === 404 ? "No email has that link"
         : err.status === 400 ? "Paste the link of an email in Communications"
-          : `Could not mark it: ${err.message}. Try again.`;
+          : `Could not mark it: ${thenTryAgain(err.message)}`;
       setMessage({ text, error: true });
     } finally {
       setBusy(false);

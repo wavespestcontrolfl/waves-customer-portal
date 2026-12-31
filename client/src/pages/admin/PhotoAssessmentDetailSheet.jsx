@@ -17,6 +17,9 @@
  * safety flags (venomous / structural).
  */
 
+import MoreMatches from "../../components/admin/MoreMatches";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
+import usePagedSearch from "../../hooks/usePagedSearch";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { useState, useEffect, useCallback, useId, useLayoutEffect, useRef } from "react";
 import {
@@ -30,7 +33,7 @@ import {
   Tab,
   TabPanel,
   Input,
-  Radio,
+  SwitchRow,
   SearchInput,
   Dialog,
   DialogHeader,
@@ -42,6 +45,7 @@ import { adminFetch } from "../../lib/adminFetch";
 import { formatETDateOnly } from "../../lib/timezone";
 import { stageOf } from "./PhotoAssessmentsPage";
 import { ReportEdits } from "./PhotoAssessmentReportEdits";
+import { requestReason } from "../../lib/requestReason";
 
 const TYPE_LABELS = { lawn: "Lawn Assessment", pest: "Pest Identification", tree_shrub: "Tree & Shrub Assessment" };
 
@@ -73,11 +77,8 @@ const SEND_CHANNELS = {
   email: { field: "email", label: "Recipient email", inputType: "email", placeholder: "prospect@example.com", verb: "emailed", noun: "Email" },
   sms: { field: "phone", label: "Mobile number", inputType: "tel", placeholder: "(941) 555-0100", verb: "texted", noun: "Text" },
 };
-const SEND_METHODS = {
-  email: { label: "Email", channels: ["email"] },
-  sms: { label: "Text message", channels: ["sms"] },
-  both: { label: "Text message and email", channels: ["email", "sms"] },
-};
+// What the server is asked for: one channel, or both.
+const methodFor = ({ email, sms }) => (email && sms ? "both" : email ? "email" : "sms");
 
 // Snapshot first, then the linked lead/customer — matches the server's
 // recipient fallback, so "link a contact first" prefills.
@@ -98,7 +99,7 @@ function SendReportResult({ result, to }) {
             ? outcome.error
             : outcome.blocked
               ? `${noun} did not go out. ${outcome.error}`
-              : `${noun} did not go out (${outcome.error || "send failed"}) — the link below still works, copy and share it manually.`;
+              : `${noun} did not go out (${outcome.error || "send failed"}). The link below still works, copy and share it manually.`;
         return <div key={channel} className="text-[14px] text-zinc-900">{line}</div>;
       })}
       <div className="flex gap-2 items-center">
@@ -121,14 +122,15 @@ function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }
   const email = ownContact(data, "email");
   const phone = ownContact(data, "phone");
   // Email stays the default; Text is preselected only when a number is the one contact on file.
-  const [method, setMethod] = useState(canText && phone && !email ? "sms" : "email");
+  const textFirst = Boolean(canText && phone && !email);
+  const [by, setBy] = useState({ email: !textFirst, sms: textFirst });
   const [to, setTo] = useState({ email, phone });
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const fieldId = useId();
 
-  const channels = SEND_METHODS[method].channels;
+  const channels = ["email", "sms"].filter((channel) => by[channel]);
   const send = async () => {
     if (busy) return;
     setBusy(true);
@@ -137,10 +139,10 @@ function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }
       const body = Object.fromEntries(channels.map((channel) => [SEND_CHANNELS[channel].field, to[SEND_CHANNELS[channel].field].trim()]));
       // Email alone posts the request it always has; method rides along
       // only where Text is offered.
-      if (canText) body.method = method;
+      if (canText) body.method = methodFor(by);
       const r = await adminFetch(`/admin/photo-assessments/${type}/${id}/send-report`, { method: "POST", body });
       const sent = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(sent.error || `Send failed (${r.status})`);
+      if (!r.ok) throw new Error(requestReason(sent.error, r.status, "POST"));
       setResult(sent);
       onSent();
     } catch (err) {
@@ -159,10 +161,9 @@ function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }
         {result ? <SendReportResult result={result} to={to} /> : (
           <>
             {canText ? (
-              <div role="radiogroup" aria-label="Send by" className="flex flex-col">
-                {Object.entries(SEND_METHODS).map(([key, { label }]) => (
-                  <Radio key={key} id={`${fieldId}-by-${key}`} name={`${fieldId}-by`} label={label} disabled={busy} checked={method === key} onChange={() => setMethod(key)} />
-                ))}
+              <div role="group" aria-label="Send by">
+                <SwitchRow label="Email" checked={by.email} disabled={busy} onChange={(on) => setBy({ ...by, email: on })} />
+                <SwitchRow label="Text message" checked={by.sms} disabled={busy} onChange={(on) => setBy({ ...by, sms: on })} />
               </div>
             ) : (
               <p className="text-[14px] text-zinc-600">
@@ -188,7 +189,7 @@ function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }
         ) : (
           <>
             <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-            <Button onClick={send} disabled={busy || !channels.every((channel) => to[SEND_CHANNELS[channel].field].trim())}>{busy ? "Sending…" : "Send"}</Button>
+            <Button onClick={send} disabled={busy || !channels.length || !channels.every((channel) => to[SEND_CHANNELS[channel].field].trim())}>{busy ? "Sending…" : "Send"}</Button>
           </>
         )}
       </DialogFooter>
@@ -196,49 +197,31 @@ function SendReportForm({ open, onClose, type, id, data, onSent, contactLocked }
   );
 }
 
+const findLeads = async (words, page, { limit, signal }) => {
+  const response = await adminFetch(`/admin/leads?search=${encodeURIComponent(words)}&limit=${limit}&page=${page}`, { signal });
+  if (!response.ok) throw new Error("Lead search failed");
+  const data = await response.json();
+  return { rows: data.leads || [], total: Number(data.total) || 0 };
+};
+
 function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
   // Unclaimed public-funnel rows can't take a lead link (the server 409s:
   // the prospect's own /claim rejects rows that already carry a lead_id) —
   // start on and restrict to the Customer tab for those.
   const [kind, setKind] = useState(allowLead ? "lead" : "customer"); // lead | customer
   const [query, setQuery] = useState("");
-  // The newest search that finished, with the record type it searched:
-  // { kind, rows }. Only the open tab's own rows show, so a tab switch hides
-  // the other tab's rows at once.
-  const [found, setFound] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (open) { setKind(allowLead ? "lead" : "customer"); setQuery(""); setFound(null); setError(""); setBusy(false); }
+    if (open) { setKind(allowLead ? "lead" : "customer"); setQuery(""); setError(""); setBusy(false); }
   }, [open, allowLead]);
 
-  useEffect(() => {
-    if (!open || query.trim().length < 2) { setFound(null); return undefined; }
-    // A reply that lands after the tab or the text changed belongs to an
-    // older search: drop it, so a late Lead reply never fills the Customer tab.
-    let current = true;
-    const t = setTimeout(async () => {
-      try {
-        const path = kind === "lead"
-          ? `/admin/leads?search=${encodeURIComponent(query.trim())}&limit=8`
-          : `/admin/customers?search=${encodeURIComponent(query.trim())}&limit=8&suggest=1`;
-        const r = await adminFetch(path);
-        if (!current || !r.ok) return;
-        const data = await r.json();
-        if (!current) return;
-        const rows = kind === "lead" ? (data.leads || data.rows || []) : (data.customers || data.rows || []);
-        setFound({ kind, rows: rows.slice(0, 8) });
-      } catch {
-        /* type-ahead is best-effort */
-      }
-    }, 250);
-    return () => { current = false; clearTimeout(t); setFound(null); };
-  }, [open, kind, query]);
+  // One search per record type; only the open tab's own rows show.
+  const leads = usePagedSearch({ search: query, off: !open || kind !== "lead", ask: findLeads });
+  const customers = useCustomerSuggestions(query, open && kind === "customer");
+  const { results, status, failed, paging } = kind === "lead" ? leads : customers;
 
-  const results = found?.kind === kind ? found.rows : [];
-
-  // rowKind: the record type the row came from, never the tab open at click time.
   const link = async (rowKind, rowId) => {
     if (busy) return;
     setBusy(true);
@@ -277,13 +260,13 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
         ) : null}
         <SearchInput aria-label={`Search ${kind}s by name, phone, email…`} value={query} onChange={(e) => setQuery(e.target.value)} />
         {results.length ? (
-          <div className="border border-hairline border-zinc-200 rounded-[14px] overflow-hidden divide-y divide-zinc-100">
+          <div className="max-h-60 overflow-y-auto border border-hairline border-zinc-200 rounded-[14px] divide-y divide-zinc-100">
             {renderWithDidYouMean(results, (r) => (
               <button
                 key={r.id}
                 type="button"
                 disabled={busy}
-                onClick={() => link(found.kind, r.id)}
+                onClick={() => link(kind, r.id)}
                 className="w-full min-h-[44px] text-left px-3 py-2.5 text-[14px] text-zinc-900 hover:bg-zinc-50"
               >
                 {/* Leads return snake_case fields; /api/admin/customers returns camelCase. */}
@@ -291,10 +274,12 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
                 <span className="text-zinc-500"> {r.phone || r.email || ""}</span>
               </button>
             ))}
+            <MoreMatches {...paging} />
           </div>
-        ) : found?.kind === kind ? (
+        ) : status === "done" ? (
           <div className="text-[14px] text-zinc-500">No matches.</div>
         ) : null}
+        {failed ? <div role="alert" className="text-[14px] text-alert-fg">The search did not load. Type again to retry.</div> : null}
         {error ? <div className="text-[14px] text-alert-fg">{error}</div> : null}
       </DialogBody>
     </Dialog>
@@ -315,7 +300,7 @@ function LawnTechView({ contract }) {
       <>
         <SodRow sod={contract?.new_sod} />
         <div className="text-[14px] text-zinc-500">
-          {contract?.cards ? "Everything found is on the photo cards in the report." : "No defensible findings — the report released in minimal mode."}
+          {contract?.cards ? "Everything found is on the photo cards in the report." : "No defensible findings. The report released in minimal mode."}
         </div>
       </>
     );
@@ -643,7 +628,7 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
         <div className="flex flex-col gap-3 min-w-0">
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="min-w-0">
-              <div className="text-[16px] font-semibold text-zinc-900">{TYPE_LABELS[type] || "Assessment"}{contactName ? ` — ${contactName}` : ""}</div>
+              <div className="text-[16px] font-semibold text-zinc-900">{TYPE_LABELS[type] || "Assessment"}{contactName ? `, ${contactName}` : ""}</div>
               {assessment ? (
                 <div className="flex items-center gap-2 mt-1 flex-wrap">
                   <Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge>

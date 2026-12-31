@@ -45,12 +45,12 @@ function AutopayOffButton({ customerId, customerName, onDone }) {
   );
 }
 
-export default function AutopayDetails({ state, canTurnOff, fmtDate, fmtDateOnly, ...offProps }) {
+export default function AutopayDetails({ state, canTurnOff, fmtDateOnly, ...offProps }) {
   // Nothing is scheduled once Auto Pay is off, whatever date is still stored.
   if (!["active", "paused"].includes(state?.state)) return null;
   const facts = [
     state.next_charge_date && `Next charge ${fmtDateOnly(state.next_charge_date)}`,
-    state.paused_until && `Paused until ${fmtDate(state.paused_until)}`,
+    state.paused_until && `Paused until ${fmtDateOnly(state.paused_until)}`,
   ].filter(Boolean);
   return (
     <>

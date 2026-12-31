@@ -13,7 +13,12 @@ Three scheduled jobs keep the .md files matching the code. A script finds what t
 7. If an open PR already changes the same lines, leave them and note the PR.
 8. Say a thing is retired, with its date and merge, where a reader could still act on it. Otherwise shorten: remove the dead sentence. Never add a second copy of a fact; point to the one place that holds it.
 9. Name the branch `docs/upkeep-<date>` and run `node scripts/doc-audit.js check` before each push. It fails when the branch changed a file that is not a doc, or a passage that cites a ruling and is no longer there word for word. Put that text back; never word around the check. CI runs it too on these branches.
-10. One draft PR for each run. If the last run's PR is still open, add to it instead of opening another. It needs Codex, the full tests and Adam's yes, like any PR. Never merge it yourself.
+10. One draft PR for each run. If the last run's PR is still open, add to it instead of opening another. It needs Codex and the full tests, like any PR. Once Codex passes the final commit, mark the PR ready (`gh pr ready <number>`) and only then add or remove `run-ci`: the shared test runs skip drafts. Then merge it yourself, without Adam's yes (Adam, 2026-12-30: "Yes to all"), when all of this holds:
+    - The branch is `docs/upkeep-<date>`, and `node scripts/doc-audit.js check` passes on the final commit.
+    - `ready to merge` is green on that commit and no Codex note is open.
+    - It is not 3:50 to 4:45 AM, or 6:40 to 7:15 AM on a Monday, Eastern time.
+
+    Squash-merge exactly that commit (`gh pr merge <number> --squash --match-head-commit <sha>`). If anything is missing, or GitHub refuses, leave the PR open and say why. Never use `owner-exception` or `--admin`. A question for Adam goes in the final message and does not hold the merge, because the line it is about was left alone. This covers these jobs' PRs only.
 11. Nothing to fix is a good result. Say so in one line and open no PR.
 
 ## Daily: did yesterday's merges make a doc untrue?
@@ -52,7 +57,7 @@ It changes nothing and opens no PR.
 
 ## When Adam corrects an agent
 
-`scripts/agent-mistake-reminder.js` reminds the agent on each message Adam types. If he is correcting something, the agent fixes it, then adds one comment to issue #11888 with one line: `Mistake: <kind>`. The issue is public, so no quote, name, amount or link.
+`scripts/agent-mistake-reminder.js` reminds the agent on each message Adam types. If he is correcting something, the agent fixes it, then adds one comment to issue #11888 with one line: `Mistake: <kind>`. The issue is public, so no quote, name, amount or link. The same reminder names the checks to make before a problem goes to Adam ([the rule](sweep-notes.md#findings-expire-after-14-days)).
 
 The kinds: did not look first; did not know another chat's work; said done too early; hard to follow or asked again; misheard; other.
 

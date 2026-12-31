@@ -142,27 +142,20 @@ describe('everything else is unchanged', () => {
     expect(() => staffQuote('enhanced')).toThrow('Tree & Shrub program must be 6x or 4x.');
   });
 
-  test('a technician quote refuses four_x when it prices and when it saves', () => {
-    const { assertNoOperatorPriceAdjustments: check } = require('../services/pricing-engine/operator-price-adjustments');
-    const refused = expect.objectContaining({ code: 'TECH_OFFICE_ONLY_PROGRAM', statusCode: 403 });
-    const caught = (payload) => { try { check(payload); return null; } catch (err) { return err; } };
-    expect(caught({ options: { treeShrubTier: 'four_x' } })).toEqual(refused);
-    expect(caught({ estimateData: { engineRequest: { options: { treeShrubTier: 'four_x' } } } })).toEqual(refused);
-    expect(caught({ estimateData: { engineInputs: { services: { treeShrub: { tier: 'four_x' } } } } })).toEqual(refused);
-    expect(caught({ options: { treeShrubTier: 'standard' } })).toBeNull();
-  });
-
-  test.each([['technician', 'four_x', 403], ['admin', 'four_x', 200], ['technician', 'standard', 200]])(
-    'posting straight to the estimate route as %s with %s answers %i', async (techRole, treeShrubTier, status) => {
-      const { route } = require('../routes/property-lookup-v2').stack.find((layer) => layer.route?.path === '/calculate-estimate');
-      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
-      const [guard] = route.stack.map((layer) => layer.handle);
+  test.each(['technician', 'admin'])('posting straight to the estimate route as %s may ask for either program, or both', (techRole) => {
+    const { assertNoOperatorPriceAdjustments } = require('../services/pricing-engine/operator-price-adjustments');
+    const { route } = require('../routes/property-lookup-v2').stack.find((layer) => layer.route?.path === '/calculate-estimate');
+    const [guard] = route.stack.map((layer) => layer.handle);
+    for (const options of [{ treeShrubTier: 'four_x' }, { treeShrubTier: 'standard' }, { treeShrubOfferFourAndSix: true }]) {
+      const res = { status: jest.fn(() => res), json: jest.fn() };
       const next = jest.fn();
-      guard({ techRole, body: { profile: PROFILE, selectedServices: ['TREE_SHRUB'], options: { treeShrubTier } } }, res, next);
-      expect(res.statusCode).toBe(status);
-      expect(next).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
-      if (status === 403) expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'TECH_OFFICE_ONLY_PROGRAM' }));
-    });
+      const body = { profile: PROFILE, selectedServices: ['TREE_SHRUB'], options };
+      guard({ techRole, body }, res, next);
+      expect(next).toHaveBeenCalledTimes(1);
+      // What a technician's walk-up save runs on the same request.
+      expect(() => assertNoOperatorPriceAdjustments({ estimateData: { engineRequest: body } })).not.toThrow();
+    }
+  });
 
   test('the website quote and the Intelligence Bar refuse four_x', () => {
     const { publicQuoteTreeShrubTierRejection } = require('../routes/public-quote')._internals;

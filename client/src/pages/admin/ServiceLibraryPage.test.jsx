@@ -160,7 +160,7 @@ describe("ServiceLibraryPage hub", () => {
     }));
     renderServices();
     fireEvent.click(await screen.findByText(updated.name));
-    expect(await screen.findByRole("textbox", { name: "Where these rules come from" }))
+    expect(await screen.findByRole("textbox", { name: "Rules come from" }))
       .toHaveValue("Set by a system update");
     expect(screen.queryByText("audit_closeout_truth_v1")).not.toBeInTheDocument();
 
@@ -171,13 +171,12 @@ describe("ServiceLibraryPage hub", () => {
     for (const rule of ["Service report", "Application/material log", "2 photos", "Customer notice",
       "Guessed from the service type"]) expect(within(summary).getByText(rule)).toBeInTheDocument();
     expect(screen.queryByText("inferred_v1")).not.toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "Application/material log" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Application/material log" })).toBeChecked();
     expect(screen.getByRole("spinbutton", { name: "Required Photos" })).toHaveValue(2);
-    const from = screen.getByRole("textbox", { name: "Where these rules come from" });
+    const from = screen.getByRole("textbox", { name: "Rules come from" });
     expect(from).toHaveValue("Guessed from the service type");
-    expect(from).toHaveAccessibleDescription("Changing any box sets all of them by hand.");
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Customer signature" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Customer signature" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(true));
     const [, options] = fetch.mock.calls.find(([, options]) => options?.method === "PUT");
@@ -262,7 +261,7 @@ describe("ServiceLibraryPage hub", () => {
       target: { value: "Unsaved service name" },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Active/ }));
+    fireEvent.click(screen.getByRole("switch", { name: "Service active" }));
     await waitFor(() => expect(catalogRequests).toBe(2));
 
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(
@@ -298,7 +297,7 @@ describe("ServiceLibraryPage hub", () => {
     expect(
       await screen.findByRole("button", { name: "Saving..." }),
     ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "● Active" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Service active" })).toBeChecked();
   });
 
   it("puts Add Discount in the header on Discounts, and takes Discounts tapped beside an open discount as its Back", async () => {

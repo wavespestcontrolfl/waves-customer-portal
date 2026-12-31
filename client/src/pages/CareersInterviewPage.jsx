@@ -69,21 +69,6 @@ const DAY_HEADER_STYLE = {
   margin: '0 0 8px',
 };
 
-function modeCardStyle(selected) {
-  return {
-    display: 'flex',
-    alignItems: 'flex-start',
-    gap: 10,
-    minHeight: 44,
-    padding: '14px 16px',
-    border: `1px solid ${selected ? 'var(--brand, #04395E)' : 'var(--border-strong, #C7D7E2)'}`,
-    borderRadius: 'var(--radius-md, 10px)',
-    background: selected ? 'var(--brand-soft, #E3F5FD)' : 'var(--surface, #FFFFFF)',
-    cursor: 'pointer',
-    boxSizing: 'border-box',
-  };
-}
-
 function slotButtonStyle(selected) {
   return {
     minHeight: 44,
@@ -173,7 +158,7 @@ const COPY = {
     slotGoneFallback: 'That time is no longer available. Pick another time below.',
     unconfirmed: 'We could not confirm that time. Check your connection and try again.',
     notInterested: 'I’m no longer interested',
-    withdrawPrompt: 'Are you sure? This will withdraw your application.',
+    withdrawPrompt: 'Withdraw your application?',
     withdrawError: 'Could not process that. Check your connection and try again.',
     cancel: 'Cancel',
     submitting: 'Submitting…',
@@ -206,7 +191,7 @@ const COPY = {
     slotGoneFallback: 'Ese horario ya no está disponible. Elige otro horario abajo.',
     unconfirmed: 'No pudimos confirmar ese horario. Revisa tu conexión e inténtalo de nuevo.',
     notInterested: 'Ya no estoy interesado/a',
-    withdrawPrompt: '¿Estás seguro/a? Esto retirará tu solicitud.',
+    withdrawPrompt: '¿Retirar tu solicitud?',
     withdrawError: 'No pudimos procesar tu solicitud. Revisa tu conexión e inténtalo de nuevo.',
     cancel: 'Cancelar',
     submitting: 'Enviando…',
@@ -427,30 +412,23 @@ function InterviewBookingPanel({ token, data, onDataChange, onInactiveLink }) {
 
       <fieldset style={{ border: 'none', padding: 0, margin: '18px 0 0' }}>
         <legend style={EYEBROW}>{t.modeLegend}</legend>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 8 }}>
           {(data.mode_options || []).map((opt) => (
-            <label key={opt} style={modeCardStyle(mode === opt)}>
-              <input
-                type="radio"
-                name="interview-mode"
-                value={opt}
-                checked={mode === opt}
-                onChange={() => {
-                  setMode(opt);
-                  setBookError('');
-                }}
-                style={{ marginTop: 3, width: 16, height: 16, accentColor: 'var(--brand, #04395E)' }}
-              />
-              <span style={{ fontFamily: FONTS.ui, fontSize: 14, color: TEXT, lineHeight: 1.4 }}>
-                {opt === 'in_person'
-                  ? `${t.inPersonPrefix} — ${data.in_person_address}`
-                  : opt === 'phone'
-                    ? t.phoneLabel
-                    : opt}
-              </span>
-            </label>
+            <button
+              key={opt}
+              type="button"
+              aria-pressed={mode === opt}
+              style={{ ...slotButtonStyle(mode === opt), minHeight: 48 }}
+              onClick={() => {
+                setMode(opt);
+                setBookError('');
+              }}
+            >
+              {{ in_person: t.inPersonPrefix, phone: t.phoneLabel }[opt] || opt}
+            </button>
           ))}
         </div>
+        <p style={{ ...BODY_STYLE, fontSize: 14, color: MUTED, marginTop: 8 }}>{t.inPersonPrefix}: {data.in_person_address}</p>
       </fieldset>
 
       <div style={{ marginTop: 20 }}>

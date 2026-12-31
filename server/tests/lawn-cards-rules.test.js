@@ -24,12 +24,12 @@ describe('what we may promise', () => {
     expect(fresh.actionIds.filter((id) => /treat_(weeds|insects|dry_spots)|feed/.test(id))).toEqual([]);
   });
 
-  test('a grass we do not know holds weed treatment, and bahia has no treatment at all', () => {
+  test('a grass we do not know holds weed treatment, and bahia is treated like St. Augustine', () => {
     const treatments = (grass) => allowedFor({ grass, ordinances: RULES_ON_FILE, today: '2026-12-24' }).actionIds.filter((id) => /^treat_|^feed$/.test(id));
     expect(treatments('st_augustine')).toContain('treat_weeds');
     expect(treatments(null)).not.toContain('treat_weeds');
     expect(treatments('mixed')).not.toContain('treat_weeds');
-    expect(treatments('bahia')).toEqual([]);
+    expect(treatments('bahia')).toEqual(treatments('st_augustine'));
   });
 
   test('feeding with nitrogen is held in the county window and when no rule is on file', () => {

@@ -12,9 +12,9 @@ const { withoutNoteInfluencedProse } = require('./lawn-visit-customer-copy');
 const { lawnAssessmentRefereeLive, gateEnvValue } = require('../config/feature-gates');
 const { refereeVisit, skippedReferee } = require('./lawn-visit-referee');
 
-// Owner ruling 2026-12-15 ("neon"): when the primary Gemini model is a heavier
-// Gemini 4 model (e.g. gemini-4-neon), cap its leg at 35 s (covers the Dec 15
-// 30-visit Neon p95 of 33.2 s) and fall back to gemini-3.8-flash (10.6 s avg,
+// Flash reads lawn photos (owner 2026-12-30, replacing "neon" of 2026-12-15:
+// Neon ran past 35 s on 14 of 16 visits). If MODEL_GEMINI_LAWN_ASSESSMENT names
+// a heavier Gemini model again, cap its leg at 35 s and fall back to gemini-3.8-flash (10.6 s avg,
 // 30/30 in the 30-visit check) through the shared guarded dispatch chain
 // (preserving circuit-breaker admission) before OpenAI.
 const FAST_GEMINI_FALLBACK_MODEL = 'gemini-3.8-flash';

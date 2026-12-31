@@ -1,7 +1,10 @@
 // admin-ui-standard: v1
+import { useState } from "react";
+import { Button } from "../../../components/ui";
 import { getAdminUser } from "../../../lib/adminAuth";
 import { formatETDate, formatETDateOnly, formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays } from "../../../lib/staffTimeDate";
+import { requestReason } from "../../../lib/requestReason";
 
 export const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Fallback only when the API does not supply defaultLaborRate (company_financials / pricing_config).
@@ -36,7 +39,7 @@ export function adminFetch(path, opts = {}) {
     if (!r.ok) {
       // The message stays "HTTP <status>"; the status and the server's JSON
       // body ride along for callers that show the server's own reason.
-      const error = new Error(`HTTP ${r.status}`);
+      const error = new Error(requestReason("", r.status, opts.method));
       error.status = r.status;
       try {
         error.data = typeof r.json === "function" ? await r.json() : null;
@@ -47,6 +50,27 @@ export function adminFetch(path, opts = {}) {
     }
     return r.json();
   });
+}
+
+// The Staff lists stay on screen at every width when a tab opens again (useKeptRead).
+export const ANY_WIDTH = { anyWidth: true };
+
+export function LoadFailed({ onRetry, children }) {
+  return (
+    <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-ui-body text-alert-fg">
+      {children}
+      <Button variant="ghost" onClick={onRetry}>Retry</Button>
+    </p>
+  );
+}
+
+// Why the newest read of a useKeptRead failed, over the rows that stay. A tap on Retry shows at once.
+export function KeptReadFailed({ read, children }) {
+  const [retrying, setRetrying] = useState(false);
+  if (retrying) return <p role="status" className="m-0 text-ui-body text-ink-secondary">Trying again…</p>;
+  if (!read.error) return null;
+  const retry = () => { setRetrying(true); void read.reread().then(() => setRetrying(false)); };
+  return <LoadFailed onRetry={retry}>{children}</LoadFailed>;
 }
 
 export const fmt = (n) =>

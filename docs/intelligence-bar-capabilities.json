@@ -1559,7 +1559,7 @@
       "module": "OwedCommitmentsSummary.jsx",
       "ui": {
         "file": "client/src/components/admin/OwedCommitmentsSummary.jsx",
-        "line": 65,
+        "line": 70,
         "handler": "act"
       },
       "operation": {
@@ -1570,10 +1570,10 @@
       "baselineFingerprint": "g5dj8G4Sew5CvboT2jTjrsB68XE5SYi8osWVeZTdA0o",
       "status": "reviewed_exception",
       "baselineSource": "1bd165d6fd9174901e679b1eb843d472a2c4df37",
-      "reviewedFingerprint": "92rF_ncXAJ7NQ1RGO9E36aw5l80Dq8ALpICZ8cnyErs",
+      "reviewedFingerprint": "XIrKjA_6hQqEwCxAGrad0x5nEZF_3Fn7kmKoqPm2mGg",
       "exception": {
-        "review": "PR #4235 call follow-through release, 2026-09-09: request and route traced in-session; 109 backend tests plus PostgreSQL callback CAS and shared office/technician browser scenarios.",
-        "reason": "Existing staff commitment editor now submits the displayed row updated_at as expected_at to the same PATCH endpoint. This binds the existing human action to the reviewed version and refuses stale callback changes; it adds no operation or permission. The callback flow is an explicit staff decision. Intelligence Bar action support remains unverified; this exception covers only the version-bound request, with no tool parity claim."
+        "review": "PR #12191 every promise has a date and an ending, 2026-12-30: request and route traced in-session; 3,681 server unit tests, 202 PostgreSQL tests and 148 client tests, plus each ending tried on the running app.",
+        "reason": "The same staff commitment editor and PATCH endpoint, still bound to the displayed row by expected_at. The body now also carries how a Waves promise ended (the proof, or why it was not needed) or its new date, which the server requires; it adds no permission. Intelligence Bar action support remains unverified; this exception covers only this request, with no tool parity claim."
       }
     },
     {
@@ -6068,7 +6068,7 @@
       "module": "OwedTabV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/OwedTabV2.jsx",
-        "line": 140,
+        "line": 425,
         "handler": "act"
       },
       "operation": {
@@ -6078,10 +6078,10 @@
       },
       "baselineFingerprint": "ngh9F-n6Df9JAXWhBK0RVLU9X9Y0fiF45tKEJ6LIaME",
       "status": "reviewed_exception",
-      "reviewedFingerprint": "dbvDT_OMwHKv0mpTy-DvvfSQVKwVRpw8LsB4fEEzkfc",
+      "reviewedFingerprint": "B5wZE5RcSLEPFSh23KNQF3fJCJKsZkP0gdgfwpQ-2LU",
       "exception": {
-        "review": "PR #4235 call follow-through release, 2026-09-09: request and route traced in-session; 109 backend tests plus PostgreSQL callback CAS and shared office/technician browser scenarios.",
-        "reason": "Existing staff commitment editor now submits the displayed row updated_at as expected_at to the same PATCH endpoint. This binds the existing human action to the reviewed version and refuses stale callback changes; it adds no operation or permission. The callback flow is an explicit staff decision. Intelligence Bar action support remains unverified; this exception covers only the version-bound request, with no tool parity claim."
+        "review": "PR #12191 every promise has a date and an ending, 2026-12-30: request and route traced in-session; 3,681 server unit tests, 202 PostgreSQL tests and 148 client tests, plus each ending tried on the running app.",
+        "reason": "The same staff commitment editor and PATCH endpoint, still bound to the displayed row by expected_at. The body now also carries how a Waves promise ended (the proof, or why it was not needed) or its new date, which the server requires; it adds no permission. Intelligence Bar action support remains unverified; this exception covers only this request, with no tool parity claim."
       }
     },
     {
@@ -14960,7 +14960,7 @@
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 98,
+        "line": 181,
         "handler": "act"
       },
       "operation": {
@@ -14970,10 +14970,10 @@
       },
       "baselineFingerprint": "ngh9F-n6Df9JAXWhBK0RVLU9X9Y0fiF45tKEJ6LIaME",
       "status": "reviewed_exception",
-      "reviewedFingerprint": "dbvDT_OMwHKv0mpTy-DvvfSQVKwVRpw8LsB4fEEzkfc",
+      "reviewedFingerprint": "B5wZE5RcSLEPFSh23KNQF3fJCJKsZkP0gdgfwpQ-2LU",
       "exception": {
-        "review": "PR #4235 call follow-through release, 2026-09-09: request and route traced in-session; 109 backend tests plus PostgreSQL callback CAS and shared office/technician browser scenarios.",
-        "reason": "Existing staff commitment editor now submits the displayed row updated_at as expected_at to the same PATCH endpoint. This binds the existing human action to the reviewed version and refuses stale callback changes; it adds no operation or permission. The callback flow is an explicit staff decision. Intelligence Bar action support remains unverified; this exception covers only the version-bound request, with no tool parity claim."
+        "review": "PR #12191 every promise has a date and an ending, 2026-12-30: request and route traced in-session; 3,681 server unit tests, 202 PostgreSQL tests and 148 client tests, plus each ending tried on the running app.",
+        "reason": "The same staff commitment editor and PATCH endpoint, still bound to the displayed row by expected_at. The body now also carries how a Waves promise ended (the proof, or why it was not needed) or its new date, which the server requires; it adds no permission. Intelligence Bar action support remains unverified; this exception covers only this request, with no tool parity claim."
       }
     },
     {
@@ -15905,8 +15905,8 @@
       ],
       "domainOperation": "routes/admin-invoices.invoiceCreateHandler (createInvoiceFromBar) -> InvoiceService.create; routes/admin-invoices.invoiceFromServiceHandler (createInvoiceFromServiceFromBar) -> InvoiceService.createFromService",
       "permission": "Administrator only, as the routes (requireAdmin); action-policy role admin, kind internal_write (never owner-direct); technician tokens never see or run the tool. Needs GATE_IB_PLATFORM.",
-      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The card names the customer (name and city), every line with its amount, the subtotal, the tax, the total and the due date, any linked visit and any invoice that already bills it, and states that the invoice is only a draft and nothing is sent (use send_invoice to send it). The customer, every line, the notes, the dates, the tax rate, the server-computed subtotal, tax and total, the linked visit and the invoices on it are pinned and re-derived at Confirm; any difference refuses as preview_changed. The handler is handed the carded body (the due date included) and the approved scope (total, customer, visit link, invoices on the visit); inside its create transaction, under the visit's mint lock, it re-checks that scope (no payer, no new invoice on the visit, no retention offer) before minting and rolls back with a 409 if it or the computed total differs. The card shows the notes in full and the title the invoice will carry. The transaction also re-reads the service record FOR SHARE and refuses if its type, date, status or scheduled link changed. A service record that is not completed or has no scheduled visit stays on the page. The pin is an internal argument set only by the bar shim, never read from the HTTP body.",
-      "inputsAndEffects": "customer_id plus either line_items (description, quantity, unit_price above 0; at most 25) with a title, optional notes, due_date, service_date, tax_rate and service_record_id, or a completed visit (service_record_id) with one amount and an optional description. Runs the page's create handler (or the visit convenience route): a DRAFT invoice is created under the same mint lock and accepted-estimate setup-fee reconcile as the page. Nothing is sent (no text, email or call), no card is charged, no payment is recorded, no visit is changed. Refused: no customer, an amount of 0 or less, no lines, more than 25 lines, a visit that is not the customer's, a customer billed through a third-party payer, a visit invoice that would use an estimate deposit or a granted retention offer.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The card names the customer (name and city), every line with its amount, the subtotal, the tax, the total and the due date, any linked visit and any invoice that already bills it, and states that the invoice is only a draft and nothing is sent (use send_invoice to send it). When a third-party payer (Bill-To) who pays on receipt pays this customer's bills, the card names that payer, their billing email, PO number and tax exemption, and the bills of the last 60 days that may already cover the job; the payer, those details and those bills are pinned too, and that draft is sent from the Invoices page. The customer, every line, the notes, the dates, the tax rate, the server-computed subtotal, tax and total, the linked visit and the invoices on it are pinned and re-derived at Confirm; any difference refuses as preview_changed. The handler is handed the carded body (the due date included) and the approved scope (total, customer, visit link, invoices on the visit); inside its create transaction, under the visit's mint lock, it re-checks that scope (who pays, the earlier bills named, no new invoice on the visit, no retention offer) before minting and rolls back with a 409 if it or the computed total differs. The card shows the notes in full and the title the invoice will carry. The transaction also re-reads the service record FOR SHARE and refuses if its type, date, status or scheduled link changed. A service record that is not completed or has no scheduled visit stays on the page. The pin is an internal argument set only by the bar shim, never read from the HTTP body.",
+      "inputsAndEffects": "customer_id plus either line_items (description, quantity, unit_price above 0; at most 25) with a title, optional notes, due_date, service_date, tax_rate and service_record_id, or a completed visit (service_record_id) with one amount and an optional description. Runs the page's create handler (or the visit convenience route): a DRAFT invoice is created under the same mint lock and accepted-estimate setup-fee reconcile as the page. Nothing is sent (no text, email or call), no card is charged, no payment is recorded, no visit is changed. Refused: no customer, an amount of 0 or less, no lines, more than 25 lines, a visit that is not the customer's, a payer on NET terms, a visit invoice that would use an estimate deposit or a granted retention offer.",
       "verifiedScopes": [
         "administrator: one draft invoice for one customer, from lines or from one completed visit, through the page handlers"
       ],
@@ -15916,8 +15916,8 @@
           "reason": "The card creates a plain draft; sending is send_invoice and the rest stay on the Invoices page."
         },
         {
-          "scope": "customers billed through a third-party payer (Bill-To)",
-          "reason": "The invoice would be addressed to the payer and may join a payer statement; the Invoices page keeps it."
+          "scope": "customers billed through a payer on NET terms",
+          "reason": "The invoice can join a payer statement; the Invoices page keeps it."
         },
         {
           "scope": "live real-Postgres run through the bar",
@@ -17202,7 +17202,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 59,
+        "line": 142,
         "handler": "useEmailInbox"
       },
       "operation": {
@@ -17210,9 +17210,17 @@
         "endpoint": "/admin/email/stats",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "gGPcbyisusj8zZXJJTY6KsYo2NBubsULlpM4VsW9oMg",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "CTp40QGesPgMzoQKtUOvJGkN6gcJ_frZ1zoSC-Lr77o",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one email inbox view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "679040279c1d78614b9872fc",
@@ -18401,7 +18409,7 @@
       "module": "staff",
       "ui": {
         "file": "client/src/pages/admin/staff/EntriesTab.jsx",
-        "line": 50,
+        "line": 123,
         "handler": "EntriesTab"
       },
       "operation": {
@@ -18410,11 +18418,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "OCF8Eo2guFWwBGSqqXS4s3ir4jjg3thBDIq1WMFYGsY",
+      "reviewedFingerprint": "yN9kYe_fO0MNTldlsGpdiL1OzcrPGj6JG4aHSTRzf1I",
       "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (2dbfd3d1a8fcee3216a30b1f) to client/src/pages/admin/staff/EntriesTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Staff entries or documents view. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+      ]
     },
     {
       "id": "6f099a4bb23aab31ec501351",
@@ -18453,12 +18465,12 @@
           "reason": "Editor only (PR #10888): the save asks staff first and names the old estimate. No Intelligence Bar tool passes replaceEstimateId, so its saves keep the refusal."
         }
       ],
-      "review": "docs/intelligence-bar-estimate-workflows.md",
+      "review": "docs/archive/intelligence-bar-estimate-workflows.md",
       "evidence": [
         "server/tests/intelligence-bar-customer-estimates-db.test.js",
         "client/src/pages/admin/EstimateToolViewV2.draft-lifecycle.test.jsx",
         "client/src/pages/admin/EstimatesPageV2.loading.test.jsx",
-        "docs/intelligence-bar-estimate-workflows.md"
+        "docs/archive/intelligence-bar-estimate-workflows.md"
       ],
       "operationReview": "Scanner leaves this dynamic URL/method unresolved (GET is its fallback); source doSave selects POST create or PUT revise. This mapping covers only the documented residential-lawn subset and retains the original census identity."
     },
@@ -19184,7 +19196,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 67,
+        "line": 145,
         "handler": "useEmailInbox"
       },
       "operation": {
@@ -19192,9 +19204,17 @@
         "endpoint": "/admin/email/blocked",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "ZWLiGUUc00jBWTYrVWuGTseLtLviE54lXjkw-g9vnZg",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "AzffJ1bxZomprGFvu0csrnmjtE61LyK89iAM1mYVyL0",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one email inbox view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "740d87efc063f6cf04f07c65",
@@ -25630,7 +25650,7 @@
       "module": "staff",
       "ui": {
         "file": "client/src/pages/admin/staff/DocumentsTab.jsx",
-        "line": 102,
+        "line": 112,
         "handler": "DocumentsTab"
       },
       "operation": {
@@ -25639,11 +25659,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "MFhDzR1kPvtJxZxFknhKRJlzTbXLB4SwuOZU02mCNTE",
+      "reviewedFingerprint": "HKadA4B5GaIr6D4Xo85p53NYhRZ8fuy2LOBUUbWAmZY",
       "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (8e4fc12bd008bfea57070538) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one Staff entries or documents view. No Intelligence Bar capability is claimed for it."
+      },
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/StaffTabs.last-copy.test.jsx"
+      ]
     },
     {
       "id": "9ad4f1fe422fe881fa53bd2b",
@@ -26892,9 +26916,9 @@
       },
       "baselineFingerprint": "EyE45FTRQnJecK2otC-jC_ZFKUts0jdVLb_0Mdscc5g",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SSnu_EUXbZWrG8e0xT327atN15v4tVPJzud-k515zFg",
+      "reviewedFingerprint": "LL0Zury27OykaVb0sZPTx6hZmly5Q-ZBINPFQ_HHC88",
       "exception": {
-        "review": "Daily-work audit 11-05 (stale stock overwrite): the Products table inline edit now sends only the fields the operator changed, plus inventoryOnHandBefore when the stock box changed, instead of the whole row form. Endpoint and method are unchanged.",
+        "review": "Daily-work audit 11-05 (stale stock overwrite): the Products table inline edit now sends only the fields the operator changed, plus inventoryOnHandBefore when the stock box changed, instead of the whole row form. Endpoint and method are unchanged. 2026-12-30 (stock per truck): with two trucks the same save also carries truckLimits, each truck's typed low limit, admin only and audited.",
         "reason": "Existing Products table inline edit PUT to /admin/inventory/:id (catalog fields, stock count, unit, low-stock threshold). The server refuses a stock change whose start count no longer matches the live count (409). Intelligence Bar parity remains unsupported and unverified."
       }
     },
@@ -27531,10 +27555,32 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "F_FL5Yv9X3qzC2G5ZqeRwWWYBVyTjTBF9McDbfixFs0",
-      "status": "reviewed_unmapped",
+      "status": "partially_verified",
       "previousBaselineFingerprint": "sTfeOVPtt3Mr8Xqny8nBhKtLFg9VTw6ml4MRvnlf9eM",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
       "reviewedFingerprint": "eHZT8F_-keDZqJHSNr5EY9biKgGjr_r0mQqptWUGkKA",
+      "tools": [
+        "add_visit_service"
+      ],
+      "domainOperation": "admin-schedule.updateVisitDetails (the same scheduleUpdateDetailsHandler as PUT /admin/schedule/:id/update-details), with the body this modal sends when one line is added (primaryLinePrice, every stored add-on line, the new line) plus expectedTotal from the modal's own preview handler",
+      "permission": "Administrator only, as the route (requireAdmin); action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_ADD_VISIT_SERVICE, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The card shows the old and new total; the visit, its lines, the price, who it bills and the bills the card names are pinned and read again at Confirm, and the save compares the row version, add-on count, billing type and total under its own locks.",
+      "inputsAndEffects": "appointment_id, service_id or service_name, and the operator's price (or a fixed catalog price). Adds one one-time priced line to one booked visit and raises that visit's total. Nothing is sent, charged or invoiced.",
+      "verifiedScopes": [
+        "administrator: add one priced catalog service to one open, unbilled, per-visit-billed visit"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "every other field of the modal (date, time, technician, discounts, address, notes, removing or repricing a line)",
+          "reason": "Not offered by add_visit_service. Those keep the modal and the bar's own schedule tools."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-add-visit-service-postgres.test.js",
+        "server/tests/intelligence-bar-write-gate-contract.test.js",
+        "server/services/intelligence-bar/add-visit-service-tools.js"
+      ],
+      "review": "server/services/intelligence-bar/add-visit-service-tools.js",
       "exception": {
         "review": "Round 14 (P2) on PR #4657 (discount-stacking split, #4405 slice 7): PUT /admin/schedule/:id/update-details, the existing EditServiceModal save. The request body now posts an explicit null for discountType / discountAmount / discountId when the operator clears a stored appointment discount (storedDiscountCleared), where it previously posted undefined (\"leave it\") and the stored stamp could never be removed from this modal. Same endpoint, method, auth and CAS/retry semantics; the server already treated null as \"remove\" for these three fields. Client pinned in SchedulePage.edit-modal client tests (preview and save post the same explicit nulls); server behavior pinned in server/tests/admin-schedule-discount-provenance-fields.test.js. Round 15 (P1, :3019): the body now also carries expectedTotal, the server preview's confirmed total, which the route compares against its own planned total and refuses with the existing 409 VISIT_CHANGED_RETRY on drift; no new endpoint or capability. Merge of main #4674: primaryLinePrice is now posted on every save (not only with add-on lines) so the server reads the caller's gross convention from the field's presence; same endpoint, no new capability. Round 20 (P1, :3330): expectedTotal is now three-state — an explicit null when the server preview confirmed an unpriced visit, a number when it confirmed a total, absent otherwise; same endpoint, no new capability. Round 21 (P2, :2935): money fields in the body are parsed through parseFinitePrice so a non-finite typed price is omitted rather than serialized as null; same endpoint, no new capability. #5759 + #5838 (owner rulings 2026-10-03, Edit appointment can move a combo stop): on a stop shared by two or more services a date, time or technician change sends comboMove (together | separate) in this same PUT. The server checks the whole-stop move before any write, saves the other fields, then moves the stop and sends the one customer text (together), or splits the service off first (separate); the answer carries comboMove { moved, warnings, notificationSent }. Covered by SchedulePage.edit-shell.test.jsx and schedule-update-details-combo-move.test.js. PR #6108 (owner ruling 2026-10-07, auto-dispatch lock box on the appointment edit forms): the body now also carries autoDispatchLocked and autoDispatchLockedWas, the \"Keep auto-dispatch off this visit\" box and the value the form opened with. The route sets scheduled_services.auto_dispatch_locked only when the two differ (services/auto-dispatch/staff-edit-lock.js autoDispatchBoxPatch); same endpoint, method and auth (requireAdmin), no new endpoint or capability. Pinned in SchedulePage.edit-shell.test.jsx, MobileServiceEditModal.test.jsx and server/tests/auto-dispatch-staff-edit-lock.test.js. GATE_DAY_ONLY_PROMISE part E (owner 2026-11-05 \"D2 a\", 2026-11-06 \"office\"): a save that moves the visit, with the gate on (flag day_only_promise), now also posts customerAskedTime (true or false), the \"Customer asked for this time\" box pre-filled from the stored choice; gate off or no move: the field is absent and the body is unchanged. The route already accepted it (part B2, recordOfficeMoveIntent); same endpoint, method and auth, no new endpoint or capability. Pinned in SchedulePage.day-only-promise.test.jsx and day-only-promise-b2-office.test.js. GATE_DAY_ONLY_PROMISE removal (gate on in production since 2026-11-08): the save now always passes the box through askedTimeMoveFields(moveNotifyOffered, customerAskedTime) and the useFeatureFlag read of day_only_promise is gone; same endpoint, method, auth and body shape (customerAskedTime is posted only on a moving save with notify offered, as before with the gate on); no new capability. Single-visit on-site contact (owner 2026-12-15, PR #9513 + PR 1b): EditServiceModal now also sends optional onSiteContact ({ name, phone, role } | null) only when modified; server validates/normalizes and writes visit_onsite_contacts with zero texts on save. Covered by OnSiteContactFields.test.jsx and server/tests/onsite-contact.test.js. PR #11245 (owner 2026-12-25, one lock switch): autoDispatchLocked, autoDispatchLockedWas and customerAskedTime now come from one \"Lock from auto-dispatch\" switch (AutoDispatchLockSwitch.jsx lockSaveFields; customerAskedTime still only on a moving save). A save that does not move the visit posts releaseAskedTime true when the switch is turned Off on a visit held by \"customer asked for this time\", and the route clears that record (staff-edit-lock.js releaseAskedTimePatch). Same endpoint, method and auth (requireAdmin); no Intelligence Bar capability added. Pinned in AutoDispatchLockSwitch.test.js, SchedulePage.day-only-promise.test.jsx and server/tests/auto-dispatch-staff-edit-lock.test.js.",
         "reason": "Payload-shape change to an existing unmapped write (three fields gain an explicit-null form the server already accepted). It adds no Intelligence Bar tool, no new endpoint and no new domain capability; the IB status of this save stays unsupported/unverified and in the mapping backlog."
@@ -27880,7 +27926,7 @@
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 1200,
+        "line": 1303,
         "handler": "deleteLead"
       },
       "operation": {
@@ -27888,15 +27934,19 @@
         "endpoint": "/admin/leads/:param",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "f56qSP1LoU36igDYepZL4J7QlSu2j27DXbvFa2FwXJU",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "0TaCfu8_mq_632dyvdsd-4MOyimAjYCtnB7ZvrrUFdY",
+      "exception": {
+        "review": "2026-12-29, one row per person: Delete lead removes every open lead in the row, after the confirm step. Covered by client/src/pages/admin/LeadsTabs.queue.test.jsx; docs/design/decisions/2026-12-29-one-row-for-everything-a-person-asked.md.",
+        "reason": "Staff delete from the row after a confirm step. Same DELETE per lead as before; the bar is not offered it here."
+      }
     },
     {
       "id": "a8ca0ee0e5ac8ee16d7f6236",
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 60,
+        "line": 143,
         "handler": "useEmailInbox"
       },
       "operation": {
@@ -27904,9 +27954,17 @@
         "endpoint": "/admin/email/daily-digest",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "_1hw18yqaG0n6OorPCAbaPlu_Nw6sfLbnHiwtxYj7g8",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "A0juvVbW_uvvj2rfuDsUFnfhEN0QtAdqUCIqQyLgE2Q",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one email inbox view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "a8d0feea16310f7cf07a6691",
@@ -29050,26 +29108,6 @@
       "status": "unmapped"
     },
     {
-      "id": "afb3eed2f2806cdabf01b571",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/ConsultationOutcomeSheet.jsx",
-        "line": 271,
-        "handler": "useRecordedOutcome"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/consultations/:param/outcome",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "mz4yBzeDGnhGMB7emJjwS_6JcXGP9jtvOCTTku0PjUw",
-      "exception": {
-        "review": "Consultation closeout UI (PR after #4710): the tech portal and admin appointment sheet call the existing consultation outcome routes. Reviewed with backend route/service tests (server/tests/admin-consultations-routes.test.js, server/tests/consultation-outcomes.test.js) and client tests (client/src/components/ConsultationOutcomeSheet.test.jsx).",
-        "reason": "Read-only: loads the recorded warm/cold/lost outcome for one Waves Assessment visit through the existing GET /admin/consultations/:id/outcome (adminAuthenticate + requireTechOrAdmin, own-visit check). No mutation or customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "b042f6d4fd382c72b6ed5c58",
       "module": "CustomerSameFamilySection.jsx",
       "ui": {
@@ -29636,12 +29674,12 @@
           "reason": "Multi-service, commercial, technician, send/follow-up and conversion workflows need their own implementation and outcome verification."
         }
       ],
-      "review": "docs/intelligence-bar-estimate-workflows.md",
+      "review": "docs/archive/intelligence-bar-estimate-workflows.md",
       "evidence": [
         "server/tests/intelligence-bar-customer-estimates-db.test.js",
         "client/src/pages/admin/EstimateToolViewV2.draft-lifecycle.test.jsx",
         "client/src/pages/admin/EstimatesPageV2.loading.test.jsx",
-        "docs/intelligence-bar-estimate-workflows.md"
+        "docs/archive/intelligence-bar-estimate-workflows.md"
       ]
     },
     {
@@ -29883,7 +29921,7 @@
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 1410,
+        "line": 1250,
         "handler": "updateLeadStatus"
       },
       "operation": {
@@ -29892,9 +29930,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "0i6UeRHnaF9mt9s_HHKiCtvWD-bUNpe7gMOErPv901U",
+      "reviewedFingerprint": "Eta7RB0nsVjDOS6M8GnB7wtEA334pmbo6AcWPsudXow",
       "exception": {
-        "review": "#5477: the Leads stage dropdown and board drop now also send seen_status + seen_updated_at (the lead as the page shows it), so PUT /admin/leads/:id refuses (409) a change made from a view loaded before the customer's /book booking closed the request as handled. Covered by server/tests/lead-statuses-handled.test.js.",
+        "review": "#5477: the Leads stage dropdown and board drop now also send seen_status + seen_updated_at (the lead as the page shows it), so PUT /admin/leads/:id refuses (409) a change made from a view loaded before the customer's /book booking closed the request as handled. Covered by server/tests/lead-statuses-handled.test.js. 2026-12-29, one row per person: A stage picked on a row is sent for every open lead that person has, one PUT each. Covered by client/src/pages/admin/LeadsTabs.queue.test.jsx; docs/design/decisions/2026-12-29-one-row-for-everything-a-person-asked.md.",
         "reason": "Intelligence Bar status changes go through its own update_lead_status tool, which pins the same status + updated_at on its confirmation card (#5477 r18); this UI call only gained stale-view fields."
       }
     },
@@ -33238,7 +33276,7 @@
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 1254,
+        "line": 1340,
         "handler": "submitForm"
       },
       "operation": {
@@ -33246,8 +33284,12 @@
         "endpoint": "/admin/leads/:param/lost",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "WLiD0N7SdXz0PToaAe2jBtFkrskFWq_w9nNT8p70Ae4",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "XnVz3PQAUrRg6C-22AQbg_byhHffyCmbOq7UORhnk_c",
+      "exception": {
+        "review": "2026-12-29, one row per person: Lost closes every open lead that person has, with the same reason, one POST each. Covered by client/src/pages/admin/LeadsTabs.queue.test.jsx; docs/design/decisions/2026-12-29-one-row-for-everything-a-person-asked.md.",
+        "reason": "Staff mark a person lost from the row, with a reason. Same POST per lead as before; the bar is not offered it here."
+      }
     },
     {
       "id": "c7d17fbd683dd388b3ee69ab",
@@ -36452,7 +36494,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 85,
+        "line": 141,
         "handler": "useEmailInbox"
       },
       "operation": {
@@ -36463,7 +36505,7 @@
       "baselineFingerprint": "3Tai01ZYi7fgbsuUV9i5H2PL2TdoxUNYdAeRG5Ec0oY",
       "status": "reviewed_exception",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
-      "reviewedFingerprint": "ixnfn9eVSPrxte1md-iG2vU7g6ZA672iq-JqGx2GKpY",
+      "reviewedFingerprint": "k5AUaQD3JX734-Nf68pVqfKsR9DwoGWciOjHiXWNBUo",
       "exception": {
         "review": "Communications Email workspace source contract review, 2026-09-09; compared with 0ed377f9c and server/routes/admin-email.js; recovery regressions in client/src/pages/admin/EmailPage.workspace.test.jsx",
         "reason": "The same authenticated GET /admin/email/oauth/status removes the local disconnected-on-error fallback from useEmailResource. An unavailable check now exposes a retryable error instead of claiming Gmail is disconnected. Endpoint, bearer authentication, admin-only access and server effects are unchanged. This exception covers local recovery state only; Intelligence Bar parity remains unverified."
@@ -37811,26 +37853,6 @@
     },
     {"id":"e39efb87a89af2a69fc90d80","module":"CustomerSameFamilySection.jsx","ui":{"file":"client/src/components/admin/CustomerSameFamilySection.jsx","line":165,"handler":"CustomerSameFamilySection"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Xz5KslmHZfslwlqjMF2nyg111WI8K_aOeFfYVt4Wlrs","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
     {
-      "id": "e3b7aa0a834982a7d195e3ff",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/RainOutSheet.jsx",
-        "line": 469,
-        "handler": "RainOutSheet"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/dispatch/:param/rain-out/sms-preview",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "hUL_UvVckgQMzY4LXpzQvtDoYUk6sBMjM1BlZ8qXF1M",
-      "exception": {
-        "review": "PR #4122 (Codex review)",
-        "reason": "Advisory dispatcher-only SMS segment counter for the Quick Move sheet (custom-preview renamed to sms-preview so the preset-note cap shares it): a read-only render of the notice the move would text, no side effects, and commit() re-measures fail-closed — a UI affordance, not an operation for the Intelligence Bar. The move itself (POST rain-out) stays recorded as unsupported."
-      }
-    },
-    {
       "id": "e3bc337114fba6eb01ff870f",
       "module": "SettingsPage.jsx",
       "ui": {
@@ -37878,7 +37900,7 @@
       "module": "email",
       "ui": {
         "file": "client/src/pages/admin/email/useEmailInbox.js",
-        "line": 63,
+        "line": 144,
         "handler": "useEmailInbox"
       },
       "operation": {
@@ -37886,9 +37908,17 @@
         "endpoint": "/admin/email/inbox",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "B1X0K4eSmceVfw9wdgMOvrPG1qxbpWswjBBqFFbvvv0",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "EnUDUnSgLu6W8XcLTkJprb4sAwU6CwuurS9Qp8_jQWY",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+      ],
+      "exception": {
+        "review": "2026-12-29: the same read, which now keeps the last answer of the view. Endpoint and method are unchanged.",
+        "reason": "Read-only load of one email inbox view. No Intelligence Bar capability is claimed for it."
+      }
     },
     {
       "id": "e43bcf838bef8e22ecd37e8c",
@@ -39673,22 +39703,7 @@
       "baselineFingerprint": "1FoMDFKDsxYnN9oXIlx63XPPhUvkwHljs28rx3b335o",
       "status": "unmapped"
     },
-    {
-      "id": "ee99dde15ab8ee37c5d483f0",
-      "module": "SchedulePage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/SchedulePage.jsx",
-        "line": 10853,
-        "handler": "CompletionPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/dispatch/:param/reentry-defaults",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "jelpNEwPakwqcJ_J4QhykTCQrZyr6riGPslG_FixCX8",
-      "status": "unmapped"
-    },
+    {"id":"ee99dde15ab8ee37c5d483f0","module":"SchedulePage.jsx","ui":{"file":"client/src/pages/admin/SchedulePage.jsx","line":13323,"handler":"CompletionPanel"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/reentry-defaults","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ve3z6YXp2zFlDuaghnV52Snje4yQorlpo1arQiPGS-g","exception":{"review":"docs/design/decisions/2026-12-30-re-entry-from-labels.md","reason":"Read only: the re-entry times the full completion form starts from, now with the ids of the products picked on that form. The answer depends on unsaved picks, so it has no meaning outside the form."}},
     {
       "id": "eeb13a28a0769c7d6bf00b9f",
       "module": "ReferralsPageV2.jsx",
@@ -42006,26 +42021,6 @@
       }
     },
     {
-      "id": "fc624c0572475cad1ab93092",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/ConsultationOutcomeSheet.jsx",
-        "line": 312,
-        "handler": "save"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/consultations/:param/outcome",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "MHrAF1K9kGQEGVqQRcuKRRqsXXKsoZpUWkm1j4WKFoU",
-      "exception": {
-        "review": "Consultation closeout UI (PR after #4710): the tech portal and admin appointment sheet call the existing consultation outcome routes. Reviewed with backend route/service tests (server/tests/admin-consultations-routes.test.js, server/tests/consultation-outcomes.test.js) and client tests (client/src/components/ConsultationOutcomeSheet.test.jsx).",
-        "reason": "Staff-internal write through the existing POST /admin/consultations/:id/outcome (adminAuthenticate + requireTechOrAdmin, own-visit check; won is refused and stamped only by a real sale). Writes consultation_outcomes only; sends no customer communication. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "fc7b3ec52a64446a5f9350a8",
       "module": "PushSettings.jsx",
       "ui": {
@@ -42103,7 +42098,7 @@
       "module": "SchedulePage.jsx",
       "ui": {
         "file": "client/src/pages/admin/SchedulePage.jsx",
-        "line": 4763,
+        "line": 7825,
         "handler": "ProtocolPanel"
       },
       "operation": {
@@ -42111,8 +42106,12 @@
         "endpoint": "/admin/protocols/programs",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "_R-BTBu33vCqd8mSFDgzZ-ss5aCshHj5KylOKFrYXOY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RW1hfNrr0rgEdqFF--PLCKpK5cxDt--XTXGIPk4gfks",
+      "exception": {
+        "review": "client/src/pages/admin/SchedulePage.lawn-mix-no-ml.test.jsx; server/tests/admin-protocols-programs-swaps.test.js",
+        "reason": "Read only: the lawn program for the Protocol tab, now asked for with the visit so it is named for that visit's own lawn. No Intelligence Bar capability is claimed."
+      }
     },
     {
       "id": "7e29b69a09d60efecfc4a77f",
@@ -42325,22 +42324,6 @@
         "review": "PR #11376 (2026-12-26): the form tests cover the day sent with the record; equipment-past-work-postgres.test.js covers what the server does with it. 2026-12-28: the two condition ratings left the form (docs/design/decisions/2026-12-28-truck-service-and-warranty.md).",
         "reason": "Same endpoint, method and permission. The record now carries the day the work was done (today by default). Staff bookkeeping; no Intelligence Bar tool or claimed parity; this surface remains unsupported/unverified in the capability denominator."
       }
-    },
-    {
-      "id": "fd71912ae1a19b40b0a8441d",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/schedule/RainOutSheet.jsx",
-        "line": 582,
-        "handler": "handleCommit"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/dispatch/:param/rain-out",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "XgIy1DxCVBvz4KvzXnscxRVcJazA2C9QhBv53fi8zjQ",
-      "status": "unmapped"
     },
     {
       "id": "fd9df5e7b6b97f369e500d06",

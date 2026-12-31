@@ -1,6 +1,6 @@
 // client/src/components/tech/productLinesTestKit.js
 // Test helpers for the completion sheets' product lines (ProductList.jsx) and the search bar that adds to them.
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { fieldName } from '../../lib/field-names';
 
 const nameRe = (name) => (name instanceof RegExp ? name : new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`));
@@ -71,21 +71,56 @@ export function typeGallons(name, gallons) {
 export function sprayBothTanks() {
   for (const [name, gallons] of [['Taurus SC', '¾'], ['LESCO Crosscheck Plus', '2']]) {
     const line = screen.queryByRole('group', { name });
-    if (line && within(line).queryByText('How much?')) tapGallons(name, gallons);
+    if (line && within(line).getAllByRole('button')[0].textContent.includes('How much?')) tapGallons(name, gallons);
   }
 }
 
 // ── the lawn sheet's product tabs (LawnProductTabs.jsx) ──
+/** Waits for the lawn's size: its own request, answered after the sheet is up. Until then a tapped product has no amount. */
+export async function lawnSizeRead(request) {
+  const reads = () => request.mock.calls.flatMap(([path], i) => (path.endsWith('/property-areas') ? [request.mock.results[i].value] : []));
+  await waitFor(() => { if (!reads().length) throw new Error('The lawn size was not asked for'); });
+  await act(async () => { await Promise.allSettled(reads()); });
+}
+/** The names a tab shows, in order. */
+export const productNames = () => [...document.querySelectorAll('.tech-product-row .tech-visit-product-name')].map((el) => el.textContent);
+const cardNow = (name) => [...document.querySelectorAll('.tech-product-row')].find((el) => el.querySelector('.tech-visit-product-name').textContent === fieldName(name)) || null;
 /** The card of a product in whichever tab it is in (its tab stays open), or null. */
 export function productCard(name) {
   for (const tab of within(screen.getByRole('tablist', { name: 'Products' })).getAllByRole('tab')) {
+    if (cardNow(name)) break;
     fireEvent.click(tab);
-    const card = [...document.querySelectorAll('.tech-product-card')].find((el) => el.querySelector('.tech-visit-product-name').textContent === fieldName(name));
-    if (card) return card;
+    const fold = cardNow(name) ? null : screen.queryByRole('button', { name: /^Not in stock/ });
+    if (fold?.getAttribute('aria-expanded') === 'false') fireEvent.click(fold);
   }
-  return null;
+  return cardNow(name);
 }
-export const tapCard = (name) => fireEvent.click(within(productCard(name)).getAllByRole('button')[0]);
-export const surfactantBox = (name) => within(productCard(name)).queryByRole('checkbox');
-/** Whether the lawn visit has the product: a line under "On this visit". */
-export const onLawnVisit = (name) => !!screen.queryByRole('group', { name });
+const cardTile = (name) => within(productCard(name)).getAllByRole('button')[0];
+export const tapCard = (name) => fireEvent.click(cardTile(name));
+export const surfactantBox = (name) => within(productCard(name)).queryByRole('switch');
+/** Whether the lawn visit has the product: its card is picked. */
+export const onLawnVisit = (name) => !!productCard(name) && cardTile(name).getAttribute('aria-pressed') === 'true';
+/** What a picked card says went down: "6.4 fl oz", or "How much?". */
+export const cardAmount = (name) => productCard(name).querySelector('.tech-product-row-amount').textContent;
+/** The lawn's own square feet: with the fertilizers only. */
+export function lawnSizeBox() {
+  fireEvent.click(screen.getByRole('tab', { name: /^Fertilizer/ }));
+  return screen.getByLabelText('Lawn (sq ft)');
+}
+/** The square feet a product's own tank went on, in its section. */
+export function sqftTreated(name) {
+  productCard(name);
+  return screen.getByLabelText(/^Sq ft treated/);
+}
+/** The block with a product's amount, in its tab. */
+export function amountBlock(name) {
+  productCard(name);
+  return screen.queryByRole('group', { name: `Amount of ${name}` });
+}
+/** The box a product's amount is typed in. */
+export const amountField = (name) => within(amountBlock(name)).getByLabelText(fieldName(name));
+export const typeAmount = (name, value) => fireEvent.change(amountField(name), { target: { value } });
+/** How an added product went down: its dropdown, or null when it is not asked. */
+export const howSelect = (name) => productCard(name) && screen.queryByRole('combobox', { name: `Method for ${name}` });
+/** What the sheet says of a product on the visit, under the tabs, whichever tab is open. */
+export const lawnNotes = (name) => screen.queryAllByRole('status').map((el) => el.textContent).filter((text) => text.startsWith(`${fieldName(name)}: `)).map((text) => text.slice(fieldName(name).length + 2));

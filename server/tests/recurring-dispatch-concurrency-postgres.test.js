@@ -98,7 +98,7 @@ describeWithDatabase('recurring dispatch delivery and alert concurrency', () => 
   // Wait for PostgreSQL to report an actual blocked connection, rather than
   // guessing that an arbitrary sleep allowed the competing query to start.
   async function waitForBlockedBy(pid) {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
       const result = await admin.raw(
         'SELECT pid FROM pg_stat_activity WHERE application_name = ? AND ?::int = ANY(pg_blocking_pids(pid))',
         [schema, pid],

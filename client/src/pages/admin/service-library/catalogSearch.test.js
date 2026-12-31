@@ -80,3 +80,9 @@ it("groups by category, with switched-off and archived services last", () => {
     ["Pest Control", 5], ["Lawn Care", 1], ["Termite", 1], ["Tree & Shrub", 2], ["Inspection", 2], ["Other", 2], ["Inactive", 1], ["Archived", 1],
   ]);
 });
+
+it("lists each category A to Z by the name on the row, whatever the stored sort number", () => {
+  const row = (name, sort_order) => ({ id: name, name, sort_order, category: "pest_control", is_active: true });
+  const [group] = groupCatalog([row("Web Sweep", 1), row("Quarterly Pest Control Service", 2), row("Bi-Monthly Pest Control Service", 3)]);
+  expect(group.services.map(({ name }) => name)).toEqual(["Bi-Monthly Pest Control Service", "Quarterly Pest Control Service", "Web Sweep"]);
+});

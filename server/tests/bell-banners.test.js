@@ -92,6 +92,10 @@ test('the banner kinds: two reminders and the stuck-booking alert keep the night
     review_praise_card: { nightQuiet: true, gate: 'reviewPraiseCardLive' },
     // Booked lead callback 15-minute reminder (lead-callback-scheduler.js, owner 2026-12-21).
     lead_callback_reminder: { nightQuiet: true },
+    // Bids with no decision, one a day (bid-desk/undecided-alert.js).
+    bids_undecided: { nightQuiet: true },
+    // A job or look-up that touches customers, money or the schedule broke (broken-work-alert.js, owner 2026-12-30).
+    broken_work: { nightQuiet: true, nextMorning: true },
   });
   expect(Object.isFrozen(BELL_BANNER_KINDS)).toBe(true);
 });

@@ -1,8 +1,12 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useRef } from "react";
 import { Trash2, Upload } from "lucide-react";
-import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Textarea } from "../ui";
+import { ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Switch, Textarea } from "../ui";
 import { fmtMoney } from "../../lib/money";
+import { invoiceCustomerFinder } from "../../lib/invoiceCustomerFinder";
+import { renderWithDidYouMean } from "./DidYouMean";
+import usePagedSearch from "../../hooks/usePagedSearch";
+import MoreMatches from "./MoreMatches";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
@@ -32,7 +36,7 @@ function buildCheckFormData({ customerId, selectedInvoices, submitCents, checkNu
   if (photo) fd.append("photo", photo);
   return fd;
 }
-function CustomerPicker({ query, setQuery, results, loading, failed, onPick, disabled }) {
+function CustomerPicker({ query, setQuery, search: { results, loading, failed, paging }, onPick, disabled }) {
   return (
     <div className="space-y-2">
       <Field label="Customer" htmlFor="check-customer-search"><SearchInput aria-label="Customer" value={query} onChange={(e) => setQuery(e.target.value)} disabled={disabled} /></Field>
@@ -41,7 +45,7 @@ function CustomerPicker({ query, setQuery, results, loading, failed, onPick, dis
       {!loading && !failed && query.trim().length >= 2 && results.length === 0 && <ActionFeedback>No customers found.</ActionFeedback>}
       {results.length > 0 && (
         <div className="border-hairline border-zinc-200 rounded-md divide-y divide-zinc-200 max-h-44 overflow-y-auto bg-white">
-          {results.map((c) => {
+          {renderWithDidYouMean(results, (c) => {
             const fullName = [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || "Customer";
             return (
               <button key={c.id} type="button" onClick={() => onPick({ id: c.id, name: fullName })} className="flex min-h-11 w-full min-w-0 items-center justify-between gap-2 px-3 text-left text-ui-body hover:bg-zinc-50 u-focus-ring">
@@ -49,6 +53,7 @@ function CustomerPicker({ query, setQuery, results, loading, failed, onPick, dis
               </button>
             );
           })}
+          <MoreMatches {...paging} />
         </div>
       )}
     </div>
@@ -63,7 +68,7 @@ function OpenInvoiceList({ invoices, loading, error, selectedIds, onToggle, disa
       {invoices.map((inv) => (
         <label key={inv.id} className="flex items-center justify-between gap-3 px-3 py-2.5 cursor-pointer hover:bg-zinc-50 min-w-0">
           <span className="flex items-center gap-2.5 min-w-0">
-            <Checkbox checked={selectedIds.has(inv.id)} onChange={() => onToggle(inv.id)} disabled={disabled} />
+            <Switch aria-label={`Invoice ${inv.invoice_number}`} checked={selectedIds.has(inv.id)} onChange={() => onToggle(inv.id)} disabled={disabled} />
             <span className="min-w-0"><span className="font-medium text-zinc-900 block truncate">{inv.invoice_number}</span><span className="text-ui-meta text-ink-secondary block truncate">{inv.title || inv.status}</span></span>
           </span>
           <span className="font-medium text-zinc-900 shrink-0 u-nums">{fmtCents(dueCentsOf(inv))}</span>
@@ -73,7 +78,7 @@ function OpenInvoiceList({ invoices, loading, error, selectedIds, onToggle, disa
   );
 }
 function CustomerInvoiceSection({ customer, query, setQuery, search, invState, selectedIds, onPickCustomer, onChangeCustomer, onToggleInvoice, saving }) {
-  if (!customer) return <CustomerPicker query={query} setQuery={setQuery} results={search.results} loading={search.loading} failed={search.failed} onPick={onPickCustomer} disabled={saving} />;
+  if (!customer) return <CustomerPicker query={query} setQuery={setQuery} search={search} onPick={onPickCustomer} disabled={saving} />;
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-200 min-w-0"><div className="font-medium text-zinc-900 truncate">{customer.name}</div><Button variant="ghost" onClick={onChangeCustomer} disabled={saving}>Change</Button></div>
@@ -144,23 +149,6 @@ function useCustomerInvoices(open, customer, orphanMode, adminFetch, setSelected
   }, [open, customer, orphanMode, adminFetch, setSelectedIds]);
   return { invoices, loading, error };
 }
-function useCustomerSearch(open, customer, query, adminFetch) {
-  const [results, setResults] = useState([]); const [loading, setLoading] = useState(false); const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    // New text shows no rows until its own search answers.
-    setResults([]); setFailed(false);
-    if (!open || customer || query.trim().length < 2) { setLoading(false); return undefined; }
-    let alive = true; setLoading(true);
-    const t = setTimeout(() => {
-      adminFetch(`/admin/invoices/customers/search?q=${encodeURIComponent(query.trim())}`)
-        .then((d) => { if (alive) setResults(Array.isArray(d?.customers) ? d.customers : []); })
-        .catch(() => { if (alive) setFailed(true); })
-        .finally(() => { if (alive) setLoading(false); });
-    }, 220);
-    return () => { alive = false; clearTimeout(t); };
-  }, [open, customer, query, adminFetch]);
-  return { results, loading, failed };
-}
 function resolveOrphanContext(prefill, receivedDate, todayEt) {
   const orphanId = prefill?.orphanId || null; const expectedCents = orphanId ? Number(prefill?.expectedAmountCents || 0) : 0;
   const maxDate = orphanId && prefill?.receivedDate && prefill.receivedDate < todayEt ? prefill.receivedDate : todayEt;
@@ -175,7 +163,7 @@ export default function RecordCheckDepositModal({ open, onClose, onRecorded, ini
   const [checkNumber, setCheckNumber] = useState(""); const [receivedDate, setReceivedDate] = useState(todayEt);
   const [note, setNote] = useState(""); const [photo, setPhoto] = useState(null);
   const [error, setError] = useState(""); const [dupPrompt, setDupPrompt] = useState(false); const [saving, setSaving] = useState(false);
-  const search = useCustomerSearch(open, customer, query, adminFetch);
+  const search = usePagedSearch({ search: query, ask: invoiceCustomerFinder(adminFetch), off: !open || Boolean(customer) });
   const invState = useCustomerInvoices(open, customer, Boolean(initialPrefill?.orphanId), adminFetch, setSelectedIds);
   useEffect(() => {
     if (!open) return;

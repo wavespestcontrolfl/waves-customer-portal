@@ -128,7 +128,8 @@ const { etDateString, addETDays, etParts, parseETDateTime } = require('../utils/
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { acceptedScheduledSms, markScheduledSmsSent, dispatchScheduledSms } = require('./scheduled-sms-delivery');
 const { isEnabled, gateEnvValue, aioGapSweepMonthlyLive } = require('../config/feature-gates');
-const { runExclusive, recordMissedTick, recordLeaseFreeJobEnd } = require('../utils/cron-lock');
+const { runExclusive, recordMissedTick, recordLeaseFreeJobEnd, runWithHealth } = require('../utils/cron-lock');
+const { monthAlreadyRun } = require('../utils/monthly-run');
 const { registerDeployKillRetry, retryDeployKilledJobs, deployKillRetryPending } = require('../utils/deploy-kill-retry');
 const { REPRICE_PENDING_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 // Required HERE, at scheduler init (= process boot), not lazily inside the
@@ -899,16 +900,6 @@ async function triggerNightlyAuditEmail(isCatchUpTick) {
   }
 }
 
-async function runMultidayShadowSafely() {
-  try {
-    if (require('../config/feature-gates').autoDispatchMultidaySolverMode() !== 'off') {
-      await require('./auto-dispatch/multiday-shadow-runner').runMultidayShadowIfEnabled({ now: new Date() });
-    }
-  } catch (shadowErr) {
-    logger.warn(`[multiday-solver] shadow run failed (non-blocking): ${shadowErr.message}`);
-  }
-}
-
 const AUDIT_CATCH_UP_MINUTE = 5 * 60 + 15;
 const REPLAN_RETRY_LAST_MINUTE = 6 * 60 + 45;
 function etMinuteOfDay(now = new Date()) {
@@ -926,7 +917,6 @@ async function runDayReplanNightlyWithAudit(runReplan, resume = false) {
   // Call-time read so a Railway var flip takes effect on the next tick.
   if (require('../config/feature-gates').dayReplanMode() === 'off') {
     await triggerNightlyAuditEmail(false);
-    void runMultidayShadowSafely();
     return;
   }
   logger.info('Running: Day re-plan');
@@ -947,7 +937,6 @@ async function runDayReplanNightlyWithAudit(runReplan, resume = false) {
     } catch (emailErr) {
       logger.error(`[auto-dispatch-audit] cron failed: ${emailErr.message}`);
     }
-    void runMultidayShadowSafely();
   }
   if (replanErr) throw replanErr;
 }
@@ -1353,6 +1342,21 @@ async function runGoogleLsaSyncTick() {
   } catch (err) {
     logger.error(`Google Local Services sync failed: ${err.message}`);
   }
+  // The Local Services agent (GATE_LSA_GAP_FILL, off = nothing runs), before the 5:30 email that tells what it did.
+  if (require('../config/feature-gates').lsaGapFillMode() === 'off') return;
+  try {
+    await runExclusive('lsa-gap-fill', () => require('./ads/lsa-gap-fill').runLsaGapFill());
+  } catch (err) {
+    logger.error(`Local Services agent failed: ${err.message}`);
+  }
+}
+
+// After each bid intake the portal reads one new bid by itself (GATE_BID_AUTO_READ, dark; paid AI under a monthly limit, once
+// per bid). Its own lock, so a long read never holds the next intake. It sends nothing.
+async function readNewBid() {
+  if (!gateEnvValue('GATE_BID_AUTO_READ')) return;
+  await runExclusive('bid-auto-read', () => require('./bid-desk/auto-read').runBidAutoRead())
+    .catch((err) => logger.error(`[bid-auto-read] run failed: ${require('./bid-kit-log').errorTag(err)}`));
 }
 
 function initScheduledJobs() {
@@ -1946,14 +1950,14 @@ function initScheduledJobs() {
           logger.error(`[geocoder] service-location backstop failed (${err.code || 'service_sweep_error'}): ${err.message}`);
         }
         // County-roll pins: runs after the existing sweeps, and a
-        // customer sweep failure must not suppress it. It never throws; while GATE_GEOCODE_REVIEW is off it does nothing.
+        // customer sweep failure must not suppress it. It never throws; its gates are named in the module.
         let customerSweepError = null;
         try {
           await sweepUngeocodedCustomers();
         } catch (err) {
           customerSweepError = err;
         }
-        await require('./geocoder-county-fallback').sweepCountyFallback();
+        await require('./geocoder-county-fallback').runCountyPasses();
         if (customerSweepError) throw customerSweepError;
       });
     } catch (err) {
@@ -2331,7 +2335,7 @@ function initScheduledJobs() {
     await runExclusive('permit-sync', () => require('./property-lookup/permit-sync-run').runPermitSyncSteps({ afterKill }))
       .catch((err) => logger.error(`Permit sync lease failed: ${err.message}`));
   };
-  cron.schedule('41 7 * * 1', () => runPermitSyncTick(), { timezone: 'America/New_York' });
+  cron.schedule('41 7 * * 1', () => Promise.all([runPermitSyncTick(), require('./county-photo-check').weeklyTick()]), { timezone: 'America/New_York' });
   registerDeployKillRetry('permit-sync', () => runPermitSyncTick({ afterKill: true }));
   // Catch-up: when this week's report step has not committed (2026-11-09:
   // the county refused both downloads with HTTP 403 and the tables stayed a
@@ -2494,7 +2498,7 @@ function initScheduledJobs() {
   registerDeployKillRetry('weekly-buy-list', runWeeklyBuyListTick);
 
   // =========================================================================
-  // MONTHLY, 1st at 9:00AM ET — SiteOne savings-programs check (owner
+  // MONTHLY at 9:00AM ET, on the 1st (to the 7th while the month has no run yet) — SiteOne savings-programs check (owner
   // 2026-10-26). Signs in with the order bot's stored SiteOne login (read-only),
   // reads the Early Order Programs, promotions and Partners points, compares
   // them with last month's snapshot and rings ONE admin notification when
@@ -2502,11 +2506,11 @@ function initScheduledJobs() {
   // INSIDE the check at call time; kill = unset. A failure throws so the
   // job_health row goes red (and the check rings its own failure bell).
   // =========================================================================
-  cron.schedule('0 9 1 * *', async () => {
+  cron.schedule('0 9 1-7 * *', async () => {
+    if (await monthAlreadyRun('siteone-programs-check')) return;
     try {
       await runExclusive('siteone-programs-check', async () => {
-        const { runSiteOneProgramsCheck } = require('./procurement/siteone-programs-check');
-        const result = await runSiteOneProgramsCheck();
+        const result = await require('./procurement/siteone-programs-check').runSiteOneProgramsCheck();
         if (result?.skipped) return;
         logger.info(`Running: SiteOne programs check (${result?.programs ?? 0} programs, ${result?.added ?? 0} new)`);
       });
@@ -2605,12 +2609,12 @@ function initScheduledJobs() {
   // Month-end capture: fire on days 28–31 at 11:50pm ET, but only on the ACTUAL
   // final day (tomorrow ET is the 1st). Records the current (ending) month so it
   // freezes near its true end, capturing same-final-day conversions/churn/rate
-  // changes the 6:05am run missed.
+  // changes the 6:05am run missed. Own job name: a 6:05am success must not hide a failed month end.
   cron.schedule('50 23 28-31 * *', async () => {
     const { etDateString, addETDays } = require('./../utils/datetime-et');
     if (!etDateString(addETDays(new Date(), 1)).endsWith('-01')) return;
     try {
-      await runExclusive('mrr-monthly-snapshot', async () => {
+      await runExclusive('mrr-month-end-snapshot', async () => {
         const { recordMrrSnapshot } = require('./mrr-snapshot');
         await recordMrrSnapshot();
       });
@@ -2920,7 +2924,10 @@ function initScheduledJobs() {
   // Scans the ten top-spend products, and a share of the others (all of them over four days), for a
   // cheaper competitor per-unit price and stages a
   // price-match draft for the SiteOne rep in /admin/price-match. Never auto-sends.
-  // Every day 6:00am ET (owner 2026-12-28; Mondays before). The job keeps its name: job_health rows are read by it.
+  // Every day (owner 2026-12-28; Mondays before). The job keeps its name: job_health rows are read by it.
+  // 5:45am ET: a scan takes about 30 minutes and the hourly release (release-live.yml, minute 21) restarts the server
+  // between about :26 and :45. The 6:00am run and its :20 rerun were both cut off on 2026-12-30.
+  // Moving it to another time: RUN_MINUTE in weekly-scan.js too.
   // =========================================================================
   // The lock body, shared by the daily tick and the catch-up rerun below. A scan a
   // deploy interrupted, or that mostly hit fetch failures, throws here so job_health
@@ -2931,7 +2938,7 @@ function initScheduledJobs() {
     logger.info(`[price-scan] cron run: ${JSON.stringify(result)}`);
     throwIfScanFailed(result);
   };
-  cron.schedule('0 6 * * *', async () => {
+  cron.schedule('45 5 * * *', async () => {
     if (!isEnabled('priceScanWeekly')) return;
     logger.info('Running: Daily vendor price scan');
     try {
@@ -2959,7 +2966,7 @@ function initScheduledJobs() {
       await runExclusive('siteone-deals-digest', async () => {
         const { runSiteOneDealsDigest } = require('./procurement/siteone-deals-digest');
         const result = await runSiteOneDealsDigest({ aiEndDates: true });
-        logger.info(`[siteone-deals] cron run: ${JSON.stringify(result)}`);
+        logger.info(`[siteone-deals] cron run: ${JSON.stringify({ ...result, rebates: await require('./price-scan/rebate-sources').refreshRebates() })}`); // the Rebates list, $0
       });
     } catch (err) {
       logger.error(`Weekly SiteOne deals digest failed: ${err.message}`);
@@ -2978,22 +2985,23 @@ function initScheduledJobs() {
       logger.warn('[siteone-deals] catch-up: this week\'s digest has not finished, running it now');
       await runExclusive('siteone-deals-digest', async () => {
         const result = await digest.runSiteOneDealsCatchUp();
-        logger.info(`[siteone-deals] catch-up run: ${JSON.stringify(result)}`);
+        logger.info(`[siteone-deals] catch-up run: ${JSON.stringify({ ...result, rebates: await require('./price-scan/rebate-sources').refreshRebates() })}`);
       });
     } catch (err) {
       logger.error(`Weekly SiteOne deals digest catch-up failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
-  // Catch-up: hourly at :20, same gates as the daily tick. Reruns the scan when the
+  // Catch-up: hourly at :50 (after the release, see above), same gates as the daily tick. Reruns the scan when the
   // job_health row shows a failed run in the last 24 h, or a run that started 3+ h ago
-  // and never finished — at most three failed attempts in a row. The per-match draft
+  // and never finished — at most three failed attempts in a row, or 24 that a release cut short (8 if it killed them):
+  // those carry on where the last one stopped (progress.js). The per-match draft
   // dedup keeps a rerun from re-staging an ask already sitting in the queue.
   // The first read is a cheap filter. The decision is made AGAIN under a separate
   // retry lock (the deploy-kill-retry pattern): the scan lock only stops overlap, so a
   // tick that waited for a slot while another instance finished the rerun would
   // otherwise start a second scan from a stale row.
-  cron.schedule('20 * * * *', async () => {
+  cron.schedule('50 * * * *', async () => {
     if (!isEnabled('priceScanWeekly')) return;
     try {
       const { decidePriceScanCatchUp, JOB_NAME } = require('./price-scan/catch-up');
@@ -3016,7 +3024,7 @@ function initScheduledJobs() {
   // Re-runs the pricing engine across the full track×size×tier grid against
   // LIVE DB config and raises/resolves one dashboard alert on ladder
   // violations or material-budget drift vs live inventory COGS. Read-only.
-  // Monday 6:30am ET (after the 6:00am vendor price scan refreshes catalog prices).
+  // Monday 6:30am ET (after the 5:45am vendor price scan refreshes catalog prices).
   // =========================================================================
   cron.schedule('30 6 * * 1', async () => {
     if (!isEnabled('lawnPricingInvariantSweep')) return;
@@ -3038,7 +3046,7 @@ function initScheduledJobs() {
   // DAILY INVENTORY COST-SPIKE & MARGIN WATCHDOG (gated: cronJobs AND GATE_INVENTORY_MARGIN_WATCHDOG)
   // Read-only one-way alert for >10% approved vendor cost spikes, <35% modeled
   // service gross margins, and missing/broken material COGS mappings. Never
-  // mutates retail prices. Daily 6:35am ET (after the 6:00am price scan).
+  // mutates retail prices. Daily 6:35am ET (after the 5:45am price scan).
   // =========================================================================
   cron.schedule('35 6 * * *', async () => {
     if (!require('../config/feature-gates').inventoryMarginWatchdogLive?.()) return;
@@ -3111,11 +3119,11 @@ function initScheduledJobs() {
   // estimate-actuals reconcile maintains; sends to the internal ops inbox.
   // =========================================================================
   cron.schedule('5 7 * * 1', async () => {
+    require('./learned-prices-weekly').learnedPricesTick();
     try {
       // runExclusive: a deploy-overlap tick must not double-send the email.
       await runExclusive('turf-variance-digest', async () => {
-        const { runTurfVarianceDigest } = require('./turf-variance-digest');
-        const result = await runTurfVarianceDigest();
+        const result = await require('./turf-variance-digest').runTurfVarianceDigest();
         logger.info(`[turf-variance] cron run: ${JSON.stringify({ sent: result.sent || false, skipped: result.skipped || null, avg: result.avgDeltaPct ?? null, samples: result.samples ?? null })}`);
         // A swallowed failure must still read as a FAILED run in job_health
         // (codex #3230 P2, both rounds) — rethrow so runExclusive records it
@@ -3293,16 +3301,10 @@ function initScheduledJobs() {
         }
       });
       // A pool-exhausted tick returns {skipped} instead of throwing —
-      // surface it so job_health records the missed daily run (codex r16).
+      // surface it in the log (codex r16); runExclusive has recorded the missed run.
       if (lockRes && lockRes.skipped && lockRes.reason !== 'lease_held') {
         // lease_held = another instance is running this watcher (deploy
         // overlap) — that IS the daily run, not a miss (codex r18).
-        // job_health must record the missed daily run (codex r17) — the
-        // skip path returns before runExclusive's own bookkeeping.
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('promised-estimate-watcher').catch(() => {});
-        await recordJobEnd('promised-estimate-watcher', t0, new Error(`tick skipped: ${lockRes.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`promised-estimate watcher tick skipped: ${lockRes.reason || 'no_connection'}`);
       }
     } catch (err) {
@@ -3321,11 +3323,7 @@ function initScheduledJobs() {
     try {
       const lockRes = await runExclusive('call-commitment-contact-check', () => require('./call-commitment-contact-check').runPromiseContactCheck());
       if (lockRes?.skipped === true && !['lease_held', 'gated_off'].includes(lockRes.reason)) {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`Call contact check tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('call-commitment-contact-check').catch(() => {});
-        await recordJobEnd('call-commitment-contact-check', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3349,11 +3347,7 @@ function initScheduledJobs() {
         }
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`geocode review alert tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('geocode-review-alert').catch(() => {});
-        await recordJobEnd('geocode-review-alert', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3432,11 +3426,7 @@ function initScheduledJobs() {
       });
       // A tick that never ran (no lock connection) is recorded as a failed run, like the geocode-review alert.
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`pin-parked-check tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('pin-parked-check').catch(() => {});
-        await recordJobEnd('pin-parked-check', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3464,11 +3454,7 @@ function initScheduledJobs() {
         if (result.recosted) logger.info(`[job-cost-recost] ${result.recosted} visit(s) re-costed`);
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`job-cost-recost tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('job-cost-recost').catch(() => {});
-        await recordJobEnd('job-cost-recost', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3486,11 +3472,7 @@ function initScheduledJobs() {
         }
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`trip-link tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('trip-link').catch(() => {});
-        await recordJobEnd('trip-link', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3526,9 +3508,7 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 15 MIN — Bid Desk intake: files bid invites found in new `emails` rows as
-  // bid opportunities and sends the 7-day and 2-day reminders for due dates the operator confirmed. No AI call; it
-  // posts admin notifications only and sends nothing to a buyer, contractor or customer. runExclusive records the job health.
+  // EVERY 15 MIN — Bid Desk intake: files bid invites found in new `emails` rows, sends due-date reminders, then runs readNewBid.
   cron.schedule('0 3,18,33,48 * * * *', async () => {
     try {
       const lockRes = await runExclusive('bid-desk-intake', async () => {
@@ -3536,16 +3516,13 @@ function initScheduledJobs() {
         if (result.created > 0) logger.info(`[bid-desk] ${result.created} new bid(s)`);
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`bid-desk-intake tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('bid-desk-intake').catch(() => {});
-        await recordJobEnd('bid-desk-intake', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
       logger.error(`[bid-desk] tick failed: ${err.message}`);
     }
+    await readNewBid();
   }, { timezone: 'America/New_York' });
 
   // DAILY 7:25 AM ET — Bid Desk SAM.gov reader (needs SAM_GOV_API_KEY):
@@ -3563,11 +3540,7 @@ function initScheduledJobs() {
         if (result.refreshFailed) throw new (require('./bid-desk/sam-gov').SamApiError)(result.refreshFailed);
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`bid-desk-sam run skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('bid-desk-sam').catch(() => {});
-        await recordJobEnd('bid-desk-sam', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3587,11 +3560,7 @@ function initScheduledJobs() {
         if (result.filled > 0) logger.info(`[bid-desk-charlotte] ${result.filled} due date(s) filled`);
       });
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`bid-desk-charlotte run skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('bid-desk-charlotte').catch(() => {});
-        await recordJobEnd('bid-desk-charlotte', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3611,11 +3580,7 @@ function initScheduledJobs() {
       const { refreshSmsCommitments } = require('./sms-operational-actions');
       const lockRes = await runExclusive('sms-commitment-fulfillment', () => refreshSmsCommitments());
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`SMS fulfillment tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('sms-commitment-fulfillment').catch(() => {});
-        await recordJobEnd('sms-commitment-fulfillment', startedAt, error).catch(() => {});
         throw error;
       }
     } catch {
@@ -3638,11 +3603,7 @@ function initScheduledJobs() {
       const { refreshEmailCommitments } = require('./email-operational-actions');
       const lockRes = await runExclusive('email-commitment-fulfillment', () => refreshEmailCommitments());
       if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`Email fulfillment tick skipped: ${lockRes.reason || 'no_connection'}`);
-        await recordJobStart('email-commitment-fulfillment').catch(() => {});
-        await recordJobEnd('email-commitment-fulfillment', startedAt, error).catch(() => {});
         throw error;
       }
     } catch {
@@ -3658,10 +3619,6 @@ function initScheduledJobs() {
     try {
       const result = await require('./slot-proof-reconciler').runSlotProofReconciler();
       if (result?.skipped === true && result.reason !== 'gated_off' && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('slot-proof-reconciler').catch(() => {});
-        await recordJobEnd('slot-proof-reconciler', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`Slot proof reconciler tick skipped: ${result.reason || 'no_connection'}`);
       }
       if (result?.reopened > 0) logger.info(`[slot-proof-reconciler] reopened=${result.reopened} of ${result.checked} call(s)`);
@@ -3702,27 +3659,14 @@ function initScheduledJobs() {
       // on its own, gate or no gate (the reconciler itself gates only the
       // forward settlements; its correction half runs through a rollback), so
       // a lost settlement or correction never waits for the daily sweep.
-      const { runExclusive, recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-      const t0 = Date.now();
-      const lockRes = await runExclusive('callback-verdict-reconcile', () => require('./call-recording-processor').reconcileCorrectedCallbackVerdicts())
-        .catch((err) => { logger.warn(`[callback-verdict-reconcile] tick failed: ${err.message}`); return null; });
-      // runExclusive resolves { skipped, reason } instead of throwing: a
-      // no_connection skip is a missed run and is recorded as a failed job,
-      // like the adjacent ticks; a held lease is another pod's run.
-      if (lockRes?.skipped === true && lockRes.reason !== 'lease_held') {
-        await recordJobStart('callback-verdict-reconcile').catch(() => {});
-        await recordJobEnd('callback-verdict-reconcile', t0, new Error(`tick skipped: ${lockRes.reason || 'no_connection'}`)).catch(() => {});
-      }
+      await runExclusive('callback-verdict-reconcile', () => require('./call-recording-processor').reconcileCorrectedCallbackVerdicts())
+        .catch((err) => { logger.warn(`[callback-verdict-reconcile] tick failed: ${err.message}`); });
       return;
     }
     try {
       const { runCallCommitmentsWatchdog } = require('./call-commitments-watchdog');
       const result = await runCallCommitmentsWatchdog();
       if (result?.skipped === true && result.reason !== 'gated_off' && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('call-commitments-watchdog').catch(() => {});
-        await recordJobEnd('call-commitments-watchdog', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`Callback reminder tick skipped: ${result.reason || 'no_connection'}`);
       }
     } catch (err) {
@@ -3811,11 +3755,7 @@ function initScheduledJobs() {
       const { runExclusive } = require('../utils/cron-lock');
       const result = await runExclusive('reschedule-link-promises', () => require('./reschedule-link-promises').sweep());
       if (result?.skipped && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`Promised-link tick skipped: ${result.reason || 'no_connection'}`);
-        await recordJobStart('reschedule-link-promises').catch(() => {});
-        await recordJobEnd('reschedule-link-promises', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3835,11 +3775,7 @@ function initScheduledJobs() {
       const { runExclusive } = require('../utils/cron-lock');
       const result = await runExclusive('call-booking-link-text', () => callBookingLinkText.sweep());
       if (result?.skipped && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`Booking-link text tick skipped: ${result.reason || 'no_connection'}`);
-        await recordJobStart('call-booking-link-text').catch(() => {});
-        await recordJobEnd('call-booking-link-text', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3856,11 +3792,7 @@ function initScheduledJobs() {
       const { runExclusive } = require('../utils/cron-lock');
       const result = await runExclusive('call-estimate-link-shadow', () => require('./call-estimate-link-shadow').sweep());
       if (result?.skipped && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const startedAt = Date.now();
         const error = new Error(`Estimate-link check tick skipped: ${result.reason || 'no_connection'}`);
-        await recordJobStart('call-estimate-link-shadow').catch(() => {});
-        await recordJobEnd('call-estimate-link-shadow', startedAt, error).catch(() => {});
         throw error;
       }
     } catch (err) {
@@ -3896,10 +3828,6 @@ function initScheduledJobs() {
       const { runCallCommitmentsWatchdog } = require('./call-commitments-watchdog');
       const result = await runCallCommitmentsWatchdog();
       if (result?.skipped && result.reason !== 'gated_off' && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('call-commitments-watchdog').catch(() => {});
-        await recordJobEnd('call-commitments-watchdog', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`Hourly overdue-promise tick skipped: ${result.reason || 'no_connection'}`);
       }
     } catch (err) {
@@ -3913,14 +3841,8 @@ function initScheduledJobs() {
     try {
       const { runFollowUpSlaWatcher } = require('./followup-sla-watcher');
       const result = await runFollowUpSlaWatcher();
-      // A skip before runExclusive's own bookkeeping (no_connection: pool
-      // exhausted) is a MISSED tick and job_health must say so, as the
-      // adjacent commitment watchers record it.
+      // no_connection (pool exhausted) is a MISSED tick: runExclusive recorded it, and this puts it in the log.
       if (result?.skipped && result.reason !== 'gated_off' && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('followup-sla-watcher').catch(() => {});
-        await recordJobEnd('followup-sla-watcher', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`Follow-up pager tick skipped: ${result.reason || 'no_connection'}`);
       }
     } catch (err) { logger.error(`[followup-sla] tick failed: ${err.message}`); }
@@ -3958,14 +3880,8 @@ function initScheduledJobs() {
       const result = await runCallCommitmentsWatchdog();
       // gated_off is the expected no-op and lease_held is a peer running
       // the day's tick; anything else (no_connection: pool exhausted) is a
-      // MISSED daily run and job_health must say so — the skip path returns
-      // before runExclusive's own bookkeeping (same rule as the
-      // promised-estimate watcher above).
+      // MISSED daily run: runExclusive recorded it, and this puts it in the log.
       if (result?.skipped && result.reason !== 'gated_off' && result.reason !== 'lease_held') {
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('call-commitments-watchdog').catch(() => {});
-        await recordJobEnd('call-commitments-watchdog', t0, new Error(`tick skipped: ${result.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`call-commitments watchdog tick skipped: ${result.reason || 'no_connection'}`);
       }
       if (!result.skipped && (result.overdue > 0 || result.alerted > 0)) {
@@ -3994,10 +3910,6 @@ function initScheduledJobs() {
           }
         });
         if (lockRes && lockRes.skipped && lockRes.reason !== 'lease_held') {
-          const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-          const t0 = Date.now();
-          await recordJobStart('autopay-sms-digest').catch(() => {});
-          await recordJobEnd('autopay-sms-digest', t0, new Error(`tick skipped: ${lockRes.reason || 'no_connection'}`)).catch(() => {});
           throw new Error(`autopay SMS digest tick skipped: ${lockRes.reason || 'no_connection'}`);
         }
       } catch (err) {
@@ -4035,15 +3947,10 @@ function initScheduledJobs() {
         }
       });
       // A pool-exhausted tick returns {skipped} instead of throwing —
-      // surface it so job_health records the missed daily run (same
-      // contract as the sibling watchers above).
+      // surface it in the log; runExclusive has recorded the missed run.
       if (lockRes && lockRes.skipped && lockRes.reason !== 'lease_held') {
         // lease_held = another instance is running this check (deploy
         // overlap) — that IS the daily run, not a miss.
-        const { recordJobStart, recordJobEnd } = require('../utils/cron-lock');
-        const t0 = Date.now();
-        await recordJobStart('stripe-webhook-health').catch(() => {});
-        await recordJobEnd('stripe-webhook-health', t0, new Error(`tick skipped: ${lockRes.reason || 'no_connection'}`)).catch(() => {});
         throw new Error(`stripe-webhook-health tick skipped: ${lockRes.reason || 'no_connection'}`);
       }
     } catch (err) {
@@ -4139,8 +4046,8 @@ function initScheduledJobs() {
     if (!isEnabled('seoIntelligence')) return;
     logger.info('Running: SEO rank tracking');
     try {
-      const RankTracker = require('./seo/rank-tracker');
-      await RankTracker.trackRanks();
+      // Paid lookups: the lock keeps a deploy overlap from buying them twice, and a failed week shows in job health.
+      await runExclusive('seo-rank-tracking', () => require('./seo/rank-tracker').trackRanks());
     } catch (err) { logger.error(`Rank tracking failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
@@ -4149,8 +4056,7 @@ function initScheduledJobs() {
     if (!isEnabled('seoIntelligence')) return;
     logger.info('Running: AI Overview tracking');
     try {
-      const AIOverviewTracker = require('./seo/ai-overview-tracker');
-      await AIOverviewTracker.trackDaily();
+      await runExclusive('ai-overview-tracking', () => require('./seo/ai-overview-tracker').trackDaily());
     } catch (err) { logger.error(`AI Overview tracking failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
@@ -4219,8 +4125,8 @@ function initScheduledJobs() {
   // row's email_sent_at is the second guard).
   // =========================================================================
   cron.schedule('20 6 1-7 * *', async () => {
-    const { rateReviewLive } = require('../config/feature-gates');
-    if (!rateReviewLive()) return;
+    require('./price-study-monthly').priceStudyTick();
+    if (!require('../config/feature-gates').rateReviewLive()) return;
     logger.info('Running: rate review monthly batch');
     try {
       await runExclusive('rate-review-monthly', async () => {
@@ -4258,16 +4164,16 @@ function initScheduledJobs() {
     } catch (err) { logger.error(`Rate review nightly apply failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
-  // MONTHLY (1st, 4AM) — Competitor keyword gap mining. Pulls tracked
+  // MONTHLY (4AM on the 1st, to the 7th while the month has no run yet) — Competitor keyword gap mining. Pulls tracked
   // competitors' ranked keywords from DataForSEO Labs, diffs against our
   // rankings + live sitemap, enqueues blog gaps the GSC/AEO miners
   // structurally can't see (zero-footprint topics). ~$1.30/run.
   // Monthly matches the queue's 30-day row expiry — on the original
   // quarterly cadence, 96 of 157 mined rows expired unclaimed during the
   // 60-day dead window between shelf life and the next revival re-mine.
-  // runExclusive: the Labs pulls cost real money — never double-run.
-  cron.schedule('0 4 1 * *', async () => {
-    if (!isEnabled('seoIntelligence')) return;
+  // runExclusive + monthAlreadyRun: the Labs pulls cost real money, so a month pays once, even after a failed run.
+  cron.schedule('0 4 1-7 * *', async () => {
+    if (!isEnabled('seoIntelligence') || await monthAlreadyRun('competitor-gap-miner')) return;
     logger.info('Running: Competitor keyword gap mining (monthly)');
     try {
       await runExclusive('competitor-gap-miner', async () => {
@@ -4503,13 +4409,13 @@ function initScheduledJobs() {
     } catch (err) { logger.error(`Backlink outreach drafter failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
-  // WEEKLY MONDAY 1:30AM — Full site technical audit
-  cron.schedule('30 1 * * 1', async () => {
+  // WEEKLY MONDAY 1:30AM — Full site technical audit. The hourly ticks to 6:30AM
+  // start it over when a release cut it short; otherwise they do nothing.
+  cron.schedule('30 1-6 * * 1', async () => {
     if (!isEnabled('seoIntelligence')) return;
     logger.info('Running: Site-wide technical audit');
     try {
-      const SiteAuditor = require('./seo/site-auditor');
-      await SiteAuditor.runSiteAudit();
+      await runExclusive('site-audit-weekly', () => require('./seo/site-auditor').runWeeklySiteAuditIfNeeded());
     } catch (err) { logger.error(`Site audit failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
@@ -4943,19 +4849,7 @@ function initScheduledJobs() {
     logger.info('Running: SMS suggestion recovery + expiry sweep');
     try {
       const { runExclusive } = require('../utils/cron-lock');
-      const { recoverSuggestionHoldingStates, expireStaleSuggestions, expireLegacyShadowDecisions } = require('./sms-suggest-mode');
-      const { reconcileAutoSendClaims } = require('./sms-auto-send');
-      const { enforceAutoSendDemotions } = require('./sms-graduation');
-      await runExclusive('sms-suggest-expiry', async () => {
-        await recoverSuggestionHoldingStates();
-        if (isEnabled('smsSuggestMode')) await expireStaleSuggestions();
-        await expireLegacyShadowDecisions();
-        // UNGATED like the suggestion recovery: an auto-send claim left in
-        // 'sending' by a crash must be reconciled even if the gate was since
-        // turned off (a turned-off gate just stops NEW claims).
-        await reconcileAutoSendClaims();
-        await enforceAutoSendDemotions();
-      });
+      await runExclusive('sms-suggest-expiry', runSuggestionExpiry);
     } catch (err) {
       logger.error(`SMS suggestion recovery/expiry sweep failed: ${err.message}`);
     }
@@ -6329,7 +6223,7 @@ function initScheduledJobs() {
     try {
       await runExclusive('card-spend-daily-digest', async () => {
         const result = await require('./card-spend-alerts').runCardSpendDailyDigest();
-        logger.info(`Card spend daily digest: ${result.count ?? 0} charge(s) (${result.skipped || (result.sent ? 'sent' : 'deduped')})`);
+        logger.info(`Card spend daily digest: ${result.count ?? 0} charge(s) (${result.skipped || (result.sent ? 'sent' : (result.deduped ? 'deduped' : 'not written'))})`);
       });
     } catch (err) {
       logger.error(`Card spend daily digest failed: ${err.message}`);
@@ -6373,7 +6267,7 @@ function initScheduledJobs() {
     if (!isEnabled('smsGratitudeReplies') || gratitudeSweepRunning) return;
     gratitudeSweepRunning = true;
     try {
-      const result = await require('./sms-auto-send').processGratitudeAutoSendCandidates();
+      const result = await runWithHealth('sms-gratitude-replies', () => require('./sms-auto-send').processGratitudeAutoSendCandidates());
       if (result?.attempted) logger.info(`[sms-gratitude] delayed send sweep: ${result.sent} sent of ${result.attempted} attempted`);
     } catch (err) {
       logger.warn(`[sms-gratitude] delayed send sweep failed: ${err.message}`);
@@ -6400,7 +6294,7 @@ function initScheduledJobs() {
     if (!unanswered.unansweredClaimsPossible() || unansweredSweepRunning) return;
     unansweredSweepRunning = true;
     try {
-      const result = await unanswered.processUnansweredReplyCandidates();
+      const result = await runWithHealth('sms-unanswered-replies', () => unanswered.processUnansweredReplyCandidates());
       // Every run that read anything, refusals included: the rollout is judged
       // on what was held back and why (docs/sms-unanswered-reply.md).
       if (result?.scanned || result?.attempted) {
@@ -6428,7 +6322,7 @@ function initScheduledJobs() {
     if (!require('../config/feature-gates').portalMessagesDayAiLive?.() || portalDayAiRunning) return;
     portalDayAiRunning = true;
     try {
-      const counts = await require('./portal-messages-day-ai').answerWaitingMessages();
+      const counts = await runWithHealth('portal-messages-day-ai', () => require('./portal-messages-day-ai').answerWaitingMessages());
       if (counts?.scanned > 0) {
         logger.info(`[portal-day-ai] sweep: scanned=${counts.scanned} answered=${counts.answered} silent=${counts.silent} leftForTeam=${counts.leftForTeam} capped=${counts.capped} superseded=${counts.superseded} failed=${counts.failed}`);
       }
@@ -8264,13 +8158,13 @@ function initScheduledJobs() {
       // both lanes read/bump the shared follow_up_count / last_follow_up_at
       // counters, so a same-minute overlap could let each pass a stale
       // spacing/cap check and double-touch the customer. One lock
-      // serializes them; the engine just skips a 5-min tick when the 2h
-      // job holds it.
-      await runExclusive('estimate-follow-up', async () => {
+      // serializes them; the engine just skips a 5-min tick when the 2h job holds it.
+      // Own health row: under the shared name its success hid a failed two-hourly run.
+      await runExclusive('estimate-follow-up', () => runExclusive('estimate-engagement-engine', async () => {
         const EngagementEngine = require('./estimate-engagement-engine');
         await EngagementEngine.sweepTimeRules();
         await EngagementEngine.processDueJobs();
-      });
+      }), { recordHealth: false });
       // Best-effort, AFTER the engine's own work and outside its lock: close
       // hot-estimate bells whose estimate settled (ALERT_EPISODES). Never
       // fails or delays the tick's result.
@@ -8282,8 +8176,8 @@ function initScheduledJobs() {
       await require('./estimate-no-time-soon-check').closeSettledNoTimeSoonAlerts();
       // And the first-visit request bells (GATE_ESTIMATE_APPROVE_PREFERRED_TIME) once their estimate is accepted, declined, expired or archived (never throws).
       await require('./estimate-first-visit-request').closeSettledRequestBells();
-      // Resolve the dispatch alerts whose problem is gone, then raise and clear the self-clearing bells: late bills, estimates, low stock (neither throws).
-      await runExclusive('attention-bells', () => require('./dispatch-alert-fixes').closeFixedAlerts().then(() => require('./attention-bells').runAttentionBells()));
+      // Resolve the dispatch alerts whose problem is gone, then raise and clear the self-clearing bells: late bills, estimates, low stock. Then end the stops for SiteOne orders its invoice says were collected (none throws).
+      await runExclusive('attention-bells', () => require('./dispatch-alert-fixes').closeFixedAlerts().then(() => require('./truck-split-changes').tryStartTrucks()).then(() => require('./attention-bells').runAttentionBells()).then(() => require('./procurement/siteone-ready').endCollectedStops()));
     } catch (err) {
       logger.error(`[est-engage] cron failed: ${err.message}`);
     }
@@ -8437,8 +8331,7 @@ function initScheduledJobs() {
   cron.schedule('31 23 * * *', async () => {
     try {
       await runExclusive('failing-jobs-check', async () => {
-        const { runFailingJobsCheck } = require('./failing-jobs-check');
-        const result = await runFailingJobsCheck();
+        const result = await require('./failing-jobs-check').runFailingJobsCheck();
         logger.info(`[failing-jobs-check] cron run: ${JSON.stringify({ failing: result.failing })}`);
         // A finding that could not be delivered must read as a FAILED run in
         // job_health: rethrow so runExclusive records it.
@@ -8449,6 +8342,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Failing jobs check failed: ${err.message}`);
     }
+    await require('./broken-lookups-check').brokenLookupsTick();
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -9620,7 +9514,7 @@ function initScheduledJobs() {
     try {
       // The checks and the owner's alert row (was an internal text to the owner's phone, silenced since
       // 2026-09: services/owner-alerts.js) are in token-health.js runDailyCheck.
-      const { failures, total } = await require('./token-health').runDailyCheck();
+      const { failures, total } = await runWithHealth('token-health', () => require('./token-health').runDailyCheck());
       logger.info(`Token health check done: ${failures} failure(s) out of ${total}`);
     } catch (err) {
       logger.error(`Token health check failed: ${err.message}`);
@@ -9694,8 +9588,6 @@ function initScheduledJobs() {
         if (result.reason === 'alert_not_persisted') throw new Error('spend spike item was not persisted');
       });
     } catch (e) { logger.error(`[llm-cost] daily spend check failed: ${e.message}`); }
-    // Same tick, its own job: newly released AI models (no tokens spent, not gated).
-    await runExclusive('model-release-check', () => require('./model-releases').runModelReleaseCheck()).catch((e) => logger.error(`[model-releases] daily check failed: ${e.message}`));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -9712,6 +9604,8 @@ function initScheduledJobs() {
         if (result.reason === 'alert_not_persisted') throw new Error('intraday spend spike item was not persisted');
       });
     } catch (e) { logger.error(`[llm-cost] intraday spend check failed: ${e.message}`); }
+    // Same tick, its own job: newly released AI models (no tokens spent, not gated).
+    await runExclusive('model-release-check', () => require('./model-releases').runModelReleaseCheck()).catch((e) => logger.error(`[model-releases] hourly check failed: ${e.message}`));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -10304,8 +10198,8 @@ function initScheduledJobs() {
 
   // =========================================================================
   // DAILY 1:44AM — Promise age-out (owner 2026-11-16, "do these"). Dismisses,
-  // never deletes, an open promise nobody touched whose last date is 30 days
-  // old (promise-age-out.js), with one audit_log summary row per run that
+  // never deletes, a customer's open promise nobody touched whose last date is
+  // 30 days old; ours stay open (owner 2026-12-30) (promise-age-out.js), with one audit_log summary row per run that
   // closed something. Minute 44 of the 1am hour has no other job (#3208 rule).
   // runExclusive: a deploy overlap must not run two passes over the same
   // promises. A deploy that kills the run re-runs it: a second run finds
@@ -10871,8 +10765,7 @@ function initScheduledJobs() {
   cron.schedule('5 7-22 * * *', async () => {
     try {
       await runExclusive('external-heartbeat-watch', async () => {
-        const { runExternalHeartbeatWatch } = require('./external-job-heartbeat-watch');
-        const result = await runExternalHeartbeatWatch();
+        const result = await require('./external-job-heartbeat-watch').runExternalHeartbeatWatch();
         if (result.alerted > 0 || result.closed > 0) {
           logger.warn(`[external-heartbeat-watch] alerted=${result.alerted} closed=${result.closed}`);
         }
@@ -10880,6 +10773,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`External heartbeat watch tick failed: ${err.message}`);
     }
+    await require('./broken-work-alert').brokenWorkTick();
   }, { timezone: 'America/New_York' });
 
   // EVERY 10 MIN — the timed bells for a visit the office booked by address
@@ -11166,7 +11060,7 @@ function initScheduledJobs() {
   registerDeployKillRetry('accounting-nightly-gl-sync', runAccountingNightlyGlSyncTick);
 
   // =========================================================================
-  // MONTHLY, 1st at 7:22 AM ET — Prior-month close packet bell (P&L accrual &
+  // MONTHLY at 7:22 AM ET, on the 1st (to the 7th while the month has no run yet) — Prior-month close packet bell (P&L accrual &
   // cash, FL DR-15 sales tax, Stripe clearing 1050 check, unreviewed bank count).
   // Self-gated on accountingGlLive(); minute 22 unused elsewhere at 7 AM.
   // =========================================================================
@@ -11174,18 +11068,19 @@ function initScheduledJobs() {
     const res = await require('./accounting/nightly-sync-and-packet').runMonthlyClosePacket();
     if (!res?.skipped) logger.info(`[accounting-monthly-close-packet] ${res.packet.month} exceptions=${res.packet.exceptions.length}`);
   }).catch((err) => logger.error(`[accounting-monthly-close-packet] failed: ${err.message}`));
-  cron.schedule('22 7 1 * *', runMonthlyClosePacketTick, { timezone: 'America/New_York' });
+  cron.schedule('22 7 1-7 * *', async () => (await monthAlreadyRun('accounting-monthly-close-packet')) || runMonthlyClosePacketTick(), { timezone: 'America/New_York' });
   registerDeployKillRetry('accounting-monthly-close-packet', runMonthlyClosePacketTick);
 
   // =========================================================================
-  // MONTHLY, 1st at 7:27 AM ET — Read-only truck GPS vs planned-minutes drift
-  // check ($0, zero customer comms). Minute 27 unused elsewhere at 7 AM.
+  // MONTHLY at 7:27 AM ET — Read-only truck GPS vs planned-minutes drift
+  // check ($0, zero customer comms). Minute 27 unused elsewhere at 7 AM. Ticks
+  // on the 1st to 7th; the month's marker makes every tick after a finished run a no-op.
   // =========================================================================
   const runMonthlyServiceTimeGpsTick = () => runExclusive('service-time-gps-monthly', async () => {
     const res = await require('./scheduling/service-time-gps-check').runMonthlyServiceTimeGpsCheck();
     logger.info(`[service-time-gps-monthly] ${JSON.stringify(res)}`);
   }).catch((err) => logger.error(`[service-time-gps-monthly] failed: ${err.message}`));
-  cron.schedule('27 7 1 * *', runMonthlyServiceTimeGpsTick, { timezone: 'America/New_York' });
+  cron.schedule('27 7 1-7 * *', runMonthlyServiceTimeGpsTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('service-time-gps-monthly', runMonthlyServiceTimeGpsTick);
 
   // EVERY DAY at 6:05 PM ET — alert office if any completed free Waves Assessment
@@ -11232,15 +11127,43 @@ function runDuplicatesEmailTick() {
 // even when GATE_CRON_JOBS is off — matching the behavior of the legacy
 // 15-min setInterval that previously lived in server/index.js.
 function initBankingSync() {
+  // Also ungated by GATE_CRON_JOBS: the one-time call move test has its own gate and does nothing without it.
+  require('./call-move-replay').startCallMoveReplay();
   cron.schedule('0 8,20 * * *', async () => {
     try {
       const StripeBanking = require('./stripe-banking');
-      const result = await StripeBanking.syncPayouts(50);
+      const result = await runWithHealth('stripe-payout-sync', () => StripeBanking.syncPayouts(50));
       logger.info(`[stripe-banking] Scheduled sync: ${result.synced} payouts`);
     } catch (err) {
       logger.error(`[stripe-banking] Scheduled sync failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
+}
+
+// The nightly suggestion clean-up. Every step runs even when an earlier one
+// fails: the last two are the auto-send safety checks.
+async function runSuggestionExpiry() {
+  const { recoverSuggestionHoldingStates, expireStaleSuggestions, expireLegacyShadowDecisions } = require('./sms-suggest-mode');
+  const steps = [
+    ['suggestion recovery', recoverSuggestionHoldingStates],
+    ['suggestion expiry', () => isEnabled('smsSuggestMode') && expireStaleSuggestions()],
+    ['old shadow expiry', expireLegacyShadowDecisions],
+    // UNGATED like the suggestion recovery: an auto-send claim left in
+    // 'sending' by a crash must be reconciled even if the gate was since
+    // turned off (a turned-off gate just stops NEW claims).
+    ['auto-send claims', require('./sms-auto-send').reconcileAutoSendClaims],
+    ['auto-send demotions', require('./sms-graduation').enforceAutoSendDemotions],
+  ];
+  const failed = [];
+  for (const [name, run] of steps) {
+    try {
+      await run();
+    } catch (err) {
+      failed.push(name);
+      logger.error(`[sms-suggest-expiry] ${name} failed: ${err.message}`);
+    }
+  }
+  if (failed.length) throw new Error(`${failed.length} step(s) failed (${failed.join(', ')})`);
 }
 
 // One SMS profile-capture recovery tick. runExclusive returns

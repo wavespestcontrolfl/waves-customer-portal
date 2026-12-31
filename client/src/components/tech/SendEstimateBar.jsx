@@ -13,7 +13,7 @@ import {
 import { Button, Input } from '../ui';
 import { Chip } from './FastCompleteParts';
 
-const UPLOAD_FALLBACK_MSG = 'Photo did not upload — you can still complete the visit and flag this for the office.';
+const UPLOAD_FALLBACK_MSG = 'Photo did not upload. You can still complete the visit and flag this for the office.';
 
 function ChipGroup({ label, name, options, selectedKey, onSelect }) {
   const admin = useAdminPortalShellClass();

@@ -55,7 +55,7 @@ postgres('Inventory products (live Postgres)', () => {
     const layer = router.stack.find((l) => l.route?.path === path && l.route.methods[method]);
     const res = { statusCode: 200, status: jest.fn((code) => { res.statusCode = code; return res; }), json: jest.fn((body) => { res.body = body; return res; }) };
     const next = jest.fn();
-    await layer.route.stack[0].handle({ params: {}, query: {}, body: {}, techRole: 'admin', technicianId: null, ...req }, res, next);
+    await layer.route.stack.at(-1).handle({ params: {}, query: {}, body: {}, techRole: 'admin', technicianId: null, ...req }, res, next);
     if (next.mock.calls[0]?.[0]) throw next.mock.calls[0][0];
     return res;
   }

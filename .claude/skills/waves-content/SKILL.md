@@ -79,6 +79,9 @@ this skill.
   state/postal abbreviation; common-word place names (Homestead, Boston…)
   count only with geo context and stay OUT of the prose blocklist. Persisted
   per run in `autonomous_runs.topic_targeting_result`.
+
+  Retired 2026-12-30 (#12143): `generatePost`.
+
 - **No fumigation, insulation, or wildlife-trapping content** (rodent stays
   core).
 - **No bulk FAQ frontmatter expansion** on the remaining service spoke pages.
@@ -107,22 +110,23 @@ this skill.
   per-URL rule. The `/pest-control-services-{city}-fl/` variants are NOT
   protected — 301 them to the hub family (settled; don't re-ask).
 - **GBP imagery:** NO AI-generated imagery on GBP, ever (owner rule);
-  social images strip EXIF GPS before upload. KNOWN GAP (2026-07-29): the
-  live GBP publishers still auto-generate images (`social-media.js`
-  `gbpWantsImage` path + the autonomous GBP action) — a code-side fix is
-  owed; never extend that pattern, and flag any diff adding AI imagery to
-  a GBP path.
-- **Termite copy rulings:** the warranty is an OPTIONAL annual renewable
-  bond — NEVER "included in the first year". "No contracts" is a GENERAL
-  brand promise allowed on termite pages, but guarantee/re-treat promises
-  stay OFF termite (re-treatment requires the paid bond). NO
-  `/termite-bait-stations/` URL — program content lives on the city pages.
-  Comparison claims use sourced label facts only (never "requires 2×
-  stations").
+  social images strip EXIF GPS before upload. The
+  publishers enforce it (`social-media.js`: no explicit GBP image means
+  text-only). Flag any diff that adds AI imagery to a GBP path.
+- **Termite copy rulings:** the warranty is optional and sold separately, in
+  1-, 5- or 10-year renewable terms (owner 2026-11-21). The one approved
+  statement is the astro repo's `termite-warranty` file in `src/data/`; use its
+  words (`npm run check:termite-warranty` there enforces them). NEVER "included
+  in the first year". "No contracts" is a GENERAL brand promise allowed on
+  termite pages, but guarantee/re-treat promises stay OFF termite
+  (re-treatment requires the paid warranty). NO `/termite-bait-stations/` URL
+  — program content lives on the city pages. Comparison claims use sourced
+  label facts only (never "requires 2× stations").
 
 ## Hub-and-spoke boundaries
-- **All blog lives on the hub.** Spoke `/blog/` renders empty by design;
-  spoke blog URLs 301 to the hub. Reversing this needs Adam's explicit OK.
+- **Blog posts live on the hub, plus at most 3 posts on each spoke** (owner
+  2026-11-20), each with at most one link to the hub. Rules and checks: astro
+  `CLAUDE.md`, "Hub + Spoke Model". More spoke posts need Adam's explicit OK.
 - Spokes are Waves-branded keyword sites with their OWN address and **no
   GBP** — never publish the LWR HQ address or GBP sameAs on a spoke.
 - Brand isolation is token-based (`{{brandName}}`, `{{siteUrl}}`,
@@ -130,9 +134,8 @@ this skill.
   spoke-shared content, and never fix a leak with an invisible build-time
   rewrite.
 - Spoke-canonical pages are never re-rendered on the hub; hub orphans get
-  blanket 301s. Exact-match 301s live in the Cloudflare account Bulk
-  Redirect list (`waves_redirects`), NOT the repo `_redirects` file (the
-  deployed hub `_redirects` already runs ~96 of the 100-rule Pages cap).
+  blanket 301s. Where a redirect goes (`_redirects`, or the Cloudflare list
+  `waves_redirects` for a spoke): astro `CLAUDE.md`, "SEO & Deploy".
 - **Linking policy:** spokes link to the hub ONLY from blog content —
   spoke service/city pages never link the hub; the hub links out to spokes
   ZERO times. Breadcrumbs build from the SERVED domain (`Astro.site`),
@@ -156,8 +159,9 @@ this skill.
    `npm run sync:blog-schema` (`packages/blog-schema/scripts/sync-from-astro.js`; a checksum
    drift check fails the build on mismatch) — edit the schema in the
    astro repo, then sync; never hand-edit the vendored copy here.
-3. Bump `modified:` frontmatter on ANY content edit (drives sitemap
-   lastmod); never rename a slug without a 301.
+3. Bump `updated:` (v2 blog) / `modified:` (other) only when facts or
+   substantive copy change, never for link cleanup or `noindex` (astro
+   `CLAUDE.md`); never rename a slug without a 301.
 4. Ship via the waves-ship skill; pace astro pushes (every push rebuilds the
    whole Pages fleet; hub deploy lags 30–45 min).
 5. Quality-gate changes: required publish criteria are HARD (`isHard`)
@@ -226,8 +230,7 @@ form is what makes the next review round find the same defect again.
   patterns are source-grepped by tests in unrelated suites.
 
 ## Failure Modes
-- "Fixing" intentional SEO (city-page titles, empty spoke blogs, meta
-  proximity terms).
+- "Fixing" intentional SEO (city-page titles, meta proximity terms).
 - Fabricated local facts or credentials.
 - Promotional social content.
 - Hardcoded brand/prices in shared content.

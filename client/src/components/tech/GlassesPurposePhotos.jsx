@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import TechServicePhotosModal from './TechServicePhotosModal';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { ActionFeedback, Button } from '../ui';
+import { requestReason } from '../../lib/requestReason';
 
 const API = import.meta.env.VITE_API_URL || '';
 const DEFAULT_DAMAGE_NOTE = 'Photo of damage that was there before the work started.';
@@ -19,7 +20,7 @@ async function flagDamagePhoto(serviceId, photo) {
     headers: { Authorization: `Bearer ${getAdminAuthToken()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind: 'damage_shield', note: photo.caption || DEFAULT_DAMAGE_NOTE, serviceId, photoMediaId: photo.id }),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(requestReason("", res.status, 'POST'));
 }
 
 export default function GlassesPurposePhotos({ purpose, visit, onClose }) {

@@ -246,7 +246,7 @@ async function loadContext(conn, visit) {
     conn('customers').where({ id: customerId }).first('phone', 'first_name', 'last_name', 'address_line1', 'address_line2', 'city', 'zip'),
     conn(onsite.TABLE).where({ scheduled_service_id: visit.id }).first('phone_key', 'name'),
     staffPhoneKeys(conn),
-    require('./call-commitments').listOpenCommitments(conn, { customerId, kinds: SAID_KINDS, limit: 200 }),
+    require('./call-commitments').listOpenCommitments(conn, { customerId, kinds: SAID_KINDS, withBooked: true, limit: 200 }),
   ]);
   if (!homesMap) throw Object.assign(new Error('homes unreadable'), { code: 'HOMES_UNREADABLE' });
   const saved = homesMap.get(customerId) || [];

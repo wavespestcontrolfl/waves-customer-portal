@@ -3,9 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { Checkbox } from '../ui/Checkbox';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui/Dialog';
 import { Field } from '../ui/Field';
+import { SwitchRow } from '../ui/FormParts';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table';
@@ -376,9 +376,9 @@ function MercuryCell({ call, check, onSaved }) {
     </div>}
     {mode === 'again' && <div role="group" aria-label={`Confirm send again for ${check.name}`} className="grid gap-2 rounded-sm border-hairline border-zinc-300 p-3">
       <p className="m-0">Ask Mercury for a new approval request of {centsToDollars(check.netCents)} for {check.name}?</p>
-      {payment.canSendAgain === 'confirm' && <Checkbox
-        id={`nothing-waiting-${check.id}`} label="Nothing is waiting in Mercury"
-        checked={nothingWaiting} onChange={event => setNothingWaiting(event.target.checked)}
+      {payment.canSendAgain === 'confirm' && <SwitchRow
+        label="Nothing is waiting in Mercury"
+        checked={nothingWaiting} onChange={setNothingWaiting}
       />}
       <div className="flex flex-wrap gap-2">
         <Button

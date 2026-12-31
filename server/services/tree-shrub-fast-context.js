@@ -676,6 +676,7 @@ function watchListForVisit(scheduledDate) {
 
 module.exports = {
   bedSizeOf,
+  loadBedSqft,
   ROTATION_WINDOW_DAYS,
   PALM_FERTILIZER_SPACING_DAYS,
   buildTreeShrubFastContext,

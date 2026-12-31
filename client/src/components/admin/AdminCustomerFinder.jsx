@@ -1,8 +1,10 @@
 // admin-ui-standard: v1
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Calendar, ChevronRight, FileText, User } from 'lucide-react';
 import { Button } from '../ui';
+import MoreMatches from './MoreMatches';
+import { renderWithDidYouMean } from './DidYouMean';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatPhone } from '../../lib/formatPhone';
 import { formatETDate, formatETDateOnly } from '../../lib/timezone';
@@ -11,7 +13,9 @@ import { appointmentUrl } from '../schedule/visitActions';
 
 const DEBOUNCE_MS = 110;
 const REUSE_MS = 15_000;
-const IDLE = { status: 'idle', items: [], total: 0 };
+const FIRST = 5;
+const PAGE_SIZE = 50;
+const IDLE = { status: 'idle', items: [], total: 0, page: 0 };
 
 function customerTitle(customer) {
   const name = [customer.firstName, customer.lastName].filter(Boolean).join(' ').trim();
@@ -68,47 +72,77 @@ function recentResult(recent, scope, query) {
   return hit?.query === query && Date.now() < hit.until ? hit.result : null;
 }
 
+// One page of a section. Quotes send no total, so one row past the page says there are more: their total is null while there are.
+async function readPage(scope, words, { page = 1, size }, signal) {
+  const options = { signal, redirectOn401: false };
+  const search = encodeURIComponent(words);
+  const data = scope === 'services'
+    ? await adminFetch(`/admin/schedule/list?search=${search}&limit=${size}&page=${page}`, options)
+    : scope === 'estimates'
+    ? await adminFetch(`/admin/estimates?search=${search}&limit=${size}&page=${page}`, options)
+    : await adminFetch(`/admin/customers?search=${search}&limit=${size}&page=${page}&view=compact&suggest=1`, options);
+  const rows = Array.isArray(data?.[scope]) ? data[scope] : [];
+  return { rows: rows.map((row) => ({ id: row.id, approximate: row.approximate, ...records[scope].result(row) })), total: data?.total == null ? null : Number(data.total) };
+}
+
+// The first five come by themselves. Load then reads whole pages: the first of them holds the five again, so each row is kept once.
 function useCustomerSearch(trimmed, retryNonce, scope, recent) {
   const [state, setState] = useState(() => recentResult(recent, scope, trimmed) || IDLE);
+  const [more, setMore] = useState('idle');
+  const request = useRef(null);
   useEffect(() => {
     if (trimmed.length < 2) return undefined;
+    const controller = new AbortController();
+    request.current = controller;
+    const stop = () => controller.abort();
     const hit = recentResult(recent, scope, trimmed);
     if (!retryNonce && hit) {
       setState(hit);
-      return undefined;
+      return stop;
     }
-    setState({ status: 'loading', items: [], total: 0 });
-    const controller = new AbortController();
+    setState({ ...IDLE, status: 'loading' });
     const timer = setTimeout(async () => {
       try {
-        const options = { signal: controller.signal, redirectOn401: false };
-        const data = scope === 'services'
-          ? await adminFetch(`/admin/schedule/list?search=${encodeURIComponent(trimmed)}&limit=5`, options)
-          : scope === 'estimates'
-          ? await adminFetch(`/admin/estimates?search=${encodeURIComponent(trimmed)}&limit=6`, options)
-          : await adminFetch(`/admin/customers?search=${encodeURIComponent(trimmed)}&limit=5&view=compact`, options);
+        const { rows, total } = await readPage(scope, trimmed, { size: scope === 'estimates' ? FIRST + 1 : FIRST }, controller.signal);
         if (controller.signal.aborted) return;
-        const rows = Array.isArray(data?.[scope]) ? data[scope] : [];
-        const total = Number.isFinite(Number(data?.total)) ? Number(data.total) : rows.length;
-        const items = rows.slice(0, 5).map((row) => ({ id: row.id, ...records[scope].result(row) }));
-        const result = { status: 'ready', items, total };
+        // Sound-alikes come after every match, so all of them stay: Load counts matches only.
+        const items = rows.filter((row, index) => row.approximate || index < FIRST);
+        const result = { status: 'ready', items, total: total ?? (rows.length > FIRST ? null : items.length), page: 0 };
         if (items.length) recent?.set(scope, { query: trimmed, until: Date.now() + REUSE_MS, result });
         setState(result);
       } catch (err) {
         if (controller.signal.aborted || err?.name === 'AbortError') return;
-        setState({ status: 'error', items: [], total: 0 });
+        setState({ ...IDLE, status: 'error' });
       }
     }, retryNonce ? 0 : DEBOUNCE_MS);
-    return () => { clearTimeout(timer); controller.abort(); };
+    return () => { clearTimeout(timer); stop(); };
   }, [trimmed, retryNonce, scope, recent]);
 
-  return state;
+  const onMore = async () => {
+    const { signal } = request.current;
+    const page = state.page + 1;
+    setMore('loading');
+    try {
+      const { rows, total } = await readPage(scope, trimmed, { page, size: PAGE_SIZE }, signal);
+      if (signal.aborted) return;
+      const seen = new Set(state.items.map((item) => item.id));
+      const items = [...state.items, ...rows.filter((row) => !seen.has(row.id))];
+      // A short page is the last one, whatever was counted.
+      const last = rows.length < PAGE_SIZE;
+      setState({ status: 'ready', items, total: last ? items.length : total, page });
+      setMore('idle');
+    } catch {
+      if (!signal.aborted) setMore('failed');
+    }
+  };
+
+  return { ...state, more, onMore };
 }
 
 export default function AdminCustomerFinder({ query, onSelect, recent, scope = 'customers' }) {
   const trimmed = String(query || '').trim();
   const [retryNonce, setRetryNonce] = useState(0);
-  const { status, items, total } = useCustomerSearch(trimmed, retryNonce, scope, recent);
+  const { status, items, total, more, onMore } = useCustomerSearch(trimmed, retryNonce, scope, recent);
   const { title, icon: Icon } = records[scope];
   const noun = title.toLowerCase();
   if (trimmed.length < 2) return null;
@@ -123,7 +157,7 @@ export default function AdminCustomerFinder({ query, onSelect, recent, scope = '
     {status === 'ready' && items.length === 0 && <p role="status" className="px-2 py-1 text-14 text-zinc-500">No matching {noun}.{scope === 'estimates' && ' Archived quotes are not searched.'}</p>}
     {status === 'ready' && items.length > 0 && <>
       <ul aria-label={title} className="m-0 list-none p-0">
-        {items.map((item) => {
+        {renderWithDidYouMean(items, (item) => {
           const { title: label, summary, details, to } = item;
           return <li key={item.id}>
             <Link to={to}
@@ -143,7 +177,7 @@ export default function AdminCustomerFinder({ query, onSelect, recent, scope = '
           </li>;
         })}
       </ul>
-      {total > items.length && <p role="status" className="px-2 pt-1 text-14 text-zinc-500">{scope === 'estimates' ? 'Showing the first 5.' : `Showing ${items.length} of ${total}.`} Keep typing to narrow results.</p>}
+      <MoreMatches shown={items.length} total={total} more={more} onMore={onMore} />
     </>}
   </section>;
 }

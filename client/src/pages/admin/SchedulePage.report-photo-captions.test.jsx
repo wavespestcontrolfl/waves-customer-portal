@@ -229,9 +229,9 @@ it('re-analyzing photos (fresh captions) after a GROUNDED report was generated i
     aiReportUsed: true,
     preGenerationNotes: 'Treated the exterior perimeter (pre-generation).',
   });
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: /analyze photos with ai/i })));
-  await screen.findByText(/the draft\s+was cleared/);
+  await screen.findByText(/The draft\s+was cleared/);
   expect(screen.getByPlaceholderText('Notes about this service...').value)
     .toBe('Treated the exterior perimeter (pre-generation).');
 });
@@ -248,7 +248,7 @@ it('gate-off response (no photoGroundingUsed flag): re-analyzing photos after Ge
   await waitFor(() => expect(generateReportCalls.length).toBe(1));
   await act(async () => fireEvent.click(screen.getByRole('button', { name: /analyze photos with ai/i })));
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
 });
 
 // The baseline-rebuild fix itself (pre-push P2, Codex #5145 r3): a FRESH
@@ -273,7 +273,7 @@ it('installing a GROUNDED draft does not immediately invalidate itself', async (
   // Give the watcher's effect a chance to run before asserting it did NOT
   // invalidate — a real bug here would show the banner right about now.
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
 });
 
 it('re-analyzing photos WHILE a GROUNDED Generate is in flight still invalidates once the request settles', async () => {
@@ -295,10 +295,10 @@ it('re-analyzing photos WHILE a GROUNDED Generate is in flight still invalidates
   // `generating` is true (matches every other tracked input's contract) —
   // editing here must not throw, and must apply once the request settles.
   await act(async () => fireEvent.click(screen.getByRole('button', { name: /analyze photos with ai/i })));
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
   resolveGenerate();
   await waitFor(() => expect(generateReportCalls.length).toBe(1));
-  await screen.findByText(/the draft\s+was cleared/);
+  await screen.findByText(/The draft\s+was cleared/);
 });
 
 // Pre-push P2 (Codex #5145 r4): the basic-flow summary is not a generation
@@ -312,11 +312,11 @@ it('editing the photo summary never invalidates the basic-flow draft — it is n
     aiReportUsed: true,
     preGenerationNotes: 'Treated the exterior perimeter (pre-generation).',
   });
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
   const summaryBox = screen.getByDisplayValue('Photos document ant and rodent activity.');
   fireEvent.change(summaryBox, { target: { value: 'Edited summary text — not submitted anywhere.' } });
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
 });
 
 // Pre-push P2 (Codex #5145 r4): the snapshot must track the EXACT capped
@@ -342,7 +342,7 @@ function twelvePhotoDraftOverrides() {
 
 it('grounded draft: re-analysis that only changes captions BEYOND the submitted 10/200 cap does not invalidate', async () => {
   await seedAndRestore(twelvePhotoDraftOverrides());
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
   // The first 10 (what actually gets submitted, capped to 200 chars each)
   // come back byte-identical; only the 11th/12th (never submitted) change.
   nextAnalysisResponse = {
@@ -356,12 +356,12 @@ it('grounded draft: re-analysis that only changes captions BEYOND the submitted 
   };
   await act(async () => fireEvent.click(screen.getByRole('button', { name: /analyze photos with ai/i })));
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
 });
 
 it('grounded draft: re-analysis that changes a caption WITHIN the submitted 10/200 cap does invalidate', async () => {
   await seedAndRestore(twelvePhotoDraftOverrides());
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
   // The FIRST caption (well inside the submitted cap) changes; the rest
   // stay identical.
   nextAnalysisResponse = {
@@ -373,5 +373,5 @@ it('grounded draft: re-analysis that changes a caption WITHIN the submitted 10/2
     photoSummary: 'Re-analyzed summary — not itself a basic-flow generation input.',
   };
   await act(async () => fireEvent.click(screen.getByRole('button', { name: /analyze photos with ai/i })));
-  await screen.findByText(/the draft\s+was cleared/);
+  await screen.findByText(/The draft\s+was cleared/);
 });

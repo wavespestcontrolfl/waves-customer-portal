@@ -31,13 +31,19 @@ async function openSendDialog({ canText, contact = { first_name: "Dana", email: 
   fireEvent.click(await screen.findByRole("button", { name: "Send" }));
   return within(screen.getByRole("dialog", { name: "Send report to customer" }));
 }
+const sendBy = (dialog, method) => {
+  for (const [name, on] of [["Email", method !== "sms"], ["Text message", method !== "email"]]) {
+    const control = dialog.getByRole("switch", { name });
+    if ((control.getAttribute("aria-checked") === "true") !== on) fireEvent.click(control);
+  }
+};
 const submit = (dialog) => act(async () => fireEvent.click(dialog.getByRole("button", { name: "Send" })));
 const sentBody = () => adminFetch.mock.calls.find(([path]) => path === SEND)[1].body;
 
 describe("switch off (can_text_report false)", () => {
   it("is the email-only dialog: no channel choice, no phone field, and the request carries the email alone", async () => {
     const dialog = await openSendDialog({ canText: false });
-    expect(dialog.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(dialog.queryByRole("group", { name: "Send by" })).not.toBeInTheDocument();
     expect(dialog.queryByLabelText("Mobile number")).not.toBeInTheDocument();
     expect(dialog.getByText(/This emails the tokenized report link/)).toBeInTheDocument();
     expect(dialog.getByLabelText("Recipient email")).toHaveValue("dana@example.invalid");
@@ -54,7 +60,7 @@ describe("switch off (can_text_report false)", () => {
       sendResult: ok({ success: true, sent: false, channels: { email: outcome({ sent: false, error: "Email is not configured — copy the report link instead." }) }, reportUrl: REPORT_URL }),
     });
     await submit(dialog);
-    expect(dialog.getByText("Email did not go out (Email is not configured — copy the report link instead.) — the link below still works, copy and share it manually.")).toBeInTheDocument();
+    expect(dialog.getByText("Email did not go out (Email is not configured — copy the report link instead.). The link below still works, copy and share it manually.")).toBeInTheDocument();
     expect(dialog.getByDisplayValue(REPORT_URL)).toBeInTheDocument();
   });
 });
@@ -62,9 +68,9 @@ describe("switch off (can_text_report false)", () => {
 describe("switch on (can_text_report true)", () => {
   it("offers Email, Text message, or both, with Email still the default", async () => {
     const dialog = await openSendDialog({ canText: true });
-    const choice = within(dialog.getByRole("radiogroup", { name: "Send by" }));
-    expect(choice.getAllByRole("radio").map((radio) => radio.labels[0].textContent)).toEqual(["Email", "Text message", "Text message and email"]);
-    expect(choice.getByRole("radio", { name: "Email" })).toBeChecked();
+    const choice = within(dialog.getByRole("group", { name: "Send by" }));
+    expect(choice.getAllByRole("switch").map((control) => control.getAttribute("aria-label"))).toEqual(["Email", "Text message"]);
+    expect(choice.getByRole("switch", { name: "Email" })).toBeChecked();
     expect(dialog.queryByText(/This emails the tokenized report link/)).not.toBeInTheDocument();
     expect(dialog.queryByLabelText("Mobile number")).not.toBeInTheDocument();
 
@@ -72,12 +78,18 @@ describe("switch on (can_text_report true)", () => {
     expect(sentBody()).toEqual({ method: "email", email: "dana@example.invalid" });
   });
 
+  it("with both switches off there is nothing to send", async () => {
+    const dialog = await openSendDialog({ canText: true });
+    fireEvent.click(dialog.getByRole("switch", { name: "Email" }));
+    expect(dialog.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
   it("Text message shows the contact's number alone and posts it", async () => {
     const dialog = await openSendDialog({
       canText: true,
       sendResult: ok({ success: true, sent: true, channels: { sms: outcome() }, reportUrl: REPORT_URL }),
     });
-    fireEvent.click(dialog.getByRole("radio", { name: "Text message" }));
+    sendBy(dialog, "sms");
     expect(dialog.getByLabelText("Mobile number")).toHaveValue("(941) 555-0142");
     expect(dialog.queryByLabelText("Recipient email")).not.toBeInTheDocument();
 
@@ -94,7 +106,7 @@ describe("switch on (can_text_report true)", () => {
         channels: { email: outcome(), sms: outcome({ sent: false, blocked: true, error: "This number has opted out of texts." }) },
       }),
     });
-    fireEvent.click(dialog.getByRole("radio", { name: "Text message and email" }));
+    sendBy(dialog, "both");
     await submit(dialog);
     expect(sentBody()).toEqual({ method: "both", phone: "(941) 555-0142", email: "dana@example.invalid" });
     expect(dialog.getByText("Report emailed to dana@example.invalid.")).toBeInTheDocument();
@@ -112,7 +124,7 @@ describe("switch on (can_text_report true)", () => {
         channels: { sms: outcome({ sent: false, uncertain: true, error: "The text may have gone out. Check the conversation before sending it again." }) },
       }),
     });
-    fireEvent.click(dialog.getByRole("radio", { name: "Text message" }));
+    sendBy(dialog, "sms");
     await submit(dialog);
     expect(dialog.getByText("The text may have gone out. Check the conversation before sending it again.")).toBeInTheDocument();
     expect(dialog.queryByText(/did not go out/)).not.toBeInTheDocument();
@@ -125,7 +137,7 @@ describe("switch on (can_text_report true)", () => {
       channels: { sms: outcome({ sent: false, uncertain: true, error: "The text may have gone out. Check the conversation before sending it again." }) },
     });
     const dialog = await openSendDialog({ canText: true, sendResult });
-    fireEvent.click(dialog.getByRole("radio", { name: "Text message" }));
+    sendBy(dialog, "sms");
     adminFetch.mockImplementation((path) => Promise.resolve(path === SEND ? sendResult : { ok: false, status: 500, json: async () => ({}) }));
     await submit(dialog);
     await act(async () => {});
@@ -149,7 +161,7 @@ describe("switch on (can_text_report true)", () => {
 
   it("a number with no email on file preselects Text message; the linked customer's number prefills", async () => {
     const dialog = await openSendDialog({ canText: true, contact: { first_name: "Dana" }, customer: { id: "c1", first_name: "Dana", phone: "+19415550188", email: null } });
-    expect(dialog.getByRole("radio", { name: "Text message" })).toBeChecked();
+    expect(dialog.getByRole("switch", { name: "Text message" })).toBeChecked();
     expect(dialog.getByLabelText("Mobile number")).toHaveValue("+19415550188");
   });
 
@@ -157,7 +169,7 @@ describe("switch on (can_text_report true)", () => {
     const dialog = await openSendDialog({ canText: true, contact: { first_name: "Dana", email: "dana@example.invalid" } });
     const send = dialog.getByRole("button", { name: "Send" });
     expect(send).toBeEnabled();
-    fireEvent.click(dialog.getByRole("radio", { name: "Text message and email" }));
+    sendBy(dialog, "both");
     expect(send).toBeDisabled();
     fireEvent.change(dialog.getByLabelText("Mobile number"), { target: { value: "941-555-0199" } });
     expect(send).toBeEnabled();
@@ -169,7 +181,7 @@ describe("switch on (can_text_report true)", () => {
   it("the recipient fields are locked while the send is in flight, so the result names the number that was sent", async () => {
     let finish;
     const dialog = await openSendDialog({ canText: true, sendResult: new Promise((resolve) => { finish = resolve; }) });
-    fireEvent.click(dialog.getByRole("radio", { name: "Text message and email" }));
+    sendBy(dialog, "both");
     await submit(dialog);
     expect(dialog.getByLabelText("Mobile number")).toBeDisabled();
     expect(dialog.getByLabelText("Recipient email")).toBeDisabled();
@@ -184,7 +196,7 @@ describe("switch on (can_text_report true)", () => {
       canText: true,
       sendResult: { ok: false, status: 400, json: async () => ({ error: "No valid phone number to text — add one to the request or link a contact first" }) },
     });
-    fireEvent.click(dialog.getByRole("radio", { name: "Text message" }));
+    sendBy(dialog, "sms");
     await submit(dialog);
     expect(dialog.getByText("No valid phone number to text — add one to the request or link a contact first")).toBeInTheDocument();
     expect(dialog.queryByText(/Report texted/)).not.toBeInTheDocument();

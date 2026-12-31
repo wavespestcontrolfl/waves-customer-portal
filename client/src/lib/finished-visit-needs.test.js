@@ -18,7 +18,7 @@ describe('what a finished visit still needs', () => {
     ['an unpaid bill with no pay link sent', BILL, {}, 'payment due'],
     ['an unpaid bill on a screen that does not say where it collects', BILL, { collects: undefined }, 'payment due'],
     ['a pay link that did not go out', { ...BILL, completionSmsType: 'service_complete_with_invoice', completionSmsStatus: 'blocked' }, {}, 'payment due'],
-    ['a pay link that went out', { ...BILL, completionSmsType: 'service_complete_with_invoice' }, {}, ''],
+    ['an unpaid bill whose pay link went out', { ...BILL, completionSmsType: 'service_complete_with_invoice' }, {}, 'payment due'],
     ['a bill taken on another screen', BILL, { collects: false }, ''],
     ['a paid bill', { ...BILL, invoiceStatus: 'paid' }, {}, ''],
     ['a prepaid bill', { ...BILL, invoiceStatus: 'prepaid' }, {}, ''],

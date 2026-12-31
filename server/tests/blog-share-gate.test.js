@@ -24,15 +24,9 @@ describe('blogPostShareability', () => {
     expect(blogPostShareability(null).ok).toBe(false);
   });
 
-  test('both consumers actually require the gate (policy cannot drift apart)', () => {
-    const fs = require('fs');
-    for (const mod of [
-      '../routes/admin-content-v2',
-      '../services/content/content-agent-tools',
-    ]) {
-      const src = fs.readFileSync(require.resolve(mod), 'utf8');
-      expect(src).toMatch(/blog-share-gate/);
-      expect(src).toMatch(/blogPostShareability/);
-    }
+  test('the consumer actually requires the gate (policy cannot drift apart)', () => {
+    const src = require('fs').readFileSync(require.resolve('../routes/admin-content-v2'), 'utf8');
+    expect(src).toMatch(/blog-share-gate/);
+    expect(src).toMatch(/blogPostShareability/);
   });
 });

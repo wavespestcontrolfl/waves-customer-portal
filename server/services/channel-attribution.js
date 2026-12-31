@@ -29,6 +29,7 @@
  * planCustomers: the customers among them on a recurring plan when the sync last
  * ran (is_recurring), for the dashboard's cost per new plan customer.
  * planLifetimeValue: the part of lifetimeValue those plan customers bring.
+ * planGrossProfit: what their finished visits made so far, no forecast in it.
  *
  * @param {Array} completedRows  ad_service_attribution rows, funnel_stage=completed
  *   (each: { lead_source, completed_revenue, gross_profit, projected_ltv_12mo, is_recurring,
@@ -76,7 +77,7 @@ function firstTouchKey(row) {
 function buildChannelAttribution(completedRows = [], platformSpendBySource, fixedCostBySource, jobsByCustomer = {}) {
   const bySource = {};
   const ensure = (src) => {
-    if (!bySource[src]) bySource[src] = { revenue: 0, grossProfit: 0, lifetimeValue: 0, planLifetimeValue: 0, jobs: 0, customers: new Set(), planCustomers: new Set() };
+    if (!bySource[src]) bySource[src] = { revenue: 0, grossProfit: 0, lifetimeValue: 0, planLifetimeValue: 0, planGrossProfit: 0, jobs: 0, customers: new Set(), planCustomers: new Set() };
     return bySource[src];
   };
   // Normalize the cost-map keys ONCE so seeding and the per-source lookups
@@ -118,7 +119,7 @@ function buildChannelAttribution(completedRows = [], platformSpendBySource, fixe
       s.customers.add(a.customer_id);
       if (a.is_recurring) {
         s.planCustomers.add(a.customer_id);
-        s.planLifetimeValue += lifetimeValue;
+        s.planLifetimeValue += lifetimeValue; s.planGrossProfit += gp;
       }
     }
   }
@@ -143,7 +144,7 @@ function buildChannelAttribution(completedRows = [], platformSpendBySource, fixe
       allInSpend,
       customers,
       planCustomers: s.planCustomers.size,
-      planLifetimeValue: round2(s.planLifetimeValue),
+      planLifetimeValue: round2(s.planLifetimeValue), planGrossProfit: round2(s.planGrossProfit),
       jobs: s.jobs, // completed costed visits credited to the channel — repeat visits count, unlike `customers`
       roas: allInSpend > 0 ? round1(revenue / allInSpend) : null,
       // Lifetime gross-profit LTV:CAC at the channel level (all-in cost).

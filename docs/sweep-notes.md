@@ -19,17 +19,21 @@ has no "Triage done" comment.
 ## Findings expire after 14 days
 
 This covers every finding: a sweep issue, an audit file, an old report or a note
-from another session.
+from another session. A finding you made yourself today gets the same checks before
+it goes to Adam.
 
 - A finding is good for 14 days from the day it was last checked. After that,
   check it again before anyone builds it or asks Adam about it.
-- Check three things: the current code on fresh `origin/main`, the current docs
+- Check four things: the current code on fresh `origin/main`, the current docs
   (start with `docs/whats-true-now.md`, then `docs/design/decisions/`), and the
   gate. The repo does not show if a gate is on: look at production or say it was
-  not looked up.
+  not looked up. The fourth is who it affects now: count the live records with a
+  look-only check. If you could not count them, say so first.
 - A question to Adam says how it was checked, in one line: "Checked today: still
-  in `file:line`, nothing retired it, switch X is on in production." With no such
-  line, the question is not ready.
+  in `file:line`, nothing retired it, switch X is on in production, 3 customers
+  affected." With no such line, the question is not ready.
+- Retired and nobody affected: drop it, or give it one line. Never ask Adam to
+  approve a fix for it.
 - Fixed or retired: say so on the issue with the PR or the ruling, and drop it.
   Do not close the issue without Adam's yes.
 

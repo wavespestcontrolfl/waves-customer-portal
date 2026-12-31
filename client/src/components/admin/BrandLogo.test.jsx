@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -41,10 +41,12 @@ test('every shipped logo is used, and every mapped file is shipped', async () =>
   const source = await import('../../lib/brandLogos.js?raw');
   const money = await import('../../lib/moneyBrands.js?raw');
   const makers = await import('../../lib/makerBrands.js?raw');
+  const bidSites = readFileSync(resolve(folder, '../../../server/services/bid-desk/sites.js'), 'utf8');
   const mapped = [...new Set([
     ...[...source.default.matchAll(/^ {2}\["([^"]+)"/gm)].map((m) => m[1]),
     ...[...makers.default.matchAll(/^ {2}\["([^"]+)"/gm)].map((m) => m[1]),
     ...[...money.default.matchAll(/^ {2}\[b\("([^"]+)"\)/gm)].map((m) => m[1]),
+    ...[...bidSites.matchAll(/ logo: '([^']+)'/g)].map((m) => m[1]),
   ])].sort();
   expect(existsSync(folder)).toBe(true);
   expect(readdirSync(folder).filter((f) => f !== 'README.md').sort()).toEqual(mapped);

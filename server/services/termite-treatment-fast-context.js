@@ -26,7 +26,7 @@ const { resolveEligibility, recapServiceIdentity, loadRecapCatalogProducts } = r
 const { loadCloseoutDosageHints } = require('./closeout-dosage-hints');
 const { mosquitoMixFor } = require('./mosquito-rotation');
 const { trapsLeftOut } = require('./rodent-trap-visits');
-const { storedTrenchingRows } = require('./estimate-result-container');
+const { storedTrenchingRows, trenchingRowFeet } = require('./estimate-result-container');
 const { getTreatmentZoneMapForScheduledService } = require('./treatment-zone-maps');
 const { serviceKeys: BOOKED_WORK } = require('../../shared/termite-short-form.json');
 const { serviceKeys: TRAPPING_KEYS } = require('../../shared/rodent-trapping-short-form.json');
@@ -119,13 +119,10 @@ async function loadMosquito(profile, svc, knex) {
   return { products, typed: profile.findingsType === MOSQUITO_EVENT_TYPE, ...area, ...await mosquitoMixFor(knex, svc, profile) };
 }
 
-// The feet a trenching line was priced at. An estimate built on the phone keeps them only in its words: "120 LF dirt + 40 LF concrete".
+// The feet a trenching line was priced at, soil and concrete together.
 function quotedLineFeet(line) {
-  const parts = [line.dirtLF, line.concreteLF].map(Number).filter((feet) => feet > 0);
-  if (parts.length) return parts[0] + (parts[1] || 0);
-  if (Number(line.perimeter) > 0) return Number(line.perimeter);
-  const said = /(\d+(?:\.\d+)?) LF dirt \+ (\d+(?:\.\d+)?) LF concrete/.exec(String(line.detail || ''));
-  return said ? Number(said[1]) + Number(said[2]) : 0;
+  const { soil, concrete } = trenchingRowFeet(line);
+  return soil + concrete || Number(line.perimeter) || 0;
 }
 
 const onlyOne = (values) => {

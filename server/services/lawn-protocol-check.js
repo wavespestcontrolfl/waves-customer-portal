@@ -17,9 +17,9 @@ const unitOf = (unit) => baseQuantityUnit(String(unit || '').replace(/\/1000sf$/
 const positive = (value) => (Number(value) > 0 ? Number(value) : null);
 
 // The square feet a product went on: its own, or the whole lawn for a broadcast one with none written down.
-function areaOf({ metadata: { areaValue, areaUnit, applicationMethod }, treated_sqft: lawn }) {
+function areaOf({ metadata: { areaValue, areaUnit, applicationMethod, areaUnknown }, treated_sqft: lawn }) {
   if (positive(areaValue)) return areaUnit === 'sqft' ? Number(areaValue) : null;
-  return /broadcast/.test(applicationMethod || '') ? positive(lawn) : null;
+  return !areaUnknown && /broadcast/.test(applicationMethod || '') ? positive(lawn) : null;
 }
 
 // The rate used, in `unit` for each 1,000 sq ft: the amount over its area, or the rate written down when either is missing.
@@ -53,7 +53,9 @@ function checkProduct(row) {
   const planned = plannedRate(row);
   const used = planned && usedRate(row, planned.unit);
   if (!used) return surfactant ? { fine: true } : {};
-  return isOff(used, planned.rate) ? { problem: { kind: 'rate', name, used, planned: planned.rate, unit: planned.unit } } : { fine: true };
+  if (isOff(used, planned.rate)) return { problem: { kind: 'rate', name, used, planned: planned.rate, unit: planned.unit } };
+  // Worked-out square feet always come to the planned rate, and with none known there is only the rate copied from it: no proof.
+  return row.metadata.areaEstimated || row.metadata.areaUnknown ? {} : { fine: true };
 }
 
 async function readVisits({ start: from }, { end: to }) {

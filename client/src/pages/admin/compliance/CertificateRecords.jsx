@@ -3,12 +3,13 @@
 // Staff > Documents files; the picker uploads there. An unknown date reads "not entered" and nothing is filled in for it.
 import React, { useRef, useState } from "react";
 import {
-  ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogHeader, DialogTitle, Field, Input, Select,
+  ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, Field, Input, Select, SwitchRow,
   Table, TBody, TD, TH, THead, TR, useConfirmDialog,
 } from "../../../components/ui";
 import ActionSlider from "../../../components/admin/ActionSlider";
 import { etDateString } from "../../../lib/timezone";
 import { API, ErrorState, StatusBadge, fmtDay, headers, useFetch, useRecordSender } from "./complianceShared";
+import { requestReason } from "../../../lib/requestReason";
 
 const DOCUMENTS = "/api/admin/timetracking/documents";
 const KINDS = [
@@ -88,7 +89,7 @@ function ProofPicker({ token, technician, documents, value, onChange, uploading,
       body.append("technicianId", technician.id);
       const response = await fetch(`${DOCUMENTS}/upload`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body });
       const saved = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(saved.error || `HTTP ${response.status}`);
+      if (!response.ok) throw new Error(requestReason(saved.error, response.status, "POST"));
       setUploaded((current) => [saved, ...current]);
       onChange(saved.id);
     } catch (requestError) {
@@ -139,8 +140,8 @@ function CertificateForm({ token, technician, target, data, onTarget, onSave, sa
     </div>
     {kind === "certified_operator" && <fieldset className="m-0 border-0 p-0">
       <legend className="mb-2 p-0 text-ui-body font-medium text-zinc-900">Categories on the certificate</legend>
-      <div className="flex flex-wrap gap-x-5 gap-y-3">
-        {data.options.categories.map((category) => <Checkbox key={category} label={category} checked={form.categories.includes(category)} onChange={() => toggle(category)} />)}
+      <div>
+        {data.options.categories.map((category) => <SwitchRow key={category} label={category} checked={form.categories.includes(category)} onChange={() => toggle(category)} />)}
       </div>
     </fieldset>}
     <ProofPicker token={token} technician={technician} documents={data.documents} value={form.proof_document_id} onChange={(id) => set("proof_document_id", id)} uploading={uploading} setUploading={setUploading} />

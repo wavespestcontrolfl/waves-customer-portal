@@ -25,6 +25,7 @@ describeOrSkip('InvoiceService.list — Eastern-day fallback for an invoice with
         last_name: tag,
         email: `${tag}@example.test`,
         phone: '+19410001029',
+        address_line1: '14 Sample Way',
       })
       .returning('id');
     // 2026-10-30T01:30Z is Thursday Oct 29, 9:30 PM Eastern.
@@ -100,6 +101,9 @@ describeOrSkip('InvoiceService.list — Eastern-day fallback for an invoice with
     ['Oct. 30', ['dated']], ['2026-10-30', ['dated']], ['10/30/2026', ['dated']],
     ['$1,250', ['dated']], ['1250.00', ['dated']], ['$10.00', ['evening']],
     ['Oct 31', []], ['$99', []],
+    // Runs of days, alone or beside other words.
+    ['in october 2026', ['dated', 'evening']], ['$10.00 since 10/1/2026', ['evening']], ['10/30/2026 to 11/2/2026', ['dated']], ['in march 2020', []],
+    ['"14 sample" in october 2026', ['dated', 'evening']], ['14 sample', ['dated', 'evening', 'january']],
     // The whole day only: 10/2 is inside 10/29, 10/3 inside 10/30 and 1/2 inside 11/20.
     ['Oct 2', []], ['10/3', []], ['0/30/2026', []], ['Jan 2', ['january']], ['01/02/2026', ['january']], ['1/2/26', ['january']],
   ])('search %s finds %j', async (search, names) => {

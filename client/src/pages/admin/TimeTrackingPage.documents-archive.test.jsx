@@ -12,6 +12,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TimeTrackingPage from "./TimeTrackingPage";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 vi.mock("../../hooks/useStaffDocumentsAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/usePayrollAvailable", () => ({ default: () => false }));
@@ -40,6 +41,7 @@ beforeEach(() => {
   localStorage.setItem("waves_admin_user", JSON.stringify({ id: "admin-1", role: "admin" }));
 });
 afterEach(() => {
+  _resetAdminReadCacheForTests();
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -117,7 +119,7 @@ describe("archived staff documents", () => {
     expect(deletes()[0][0]).toMatch(/\/documents\/doc-active$/);
   });
 
-  it("rows keep their own view's actions until the next view's read lands", async () => {
+  it("never shows one view's rows under the other while the next view's read is on its way", async () => {
     let finishArchived;
     const archivedRead = new Promise((resolve) => { finishArchived = resolve; });
     vi.stubGlobal("fetch", vi.fn(async (url) => {
@@ -130,10 +132,9 @@ describe("archived staff documents", () => {
 
     expect(await screen.findByText("Vehicle policy")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Status"), { target: { value: "archived" } });
-    // The active row is still on screen: it offers Archive, never Restore.
-    expect(screen.getByText("Vehicle policy")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Archive Vehicle policy" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Restore / })).not.toBeInTheDocument();
+    expect(screen.getByText("Loading documents…")).toBeInTheDocument();
+    expect(screen.queryByText("Vehicle policy")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Archive|Restore) / })).not.toBeInTheDocument();
 
     await act(async () => { finishArchived(json({ documents: [ARCHIVED] })); });
     await waitFor(() => expect(screen.getByRole("button", { name: "Restore Old uniform policy" })).toBeInTheDocument());

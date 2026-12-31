@@ -187,6 +187,14 @@ describe('lapsedBid: a bid that closes itself', () => {
     expect(lapsedBid(lapsed({ submitted_at: dueDaysAgo(3) }), NOW)).toBe(false);
   });
 
+  test('a Check bid with no date closes 14 days after it came', () => {
+    const at = (days) => new Date(Date.UTC(2026, 10, 30) - days * 24 * 60 * 60 * 1000);
+    const bid = (days, over) => ({ status: 'new', due_at: null, trade_unclear: true, created_at: at(days), ...over });
+    const now = new Date(Date.UTC(2026, 10, 30));
+    expect([lapsedBid(bid(15), now), lapsedBid(bid(13), now), lapsedBid(bid(15, { status: 'bid' }), now), lapsedBid(bid(15, { decision_note: 'Closed by itself: x' }), now)])
+      .toEqual([true, false, false, false]);
+  });
+
   test('a bid with no date never closes', () => {
     expect(lapsedBid(lapsed({ due_at: null }), NOW)).toBe(false);
   });

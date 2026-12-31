@@ -41,6 +41,11 @@ mockDb.transaction = jest.fn(async (work) => {
     });
     q.where = jest.fn(() => q);
     q.first = jest.fn(async () => mockState.existing);
+    q.update = jest.fn((row) => {
+      if (mockState.updateError) throw mockState.updateError;
+      mockState.inserts.push({ table, row });
+      return q;
+    });
     q.del = jest.fn(async () => {
       if (!mockState.existing) return 0;
       mockState.deletes += 1;
@@ -91,6 +96,7 @@ beforeEach(() => {
   mockState.deletes = 0;
   mockState.systemSettings = {};
   mockState.failKey = null;
+  mockState.updateError = null;
   jest.clearAllMocks();
 });
 
@@ -187,5 +193,34 @@ describe('GET /blackout-dates strict weekly days off read (Settings audit #6)', 
     const { res, next } = await get();
     expect(next).toHaveBeenCalledWith(expect.objectContaining({ code: 'MALFORMED_SETTING' }));
     expect(res.body).toBeUndefined();
+  });
+});
+
+describe('PUT /blackout-dates/:id', () => {
+  const ID = '0b9f2a4e-6c1d-4f7a-9e3b-2d5c8a1f6e40';
+  const put = (body) => call('put', '/blackout-dates/:id([0-9a-fA-F-]{36})', { params: { id: ID }, body });
+  const refreshed = () => require('../services/scheduling/quality-after-change').refreshScheduleQualityAfterChange;
+
+  it('moves the day and re-scores both days', async () => {
+    mockState.existing = { date: '2027-02-27' };
+    const { res } = await put({ date: '2027-02-28', reason: ' Moved ' });
+    expect(res.body).toEqual({ success: true, blackout: { id: 'blackout-1', date: '2027-02-28', reason: 'Moved' } });
+    expect(mockState.inserts).toEqual([{ table: 'schedule_blackout_dates', row: { date: '2027-02-28', reason: 'Moved' } }]);
+    expect(JSON.stringify(refreshed().mock.calls)).toMatch(/2027-02-27.*2027-02-28/);
+  });
+
+  it('a new reason alone re-scores nothing', async () => {
+    mockState.existing = { date: '2027-02-28' };
+    expect((await put({ date: '2027-02-28', reason: 'Training' })).res.statusCode).toBe(200);
+    expect(refreshed()).not.toHaveBeenCalled();
+  });
+
+  it('refuses a day that does not exist, one already blocked and an unknown id', async () => {
+    expect((await put({ date: '2027-02-31' })).res.statusCode).toBe(400);
+    expect((await put({ date: '2027-02-28' })).res.statusCode).toBe(404);
+    mockState.existing = { date: '2027-02-27' };
+    mockState.updateError = Object.assign(new Error('duplicate'), { code: '23505' });
+    const { res } = await put({ date: '2027-02-28' });
+    expect([res.statusCode, res.body]).toEqual([409, { error: 'That day is already blocked.' }]);
   });
 });

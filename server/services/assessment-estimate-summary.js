@@ -68,14 +68,14 @@ async function isLive(conn, row, now = new Date()) {
 }
 const iso = (value) => (value ? new Date(value).toISOString() : null);
 
-// `identify`: only an admin gets the estimate's id and number. A technician's
-// answer carries nothing that names the estimate: an id is a handle to the
-// estimate routes a technician can still reach, and the sheet shows a
-// technician no link anyway.
+// `identify`: an admin also gets the estimate's number. A technician gets the
+// id, for their own Open button (owner 2026-12-30): the route it opens reads
+// their route again (tech-client-estimates.js), so an id alone opens nothing.
 function summaryOf(row, { identify }) {
   const { latestHandoffAt } = require('./call-commitments');
   return {
-    ...(identify ? { id: row.id, slug: row.estimate_slug || null } : {}),
+    id: row.id,
+    ...(identify ? { slug: row.estimate_slug || null } : {}),
     status: String(row.status || ''),
     // The last real handoff; null when nothing reached the customer.
     sentAt: iso(latestHandoffAt(row)),

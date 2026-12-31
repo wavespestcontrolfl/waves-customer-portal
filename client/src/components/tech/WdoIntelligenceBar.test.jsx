@@ -41,7 +41,7 @@ it("shows a found treatment history with its caution, and copies it only on a ta
   adminFetch.mockResolvedValue(reply({ history }));
   bar({ onApplyHistory });
   fireEvent.click(button("Treatment history"));
-  expect(await screen.findByText(/Auto-pulled — verify on site before filing\./)).toHaveTextContent("Confidence: high · source · Auto-pulled");
+  expect(await screen.findByText(/Auto-pulled\. Verify on site before filing\./)).toHaveTextContent("Confidence: high · source · Auto-pulled");
   expect(screen.getByText("YES")).toBeInTheDocument();
   expect(onApplyHistory).not.toHaveBeenCalled();
   fireEvent.click(button("Apply to Section 4"));

@@ -1,0 +1,122 @@
+[
+  {
+    "id": "06c427be5c0b6fb6a640baa5",
+    "module": "EmailTemplatesPanelV2.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EmailTemplatesPanelV2.jsx",
+      "line": 236,
+      "handler": "useTemplateRows"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/email-templates",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ja08Ku4CcoAVNFL9IZuWKOaL9wdR_eAH-ewn19UHH7A",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, now made by useKeptRead so the view can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one email templates view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "4f58367710d735a5372bc64d",
+    "module": "EmailTemplatesPanelV2.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EmailTemplatesPanelV2.jsx",
+      "line": 226,
+      "handler": "useEmailViews"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/email-templates/send-history",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Nsm5AUbrSaa2BcHW6XqW_1vX5iA4X7ESvgKMfs653Is",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, now made by useKeptRead so the view can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one email templates view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "795d6b996c996472042cbc49",
+    "module": "EmailTemplatesPanelV2.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EmailTemplatesPanelV2.jsx",
+      "line": 227,
+      "handler": "useEmailViews"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/email-templates/issues",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "XMGK1qoqdMp7Er6qFCGMUKtKw_NwkdIDtB34MYLsvM4",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, now made by useKeptRead so the view can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one email templates view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "df6187c4bd0defc755259762",
+    "module": "EmailTemplatesPanelV2.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EmailTemplatesPanelV2.jsx",
+      "line": 230,
+      "handler": "useEmailViews"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/email-templates/deliverability",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "puuPuY1Eqq_uW_3FbmtqkohyZaQYsHTsiWVw1ubm3x0",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, now made by useKeptRead so the view can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one email templates view. No Intelligence Bar capability is claimed for it."
+    }
+  },
+  {
+    "id": "e2b576e4ccf149db9c4b1fbe",
+    "module": "EmailTemplatesPanelV2.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EmailTemplatesPanelV2.jsx",
+      "line": 229,
+      "handler": "useEmailViews"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/email-templates/suppressions",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "pZpb1nqet-ARsbZHJ9quuXIDAHZtzD9ifjp9dXDEDhU",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/EmailPages.last-copy.test.jsx"
+    ],
+    "exception": {
+      "review": "2026-12-29: the same read, now made by useKeptRead so the view can open on its last copy. Endpoint and method are unchanged.",
+      "reason": "Read-only load of one email templates view. No Intelligence Bar capability is claimed for it."
+    }
+  }
+]

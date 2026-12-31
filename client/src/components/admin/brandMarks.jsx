@@ -97,12 +97,18 @@ export function SourceLabel({ kind, className, children }) {
 
 const CARD_ART = { Visa: "visa", Mastercard: "mastercard", Amex: "amex", Discover: "discover" };
 
+/** The network logo's address, or undefined for a network we have no logo for. */
+export const cardArt = (brand) => {
+  const art = CARD_ART[cardBrandLabel(brand)];
+  return art && `/card-brands/${art}.svg`;
+};
+
 /** A saved card's text with its network logo in front, or the text alone for a bank account or another network. */
 export function CardLabel({ brand, children }) {
-  const art = CARD_ART[cardBrandLabel(brand)];
+  const art = cardArt(brand);
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5 align-middle">
-      {art && <img src={`/card-brands/${art}.svg`} alt="" width={28} height={18} className="shrink-0 rounded-xs" />}
+      {art && <img src={art} alt="" width={28} height={18} className="shrink-0 rounded-xs" />}
       <span className="min-w-0 break-words">{children}</span>
     </span>
   );

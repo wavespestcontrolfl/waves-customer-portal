@@ -1,4 +1,4 @@
-const { BAHIA_GUIDE, lawnHold, grassNotes, lawnGrassNote, withGrassNotes } = require('../config/grass-notes');
+const { lawnHold, grassNotes, lawnGrassNote, withGrassNotes } = require('../config/grass-notes');
 const { PRODUCT_GRASS_RULES, activeGrassProductRules } = require('../services/lawn-product-grass-warnings');
 const targets = require('../config/target-rates');
 
@@ -49,11 +49,6 @@ test('patches of another grass are named; a product with nothing to say stays ba
 
 test('the calculator says a grass limit once: its rates no longer carry their own', () => {
   for (const uses of Object.values(targets)) for (const { warn } of uses) expect(warn || '').not.toMatch(/Bermuda|Zoysia|Bahia|Floratam/);
-});
-
-test('Bahia\'s own list agrees with the warnings', () => {
-  for (const { name } of BAHIA_GUIDE.use) expect(grassNotes(name)?.bahia?.stop).not.toBe(true);
-  for (const name of BAHIA_GUIDE.avoid) expect(grassNotes(name === 'Drive' ? 'Drive XLR8' : name).bahia.stop).toBe(true);
 });
 
 describe('SpeedZone Southern on St. Augustine goes by the variety on file', () => {

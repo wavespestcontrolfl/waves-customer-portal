@@ -16,6 +16,7 @@ const SKIP = !process.env.DATABASE_URL;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 
 jest.setTimeout(120000);
 
@@ -27,7 +28,7 @@ jest.setTimeout(120000);
   const tag = `ltv${randomUUID().slice(0, 8).replace(/\d/g, (d) => 'ghijklmnop'[d])}`;
   const ids = { stale: randomUUID(), paid: randomUUID() };
   const estimateIds = { stale: randomUUID(), paid: randomUUID() };
-  const phone = () => `+1941${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`;
+  const phone = () => testPhone();
   const today = new Date().toISOString().slice(0, 10);
 
   beforeAll(async () => {

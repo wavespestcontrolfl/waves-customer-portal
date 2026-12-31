@@ -6,16 +6,18 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { customerHomeFromNote } from '../../lib/customer-home-words';
 import { Button } from '../ui';
 import { CustomerHomeSection, customerHomeLineText } from './FastCompleteReport';
+import { useDraftRestored } from '../../hooks/useSheetDraft';
 
 /** Keeps the customer answer in step with the note. Answers the change the line's own picks go through. */
-export function useCustomerFromNote({ enabled, note, service, setForm }) {
+export function useCustomerFromNote({ enabled, note, value: shown, service, setForm }) {
   // What the sheet opened on: the page hands this sheet's own answer back as the stop's, which must not outlive the words.
   const [initial] = useState(service?.initialCustomerHome || '');
   const onChange = service?.driveway?.onCustomerHomeChange;
-  const picked = useRef(false);
   const tell = useRef(onChange);
   tell.current = onChange;
   const heard = enabled ? customerHomeFromNote(note) : '';
+  // A restored answer the words do not give was picked by hand.
+  const picked = useRef(useDraftRestored() && shown !== (heard || initial));
   useEffect(() => {
     if (!enabled || picked.current) return;
     setForm((prev) => (prev.customerHome === (heard || initial) ? prev : { ...prev, customerHome: heard || initial }));
@@ -51,7 +53,7 @@ function TalkLine({ label, value, locked, children }) {
 export function VisitCustomer({ value, locked, onChange, required = false, ...section }) {
   if (required) return <CustomerHomeSection {...section} value={value} locked={locked} onChange={onChange} />;
   return (
-    <TalkLine label="Customer" value={customerHomeLineText(value) || 'Not said'} locked={locked}>
+    <TalkLine label="Customer home?" value={customerHomeLineText(value) || 'Not answered'} locked={locked}>
       {(close) => <CustomerHomeSection value={value} locked={locked} onChange={(next) => { onChange(next); close(); }} />}
     </TalkLine>
   );
@@ -64,7 +66,7 @@ export function TipAndBlogLines({ library, form, locked, tip, blog }) {
   return (
     <>
       {tip && <TalkLine label="Tip" value={form.customTip || tipOf(library, form.tipId)?.label || ''} locked={locked}>{tip}</TalkLine>}
-      {blog && <TalkLine label="Blog post" value={form.blogPost?.title || ''} locked={locked}>{blog}</TalkLine>}
+      {blog && <TalkLine label="Blog" value={form.blogPost?.title || ''} locked={locked}>{blog}</TalkLine>}
     </>
   );
 }

@@ -31,15 +31,14 @@ jest.mock('../services/intelligence-bar/tasks', () => ({ purgeExpiredTasks: jest
 jest.mock('../services/recurring-series-topup', () => ({ runRecurringSeriesTopUpSweep: jest.fn() }));
 
 jest.mock('../services/route-reorder', () => ({
-  runRouteReorderIfEnabled: jest.fn(),
-  recordSkippedTick: jest.fn(),
+  runRouteReorder: jest.fn(),
   runScheduleQualityAlertsOnly: jest.fn(),
 }));
 
 const cron = require('../utils/scheduled-cron');
 const { runExclusive } = require('../utils/cron-lock');
 const { isEnabled, gateEnvValue } = require('../config/feature-gates');
-const { runRouteReorderIfEnabled, runScheduleQualityAlertsOnly } = require('../services/route-reorder');
+const { runRouteReorder, runScheduleQualityAlertsOnly } = require('../services/route-reorder');
 const logger = require('../services/logger');
 const { initScheduledJobs } = require('../services/scheduler');
 
@@ -61,7 +60,7 @@ beforeEach(() => {
 test('4:20 AM cron runs quality alerts only and never invokes the retired nightly reorder pass', async () => {
   await registration()[1]();
   expect(runScheduleQualityAlertsOnly).toHaveBeenCalledTimes(1);
-  expect(runRouteReorderIfEnabled).not.toHaveBeenCalled();
+  expect(runRouteReorder).not.toHaveBeenCalled();
   expect(runExclusive).not.toHaveBeenCalled();
   expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('created=1 resolved=2'));
 });

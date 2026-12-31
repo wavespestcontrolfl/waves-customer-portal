@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
 import { trackAdminPageView } from "../../lib/adminUsage";
 import { KPI_METRIC_LABELS } from "./dashboard/kpi-targets";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
+
+afterEach(_resetAdminReadCacheForTests);
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
 vi.mock("../../lib/adminUsage", () => ({ trackAdminPageView: vi.fn() }));
@@ -236,6 +239,24 @@ describe("Settings new UI foundation", () => {
       && options.body === JSON.stringify({ date: "2026-12-31", reason: "Office closed" }))).toBe(true));
   });
 
+  it("edits a blocked day in the form, and Cancel goes back to a new one", async () => {
+    mount("blackout-days");
+    await screen.findByText("Holiday");
+    const editDay = () => fireEvent.click(screen.getByRole("button", { name: /^Edit Fri, Dec 25/ }));
+    editDay();
+    expect(screen.getByLabelText("Blackout date")).toHaveValue("2026-12-25");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByLabelText("Blackout date")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Block day" })).toBeInTheDocument();
+    editDay();
+    fireEvent.change(screen.getByLabelText("Reason (optional)"), { target: { value: "Christmas" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fetch.mock.calls.some(([url, options]) =>
+      url === "/api/admin/schedule/blackout-dates/day-1"
+      && options?.method === "PUT"
+      && options.body === JSON.stringify({ date: "2026-12-25", reason: "Christmas" }))).toBe(true));
+  });
+
   it("saves the van departure time from the Day start tab", async () => {
     mount("day-start");
     const select = await screen.findByLabelText("Van leaves at");
@@ -274,14 +295,16 @@ describe("Settings new UI foundation", () => {
     await screen.findByText("Thanksgiving");
     expect(screen.getByText(/observed Mon, Jul 5, 2027/)).toBeInTheDocument();
     expect(screen.getByText(/Fri, Dec 24, 2027 \(observed\)/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "4th of July open" })).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(screen.getByRole("button", { name: "Thanksgiving open" }));
+    expect(screen.getByRole("switch", { name: "4th of July closed" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("switch", { name: "Thanksgiving closed" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url, options]) =>
       url === "/api/admin/schedule/blackout-dates/holidays"
       && options?.method === "PUT"
       && options.body === JSON.stringify({ closed: ["thanksgiving"] }))).toBe(true));
-    expect(await screen.findByRole("button", { name: "Thanksgiving closed" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "4th of July open" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Thanksgiving closed" })).toBeChecked());
+    // Saved at once, so PageSwipe must not count it as a form's unsaved switch.
+    expect(screen.getByRole("switch", { name: "Thanksgiving closed" }).closest(".ui-switch-row")).toBeNull();
+    expect(screen.getByRole("switch", { name: "4th of July closed" })).not.toBeChecked();
   });
 
   it("keeps service-report toggles and the visit-timeline save contracts", async () => {
@@ -295,7 +318,7 @@ describe("Settings new UI foundation", () => {
       url === "/api/admin/settings/service-coverage" && options?.method === "PUT");
     expect(JSON.parse(coverageCall[1].body).config.showMap).toBe(false);
 
-    fireEvent.click(screen.getByRole("switch", { name: "Duration when reliable" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Time on site" }));
     fireEvent.click(saveButtons[0]);
     await screen.findByText("Visit timeline settings saved.");
     const timelineCall = fetch.mock.calls.find(([url, options]) =>
@@ -442,7 +465,7 @@ describe("Settings audit fixes", () => {
     fireEvent.click(coverageSave);
     expect((await screen.findByText("Admin access required")).closest('[role="alert"]')).not.toBeNull();
     fireEvent.click(timelineSave);
-    expect((await screen.findByText("Request failed (422)")).closest('[role="alert"]')).not.toBeNull();
+    expect((await screen.findByText("The server turned this down and gave no reason (422).")).closest('[role="alert"]')).not.toBeNull();
     expect(screen.queryByText(/settings saved\./)).not.toBeInTheDocument();
   });
 
@@ -545,12 +568,12 @@ describe("Settings audit fixes", () => {
     let fail = true;
     override({ [path]: (options) => (fail && !options.method ? response({ error: "Read failed" }, 503) : undefined) });
     mount(tab);
-    expect((await screen.findByText("Read failed")).closest('[role="alert"]')).not.toBeNull();
+    expect((await screen.findByText(/Read failed$/)).closest('[role="alert"]')).not.toBeNull();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(title, { exact: true })).toBeInTheDocument();
     // The failed read leaves no stale error above the loaded form.
-    expect(screen.queryByText("Read failed")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Read failed$/)).not.toBeInTheDocument();
   });
 
   it("offers no blackout controls until the days off have loaded", async () => {
@@ -594,7 +617,7 @@ describe("Settings audit fixes", () => {
       "/admin/communications/link-library": (options) => (options.method ? undefined : response({ error: "Links read failed" }, 500)),
     });
     mount("link-library");
-    expect(await screen.findByText("Links read failed")).toBeInTheDocument();
+    expect(await screen.findByText(/Links read failed$/)).toBeInTheDocument();
     expect(screen.queryByText(/0 links/)).not.toBeInTheDocument();
   });
 
@@ -886,7 +909,7 @@ describe("Feature gates flip switch", () => {
     expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 
-  it("requires explicit blackout override checkbox + reason when an ET blackout window is active", async () => {
+  it("requires explicit blackout override switch + reason when an ET blackout window is active", async () => {
     fetch.mockImplementation(async (url, options = {}) => {
       const path = String(url).replace(/^\/api/, "");
       if (path === "/admin/settings/gates") return response({ gates, flipAvailable: true });
@@ -906,7 +929,7 @@ describe("Feature gates flip switch", () => {
     expect(await screen.findByText(/Production restart blackout window active \(3:50–4:20 AM ET daily\)/)).toBeInTheDocument();
     const confirm = screen.getByRole("button", { name: "Turn on" });
     expect(confirm).toBeDisabled();
-    fireEvent.click(screen.getByRole("checkbox", { name: /Override blackout window/ }));
+    fireEvent.click(screen.getByRole("switch", { name: /Override blackout window/ }));
     expect(confirm).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/Override reason/), { target: { value: "Emergency rollback" } });
     expect(confirm).not.toBeDisabled();
@@ -986,7 +1009,7 @@ describe("Settings hardening (Track 3)", () => {
     await screen.findByText("Service coverage", { exact: true });
     expect(screen.queryByLabelText("Default layout")).not.toBeInTheDocument();
     expect(screen.queryByRole("switch", { name: /Show technician notes/ })).not.toBeInTheDocument();
-    const precision = screen.getByLabelText("Map precision");
+    const precision = screen.getByLabelText("Map");
     expect([...precision.options].map((o) => o.value)).toEqual(["exact", "hidden"]);
 
     expect(screen.getByText("742 Sample Palm Way, Bradenton, FL 34202")).toBeInTheDocument();
@@ -1138,6 +1161,7 @@ describe("Settings function fixes (2026-12-28 audit)", () => {
     expect(recordedLeaves()).toEqual(["?tab=blackout-days", "?tab=day-start"]);
     // A reload, a shared link and a reopened phone tab all start from that address.
     cleanup();
+    _resetAdminReadCacheForTests();
     mount("day-start");
     expect(await screen.findByLabelText("Van leaves at")).toBeInTheDocument();
   });
@@ -1198,7 +1222,7 @@ describe("Settings function fixes (2026-12-28 audit)", () => {
       },
     });
     mount("service-reports");
-    const box = await screen.findByLabelText("Minimum reliable duration (minutes)");
+    const box = await screen.findByLabelText("Shortest time to show (minutes)");
     expect(box).toHaveValue(5);
     fireEvent.change(box, { target: { value: "" } });
     expect(box).toHaveValue(null);
@@ -1221,7 +1245,7 @@ describe("Settings function fixes (2026-12-28 audit)", () => {
     const held = deferred();
     override({ "/admin/settings/visit-timeline/reset": () => held.promise.then(() => response({ config: visitTimeline })) });
     mount("service-reports");
-    await screen.findByLabelText("Minimum reliable duration (minutes)");
+    await screen.findByLabelText("Shortest time to show (minutes)");
     fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[0]);
     const asked = await screen.findAllByRole("button", { name: "Restore defaults" });
     fireEvent.click(asked[asked.length - 1]);
@@ -1330,11 +1354,12 @@ describe("Settings look pass (2026-12-28 audit)", () => {
     expect(after(screen.getByRole("button", { name: "Sat open weekly" }), weekly)).toBe(true);
     expect(after(weekly, screen.getByText("Holidays"))).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Christmas open" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Christmas closed" }));
     const holiday = await screen.findByText("Holiday save failed");
     expect(screen.queryByText("Weekly save failed")).not.toBeInTheDocument();
     const row = holiday.closest('[role="alert"]').parentElement;
-    expect(within(row).getByRole("button", { name: "Christmas open" })).toBeEnabled();
+    expect(within(row).getByRole("switch", { name: "Christmas closed" })).toBeEnabled();
+    expect(within(row).getByRole("switch", { name: "Christmas closed" })).not.toBeChecked();
     expect(within(row).queryByText("Thanksgiving")).not.toBeInTheDocument();
   });
 

@@ -1130,33 +1130,28 @@ describe('lawn bounded product section', () => {
     expect(mockWindowContext).not.toHaveBeenCalled();
   });
 
-  // GATE_LAWN_V13 has no bahia program: bahia in ANY recorded profile field leaves the lawn with no
-  // track, whichever other track the other field names, so the brief never serves another grass's window.
+  // One lawn program for every grass (owner 2026-12-30): a bahia lawn's brief reads its window like any other lawn's.
   test.each([
     [{ grass_type: 'bahia', track_key: 'st_augustine' }],
     [{ grass_type: 'st_augustine', track_key: 'bahia' }],
     [{ grass_type: 'bahia', track_key: null }],
-  ])('GATE_LAWN_V13: profile %j fails closed with no guessed window', async (profile) => {
+  ])('GATE_LAWN_V13: profile %j reads the program window', async (profile) => {
     process.env.GATE_LAWN_V13 = 'true';
     try {
       mockGrassContext.mockImplementation((...args) => jest.requireActual('../services/lawn-grass-context').loadCustomerGrassContext(...args));
-      const state = useDb(baseResponses({
+      useDb(baseResponses({
         scheduled_services: [{ ...SVC, service_type: 'Lawn Care Service' }],
         customer_turf_profiles: [{ customer_id: 'cust-1', active: true, ...profile }],
       }));
       const out = await PrevisitBrief.generateVisitBrief('svc-1');
       expect(out.generated).toBe(true);
-      const { brief } = storedBrief(state);
-      expect(brief.product_guidance.available).toBe(false);
-      expect(brief.product_guidance.reason).toBe('lawn_v13_bahia_no_program');
-      expect(mockWindowContext).not.toHaveBeenCalled();
+      expect(mockWindowContext).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ planning: true, grassTrack: profile.track_key || 'bahia' }));
     } finally {
       delete process.env.GATE_LAWN_V13;
     }
   });
 
-  // A visit assigned a protocol window keeps that window ONLY for a lawn that has a program: a bahia
-  // lawn under v13 gets no guidance from another grass's pinned assignment.
+  // A visit assigned a protocol window keeps that window, whatever grass the lawn records.
   describe('GATE_LAWN_V13 with a pinned assignment', () => {
     const PINNED = {
       ...SVC, service_type: 'Lawn Care Service',
@@ -1177,7 +1172,7 @@ describe('lawn bounded product section', () => {
       [{ grass_type: 'bahia', track_key: null }],
       [{ grass_type: 'bahia', track_key: 'st_augustine' }],
       [{ grass_type: 'st_augustine', track_key: 'bahia' }],
-    ])('a bahia lawn (%j) pinned to a St. Augustine protocol shows no guidance', async (profile) => {
+    ])('a bahia lawn (%j) pinned to a St. Augustine protocol shows its window guidance', async (profile) => {
       const state = useDb(baseResponses({
         scheduled_services: [PINNED],
         lawn_protocols: [{ id: 'proto-1' }],
@@ -1185,10 +1180,8 @@ describe('lawn bounded product section', () => {
       }));
       await PrevisitBrief.generateVisitBrief('svc-1');
       const { brief } = storedBrief(state);
-      expect(brief.product_guidance.available).toBe(false);
-      expect(brief.product_guidance.reason).toBe('lawn_v13_bahia_no_program');
-      expect(brief.product_guidance.products).toEqual([]);
-      expect(mockWindowContext).not.toHaveBeenCalled();
+      expect(brief.product_guidance.available).toBe(true);
+      expect(brief.product_guidance.products.map((p) => p.name)).toEqual(['Fe/Mn Micros']);
     });
 
     test('a St. Augustine lawn with the same pinned assignment keeps its window guidance', async () => {

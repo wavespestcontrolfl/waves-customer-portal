@@ -8,6 +8,15 @@ import DocumentRequestsPage from "./DocumentRequestsPage";
 import { adminFetch } from "../../lib/adminFetch";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+// The customer search reads parsed answers through the shared helper.
+vi.mock("../../utils/admin-fetch", async (original) => ({
+  ...(await original()),
+  adminFetch: async (...args) => {
+    const reply = await adminFetch(...args);
+    if (!reply.ok) throw new Error("refused");
+    return reply.json();
+  },
+}));
 vi.setConfig({ testTimeout: 15000 });
 const ok = (data) => ({ ok: true, status: 200, json: async () => data });
 
@@ -175,6 +184,7 @@ describe("Contracts third-party email-only send flow", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Send email" }));
     expect(await screen.findByText("Sent by email.")).toBeInTheDocument();
+    expect(screen.getByText("Sent by email.")).not.toHaveClass("text-alert-fg");
 
     expect(creates).toHaveLength(1);
     expect(creates[0]).toMatchObject({
@@ -331,7 +341,7 @@ describe("DocumentRequestsPage third-party row display and SMS isolation", () =>
 
     render(<MemoryRouter><DocumentRequestsPage /></MemoryRouter>);
     expect(await screen.findByText("Unverified recipient")).toBeInTheDocument();
-    expect(screen.getByText(/Quarantined alternate email \(old\.alt@example\.test\) — cancel and resend/)).toBeInTheDocument();
+    expect(screen.getByText(/Quarantined alternate email \(old\.alt@example\.test\)\. Cancel and resend/)).toBeInTheDocument();
     expect(screen.queryByText(ALPHA.email)).not.toBeInTheDocument();
     expect(screen.queryByText(ALPHA.phone)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Email" })).not.toBeInTheDocument();

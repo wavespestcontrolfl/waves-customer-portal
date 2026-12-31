@@ -204,7 +204,8 @@ function owedChangedMessage(nowCents) {
 // processing: the statuses the receipt reader considers); a declined card attempt's failed row is no money. Card details left
 // on the invoice (card_brand / card_last_four: a disputed card payment reopens the invoice and keeps them) are earlier card
 // history the receipt text, PDF and page would print as the payment method, so they count too.
-async function checkoutTenderIsSoleMoney(trx, locked, paymentId) {
+// A technician's Ask Waves card asks it before the payment, without a paymentId.
+async function checkoutTenderIsSoleMoney(trx, locked, paymentId = null) {
   if (Number(locked.amount_paid) > 0 || Number(locked.credit_applied) > 0 || invoiceDepositCreditCents(locked) > 0) return false;
   if (locked.card_brand || locked.card_last_four) return false;
   const other = await trx('payments').where({ customer_id: locked.customer_id })
@@ -923,6 +924,7 @@ module.exports = {
   PART_FIELDS,
   refusal,
   recordManualPayment,
+  checkoutTenderIsSoleMoney,
   settleLockedInvoiceInTransaction,
   runManualPaymentPostCommitEffects,
   enrollPaidInvoiceReviewWithAlert,

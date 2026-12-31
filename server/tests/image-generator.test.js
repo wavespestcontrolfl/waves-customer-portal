@@ -7,7 +7,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { ImageGenerator, _internals } = require('../services/content/image-generator');
 const {
   DEFAULT_CHAIN, MODEL_MAP, MODE_SIZES,
-  parseChain, isFatalOpenAIError, sizeFor, buildPrompt, planFor, referenceRolesFor,
+  parseChain, sizeFor, buildPrompt, planFor, referenceRolesFor,
 } = _internals;
 
 // Helpers to build Response-like fixtures for mocked fetch.
@@ -110,15 +110,6 @@ describe('no pixel-watermarked providers (owner directive 2026-09-24)', () => {
     const gen = new ImageGenerator({ envChain: 'gpt-image-2,gemini-image-pro,gpt-image-1', fetchFn: mockFetch });
     await expect(gen.generate({ title: 'Test' })).rejects.toMatchObject({ attempts: [expect.objectContaining({ provider: 'gpt-image-2' }), expect.objectContaining({ provider: 'gpt-image-1' })] });
     for (const call of mockFetch.mock.calls) expect(String(call[0])).not.toMatch(/generativelanguage|gemini/i);
-  });
-});
-
-describe('isFatalOpenAIError', () => {
-  test.each([
-    [404, true], [400, true], [401, true], [403, true],
-    [429, false], [408, false], [500, false], [502, false], [503, false],
-  ])('status %d → fatal=%s', (status, expected) => {
-    expect(isFatalOpenAIError(status)).toBe(expected);
   });
 });
 

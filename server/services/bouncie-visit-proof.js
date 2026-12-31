@@ -310,6 +310,7 @@ module.exports = {
   pickBestMatchingStop,
   summarizeVisitProof,
   resolveVisitPin,
+  visitsWithPins,
   visitEvidenceDays,
   AGREEMENT_TOLERANCE_MINUTES,
   MATCH_RADIUS_METERS,

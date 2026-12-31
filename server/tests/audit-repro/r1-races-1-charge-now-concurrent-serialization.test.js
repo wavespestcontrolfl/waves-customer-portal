@@ -34,6 +34,7 @@ jest.mock('../../middleware/admin-auth', () => ({
     return next();
   },
   requireAdmin: (_req, _res, next) => next(),
+  requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 
 const express = require('express');

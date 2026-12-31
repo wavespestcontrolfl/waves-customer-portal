@@ -3,6 +3,7 @@
  * held against what the close-out says the customer's next visit bills.
  */
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { acceptedEstimateView } = require('../services/accepted-estimate-view');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -29,7 +30,7 @@ postgres('acceptedEstimateView (PostgreSQL)', () => {
   async function sale({ customer = {}, programs = [program('pest', 'Pest Control', 94, 4)], monthly = 31.33, data = {}, ...columns } = {}) {
     const customerId = randomUUID();
     await trx('customers').insert({
-      id: customerId, first_name: 'Fixture', last_name: 'Customer', phone: `+1941555${String(Math.random()).slice(2, 6)}`,
+      id: customerId, first_name: 'Fixture', last_name: 'Customer', phone: testPhone(),
       billing_mode: 'per_application', ...customer,
     });
     const [estimate] = await trx('estimates').insert({

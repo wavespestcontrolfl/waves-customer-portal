@@ -8,6 +8,7 @@ import {
 import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { ActionFeedback, Button } from '../../../components/ui';
 import { useAdminDialogs } from '../../../hooks/useAdminDialogs';
+import { findCustomers } from '../../../hooks/useCustomerSuggestions';
 import useOneAtATime from '../../../hooks/useOneAtATime';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList, { readPages } from '../followUps/useOfficeList';
@@ -18,7 +19,6 @@ const askCodes = () => readPages('/admin/access-codes/found', ['items']);
 const saveCode = (id, body) => adminFetch(`/admin/access-codes/${id}/accept`, { method: 'POST', body: JSON.stringify(body) });
 const dismissCode = (id) => adminFetch(`/admin/access-codes/${id}/dismiss`, { method: 'POST' });
 const linkCode = (id, customerId) => adminFetch(`/admin/access-codes/${id}/link`, { method: 'POST', body: JSON.stringify({ customerId }) });
-const findCustomers = (words) => adminFetch(`/admin/customers?search=${encodeURIComponent(words)}&limit=8&sort=name`);
 
 const quoted = (words) => `“${words}”`;
 const whoOf = ({ customerId, customerName, senderPhone, senderEmail }) => customerName || (customerId ? 'Customer' : phoneLabel(senderPhone) || senderEmail || 'Unknown number');
@@ -75,7 +75,6 @@ function SaveForm({ row, onSaved, onUnsaved }) {
   );
 }
 
-const find = async (words) => (await findCustomers(words)).customers;
 const customerRow = ({ firstName, lastName, companyName, matchedHomeAddress, address, phone }) => ({
   name: [firstName, lastName].filter(Boolean).join(' ') || companyName || 'Customer',
   note: [matchedHomeAddress || address, phoneLabel(phone)].filter(Boolean).join(', '),
@@ -91,7 +90,7 @@ function LinkForm({ row, onLinked }) {
       <h3 className="m-0 text-18 font-medium text-zinc-900">Customer</h3>
       {failed && <ActionFeedback error>{failed}</ActionFeedback>}
       {maybe && <RowCard><OpenRow name={maybe.name} note={maybe.address} onOpen={() => link(maybe)} /></RowCard>}
-      <PickSearch label="Customer" find={find} rowOf={customerRow} none="No customer matches." onPick={link} />
+      <PickSearch label="Customer" find={findCustomers} rowOf={customerRow} none="No customer matches." onPick={link} />
     </fieldset>
   );
 }
@@ -132,7 +131,7 @@ function CodeRow({ row, onOpen, onChanged }) {
   const link = () => (maybe ? send('Link', () => linkCode(id, maybe.id), 'Not linked.') : onOpen());
   const [first, act] = customerId ? ['Save', save] : ['Link', link];
   const who = whoOf(row);
-  const dismiss = () => send('Dismiss', () => dismissCode(id), 'Not dismissed.', () => ask(`Dismiss the code from ${who}?`, { confirmLabel: 'Dismiss' }));
+  const dismiss = () => send('Dismiss', () => dismissCode(id), 'Not dismissed.', () => ask(`Dismiss the code from ${who}? It won't be saved.`, { confirmLabel: 'Dismiss' }));
   return (
     <OpenRow name={who} value={code} onOpen={onOpen} expanded
       note={<>

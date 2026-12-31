@@ -40,4 +40,22 @@ describe('ScheduleClientSearch', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Pest Control/ }));
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'v1' }));
   });
+
+  it('counts what is coming up, or the visits found elsewhere with how each ended and its year', async () => {
+    render(<ScheduleClientSearch onSelect={() => {}} />);
+    const box = screen.getByRole('searchbox', { name: 'Search' });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'jordan' } });
+    expect(await screen.findByText('1 upcoming')).toBeVisible();
+    adminFetch.mockResolvedValue({
+      services: [{ id: 'v2', customerId: 'c1', customerName: 'Jordan Brooks', serviceType: 'Lawn Care', scheduledDate: '2020-03-04', status: 'cancelled' }],
+      total: 1, upcomingOnly: false,
+    });
+    fireEvent.change(box, { target: { value: 'jordan cancelled' } });
+    expect(await screen.findByText('1 visit')).toBeVisible();
+    expect(screen.getByText(/Mar 4, 2020 · Cancelled/)).toBeVisible();
+    adminFetch.mockResolvedValue({ services: [], total: 0, upcomingOnly: false });
+    fireEvent.change(box, { target: { value: 'nobody past' } });
+    expect(await screen.findByText(/^No appointments for/)).toBeVisible();
+  });
 });

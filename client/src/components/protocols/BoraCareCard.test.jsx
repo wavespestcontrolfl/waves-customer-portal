@@ -54,6 +54,13 @@ describe("the card", () => {
     expect(screen.getByRole("link", { name: "Bora-Care label" })).toHaveAttribute("href", CARD.labelUrl);
   });
 
+  it("shows the attic sprayer's picture on what to bring and on each fill", () => {
+    show({ pictures: { atticSprayer: "data:image/webp;base64,AAAA" } });
+    expect(card("Spray").getByRole("button", { name: "Enlarge picture of Bora-Care attic sprayer" })).toBeInTheDocument();
+    tab("Mix");
+    expect(card("Bora-Care attic sprayer").getByRole("button", { name: "Enlarge picture of One fill" })).toBeInTheDocument();
+  });
+
   it("says when the Florida notice is missing, on every step, and nothing when it is on file", () => {
     show({ noticeWarning: "Fixture notice warning" });
     for (const step of ["Bring", "Spray"]) { tab(step); expect(screen.getByRole("alert")).toHaveTextContent("Fixture notice warning"); }

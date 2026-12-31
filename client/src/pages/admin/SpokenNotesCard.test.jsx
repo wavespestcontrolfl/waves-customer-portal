@@ -78,7 +78,7 @@ describe("Calls tab row", () => {
 
   it("shows the notes in the opened call", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: "(941) 555-0123" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^\(941\) 555-0123/ }));
     const card = await screen.findByTestId("spoken-notes-card");
     expect(card).toHaveTextContent("Gate code is on the lockbox.");
   });

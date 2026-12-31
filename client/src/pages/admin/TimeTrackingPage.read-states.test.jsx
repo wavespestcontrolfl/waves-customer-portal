@@ -13,6 +13,7 @@ import { ApprovalsTab } from "./staff/ApprovalsTab";
 import { EntriesTab } from "./staff/EntriesTab";
 import { TeamTab } from "./staff/TeamTab";
 import { TimesheetTab } from "./staff/TimesheetTab";
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
 vi.mock("../../hooks/useStaffDocumentsAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/usePayrollAvailable", () => ({ default: () => false }));
@@ -31,6 +32,7 @@ beforeEach(() => {
   localStorage.setItem("waves_admin_user", JSON.stringify({ id: "admin-1", role: "admin" }));
 });
 afterEach(() => {
+  _resetAdminReadCacheForTests();
   cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -207,7 +209,7 @@ describe("approvals week switch", () => {
     render(<ApprovalsTab showToast={toast} />);
 
     expect(await screen.findByText("Previous week technician")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("switch"));
     expect(screen.getByRole("button", { name: "Approve 1 selected" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Next/ }));

@@ -178,6 +178,9 @@ function deadLinkGuardVerdict(svc, { previewOnly, assumeConfirmed, officeApprovi
   return null;
 }
 
+// A link as long as a freshly minted one, for a text that is only measured.
+const previewLink = () => `${shortLinkBaseUrl()}/l/${PREVIEW_CODE_PLACEHOLDER}`;
+
 async function buildRescheduleLink(scheduledServiceId, { customerId = null, reuseExisting = false, previewOnly = false, assumeConfirmed = false, pinnedUrl = undefined, officeApproving } = {}) {
   try {
     if (!scheduledServiceId) return { url: null, line: '' };
@@ -263,4 +266,4 @@ async function rescheduledDayTextLine(scheduledServiceId, { customerId = null } 
   return dayOnlyLineFor(url).trim();
 }
 
-module.exports = { buildRescheduleLink, smsLineFor, dayOnlyLineFor, hasUnblockedVisitGroup, rescheduledTextLine, rescheduledDayTextLine, RESCHEDULED_REPLY_LINE };
+module.exports = { buildRescheduleLink, previewLink, smsLineFor, dayOnlyLineFor, hasUnblockedVisitGroup, rescheduledTextLine, rescheduledDayTextLine, RESCHEDULED_REPLY_LINE };

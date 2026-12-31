@@ -5,6 +5,8 @@
 // it not_deducted_implausible (pest-stock-advisory.test.js) so the office alert fires. A malformed amount stays a 400: it is
 // unreadable input, not a product limit. PostgreSQL-free: the db is a recording fake; the end-to-end proofs are in
 // complete-implausible-product-amount-postgres.test.js.
+const { expectAsyncCpuUnder } = require('./helpers/cpu-cost');
+
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const mockCalls = [];
@@ -348,11 +350,9 @@ describe('a malformed amount is refused with a 400 for every role, and the parse
   });
 
   test('a long digit run ending in junk is refused quickly, not after quadratic backtracking', async () => {
-    const products = [{ productId: CELSIUS, totalAmount: `${'1'.repeat(100000)}x`, amountUnit: 'lb' }];
-    const started = Date.now();
-    const out = await vet({ products });
+    let out;
+    await expectAsyncCpuUnder(1000, async () => { out = await vet({ products: [{ productId: CELSIUS, totalAmount: `${'1'.repeat(100000)}x`, amountUnit: 'lb' }] }); });
     expect(out).toMatchObject({ status: 400, body: { code: 'INVALID_PRODUCT_AMOUNT' } });
-    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   test('empty and absent amounts behave as today: not judged, not changed', async () => {

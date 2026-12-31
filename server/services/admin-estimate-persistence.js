@@ -1272,7 +1272,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   v1Input = { ...sanitizeClientIdentityFields({ ...v1Input }), ...operatorTermiteTermsReplay(estimateData) };
   applyStoredYear1PrepaySignal(v1Input, deps.storedEstimateData, deps.replaySavedPricingKnobs, deps.storedEstimateRow);
   require('./commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, deps.storedEstimateData);
-  // The replay exemption of the lawn pricer's v13 bahia review and saved new-services V1 keys is
+  // The replay marker, the added-service list and the saved new-services V1 keys are
   // server-declared (the replay branch below): a browser-posted copy is never honored.
   delete v1Input.savedEstimateReplay;
   delete v1Input.addedServiceKeys;
@@ -1329,10 +1329,9 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // above, and every other save prices off freshly synced live config and
   // stamps the resulting server values afterward.
   if (deps.replaySavedPricingKnobs === true) {
-    // A persisted estimate re-priced as it was sold: the lawn pricer's v13 bahia review (new
-    // quotes only) must not park an estimate that was already issued. A service this very
-    // mutation ADDS (the customer add-service rail) was never sold, so it keeps the review:
-    // the caller names it in addedServiceKeys.
+    // A persisted estimate re-priced as it was sold keeps the rules it was sold under. A service this
+    // very mutation ADDS (the customer add-service rail) was never sold: the caller names it in
+    // addedServiceKeys.
     v1Input.savedEstimateReplay = true;
     v1Input.addedServiceKeys = Array.isArray(deps.addedServiceKeys) ? deps.addedServiceKeys : [];
     // Lawn cost floor, lawn program minimum and pest program floor. The public
@@ -2390,14 +2389,16 @@ function stampBedBugSubcontractFloorOnClientFallbackSave(estimateData, { storedE
   const replay = require('./estimate-floor-signal-replay');
   const legacy = !!storedEstimateData
     && replay.savedLegacyBedBugSubcontractFloorSignal(storedEstimateData).legacyBedBugSubcontractFloor === true;
+  const oldPrices = !!storedEstimateData && replay.savedLegacyBedBugPricesSignal(storedEstimateData).legacyBedBugPrices1228 === true;
   const containers = [estimateData.result, estimateData.engineResult].filter(isPlainRecord);
   for (const container of containers.length ? containers : [estimateData]) {
     container.pricingMetadata = {
       ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}),
       legacyBedBugSubcontractFloor: legacy,
+      legacyBedBugPrices1228: oldPrices,
     };
     if (isPlainRecord(container.routingMetadata)) {
-      const { legacyBedBugSubcontractFloor: _flag, ...rest } = container.routingMetadata;
+      const { legacyBedBugSubcontractFloor: _flag, legacyBedBugPrices1228: _prices, ...rest } = container.routingMetadata;
       container.routingMetadata = rest;
     }
   }
@@ -2575,9 +2576,11 @@ function guardLawnOneLaneOnClientFallbackSave(estimateData, { storedEstimateData
     && require('./estimate-floor-signal-replay').savedLegacyLawnOneLaneSignal(storedEstimateData).legacyLawnOneLane === true;
   const legacyMinRaise = !!storedEstimateData
     && require('./estimate-floor-signal-replay').savedLegacyLawnMinRaiseListSignal(storedEstimateData).legacyLawnMinRaiseList === true;
+  const legacyBahia = !!storedEstimateData
+    && require('./estimate-floor-signal-replay').savedLegacyBahiaLawnPriceSignal(storedEstimateData).legacyBahiaLawnPrice === true;
   const containers = [estimateData.result, estimateData.engineResult].filter(isPlainRecord);
   for (const container of containers.length ? containers : [estimateData]) {
-    container.pricingMetadata = { ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}), legacyLawnOneLane: legacy, legacyLawnMinRaiseList: legacyMinRaise };
+    container.pricingMetadata = { ...(isPlainRecord(container.pricingMetadata) ? container.pricingMetadata : {}), legacyLawnOneLane: legacy, legacyLawnMinRaiseList: legacyMinRaise, legacyBahiaLawnPrice: legacyBahia };
   }
 }
 
@@ -2868,8 +2871,9 @@ function sanitizeClientSetupFeeWaivers(
 }
 
 // The staff termite terms of this save, with the server's own answer on quarterly pest at the home.
-async function applyOperatorTermiteTerms(trustedEstimateData, { database, body, ...rights }) {
-  sanitizeClientOperatorTermiteTerms(trustedEstimateData, rights);
+async function applyOperatorTermiteTerms(trustedEstimateData, { database, body, keepTermiteTerms, ...rights }) {
+  // A technician who may waive the setup fee still leaves the termite terms as the office saved them.
+  sanitizeClientOperatorTermiteTerms(trustedEstimateData, { ...rights, allowed: rights.allowed && !keepTermiteTerms });
   try {
     await stampQuarterlyPestAtHome(trustedEstimateData, database, { customerId: body.customerId, address: body.address });
   } catch (err) {
@@ -2892,7 +2896,7 @@ async function resolveEstimateWritePayload({
   requireLivePricing = false,
   priorPhone = null, // revise only: the ROW's customer_phone, so an unchanged echo is not re-judged
   moveAllowed = false, // create only: the saver is an admin, so body.moveId may start a new-home estimate
-  waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments, operatorAdjustmentsAllowed, // explicit admin/permitted-tech permissions
+  waiveSetupFeeAllowed, keepTermiteTerms, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments, operatorAdjustmentsAllowed, // explicit admin/permitted-tech permissions
 }) {
   // A US-shaped phone that can never be texted (area code or exchange starting
   // 0/1, Twilio 21211) is refused at save, not first at Send (codex #6028 P2).
@@ -2986,7 +2990,7 @@ async function resolveEstimateWritePayload({
   if (requireLivePricing && !liveConfigVerified) {
     throw errorWithStatus('Live pricing configuration is unavailable. Retry when pricing is available; no estimate was saved.', 503);
   }
-  await applyOperatorTermiteTerms(trustedEstimateData, { database, body, storedEstimateData, allowed: waiveSetupFeeAllowed, liveConfigVerified });
+  await applyOperatorTermiteTerms(trustedEstimateData, { database, body, storedEstimateData, allowed: waiveSetupFeeAllowed, keepTermiteTerms, liveConfigVerified });
   normalizeClientPestFloorMetadata(trustedEstimateData, { liveConfigVerified });
   assertLivePestBaseForClientPayload(trustedEstimateData, { liveConfigVerified, storedEstimateData });
   assertNoDarkTermiteBondPayload(trustedEstimateData);
@@ -3376,7 +3380,7 @@ async function createOrReuseAdminEstimate({
   expectedEngineResultDigest = null,
   requireLivePricing = false,
   moveAllowed = false,
-  waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
+  waiveSetupFeeAllowed, keepTermiteTerms, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
   replaceEstimateId,
 }) {
   // Moving PR B1: a new-home estimate's id is fixed before pricing so its
@@ -3394,7 +3398,7 @@ async function createOrReuseAdminEstimate({
   const pricingOut = {};
   const writeFields = await resolveEstimateWritePayload({
     database, body, technicianId, technician, now, recompute, pricingOut, requireLivePricing, moveAllowed,
-    waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
+    waiveSetupFeeAllowed, keepTermiteTerms, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
   });
   const expiresAt = estimateExpiresAt(now);
   const memberLinkageWarning = await detectUnlinkedMemberAddress(database, body);
@@ -3929,7 +3933,11 @@ function selfServeMintEditRefusal(estimate) {
 // expired, and only an engine-verified reprice can land on it (a fallback
 // or NULL write is refused by the live-link guard) — so the operator
 // re-saves it through the engine and then extends it.
+// A draft that never went out is recoverable too, gate or no gate: no customer
+// holds its link, so its date closes nothing. A promised quote stays a draft
+// past its date (estimate-expiration.js); sending gives it a new one.
 function expiredRowRecoverableUnderGate(row) {
+  if (row?.status === 'draft' && !row.sent_at && !row.viewed_at) return true;
   const gate = require('./pricing-authority-gate');
   return (gate.gatedSendAuthorityPredicateApplies() && !gate.rowPassesGatedSendAuthority(row || {}))
     || !gate.rowClearOfLegacyAutofillHold(row || {});
@@ -3968,8 +3976,8 @@ function estimateReviseBlock(estimate, estimateData, now = new Date()) {
   // expired all the same: the public route serves the expired page off the
   // timestamp, so a revise would report saved while the customer's link keeps
   // showing nothing new. Same verdict as status='expired'.
-  const expiresAt = estimate?.expires_at ? new Date(estimate.expires_at) : null;
-  if (expiresAt && !Number.isNaN(expiresAt.getTime()) && expiresAt <= now && !expiredRecovery) {
+  // (No date, or one that is not a date, compares false.)
+  if (new Date(estimate?.expires_at || NaN) <= now && !expiredRecovery) {
     return { message: 'This estimate has passed its expiration date and can no longer be edited. Extend it first, then edit.', statusCode: 409 };
   }
   return null;
@@ -4205,7 +4213,7 @@ async function reviseAdminEstimate({
   dryRun = false,
   expectedEngineResultDigest = null,
   requireLivePricing = false,
-  waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
+  waiveSetupFeeAllowed, keepTermiteTerms, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
 }) {
   const estimate = await database('estimates').where({ id: estimateId }).first();
   // The clarify re-price marker this revision OBSERVES before recomputing —
@@ -4294,7 +4302,7 @@ async function reviseAdminEstimate({
       satelliteUrl: body.satelliteUrl || (sameAddress ? estimate.satellite_url : null) || null,
     },
     technicianId, technician, now, recompute, pricingOut, requireLivePricing,
-    waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
+    waiveSetupFeeAllowed, keepTermiteTerms, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
   });
   // Moving PR B1: early answer for the dry-run preflight; the LOCKED pass below repeats it.
   await assertMoveEstimateBinding(database, estimate, writeFields);

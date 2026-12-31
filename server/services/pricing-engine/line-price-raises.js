@@ -479,8 +479,8 @@ function isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician, p
   return priceRaiseAllowed === true || waiveSetupFeeAllowed === true || moveAllowed === true || String(technician?.role || '').toLowerCase() === 'admin';
 }
 
-function attachAdminPriceRaiseFlag(mapped, techRole) {
-  if (mapped && isAdminPriceRaiseAvailable(techRole)) mapped.priceRaiseAvailable = true;
+function attachAdminPriceRaiseFlag(mapped, officePrices) {
+  if (mapped && officePrices && isEstimatePriceRaiseGateOn()) mapped.priceRaiseAvailable = true;
 }
 
 function generateWithPriceRaiseGuard(generateWithFleaRecord, generateEstimate, v1Input, fleaRecord, guardOpts = {}) {

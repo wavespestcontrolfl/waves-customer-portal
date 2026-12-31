@@ -456,6 +456,7 @@ describe("Links outreach board", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Approval" }));
     fireEvent.click(await screen.findByRole("button", { name: "Approve & send" }));
     expect(await screen.findByText(NO_ANSWER)).toBeInTheDocument();
+    expect(screen.getByText(NO_ANSWER).getAttribute("style")).toContain("--waves-ring-alert");
     await waitFor(() => expect(screen.getByRole("button", { name: "Approve & send" })).toBeEnabled());
   });
 

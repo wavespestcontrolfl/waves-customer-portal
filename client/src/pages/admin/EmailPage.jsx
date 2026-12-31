@@ -4,6 +4,7 @@ import { useOutletContext } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { swipeHold } from "../../components/admin/PageSwipe";
 import { UiSurface } from "../../components/ui/UiSurface";
+import { PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../components/ui/cn";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
@@ -15,11 +16,16 @@ import { useScheduledSection } from "./email/useScheduledEmails";
 import ScheduledEmails from "./email/ScheduledEmails";
 import UndoSend from "./email/UndoSend";
 
-const EMAIL_SECTIONS = [
-  { key: "inbox", label: "Inbox" },
-  { key: "blocked", label: "Blocked" },
-];
-const NAV_GRID = { 2: "grid-cols-2", 3: "grid-cols-3" };
+// Real mail can land in Spam Hold by mistake, so its tab says how many wait there.
+function emailSections({ stats, statsState }) {
+  const held = !statsState.error && stats?.quarantined;
+  return [
+    { key: "inbox", label: "Inbox" },
+    { key: "spam", label: held ? `Spam Hold (${held})` : "Spam Hold" },
+    { key: "blocked", label: "Blocked" },
+  ];
+}
+const NAV_GRID = { 3: "grid-cols-3", 4: "grid-cols-4" };
 
 // Counts for the day, folded under the mail so the inbox starts at the top. On smaller
 // screens an open email has the page to itself, but a failure and its retry always show.
@@ -93,7 +99,7 @@ export default function EmailPage({ navigation, active }) {
   // Schedule send: the arrow menu and the Scheduled tab appear once the
   // Scheduled list has loaded. The list loads even
   // with Gmail disconnected, so queued emails can still be cancelled.
-  const { scheduled, sections, pane, mailEditor } = useScheduledSection({ active, tab, editor, baseSections: EMAIL_SECTIONS });
+  const { scheduled, sections, pane, mailEditor } = useScheduledSection({ active, tab, editor, baseSections: emailSections(mailbox) });
   // Another Communications tab hides Undo, so the email goes now.
   useEffect(() => { if (!active) sendHeldNow(); }, [active]);
   const action = connected ? {
@@ -119,7 +125,7 @@ export default function EmailPage({ navigation, active }) {
     <EmailWarnings editor={editor} connected={connected} pane={pane} mailbox={mailbox} />
     {statusState.error ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6">
       <ActionFeedback error onRetry={mailbox.retryStatus}>Email connection status is unavailable.</ActionFeedback>
-    </div> : !status ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6" role="status">Loading email…</div>
+    </div> : !status ? <PhoneListLoading>Loading email…</PhoneListLoading>
       : !connected ? <div className="mx-auto my-10 max-w-lg rounded-md border-hairline border-zinc-200 bg-white p-6 text-center">
         <h2 className="mb-2 text-18 leading-[1.35] font-medium">Connect Gmail</h2>
         <p className="mb-5 text-ink-secondary">Use the contact@wavespestcontrol.com Google account.</p>

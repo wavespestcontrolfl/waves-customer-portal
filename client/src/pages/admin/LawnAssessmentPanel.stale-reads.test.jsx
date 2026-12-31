@@ -57,7 +57,7 @@ it("a late history read for Alice never shows under Blair's heading", async () =
   await clickFor(blair, "History");
   await act(async () => pending["/admin/lawn-assessment/history/customer-b"](ok({ history: [historyRow("Blair-only observation")] })));
   await act(async () => pending["/admin/lawn-assessment/history/customer-a"](ok({ history: [historyRow("Alice-only observation")] })));
-  expect(screen.getByRole("heading", { name: /Blair Example\s+—\s+Assessment History/ })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /Blair Example:\s+Assessment History/ })).toBeInTheDocument();
   expect(screen.getByText("Blair-only observation")).toBeInTheDocument();
   expect(screen.queryByText("Alice-only observation")).not.toBeInTheDocument();
 });
@@ -69,7 +69,7 @@ it("a late turf profile read for Alice never fills Blair's form", async () => {
   await clickFor(blair, "Profile");
   await act(async () => pending["/admin/customers/customer-b/turf-profile"](ok({ profile: { municipality: "Blair town" } })));
   await act(async () => pending["/admin/customers/customer-a/turf-profile"](ok({ profile: { municipality: "Alice town" } })));
-  expect(screen.getByRole("heading", { name: /Blair Example\s+—\s+Turf/ })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: /Blair Example:\s+Turf/ })).toBeInTheDocument();
   expect(screen.getByDisplayValue("Blair town")).toBeInTheDocument();
   expect(screen.queryByDisplayValue("Alice town")).not.toBeInTheDocument();
 });

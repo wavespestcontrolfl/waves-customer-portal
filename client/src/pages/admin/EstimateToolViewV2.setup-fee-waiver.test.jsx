@@ -133,7 +133,7 @@ describe("EstimateToolViewV2 $99 setup-fee waiver and preset list", () => {
     fireEvent.click(pestCheckbox);
 
     const waiverWrap = await screen.findByTestId("waveguard-setup-waiver-control");
-    const waiverCheckbox = waiverWrap.querySelector('input[type="checkbox"]');
+    const waiverCheckbox = waiverWrap.querySelector('[role="switch"]');
     fireEvent.click(waiverCheckbox);
 
     // Enter home sq ft so Generate passes property validation.
@@ -221,8 +221,8 @@ describe("EstimateToolViewV2 $99 setup-fee waiver and preset list", () => {
     );
 
     const waiverWrap = await screen.findByTestId("waveguard-setup-waiver-control");
-    const checkbox = waiverWrap.querySelector('input[type="checkbox"]');
-    expect(checkbox.checked).toBe(true);
+    const checkbox = waiverWrap.querySelector('[role="switch"]');
+    expect(checkbox).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByPlaceholderText(/Price match/i)).toHaveValue("Owner comp");
     expect(screen.getByTestId("operator-setup-fee-waived-banner")).toBeInTheDocument();
 

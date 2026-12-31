@@ -1450,7 +1450,7 @@ describe('Tree & Shrub palm count from the lookup (owner ruling 2026-10-05)', ()
     const zero = realLookup([{ provider: 'claude', analysis: { confidenceScore: 90, estimatedPalmCount: 0 } }]);
     expect(zero.palmCountConfidence).toBe(90);
     const input = build({ treeShrub: { tier: 'standard' } }, zero);
-    expect(input.services.treeShrub).toEqual({ tier: 'standard' });
+    expect(input.services.treeShrub).toEqual({ tier: 'standard', offerFourAndSix: true });
   });
 
   test('real zeros that are NOT trusted still flag: low confidence, a conflicting read, and no AI at all', () => {

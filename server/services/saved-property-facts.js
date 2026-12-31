@@ -9,19 +9,20 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { estimateSavedSizesLive } = require('../config/feature-gates');
-const { lawnV13NoBahiaProgram } = require('./lawn-program');
 const { canonicalAddressMatches } = require('./outline-reuse');
 const { grassConfirmedAfterMove, lawnSqftConfirmedAfterMove } = require('./irrigation-schedule-confirmation');
-const { KNOWN_TRACK_GRASS, normalizeGrassType } = require('./lawn-grass-context');
+const { KNOWN_TRACK_GRASS, singleGrassType, recordedGrassNamesBahia } = require('./lawn-grass-context');
 const { reviewedAreas, sameCustomerAddress, savedPalmSizes } = require('./property-service-areas');
 
 const MAX_AREA_SQFT = 1000000;
 const MAX_PALMS = 200; // the pricer's own ceiling
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-// A grass with no program of its own right now is not offered on the estimate screen either.
-const pricedGrass = (grass) => (KNOWN_TRACK_GRASS.has(grass) && !(grass === 'bahia' && lawnV13NoBahiaProgram()) ? grass : null);
+const pricedGrass = (grass) => (KNOWN_TRACK_GRASS.has(grass) ? grass : null);
 const firstSize = (max, ...values) => values.map(Number).find((n) => Number.isInteger(n) && n > 0 && n <= max) || null;
+
+// An older profile can name Bahia only by its track ('D').
+const profileGrass = (turf) => turf?.grass_type || (recordedGrassNamesBahia(turf, null) ? 'bahia' : null);
 
 // The turf profile belongs to the customer's own home, never a second property. A move keeps the same rows and stamps
 // the preferences (customer-address-fanout.js), so after one only a value confirmed since describes this home: the
@@ -30,14 +31,14 @@ async function homeRecords(property, customer, conn) {
   if (!property.is_primary) return { turf: {}, columns: [property] };
   if (!sameCustomerAddress(customer, property)) return { turf: {}, columns: [] };
   const [turf, prefs] = await Promise.all([
-    conn('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft', 'grass_type'),
+    conn('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft', 'grass_type', 'track_key'),
     conn('property_preferences').where({ customer_id: customer.id }).first('irrigation_home_changed_at', 'irrigation_confirmed_fields'),
   ]);
   const { irrigation_home_changed_at: movedAt } = prefs || {};
   return {
     turf: {
       lawn_sqft: lawnSqftConfirmedAfterMove(prefs || {}) ? turf?.lawn_sqft : null,
-      grass_type: grassConfirmedAfterMove(prefs || {}) ? turf?.grass_type : null,
+      grass_type: grassConfirmedAfterMove(prefs || {}) ? profileGrass(turf) : null,
     },
     columns: movedAt ? [] : [property, customer],
   };
@@ -53,7 +54,7 @@ function palmsOf(property, columns) {
 
 function factsOf(property, { turf, columns }) {
   const reviewed = reviewedAreas(property);
-  const grass = [turf.grass_type, ...columns.map((row) => normalizeGrassType(row.lawn_type))].find((value) => value);
+  const grass = [turf.grass_type, ...columns.map((row) => singleGrassType(row.lawn_type))].find((value) => value);
   return {
     // A home's property_sqft with no turf profile size may be an old HOUSE size (scripts/repair-house-sqft-in-lawn-mirror.js),
     // so there it does not count. A second property has no turf profile: its own column is the lawn.

@@ -9,12 +9,12 @@ const pricingEngine = require('./pricing-engine');
 const { isCommercialProperty } = require('./pricing-engine/commercial-helpers');
 const { deriveTotals, stampPestCurveVersion } = require('./estimator-engine/draft-builder');
 const { computeMembershipContext } = require('./estimate-membership-context');
-const { normalizeGrassType, resolveTrackKey, recordedGrassNamesBahia } = require('./lawn-grass-context');
-const { isBahiaGrass, lawnV13NoBahiaProgram } = require('./lawn-program');
+const { profileTrackKey, singleGrassType, resolveTrackKey } = require('./lawn-grass-context');
 const { resolveCustomerQualifyingEvidence, loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
 const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
 const { resolveVisitPropertyScope, sameResolvedProperty, customerHasOnlyPrimaryPremises } = require('./service-report/visit-property-scope');
 const { autoFillSoldBy } = require('./estimate-sold-by');
+const { withBothShrubPrograms, bothShrubProgramsSaved } = require('./pricing-engine/new-tree-shrub-offer');
 
 const DEDUPE_DAYS = 14, OPEN_OR_ACCEPTED = ['draft', 'scheduled', 'sent', 'viewed', 'accepted'], TIERS = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum' };
 const DIM_FIELDS = ['homeSqFt', 'footprintSqFt', 'lotSqFt', 'lawnSqFt', 'bedArea', 'stories', 'features', 'propertyType'];
@@ -78,10 +78,9 @@ async function loadPriorDims(trx, { customerId, scope, address, cachedLookup }) 
   return prior;
 }
 function resolveLawnTrack(prop, pTurf, pCust, isPrimary) {
-  if (prop?.lawn_type) return isBahiaGrass(prop.lawn_type) && lawnV13NoBahiaProgram() ? null : resolveTrackKey(null, normalizeGrassType(prop.lawn_type));
+  if (prop?.lawn_type) return resolveTrackKey(null, singleGrassType(prop.lawn_type));
   if (!isPrimary) return null;
-  if (recordedGrassNamesBahia(pTurf, pCust?.lawn_type) && lawnV13NoBahiaProgram()) return null;
-  return resolveTrackKey(pTurf?.track_key, normalizeGrassType(pTurf?.grass_type || pCust?.lawn_type));
+  return resolveTrackKey(profileTrackKey(pTurf), singleGrassType(pTurf?.grass_type || pCust?.lawn_type));
 }
 async function resolveDims(trx, { customer, property, scope, address, isPrimary, cachedLookup }) {
   const [prior, turf] = await Promise.all([loadPriorDims(trx, { customerId: customer.id, scope, address, cachedLookup }), isPrimary ? trx('customer_turf_profiles').where({ customer_id: customer.id, active: true }).first('lawn_sqft', 'grass_type', 'track_key').catch(() => null) : Promise.resolve(null)]);
@@ -89,7 +88,7 @@ async function resolveDims(trx, { customer, property, scope, address, isPrimary,
   return { zeroTurf: lawnVal === 0, measuredTurfSf: lawnVal, lotSqFt: firstPos(prop.lot_sqft, pCust.lot_sqft, prior.lotSqFt), homeSqFt: prior.homeSqFt || null, footprintSqFt: prior.footprintSqFt || null, bedArea: firstPos(prop.bed_sqft, pCust.bed_sqft, prior.bedArea), palmCount: firstPos(prop.palm_count, pCust.palm_count), stories: prior.stories || 1, storiesKnown: Boolean(prior.stories), features: prior.features || null, grassType: resolveLawnTrack(prop, pTurf, pCust, isPrimary), propertyType: prop.property_type || prior.propertyType || (isPrimary ? pCust.property_type || 'single_family' : null) };
 }
 const SERVICE_FLAG_SELECTORS = Object.freeze({
-  // Never guess Lawn sqft from raw lotSqFt (owner 2026-12-18): require verified measuredTurfSf + non-Bahia grass.
+  // Never guess Lawn sqft from raw lotSqFt (owner 2026-12-18): require verified measuredTurfSf + a known grass.
   lawn_care: (dims) => (!dims.zeroTurf && dims.grassType && dims.measuredTurfSf > 0 ? { lawn: { track: dims.grassType, tier: 'enhanced' } } : null),
   mosquito: (dims, isCommercial) => (!isCommercial && dims.lotSqFt ? { mosquito: {} } : null),
   pest_control: (dims, isCommercial) => ((isCommercial ? dims.footprintSqFt && dims.footprintSqFt <= 10000 : dims.homeSqFt) ? { pest: { frequency: 'quarterly', roachType: 'none' } } : null),
@@ -103,7 +102,7 @@ function buildEngineInput({ serviceKey, dims, address, priorQualifying }) {
   if (!dims.propertyType) return null;
   const isCommercial = isCommercialProperty({ propertyType: dims.propertyType }), services = selectServiceForFlag(serviceKey, dims, isCommercial);
   if (!services) return null;
-  const input = { services, isCommercial, category: isCommercial ? 'COMMERCIAL' : 'RESIDENTIAL', propertyType: isCommercial ? 'commercial' : dims.propertyType, stories: dims.stories, storiesSource: dims.storiesKnown ? 'lookup' : 'default', address: address || null, leadSource: 'field_spot_flag' };
+  const input = { services: withBothShrubPrograms(services, { isCommercial }), isCommercial, category: isCommercial ? 'COMMERCIAL' : 'RESIDENTIAL', propertyType: isCommercial ? 'commercial' : dims.propertyType, stories: dims.stories, storiesSource: dims.storiesKnown ? 'lookup' : 'default', address: address || null, leadSource: 'field_spot_flag' };
   if (!isCommercial && dims.homeSqFt) input.homeSqFt = dims.homeSqFt;
   if (isCommercial) Object.assign(input, dims.footprintSqFt ? { footprintSqFt: dims.footprintSqFt, buildingSizeMeasured: true } : { buildingSizeMeasured: false });
   if (dims.lotSqFt) Object.assign(input, { lotSqFt: dims.lotSqFt, lotSizeMeasured: true });
@@ -151,7 +150,7 @@ function buildDraftEstimateData({ lead, spec, spotFlag, spottedBy, completed, en
   const notePart = spotFlag.note ? `: ${spotFlag.note}` : '';
   const reviewNotes = spotFlag.note ? `Spotted on site by ${spottedBy}: ${spotFlag.note}` : `Spotted on site by ${spottedBy} during visit closeout.`;
   return JSON.stringify({
-    engineInputs: stampPestCurveVersion(engineInput, engineResult), engineResult, lead_id: lead.id,
+    engineInputs: stampPestCurveVersion(engineInput, engineResult), engineResult, ...bothShrubProgramsSaved(engineResult), lead_id: lead.id,
     ...(membershipSnapshot ? { membershipSnapshot } : {}),
     ...(priorQualifying.length ? { priorQualifyingServices: priorQualifying } : {}),
     fieldSpotFlag: buildSpotFlagStamp(lead, spec, spotFlag, spottedBy, completed),

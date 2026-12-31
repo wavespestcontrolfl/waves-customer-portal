@@ -42,6 +42,7 @@ const {
 const { isSellableTreeShrubTier } = require('../pricing-engine/retired-sale-catalog');
 const { normalizeRoachType } = require('../pricing-engine/service-pricing');
 const { withNewTermiteBaitOffer, soldQuarterlyBait } = require('../pricing-engine/new-termite-bait-offer');
+const { withBothShrubPrograms, bothShrubProgramsSaved } = require('../pricing-engine/new-tree-shrub-offer');
 const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('../agent-estimate-preview');
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
 const { executeProcurementTool } = require('./procurement-tools');
@@ -1475,7 +1476,7 @@ function withRoachTreatment(services, soldRoach) {
 function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules, soldRoach } = {}) {
   if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)) return engineInputs;
   const { livingAreaSqFt: _unverified, ...rest } = engineInputs;
-  return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(withRoachTreatment(rest.services, soldRoach), { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
+  return { ...rest, ...quotedRules, services: withBothShrubPrograms(withNewTermiteBaitOffer(withRoachTreatment(rest.services, soldRoach), { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }), { isCommercial: rest.isCommercial }) };
 }
 
 // A draft keeps the mosquito and sealing prices it was quoted on. One sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
@@ -1493,7 +1494,7 @@ async function termsSoldOnDraft(input, lead) {
   return {
     termitePlan: soldQuarterlyBait(saved) ? 'quarterly' : null,
     soldRoach: cleanoutTerms.germanRoachReplay ? 'cleanout' : (asksForGermanRoach(saved.engineInputs?.services) && 'german') || undefined,
-    quotedRules: { ...replay.quotedMosquitoRule(saved), ...replay.quotedSealRule(saved), ...replay.quotedOneTimeMinimums(saved) },
+    quotedRules: { ...replay.quotedMosquitoRule(saved), ...replay.quotedSealRule(saved), ...replay.quotedOneTimeMinimums(saved), ...replay.quotedBedBugRule(saved) },
     cleanoutTerms,
   };
 }
@@ -1572,9 +1573,6 @@ function unknownServiceKeysError(services = {}) {
 // keys ('light'/'enhanced'/'premium') and would silently pass a malformed/hallucinated
 // tier value (a typo, or an LLM-invented tier) straight through to pricing.
 function retiredTreeShrubTierError(services = {}) {
-  if (services?.treeShrub?.offerFourAndSix !== undefined) {
-    return 'Tree & Shrub offerFourAndSix is set by the staff estimate tool, not here. Leave it out.';
-  }
   const tier = services?.treeShrub?.tier;
   if (tier === undefined || tier === null || tier === '') return null;
   if (isSellableTreeShrubTier(tier)) return null;
@@ -2247,7 +2245,7 @@ async function createPendingEstimate(input) {
     // engineResult as authoritative and skips replay), so a totals-only
     // object would convert with no services/schedule. Mirrors
     // create_agent_estimate_draft's persisted shape.
-    engineResult: priced.raw_engine_result,
+    engineResult: priced.raw_engine_result, ...bothShrubProgramsSaved(priced.raw_engine_result),
     agentDraft: true,
     noInCartRecurringPerk: true,
     ...(leadId ? { lead_id: leadId } : {}),
@@ -3114,7 +3112,7 @@ function agentEstimatePayload(input, preview, existingData = {}, accountPricing 
   return {
     data: {
       engineInputs: storedAgentEngineInputs(input.engineInputs, accountPricing),
-      engineResult: preview.engineResult,
+      engineResult: preview.engineResult, ...bothShrubProgramsSaved(preview.engineResult),
       agentDraft: true,
       noInCartRecurringPerk: true,
       lead_id: input.leadId,
@@ -3372,13 +3370,13 @@ async function reviseOwnedAgentDraft(estimateId, input, preview, accountPricing 
     // explicitly cleared when the new payload no longer carries them, so a
     // lapsed membership or prior-services set can't survive the merge.
     const mergedData = { ...currentData, ...payload.data };
-    if (!payload.data.membershipSnapshot) delete mergedData.membershipSnapshot;
-    if (!payload.data.priorQualifyingServices) delete mergedData.priorQualifyingServices;
     // Omitting operatorPriceAdjustment on a revision is the documented way to
     // REMOVE the discount/fee waiver — a surviving stale key would be
     // re-injected as manualDiscount by the public replay even though the
     // confirmed totals exclude it (codex P1 on #2947).
-    if (!payload.data.operatorPriceAdjustment) delete mergedData.operatorPriceAdjustment;
+    for (const key of ['membershipSnapshot', 'result', 'priorQualifyingServices', 'operatorPriceAdjustment']) {
+      if (!payload.data[key]) delete mergedData[key];
+    }
     if (currentData.proposal?.enabled) {
       delete mergedData.proposal;
       delete mergedData.proposalDelivery;

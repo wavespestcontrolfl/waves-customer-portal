@@ -60,7 +60,7 @@ export function ScanStrip({ items, selectedKey, onSelect, ariaLabel, className }
       ref={listRef}
       onKeyDown={handleKeyDown}
       className={cn(
-        'relative flex gap-1.5 overflow-x-auto px-1 pt-0.5 pb-1.5 snap-x snap-proximity overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        'u-edge-fade relative flex gap-1.5 overflow-x-auto px-1 pt-0.5 pb-1.5 snap-x snap-proximity overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
         className,
       )}
       role="listbox"

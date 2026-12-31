@@ -22,9 +22,10 @@ export default function useKeptRead(key, read, { enabled = true, again = 0, anyW
   readRef.current = read;
 
   useEffect(() => {
-    if (!enabled) { setState(NOTHING); return undefined; }
-    let live = true;
     const done = () => waiters.current.splice(0).forEach((resolve) => resolve());
+    // Nobody is left waiting on a read that is switched off.
+    if (!enabled) { setState(NOTHING); done(); return undefined; }
+    let live = true;
     setState((now) => (now.key === key ? { ...now, fresh: false } : { ...NOTHING, key, value: last }));
     const keep = startLastList(key, { anyWidth });
     readRef.current().then((value) => {

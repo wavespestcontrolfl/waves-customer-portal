@@ -61,6 +61,7 @@ import ActivityCard from '../components/ActivityCard';
 import { WAVES_PRODUCTS_SAFETY_URL } from '../constants/business';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import { reportGreetingFirstName } from '../lib/reportGreeting';
+import { reportProductPicture } from '../lib/reportProductPictures';
 import { adminLoginUrl, PREVIEW_SIGN_IN_CODES } from '../utils/admin-fetch';
 import createPreloadablePanel from '../components/report/createPreloadablePanel';
 import SameStopCard from '../components/report/panels/SameStopCard';
@@ -2052,6 +2053,9 @@ function reviewLocationForReport(data = {}) {
   return REVIEW_LOCATIONS.find((location) => location.match.some((term) => haystack.includes(term))) || REVIEW_LOCATIONS[3];
 }
 
+// A target the labels answer with "until dry" (server reentry.js) has no time and never turns ready by the clock.
+const ONCE_DRY_STATUS = 'Ready once dry';
+
 function ReentryTargetTile({ target, nowMs, mode, timezone }) {
   const readyAtMs = Date.parse(target.readyAt);
   const hasReadyAt = Number.isFinite(readyAtMs);
@@ -2060,7 +2064,9 @@ function ReentryTargetTile({ target, nowMs, mode, timezone }) {
     <div className="reentry-target-tile">
       <div className="sr-cell-label">{target.label}</div>
       <div className="reentry-target-value">
-        {!hasReadyAt
+        {target.untilDry
+          ? ONCE_DRY_STATUS
+          : !hasReadyAt
           ? 'Ready time pending'
           : mode === 'live'
           ? (ready ? 'Ready now' : `Ready in ${formatDuration(readyAtMs - nowMs)}`)
@@ -2250,6 +2256,16 @@ export function BlogPostCard({ data, mode = 'live' }) {
   );
 }
 
+// What is left to wait for: the last known time. "Ready time pending" only when NO target has one, otherwise the chip
+// claimed the time was pending while a live countdown ticked right beside it. Beside an "until dry" target, a time that
+// has passed is no longer the wait.
+function pendingReadinessStatus(targets, nowMs, timezone) {
+  const untilDry = targets.some((target) => target.untilDry);
+  const times = targets.map((target) => Date.parse(target.readyAt)).filter((ms) => Number.isFinite(ms) && (!untilDry || ms > nowMs));
+  if (times.length) return `Ready after ${formatReadyTime(new Date(Math.max(...times)).toISOString(), timezone)}`;
+  return untilDry ? ONCE_DRY_STATUS : 'Ready time pending';
+}
+
 function readinessSummary(context, mode = 'live', nowMsOverride) {
   const fallbackNowMs = mode === 'live' ? Date.now() : Date.parse(context?.generatedAt) || Date.now();
   const nowMs = Number.isFinite(nowMsOverride) ? nowMsOverride : fallbackNowMs;
@@ -2260,19 +2276,14 @@ function readinessSummary(context, mode = 'live', nowMsOverride) {
   });
   const allReady = targets.length > 0 && readyTargets.length === targets.length;
   const areaTypes = targets.map((target) => target.label).filter(Boolean);
-  // "Ready time pending" only when NO target has a concrete ready-at —
-  // otherwise the chip claimed the time was pending while a live countdown
-  // ticked right beside it. With known times, name the last one.
-  const readyAtTimes = targets.map((target) => Date.parse(target.readyAt)).filter(Number.isFinite);
-  const lastReadyAtMs = readyAtTimes.length ? Math.max(...readyAtTimes) : null;
-  const pendingStatus = lastReadyAtMs != null
-    ? `Ready after ${formatReadyTime(new Date(lastReadyAtMs).toISOString(), context?.displayTimezone)}`
-    : 'Ready time pending';
+  let [status, badge] = ['See advisory', 'Readiness noted'];
+  if (allReady) [status, badge] = ['Ready now', 'Ready now'];
+  else if (targets.length) [status, badge] = [pendingReadinessStatus(targets, nowMs, context?.displayTimezone), 'Re-entry timing'];
   return {
     allReady,
     areaType: areaTypes.length ? areaTypes.join(', ') : 'Treatment areas',
-    status: targets.length ? (allReady ? 'Ready now' : pendingStatus) : 'See advisory',
-    badge: targets.length ? (allReady ? 'Ready now' : 'Re-entry timing') : 'Readiness noted',
+    status,
+    badge,
     headline: allReady
       ? (areaTypes.length ? `Treated ${treatedAreasPhrase(areaTypes.join(', ')).toLowerCase()} are ready now.` : 'Treated areas are ready now.')
       : (context?.customerSummary || 'Review the readiness details below.'),
@@ -2879,6 +2890,7 @@ function ReentryReadinessCard({ context, mode, token }) {
   const readiness = readinessView(context, mode, nowMs);
   const targets = Array.isArray(context?.targets) ? context.targets : [];
   const timezone = context?.displayTimezone || SERVICE_REPORT_TIME_ZONE;
+  const onceDry = targets.length > 0 && targets.every((target) => target.untilDry);
 
   useEffect(() => {
     // A frozen condition has no timer, so there is no timer view to count.
@@ -2895,10 +2907,10 @@ function ReentryReadinessCard({ context, mode, token }) {
           <h2>Ready to Re-enter</h2>
           <p>{readiness.headline}</p>
         </div>
-        <div className="readiness-status-chip">{readiness.status}</div>
+        {!onceDry && <div className="readiness-status-chip">{readiness.status}</div>}
       </div>
-      {readiness.condition ? (
-        /* A frozen condition: the headline already says it, so only the precaution line follows. */
+      {readiness.condition || onceDry ? (
+        /* A frozen condition, or every area once dry: the headline already says it, so only the precaution line follows. */
         <div className="sr-cell">
           <div className="sr-cell-label">Precautions</div>
           <div className="sr-cell-value">{readiness.precautions}</div>
@@ -2912,7 +2924,7 @@ function ReentryReadinessCard({ context, mode, token }) {
           <div className="sr-cell-label">Precautions</div>
           <div className="sr-cell-value">{readiness.precautions}</div>
         </div>
-      ) : targets.length === 0 && !context?.petAdvisory ? null : (
+      ) : targets.length === 0 && !context.petAdvisory ? null : (
         <>
           <div className="readiness-facts">
             <div className="sr-cell">
@@ -3168,6 +3180,16 @@ function addConditionAction(add, data) {
   if (condition) add(condition.text, condition.pets);
 }
 
+// The area still to wait for: the last one counting down, else what is ready once dry.
+function addPendingAreaAction(add, data, nowMs) {
+  const reentry = data.dynamicContext?.reentry;
+  const counting = latestPendingReentryTarget(reentry?.targets, nowMs);
+  const pending = counting ? [counting] : (reentry?.targets || []).filter((target) => target.untilDry);
+  if (!pending.length) return;
+  const area = pending.length === 1 ? pending[0].label : null;
+  add(pendingTargetActionLabel(data, String(area || 'areas').toLowerCase()), reentry.petAdvisory);
+}
+
 export function customerActionItems({ data = {}, coverage, primaryMove, aiSummary, nowMs } = {}) {
   const actions = [];
   const add = (label, detail) => {
@@ -3178,7 +3200,6 @@ export function customerActionItems({ data = {}, coverage, primaryMove, aiSummar
   const actionNeededCoverage = (coverage?.items || []).find((item) => isActionNeededCoverageStatus(item.status));
   const finding = recommendedFinding(data.findings || []);
   const seriousFinding = highPriorityFindings(data)[0];
-  const pendingTarget = latestPendingReentryTarget(data.dynamicContext?.reentry?.targets, nowMs);
 
   if (primaryMove?.title) add(primaryMove.title, primaryMove.why || primaryMove.impact);
   if (finding?.recommendation) add(finding.recommendation, finding.detail || finding.title);
@@ -3203,13 +3224,7 @@ export function customerActionItems({ data = {}, coverage, primaryMove, aiSummar
     }
   }
   addConditionAction(add, data);
-  if (pendingTarget) {
-    const areaLabel = String(pendingTarget.label || 'areas').toLowerCase();
-    add(
-      pendingTargetActionLabel(data, areaLabel),
-      data.dynamicContext?.reentry?.petAdvisory,
-    );
-  }
+  addPendingAreaAction(add, data, nowMs);
   return actions.slice(0, 3);
 }
 
@@ -3280,6 +3295,18 @@ function productWhyText(why, substitution) {
   return substitution ? `This approved seasonal equivalent was used for today's protocol window. ${why}` : why;
 }
 
+// Our own picture of the product beside its name. The name says what it is, so the alt stays empty.
+function ProductTitle({ name, children }) {
+  const picture = reportProductPicture(name);
+  if (!picture) return children;
+  return (
+    <div className="applied-product-title">
+      <img src={picture} alt="" width={72} height={72} />
+      <div>{children}</div>
+    </div>
+  );
+}
+
 // The lawn layout's presentation 'story' (lawn only): keep plain purpose, exact product name,
 // manufacturer, and treated area always visible on the card face; fold the long prose and label
 // explanation into the tap-open details row (which auto-opens on Print).
@@ -3287,9 +3314,11 @@ function TreatmentStoryFace({ facts }) {
   const { productName, purpose, usedIn, manufacturer } = facts;
   return (
     <>
-      <h3>{purpose.replace(/\s+application$/i, '')}</h3>
-      <div className="treatment-story-product">{productName}</div>
-      {manufacturer && <div className="applied-product-maker">by {manufacturer}</div>}
+      <ProductTitle name={productName}>
+        <h3>{purpose.replace(/\s+application$/i, '')}</h3>
+        <div className="treatment-story-product">{productName}</div>
+        {manufacturer && <div className="applied-product-maker">by {manufacturer}</div>}
+      </ProductTitle>
       {/* usedIn is null when the report hides treated areas. */}
       {usedIn && (
         <div className="treatment-story-area">{usedIn}</div>
@@ -3466,10 +3495,10 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
                   <TreatmentStoryFace facts={{ productName, purpose, usedIn, manufacturer }} />
                 ) : (
                   <>
-                    <h3>{productName}</h3>
-                    {isLawn && manufacturer && (
-                      <div className="applied-product-maker">by {manufacturer}</div>
-                    )}
+                    <ProductTitle name={productName}>
+                      <h3>{productName}</h3>
+                      {isLawn && manufacturer && <div className="applied-product-maker">by {manufacturer}</div>}
+                    </ProductTitle>
                     <div className="product-purpose-grid">
                       <div>
                         <div className="sr-cell-label">Purpose</div>
@@ -4273,7 +4302,7 @@ function LegacyReport({ data, token, glass = false }) {
           <a href={`tel:${WAVES_PHONE_TEL}`} style={{ color: ESTIMATE_TEXT, fontSize: 16, fontWeight: 600, textDecoration: 'none' }}>
             {WAVES_PHONE_DISPLAY}
           </a>
-          <img src="/waves-logo.png" alt="Waves" style={{ height: 28, display: 'block' }} />
+          <img src="/waves-logo-small.png" alt="Waves" style={{ height: 28, display: 'block' }} />
         </div>
       </header>
       ) : null}

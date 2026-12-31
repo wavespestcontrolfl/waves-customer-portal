@@ -6,6 +6,7 @@ import { directionsHref, gateFirstDirectionsHref, plainAddressDirectionsHref } f
 import { accessLinesOf } from '../../lib/schedule-access';
 import { Button, Input, Select, buttonStyles } from '../ui';
 import InsideTrackSvg from './InsideTrackSvg';
+import { requestReason } from '../../lib/requestReason';
 
 const ACCESS_LABELS = {
   guardhouse: 'Guardhouse',
@@ -102,7 +103,7 @@ export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
         method: 'POST', body: JSON.stringify(payload),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(body.error, res.status, 'POST'));
       onSaved(outcome === 'verified_here' ? 'Saved gate location for office review.' : 'Reported gate issue. Office notified and gate paused.');
       onClose();
     } catch (err) {
@@ -183,7 +184,7 @@ function useActiveTrackRecorder(visitId, entryGateId, exitGateId, onNotice) {
         body: JSON.stringify({ entryGateId, exitGateId: exitGateId || null, points: downsamplePoints(pointsRef.current) }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(requestReason(body.error, res.status, 'POST'));
       pointsRef.current = []; setCount(0);
       onNotice(`Saved inside path (${body.pointCount || 0} points).`);
     } catch (err) {
@@ -223,8 +224,8 @@ function ExitBriefRow({ exitGate, hasRestrictedExit }) {
   if (!exitGate && !hasRestrictedExit) return null;
   const exitHref = gateFirstDirectionsHref(exitGate);
   const label = exitGate
-    ? `Exit: ${exitGate.label}${exitGate.laneNote ? ` — ${exitGate.laneNote}` : ''}`
-    : 'Restricted exit warning — use verified visitor exit.';
+    ? `Exit: ${exitGate.label}${exitGate.laneNote ? `, ${exitGate.laneNote}` : ''}`
+    : 'Restricted exit warning: use verified visitor exit.';
   return (
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-zinc-200 pt-2 text-ink-secondary">
       <span>{label}</span>

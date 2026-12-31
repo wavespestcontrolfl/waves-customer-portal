@@ -36,7 +36,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localS
 
 const callsTo = (suffix) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith(suffix)).map(([, init]) => JSON.parse(init.body));
 const open = (props = { initialAddress: ADDRESS, initialCustomerId: 'cust-1' }) => render(<MemoryRouter><EstimateToolViewV2 {...props} /></MemoryRouter>);
-const pick = (name) => fireEvent.click(screen.getByRole('checkbox', { name, exact: true }));
+const pick = (name) => fireEvent.click(screen.getByRole('switch', { name, exact: true }));
 async function lookUp() {
   const before = callsTo('/property-lookup').length;
   fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));

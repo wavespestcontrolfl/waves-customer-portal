@@ -473,4 +473,16 @@ describe('token health meta checks', () => {
     await tokenHealth.checkSingle('meta_ads');
     expect(urls.every((u) => u.includes('/v24.0/'))).toBe(true);
   });
+
+  test.each([
+    ['a dead token named in the answer', { data: { is_valid: false, error: { code: 190, message: 'Session has expired' } } }, 'expired', 'Session has expired'],
+    ['a refused request', { error: { code: 463, message: 'Expired' } }, 'expired', 'Expired'],
+    ['another Meta error', { error: { code: 4, message: 'Too many calls' } }, 'error', 'Too many calls'],
+    ['an empty answer', {}, 'error', 'Token reported not valid'],
+  ])('%s is never healthy', async (_name, body, status, lastError) => {
+    process.env.META_ADS_ACCESS_TOKEN = 'ads-token';
+    global.fetch = jest.fn(async () => ({ ok: !body.error, status: body.error ? 400 : 200, json: async () => body }));
+    const result = await require('../services/token-health').checkSingle('meta_ads');
+    expect(result).toMatchObject({ status, lastError });
+  });
 });

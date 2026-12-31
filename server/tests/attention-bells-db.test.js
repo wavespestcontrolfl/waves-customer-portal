@@ -271,6 +271,25 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     expect((await kindOf('visit-overdue:').load()).map(({ id }) => id).sort()).toEqual(items.map(({ id }) => id).sort());
   });
 
+  test('six visits overdue at once ring one counted bell that clears itself', async () => {
+    // Visits the tests above left open would join the count.
+    await db('scheduled_services').where({ customer_id: customer.id }).update({ status: 'completed' });
+    await run('visit-overdue:');
+    const visits = [];
+    for (let i = 0; i < 6; i += 1) {
+      visits.push(await insert('scheduled_services', { customer_id: customer.id, scheduled_date: etDateString(addETDays(new Date(), -20 - i)), service_type: 'General Pest Control', status: 'confirmed' }));
+    }
+    const { raised } = await run('visit-overdue:');
+    expect(raised).toBe(0);
+    expect(await bell(`visit-overdue:${visits[0].id}`)).toBeUndefined();
+    const group = await bell('attention-group:visit-overdue');
+    expect(group).toMatchObject({ category: 'schedule', link: '/admin/dispatch?tab=schedule&view=follow-ups', done_at: null });
+    expect(group.title).toMatch(/^Schedule — \d+ more visits are overdue$/);
+    await db('scheduled_services').whereIn('id', visits.map(({ id }) => id)).update({ status: 'completed' });
+    await run('visit-overdue:');
+    expect(await bell('attention-group:visit-overdue')).toMatchObject({ resolution: 'All of them are done' });
+  });
+
   test('stock: running low clears on a restock, a missing unit once it is set', async () => {
     const off = await insert('products_catalog', { name: 'Fixture Product Off', active: false, inventory_on_hand: 1, low_stock_threshold: 5, inventory_unit: 'gal' });
     const low = await insert('products_catalog', { name: 'Fixture Product Low', inventory_on_hand: 1, low_stock_threshold: 5, inventory_unit: 'gal' });

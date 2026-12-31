@@ -86,7 +86,7 @@ describe('protocol card mix rates', () => {
     // Pre-slab soil goes out of Tank #2 with the Udor, a coarse tip and under 25 psi (owner 2026-12-27; both labels); trenching does not change.
     for (const product of ['Termidor SC', 'Taurus SC']) {
       expect(row('termite', 7, product).sprayers).toEqual(['tank_110_2']);
-      expect(row('termite', 3, product).sprayers).toEqual(['bg_1_gal', 'flowzone_4_gal']);
+      expect(row('termite', 3, product).sprayers).toEqual(['flowzone_4_gal', 'tank_110_2']);
     }
     expect(protocols.termite.visits.find((v) => v.visit === 7).notes).toMatch(/^Spray the soil with the Udor on Tank #2: coarse tip, under 25 PSI at the nozzle/);
     // Every mosquito spray goes out of the Invatech, never the FlowZone (owner 2026-12-26).

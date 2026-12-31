@@ -4,6 +4,7 @@
 // without DATABASE_URL; CI runs it against the migrated CI database.
 const SKIP = !process.env.DATABASE_URL;
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 const { createLawnVisitDb, migrations, promptContextMigration } = require('./helpers/lawn-visit-db');
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -32,7 +33,7 @@ const analysis = (overrides = {}) => ({
 
   async function seed() {
     const customerId = randomUUID();
-    await db.knex('customers').insert({ id: customerId, first_name: 'Run fixture', phone: `+1555${String(parseInt(customerId.slice(0, 6), 16) % 10000000).padStart(7, '0')}` });
+    await db.knex('customers').insert({ id: customerId, first_name: 'Run fixture', phone: testPhone() });
     const [assessment] = await db.knex('lawn_assessments').insert({ customer_id: customerId, service_date: '2026-09-08', turf_density: 72, observations: NO_OBSERVATIONS }).returning('*');
     const [photo] = await db.knex('lawn_assessment_photos').insert({ assessment_id: assessment.id, customer_id: customerId, s3_key: `pending/${assessment.id}/p1.jpg`, photo_order: 0 }).returning('*');
     return { customerId, assessment, photo };

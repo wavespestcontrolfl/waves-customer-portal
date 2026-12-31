@@ -44,6 +44,10 @@ vi.mock("./FieldNotices", () => ({ default: ({ today, onToday }) => (
     <button onClick={() => onToday([{ id: "old-copy" }], 0)}>Older read lands</button></div>) }));
 vi.mock("./ReportArchivePanel", () => ({ default: () => <div>Past service reports workspace</div> }));
 
+vi.mock("./ProgramPage", () => ({
+  default: ({ renderHubHeader }) => <div>{renderHubHeader({})}<div>Program workspace</div></div>,
+}));
+
 vi.mock("./SopsPage", () => ({
   default: ({ renderHubHeader }) => <div>{renderHubHeader({})}<div>SOPs workspace</div></div>,
 }));
@@ -66,10 +70,11 @@ vi.mock("./NeighborhoodGateCodesPage", () => ({
 }));
 
 vi.mock("./TruckPage", () => ({
-  default: ({ renderHubHeader }) => (
+  default: ({ renderHubHeader, onPickedUp }) => (
     <div>
       {renderHubHeader({})}
       <div>Truck workspace</div>
+      <button onClick={onPickedUp}>Picked up</button>
     </div>
   ),
 }));
@@ -87,6 +92,9 @@ vi.mock("./FollowUpsPage", () => ({ default: () => <div>Office follow-ups</div> 
 
 const followUps = vi.hoisted(() => ({ count: 0, refresh: null, asked: null }));
 vi.mock("./followUps/useFollowUps", () => ({ default: (asked) => { followUps.asked = asked; return followUps; } }));
+
+const readyOrders = vi.hoisted(() => ({ count: 0, refresh: null, asked: null }));
+vi.mock("./truck/useReadyOrders", () => ({ default: (asked) => { readyOrders.asked = asked; return readyOrders; } }));
 
 vi.mock("./DispatchPageV2", () => ({
   default: ({ onToday, onCloseoutPutAway }) => <><div>Dispatch workspace: calendar</div><button onClick={onCloseoutPutAway}>Put away</button><button onClick={() => onToday([{ id: "visit-1" }])}>Route read</button></>,
@@ -110,6 +118,8 @@ beforeEach(() => {
   mockTrackAdminPageView.mockReset();
   followUps.count = 0;
   followUps.refresh = vi.fn();
+  readyOrders.count = 0;
+  readyOrders.refresh = vi.fn();
 });
 
 afterEach(() => {
@@ -179,6 +189,20 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByRole("button", { name: "Follow-ups" })).toHaveTextContent(/^Follow-ups$/);
     // A visit's link stays behind.
     expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=follow-ups&date=2026-12-22");
+  });
+
+  it.each(["admin", "technician"])("says on Truck how many orders wait to be picked up, for the %s, and counts again after one is", async (role) => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
+    readyOrders.count = 1;
+    renderSchedule("/admin/dispatch?tab=schedule");
+    expect(await screen.findByText("Dispatch workspace: calendar")).toBeVisible();
+    expect(readyOrders.asked).toEqual({ open: false });
+    fireEvent.click(screen.getByRole("button", { name: "Truck 1" }));
+    expect(await screen.findByText("Truck workspace")).toBeVisible();
+    expect(readyOrders.asked).toEqual({ open: true });
+    readyOrders.count = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Picked up" }));
+    expect(readyOrders.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("counts again when a closeout form is put away", async () => {
@@ -289,12 +313,21 @@ describe("AdminDispatchPage", () => {
     for (const label of ["Board", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
       expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
     }
-    for (const label of ["Schedule", "SOPs", "Gates", "Reports"]) {
+    for (const label of ["Schedule", "Program", "SOPs", "Gates", "Reports"]) {
       expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
     expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
     expect(screen.queryByText("Dispatch board workspace")).not.toBeInTheDocument();
   });
+  it.each(["admin", "technician"])("opens Program for %s, and leaves its service and month behind on the way out", async (role) => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
+    renderSchedule("/admin/dispatch?tab=program&view=trees&month=Mar");
+    expect(await screen.findByText("Program workspace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "SOPs" }));
+    expect(await screen.findByText("SOPs workspace")).toBeInTheDocument();
+    expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=protocols");
+  });
+
   it("opens Gate codes as a Schedule tab under one header, with its views and its own action", async () => {
     renderSchedule("/admin/dispatch?tab=gate-codes&view=found");
     expect(await screen.findByText("Gate code directory")).toBeInTheDocument();

@@ -37,15 +37,15 @@ it('each trip is a record card: every value carries its column name, and the tic
   expect(within(row).getByLabelText('Select trip').closest('td')).not.toHaveAttribute('data-label');
 });
 
-it('Select all sits above the trips, outside the table, and ticks or clears every listed trip', async () => {
+it('Select all sits above the trips, outside the table, and turns every listed trip on or off', async () => {
   render(<MileageTab />);
   const all = await screen.findByLabelText('Select all');
   expect(all.closest('table')).toBeNull();
   fireEvent.click(all);
-  expect(screen.getAllByLabelText('Select trip').map((box) => box.checked)).toEqual([true, true]);
+  expect(screen.getAllByLabelText('Select trip').map((box) => box.getAttribute('aria-checked'))).toEqual(['true', 'true']);
   expect(screen.getByText('2 selected')).toBeInTheDocument();
   fireEvent.click(all);
-  expect(screen.getAllByLabelText('Select trip').map((box) => box.checked)).toEqual([false, false]);
+  expect(screen.getAllByLabelText('Select trip').map((box) => box.getAttribute('aria-checked'))).toEqual(['false', 'false']);
   expect(screen.queryByText('2 selected')).not.toBeInTheDocument();
 });
 

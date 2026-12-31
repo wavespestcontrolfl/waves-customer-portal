@@ -160,7 +160,7 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     render(<CheckDepositsSection section="all" adminFetch={adminFetch} adminUpload={vi.fn()} showToast={showToast} isMobile={true} />);
     const select = await screen.findByLabelText("Select check for $117.00 bank deposit");
     expect(select.value).toBe("");
-    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Which check is this?", "WPC-TEST-a — Avery Example, #1042, Dec 20", "WPC-TEST-b — Jordan Example, Dec 20"]);
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Which check is this?", "WPC-TEST-a · Avery Example, #1042, Dec 20", "WPC-TEST-b · Jordan Example, Dec 20"]);
     const match = screen.getByRole("button", { name: "Match" });
     expect(match).toBeDisabled();
     fireEvent.change(select, { target: { value: "b" } });

@@ -77,7 +77,7 @@ function EmergencyRoomsSection({ area, setArea }) {
       </div>
       <a href={nearestErMapsHref()} target="_blank" rel="noopener noreferrer" className={LINK}>Find nearest ER in Maps</a>
       <p className="m-0 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-zinc-800">
-        For severe chemical exposure, chest pain, or trouble breathing, call <strong>911</strong> — do not drive yourself.
+        For severe chemical exposure, chest pain, or trouble breathing, call <strong>911</strong>. Do not drive yourself.
       </p>
       <Tabs variant="section" value={area} onValueChange={setArea}>
         <TabList scrollable aria-label="Hospitals by area">
@@ -159,7 +159,7 @@ function ChemicalIndexSection({ sdsList, sdsQuery, setSdsQuery }) {
             </div>
             {item.sdsUrl
               ? <ProductDocumentLink product={item} type="sds" url={item.sdsUrl} className={buttonStyles({ density: 'comfortable', className: 'min-h-12 shrink-0 no-underline' })}>SDS</ProductDocumentLink>
-              : <span className="text-14 text-zinc-500 shrink-0">No SDS link — use truck binder</span>}
+              : <span className="text-14 text-zinc-500 shrink-0">No SDS link. Use truck binder</span>}
           </div>
         ))}
         {!filteredSds.length && <p className="m-0 py-2 text-14 text-zinc-500">No matching products cached yet.</p>}

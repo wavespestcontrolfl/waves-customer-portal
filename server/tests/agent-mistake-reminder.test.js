@@ -14,6 +14,8 @@ test('a message Adam typed gets the reminder, through the hook in the settings',
   expect(status).toBe(0);
   expect(stdout).toContain('Mistake: <kind>');
   expect(stdout).toContain('no quote, name, amount, link');
+  expect(stdout).toContain('do we still do this');
+  expect(stdout).toContain('count live records');
 });
 
 test.each([

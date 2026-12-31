@@ -71,7 +71,7 @@ export function KpiTile({ label, value, sub, alert, chart, metricKey, historyKey
   const subText = lowConfidence ? (
     <>
       {sub}
-      {sub ? " · " : ""}n={n} — low sample
+      {sub ? " · " : ""}n={n}, low sample
     </>
   ) : sub;
   // The store's target/direction override the JSX chart's (the JSX values are

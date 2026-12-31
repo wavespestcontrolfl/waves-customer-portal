@@ -4,7 +4,7 @@ import { ProductPhotoById } from "../../components/ProductPhoto";
 import { useEffect, useRef, useState } from "react";
 import { Camera, Minus, Plus } from "lucide-react";
 import { PhotoTray, useDraftPhotos } from "../../components/admin/StaffChat";
-import { ActionFeedback, Button, Card, Field, Input, Radio, SearchInput, cn } from "../../components/ui";
+import { ActionFeedback, Button, Card, Field, Input, SearchInput, SwitchRow, cn } from "../../components/ui";
 import { useSendAsk } from "../../hooks/useSendAsk";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { readStock } from "../../lib/dry-ounces";
@@ -102,12 +102,9 @@ const MAX_PHOTOS = 4;
 
 function KindPicker({ value, onChange, disabled }) {
   return (
-    <div role="radiogroup" aria-label="Product or equipment" className="flex gap-6">
+    <div role="group" aria-label="Product or equipment">
       {KINDS.map(([kind, label]) => (
-        <label key={kind} className="flex min-h-11 items-center gap-2">
-          <Radio name="item-ask-kind" value={kind} checked={value === kind} disabled={disabled} onChange={() => onChange(kind)} />
-          {label}
-        </label>
+        <SwitchRow key={kind} label={label} checked={value === kind} disabled={disabled} onChange={() => onChange(kind)} />
       ))}
     </div>
   );
@@ -137,12 +134,9 @@ export function OfficeFields({ value, onChange, disabled }) {
   const set = (key, next) => onChange({ ...value, [key]: next });
   return (
     <>
-      <div role="radiogroup" aria-label="To buy or deciding" className="flex gap-6">
+      <div role="group" aria-label="To buy or deciding">
         {[[false, "To buy"], [true, "Deciding"]].map(([deciding, label]) => (
-          <label key={label} className="flex min-h-11 items-center gap-2">
-            <Radio name="item-ask-deciding" checked={value.deciding === deciding} disabled={disabled} onChange={() => set("deciding", deciding)} />
-            {label}
-          </label>
+          <SwitchRow key={label} label={label} checked={value.deciding === deciding} disabled={disabled} onChange={() => set("deciding", deciding)} />
         ))}
       </div>
       <Field label="Price each ($)"><Input inputMode="decimal" maxLength={12} value={value.price} disabled={disabled} onChange={(e) => set("price", e.target.value)} /></Field>

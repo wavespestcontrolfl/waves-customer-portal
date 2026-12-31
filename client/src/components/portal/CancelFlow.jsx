@@ -11,6 +11,7 @@ import { formatETDateOnly } from '../../lib/timezone';
 import { COLORS as B, FONTS } from '../../theme-brand';
 import { WAVES_PHONE_DISPLAY, NOTES_BOX_HEIGHT } from '../../theme-customer';
 import { showCustomerAlert } from '../brand/CustomerDialogHost';
+import { GoldSwitchRow } from './GoldSwitch';
 import MovingEntry from './MovingEntry';
 
 // =========================================================================
@@ -85,7 +86,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
   // The whole-account family list from the first preview: the scope picker
   // keeps showing every family even after a partial preview narrows `impact`.
   const [families, setFamilies] = useState([]);
-  // Partial scope: the family keys the customer UNchecked. Empty = whole
+  // Partial scope: the family keys the customer turned off. Empty = whole
   // account (the default); families only go to the server when partial.
   const [excluded, setExcluded] = useState([]);
   const [reason, setReason] = useState('');
@@ -152,7 +153,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
 
   const toggleFamily = async (key) => {
     const next = excluded.includes(key) ? excluded.filter((k) => k !== key) : [...excluded, key];
-    // Unchecking everything is "whole account" again, not "nothing".
+    // Turning everything off is "whole account" again, not "nothing".
     const normalized = next.length >= families.length ? [] : next;
     setExcluded(normalized);
     // A results reason only fits a service that is still being cancelled.
@@ -310,7 +311,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
     width: '100%', marginTop: 10, padding: '12px 14px', borderRadius: 8, fontSize: 16,
     border: '1px solid #D8D0C0', fontFamily: FONTS.body, boxSizing: 'border-box',
   };
-  const checkRow = { display: 'flex', alignItems: 'flex-start', gap: 10, marginTop: 10, fontSize: 14, color: B.grayDark, lineHeight: 1.45, cursor: 'pointer' };
+  const switchRow = { marginTop: 4, fontSize: 14, color: B.grayDark, lineHeight: 1.45 };
   const backButton = (to) => (
     <button type="button" onClick={() => setStage(to)} className="waves-focus-ring" style={backLink}>Back</button>
   );
@@ -435,15 +436,12 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
         {families.length > 1 && (
           <fieldset style={{ border: 'none', margin: '12px 0 0', padding: 0 }}>
             <legend style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy, padding: 0 }}>What to cancel</legend>
-            <div style={{ fontSize: 14, color: muted, marginTop: 2 }}>Uncheck any service you want to keep.</div>
+            <div style={{ fontSize: 14, color: muted, marginTop: 2 }}>Turn off any service you want to keep.</div>
             {families.map((f) => (
-              <label key={f.key} style={checkRow}>
-                <input type="checkbox" checked={!excluded.includes(f.key)} onChange={() => toggleFamily(f.key)} className="waves-focus-ring" style={{ width: 18, height: 18, marginTop: 1 }} />
-                <span>
-                  {f.label}
-                  {f.upcomingVisits != null && <span style={{ color: muted }}> · {f.upcomingVisits} upcoming visit{f.upcomingVisits === 1 ? '' : 's'}{f.nextVisitDate ? `, next ${fmtDate(f.nextVisitDate)}` : ''}</span>}
-                </span>
-              </label>
+              <GoldSwitchRow key={f.key} on={!excluded.includes(f.key)} onChange={() => toggleFamily(f.key)} style={switchRow}>
+                {f.label}
+                {f.upcomingVisits != null && <span style={{ color: muted, display: 'block' }}> {f.upcomingVisits} upcoming visit{f.upcomingVisits === 1 ? '' : 's'}{f.nextVisitDate ? `, next ${fmtDate(f.nextVisitDate)}` : ''}</span>}
+              </GoldSwitchRow>
             ))}
           </fieldset>
         )}
@@ -486,10 +484,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
           </>
         )}
         {reason === 'service_experience' && (
-          <label style={checkRow}>
-            <input type="checkbox" checked={safetyComplaint} onChange={(e) => setSafetyComplaint(e.target.checked)} className="waves-focus-ring" style={{ width: 18, height: 18, marginTop: 1 }} />
-            <span>This was about safety, health or damage</span>
-          </label>
+          <GoldSwitchRow on={safetyComplaint} onChange={() => setSafetyComplaint(!safetyComplaint)} style={switchRow}>This was about safety, health or damage</GoldSwitchRow>
         )}
         <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Anything else you'd like us to know?" aria-label="Cancellation details" rows={2} className="waves-focus-ring" style={{ ...field, minHeight: NOTES_BOX_HEIGHT, resize: 'vertical' }} />
         <div style={pairRow}>

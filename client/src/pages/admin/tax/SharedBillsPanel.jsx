@@ -7,7 +7,7 @@ import {
   Button,
   Card,
   CardBody,
-  Checkbox,
+  Switch,
   Field,
   Input,
   Select,
@@ -20,6 +20,7 @@ import {
 } from "../../../components/ui";
 import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
 import { etParts } from "../../../lib/timezone";
+import { requestReason } from "../../../lib/requestReason";
 
 // Shared bills + home office. A shared bill is a
 // payee that is part business (a phone plan with business lines, home
@@ -46,7 +47,7 @@ function adminFetch(path, options = {}) {
       } catch {
         /* non-JSON error body */
       }
-      throw new Error(detail || `HTTP ${r.status}`);
+      throw new Error(requestReason(detail, r.status, options.method));
     }
     return r.json();
   });
@@ -156,8 +157,7 @@ function BillsTable({ bills, categories, busy, onChange, onDelete }) {
               </Select>
             </TD>
             <TD data-label="On">
-              <Checkbox
-                role="switch"
+              <Switch
                 aria-label={`Enable ${b.label}`}
                 checked={!!b.enabled}
                 disabled={busy}

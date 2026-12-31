@@ -81,6 +81,7 @@ import { WavesFace } from "../WavesIcons";
 import useAskDraftHold from "../../hooks/useAskDraftHold";
 import useAskAttachments from "../../hooks/useAskAttachments";
 import useAskText from "../../hooks/useAskText";
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Thread id the operator dismissed with "New chat" — a reload must not
@@ -163,7 +164,7 @@ function adminFetch(path, { onWords, ...options } = {}) {
     const r = streamed ? { ok: streamed.status < 400, status: streamed.status, json: async () => streamed.body } : http;
     if (!r.ok) {
       const body = await r.json().catch(() => ({}));
-      const err = new Error(body.message || body.error || `HTTP ${r.status}`);
+      const err = new Error(requestReason(body.message || body.error, r.status, options.method));
       err.status = r.status;
       err.details = body; // the parsed error body (a flagged query error carries threadRolledOver)
       throw err;
@@ -357,7 +358,7 @@ function renderMarkdown(text, onNavigate, canCall) {
 // ─── MAIN COMPONENT ─────────────────────────────────────────────
 // `askDraft`: the unsent question carried across pages (useAskText). Photos stay with their page.
 const SavedTasks = ({ tasks, onOpen }) => <div style={{ marginBottom: 12 }}>
-  <div style={{ fontSize: 14, marginBottom: 8 }}>Saved requests — clearing a chat does not cancel actions</div>
+  <div style={{ fontSize: 14, marginBottom: 8 }}>Saved requests. Clearing a chat does not cancel actions</div>
   {tasks.map(task => <button key={task.id} type="button" onClick={() => onOpen(task.id)}
     style={{ display: 'block', width: '100%', minHeight: 44, padding: 8, textAlign: 'left', fontSize: 14 }}>
     {task.target?.target?.label || 'Platform request'} · {task.state.replaceAll('_', ' ')}

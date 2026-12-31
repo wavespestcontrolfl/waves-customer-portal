@@ -2104,5 +2104,6 @@ module.exports = {
   cancelCallFollowUpsForParentCancel,
   applyCallFollowUpFilter,
   applyCallFollowUpCancelFilter,
+  PACKAGE_FOLLOWUP_SOURCE_ACTION,
   DEFAULT_FOLLOW_UP_INTERVAL_DAYS,
 };

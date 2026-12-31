@@ -10,6 +10,7 @@
  * Self-skips without DATABASE_URL (run after `knex migrate:latest`).
  */
 const { randomUUID } = require('node:crypto');
+const { testPhone } = require('./helpers/test-phone');
 const cryptoLib = require('crypto');
 const express = require('express');
 
@@ -114,7 +115,7 @@ describeOrSkip('automation hard bounce: resend to the other spelling the call se
     const id = randomUUID();
     await db('customers').insert({
       id, first_name: 'Jon', last_name: 'Doe', email, active: true, pipeline_stage: 'new_lead',
-      phone: `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`,
+      phone: testPhone(),
     });
     created.customers.push(id);
     return id;

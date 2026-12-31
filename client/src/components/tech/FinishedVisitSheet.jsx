@@ -16,7 +16,7 @@ export default function FinishedVisitSheet({ hold, request, onClose, onDone }) {
   return (
     <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} onDismiss={close}>
       <SheetHeader titleId={titleId} title="Visit complete" service={service} visit={null} done onClose={close} />
-      <SavedView stay doneLabel="Done" service={service} response={result} onCompleted={onDone}>
+      <SavedView opened doneLabel="Done" service={service} response={result} onCompleted={onDone}>
         <SentSummary result={result} base={`/admin/dispatch/${hold.serviceId}`} request={request} followupBooking={hold.followupBooking === true} />
         {!result?.completionSmsStatus && <CustomerTextResult outcome={result?.customerText} />}
         <CollectPayment result={result} service={service} onPaymentOpen={setPaying} />

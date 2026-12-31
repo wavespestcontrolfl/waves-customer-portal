@@ -5,6 +5,8 @@
  * specific_service / service_bucket identically — otherwise /admin/ads
  * service-line ROI buckets phone leads differently from web leads.
  */
+const { primaryServiceInterest } = require('./lead-service-interest');
+
 // 'palmetto bugs' is the everyday SWFL word for roaches — a bare
 // includes('palm') would bucket those pest leads under tree_shrub /
 // palm_injection. Negative lookahead keeps palm/palms/palm tree matching
@@ -56,12 +58,16 @@ function roachAddOnMarkerPattern() {
   return new RegExp(`\\s*\\+\\s*(?:${escaped.join('|')})`, 'g');
 }
 
+// What a request that names no particular job is, when it is not for pest. Without these it counted as quarterly pest.
+const LINE_SERVICES = { lawn: 'lawn_program', termite: 'termite_other', rodent: 'rodent_control' };
+
 function inferSpecificService(interest) {
   const t = (interest || '').toLowerCase().replace(roachAddOnMarkerPattern(), '');
-  if (t.includes('rodent exclusion') || t.includes('rat exclusion')) return 'rodent_exclusion';
+  if (/(rodent|rat) exclusion/.test(t)) return 'rodent_exclusion';
   if (t.includes('bed bug')) return 'bed_bug';
   if (t.includes('termite trench')) return 'termite_trenching';
   if (t.includes('termite bait')) return 'termite_bait_station';
+  if (/termite.*bond|bond.*termite/.test(t)) return 'termite_bond';
   if (t.includes('bora')) return 'bora_care';
   // Mosquito MISTING SYSTEM (install + on-site design visit) is a distinct,
   // high-ticket lead identity from the recurring barrier program
@@ -71,9 +77,9 @@ function inferSpecificService(interest) {
   // mosquito_misting_system).
   if (t.includes('misting')) return 'mosquito_misting';
   if (t.includes('mosquito')) return 'mosquito_program';
-  if (t.includes('flea') || t.includes('tick')) return 'flea_tick';
-  if (t.includes('cockroach') || t.includes('roach')) return 'cockroach';
-  if (t.includes('wasp') || t.includes('bee')) return 'wasp_bee';
+  if (/flea|tick/.test(t)) return 'flea_tick';
+  if (t.includes('roach')) return 'cockroach';
+  if (/wasp|bee/.test(t)) return 'wasp_bee';
   if (t.includes('lawn plug')) return 'lawn_plugging';
   // 'Lawn Pest Control' (the one-time turf-pest knockdown) must not fall
   // through to quarterly_pest — it's a lawn-line one-time product.
@@ -84,13 +90,14 @@ function inferSpecificService(interest) {
   // this case 'Palm Injections' fell through to quarterly_pest.
   if (PALM_NOT_PALMETTO_RE.test(t)) return 'palm_injection';
   if (/tree|shrub/.test(t)) return 'tree_shrub_spray';
-  if (t.includes('one-time') || t.includes('one time')) return 'one_time_pest';
-  return 'quarterly_pest';
+  if (/one[- ]time/.test(t)) return 'one_time_pest';
+  // A request for two services ('Quarterly Pest Control Service + Lawn Care Service') is the first one.
+  return LINE_SERVICES[inferServiceLine(primaryServiceInterest(interest))] || 'quarterly_pest';
 }
 
 function inferServiceBucket(interest) {
   const specific = inferSpecificService(interest);
-  const recurring = ['mosquito_program', 'termite_bait_station', 'rodent_bait_station', 'quarterly_pest'];
+  const recurring = ['mosquito_program', 'termite_bait_station', 'rodent_bait_station', 'quarterly_pest', 'termite_bond', ...Object.values(LINE_SERVICES)];
   const highTicket = ['rodent_exclusion', 'bed_bug', 'termite_trenching', 'bora_care', 'palm_injection', 'mosquito_misting'];
   const lawnSeasonal = ['lawn_plugging', 'lawn_question', 'tree_shrub_spray'];
   if (recurring.includes(specific)) return 'recurring';
@@ -99,4 +106,20 @@ function inferServiceBucket(interest) {
   return 'one_time_entry';
 }
 
-module.exports = { inferServiceLine, inferSpecificService, inferServiceBucket };
+/**
+ * What a stored ad lead asked for, for a report. Rows written before 2026-12-29 say quarterly pest for termite bonds,
+ * lawn care and leads that named no service, so that one value is worked out again from the lead's own request.
+ * `interest` is the lead's service_interest, or undefined when the row has no lead to ask.
+ */
+function reportedService(row, interest) {
+  if (row.specific_service !== 'quarterly_pest') {
+    return { service: row.specific_service || row.service_line || 'unknown', bucket: row.service_bucket || 'unknown' };
+  }
+  const asked = String(interest ?? '').trim();
+  if (asked) return { service: inferSpecificService(asked), bucket: inferServiceBucket(asked) };
+  if (LINE_SERVICES[row.service_line]) return { service: LINE_SERVICES[row.service_line], bucket: row.service_bucket || 'unknown' };
+  if (interest !== undefined) return { service: 'unknown', bucket: 'unknown' };
+  return { service: 'quarterly_pest', bucket: row.service_bucket || 'unknown' };
+}
+
+module.exports = { inferServiceLine, inferSpecificService, inferServiceBucket, reportedService };

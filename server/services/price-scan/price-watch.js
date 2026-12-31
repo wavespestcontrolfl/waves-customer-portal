@@ -164,24 +164,46 @@ function endingSoon(quotes, lines, { bought, today, soon }) {
     .filter((line) => line.quoteEndsSoon);
 }
 
+// What SiteOne charged or showed last for a quoted item: its newest invoice, else its newer signed-in price.
+function lastSeen(sheet, { line, item }) {
+  const paid = item?.latest && sameUnit(item.uom, sheet.uom) && item.latest.on >= sheet.on ? { ...item.latest, billed: true } : null;
+  const shown = line?.quote && !line.byRequest && line.price ? { price: line.price, on: line.readOn, billed: false } : null;
+  return paid && !(shown?.on > paid.on) ? paid : shown;
+}
+
+/** Quoted items SiteOne sells us above the rep's price, whether or not we bought them, the biggest rise first. The last price
+ * seen stands at any age: a read that found none, or no read at all, does not say the quote is held again. */
+function brokenQuotes(quotes, lines, { bought, today }) {
+  const lineOf = new Map(lines.map((line) => [line.itemNumber, line]));
+  return [...quotes.values()].flatMap((row) => {
+    const sheet = quoteOf(row, today);
+    if (!sheet) return [];
+    const item = bought(row);
+    const seen = lastSeen(sheet, { line: lineOf.get(row.item_number), item });
+    const over = seen && above(seen.price, seen.on, sheet);
+    return over ? [{ itemNumber: row.item_number, name: item?.name || row.title, quote: sheet, ...seen, over, boughtInYear: item?.boughtInYear || 0 }] : [];
+  }).sort((a, b) => b.over / b.quote.price - a.over / a.quote.price);
+}
+
 /** What went up, and which quoted prices end soon. Items we buy come first, by what the rise costs in a year. */
 async function runPriceWatch({ conn = dbModule, now = new Date(), items: loaded } = {}) {
   const today = etDateString(now);
   const [{ items }, account, quotes, numbers] = await Promise.all([
-    loaded ? { items: loaded } : loadItems({ conn, now, eachSize: true }), newestByItem(conn, 'account', today), newestByItem(conn, 'quote', today), siteOneItemNumbers(conn),
+    loaded ? { items: loaded } : loadItems({ conn, now, eachSize: true }), newestByItem(conn, 'account', today, { answered: true }), newestByItem(conn, 'quote', today), siteOneItemNumbers(conn),
   ]);
   const bought = boughtFinder(items, numbers);
   const oldest = etDateString(addETDays(now, -READING_MAX_AGE_DAYS));
   const soon = etDateString(addETDays(now, ENDING_SOON_DAYS));
-  const priced = [...account.values()].filter((reading) => reading.price > 0 && reading.read_on >= oldest)
-    .map((reading) => ({ reading, item: bought(reading) }));
-  const lines = priced.map(({ reading, item }) => watchLine(reading, { item, quote: quoteOf(quotes.get(reading.item_number), today), today, soon }));
+  const answers = [...account.values()].filter((reading) => reading.price > 0).map((reading) => ({ reading, item: bought(reading) }));
+  const toLine = ({ reading, item }) => watchLine(reading, { item, quote: quoteOf(quotes.get(reading.item_number), today), today, soon });
+  const priced = answers.filter(({ reading }) => reading.read_on >= oldest);
+  const lines = priced.map(toLine);
   const seen = new Set(priced.filter(({ reading, item }) => item && sameUnit(item.uom, reading.uom)).map(({ item }) => item));
   const wentUp = lines.filter((line) => line.up.quote || line.up.first || line.up.last)
     .sort((a, b) => b.yearlyCost - a.yearlyCost || a.name.localeCompare(b.name));
   return {
     readOn: lines.reduce((newest, line) => (line.readOn > newest ? line.readOn : newest), '') || null,
-    read: lines.length, lines, wentUp, endingSoon: endingSoon(quotes, lines, { bought, today, soon }),
+    read: lines.length, lines, wentUp, broken: brokenQuotes(quotes, answers.map(toLine), { bought, today }), endingSoon: endingSoon(quotes, lines, { bought, today, soon }),
     notRead: items.filter((item) => !seen.has(item)).map((item) => item.name), // bought, but with no price of SiteOne's to compare
   };
 }

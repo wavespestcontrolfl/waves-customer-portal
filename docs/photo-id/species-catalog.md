@@ -287,7 +287,9 @@ when it is not the entry's own), `author`, `license` (a key of `LICENSES` in
 `services/species-library-photos.js`), `source` page, `width`, `height`. Each has two
 files: `<id>.webp` (at most 900 px) and `<id>-sm.webp` (168 px square). The
 first record for a slug is the list picture. Confirm the license on the source
-page. `pest-id-photos.test.js` fails a picture without full credit.
+page. `pest-id-photos.test.js` fails a picture without full credit. A `slug`
+with no entry is allowed only for a name on the lawn sheet's products
+(`ENTRIES` in `services/lawn-target-photos.js`); the Pest ID list never shows it.
 
 An AI picture (owner 2026-12-26) is only for an entry with no free photo, one
 whose only free photo shows another plant (owner 2026-12-28), or one whose free

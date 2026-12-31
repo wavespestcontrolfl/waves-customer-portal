@@ -13,7 +13,7 @@ import { ProductWarning } from '../ProductWarnings';
 import { createPortal } from 'react-dom';
 import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-tips';
 import { UNIT_CHOICES } from '../../lib/fast-complete-products';
-import { elapsedSince } from '../../lib/on-site-time';
+import { timeOnSiteText } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
 import { blockText } from '../../lib/bait-blocks';
 import { methodsForProduct, normalizeApplicationMethod } from '@application-method';
@@ -30,7 +30,7 @@ import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import TapBar, { TapTools } from './TapBar';
 import FastCompleteProductPicker from './FastCompleteProductPicker';
 import { Plus } from 'lucide-react';
-import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
+import { UiSurface, ActionFeedback, Button, CloseButton, Field, Input, Select, Textarea, cn } from '../ui';
 import { CaptureReadingContext, HeaderMetaLines, NOT_READING, SheetEditedContext, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
@@ -38,6 +38,7 @@ import '../../styles/tech-workflow.css';
 import VisitReviewCode from './VisitReviewCode';
 import { usePaidByTap } from '../../lib/tap-paid-visits';
 import { finishedVisitNeeds } from '../../lib/finished-visit-needs';
+import { SheetDraftContext, useSheetDraft, useSheetDraftStatus } from '../../hooks/useSheetDraft';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -164,8 +165,13 @@ export function FastCompleteFrame({
   onKeepEditing,
   onDiscardAndClose,
   markDirty,
+  draft: draftOptions,
   children,
 }) {
+  const draft = useSheetDraft(draftOptions);
+  // The draft notes the sheet as it stood before the first tap or keystroke.
+  const touched = (handler) => (event) => { draft?.touch(); handler?.(event); };
+  const discard = () => { draft?.drop(); onDiscardAndClose(); };
   const portalClasses = useTechSurfacePortal();
   const reading = useState(NOT_READING);
   return createPortal(
@@ -182,9 +188,9 @@ export function FastCompleteFrame({
         aria-modal="true"
         aria-labelledby={titleId}
         className={cn('tech-visit-dialog', isMobile && 'tech-visit-dialog--fullscreen', dialogClassName)}
-        onInputCapture={onInputCapture}
-        onChangeCapture={onChangeCapture}
-        onClickCapture={onClickCapture}
+        onInputCapture={touched(onInputCapture)}
+        onChangeCapture={touched(onChangeCapture)}
+        onClickCapture={touched(onClickCapture)}
         {...hiddenProps}
       >
         {confirmingDiscard && (
@@ -197,14 +203,16 @@ export function FastCompleteFrame({
             <p className="tech-visit-muted" style={{ marginBottom: 8 }}>Your entered notes, photos, or product amounts will be lost if you close now.</p>
             <div className="tech-visit-tile-grid tech-visit-tile-grid--2">
               <Button type="button" variant="ghost" className="tech-visit-action" onClick={onKeepEditing}>Keep editing</Button>
-              <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary" onClick={onDiscardAndClose}>Discard &amp; close</Button>
+              <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary" onClick={discard}>Discard &amp; close</Button>
             </div>
           </div>
         )}
         <div style={{ display: 'contents' }} {...(confirmingDiscard ? { 'aria-hidden': true, inert: '' } : {})}>
           <SheetEditedContext.Provider value={markDirty}>
             <CaptureReadingContext.Provider value={reading}>
-              <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
+              <VisitDetailsContext.Provider value={details}>
+                <SheetDraftContext.Provider value={draft}>{children}</SheetDraftContext.Provider>
+              </VisitDetailsContext.Provider>
             </CaptureReadingContext.Provider>
           </SheetEditedContext.Provider>
         </div>
@@ -246,7 +254,7 @@ export function useFastCompleteCloseGuard({ blocked = false, skipConfirm = false
   }, []);
 
   const markSelectionClick = useCallback((event) => {
-    const btn = event?.target?.closest?.('button[aria-pressed], button[role="radio"], button.tech-product-remove');
+    const btn = event?.target?.closest?.('button[aria-pressed], button[role="radio"], button[role="switch"], button.tech-product-remove');
     if (btn) dirtyRef.current = true;
   }, []);
 
@@ -356,9 +364,25 @@ export function VisitBody({ service, ctx, children, contact, showFieldContact = 
           <SheetAccessCodes service={service} />
         </>
       )}
+      <SheetDraftLine />
       {children}
     </div>
   );
+}
+
+/** One line saying the sheet's draft is kept, or came back. `testId`: the lawn sheet's own. */
+export function DraftStatusNote({ restored, saved, testId = 'sheet-draft-status' }) {
+  if (!restored && !saved) return null;
+  return (
+    <div role="status" data-testid={testId} className="tech-visit-muted" style={{ fontSize: 14, marginTop: 4 }}>
+      {saved ? 'Draft saved on this device' : 'Draft restored'}
+    </div>
+  );
+}
+
+function SheetDraftLine() {
+  const status = useSheetDraftStatus();
+  return <DraftStatusNote restored={status === 'restored'} saved={status === 'saved'} />;
 }
 
 /** Every service's sheet has the one title (owner 2026-12-27); `title` is for a sheet that is not a service visit. No `service`: the
@@ -368,13 +392,13 @@ export function SheetHeader({ titleId, title, service, visit, contact, done, loc
   const contactLinks = contactLinksOf(resolveHeaderContact(contact, service), keepsClassicCompleteSheet(service));
   return (
     <header className={cn('tech-visit-header tech-visit-header--centered', compact && 'tech-visit-header--compact')}>
-      <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
-      <h2 id={titleId} className="tech-visit-title">{title || (done ? 'Service complete' : 'Complete service')}</h2>
       <div className="tech-visit-header-actions">
         {!done && fullFormOffered && (
           <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={locked || dictationPending}>Full form</Button>
         )}
       </div>
+      <h2 id={titleId} className="tech-visit-title">{title || (done ? 'Service complete' : 'Complete service')}</h2>
+      <CloseButton className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} />
       {service && (compact ? (
         done && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
       ) : (
@@ -439,26 +463,36 @@ function FinishedScreen({ service, notice, response, onCompleted, reviewCode = t
   );
 }
 
-// `stay`: opened on purpose, so it waits to be closed. `collects` and `followupBooking`: what this sheet offers here.
-export function SavedView({ stay = false, collects = true, followupBooking = false, ...view }) {
+// `left`: the payment screen was closed on a bill whose link the customer has. `leave` says so.
+export const BillLeftContext = React.createContext({ left: false, leave: () => {} });
+
+// `opened`: opened on purpose, so it waits for its bill. `stay`: something else is still running. `collects` and
+// `followupBooking`: what this sheet offers here.
+export function SavedView({ stay = false, opened = false, collects = true, followupBooking = false, ...view }) {
   usePaidByTap(view.service?.id); // a tap can land while this is open, and then the review code is left to do
-  const leaving = !stay && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects, followupBooking });
+  const [left, setLeft] = useState(false);
+  const bill = useMemo(() => ({ left, leave: () => setLeft(true) }), [left]);
+  const asks = collects && !left && view.service?.completionInvoiceAlreadySent !== true;
+  const waits = stay || (opened && !left);
+  const leaving = !waits && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects: asks, followupBooking });
   useStraightToNext(leaving, view);
-  if (leaving) return <div hidden data-testid="fast-complete-sent">{view.children}</div>;
-  return <FinishedScreen {...view} />;
+  return (
+    <BillLeftContext.Provider value={bill}>
+      {leaving ? <div hidden data-testid="fast-complete-sent">{view.children}</div> : <FinishedScreen {...view} />}
+    </BillLeftContext.Provider>
+  );
 }
 
 // "Time on-site", as the full form's Complete service page shows it: a small
-// label over the live elapsed time since check-in (h:mm:ss), ticking every
-// second. The page shows the card only when the visit has a check-in time, and so
+// label over the time since check-in, in hours and minutes. The page shows the card only when the visit has a check-in time, and so
 // does this: no check-in time, no card. `onSiteAt` is that time (the on-site
 // status-log entry, else checkInTime; see lib/on-site-time.js), passed by Dispatch.
 // Shared by the lawn sheet and (with the Wrap-up) the Tree & Shrub sheet.
 export function TimeOnSite({ since }) {
-  const [elapsed, setElapsed] = useState(() => elapsedSince(since));
+  const [elapsed, setElapsed] = useState(() => timeOnSiteText(since));
   useEffect(() => {
-    setElapsed(elapsedSince(since));
-    const iv = setInterval(() => setElapsed(elapsedSince(since)), 1000);
+    setElapsed(timeOnSiteText(since));
+    const iv = setInterval(() => setElapsed(timeOnSiteText(since)), 5000);
     return () => clearInterval(iv);
   }, [since]);
   if (!since) return null;
@@ -472,7 +506,7 @@ export function TimeOnSite({ since }) {
 
 // One tile — a real button, aria-pressed, 44px min touch target via the
 // shared Button component's `touch` density.
-export function Chip({ label, pressed, onClick, className, disabled }) {
+export function Chip({ label, productId, pressed, onClick, className, disabled }) {
   return (
     <Button
       type="button"
@@ -482,6 +516,7 @@ export function Chip({ label, pressed, onClick, className, disabled }) {
       onClick={onClick}
       disabled={disabled}
     >
+      {productId && <ProductPhotoById productId={productId} size={40} />}
       {label}
     </Button>
   );
@@ -549,10 +584,10 @@ function SuggestedDoseChip({ suggestedDose, value, amountUnit, disabled, onPick 
 // "How much?" and its unit chips: the amount a row records, in the units its
 // measure allows (lib/fast-complete-products.js: never mL).
 // `oneUnit`: the product's one unit is named, with no other to pick.
-export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false, suggestedDose = null, oneUnit = false }) {
+export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts = false, suggestedDose = null, oneUnit = false, label = 'How much?' }) {
   return (
-    <div>
-      <label htmlFor={id} className="tech-product-editor-label">How much?</label>
+    <div className={oneUnit ? 'tech-one-amount' : undefined}>
+      <label htmlFor={id} className="tech-product-editor-label">{label}</label>
       <div className="tech-product-editor-amount">
         <Input
           ref={inputRef}
@@ -715,14 +750,14 @@ export function methodChoicesOf(data) {
 // under "How" and the rest in a "More methods" select; `layout="select"` (the
 // lawn sheet, owner 2026-10-05) is one dropdown with every method, the common
 // ones first. `footnote` is the sheet's own line under the control, if any.
-export function MethodSection({ row, methods, locked, onChange, footnote = null, layout = 'chips' }) {
+export function MethodSection({ row, methods, locked, onChange, footnote = null, layout = 'chips', label = 'How' }) {
   const methodId = useId();
   if (layout === 'select') {
     const ordered = [...methods.filter((choice) => choice.common), ...methods.filter((choice) => !choice.common)];
     const known = ordered.some((choice) => choice.value === row.method);
     return (
       <div className="tech-visit-amount-row tech-visit-method-row">
-        <label htmlFor={methodId} className="tech-visit-amount-label">How</label>
+        <label htmlFor={methodId} className="tech-visit-amount-label">{label}</label>
         <Select
           id={methodId}
           aria-label={`Method for ${row.name}`}
@@ -772,7 +807,7 @@ export function MethodSection({ row, methods, locked, onChange, footnote = null,
 // sheet decides its own detail text, the states that dim or mark the tile and
 // its aria attributes (`ariaProps`: pressed for a toggle, expanded for a tile
 // that opens an editor). `planned`: its gallons are the plan's, not tapped yet.
-export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, planned = false, ariaProps, disabled, onClick }) {
+export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, planned = false, pictureSize = 40, ariaProps, disabled, onClick }) {
   return (
     <Button
       ref={tileRef}
@@ -791,7 +826,7 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
       {/* Two lines on the tile (the amount never wraps apart from its unit);
           one name for assistive tech: "Taurus SC — 4 fl oz". */}
       {/* `pictures`: the products behind a line that is not one itself, such as a mix. */}
-      <span className="flex gap-1 empty:hidden">{(row.pictures || [row.productId]).map((id) => <ProductPhotoById key={id} productId={id} size={40} />)}</span>
+      <span className="flex gap-1 empty:hidden">{(row.pictures || [row.productId]).map((id) => <ProductPhotoById key={id} productId={id} size={pictureSize} />)}</span>
       <span className="tech-visit-product-name">{row.name}</span>
       <span className="sr-only"> — </span>
       <span className="tech-visit-product-amount">{detail}</span>

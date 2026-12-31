@@ -484,16 +484,16 @@ const GRASS_TYPE_ALIASES = {
   zoysia: ['C2', 'ZOYSIA', 'zoysia'],
   bahia: ['D', 'BAHIA', 'bahia'],
 };
-// One lawn price lane (owner 2026-11-26, "make these one type of grass"; new quotes only). A new bermuda or zoysia lawn plan reads
+// One lawn price lane (owner 2026-11-26, "make these one type of grass", bahia added 2026-12-30; new quotes only). A new bermuda, zoysia or bahia plan reads
 // the `priceTrack` rows of the market table below instead of its own, and a new one-time lawn treatment anchors on those rows for
 // every grass (ONE_TIME.lawn.newRule). The grass stays a real input everywhere else: the program and its products, the cost
-// floor, the cost-plus list, the Bermuda add-ons, the bahia review and the track a line reports. A quote saved before the rule
-// (legacyLawnOneLane stamp) reads its own grass's rows, as it was sold, so the bermuda and zoysia rows below still price those.
-// Bahia plans keep their own rows (they park for review under GATE_LAWN_V13). CODE, not a Setting: no pricing_config row reaches
+// floor, the cost-plus list, the Bermuda add-ons and the track a line reports. A quote saved before the rule
+// (legacyLawnOneLane stamp) reads its own grass's rows, as it was sold, so the other rows below still price those.
+// A new bahia plan needs no review (owner 2026-12-30). CODE, not a Setting: no pricing_config row reaches
 // it. (Not frozen: db-bridge snapshots and restores every export of this module in place.)
 const LAWN_ONE_LANE = {
   priceTrack: 'st_augustine',
-  recurringTracks: ['bermuda', 'zoysia'],
+  recurringTracks: ['bermuda', 'zoysia', 'bahia'],
 };
 
 // Bracket tables: [sqft, 6-app, 9-app, 12-app] (basic/4x column removed —
@@ -714,10 +714,13 @@ const TREE_SHRUB = {
     standard:  { label: '6x applications/yr', frequency: 6, monthlyFloor: r(35) },
     // Off new quotes (owner 2026-12-24); hidden the same way as light. Lawn's 9x is a separate table and stays sold.
     enhanced:  { label: '9x applications/yr', frequency: 9, monthlyFloor: r(48), hidden: true },
-    // 4 visits a year, sold by the office only (owner 2026-12-22). Its own key,
+    // 4 visits a year, sold beside 6x (owner 2026-12-22, 2026-12-29). Its own key,
     // not a revival of `light`: it carries the full product budget (no
-    // lightFactor). officeOnly: staff quoting accepts it, and every public,
-    // phone and AI surface keeps refusing it because it stays hidden.
+    // lightFactor). officeOnly: only the staff estimate tool, office or technician,
+    // may ask for it as the picked plan, and a customer adding shrubs in their own
+    // portal (owner 2026-12-30, customer-pricing-ai.js variantsForService). Every
+    // other public, phone and AI surface keeps refusing that, because it stays
+    // hidden; their quotes save it beside 6x (new-tree-shrub-offer.js).
     four_x:    { label: '4x applications/yr', frequency: 4, monthlyFloor: r(22), hidden: true, officeOnly: true },
   },
   defaultTier: 'standard',
@@ -2530,6 +2533,19 @@ const SPECIALTY = {
 };
 
 // ============================================================
+// POWDERPOST BEETLE TREATMENT (owner 2026-12-28)
+// CODE constants, not Settings: an edit must never move the price on a quote already sent. Bare wood is not here, it
+// is priced as Bora-Care (powderpost-beetle.js).
+// ============================================================
+const POWDERPOST_BEETLE = {
+  heat: { onSiteMinutes: 600 }, // priced by BED_BUG.newPrices.heatBySqFt (owner 2026-12-28)
+  bareWoodAddOn: 100, // on top of the Bora-Care price
+  worthTreatingMultiple: 2, // furniture that costs less than this many times our price to replace is not worth treating
+  subcontractMarkup: 1.25,
+  furnitureOnSiteMinutes: 60,
+};
+
+// ============================================================
 // BED BUG SPECIALTY TREATMENT
 // ============================================================
 const BED_BUG = {
@@ -2542,6 +2558,19 @@ const BED_BUG = {
   maxRecurringDiscountPct: 0,
 
   allowedMethods: ['CHEMICAL', 'HEAT', 'HYBRID'],
+
+  // Owner 2026-12-28, new quotes only (bed-bug-prices.js). Code constants: a Settings edit never moves them.
+  newPrices: {
+    heatBySqFt: [
+      { maxSqFt: 200, price: 1295 },
+      { maxSqFt: 300, price: 1395 },
+      { maxSqFt: 400, price: 1495 },
+      { maxSqFt: 500, price: 1595 },
+      { maxSqFt: 600, price: 1695 },
+    ],
+    sprayWithHeat: 250,
+    chemicalFirstRoomMinimum: 549,
+  },
 
   severity: {
     light: { label: 'Light', visits: 2, multiplier: 1.00, quoteRequired: false },
@@ -2825,6 +2854,8 @@ const WAVEGUARD = {
     bed_bug_chemical: true,     // Legacy key; excluded with no flat credit
     bed_bug_heat: true,         // Legacy key; excluded with no flat credit
     bora_care: true,            // Excluded — no discount
+    powderpost_beetle: true,    // Excluded — no discount (heat and vendor work, same as bed bugs)
+    powderpost_beetle_furniture: true, // Its library row for furniture sent out; carries no engine_keys
     pre_slab_termiticide: true, // Excluded — no discount
     pre_slab_termidor: true,    // Excluded — no discount
     foam_recurring: true,       // Recurring spot-foam: standalone, no WaveGuard tier or bundle % discount (cadence multiplier is its only discount)
@@ -2944,7 +2975,7 @@ module.exports = {
   GRASS_TYPE_ALIASES, LAWN_ONE_LANE, LAWN_BRACKETS, SHADE_N_RATE, SHADE_RULES,
   TREE_SHRUB, COMMERCIAL_LAWN, COMMERCIAL_TREE_SHRUB, COMMERCIAL_PEST,
   COMMERCIAL_MOSQUITO, COMMERCIAL_TERMITE_BAIT, COMMERCIAL_RODENT_BAIT, PALM, MOSQUITO, MOSQUITO_MISTING, MOSQUITO_MISTING_CONVERSION_READY, mosquitoMistingPricingDefaults, TERMITE, RODENT,
-  ONE_TIME, AREA_ADDONS, areaAddOnConfig, isAreaAddOnCatalogKey, areaAddOnPricingDefaults, SPECIALTY, BED_BUG, WAVEGUARD, ACH_DISCOUNT,
+  ONE_TIME, AREA_ADDONS, areaAddOnConfig, isAreaAddOnCatalogKey, areaAddOnPricingDefaults, SPECIALTY, BED_BUG, POWDERPOST_BEETLE, WAVEGUARD, ACH_DISCOUNT,
   DEPOSIT, CARD_HOLD, INSPECTION_CREDIT,
   PROCESSING_ADJUSTMENT,
   ANNUAL_PREPAY_DISCOUNT_PCT,

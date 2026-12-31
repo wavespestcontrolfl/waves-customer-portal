@@ -95,7 +95,7 @@ Use for: "what's the protocol for quarterly pest?", "lawn care protocol for St. 
       type: 'object',
       properties: {
         service_type: { type: 'string', description: 'pest, lawn, mosquito, mosquito_misting (automatic misting system), termite, tree_shrub, rodent, palm_injection, cockroach, bed_bug, flea, bee_wasp, area_addon (one-time add-on treatment), field_nonchemical (work with no product), specialty_pest (pests with no service: powderpost beetles, bird mites, drain flies, pantry pests, scorpions), or assessment' },
-        lawn_track: { type: 'string', description: 'For lawn: st_augustine, bermuda, zoysia, or bahia while the v13 lawn program is off (legacy A/B, C1, C2, D are accepted). Under v13 bahia has no program; the result says so.' },
+        lawn_track: { type: 'string', description: 'For lawn: st_augustine, bermuda, zoysia, or bahia (legacy A/B, C1, C2, D are accepted).' },
       },
       required: ['service_type'],
     },
@@ -129,8 +129,8 @@ Use for: "what tier is Henderson?", "is this account active?"`,
   },
   {
     name: 'get_my_cart',
-    description: `What is in the technician's own cart and where each product stands: not sent yet, asked, being ordered or ordered. No prices.
-Use for: "what's in my cart?", "did my order go in?"`,
+    description: `What is in the technician's own cart and where each product stands: not sent yet, asked, being ordered, ordered, ready to pick up or picked up. No prices.
+Use for: "what's in my cart?", "did my order go in?", "is my order ready?"`,
     input_schema: { type: 'object', properties: {} },
   },
   {
@@ -317,7 +317,7 @@ const TECH_TOOL_HANDLERS = {
   get_my_route: (input, { techContext, technician }) => getMyRoute(techContext.techId, techContext.techName, input.date, { technician }),
   get_stop_details: (input, { techId, technician, forTech }) => getStopDetails(input, techId, technician, forTech),
   get_service_history: (input, { techId, technician, forTech }) => getServiceHistory(input, techId, technician, forTech),
-  get_product_info: (input, { forTech }) => getProductInfo(input.product_name, { forTech, gallons: input.water_gal, sqft: input.area_sqft }),
+  get_product_info: (input, { forTech, technician, techId }) => getProductInfo(input.product_name, { forTech, truckOf: technician ? techId : null, gallons: input.water_gal, sqft: input.area_sqft }),
   get_protocol: (input, { technician }) => getProtocol(input, { technician }),
   get_mix_sheet: (input, { techId, technician }) => getMixSheet(input, { techId, technician }),
   check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
@@ -752,7 +752,7 @@ function productSafety(product) {
   };
 }
 
-async function getProductInfo(productName, { forTech = false, gallons, sqft } = {}) {
+async function getProductInfo(productName, { forTech = false, truckOf = null, gallons, sqft } = {}) {
   // Every match is read: an exact name or a second active match beyond a
   // row cap would otherwise be missed. Only the candidate list is capped.
   const rows = await db('products_catalog')
@@ -762,6 +762,7 @@ async function getProductInfo(productName, { forTech = false, gallons, sqft } = 
   const aliasProducts = activeProductsForAlias(productName, await loadActiveAliasRows(db));
   const { product, result } = pickFor(forTech, rows || [], productName, aliasProducts);
   if (!product) return closeNamesResult(productName, result, forTech);
+  const [onTruck] = await require('../truck-limits').withOwnStock(truckOf, [product]);
   const rateCard = productRateCard(product, { gallons, sqft, forTech });
 
   // For a technician, a label rate is left out when the catalog keeps it in
@@ -786,7 +787,7 @@ async function getProductInfo(productName, { forTech = false, gallons, sqft } = 
       : undefined,
     ...rateCard,
     sku: product.sku,
-    on_hand: onHandText(product, forTech),
+    on_hand: onHandText(onTruck, forTech),
     safety: productSafety(product),
   };
 }

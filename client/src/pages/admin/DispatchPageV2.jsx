@@ -136,7 +136,6 @@ import { offersInspectionCredit, reportFlowFields, stationMapKnownOff, stationMa
 import {
   mergePostPaymentService,
   fastCompleteSheetFor,
-  invoicedSheetResponse,
   isProjectBackedCompletion,
   shortFormKindOf,
   shouldReopenCompletionAfterPayment,
@@ -1119,11 +1118,11 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // The search result is a preview, not the record used for edits.
   const handleClientSearchSelect = useCallback((svc) => {
     if (!svc?.scheduledDate || !svc.id) return;
-    const next = new URLSearchParams(searchParams);
-    next.set("date", svc.scheduledDate);
-    next.set("appointment", svc.id);
+    // No day shows a cancelled visit: its customer opens.
+    if (svc.status === "cancelled") { openScheduleCustomer(svc); return; }
+    const next = { ...Object.fromEntries(searchParams), date: svc.scheduledDate, appointment: svc.id };
     setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams, openScheduleCustomer]);
 
   // Reuse the date-scoped lookup for partial records from week and month views.
   const visitDetails = useMemo(() => ({ isAdminRole, date, onOpen: handleClientSearchSelect }),
@@ -1507,9 +1506,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     (serviceId, r, body, fallbackService = null) => {
       if (shouldMarkCompletionStatusDone(r)) handleStatusChange(serviceId, "completed");
       setScheduleRefreshKey((k) => k + 1);
-      const invoiceWasAlreadyBundled =
-        ["service_complete_with_invoice", "service_report_v1_with_invoice"].includes(r?.completionSmsType) &&
-        r?.completionSmsStatus === "sent";
       const invoiceWasAlreadyPaid = r?.invoiceStatus === "paid";
       // A Fast Complete sheet passes the visit it completed as fallbackService
       // (and no body): its invoice was already sent on the same terms.
@@ -1518,11 +1514,9 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         !!completingService?.completionInvoiceAlreadySent ||
         !!fallbackService?.completionInvoiceAlreadySent;
       if (
-        isMobile &&
         r?.invoiceId &&
         Number(r?.invoiceTotal || 0) > 0 &&
         r?.invoicePaymentActionRequired !== false &&
-        !invoiceWasAlreadyBundled &&
         !invoiceWasAlreadyPaid &&
         !invoiceWasAlreadySent
       ) {
@@ -1550,7 +1544,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       }
       return r;
     },
-    [completingService, handleStatusChange, isMobile, data, deliverPaymentHandoff],
+    [completingService, handleStatusChange, data, deliverPaymentHandoff],
   );
 
   // After any payment: the visit still open goes on to its completion; one already finished offers its review code.
@@ -2081,7 +2075,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         setRow={setLawnReserviceFastService}
         onClose={closeFastSheet(setLawnReserviceFastService)}
         onViewDetails={detailsOf(lawnReserviceFastService)}
-        onCompleted={(service, response) => finishRoutedSheet(service, invoicedSheetResponse(service, response))}
+        onCompleted={finishRoutedSheet}
         {...routedSheetProps}
       />
       {/* An unpaid invoice opens the payment step, as on tree & shrub. */}
@@ -2163,12 +2157,12 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           onClose={closeFastSheet(setPestFastService)}
           onCompleted={(response) => {
             // Same bookkeeping a CompletionPanel completion runs: flip the row
-            // to completed, refresh the calendar, stage the payment
-            // handoff for an unpaid invoice (the lane and typed flows too),
-            // refetch.
+            // to completed, refresh the calendar, refetch. The report flow
+            // takes its bill on the sheet itself, so only the older flow
+            // hands one over.
             const service = pestFastService;
             setPestFastService(null);
-            applyCompletionResult(service.id, invoicedSheetResponse(service, response), null, service);
+            applyCompletionResult(service.id, pestSheetService(service).reportFlow ? null : response, null, service);
             void fetchSchedule(date, { silent: true });
           }}
           // The sheet's "Full form" button: the long form for this visit.
@@ -2719,7 +2713,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
                 // (house review; mirrors the r9 line-edit alert).
                 setEditingService(null);
                 showScheduleSaveNotice(
-                  "Prepayment recorded, but the schedule refresh didn't return this visit — reopen it to see the updated state.",
+                  "Prepayment recorded, but the schedule refresh didn't return this visit. Reopen it to see the updated state.",
                 );
               }
               // Prepaid resolves project closeout billing — refresh the

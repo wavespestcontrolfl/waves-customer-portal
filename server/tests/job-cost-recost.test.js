@@ -15,7 +15,6 @@ jest.mock('../services/tech-cost-rates', () => ({
 }));
 jest.mock('../services/trip-link', () => ({
   nightlyDays: jest.fn(),
-  lateArrivals: jest.fn(),
 }));
 
 const gates = require('../config/feature-gates');
@@ -41,7 +40,8 @@ function fakeConn({ legIds = [] } = {}) {
     const chain = {
       where: (cond) => { chain.cond = cond; return chain; },
       first: () => Promise.resolve(VISITS[chain.cond && chain.cond.id]),
-      whereIn: (col, values) => { chain.days = values; return chain; },
+      whereIn: (col, values) => { queries.push([col, values]); return chain; },
+      orWhere: (...cond) => { queries.push(cond); return chain; },
       pluck: () => Promise.resolve(legIds),
       columnInfo: () => Promise.resolve({ scheduled_service_id: {}, revenue: {} }),
     };
@@ -59,7 +59,6 @@ beforeEach(() => {
   calculateJobCost.mockResolvedValue({});
   // One service record with its revenue written: the re-cost keeps it (keepRecordedRevenue).
   resolveServiceRecord.mockResolvedValue({ record: { id: 'sr-1', revenue: '129.00' }, ambiguous: false });
-  tripLink.lateArrivals.mockResolvedValue([]);
   tripLink.nightlyDays.mockReturnValue(['2026-10-26', '2026-10-25']);
 });
 
@@ -131,7 +130,7 @@ describe('recostNightly', () => {
     const conn = fakeConn();
     expect(await recostNightly({ conn, now: new Date('2026-10-27T05:40:00Z') })).toEqual({ skipped: 'gated' });
     expect(conn.queries).toEqual([]);
-    expect(tripLink.lateArrivals).not.toHaveBeenCalled();
+    expect(tripLink.nightlyDays).not.toHaveBeenCalled();
     expect(calculateJobCost).not.toHaveBeenCalled();
   });
 
@@ -142,14 +141,12 @@ describe('recostNightly', () => {
     expect(conn.queries).toEqual([]);
   });
 
-  test('uses the trip link\'s day list and re-costs the visits whose legs sit on those days', async () => {
+  test('re-costs the visits whose legs sit on the last two days or were written since midnight ET', async () => {
     const now = new Date('2026-10-27T05:40:00Z');
-    tripLink.lateArrivals.mockResolvedValue(['2026-10-20T14:00:00Z']);
     const conn = fakeConn({ legIds: ['svc-ok', 'svc-ok2', 'svc-nocard'] });
     const result = await recostNightly({ conn, now });
-    expect(tripLink.lateArrivals).toHaveBeenCalledWith(conn, now);
-    expect(tripLink.nightlyDays).toHaveBeenCalledWith(now, ['2026-10-20T14:00:00Z']);
-    expect(conn.queries).toContain('visit_gps_legs');
+    expect(tripLink.nightlyDays).toHaveBeenCalledWith(now);
+    expect(conn.queries.slice(0, 3)).toEqual(['visit_gps_legs', ['service_date', ['2026-10-26', '2026-10-25']], ['computed_at', '>=', new Date('2026-10-27T04:00:00Z')]]);
     expect(calculateJobCost.mock.calls.map((c) => c[0])).toEqual(['svc-ok', 'svc-ok2']);
     expect(result).toMatchObject({ days: ['2026-10-26', '2026-10-25'], recosted: 2, skipped: 1, failed: 0 });
   });

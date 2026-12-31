@@ -6,6 +6,7 @@
  * reads: every case checks that it wrote nothing. No provider is reachable: nothing here sends. Synthetic names only.
  */
 const { randomUUID } = require('crypto');
+const { testPhone } = require('./helpers/test-phone');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const SKIP = !process.env.DATABASE_URL;
@@ -57,7 +58,7 @@ jest.setTimeout(60000);
   });
 
   const newPhone = () => {
-    const phone = `+1202555${String(Math.floor(1000 + Math.random() * 8999))}`;
+    const phone = testPhone();
     created.phones.push(phone);
     return phone;
   };

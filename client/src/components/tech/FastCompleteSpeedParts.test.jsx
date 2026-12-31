@@ -13,7 +13,6 @@ import {
   LastTechHandoffStrip,
   PreviewGuardNotice,
   StagedSheetBody,
-  StopClockBadge,
   UndoSendCountdownBar,
   customerRequestFromContext,
   hotspotMemoryFromContext,
@@ -23,28 +22,6 @@ import {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-});
-
-describe('StopClockBadge', () => {
-  test('renders elapsed minutes against standard and flags overtime', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-12-01T10:30:00Z'));
-
-    const { rerender } = render(<StopClockBadge since="2026-12-01T10:12:00Z" standardMinutes={25} />);
-    const under = screen.getByLabelText('Stop clock 18 of 25 minute standard');
-    expect(under.textContent).toBe('18m / 25m');
-    expect(under.className).not.toContain('tech-clock-badge--over');
-
-    rerender(<StopClockBadge since="2026-12-01T10:00:00Z" standardMinutes={25} />);
-    const over = screen.getByLabelText('Stop clock 30 of 25 minute standard');
-    expect(over.textContent).toBe('30m / 25m');
-    expect(over.className).toContain('tech-clock-badge--over');
-  });
-
-  test('renders nothing without a start timestamp', () => {
-    const { container } = render(<StopClockBadge since={null} standardMinutes={25} />);
-    expect(container.firstChild).toBeNull();
-  });
 });
 
 describe('CollapsibleWrapUp', () => {
@@ -73,13 +50,13 @@ describe('CollapsibleWrapUp', () => {
     render(<CollapsibleWrapUp wrapUp={makeWrapUp()} />);
     expect(screen.queryByRole('button', { name: 'Edit wrap-up' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Wrap-up summary' })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Send completion text' })).toBeNull();
   });
 
   test('renders payerBanner directly inside always-open wrap-up', () => {
     render(<CollapsibleWrapUp wrapUp={makeWrapUp({ payerBanner: 'Billing goes to owner' })} />);
     expect(screen.getByText('Billing goes to owner')).toBeTruthy();
-    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Send completion text' })).toBeNull();
   });
 });
 
@@ -119,15 +96,8 @@ describe('quickAmountsForUnit & AmountEntry chips', () => {
 });
 
 describe('Phase 1 off-switch behavior on shared speed parts', () => {
-  test('enabled=false hides StopClockBadge and LastTechHandoffStrip', () => {
-    const start = new Date(Date.now() - 10 * 60000).toISOString();
-    render(
-      <div>
-        <StopClockBadge enabled={false} since={start} standardMinutes={25} />
-        <LastTechHandoffStrip enabled={false} handoff={{ date: 'Nov 18', techName: 'Adam', summary: 'Gate unlocked.' }} />
-      </div>,
-    );
-    expect(screen.queryByLabelText(/Stop clock/)).toBeNull();
+  test('enabled=false hides LastTechHandoffStrip', () => {
+    render(<LastTechHandoffStrip enabled={false} handoff={{ date: 'Nov 18', techName: 'Adam', summary: 'Gate unlocked.' }} />);
     expect(screen.queryByRole('note', { name: 'Last technician note' })).toBeNull();
   });
 });
@@ -272,11 +242,11 @@ describe('UndoSendCountdownBar, StagedSheetBody & Tech #2 Preview Guard', () => 
     const { rerender } = render(<Harness ctx={{ undoSend: { enabled: true, directAllowed: false } }} />);
     expect(screen.getByRole('note', { name: 'New technician preview guard' })).toBeTruthy();
     expect(screen.getByTestId('reason').textContent).toBe('Confirm report details reviewed above before sending.');
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('switch'));
     expect(screen.getByTestId('reason').textContent).toBe('');
 
     rerender(<Harness ctx={{ undoSend: { enabled: true, directAllowed: true } }} />);
     expect(screen.queryByRole('note', { name: 'New technician preview guard' })).toBeNull();
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 });

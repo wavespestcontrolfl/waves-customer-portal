@@ -11,12 +11,14 @@
 //   Custom D: { kind: 'custom_discount', discount_type, amount }
 
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
+import { byName } from '../../lib/by-name';
 import VisitSheet from './VisitSheet';
 import { useEffect, useState } from 'react';
 import { stackablePresets } from '../../lib/discountStack';
 import { ActionFeedback, SearchInput } from '../ui';
 import { rankDiscounts } from '../../lib/catalog-search';
 import { Tag, Gift, Star, DollarSign } from 'lucide-react';
+import { requestReason } from '../../lib/requestReason';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -28,7 +30,7 @@ function adminFetch(path, opts = {}) {
       ...opts.headers,
     },
     ...opts,
-  }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); });
+  }).then((r) => { if (!r.ok) throw new Error(requestReason("", r.status, opts.method)); return r.json(); });
 }
 
 function formatAmount(d) {
@@ -66,7 +68,7 @@ function useSavedDiscounts() {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     adminFetch('/admin/discounts')
-      .then((d) => setDiscounts(Array.isArray(d) ? d : (d.discounts || [])))
+      .then((d) => setDiscounts([...(Array.isArray(d) ? d : (d.discounts || []))].sort(byName)))
       .catch(() => setFailed(true))
       .finally(() => setLoading(false));
   }, []);

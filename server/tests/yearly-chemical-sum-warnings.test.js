@@ -157,6 +157,9 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
       expect(isNonTurfApplicationRow({ application_method: 'perimeter_spray', ss_service_type: 'Lawn & Pest Combo' })).toBe(true);
       expect(isNonTurfApplicationRow({ sp_application_method: 'trench_rod', ss_service_type: 'Termite Liquid' })).toBe(true);
       expect(isNonTurfApplicationRow({ application_method: 'broadcast_spray', service_key_snapshot: 'lawn_care_6wk' })).toBe(false);
+      // A spot recorded by the gallon went on the lawn when the visit is a lawn visit.
+      expect(isNonTurfApplicationRow({ application_method: 'spot_treatment', rate_unit: 'g/gal', service_key_snapshot: 'lawn_care_6wk' })).toBe(false);
+      expect(isNonTurfApplicationRow({ application_method: 'spot_treatment', rate_unit: 'g/gal' })).toBe(true);
     });
   });
 
@@ -398,6 +401,10 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     ['Floramite Miticide 1 qt', '70506-537', 'Bifenamite 2SC', '42750-320', 0.4, 'fl_oz'],
     ['LESCO Bandit 2F', '432-1312', 'Merit 2F', '101563-60', 0.42, 'fl_oz'],
     ['Merit 2F', '101563-60', 'Quali-Pro Imidacloprid 2F T&O', '53883-514', 0.42, 'fl_oz'],
+    ['Primo Maxx Plant Growth Regulator for Turf', '100-937', 'Quali-Pro T-Nex Plant Growth Regulator', '53883-353', 3.6, 'fl_oz'],
+    ['Headway G', '100-1378', 'AzProp G Select', '89442-53', 9.7, 'lb'],
+    ['Hexygon IQ Miticide', '10163-365', 'Hexamite 1AQ Select', '89442-59', 0.28, 'fl_oz'],
+    ['Shortstop 2SC Plant Growth Regulator for Trees & Shrubs', '62097-34', 'Tide Paclo 2SC', '80697-4', 1.5, 'fl_oz'],
   ])('%s and its generic share one yearly total', async (brand, brandEpa, generic, genericEpa, rate, unit, genericRate = rate) => {
     const product = { id: 'p-gen', name: generic, epa_reg_number: genericEpa, category: 'herbicide', moa_group: null };
     const brandDose = { id: 'b1', property_id: 'prop-1', application_date: '2026-03-15', application_rate: String(rate), rate_unit: unit, name: brand, epa_reg_number: brandEpa };

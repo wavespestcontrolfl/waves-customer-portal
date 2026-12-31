@@ -9,8 +9,13 @@ export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior
   return (
     <section className="tech-visit-choice-section" aria-label="Treatment zone map">
       <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Treatment zone map</h3>
-        {(savedHere || hasPrior) && <span className="tech-visit-muted">{savedHere ? 'Saved' : 'Prior outline on file'}</span>}
+        <div className="min-w-0">
+          <h3 className="tech-visit-section-title !mb-0">Treatment zone map</h3>
+          {(savedHere || hasPrior) && <span className="tech-visit-muted">{savedHere ? 'Saved' : 'Prior outline on file'}</span>}
+        </div>
+        <Button type="button" variant="primary" className="tech-visit-action" disabled={disabled} onClick={onOpen}>
+          {savedHere ? 'Edit' : 'Outline'}
+        </Button>
       </div>
       <OptionalOutlineReuseBanner
         reusableOutline={!savedHere ? reusableOutline : null}
@@ -18,9 +23,6 @@ export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior
         disabled={disabled}
         onEdit={onOpen}
       />
-      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={disabled} onClick={onOpen}>
-        {savedHere ? 'Edit' : 'Outline'}
-      </Button>
     </section>
   );
 }

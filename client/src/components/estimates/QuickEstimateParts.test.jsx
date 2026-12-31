@@ -48,12 +48,12 @@ it('lists services A to Z in their group, finds services and discounts by name, 
   const list = (text) => <ServiceList text={text} services={offeredServices({}, {})} onList={new Set(['svcFlea'])} discounts={[{ discount_key: 'senior', name: 'Senior Discount', discount_type: 'percentage', amount: '5.00' }]} onService={pick.service} onDiscount={pick.discount} />;
   const { rerender } = render(list(''));
   expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Lawn', 'Mosquito', 'Pest', 'Rodent', 'Termite', 'Tree and shrub']);
-  expect(screen.getAllByRole('checkbox').map((box) => box.closest('label').textContent)).toEqual(['Bed bugs', 'Bees and wasps', 'Cockroaches', 'Fleas', 'One-time pest control', 'Recurring pest control']);
-  expect(screen.getByRole('checkbox', { name: 'Fleas' })).toBeChecked();
+  expect(screen.getAllByRole('switch').map((box) => box.closest('label').textContent)).toEqual(['Bed bugs', 'Bees and wasps', 'Cockroaches', 'Fleas', 'One-time pest control', 'Powderpost beetles', 'Recurring pest control']);
+  expect(screen.getByRole('switch', { name: 'Fleas' })).toBeChecked();
   fireEvent.click(screen.getByRole('tab', { name: 'Rodent' }));
-  expect(screen.getByRole('checkbox', { name: 'Exclusion' })).not.toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Exclusion' })).not.toBeChecked();
   rerender(list('pest'));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Recurring pest control' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Recurring pest control' }));
   expect(pick.service).toHaveBeenCalledWith('svcPest');
   rerender(list('senior'));
   fireEvent.click(screen.getByRole('button', { name: /Senior Discount\s*5% off/ }));

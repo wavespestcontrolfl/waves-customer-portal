@@ -125,15 +125,15 @@ describe('admin kpi-targets route', () => {
     });
   });
 
-  test('the net plan revenue target saves under its stored key, net_mrr; its history key is no target', async () => {
+  test.each([['net_mrr', 'net_plan_revenue'], ['retention_pct', 'plan_customers_kept_pct']])('the target %s saves under its stored key; its history key %s is no target', async (stored, history) => {
     await withServer(async (base) => {
       const put = (metric) => fetch(`${base}/admin/kpi-targets`, {
         method: 'PUT',
         headers: { ...auth('admin'), 'Content-Type': 'application/json' },
         body: JSON.stringify({ targets: [{ metric, target: 500 }] }),
       });
-      expect((await put('net_mrr')).status).toBe(200);
-      expect((await put('net_plan_revenue')).status).toBe(400);
+      expect((await put(stored)).status).toBe(200);
+      expect((await put(history)).status).toBe(400);
     });
   });
 
@@ -195,7 +195,7 @@ describe('admin kpi-targets route', () => {
   test('every seeded/validated key is a real SNAPSHOT_METRICS key', () => {
     const keys = new Set(SNAPSHOT_METRICS.map(([k]) => k));
     for (const k of ['completion_rate', 'callback_rate', 'lead_conversion', 'response_speed_min',
-      'gross_margin', 'revenue_per_labor_hour', 'retention_pct', 'csat_avg', 'collection_rate', 'ar_days']) {
+      'gross_margin', 'revenue_per_labor_hour', 'plan_customers_kept_pct', 'csat_avg', 'collection_rate', 'ar_days']) {
       expect(keys.has(k)).toBe(true);
     }
   });

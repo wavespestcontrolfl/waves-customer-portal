@@ -111,7 +111,7 @@ export default function InstallPrompt() {
           boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.6)',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}>
-          <img src="/waves-logo.png" alt="Waves" style={{ height: 24, maxWidth: 28, objectFit: 'contain' }} />
+          <img src="/waves-logo-small.png" alt="Waves" style={{ height: 24, maxWidth: 28, objectFit: 'contain' }} />
         </div>
 
         {/* Text */}

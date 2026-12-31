@@ -131,8 +131,12 @@ postgres('the margin of a proposed price (live Postgres)', () => {
     const one = await quote({ serviceType: 'Lawn Care', visitsPerYear: 12, months: [12], sizes: { lawn: 5000 } });
     expect(one.cost_per_visit.products).toBe(3); // 6 fl oz for 1,000 sq ft
     const two = await quote({ serviceType: 'Lawn Care', visitsPerYear: 12, months: [7, 12], sizes: { lawn: 5000 } });
-    expect(two.by_month.map(({ month, products }) => [month, products])).toEqual([[7, 0], [12, 3]]); // July is the scout visit
-    expect(two.cost_per_visit.products).toBe(1.5);
+    const july = two.by_month.find(({ month }) => month === 7).products; // 1.0 lb of 0-0-50 for 1,000 sq ft, on this plan only
+    expect(july).toBeGreaterThan(0);
+    expect(two.by_month.find(({ month }) => month === 12).products).toBe(3);
+    expect(two.cost_per_visit.products).toBeCloseTo((july + 3) / 2, 1);
+    const six = await quote({ serviceType: 'Lawn Care', visitsPerYear: 6, months: [7], sizes: { lawn: 5000 } });
+    expect(six.cost_per_visit.products).toBe(0); // the scout visit
   });
 
   it('prices a nine-visit lawn by its round, not by the month', async () => {

@@ -41,7 +41,7 @@ vi.mock('../../components/admin/CustomerGeocodeReviewPanel', () => ({
       <button type="button" onClick={() => { setDraftOpen(true); onDraftActiveChange?.(true); }}>Open queue draft</button>
     </>;
   },
-  DISCARD_DRAFT_MESSAGE: 'This will discard the unsaved address review draft. Continue?',
+  DISCARD_DRAFT_MESSAGE: 'Discard the unsaved address review draft?',
 }));
 vi.mock('../../components/AddressAutocomplete', () => ({
   default: ({ id, value, onChange, onSelect }) => (
@@ -186,7 +186,7 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.change(await screen.findByLabelText('Customers sort'), { target: { value: 'desc' } });
     await waitFor(() => expect(last()).toContain('order=desc'));
     fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Property' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Property' }));
     await waitFor(() => expect(document.querySelector('[data-column="property"]')).toBeNull());
     // Turning the phone upright, then opening the page again.
     vi.stubGlobal('innerWidth', 390);
@@ -780,8 +780,8 @@ describe('CustomersPageV2 workflow state', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Customers columns' }));
-    fireEvent.click(dialog.getByRole('checkbox', { name: 'Property' }));
-    fireEvent.click(dialog.getByRole('checkbox', { name: 'Next service' }));
+    fireEvent.click(dialog.getByRole('switch', { name: 'Property' }));
+    fireEvent.click(dialog.getByRole('switch', { name: 'Next service' }));
     fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
 
     expect(screen.queryByRole('columnheader', { name: 'Property' })).not.toBeInTheDocument();

@@ -30,12 +30,17 @@ const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const { listHomePeople } = require('./home-people');
 const { staleAiRowSql } = require('./call-commitments');
+const TWILIO_NUMBERS = require('../config/twilio-numbers');
+const { sourceEvidence } = require('./call-log-analytics');
 const { outboundIsAnswer, DRAFT_REPLY_TYPES, NON_ACTIONABLE_INBOUND_TYPES, inboundNeedsResponse } = require('./sms-response-policy');
 
 const ADMIN_ROOM = 'admins:only';
 const SCREEN_POP_EVENT = 'dispatch:call_screen_pop';
 // Its own event: a tab still on an older client opens a card for anything on SCREEN_POP_EVENT.
 const SCREEN_POP_END_EVENT = 'dispatch:call_screen_pop_ended';
+// A labeled wrong number or spam call: its card goes at once.
+const SCREEN_POP_CLEAR_EVENT = 'dispatch:call_screen_pop_cleared';
+const CLEARED_REASONS = Object.freeze(['spam', 'solicitor', 'wrong_number']);
 const ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
 const POST_HANGUP_GRACE_MS = 15 * 60 * 1000;
 const SLOT_LOOKAHEAD_DAYS = 14;
@@ -49,6 +54,11 @@ const cleanText = (v, max = 160) => (v == null ? null : redactAccessCodes(scrubP
 const phoneLast10 = (raw) => { const d = String(raw || '').replace(/\D/g, ''); return d.length === 11 && d.startsWith('1') ? d.slice(1) : (d.length >= 10 ? d.slice(-10) : null); };
 const safeRead = (label, fn, fallback) => Promise.resolve().then(fn).catch((err) => { logger.warn(`[call-screen-pop] ${label} unreadable: ${Object(err).code || Object(err).name || 'error'}`); return fallback; });
 const formatAddress = (row) => (row ? cleanText([row.address_line1 || row.address, row.address_line2, row.city, row.zip].map((s) => String(s || '').trim()).filter(Boolean).join(', '), 140) : null);
+
+// The calls a card may show. The /:callId read uses it too, so a card still open on a cleared call closes.
+const onScreenCalls = (conn) => whereNotSandboxCall(conn('call_log')).where({ direction: 'inbound' })
+  .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
+  .whereRaw(`COALESCE(invalid_reason, '') NOT IN (${CLEARED_REASONS.map(() => '?').join(', ')})`, [...CLEARED_REASONS]);
 
 function callStateOf(call, nowMs) {
   const meta = parseMeta(call.metadata);
@@ -269,7 +279,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .join('call_log as cl', 'cc.call_log_id', 'cl.id')
       .where('cl.customer_id', customer.id)
       .where('cc.status', 'open')
-      .whereRaw(`NOT ${staleAiRowSql('cc')}`)
+      .whereRaw(`NOT ${staleAiRowSql('cc')} AND NOT ${require('./promise-visit-done').visitBookedSql('cc')}`)
       .orderByRaw('cc.due_at ASC NULLS LAST, cc.created_at DESC')
       .limit(3)
       .select('cc.id', 'cc.party', 'cc.kind', 'cc.description', 'cc.due_at', 'cc.created_at'), []),
@@ -398,6 +408,22 @@ function buildNewCallerPriorityData() {
   };
 }
 
+const SOURCE_NAMES = { google_business: 'Google Business', offline: 'Van' };
+
+// Where a new caller or open lead came from, by the Calls list's own rules. A shared line proves no source, so it
+// only says which line rang.
+function callerSource(callRow, identity) {
+  const line = identity.customer ? null : TWILIO_NUMBERS.findByNumber(callRow.to_phone);
+  if (!line) return null;
+  const { kind, label } = sourceEvidence(callRow);
+  if (kind === 'unknown') {
+    const office = Object.keys(TWILIO_NUMBERS.locations).find((id) => TWILIO_NUMBERS.locations[id].number === line.number);
+    return { kind, label: office ? `${office[0].toUpperCase()}${office.slice(1)} line` : line.label };
+  }
+  const town = line.area === 'General' ? null : line.area;
+  return { kind, label: [SOURCE_NAMES[kind] || label, town].filter(Boolean).join(', ') };
+}
+
 /** Build the full Priority 1 + Priority 2 screen-pop packet for one call_log row. */
 async function buildScreenPopForCall(callRow, { propertyId = null, now = new Date(), db = defaultDb, findSlotsFn, guardSlotsFn } = {}) {
   if (!callRow) return null;
@@ -426,6 +452,7 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
     office_line: cleanText(meta.location || meta.dialed_label, 60),
     caller_type: identity.caller_type,
     caller_name: callerName,
+    source: callerSource(callRow, identity),
     customer,
     lead,
     properties: identity.properties.map((p) => ({ id: p.id, label: cleanText(p.label, 40), address: formatAddress(p) })),
@@ -439,6 +466,7 @@ function buildScreenPopEvent(callRow, id, stage) {
     call_id: callRow.id, stage, state: stage === 'answered' ? 'live' : 'ringing',
     started_at: callStartedAt(callRow) || new Date(), ended_at: hangupAt(callRow), caller_phone: callRow.from_phone || null,
     caller_type: id.caller_type, caller_name: id.customer?.display_name || id.lead?.display_name || callRow.from_phone || 'New Caller',
+    source: callerSource(callRow, id),
     customer_id: id.customer?.id || null, lead_id: id.lead?.id || null, address: id.customer?.address || id.lead?.address || null,
   };
 }
@@ -465,9 +493,9 @@ async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {
   const since = new Date(now.getTime() - ACTIVE_WINDOW_MS);
   const calls = [];
   for (let offset = 0; offset < 200 && calls.length < 3; offset += 25) {
-    const batch = await whereNotSandboxCall(db('call_log')).where({ direction: 'inbound' }).where('created_at', '>=', since)
-      .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`).orderBy('created_at', 'desc').limit(25).offset(offset)
-      .select('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at');
+    const batch = await onScreenCalls(db).where('created_at', '>=', since)
+      .orderBy('created_at', 'desc').limit(25).offset(offset)
+      .select('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'duration_seconds', 'metadata', 'created_at', 'google_ads_call_resource_name');
     for (const row of batch) {
       const item = await toActiveScreenPopItem(row, now.getTime(), db);
       if (item) calls.push(item);
@@ -478,9 +506,8 @@ async function listActiveScreenPopCalls({ now = new Date(), db = defaultDb } = {
   return { enabled: true, calls };
 }
 
-const loadNotifyCall = (callSid, db) => safeRead('notify_call', () => whereNotSandboxCall(db('call_log'))
-  .where({ twilio_call_sid: callSid, direction: 'inbound' })
-  .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`)
+const loadNotifyCall = (callSid, db) => safeRead('notify_call', () => onScreenCalls(db)
+  .where({ twilio_call_sid: callSid })
   .first('id', 'twilio_call_sid', 'customer_id', 'from_phone', 'to_phone', 'direction', 'status', 'metadata', 'created_at', 'updated_at'), null);
 
 /** Tell open cards the caller hung up. It names the call and nothing else, and never pushes. */
@@ -491,6 +518,12 @@ async function notifyInboundCallEnded({ callSid, db = defaultDb, io = null } = {
   const socketIo = io || require('../sockets').getIo?.();
   if (socketIo) socketIo.to(ADMIN_ROOM).emit(SCREEN_POP_END_EVENT, { call_id: callRow.id, ended_at: hangupAt(callRow) || new Date().toISOString() });
   return { ok: true, emitted: Boolean(socketIo) };
+}
+
+/** Take a call off every screen once it is labeled spam or a wrong number. It never opens anything and never pushes. */
+async function clearLabeledCall({ callId, invalidReason, io = null }) {
+  if (!callScreenPopLive() || !CLEARED_REASONS.includes(invalidReason)) return;
+  await safeRead('clear_labeled', () => (io || require('../sockets').getIo?.())?.to(ADMIN_ROOM).emit(SCREEN_POP_CLEAR_EVENT, { call_id: callId }), null);
 }
 
 /**
@@ -528,9 +561,12 @@ module.exports = {
   ADMIN_ROOM,
   SCREEN_POP_EVENT,
   SCREEN_POP_END_EVENT,
+  SCREEN_POP_CLEAR_EVENT,
+  onScreenCalls,
   buildScreenPopForCall,
   listActiveScreenPopCalls,
   notifyInboundCallScreenPop,
   notifyInboundCallEnded,
+  clearLabeledCall,
   _test: { deriveUnansweredTexts, pickFiveBestSlots, callStateOf, phoneLast10 },
 };

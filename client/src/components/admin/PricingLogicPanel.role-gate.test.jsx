@@ -46,7 +46,7 @@ describe("PricingLogicPanel role gate", () => {
     mockGetAdminUser.mockReturnValue({ role: "technician" });
     await renderPanel();
 
-    const cell = screen.getByTitle("Read-only — pricing edits are admin-only");
+    const cell = screen.getByTitle("Read-only. Pricing edits are admin-only");
     fireEvent.click(cell);
     // No input appears — the cell never enters edit mode for a technician.
     expect(document.querySelector("input[type='number']")).toBeNull();

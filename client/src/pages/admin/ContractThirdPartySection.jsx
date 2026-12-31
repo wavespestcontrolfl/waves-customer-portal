@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { Button, Checkbox, Field, Input, Select, cn } from "../../components/ui";
+import { Button, Field, Input, Select, SwitchRow, cn } from "../../components/ui";
 import { THIRD_PARTY_ROLE_OPTIONS, thirdPartyRoleLabel } from "./contractSendFields";
 
 function RecipientModeToggle({ recipientType, onRecipientTypeChange, allowed }) {
@@ -100,11 +100,10 @@ function ThirdPartyFieldsForm({ template, customerName, propertyLabel, thirdPart
         />
       </Field>
       {requiresSignature && (
-        <Checkbox
-          className="shrink-0"
+        <SwitchRow
           label={`I confirm this recipient is authorized to sign for ${customerName || "the customer"} as ${roleLabel}.`}
           checked={thirdParty.authorityConfirmed}
-          onChange={(event) => onThirdPartyChange("authorityConfirmed", event.target.checked)}
+          onChange={(on) => onThirdPartyChange("authorityConfirmed", on)}
         />
       )}
       <ThirdPartySummary
