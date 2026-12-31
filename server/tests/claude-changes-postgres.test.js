@@ -73,14 +73,14 @@ suite('a change Claude asks for', () => {
       await db.destroy();
     }
     process.env = originalEnv;
-  });
+  }, 60000);
 
   test('changes nothing until the owner taps its card, then happens once', async () => {
     const asked = await rename();
     expect(asked.data).toMatchObject({ waiting_for_owner: true });
     expect(await cityNow()).toBe('Venice');
     const [item] = await waiting();
-    expect(item).toMatchObject({ said: 'Fix the city for Test Customer', title: expect.stringMatching(/^Change .*record$/), fact: expect.any(String), tool: 'update_customer' });
+    expect(item).toMatchObject({ said: 'Fix the city for Test Customer', title: expect.stringMatching(/^Change .*record\?$/), fact: expect.any(String), tool: 'update_customer' });
     expect((await send('GET', `${IB}/waiting`, staff())).body.waiting).toEqual([]);
     expect((await confirm(item.card)).body).toMatchObject({ success: true });
     expect(await cityNow()).toBe('Nokomis');
@@ -184,8 +184,16 @@ suite('a change Claude asks for', () => {
   test('a request asked for twice stays one card, and one the records already show makes none', async () => {
     await rename();
     expect((await rename()).data).toMatchObject({ waiting_for_owner: true, already_asked: true });
-    expect(await waiting()).toHaveLength(1);
+    const [item, ...more] = await waiting();
+    expect(more).toEqual([]);
+    // Its first card is dead, and it opens from the record as it is now.
+    await db('customers').where({ id: customer }).update({ city: 'Englewood' });
+    expect(item.card).toBeNull();
+    const again = await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id });
+    expect((await confirm(again.body.pendingAction)).body).toMatchObject({ success: true });
+    expect(await cityNow()).toBe('Nokomis');
     await rename('Osprey');
+    await rename('Laurel');
     expect(await waiting()).toHaveLength(2);
     const lead = crypto.randomUUID();
     await db('leads').insert({ id: lead, first_name: 'Test', last_name: 'Alreadylost', phone: '+15550700031', status: 'duplicate' });
@@ -325,7 +333,7 @@ suite('a change Claude asks for', () => {
       expect((await move('estimate_sent')).data).toMatchObject({ waiting_for_owner: true });
       expect(await stage()).toBe('estimate_viewed');
       const [item] = await waiting();
-      expect(item).toMatchObject({ title: "Change Fixture Lead's lead status", fact: 'Quote opened → Quote sent' });
+      expect(item).toMatchObject({ title: "Change Fixture Lead's lead status?", fact: 'Quote opened → Quote sent' });
       expect(item.card.contract.plain.lines).toBeUndefined();
     });
   });

@@ -25,7 +25,7 @@ suite('already true', () => {
     await db('invoices').insert({ id: bill, customer_id: customer, invoice_number: `T-${mark}`.toUpperCase(), token: id().replace(/-/g, ''), status: 'sent', title: 'Test', line_items: '[]', subtotal: 1, total: 1 });
     await db('invoice_followup_sequences').insert({ invoice_id: bill, customer_id: customer, status: 'paused', paused_reason: 'Owner said hold these', step_index: 0 });
     await db('products_catalog').insert({ id: product, name: `Test product ${mark}`, inventory_on_hand: 2, inventory_unit: 'lb' });
-    await db('document_templates').insert({ id: paper, template_key: `test_${mark}`, name: `Test paper ${mark}`, audience: 'staff', document_type: 'policy' });
+    await db('document_templates').insert({ id: paper, template_key: `test_${mark}`, name: `Test paper ${mark}`, audience: 'staff', document_type: 'policy', staff_kind: 'policy', staff_access: 'admin' });
     await db('document_template_versions').insert({ template_id: paper, version_number: 1, title: `Test paper ${mark}`, body: `Start here. ${NEW_WORDS} The end.` });
     await db('social_media_posts').insert({ id: post, title: `Test post ${mark}`, status: 'draft', scheduled_for: null });
   }, 60000);
@@ -46,7 +46,7 @@ suite('already true', () => {
       await db.destroy();
     }
     process.env = originalEnv;
-  });
+  }, 60000);
 
   test('each kind is proven when all it asks for is there', async () => {
     expect(await proof('pause_invoice_reminders', { invoice_id: bill, reason: 'Any words' })).toMatch(/already paused/);

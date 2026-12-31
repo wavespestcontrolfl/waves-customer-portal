@@ -97,11 +97,15 @@ async function quoteProves({ change, input }) {
 }
 
 const WAITS = { waiting_for_owner: true, next: 'Nothing has changed yet. Tell the owner it is waiting in the portal under Agents.' };
-/** The same change, asked for before and not decided yet, or null. */
+/** The same change, asked for before and not decided yet, or null. Its card is ended, so it opens again from the records as they are now.
+ * Issuing a document is never a repeat: the same request can mean a newer draft, and the chat must hear what that one says. */
 async function askedBefore(actor, { change, input }) {
+  if (change === 'issue_staff_document') return null;
   const same = PendingActions.paramsHash(change, input);
   const found = (await VoiceWaiting.list(actor.id, { from: 'claude' })).find(({ tool, row }) => tool === change && row.request.asked && PendingActions.paramsHash(tool, row.request.asked) === same);
-  return found ? { ...WAITS, already_asked: true, card: found.row.summary, says: found.row.contract?.plain || null } : null;
+  if (!found) return null;
+  await db('ib_pending_actions').where({ id: found.id, status: 'pending' }).where('expires_at', '>', db.fn.now()).update({ expires_at: db.fn.now() });
+  return { ...WAITS, already_asked: true, card: found.row.summary };
 }
 
 /** Answers with what the card says, never with the records its preview read. */
