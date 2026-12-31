@@ -148,6 +148,51 @@ suite('a change Claude asks for', () => {
     expect((await bells())[0].done_at).not.toBeNull();
   });
 
+  describe('the owner wants something different', () => {
+    const different = (id, words, as = staff()) => send('POST', `${IB}/waiting/different`, as, { pending_action_id: id, words });
+    const wants = async () => (await use('list_checks', {})).data.ownerWantsDifferent;
+    const ask = (city, more = {}) => use('suggest_change', { change: 'update_customer', input: { customer_id: customer, updates: { city } }, why: 'Fix the city', ...more });
+
+    test('his words wait for a chat, change nothing, and the new card takes the old one\'s place', async () => {
+      await ask('Nokomis');
+      const [item] = await waiting();
+      expect((await different(item.id, ' Osprey, not Nokomis ')).body).toEqual({ saved: true });
+      expect(await cityNow()).toBe('Venice');
+      expect((await bells())[0].done_at).not.toBeNull();
+      expect(await waiting()).toEqual([expect.objectContaining({ id: item.id, note: expect.objectContaining({ words: 'Osprey, not Nokomis' }) })]);
+      const [wish] = await wants();
+      expect(wish).toMatchObject({ change: 'update_customer', his_words: 'Osprey, not Nokomis', asked: { customer_id: customer, updates: { city: 'Nokomis' } } });
+      // The same card again is not an answer to that.
+      expect((await ask('Nokomis', { answers: wish.request })).data).toMatchObject({ already_asked: true, his_words: 'Osprey, not Nokomis' });
+      expect(await waiting()).toHaveLength(1);
+      expect((await ask('Osprey', { answers: wish.request })).data).toMatchObject({ waiting_for_owner: true });
+      const left = await waiting();
+      expect(left.map(({ note, id }) => [note, id === item.id])).toEqual([[null, false]]);
+      expect((await bells())[0].done_at).toBeNull();
+      expect(await wants()).toEqual([]);
+      expect((await confirm(item.card)).status).toBe(409);
+      expect(await cityNow()).toBe('Venice');
+      expect((await send('GET', `${IB}/waiting?from=claude`, staff())).body.finished[0].fact).toBe('You asked for something different. Claude made a new card.');
+    });
+
+    test('a chat can end only a card he said that about, and he can still decide it himself', async () => {
+      await ask('Nokomis');
+      const [item] = await waiting();
+      const { task_id: request } = await db('ib_pending_actions').where({ id: item.id }).first('task_id');
+      expect((await ask('Osprey', { answers: request })).code).toBe('not_found');
+      expect((await ask('Osprey', { answers: 'x' })).code).toBe('invalid_input');
+      expect(await waiting()).toHaveLength(1);
+      expect((await different(item.id, 'Osprey', key)).status).toBe(401);
+      expect((await different(item.id, 'Osprey', staff(other))).status).toBe(409);
+      expect((await different(item.id, ' ')).status).toBe(409);
+      await different(item.id, 'Osprey');
+      expect((await confirm(item.card)).body).toMatchObject({ success: true });
+      expect(await cityNow()).toBe('Nokomis');
+      expect(await wants()).toEqual([]);
+      expect((await different(item.id, 'Osprey')).status).toBe(409);
+    });
+  });
+
   describe('the owner edits a card', () => {
     const edit = (id, changes, as = staff()) => send('POST', `${IB}/waiting/edit`, as, { pending_action_id: id, changes });
     const statusNow = async (id) => (await db('leads').where({ id }).first('status')).status;
@@ -582,7 +627,7 @@ suite('a change Claude asks for', () => {
       await take(asked[0]);
       expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff(), await shown(id))).status).toBe(404);
       expect((await db('agent_checks').where({ id }).first()).done_at).toBeNull();
-      await use('answer_check', { id, answer: 'Done.', needs_you: true, start: asked[0].start });
+      await use('answer_check', { id, answer: 'Done.', needs_you: true, ask: 'What next?', start: asked[0].start });
       expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff())).status).toBe(404); // no word on what the screen showed
       expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff(), await shown(id))).status).toBe(200);
     });
@@ -601,7 +646,7 @@ suite('a change Claude asks for', () => {
       const id = await due();
       await Jobs.sweep();
       await take(asked[0]);
-      await use('answer_check', { id, answer: 'Look at this.', needs_you: true, start: asked[0].start });
+      await use('answer_check', { id, answer: 'Look at this.', needs_you: true, ask: 'What next?', start: asked[0].start });
       const { answered_at: saved } = await db('agent_checks').where({ id }).first();
       const drop = (seen) => send('POST', `/api/admin/agents/checks/${id}/done`, staff(), { answered_at: seen });
       expect((await drop(null)).status).toBe(404);
@@ -763,7 +808,7 @@ suite('a change Claude asks for', () => {
     const promise = async (more = {}) => (await use('promise_check', { what: 'Did the route save?', due_at: soon(), chat: 'Route chat', ...more })).data;
     const goLate = (id) => db('agent_checks').where({ id }).update({ due_at: new Date(Date.now() - 2 * 3600000) });
     const done = (id, as = staff()) => send('POST', `/api/admin/agents/checks/${id}/done`, as);
-    const answer = (id, needsYou, words = 'Yes, it saved.') => use('answer_check', { id, answer: words, needs_you: needsYou });
+    const answer = (id, needsYou, words = 'Yes, it saved.') => use('answer_check', { id, answer: words, needs_you: needsYou, ...(needsYou ? { ask: 'Which day?', choices: ['Monday', 'Tuesday'] } : {}) });
     const ids = (rows) => rows.map((row) => row.id);
     beforeEach(() => db('agent_checks').where({ technician_id: owner }).del());
 
@@ -800,6 +845,67 @@ suite('a change Claude asks for', () => {
       expect(await mail()).toBeNull();
       await answer(id, false);
       expect((await list()).body).toMatchObject({ needsYou: [], answered: [{ id }] });
+    });
+
+    describe('his answer', () => {
+      const says = (id, words, shown, as = staff()) => send('POST', `/api/admin/agents/checks/${id}/answer`, as, { words, answered_at: shown });
+      const read = async () => (await use('list_checks', {})).data;
+      const asked = async () => {
+        const { id } = await promise();
+        await answer(id, true, 'It did not save.');
+        return (await list()).body.needsYou.find((one) => one.id === id);
+      };
+
+      test('a question needs its one line, and three short choices at most', async () => {
+        const { id } = await promise();
+        const ask = (more) => use('answer_check', { id, answer: 'It did not save.', needs_you: true, ...more });
+        for (const more of [{}, { ask: ' ' }, { ask: 'x'.repeat(141) }, { ask: 'Which day?', choices: ['a', 'b', 'c', 'd'] }, { ask: 'Which day?', choices: [''] }, { ask: 'Which day?', choices: 'Monday' }]) {
+          expect((await ask(more)).code).toBe('invalid_input');
+        }
+        expect((await ask({ ask: 'Which day?' })).data).toMatchObject({ saved: true });
+        expect((await list()).body.needsYou).toEqual([expect.objectContaining({ ask: 'Which day?', choices: null })]);
+      });
+
+      test('leaves his list, closes the bell and waits for a chat, which then reports back', async () => {
+        const check = await asked();
+        expect(check).toMatchObject({ ask: 'Which day?', choices: ['Monday', 'Tuesday'] });
+        expect((await says(check.id, 'Tuesday', check.answered_at)).body).toEqual({ answered: true });
+        expect((await list()).body).toMatchObject({ needsYou: [], waiting: [], ownerAnswered: [{ id: check.id, owner_answer: 'Tuesday' }] });
+        expect((await bells())[0].done_at).not.toBeNull();
+        expect((await read()).ownerAnswered).toEqual([expect.objectContaining({ id: check.id, owner_answer: 'Tuesday' })]);
+        // The same tap again is a yes. Another answer from a second screen is not.
+        expect((await says(check.id, 'Tuesday', check.answered_at)).status).toBe(200);
+        expect((await says(check.id, 'Monday', check.answered_at)).status).toBe(409);
+        await answer(check.id, false, 'Saved for Tuesday.');
+        expect((await list()).body).toMatchObject({ needsYou: [], ownerAnswered: [], answered: [{ id: check.id, answer: 'Saved for Tuesday.' }] });
+      });
+
+      test('to a question written again since he read it is refused, and an old answer does not count for it', async () => {
+        const check = await asked();
+        await says(check.id, 'Tuesday', check.answered_at);
+        await use('answer_check', { id: check.id, answer: 'Tuesday is full.', needs_you: true, ask: 'Which week?' });
+        expect((await list()).body).toMatchObject({ needsYou: [{ id: check.id, ask: 'Which week?', choices: null }], ownerAnswered: [] });
+        expect((await bells())[0].done_at).toBeNull();
+        expect((await says(check.id, 'Tuesday', check.answered_at)).status).toBe(409);
+      });
+
+      test('is his alone: not the key, not another login, not a screen change, and not on a late check', async () => {
+        const check = await asked();
+        expect((await says(check.id, 'Tuesday', check.answered_at, key)).status).toBe(401);
+        expect((await says(check.id, 'Tuesday', check.answered_at, staff(other))).status).toBe(403);
+        expect((await says(check.id, 'x'.repeat(601), check.answered_at)).status).toBe(409);
+        await rename();
+        const [card] = await waiting();
+        for (const [endpoint, body] of [[`/admin/agents/checks/${check.id}/answer`, { words: 'Tuesday', answered_at: check.answered_at }],
+          ['/admin/intelligence-bar/waiting/different', { pending_action_id: card.id, words: 'Yes' }], ['/admin/intelligence-bar/waiting/edit', { pending_action_id: card.id, changes: {} }]]) {
+          const made = await use('make_screen_change', { method: 'POST', endpoint, body, why: 'Answer it' });
+          expect(made.error || made.data?.error).toBeTruthy();
+        }
+        expect((await list()).body.ownerAnswered).toEqual([]);
+        const { id } = await promise();
+        await goLate(id);
+        expect((await says(id, 'Tuesday', null)).status).toBe(409);
+      });
     });
 
     test('only the owner reads or closes them, and the key cannot', async () => {

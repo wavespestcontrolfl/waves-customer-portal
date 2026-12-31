@@ -2939,7 +2939,7 @@ async function madeAgainRefusal(row, made, { actor, trx, changed }) {
   if (!CardEdits.sameRecord(row.tool_name, row.contract, made.contract)) return { error: 'The card no longer matches its record. Nothing was changed.', code: 'other_record' };
   if (!changed) return null;
   if (await PendingActions.alsoWaiting(made.id, actor, trx, PendingActions.paramsHash(row.tool_name, changed.edited))) return { error: 'Another card already waits for this same thing.', code: 'already_waiting' };
-  await trx('ib_tasks').where({ id: row.task_id }).update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ edited: changed.edited })]) });
+  await trx('ib_tasks').where({ id: row.task_id }).update({ request: trx.raw("(request - 'note') || ?::jsonb", [JSON.stringify({ edited: changed.edited })]) });
   return null;
 }
 
@@ -6020,6 +6020,17 @@ router.post('/waiting/reopen', async (req, res, next) => {
     // The bell closed when the list emptied.
     await ApprovalsBell.ring(getAdminActorId(req), `${id}:reopened`);
     return res.json({ reopened: true });
+  } catch (err) { return next(err); }
+});
+
+// "Ask for something different": his words wait on the request for a chat to read. They approve nothing.
+router.post('/waiting/different', async (req, res, next) => {
+  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  const id = String(req.body?.pending_action_id || '');
+  try {
+    if (!UUID_RE.test(id) || !(await VoiceWaiting.noteDifferent(getAdminActorId(req), id, req.body?.words))) return res.status(409).json({ error: 'That was not saved. This one may not be open anymore.' });
+    await ApprovalsBell.settle(getAdminActorId(req));
+    return res.json({ saved: true });
   } catch (err) { return next(err); }
 });
 

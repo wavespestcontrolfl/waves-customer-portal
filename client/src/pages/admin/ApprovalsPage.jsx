@@ -2,7 +2,7 @@
 /** "Waiting" in Agents, for the owner (owner "Okay, go." 2026-12-30): what needs him comes first, one card after another from Start.
  * Under it: what he only reads, what Claude is working on, and what finished. Requests come from server/services/intelligence-bar/voice-waiting.js
  * (nothing runs until the button on its card), promises from agents/AgentChecks.jsx, the rest from agents/AgentBoard.jsx. */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
 import { ActionFeedback, Button, CloseButton, Dialog, DialogBody, UiSurface } from "../../components/ui";
 import useKeptRead from "../../hooks/useKeptRead";
@@ -11,6 +11,7 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
 import { AllDone, planned, promiseItem, RowList, useAgentChecks, when } from "./agents/AgentChecks";
 import CardEdit from "./agents/CardEdit";
+import { SomethingDifferent } from "./agents/OwnerWords";
 import { AnswerCard, auditItem, fixItem, questionItem, useAgentBoard } from "./agents/AgentBoard";
 
 const FACT = { due: "font-medium text-alert-fg", late: "text-alert-fg" };
@@ -53,9 +54,13 @@ function RefusedRequest({ item, problem, onDropped }) {
 
 // Its result is shown, and Next opens the following item. An answered promise, question or audit opens it by itself.
 function ReviewDialog({ open, left, next, onClose, onDecided, onAnswered, onNext, onReplaced }) {
+  const { item, card, problem } = open;
   const [settled, setSettled] = useState(false);
   const [editing, setEditing] = useState(false);
-  const { item, card, problem } = open;
+  // He may have closed this card, or opened another, before the answer was saved.
+  const here = useRef(false);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const said = () => onAnswered(item, here.current);
   return (
     <Dialog open size="sm" onClose={onClose} aria-label={item.title}>
       <DialogBody className="relative">
@@ -63,9 +68,10 @@ function ReviewDialog({ open, left, next, onClose, onDecided, onAnswered, onNext
         <div className="pr-10">
           {left > 1 && <p className="m-0 mb-1 text-14 text-ink-secondary">{left} left</p>}
           {item.due && <p className="m-0 mb-1 text-14 font-medium text-alert-fg">{item.fact}</p>}
-          {item.answers && <AnswerCard item={item} onAnswered={onAnswered} />}
+          {item.answers && <AnswerCard item={item} onAnswered={said} />}
           {editing && <CardEdit item={item} cardId={card.id} onSaved={onReplaced} onBack={() => setEditing(false)} />}
           {card && !editing && <PendingActionsCard waiting why={item.why} cancelLabel={item.no} actions={[card]} onEdit={item.edit?.length ? () => setEditing(true) : undefined} onReplaced={onReplaced} onResolved={() => { setSettled(true); onDecided(item); }} />}
+          {card && !editing && !settled && <SomethingDifferent cardId={card.id} onSent={said} />}
           {problem && <RefusedRequest item={item} problem={problem} onDropped={onClose} />}
         </div>
         {settled && next && <Button onClick={() => onNext(next)}>Next</Button>}
@@ -81,6 +87,10 @@ async function readRequests() {
 }
 
 const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(planned(check)) });
+const toldClaude = (at) => `Answered, waiting for Claude, ${when(at)}`;
+const saidItem = (check) => ({ id: check.id, title: check.ask || check.what, fact: toldClaude(check.owner_answered_at) });
+// He can still open the card and decide it.
+const notedItem = (request) => ({ ...request, fact: toldClaude(request.note.at), due: null, opens: true });
 const answeredItem = (check) => ({ id: check.id, title: check.what, fact: check.answer, at: check.answered_at });
 const endedItem = (request) => ({ ...request, fact: `${request.fact} ${when(request.at)}`, whole: true });
 const without = (id, key = "id") => (list) => list.filter((one) => one[key] !== id);
@@ -90,11 +100,12 @@ function listsOf({ requests, checks, board }) {
   const from = (read, list, leave) => list.map((item) => ({ ...item, held: !read.known, leave }));
   const ofBoard = (key, toItem) => from(board, (board.value?.[key] || []).map(toItem), (id) => board.change((was) => ({ ...was, [key]: without(id, "key")(was[key]) })));
   const promises = from(checks, (checks.value?.needsYou || []).map(promiseItem), (id) => checks.change((was) => ({ ...was, needsYou: without(id)(was.needsYou) })));
+  const asked = from(requests, requests.value?.waiting || []);
   return {
     // A deadline first, then his answers to chats, fixes and questions.
-    decide: [...from(requests, requests.value?.waiting || []), ...promises.filter(({ late }) => !late), ...ofBoard("fixes", fixItem), ...ofBoard("questions", questionItem)],
+    decide: [...asked.filter(({ note }) => !note), ...promises.filter(({ late }) => !late), ...ofBoard("fixes", fixItem), ...ofBoard("questions", questionItem)],
     read: [...promises.filter(({ late }) => late), ...ofBoard("audits", auditItem)],
-    working: (checks.value?.waiting || []).map(comingUp),
+    working: [...asked.filter(({ note }) => note).map(notedItem), ...(checks.value?.ownerAnswered || []).map(saidItem), ...(checks.value?.waiting || []).map(comingUp)],
     finished: [...from(requests, (requests.value?.finished || []).map(endedItem)), ...(checks.value?.answered || []).map(answeredItem)].sort((a, b) => new Date(b.at) - new Date(a.at)),
   };
 }
@@ -162,7 +173,7 @@ function WaitingLists({ lists, reads, busy, onOpen, onBack }) {
         {clear && <AllDone />}
         <NeedYou items={lists.decide} busy={busy} onOpen={onOpen} />
         <Section title="To read" items={lists.read}>{(item) => <Row key={item.id} item={item}><RowButton item={item} word="Read" busy={busy} onOpen={onOpen} /></Row>}</Section>
-        <Fold title="Claude is working on" items={lists.working}>{(item) => <Row key={item.id} item={item} />}</Fold>
+        <Fold title="Claude is working on" items={lists.working}>{(item) => <Row key={item.id} item={item}>{item.opens && <RowButton item={item} word="Open" busy={busy} onOpen={onOpen} />}</Row>}</Fold>
         <Fold title="Finished" items={lists.finished}>{(item) => <Row key={item.id} item={item}>{item.reopens && <PutBack item={item} onBack={onBack} />}</Row>}</Fold>
       </div>
     </HoldUntilFresh>
@@ -209,8 +220,12 @@ export default function ApprovalsPage() {
     setOpen((now) => (now?.card?.id === from ? madeAgain(now.item, made) : now));
     requests.reread();
   };
-  const answered = (item) => {
-    item.leave(item.id);
+  const answered = (item, here) => {
+    if (item.taskId) decided(item); else item.leave(item.id);
+    // What he said moves to what Claude is working on.
+    requests.reread();
+    checks.reread();
+    if (!here) return;
     if (next) review(next); else setOpen(null);
   };
 

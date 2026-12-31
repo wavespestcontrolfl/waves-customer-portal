@@ -86,7 +86,7 @@ function claudeWords({ contract, tool_name: tool, params, request, said }, now) 
   const by = deadline(plain, request, now);
   const row = (plain?.rows || []).find(({ value }) => String(value).length <= MAX_FACT);
   const facts = [by?.fact, [plain?.from, plain?.to].filter(Boolean).join(' → '), plain?.place, plain?.quote, row && `${row.label} ${row.value}`, why];
-  return { title: plain?.title || why, fact: words(facts.find(Boolean)) || null, why, no: noFor(tool), due: by?.due || null, edit: editable(tool, params) };
+  return { note: request.note || null, title: plain?.title || why, fact: words(facts.find(Boolean)) || null, why, no: noFor(tool), due: by?.due || null, edit: editable(tool, params) };
 }
 
 /** The requests from someone ('spoken' or 'claude') with a card nobody confirmed or cancelled, newest first. */
@@ -116,6 +116,7 @@ const ENDED_OTHERWISE = { partially_completed: 'Partly done. Look at the record.
 function ending(row) {
   if (row.result?.already_true) return row.result.already_true;
   const plain = row.contract?.plain;
+  if (row.result?.asked_again) return 'You asked for something different. Claude made a new card.';
   // His no, or a newer request in its place: the card does not record which.
   if (row.status === 'cancelled') return 'Canceled. Nothing changed.';
   const { success, outcome } = PendingActions.actionReceipt(row);
@@ -138,6 +139,32 @@ async function finished(actorId, now = new Date()) {
   }));
 }
 
+const MAX_NOTE = 600;
+/** The owner wants something else than this card: his words stay on the request until a chat asks again. The card is not decided. */
+async function noteDifferent(actorId, id, said) {
+  const text = typeof said === 'string' ? said.trim() : '';
+  if (!text || text.length > MAX_NOTE) return false;
+  return db.transaction(async (trx) => {
+    const card = await trx('ib_pending_actions').where({ id, requested_by: String(actorId), status: 'pending' }).whereNotNull('task_id').forUpdate().first('task_id');
+    if (!card) return false;
+    return (await trx('ib_tasks').where({ id: card.task_id, actor_id: String(actorId) }).whereRaw("request->>'asked_by' = 'claude'")
+      .update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ note: { words: text, at: new Date().toISOString() } })]) })) > 0;
+  });
+}
+
+/** For the chats: what he said to each card he wants different. */
+async function wantsDifferent(actorId) {
+  return (await list(actorId, { from: 'claude', limit: Infinity })).filter(({ note }) => note)
+    .map(({ taskId, title, tool, note, row }) => ({ request: taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at }));
+}
+
+/** A chat asked again after his words, so the card they were about ends. Only a request he left words on can end this way. */
+async function askedAgain(actorId, taskId) {
+  await db('ib_pending_actions as card').where({ task_id: taskId, requested_by: String(actorId), status: 'pending' })
+    .whereRaw("EXISTS (SELECT 1 FROM ib_tasks AS task WHERE task.id = card.task_id AND task.request->'note' IS NOT NULL)")
+    .update({ status: 'cancelled', result: JSON.stringify({ asked_again: true }), updated_at: db.fn.now() });
+}
+
 /** Puts back a request that cleared itself. It then waits until the owner decides it, whatever the records say. */
 async function reopen(actorId, id) {
   return db.transaction(async (trx) => {
@@ -151,4 +178,4 @@ async function reopen(actorId, id) {
   });
 }
 
-module.exports = { live, deadline, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, reopen, WAITS_UNTIL_HOUR };
+module.exports = { live, deadline, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, noteDifferent, wantsDifferent, askedAgain, reopen, WAITS_UNTIL_HOUR };

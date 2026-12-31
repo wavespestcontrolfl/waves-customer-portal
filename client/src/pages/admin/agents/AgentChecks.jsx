@@ -30,9 +30,15 @@ function answersFor(check) {
 export function promiseItem(check) {
   const late = !check.answer;
   const said = late ? `No answer since ${when(check.due_at)}` : check.answer;
+  // What it asks him is the question. What it was about says why.
+  const title = check.ask || check.what;
+  // A job no session ran has nobody to answer.
+  const reads = !late && !(check.job && !check.claimed_at);
   return {
-    id: check.id, title: check.what, fact: said, late,
-    plain: { title: check.what, lines: late ? [] : [said], warnings: late ? [said] : [] },
+    id: check.id, title, fact: said, late,
+    plain: { title, place: check.ask ? check.what : null, lines: late ? [] : [said], warnings: late ? [said] : [] },
+    choices: check.choices,
+    reply: reads && ((words) => adminFetch(`/admin/agents/checks/${check.id}/answer`, { method: "POST", body: JSON.stringify({ answered_at: check.answered_at, words }) })),
     link: check.chat_link && { href: check.chat_link, label: "Open chat" },
     answers: answersFor(check),
     send: (step) => adminFetch(`/admin/agents/checks/${check.id}/${step}`, { method: "POST", body: JSON.stringify({ answered_at: check.answered_at ?? null }) }),
