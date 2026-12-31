@@ -56,7 +56,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/lib/checkPayment.js",
-      "line": 29,
+      "line": 31,
       "handler": "undoCheck"
     },
     "operation": {
@@ -108,7 +108,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/lib/checkPayment.js",
-      "line": 32,
+      "line": 34,
       "handler": "isSettled"
     },
     "operation": {

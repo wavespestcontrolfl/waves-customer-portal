@@ -20,10 +20,12 @@ export async function readCheck(invoiceId, file, amount) {
   if (!isStillSignedInWith(signedIn)) throw new Error('The sign-in changed while the check was read. Nothing was recorded.');
   const owed = Math.round(Number(amount || 0) * 100);
   const dollars = (cents) => `$${(cents / 100).toFixed(2)}`;
-  if (!number) return { number: '', problem: 'Couldn’t read the check number.' };
-  if (amountCents == null) return { number, problem: 'Couldn’t read the amount.' };
-  if (amountCents !== owed) return { number, problem: `The check says ${dollars(amountCents)}. The invoice is ${dollars(owed)}.` };
-  return { number, problem: null };
+  const problems = [
+    !number && 'Couldn’t read the check number.',
+    amountCents == null && 'Couldn’t read the amount.',
+    amountCents != null && amountCents !== owed && `The check says ${dollars(amountCents)}. The invoice is ${dollars(owed)}.`,
+  ].filter(Boolean);
+  return { number: number || '', problem: problems.join(' ') || null };
 }
 
 export const undoCheck = (invoiceId, paymentId) => adminFetch(`/admin/invoices/${invoiceId}/undo-payment`, { method: 'POST', body: JSON.stringify({ paymentId, reason: 'Undone on the Check payment screen' }) });

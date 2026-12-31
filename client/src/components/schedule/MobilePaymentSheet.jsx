@@ -418,7 +418,7 @@ export default function MobilePaymentSheet({
 
       {form === 'manual_cc' && <MobileManualCardSheet {...formProps} onChargeSuccess={paidWith(onChargeSuccess)} />}
       {form === 'cash' && <MobileCashTenderSheet {...formProps} onRecorded={paidWith(onPrepaidRecorded)} />}
-      {form === 'check' && <MobileCheckTenderSheet {...formProps} onRecorded={paidWith(onPrepaidRecorded)} />}
+      {form === 'check' && <MobileCheckTenderSheet {...formProps} onUnconfirmed={onClose} onRecorded={paidWith(onPrepaidRecorded)} />}
       {form === 'zelle' && <MobileZelleSheet {...formProps} onAmountDue={setLatestDue} />}
       {form === 'card_on_file' && <MobileCardOnFileSheet {...formProps} service={service} onChargeSuccess={paidWith(onChargeSuccess)} />}
     </>,

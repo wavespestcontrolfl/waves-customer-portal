@@ -261,7 +261,7 @@ const SET_OFF_BY_PAYMENT_PROBES = [
 ];
 
 // True when a payment recorded now on this still open invoice could not be undone: every probe above that already answers, what the payment
-// would set off, a visit already completed (the payment may start the review ask) and one the payment would close. A photo of a check never
+// would set off, a visit already completed (the payment may start the review ask) and one the payment would close, now or once its report is sent (noHold). A photo of a check never
 // records such a payment by itself (admin-invoices.js).
 async function paymentWouldBePermanent(conn, invoice) {
   if (invoice.service_record_id || invoice.visit_completion_packet_id) return true;
@@ -274,7 +274,7 @@ async function paymentWouldBePermanent(conn, invoice) {
     const { rows } = await conn.raw(probe.sql, bindings);
     if (rows.length) return true;
   }
-  return Boolean(await require('./invoice-issued-closeout').issuedCloseoutTarget({ ...invoice, status: 'paid', paid_at: new Date() }, { conn }));
+  return Boolean(await require('./invoice-issued-closeout').issuedCloseoutTarget({ ...invoice, status: 'paid', paid_at: new Date() }, { conn, noHold: true }));
 }
 
 // The Invoices page asks this before it offers the action: the same rules the writer re-runs under the lock.

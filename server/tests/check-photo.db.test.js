@@ -78,6 +78,7 @@ postgres('a photo of a check', () => {
 
   afterEach(async () => {
     closes?.mockRestore();
+    closes = null;
     process.env = { ...saved };
     mockAsk.mockReset();
     await db('check_photo_reads').where({ invoice_id: invoiceId }).del();
@@ -203,6 +204,7 @@ postgres('a photo of a check', () => {
     await setUp();
     expect((await call('GET', 'check-photo')).body).toEqual({ enabled: false });
     expect(await record({ holdReceipt: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining('could not be undone') } });
+    if (closes) expect(closes).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ noHold: true })); // also one that would close once its report is sent
     expect(await status()).toBe('viewed');
     expect((await record()).status).toBe(200);
     expect((await call('GET', '')).body).toMatchObject({ status: 'paid' });

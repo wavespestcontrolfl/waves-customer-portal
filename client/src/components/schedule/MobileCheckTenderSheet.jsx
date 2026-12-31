@@ -96,6 +96,7 @@ export default function MobileCheckTenderSheet({
   invoiceId,
   amount,           // invoice total (dollars)
   onClose,
+  onUnconfirmed,    // leaving while nobody knows whether the payment stands: nothing more is collected on the old balance
   onRecorded,
 }) {
   const offered = useCheckPhotoOffer(invoiceId);
@@ -117,7 +118,7 @@ export default function MobileCheckTenderSheet({
     setPhotographed(false);
   };
   // Leaving while unsure reports no payment: the visit stays as it was and reads the invoice again.
-  const back = recorded && !unsure ? () => finish(recorded.payload) : onClose;
+  const back = recorded && !unsure ? () => finish(recorded.payload) : (unsure && onUnconfirmed) || onClose;
   const dialogRef = useModalFocus(true, () => { if (!busy) back?.(); });
   const amountText = `$${Number(amount || 0).toFixed(2)}`;
 

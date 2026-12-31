@@ -13,6 +13,7 @@ let answers;
 let sent;
 const onRecorded = vi.fn();
 const onClose = vi.fn();
+const onUnconfirmed = vi.fn();
 
 beforeEach(() => {
   sent = [];
@@ -32,7 +33,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clear
 
 const bodyOf = (key) => sent.find(([name]) => name === key)?.[1];
 async function snap() {
-  render(<MobileCheckTenderSheet desktopVisible invoiceId="inv-1" amount={95} onRecorded={onRecorded} onClose={onClose} />);
+  render(<MobileCheckTenderSheet desktopVisible invoiceId="inv-1" amount={95} onRecorded={onRecorded} onClose={onClose} onUnconfirmed={onUnconfirmed} />);
   await screen.findByText('Take photo of check');
   fireEvent.change(screen.getByLabelText('Photo of check'), { target: { files: [new File(['x'], 'check.jpg', { type: 'image/jpeg' })] } });
 }
@@ -52,6 +53,7 @@ describe('a photo of the check', () => {
   it.each([
     ['another amount', { number: '2187', amountCents: 5900 }, 'The check says $59.00. The invoice is $95.00.', '2187'],
     ['an amount it could not read', { number: '2187', amountCents: null }, 'Couldn’t read the amount.', '2187'],
+    ['a number it could not read and another amount', { number: null, amountCents: 5900 }, 'Couldn’t read the check number. The check says $59.00. The invoice is $95.00.', ''],
     ['a number it could not read', { number: null, amountCents: 9500 }, 'Couldn’t read the check number.', ''],
   ])('records nothing for %s, and leaves the number to the person', async (_name, read, said, number) => {
     answers['POST check-photo'] = read;
@@ -146,7 +148,8 @@ describe('a photo of the check', () => {
     expect(await screen.findByText('Undo not confirmed')).toBeInTheDocument();
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    await waitFor(() => expect(onUnconfirmed).toHaveBeenCalled()); // the whole checkout closes, not just this form
+    expect(onClose).not.toHaveBeenCalled();
     expect(onRecorded).not.toHaveBeenCalled();
   });
 
@@ -181,7 +184,7 @@ describe('a photo of the check', () => {
 
   it('switched off, the sheet has no photo button', async () => {
     answers['GET check-photo'] = { error: 'Not found', status: 404 };
-    render(<MobileCheckTenderSheet desktopVisible invoiceId="inv-1" amount={95} onRecorded={onRecorded} onClose={onClose} />);
+    render(<MobileCheckTenderSheet desktopVisible invoiceId="inv-1" amount={95} onRecorded={onRecorded} onClose={onClose} onUnconfirmed={onUnconfirmed} />);
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(screen.queryByText('Take photo of check')).toBeNull();
     expect(screen.getByText('Record payment').closest('button')).toBeEnabled();
