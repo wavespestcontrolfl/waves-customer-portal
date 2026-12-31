@@ -7528,7 +7528,7 @@ async function draftShadowReply({
     // (placeholder, unconverged) can't leave a stale card one click from
     // sending. Idempotent; fail-soft inside.
     if (row?.id && deliveredAs === SHADOW_STATUS && smsLogId
-        && (deliveryMode === 'suggest' || deliveryMode === suggestMode.AUTO_SEND_MODE)) {
+        && (routedMode === 'suggest' || routedMode === suggestMode.AUTO_SEND_MODE)) { // held for a person counts too
       await suggestMode.supersedeStaleSuggestions({ customerId: customer?.id || null, smsLogId });
     }
 

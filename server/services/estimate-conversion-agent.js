@@ -413,8 +413,8 @@ async function recentCustomerTexts(customer) {
 function needsPerson(body, recentTexts = []) {
   // "Cancel Tuesday, can we do Friday instead?" moves one visit; it does not leave.
   const current = REBOOK_RE.test(body) ? String(body).replace(/\bcancel\w*(?=\s+(?:on\s+|my\s+|the\s+)?(?:visit|appointment|today|tomorrow|mon|tue|wed|thu|fri|sat|sun))/gi, '') : body;
-  return [current, ...recentTexts].some((text) => matchesIssue(text, ALL_HOLD_RES))
-    || require('./sms-shadow-drafter').reserviceOfferSuppressed(current);
+  const { reserviceOfferSuppressed } = require('./sms-shadow-drafter');
+  return [current, ...recentTexts].some((text) => matchesIssue(text, ALL_HOLD_RES) || reserviceOfferSuppressed(text));
 }
 
 // "Thanks" needs no reply. "Yes" does when it answers something we asked.
@@ -646,11 +646,14 @@ function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCod
   };
 }
 
-/** Asks the model once about this text and saves the verdict on it. A verdict another server saved first is the one that counts. */
+/** Asks the model once about this text and saves the verdict on it. It is marked 'unknown' first, so no other server pays to ask, and a check cut off by a restart holds the text. */
 async function askPersonCheck(smsLogId, body, earlier) {
   if (!(await require('./sms-draft-spend').takeCheck())) return 'unknown';
-  const verdict = await require('./sms-person-check').personCheck(body, earlier);
-  if (await db('sms_log').where({ id: smsLogId }).whereNull('person_check').update({ person_check: verdict })) return verdict;
+  if (await db('sms_log').where({ id: smsLogId }).whereNull('person_check').update({ person_check: 'unknown' })) {
+    const verdict = await require('./sms-person-check').personCheck(body, earlier);
+    await db('sms_log').where({ id: smsLogId }).update({ person_check: verdict });
+    return verdict;
+  }
   return (await db('sms_log').where({ id: smsLogId }).first('person_check'))?.person_check || 'unknown';
 }
 
@@ -740,6 +743,8 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
   }
   if (noReplyNeeded(decision, recentSmsThread)) return null;
   try {
+    // First: reading the context can look up a live drive time, which is paid for too.
+    if (!(await admitDraft({ customer, smsLogId, body }))) return null;
     const drafter = require('./sms-shadow-drafter');
     const ContextAggregator = require('./context-aggregator');
     const { hasSchedulingIntent } = require('./sms-intent');
@@ -749,7 +754,6 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     // actually surfaces the LIVE ETA fact — so it opts in explicitly rather
     // than relying on getContextForCustomer's default (no LIVE ETA lookup).
     const context = await ContextAggregator.getContextForCustomer(customer, { includeLiveEta: gateEnvValue('GATE_SMS_REAL_ANSWERS'), includeVisitLoops: true });
-    if (!(await admitDraft({ customer, smsLogId, body }))) return null;
 
     const Anthropic = require('@anthropic-ai/sdk');
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });

@@ -383,6 +383,7 @@ describe('processInboundSms — grounded LLM review draft', () => {
     try {
       await _test.generateLlmReviewDraft({
         customer: CUSTOMER,
+        smsLogId: 'sms-in-1',
         body: 'Hello what happened this morning',
         decision: { intent: 'service_scheduling_window_reply', confidence: 0.9 },
       });

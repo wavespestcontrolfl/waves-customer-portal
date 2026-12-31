@@ -139,6 +139,22 @@ describe('texts held for a person', () => {
       expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
     });
 
+    test.each(['I am livid', 'The gate was damaged yesterday'])('an earlier text holds by the same rules as a new one: %s', async (body) => {
+      smsLog([now('Hello?'), text(body, 60)]);
+      expect(await mode('Hello?')).toBe('shadow');
+      expect(dispatchWithFallback).not.toHaveBeenCalled();
+    });
+
+    test('the text is marked before the call, so another server neither pays again nor lets it through', async () => {
+      const rows = smsLog([now('Hello?')]);
+      dispatchWithFallback.mockImplementation(async () => {
+        expect(rows[0].person_check).toBe('unknown');
+        return { ok: true, json: { needs_person: false } };
+      });
+      expect(await mode('Hello?')).toBe('suggest');
+      expect(rows[0].person_check).toBe('no');
+    });
+
     test('a timeout in one drafter is not overruled by a later clear answer in the other', async () => {
       const rows = smsLog([now('Hello?')]);
       dispatchWithFallback.mockRejectedValueOnce(new Error('timeout'));
@@ -255,6 +271,11 @@ describe('daily spend limit', () => {
     expect([...reserved.values()]).toEqual([40]); // the refused one gave its cents back; the two that ran did not
     expect(await takeCheck()).toBe(true);
     expect([...reserved.values()]).toEqual([41]);
+  });
+
+  test('two at once near the limit: what the ledger shows and what is set aside add up', async () => {
+    spent({ estimate_followup: 2.75 });
+    expect((await Promise.all([takeDraft(), takeDraft()])).filter(Boolean).length).toBeLessThanOrEqual(1);
   });
 
   test('a burst cannot pass on one reading, from this server or another', async () => {

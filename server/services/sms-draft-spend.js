@@ -2,13 +2,13 @@
  * Daily dollar limit for the automatic "Suggested reply" drafts on inbound
  * texts (estimate-conversion-agent.js#generateLlmReviewDraft).
  *
- * Two counts must both be under the limit:
+ * Two amounts, added together, must stay under the limit:
  *   - Set aside: each draft takes DRAFT_CENTS and each person check CHECK_CENTS from the shared daily counter (one atomic add,
  *     every server) before its first call, and never gives them back. Ledger writes can fail without a word, so money that may
- *     be spent counts as spent. At $3 that is about 14 drafts a day.
- *   - The call ledger's own estimate for today (Eastern), over every lane a draft is charged to, in case drafts cost more than
- *     was set aside. The fact-check and service lanes are shared with other SMS drafting, so it can read high, never low. A
- *     call the price list does not cover counts at UNPRICED_CALL_USD.
+ *     be spent counts as spent.
+ *   - The call ledger's own estimate for today (Eastern), over every lane a draft is charged to. The fact-check and service
+ *     lanes are shared with other SMS drafting. A call the price list does not cover counts at UNPRICED_CALL_USD.
+ * A finished draft is in both, so the limit is reached early (about a dozen drafts a day at $3), never passed.
  *
  * Fails CLOSED: with the ledger or the price list off, empty or unreadable,
  * nothing is drafted. Never throws.
@@ -62,7 +62,7 @@ async function takeSpend(cents, { now = new Date() } = {}) {
       const lane = byLane.get(id);
       return sum + (lane ? lane.usd + lane.unpricedCalls * UNPRICED_CALL_USD : 0);
     }, 0);
-    if (Math.max(total / 100, spent + cents / 100) <= dailyCapUsd()) return true;
+    if (spent + total / 100 <= dailyCapUsd()) return true;
     logger.warn(`[sms-draft-spend] no draft: daily limit reached ($${spent.toFixed(2)} spent, $${(total / 100).toFixed(2)} set aside, limit $${dailyCapUsd().toFixed(2)})`);
   } catch (err) {
     logger.warn(`[sms-draft-spend] no draft: today's spend could not be read (${err.message})`);
