@@ -3,7 +3,7 @@
 const knexLib = require('knex');
 const migration = require('../models/migrations/20261231150000_termite_bond_covers_repair');
 
-const { BOND_KEY, NAME, BODY, REPLACES, fingerprint } = migration._copy;
+const { OUTLINE_KEY, OUTLINE_FROM, OUTLINE_TO, BOND_KEY, NAME, BODY, REPLACES, fingerprint } = migration._copy;
 const bold = BODY.split('\n').filter((line) => /^\*\*.+\*\*$/.test(line)).map((line) => line.slice(2, -2));
 
 describe('the bond says what Florida asks a termite contract to say', () => {
@@ -33,8 +33,8 @@ describe('the bond says what Florida asks a termite contract to say', () => {
   let knex; let trx;
   beforeAll(() => { knex = knexLib({ client: 'pg', connection: process.env.DATABASE_URL }); });
   afterAll(() => knex.destroy());
-  beforeEach(async () => { trx = await knex.transaction(); jest.spyOn(console, 'warn').mockImplementation(() => {}); });
-  afterEach(async () => { await trx.rollback(); jest.restoreAllMocks(); });
+  beforeEach(async () => { trx = await knex.transaction(); });
+  afterEach(async () => { await trx.rollback(); });
 
   const live = async () => {
     const template = await trx('document_templates').where({ template_key: BOND_KEY }).first();
@@ -60,10 +60,20 @@ describe('the bond says what Florida asks a termite contract to say', () => {
     expect((await live()).version.id).toBe(version.id);
   });
 
-  test('a bond the office edited is left alone', async () => {
+  test('a bond the office edited stops the deploy: the estimate page would promise what the agreement does not', async () => {
     const old = await asBefore();
     await trx('document_template_versions').where({ id: old.id }).update({ body: `${old.body} Office line.` });
-    await migration.up(trx);
+    await expect(migration.up(trx)).rejects.toThrow(/not the text this replaces/);
     expect((await live()).version.id).toBe(old.id);
+  });
+
+  test('the bait outline stops saying a bond never repairs, and its earlier version stays', async () => {
+    const template = await trx('document_templates').where({ template_key: OUTLINE_KEY }).first();
+    const old = await trx('document_template_versions').where({ template_id: template.id }).whereRaw('position(? in body) > 0', [OUTLINE_FROM]).first();
+    await trx('document_templates').where({ id: template.id }).update({ active_version_id: old.id });
+    await migration.up(trx);
+    const { active_version_id: id } = await trx('document_templates').where({ id: template.id }).first();
+    expect(await trx('document_template_versions').where({ id }).first()).toMatchObject({ body: old.body.replace(OUTLINE_FROM, () => OUTLINE_TO), title: old.title });
+    expect(await trx('document_template_versions').where({ id: old.id }).first()).toMatchObject({ body: old.body });
   });
 });
