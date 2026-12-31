@@ -552,6 +552,86 @@ suite('a change Claude asks for', () => {
       expect(await db('lead_activities').where({ lead_id: lead, activity_type: 'status_change' })).toEqual([]);
     });
 
+    describe('done without asking', () => {
+      const done = async () => (await send('GET', `${IB}/waiting?from=claude`, staff())).body.finished.filter((row) => row.done);
+      const undo = (id, as = staff()) => send('POST', `/api/admin/agents/done/${id}/undo`, as);
+      const opened = async () => { await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo }); return move('estimate_viewed'); };
+      beforeEach(() => db('claude_done').where({ technician_id: owner }).del());
+      afterAll(() => db('claude_done').where({ technician_id: owner }).del());
+
+      test('is listed, and Undo puts the status back once and is counted; the same request asks from then on', async () => {
+        expect((await opened()).data).toMatchObject({ changed: true });
+        const [row] = await done();
+        expect(row).toMatchObject({ fact: 'Contacted → Quote opened', done: { undone: false } });
+        expect((await undo(row.done.id, key)).status).toBe(401);
+        expect((await undo(row.done.id, staff(other))).status).toBe(403);
+        expect(await stage()).toBe('estimate_viewed');
+        expect((await Promise.all([undo(row.done.id), undo(row.done.id)])).map(({ status }) => status).sort()).toEqual([200, 409]);
+        expect(await stage()).toBe('contacted');
+        expect(await done()).toEqual([expect.objectContaining({ fact: 'You undid this. Ad reports still show the later status.', done: { id: row.done.id, undone: true } })]);
+        expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
+        expect(await stage()).toBe('contacted');
+      });
+
+      test.each([
+        ['another status', () => db('leads').where({ id: lead }).update({ status: 'won' }), 'won'],
+        ['the same status, set again by a person', () => db('lead_activities').insert({ lead_id: lead, activity_type: 'status_change', description: 'Status: contacted → estimate_viewed', performed_by: 'Office' }), 'estimate_viewed'],
+      ])('Undo refuses after %s', async (_what, later, stays) => {
+        await opened();
+        const [row] = await done();
+        await later();
+        expect(await undo(row.done.id)).toMatchObject({ status: 409, body: { error: 'It changed since, so it was not undone.' } });
+        expect(await stage()).toBe(stays);
+        expect((await done())[0].done.undone).toBe(false);
+      });
+
+      test('ten an hour, counted one at a time, then it asks', async () => {
+        const ClaudeDone = require('../services/claude-done');
+        const places = await Promise.all(Array.from({ length: 11 }, () => ClaudeDone.reserve(owner, 'update_lead_status', crypto.randomUUID())));
+        expect(places.filter(Boolean)).toHaveLength(ClaudeDone.MAX_AN_HOUR);
+        expect((await opened()).data).toMatchObject({ waiting_for_owner: true });
+        expect(await stage()).toBe('contacted');
+        await db('claude_done').where({ technician_id: owner }).update({ created_at: new Date(Date.now() - 3700000) });
+        expect((await move('estimate_viewed')).data).toMatchObject({ changed: true });
+      });
+
+      describe('a duplicate', () => {
+        const first = crypto.randomUUID();
+        const day = (n) => new Date(Date.now() - n * 86400000);
+        const firstIs = (more) => db('leads').where({ id: first }).update(more);
+        beforeEach(async () => {
+          await db('leads').where({ id: first }).del();
+          await db('leads').insert({ id: first, first_name: 'Fixture', last_name: 'Lead', phone: '(202) 555-0123', status: 'new', service_interest: 'Pest', first_contact_at: day(3) });
+          await db('leads').where({ id: lead }).update({ estimate_id: null, status: 'new', service_interest: 'Pest', first_contact_at: day(1) });
+        });
+        afterAll(() => db('leads').where({ id: first }).del());
+
+        test('of an earlier open lead is closed at once, and Undo opens it again', async () => {
+          expect((await move('duplicate')).data).toMatchObject({ changed: true });
+          expect(await stage()).toBe('duplicate');
+          const [row] = await done();
+          expect(row.fact).toBe('New → Duplicate. Undo does not change the ad reports.');
+          expect((await undo(row.done.id)).status).toBe(200);
+          expect(await stage()).toBe('new');
+        });
+
+        test.each([
+          ['another phone', () => firstIs({ phone: '+12025550999' })],
+          ['another name', () => firstIs({ first_name: 'Other', last_name: 'Person' })],
+          ['another service', () => firstIs({ service_interest: 'Lawn' })],
+          ['an earlier lead that is closed', () => firstIs({ status: 'lost' })],
+          ['a later lead', () => firstIs({ first_contact_at: new Date() })],
+          ['only a customer with that phone', async () => { await firstIs({ deleted_at: new Date() }); await db('customers').where({ id: customer }).update({ phone: '+12025550123' }); }],
+          ['a lead with its own quote', () => db('leads').where({ id: lead }).update({ estimate_id: quote })],
+          ['a duplicate a person opened again', () => db('lead_activities').insert({ lead_id: lead, activity_type: 'status_change', description: 'Status: duplicate → new', performed_by: 'Office' })],
+        ])('%s asks', async (_what, but) => {
+          await but();
+          expect((await move('duplicate')).data).toMatchObject({ waiting_for_owner: true });
+          expect(await stage()).toBe('new');
+        });
+      });
+    });
+
     test('never moves back, and the row says the status now and the one asked for', async () => {
       await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
       await db('leads').where({ id: lead }).update({ status: 'estimate_viewed' });
@@ -979,6 +1059,61 @@ suite('a change Claude asks for', () => {
       expect(first.body).toContain('The limit is 79.');
       expect(second).toMatchObject({ version_number: 2, published_at: null, body: first.body.replace('The limit is 79.', 'Truck care is 15%.') });
       expect((await use('read_staff_document', { document: title })).data).toMatchObject({ version: 2, waiting_draft: true });
+    });
+
+    describe('with nothing about pay in it, and no draft waiting', () => {
+      const plainBody = '## Phones {#phones}\n\nHands free only.\n\n## Money {#money}\n\nAsk the office first.\n\nSee {{policy.pay_schedule}} there.';
+      const edit = (from, to) => suggest([{ old_text: from, new_text: to }]);
+      const row = async () => (await send('GET', `${IB}/waiting?from=claude`, staff())).body.finished.find((one) => one.done);
+      beforeEach(async () => {
+        await db('claude_done').where({ technician_id: owner }).del();
+        await db('document_template_versions').where({ template_id: paper }).update({ body: plainBody });
+      });
+      afterAll(() => db('claude_done').where({ technician_id: owner }).del());
+
+      test('the draft is saved at once, not issued, and Undo takes it back', async () => {
+        expect((await edit('Hands free only.', 'Hands free only. Park to type.')).data).toMatchObject({ changed: true });
+        expect(await versions()).toEqual([expect.objectContaining({ version_number: 1 }), expect.objectContaining({ version_number: 2, published_at: null })]);
+        const { fact, done } = await row();
+        expect(fact).toBe('Draft saved. It is not issued.');
+        // A second change would replace that draft, so it asks.
+        expect((await edit('Ask the office first.', 'Ask Sam first.')).data).toMatchObject({ waiting_for_owner: true });
+        expect((await send('POST', `/api/admin/agents/done/${done.id}/undo`, staff())).body).toEqual({ undone: true });
+        expect(await versions()).toHaveLength(1);
+      });
+
+      test('a draft somebody worked on since is not taken back', async () => {
+        await edit('Hands free only.', 'Hands free only. Park to type.');
+        const { done } = await row();
+        const [first] = await db('document_template_versions').where({ template_id: paper });
+        await db('document_template_versions').insert({ template_id: paper, version_number: 3, title, body: `${first.body} Edited.`, staff_metadata: JSON.stringify(first.staff_metadata) });
+        expect((await send('POST', `/api/admin/agents/done/${done.id}/undo`, staff())).status).toBe(409);
+        expect(await versions()).toHaveLength(3);
+      });
+
+      test.each([
+        ['a number', 'Hands free only.', 'Hands free after 9.'],
+        ['a pay word', 'Hands free only.', 'Hands free only. Your bonus depends on it.'],
+        ['a heading about money', 'Ask the office first.', 'Ask Sam first.'],
+        ['a shared pay value', 'See {{policy.pay_schedule}} there.', 'See the office.'],
+      ])('%s asks', async (_what, from, to) => {
+        expect((await edit(from, to)).data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(1);
+      });
+
+      test('a draft saved just after the look is not replaced: it asks', async () => {
+        const bar = require('../routes/admin-intelligence-bar');
+        const propose = bar.proposeForClaude;
+        const spy = jest.spyOn(bar, 'proposeForClaude').mockImplementationOnce(async (...args) => {
+          const [first] = await db('document_template_versions').where({ template_id: paper });
+          await db('document_template_versions').insert({ template_id: paper, version_number: 2, title, body: `${plainBody} Office.`, staff_metadata: JSON.stringify(first.staff_metadata) });
+          return propose(...args);
+        });
+        const { data } = await edit('Hands free only.', 'Hands free only. Park to type.');
+        spy.mockRestore();
+        expect(data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(2);
+      });
     });
 
     test('words that are missing or there twice make no card', async () => {

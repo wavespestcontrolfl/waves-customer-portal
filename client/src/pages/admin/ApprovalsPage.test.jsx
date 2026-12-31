@@ -430,3 +430,16 @@ test('what he answered shows there too, with when', async () => {
   expect(await screen.findByText('Claude is working on (1)')).toBeInTheDocument();
   expect(screen.getByText(/^Answered, waiting for Claude, Dec 30/)).toBeInTheDocument();
 });
+
+test('what Claude did without asking stands by itself, and Undo says why when it could not', async () => {
+  serve([], { undo: 'It changed since, so it was not undone.' }, [], undefined, { finished: [
+    { id: 'f1', title: 'Change Sample lead', fact: 'New → Duplicate', at: '2026-12-31T01:00:00Z', done: { id: 'd1', undone: false } },
+    { id: 'f2', title: 'Change Other lead', fact: 'You undid this.', at: '2026-12-31T01:00:00Z', done: { id: 'd2', undone: true } }] });
+  page();
+  expect(await screen.findByText('Done for you (2)')).toBeInTheDocument();
+  expect(screen.queryByText(/^Finished/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Undo: Change Other lead', hidden: true })).not.toBeInTheDocument();
+  await press('Undo: Change Sample lead');
+  expect(await screen.findByText('It changed since, so it was not undone.')).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([path]) => path.endsWith('/admin/agents/done/d1/undo'))).toBe(true);
+});

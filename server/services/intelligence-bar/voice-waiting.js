@@ -112,11 +112,20 @@ async function list(actorId, { from = 'spoken', now = new Date(), conn = db, lim
 const FINISHED_MS = 14 * 86400 * 1000;
 const MAX_FINISHED = 30;
 const ENDED_OTHERWISE = { partially_completed: 'Partly done. Look at the record.', provider_accepted: 'Sent. It is not known if it was delivered.' };
+/** What Claude did without asking (claude-done.js). Undo never reaches the ad reports: their stage only moves forward. */
+function doneWords({ undone_at: undone, tool_name: tool, contract }) {
+  const isLead = tool === 'update_lead_status';
+  if (undone) return isLead ? 'You undid this. Ad reports still show the later status.' : 'You undid this.';
+  if (!isLead) return 'Draft saved. It is not issued.';
+  return `${contract?.plain?.from} → ${contract?.plain?.to}${contract?.plain?.to === 'Duplicate' ? '. Undo does not change the ad reports.' : ''}`;
+}
+
 /** How one of Claude's requests ended, in the owner's words. */
 function ending(row) {
   if (row.result?.already_true) return row.result.already_true;
   const plain = row.contract?.plain;
   if (row.result?.asked_again) return 'You asked for something different. Claude made a new card.';
+  if (row.done_id) return doneWords(row);
   // His no, or a newer request in its place: the card does not record which.
   if (row.status === 'cancelled') return 'Canceled. Nothing changed.';
   const { success, outcome } = PendingActions.actionReceipt(row);
@@ -129,13 +138,13 @@ function ending(row) {
  * so all of those are here. */
 async function finished(actorId, now = new Date()) {
   if (!live()) return [];
-  const rows = await db('ib_pending_actions as card').join('ib_tasks as task', 'task.id', 'card.task_id')
+  const rows = await db('ib_pending_actions as card').join('ib_tasks as task', 'task.id', 'card.task_id').leftJoin('claude_done as done', 'done.action_id', 'card.id')
     .where({ 'card.requested_by': String(actorId), 'task.actor_id': String(actorId) }).whereIn('card.status', ['confirmed', 'cancelled'])
     .where('card.updated_at', '>=', new Date(now.getTime() - FINISHED_MS)).where((q) => { WAITS.claude(q); })
-    .orderBy('card.updated_at', 'desc').select('card.*', 'task.request');
+    .orderBy('card.updated_at', 'desc').select('card.*', 'task.request', 'done.id as done_id', 'done.undone_at');
   // A product picker only led to the card after it.
-  return PendingActions.taskSteps(rows).filter((row) => !row.result?.chosen_product_id).filter((row, n) => n < MAX_FINISHED || row.result?.already_true).map((row) => ({
-    id: row.id, title: String(row.contract?.plain?.title || row.summary || '').replace(/\?$/, ''), fact: ending(row), at: row.updated_at, reopens: Boolean(row.result?.already_true),
+  return PendingActions.taskSteps(rows).filter((row) => !row.result?.chosen_product_id).filter((row, n) => n < MAX_FINISHED || row.result?.already_true || row.done_id).map((row) => ({
+    id: row.id, title: String(row.contract?.plain?.title || row.summary || '').replace(/\?$/, ''), fact: ending(row), at: row.updated_at, reopens: Boolean(row.result?.already_true), done: row.done_id && { id: row.done_id, undone: Boolean(row.undone_at) },
   }));
 }
 

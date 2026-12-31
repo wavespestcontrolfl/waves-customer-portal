@@ -118,9 +118,11 @@ async function draft(input, actionContext) {
     edits: input.edits.map((edit) => ({ old_text: edit.old_text, new_text: edit.new_text })) };
   if (input.confirmed !== true) return { preview: true, ...card, _version: version, note: 'PREVIEW ONLY: no draft was saved.' };
   if (hash(version) !== hash(input._verified_staff_document_version || null)) return CHANGED;
-  await documents.saveDraft({ id: row.id, base_version_id: row.version_id, source: { title: row.title, body: made.body, metadata: row.staff_metadata } },
+  // A draft no one tapped (claude-done.js) stands only on the version that proved it.
+  if (input._proof && row.version_id !== input._proof.version_id) return CHANGED;
+  const saved = await documents.saveDraft({ id: row.id, base_version_id: row.version_id, source: { title: row.title, body: made.body, metadata: row.staff_metadata } },
     { ...OWNER, id: actionContext.technicianId });
-  return { success: true, document: row.title, note: 'The draft is saved. It is not issued: the owner reads it and issues it on the Staff documents page.' };
+  return { success: true, document: row.title, version_id: saved.version.id, note: 'The draft is saved. It is not issued: the owner reads it and issues it on the Staff documents page.' };
 }
 
 const TOO_LONG = refusal('Too much changed to read on a card. The owner can issue it on the Staff documents page.', 'too_long');
