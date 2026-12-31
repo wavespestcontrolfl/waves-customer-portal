@@ -1,6 +1,5 @@
 // admin-ui-standard: v1
-// Check tender. Amount is for tracking only;
-// no actual processing happens (the customer hands over a physical check).
+// Check tender (the customer hands over a paper check).
 // Fires /admin/invoices/:id/record-payment with method='check'. Checkout
 // mints the invoice before this sheet opens, so the check payment must mark
 // that invoice paid for AR and completion-SMS branching.
@@ -11,6 +10,7 @@ import { Input } from '../ui/Input';
 import useModalFocus from '../../hooks/useModalFocus';
 import { useRef, useState } from 'react';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
+import { tenderProblem } from './tenderProblem';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -22,7 +22,7 @@ export default function MobileCheckTenderSheet({
   onClose,
   onRecorded,
 }) {
-  const [note, setNote] = useState('');
+  const [checkNumber, setCheckNumber] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const savingRef = useRef(false);
@@ -38,8 +38,9 @@ export default function MobileCheckTenderSheet({
 
   async function handleRecord() {
     if (savingRef.current || saving) return;
-    if (!invoiceId) {
-      setError('Missing invoice id');
+    const problem = tenderProblem(invoiceId, amount);
+    if (problem) {
+      setError(problem);
       return;
     }
     savingRef.current = true;
@@ -55,8 +56,8 @@ export default function MobileCheckTenderSheet({
           },
           body: JSON.stringify({
             method: 'check',
-            note: note.trim() || null,
-            reference: note.trim() || null,
+            note: null,
+            reference: checkNumber.trim() || null,
             sendReceipt: false,
             // With GATE_CHECKOUT_TENDER_RECEIPT on, the server queues the receipt and records exactly the amount this
             // sheet showed (a balance that moved since is refused). Gate off, sendReceipt: false stands, as before.
@@ -69,7 +70,7 @@ export default function MobileCheckTenderSheet({
           throw new Error(d.error || 'Failed to record payment');
         }
         const data = await r.json();
-        const payload = { amount: Number(amount || 0), method: 'check', note, invoice: data.invoice };
+        const payload = { amount: Number(amount || 0), method: 'check', invoice: data.invoice };
         if (data.receipt?.manual) {
           setRecorded(payload);
           savingRef.current = false;
@@ -99,17 +100,15 @@ export default function MobileCheckTenderSheet({
       stackedOverSheet={stackedOverSheet}
     >
       <PaymentTotal amount={amountText} />
-      <p className="text-center visit-sheet-muted text-16">
-        Amount entered is for tracking purposes only. You will not receive a deposit for this transaction.
-      </p>
 
       <label className="block text-14 font-medium">
-        Optional Note
+        Check number
         <Input
           density="touch"
-          value={note}
+          inputMode="numeric"
+          value={checkNumber}
           disabled={saving || !!recorded}
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => setCheckNumber(e.target.value)}
           className="mt-2 w-full !min-h-12"
         />
       </label>
@@ -118,7 +117,7 @@ export default function MobileCheckTenderSheet({
         onClick={recorded ? finish : handleRecord}
         disabled={saving}
       >
-        {recorded ? 'Done' : saving ? 'Recording…' : 'Record Payment'}
+        {recorded ? 'Done' : saving ? 'Recording…' : 'Record payment'}
       </Button>
       {recorded && (
         <div role="status" className="mt-3 rounded-lg bg-surface-hover px-3 py-3 text-center text-16 text-ink-primary break-words">

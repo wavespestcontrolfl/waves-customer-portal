@@ -25,8 +25,8 @@ describe('checkout Cash and Check sheets mark the payment as a checkout tender',
   });
 
   it.each([
-    ['Check', MobileCheckTenderSheet, 'Record Payment', 'check'],
-    ['Cash', MobileCashTenderSheet, 'Tender', 'cash'],
+    ['Check', MobileCheckTenderSheet, 'Record payment', 'check'],
+    ['Cash', MobileCashTenderSheet, 'Record payment', 'cash'],
   ])('%s posts checkoutTender: true and still asks for no receipt itself', async (_name, Sheet, button, method) => {
     const fetchMock = stubRecordPayment();
     const onRecorded = vi.fn();
@@ -39,9 +39,29 @@ describe('checkout Cash and Check sheets mark the payment as a checkout tender',
     expect(JSON.parse(options.body)).toEqual(expect.objectContaining({ method, sendReceipt: false, checkoutTender: true, totalSeen: 125 }));
   });
 
+  it.each([['Check', MobileCheckTenderSheet], ['Cash', MobileCashTenderSheet]])('%s records nothing when it has no real amount', (_name, Sheet) => {
+    const fetchMock = stubRecordPayment();
+    for (const amount of [undefined, 0, 'abc', Infinity]) {
+      render(<Sheet desktopVisible invoiceId="inv-1" amount={amount} onRecorded={vi.fn()} onClose={vi.fn()} />);
+      fireEvent.click(screen.getByText('Record payment'));
+      expect(screen.getByRole('alert')).toHaveTextContent('The amount is missing');
+      cleanup();
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('Check posts the typed number as the payment reference', async () => {
+    const fetchMock = stubRecordPayment();
+    render(<MobileCheckTenderSheet desktopVisible invoiceId="inv-1" amount={125} onRecorded={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Check number' }), { target: { value: ' 2187 ' } });
+    fireEvent.click(screen.getByText('Record payment'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ reference: '2187', note: null });
+  });
+
   it.each([
-    ['Check', MobileCheckTenderSheet, 'Record Payment'],
-    ['Cash', MobileCashTenderSheet, 'Tender'],
+    ['Check', MobileCheckTenderSheet, 'Record payment'],
+    ['Cash', MobileCashTenderSheet, 'Record payment'],
   ])('%s says so when the payment was recorded with no receipt, and closes on Done', async (_name, Sheet, button) => {
     vi.stubGlobal('localStorage', { getItem: vi.fn(() => 'test-token') });
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, invoice: { id: 'inv-1', status: 'paid' }, receipt: { manual: true } }) })));
@@ -57,8 +77,8 @@ describe('checkout Cash and Check sheets mark the payment as a checkout tender',
   });
 
   it.each([
-    ['Check', MobileCheckTenderSheet, 'Record Payment'],
-    ['Cash', MobileCashTenderSheet, 'Tender'],
+    ['Check', MobileCheckTenderSheet, 'Record payment'],
+    ['Cash', MobileCashTenderSheet, 'Record payment'],
   ])('%s keeps Back disabled while the payment request runs, so its result is never dropped', async (_name, Sheet, button) => {
     vi.stubGlobal('localStorage', { getItem: vi.fn(() => 'test-token') });
     let answer;

@@ -235,7 +235,7 @@ export default function MobileManualCardSheet({
   return (
     <PaymentSheet
       ref={dialogRef}
-      title="Manual card payment"
+      title="Enter card"
       back
       onClose={back}
       busy={processing}

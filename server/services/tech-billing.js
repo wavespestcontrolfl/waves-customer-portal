@@ -36,6 +36,7 @@ function billingAccess(customerOf) {
       if (!customerId || !(await technicianServicesCustomer(req, customerId))) {
         return res.status(404).json({ error: 'Not found' });
       }
+      req.billingCustomerId = customerId;
       return next();
     } catch (err) {
       return next(err);

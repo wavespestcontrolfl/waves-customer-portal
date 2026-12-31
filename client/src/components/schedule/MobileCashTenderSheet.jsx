@@ -1,7 +1,5 @@
 // admin-ui-standard: v1
-// Cash tender with numpad. The amount field
-// defaults to the invoice total via placeholder; numpad taps build a
-// cents-based amount that overrides on submit. Tender fires the existing
+// Cash tender: always the whole invoice total. Record payment fires the
 // /admin/invoices/:id/record-payment endpoint with method='cash'. Checkout
 // mints the invoice before this sheet opens, so cash needs to settle that
 // invoice instead of writing only a scheduled-service prepaid marker.
@@ -9,16 +7,11 @@
 import { PaymentSheet, PaymentTotal } from './PaymentSheet';
 import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
-import { Delete } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
+import { tenderProblem } from './tenderProblem';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
-
-function fmt(cents) {
-  const d = cents / 100;
-  return `$${d.toFixed(2)}`;
-}
 
 export default function MobileCashTenderSheet({
   desktopVisible = false,
@@ -28,8 +21,6 @@ export default function MobileCashTenderSheet({
   onClose,
   onRecorded,
 }) {
-  // Entered amount in cents — 0 means "use placeholder (invoice total)".
-  const [entered, setEntered] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const savingRef = useRef(false);
@@ -41,39 +32,11 @@ export default function MobileCashTenderSheet({
   const back = recorded ? finish : onClose;
   const dialogRef = useModalFocus(true, () => { if (!saving) back?.(); });
 
-  const placeholderText = `$${Number(amount || 0).toFixed(2)}`;
-
-  function pressDigit(s) {
-    setEntered((prev) => {
-      // Append digit(s) — shift left one decimal per digit and clamp at 9
-      // digits of cents ($9,999,999.99) for both single digits and '00'.
-      let next = prev;
-      for (const ch of String(s)) {
-        const candidate = next * 10 + Number(ch);
-        if (candidate > 999_999_999) return prev;
-        next = candidate;
-      }
-      return next;
-    });
-  }
-
-  function pressBackspace() {
-    setEntered((prev) => Math.floor(prev / 10));
-  }
-
   async function handleTender() {
     if (savingRef.current || saving) return;
-    const submitAmount = entered > 0 ? entered / 100 : Number(amount || 0);
-    if (!Number.isFinite(submitAmount) || submitAmount <= 0) {
-      setError('Enter an amount');
-      return;
-    }
-    if (!invoiceId) {
-      setError('Missing invoice id');
-      return;
-    }
-    if (Math.round(submitAmount * 100) !== Math.round(Number(amount || 0) * 100)) {
-      setError('Cash payment must match the invoice total');
+    const problem = tenderProblem(invoiceId, amount);
+    if (problem) {
+      setError(problem);
       return;
     }
     savingRef.current = true;
@@ -97,7 +60,7 @@ export default function MobileCashTenderSheet({
           throw new Error(d.error || 'Failed to record payment');
         }
         const data = await r.json();
-        const payload = { amount: submitAmount, method: 'cash', invoice: data.invoice };
+        const payload = { amount: Number(amount || 0), method: 'cash', invoice: data.invoice };
         if (data.receipt?.manual) {
           setRecorded(payload);
           savingRef.current = false;
@@ -116,8 +79,6 @@ export default function MobileCashTenderSheet({
     });
   }
 
-  const displayValue = entered > 0 ? fmt(entered) : '';
-
   return (
     <PaymentSheet
       ref={dialogRef}
@@ -128,14 +89,12 @@ export default function MobileCashTenderSheet({
       desktopVisible={desktopVisible}
       stackedOverSheet={stackedOverSheet}
     >
-      <PaymentTotal label="Cash amount" amount={displayValue || placeholderText}>
-        Invoice total {placeholderText}
-      </PaymentTotal>
+      <PaymentTotal amount={`$${Number(amount || 0).toFixed(2)}`} />
       <Button density="touch" className="w-full !min-h-12"
         onClick={recorded ? finish : handleTender}
         disabled={saving}
       >
-        {recorded ? 'Done' : saving ? 'Recording…' : 'Tender'}
+        {recorded ? 'Done' : saving ? 'Recording…' : 'Record payment'}
       </Button>
       {recorded && (
         <div role="status" className="mt-3 rounded-lg bg-surface-hover px-3 py-3 text-center text-16 text-ink-primary break-words">
@@ -147,19 +106,6 @@ export default function MobileCashTenderSheet({
           {error}
         </div>
       )}
-      <fieldset
-        disabled={saving || !!recorded}
-        className="visit-sheet-keypad grid w-full min-w-0 border-0 grid-cols-3 gap-2 disabled:opacity-50"
-      >
-        {['1','2','3','4','5','6','7','8','9','00','0'].map((d) => (
-          <Button key={d} density="touch" variant="ghost" className="!min-h-12 !text-[22px] u-nums" onClick={() => pressDigit(d)}>
-            {d}
-          </Button>
-        ))}
-        <Button density="touch" variant="ghost" onClick={pressBackspace} aria-label="Backspace">
-          <Delete size={22} strokeWidth={1.75} />
-        </Button>
-      </fieldset>
     </PaymentSheet>
   );
 }

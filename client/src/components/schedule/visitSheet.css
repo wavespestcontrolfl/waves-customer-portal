@@ -57,13 +57,3 @@
   color: var(--sheet-accent);
   background: var(--sheet-selected);
 }
-
-.visit-sheet-keypad .ui-control {
-  background: var(--sheet-card);
-  color: inherit;
-  border: 1px solid var(--sheet-border);
-  border-radius: 12px;
-}
-.visit-sheet-keypad .ui-control:is(:hover, :active):not(:disabled) {
-  background: var(--sheet-selected);
-}

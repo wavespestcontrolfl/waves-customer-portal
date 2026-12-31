@@ -132,6 +132,7 @@ describe('matcher', () => {
     ['POST', '/api/admin/job-costs/recalc/11111111-2222-4333-8444-555555555555', false],
     ['POST', '/api/admin/invoices/11111111-2222-4333-8444-555555555555/void', true],
     ['POST', '/api/admin/invoices/11111111-2222-4333-8444-555555555555/record-payment', true],
+    ['GET', '/api/admin/invoices/11111111-2222-4333-8444-555555555555/zelle', true],
     ['POST', '/api/admin/invoices/11111111-2222-4333-8444-555555555555/undo-payment', false],
     ['POST', '/api/admin/invoices/11111111-2222-4333-8444-555555555555/charge-card', true],
     ['GET', '/api/admin/invoices/11111111-2222-4333-8444-555555555555', true],

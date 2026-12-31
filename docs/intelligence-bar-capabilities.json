@@ -20306,7 +20306,7 @@
       "reviewedFingerprint": "z27C9xjr3FyBL9TbC5S4MB0asjIo3LXJVxyGT0lLErE",
       "exception": {
         "review": "GATE_CHECKOUT_TENDER_RECEIPT (owner 2026-11-18, PR #7957): a check paid at the dispatch checkout got no receipt.",
-        "reason": "Existing dispatch checkout Cash tender POST to /admin/invoices/:id/record-payment. Endpoint, method and sendReceipt: false are unchanged; the body adds checkoutTender: true and totalSeen (the amount the sheet showed). Gate off, the server ignores both. Gate on, the server queues the paid receipt through the automatic receipt queue and records exactly totalSeen through the page's own amount + owedSeen fence. Not an Intelligence Bar action; the bar's record_payment card never honors the marker (admin-invoices-record-payment-bar-replay.test.js)."
+        "reason": "Existing dispatch checkout Cash tender POST to /admin/invoices/:id/record-payment. Endpoint, method and sendReceipt: false are unchanged; the body adds checkoutTender: true and totalSeen (the amount the sheet showed). Since 2026-12-30 (#12066) the typed check number goes in reference. Gate off, the server ignores both. Gate on, the server queues the paid receipt through the automatic receipt queue and records exactly totalSeen through the page's own amount + owedSeen fence. Not an Intelligence Bar action; the bar's record_payment card never honors the marker (admin-invoices-record-payment-bar-replay.test.js)."
       }
     },
     {
@@ -41799,10 +41799,10 @@
       },
       "baselineFingerprint": "dfAWwCGtgusClAnGYDuq9FEVeqP7qUPHJJptBGY73wI",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "KMivRMBj_vymsYv7vX9PuYCbs75hpqrgbHXiJBensy4",
+      "reviewedFingerprint": "Fug-UuiCsITYXiYGpW5jb3mZgsvkB6oR1Nf57-A7xK8",
       "exception": {
         "review": "GATE_CHECKOUT_TENDER_RECEIPT (owner 2026-11-18, PR #7957): a check paid at the dispatch checkout got no receipt.",
-        "reason": "Existing dispatch checkout Check tender POST to /admin/invoices/:id/record-payment. Endpoint, method and sendReceipt: false are unchanged; the body adds checkoutTender: true and totalSeen (the amount the sheet showed). Gate off, the server ignores both. Gate on, the server queues the paid receipt through the automatic receipt queue and records exactly totalSeen through the page's own amount + owedSeen fence. Not an Intelligence Bar action; the bar's record_payment card never honors the marker (admin-invoices-record-payment-bar-replay.test.js)."
+        "reason": "Existing dispatch checkout Check tender POST to /admin/invoices/:id/record-payment. Endpoint, method and sendReceipt: false are unchanged; the body adds checkoutTender: true and totalSeen (the amount the sheet showed). Since 2026-12-30 (#12066) the typed check number goes in reference. Gate off, the server ignores both. Gate on, the server queues the paid receipt through the automatic receipt queue and records exactly totalSeen through the page's own amount + owedSeen fence. Not an Intelligence Bar action; the bar's record_payment card never honors the marker (admin-invoices-record-payment-bar-replay.test.js)."
       }
     },
     {

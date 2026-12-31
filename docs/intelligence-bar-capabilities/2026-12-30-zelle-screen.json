@@ -1,0 +1,27 @@
+[
+  {
+    "id": "15f6ccd87c22ad14aea9ba2c",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/schedule/MobileZelleSheet.jsx",
+      "line": 23,
+      "handler": "readZelle"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/invoices/:param/zelle",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "idi_aGTV7nxpCf7aSpumN0cViPIusC2wV16Hl81vd_g",
+    "tools": [],
+    "evidence": [
+      "client/src/components/schedule/MobileZelleSheet.test.jsx",
+      "server/tests/admin-invoices-zelle.test.js"
+    ],
+    "exception": {
+      "review": "Payment screens at the visit (owner 2026-12-30, PR #12066).",
+      "reason": "Read of what Zelle needs for one invoice: whether it is offered, who to pay, the invoice number and the amount owed. It changes nothing on the server. No Intelligence Bar tool shows a payment code; parity is unsupported and not claimed."
+    }
+  }
+]

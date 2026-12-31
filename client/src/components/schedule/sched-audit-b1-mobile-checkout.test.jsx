@@ -8,7 +8,6 @@ import MobileCardOnFileSheet from './MobileCardOnFileSheet';
 import MobilePaymentSheet from './MobilePaymentSheet';
 import MobileManualCardSheet from './MobileManualCardSheet';
 import MobileItemDiscountPickerSheet from './MobileItemDiscountPickerSheet';
-import MobileCashTenderSheet from './MobileCashTenderSheet';
 import MobileServicePickerSheet from './MobileServicePickerSheet';
 import MarkPrepaidModal from './MarkPrepaidModal';
 import NoteBoxPhotos from './NoteBoxPhotos';
@@ -250,17 +249,6 @@ describe('Schedule & Dispatch audit Batch 1 — Mobile Checkout, Payment & Fast 
     fireEvent.change(await enter(), { target: { value: '' } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add item' })));
     expect(onSelect).toHaveBeenCalledWith({ kind: 'custom_amount', label: 'Custom Discount', amount: -15 });
-  });
-
-  it('P1-20: MobileCashTenderSheet clamps the 00 key at 9 digits of cents', () => {
-    render(<MobileCashTenderSheet desktopVisible invoiceId="inv-1" amount={100} onClose={() => {}} />);
-    const nine = screen.getByRole('button', { name: '9' });
-    const doubleZero = screen.getByRole('button', { name: '00' });
-    for (let i = 0; i < 8; i += 1) fireEvent.click(nine);
-    expect(screen.getByText('$999999.99')).toBeInTheDocument();
-    // Adding '00' would exceed 999_999_999 cents and must be ignored
-    fireEvent.click(doubleZero);
-    expect(screen.getByText('$999999.99')).toBeInTheDocument();
   });
 
   it('P1-20: MobilePaymentSheet resets Safari Tap-to-Pay charging state on visibility/focus return', async () => {
