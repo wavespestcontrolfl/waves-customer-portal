@@ -9,6 +9,8 @@ const { adminFetch, matchMedia } = vi.hoisted(() => {
   return { adminFetch: vi.fn(), matchMedia: media };
 });
 vi.mock('../../utils/admin-fetch', async (original) => ({ ...await original(), adminFetch }));
+const { notice } = vi.hoisted(() => ({ notice: vi.fn() }));
+vi.mock('./ScheduleSaveNotice', () => ({ showScheduleSaveNotice: notice }));
 import VisitCorrectionSheet from './VisitCorrectionSheet';
 
 const VISIT = { id: 'v-1', status: 'completed', serviceType: 'Quarterly Pest Control', timeOnSite: { minutes: 95, evidence: 'gps_measured' } };
@@ -51,6 +53,14 @@ describe('What a technician can put right on a finished visit', () => {
     fireEvent.click(screen.getByRole('button', { name: /close/i }));
     expect(await screen.findByText('Discard your changes?')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('says so when the visit has no report the time could change', async () => {
+    adminFetch.mockResolvedValue({ success: true, recordUpdated: false });
+    fireEvent.change(box('Time on the report (minutes)'), { target: { value: '40' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(notice).toHaveBeenCalledWith('The time is saved on the appointment, but not on the customer report. Ask the office to correct the report.');
   });
 
   it('says the time is saved when only the re-entry is refused, and does not send it twice', async () => {

@@ -5,6 +5,7 @@ import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { Button } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import VisitSheet from './VisitSheet';
+import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useVisitCorrections, VisitCorrectionFields } from './VisitCorrections';
 
 // Edit on a technician's own finished visit (owner 2026-12-30): its time on site and re-entry times. Its price is the office's by then.
@@ -34,9 +35,10 @@ export default function VisitCorrectionSheet({ service, onClose, onSaved }) {
     let timeSaved = savedTime !== undefined;
     try {
       if (onSite !== undefined) {
-        await adminFetch(`/admin/dispatch/${service.id}/time-on-site`, { method: 'PATCH', body: JSON.stringify({ minutes: onSite }) });
+        const saved = await adminFetch(`/admin/dispatch/${service.id}/time-on-site`, { method: 'PATCH', body: JSON.stringify({ minutes: onSite }) });
         timeSaved = true;
         setSavedTime(onSite);
+        if (saved?.recordUpdated === false) showScheduleSaveNotice('The time is saved on the appointment, but not on the customer report. Ask the office to correct the report.');
       }
       if (reentry) await adminFetch(`/admin/dispatch/${service.id}/reentry`, { method: 'PATCH', body: JSON.stringify(reentry) });
       onSaved?.();
