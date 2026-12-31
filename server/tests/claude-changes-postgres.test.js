@@ -281,6 +281,8 @@ suite('a change Claude asks for', () => {
     await ask('2099-01-05T12:00:00-05:00');
     const [item] = await waiting();
     expect(item).toMatchObject({ due: '2099-01-05T17:00:00.000Z', fact: expect.stringMatching(/^By /) });
+    await db('ib_pending_actions').where({ id: item.id }).update({ expires_at: new Date(Date.now() - 1000) });
+    expect((await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id })).body.by).toMatchObject({ due: '2099-01-05T17:00:00.000Z', fact: expect.stringMatching(/^By /) });
     expect((await send('POST', `${IB}/waiting/reopen`, key, { pending_action_id: item.id })).status).toBe(401);
     expect((await send('POST', `${IB}/waiting/reopen`, staff(), { pending_action_id: item.id })).status).toBe(409);
   });

@@ -70,7 +70,7 @@ const noFor = (tool) => KEEPS[tool] || (/^(send|compose|reply|schedule_sms)/.tes
 
 const moment = (at) => `${formatETDayDate(at)}, ${formatETTime(at)}`;
 /** When a request stops mattering: its post goes out, or the time its chat gave, whichever is first. */
-function deadline(plain, request, now) {
+function deadline(plain, request, now = new Date()) {
   const [first] = [['Posts', plain?.due], ['By', request?.due_at]].map(([word, time]) => ({ word, at: new Date(time || NaN) }))
     .filter(({ at }) => !Number.isNaN(at.getTime())).sort((a, b) => a.at - b.at);
   if (!first) return null;
@@ -110,6 +110,7 @@ async function list(actorId, { from = 'spoken', now = new Date(), conn = db, lim
 
 const FINISHED_MS = 14 * 86400 * 1000;
 const MAX_FINISHED = 30;
+const ENDED_OTHERWISE = { partially_completed: 'Partly done. Look at the record.', provider_accepted: 'Sent. It is not known if it was delivered.' };
 /** How one of Claude's requests ended, in the owner's words. */
 function ending(row) {
   if (row.result?.already_true) return row.result.already_true;
@@ -118,6 +119,7 @@ function ending(row) {
   if (row.status === 'cancelled') return 'Canceled. Nothing changed.';
   const { success, outcome } = PendingActions.actionReceipt(row);
   if (!success) return outcome === 'outcome_unknown' ? 'It is not known if this happened. Look at the record.' : plain?.not_done || 'It did not go through.';
+  if (ENDED_OTHERWISE[outcome]) return ENDED_OTHERWISE[outcome];
   return row.request.direct || row.params?._ib_owner_direct === true ? 'Claude did this' : `You tapped ${plain?.button || 'yes'}`;
 }
 
@@ -147,4 +149,4 @@ async function reopen(actorId, id) {
   });
 }
 
-module.exports = { live, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, reopen, WAITS_UNTIL_HOUR };
+module.exports = { live, deadline, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, reopen, WAITS_UNTIL_HOUR };

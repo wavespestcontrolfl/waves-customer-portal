@@ -174,6 +174,13 @@ suite('already true', () => {
     // Both times on one request: the first counts.
     await db('ib_tasks').where({ id: items[0].taskId }).update({ request: db.raw(`request || '{"due_at": "2098-01-05T15:00:00Z"}'::jsonb`) });
     expect((await VoiceWaiting.list(actor, { from: 'claude' }))[0]).toMatchObject({ due: '2098-01-05T15:00:00.000Z', fact: expect.stringMatching(/^By .*10:00 AM/) });
+    // Half done, or handed over with no proof it arrived, is not called done.
+    const ended = async (result) => {
+      await db('ib_pending_actions').where({ id: plain }).update({ status: 'confirmed', result: JSON.stringify(result) });
+      return (await VoiceWaiting.finished(actor)).find((item) => item.id === plain).fact;
+    };
+    expect(await ended({ success: true, warning: 'The receipt was not sent.' })).toMatch(/^Partly done/);
+    expect(await ended({ state: 'provider_accepted' })).toMatch(/not known if it was delivered/);
     // A change made at once before requests said so.
     await db('ib_pending_actions').where({ id: plain }).update({ status: 'confirmed', result: JSON.stringify({ success: true }), params: JSON.stringify({ _ib_owner_direct: true }) });
     expect((await VoiceWaiting.finished(actor)).find((item) => item.id === plain).fact).not.toMatch(/You tapped/);

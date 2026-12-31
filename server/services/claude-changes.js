@@ -113,7 +113,8 @@ async function askedAlready(actor, { change, input, due_at: dueAt }, mine = null
     const waiting = await VoiceWaiting.list(actor.id, { from: 'claude', limit: Infinity, conn: trx });
     const made = waiting.find(({ id }) => id === mine);
     const found = waiting.find(({ id, tool, row }) => id !== mine && (namesRecord(input) || row.contract_hash === made?.row.contract_hash) && tool === change && row.request.asked && PendingActions.paramsHash(tool, row.request.asked) === same);
-    if (!found) return null;
+    // Decided or cleared since it was read: it answers for nothing any more.
+    if (!found || !await trx('ib_pending_actions').where({ id: found.id, status: 'pending' }).forUpdate().first('id')) return null;
     if (mine && !await trx('ib_pending_actions').where({ id: mine, status: 'pending' }).del()) return null;
     const { due_at: had } = found.row.request;
     if (dueAt && (!had || new Date(dueAt) < new Date(had))) {

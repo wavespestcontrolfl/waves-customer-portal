@@ -463,9 +463,9 @@ function factsOf(contract, alreadySaid, off = new Map()) {
     .map((e) => ({ kind: e.kind, key: e.label.slice(0, e.label.indexOf(': ')), value: e.label.slice(e.label.indexOf(': ') + 2).trim() }))
     .map((fact) => (WRITTEN.test(fact.key) ? fact : { ...fact, value: noIds(fact.value).trim() }))
     .map((fact) => (off.has(label(fact.key)) ? { ...fact, value: off.get(label(fact.key)), off: true } : fact))
-    .filter(({ key, value, off: changed }) => !PLUMBING.test(key) && (changed || ((!EMPTY.test(value) || (SENT.test(key) && value)) && !/[{}]/.test(value) && !(value.length > 3 && (spoken.includes(value) || spoken.includes(sentence(value)))))))
-    // The same words twice (a cut copy ends in an ellipsis) are said once.
-    .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
+    .filter(({ key, value, off: changed }) => !PLUMBING.test(key) && (changed || ((!EMPTY.test(value) || (SENT.test(key) && value)) && !/[{}]/.test(value) && !(value.length > 3 && !SENT.test(key) && (spoken.includes(value) || spoken.includes(sentence(value)))))))
+    // The same words twice (a cut copy ends in an ellipsis) are said once. A message whose words its subject has too is not that.
+    .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && (!SENT.test(fact.key) || other.key === fact.key || fact.value.endsWith('…')) && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
 }
 /** Which visits the card changes: a list, or a list for each technician. Never cut, so two approvals never read the same. */
 function stopRows(preview) {
@@ -522,7 +522,7 @@ WORDS.pause_invoice_reminders = reminderWords((who) => `Pause reminders for ${wh
 // A resume can also land on an Auto Pay hold or at the end of the reminders: the common words say what happens then.
 const turnOn = reminderWords((who) => `Turn reminders back on for ${who}`, { button: 'Turn on', done: 'The reminders are on.', not_done: 'The reminders are still off.' });
 WORDS.resume_invoice_reminders = (about) => about.preview.resumes_to === 'active' && turnOn(about);
-WORDS.stop_invoice_reminders = reminderWords((who) => `Stop reminders for ${who} for good`, { button: 'Stop', done: 'The reminders are stopped.', not_done: 'The reminders are still on.' });
+WORDS.stop_invoice_reminders = reminderWords((who) => `Stop reminders for ${who} for good`, { button: 'Stop', done: 'The reminders are stopped.', not_done: 'The reminders were not stopped.' });
 WORDS.unschedule_social_post = named(({ preview }) => preview.preview === true && {
   title: `Stop the post “${preview.post}”?`, due: preview._version?.at || null, post_id: preview._version?.post || null, lines: (preview.lines || []).filter((line) => !line.startsWith('The post: ')),
   button: 'Stop post', done: 'The post does not go out.', not_done: 'The post was not stopped.',

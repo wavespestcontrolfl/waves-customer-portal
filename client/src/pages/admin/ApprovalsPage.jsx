@@ -190,8 +190,8 @@ export default function ApprovalsPage() {
     if (item.card && item.card.receivedAt + item.card.expiresInMs > Date.now()) { setOpen({ item, card: item.card }); return; }
     setBusy(item.id);
     try {
-      const { pendingAction } = await adminFetch("/admin/intelligence-bar/show-again", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
-      setOpen({ item, card: { ...pendingAction, receivedAt: Date.now() } });
+      const { pendingAction, by } = await adminFetch("/admin/intelligence-bar/show-again", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
+      setOpen({ item: { ...item, due: null, ...by }, card: { ...pendingAction, receivedAt: Date.now() } });
     } catch (err) { setOpen({ item, problem: err.message || "That did not open." }); }
     setBusy("");
   };

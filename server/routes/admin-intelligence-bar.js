@@ -5963,7 +5963,9 @@ router.post('/show-again', async (req, res, next) => {
     const invalid = platformInputRefusal(req, row, shownAgainInput(row, spoken));
     if (invalid) return res.status(409).json({ error: invalid.error || 'This action cannot be shown again.', code: invalid.code });
     const shown = await showCardAgain(req, row, spoken);
-    return res.status(shown.status).json(shown.body);
+    // The new card can name another time than the list did.
+    const by = VoiceWaiting.fromClaude(spoken) && shown.body.pendingAction ? { by: VoiceWaiting.deadline(shown.body.pendingAction.contract?.plain, spoken.request) } : {};
+    return res.status(shown.status).json({ ...shown.body, ...by });
   } catch (err) {
     logger.error(`[intelligence-bar] show-again failed (code=${err.code || 'unknown'})`);
     return next(err);

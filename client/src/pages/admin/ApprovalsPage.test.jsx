@@ -29,7 +29,7 @@ function serve(items, refuse = {}, checks = [], board = { questions: [], audits:
     if (name === 'answer') return answer({ saved: true });
     if (name === 'done') { needsYou = []; return answer({ done: true }); }
     const { pending_action_id: id } = JSON.parse(options.body);
-    if (name === 'show-again') return answer({ pendingAction: card('fresh') });
+    if (name === 'show-again') return answer({ pendingAction: card('fresh'), by: more.by ?? null });
     waiting = waiting.filter((one) => one.id !== id);
     return answer(name === 'cancel-action' ? { cancelled: true } : { success: true, outcome: 'completed', result: {} });
   });
@@ -85,6 +85,15 @@ test('a card that ended is made again at the tap', async () => {
   await press('Decide: Sample change 1');
   expect(await screen.findByText('Sample change fresh?')).toBeInTheDocument();
   expect(sent()).toEqual([['show-again', { pending_action_id: 'card-1' }]]);
+});
+
+test('a card made again says its own deadline, not the one the list had', async () => {
+  serve([{ ...item(1, false), fact: 'Posts Tue, Jan 5, 12:05 PM', due: '2027-01-05T17:05:00Z' }], {}, [], undefined, { by: { due: '2027-01-06T17:05:00Z', fact: 'Posts Wed, Jan 6, 12:05 PM' } });
+  page();
+  await press('Decide: Sample change 1');
+  await screen.findByText('Sample change fresh?');
+  expect(screen.getByRole('dialog')).toHaveTextContent('Posts Wed, Jan 6, 12:05 PM');
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('Jan 5');
 });
 
 test('a request whose card can no longer be made says why and can still be dropped', async () => {

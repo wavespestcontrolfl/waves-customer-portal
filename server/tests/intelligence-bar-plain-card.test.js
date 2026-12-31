@@ -259,3 +259,8 @@ test('a message that is only "No" is still shown before it goes out', () => {
   const contract = contractOf({ effects: [{ kind: 'operational', label: 'body: No' }, { kind: 'operational', label: 'reason: none' }] });
   expect(plainCard({ toolName: 'send_email_reply', preview: {}, contract }).rows).toEqual([{ label: 'Body', value: 'No' }]);
 });
+
+test('a reply is shown also when its subject has the same words', () => {
+  const contract = contractOf({ effects: [{ kind: 'comms', label: 'Subject line: Tuesday morning or Wednesday?' }, { kind: 'comms', label: 'subject: Tuesday morning or Wednesday?' }, { kind: 'operational', label: 'body: Tuesday morning' }] });
+  expect(plainCard({ toolName: 'send_email_reply', preview: {}, contract }).rows).toContainEqual({ label: 'Body', value: 'Tuesday morning' });
+});
