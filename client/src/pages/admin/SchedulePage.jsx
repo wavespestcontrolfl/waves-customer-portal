@@ -8856,7 +8856,10 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
       // `stamp`: every linked job the window listed. Without it, this visit alone.
       const result = body.stamp
         ? await moveTogether(service.id, body)
-        : await adminFetch(`/admin/dispatch/${service.id}/reschedule`, { method: "POST", body: JSON.stringify(body) });
+        : await adminFetch(
+        `/admin/dispatch/${service.id}/reschedule`,
+        { method: "POST", body: JSON.stringify(body) },
+      );
       if (body.notifyCustomer && result?.notificationSent === false) {
         await inform(
           `Appointment moved, but SMS notification failed: ${result.notificationError || "customer was not notified"}`,
