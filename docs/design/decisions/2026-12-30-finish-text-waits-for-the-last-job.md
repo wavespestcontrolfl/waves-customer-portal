@@ -8,7 +8,7 @@ This replaces the part of [one text per stop](2026-12-26-one-text-per-stop.md) t
 
 **Rules:**
 - A skipped, cancelled, no-show or moved job does not keep the text waiting.
-- A job left open: nothing goes out by the clock. The office is told at 7 AM and can press Send in the Same-day jobs box. A job finished the next day sends the text then.
+- A job left open: nothing goes out by the clock. The office is told at 7 AM and can press Send in the Same-day jobs box. When that job is finished, cancelled or moved on a later day, the text goes then.
 - The lawn watering text still goes right after lawn. It is about pets and is needed then.
 - A text that carries its own bill goes at once, as before: a pay link, a card receipt, or the linked jobs' one text. Jobs finished after it at the same stop send none, and a text already waiting is dropped, because that text's report lists them.
 - A visit that was not performed still sends its own text.

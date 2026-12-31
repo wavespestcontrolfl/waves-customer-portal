@@ -10,8 +10,8 @@
  * job's waits too, so only releaseDue() ever sends one: every few seconds it looks at the stop as it is now, and once no
  * job there is open it queues ONE text. Finished, skipped, cancelled, no-show and moved jobs all stop being open the same way.
  *
- * Nothing is sent by the clock (the linked jobs' rule, linked-day-release.js): a text leaves on a day a job of the stop was
- * closed, or when the office presses Send in the "Same-day jobs" box. Otherwise the office is told at 7 AM.
+ * Nothing is sent by the clock (the linked jobs' rule, linked-day-release.js): a text leaves when the stop's last open job
+ * is closed, on whatever day, or when the office presses Send in the "Same-day jobs" box. The office is told at 7 AM.
  *
  * A text that carries its own bill (a pay link, a card receipt, the linked jobs' one text) never waits.
  * Runs with the gate off too, so a saved text is never stranded.
@@ -28,7 +28,6 @@ const HOLDS = 'stop_text_holds';
 const HELD = 'STOP_JOBS_OPEN';
 const WAIT_MS = 30000;
 const RETRY_MS = 5 * 60000;
-const JUST_CLOSED_MS = 60 * 60000;
 const TRIES_BEFORE_ALERT = 3;
 const TEMPLATE = 'linked_jobs_complete';
 const later = (ms) => new Date(Date.now() + ms);
@@ -117,15 +116,26 @@ async function tellOffice(visit, why) {
   if (!row) throw new Error('the waiting text alert was not saved');
 }
 
+// One alert for the customer's day: it stays while another stop of that day still waits.
+async function closeAlert(visit) {
+  const more = await db(`${HOLDS} as h`).join('scheduled_services as s', 's.id', 'h.scheduled_service_id')
+    .where({ 's.customer_id': visit.customer_id, 's.scheduled_date': visit.day }).first('s.id');
+  if (!more) await require('./admin-alert-episodes').closeAdminAlertKeys(db, [alertKey(visit)], 'finish_text_sent');
+}
+
 const mergeNotes = (trx, id, patch) => trx('service_records').where({ id }).update({
   structured_notes: trx.raw("COALESCE(structured_notes::jsonb, '{}'::jsonb) || ?::jsonb", [JSON.stringify(patch)]),
 });
 
 /** The one text for all of them, in the words the linked jobs' text uses: the link opens a report that lists the others. */
 async function stopText({ count, day, customerId, reportUrl }) {
+  const { dayWords } = require('./linked-day-messages');
+  // Past the evening cutoff it arrives the next morning: "today" would be wrong by then.
+  const { nextAllowedAt } = require('./messaging/validators/send-window').checkSendWindow({ channel: 'sms', audience: 'customer', purpose: 'service_completion' });
+  const arrives = new Date(nextAllowedAt || Date.now());
   const { first_name: firstName } = await db('customers').where({ id: customerId }).first('first_name');
   const body = await require('./sms-template-renderer').renderSmsTemplate(TEMPLATE, {
-    first_name: firstName || '', job_count: String(count), day: require('./linked-day-messages').dayWords(day), reports_url: reportUrl,
+    first_name: firstName || '', job_count: String(count), day: dayWords(day, etDateString(arrives)), reports_url: reportUrl,
   }, { workflow: TEMPLATE, entity_type: 'customer', entity_id: customerId }, { requiredVars: ['reports_url'] });
   // Switched off or broken in Settings: the first job's own text goes, and its report lists the others.
   return { count, body: body || null };
@@ -155,18 +165,18 @@ async function readStop(trx, id) {
   return holds.some((row) => row.scheduled_service_id === id) ? { visit, all, holds } : { visit, settled: !holds.length };
 }
 
-/** Whether the texts go now, else when to look again. After the day a job was last closed only the office's Send, or a job closed then, moves them. */
-async function verdict(trx, { all, holds }) {
+/** Whether the texts go now, else when to look again: often on the day itself, then from 7 AM on, when the office is told. */
+async function verdict(trx, { visit, all, holds }) {
   if (holds.some((hold) => hold.send_requested_at)) return { go: true };
-  const lastClosed = holds.at(-1).created_at;
-  if (etDateString(lastClosed) < etDateString(later(-JUST_CLOSED_MS))) {
-    const morning = parseETDateTime(`${etDateString(addETDays(lastClosed, 1))}T07:00`);
-    return Date.now() < morning.getTime() ? { next: morning } : { next: null, tell: true };
-  }
   const waiting = holds.map((hold) => hold.scheduled_service_id);
   // A held visit that was put back to work is open again; its close-out has nothing more to say about its text.
   const busy = all.some(isOpen) || await unfinished(all.filter(({ id }) => !waiting.includes(id)), trx);
-  return busy ? { next: later(WAIT_MS) } : { go: true };
+  if (!busy) return { go: true };
+  // The visit's day, or the later one on which a job of the stop was closed last.
+  const day = [visit.day, etDateString(holds.at(-1).created_at)].sort().at(-1);
+  if (day >= etDateString()) return { next: later(WAIT_MS) };
+  const morning = parseETDateTime(`${etDateString(addETDays(parseETDateTime(`${day}T12:00`), 1))}T07:00`);
+  return Date.now() < morning.getTime() ? { next: morning } : { next: later(RETRY_MS), tell: true };
 }
 
 /** The customer was told by `teller`: these records say so, and their reports stay linked to its report. */
@@ -212,7 +222,7 @@ async function release(id) {
     done = await db.transaction((trx) => settle(trx, id, text));
   }
   if (done?.tell) await tellOffice(done.visit, 'A job at that stop was not finished, so the text about the finished work is waiting.');
-  if (done?.settled) await require('./admin-alert-episodes').closeAdminAlertKeys(db, [alertKey(done.visit)], 'finish_text_sent');
+  if (done?.settled) await closeAlert(done.visit);
   if (done?.sent?.contact_report_url) {
     await require('./contact-report-text').notifyContactsReportReady({
       customerId: done.visit.customer_id, sourceKey: `record:${done.sent.service_record_id}`, reportUrl: done.sent.contact_report_url,

@@ -157,6 +157,12 @@ postgres('the finish text of a stop with two or more jobs', () => {
   const look = async (f) => { await holds(f).whereNotNull('next_check_at').update({ next_check_at: new Date(0) }); await releaseDue(); };
   const queued = (f) => mockPg('sms_log').where({ customer_id: f.customerId, status: 'scheduled' }).orderBy('created_at');
   const smsOf = async (f, kind) => (await recordOf(f.ids[kind])).structured_notes;
+  const twoDaysAgo = etDateString(new Date(Date.now() - 2 * 86400000));
+  // The day of these visits is over: everything about it moves two days back.
+  const dayOver = async (f) => {
+    await mockPg('scheduled_services').whereIn('id', Object.values(f.ids)).update({ scheduled_date: twoDaysAgo });
+    await holds(f).update({ created_at: new Date(Date.now() - 50 * 3600000) });
+  };
   const alerts = (f) => mockPg('notifications').whereRaw("metadata->'subject'->>'id' = ?", [f.customerId]);
 
   test('no text while a job is open, exactly one after the last, for all of them', () => withStop(['lawn', 'pest', 'mosquito'], {}, async (f) => {
@@ -212,7 +218,7 @@ postgres('the finish text of a stop with two or more jobs', () => {
     const office = { techRole: 'admin', technicianId: f.techs[0] };
     expect((await readBox(office, f.ids.pest, mockPg)).box.send).toMatchObject({ textOnly: true, jobs: [KINDS.lawn[1]], left: [KINDS.pest[1]] });
     expect((await readBox({ techRole: 'technician', technicianId: f.techs[0] }, f.ids.pest, mockPg)).box.send).toBeUndefined();
-    await holds(f).update({ created_at: new Date(Date.now() - 50 * 3600000) });
+    await dayOver(f);
     await look(f);
     await look(f);
     expect(await queued(f)).toEqual([]);
@@ -231,10 +237,64 @@ postgres('the finish text of a stop with two or more jobs', () => {
 
   test('the last job is finished a day later: one text for both then', () => withStop(['lawn', 'pest'], {}, async (f) => {
     await finish(f, 'lawn');
-    await holds(f).update({ created_at: new Date(Date.now() - 50 * 3600000), next_check_at: null });
+    await dayOver(f);
+    await look(f);
     await finish(f, 'pest');
     await look(f);
-    expect((await queued(f)).map((row) => row.message_body)).toEqual([expect.stringContaining('your 2 Waves services')]);
+    expect((await queued(f)).map((row) => row.message_body)).toEqual([expect.stringMatching(/your 2 Waves services on \w+, \w+ \d+ are done/)]);
+    expect((await alerts(f)).filter((row) => !row.read_at)).toEqual([]);
+  }));
+
+  test('the open job is cancelled a day later: the finished one\'s text goes then', () => withStop(['lawn', 'pest'], {}, async (f) => {
+    await finish(f, 'lawn');
+    await dayOver(f);
+    await look(f);
+    expect(await queued(f)).toEqual([]);
+    await visit(f, 'pest').update({ status: 'cancelled' });
+    await look(f);
+    expect(await queued(f)).toHaveLength(1);
+  }));
+
+  test('one stop\'s text goes: the office alert stays while another stop of that day still waits', () => withStop(['lawn', 'pest', 'mosquito', 'shrub'], { mosquito: { home: 1 }, shrub: { home: 1 } }, async (f) => {
+    await finish(f, 'lawn');
+    await finish(f, 'mosquito');
+    await dayOver(f);
+    await look(f);
+    const open = async () => (await alerts(f)).filter((row) => !row.read_at).length;
+    expect(await open()).toBe(1);
+    await visit(f, 'pest').update({ status: 'cancelled' });
+    await look(f);
+    expect(await queued(f)).toHaveLength(1);
+    expect(await open()).toBe(1);
+    await visit(f, 'shrub').update({ status: 'cancelled' });
+    await look(f);
+    expect(await queued(f)).toHaveLength(2);
+    expect(await open()).toBe(0);
+  }));
+
+  test('a text that arrives the next morning names the date, not "today"', () => withStop(['lawn', 'pest'], {}, async (f) => {
+    const window = jest.spyOn(require('../services/messaging/validators/send-window'), 'checkSendWindow')
+      .mockReturnValue({ ok: false, nextAllowedAt: new Date(Date.now() + 86400000).toISOString() });
+    await finish(f, 'lawn');
+    await finish(f, 'pest');
+    try { await look(f); } finally { window.mockRestore(); }
+    expect((await queued(f)).map((row) => row.message_body)).toEqual([expect.stringMatching(/your 2 Waves services on \w+, \w+ \d+ are done/)]);
+  }));
+
+  test('a yes to only the finish text is refused once Send would bill too', () => withStop(['lawn', 'pest', 'mosquito'], { mosquito: { home: 1, price: 60 } }, async (f) => {
+    const office = { techRole: 'admin', technicianId: f.techs[0] };
+    await finish(f, 'lawn');
+    await dayOver(f);
+    await visit(f, 'mosquito').update({ status: 'completed' });
+    const [group] = await mockPg('linked_day_groups').insert({ customer_id: f.customerId, service_date: twoDaysAgo, send_requested_at: new Date(), next_check_at: null }).returning('id');
+    await mockPg('linked_day_jobs').insert({ scheduled_service_id: f.ids.mosquito, group_id: group.id, idempotency_key: 'fixture', request_hash: 'fixture', submission: '{}' });
+    const { box } = await readBox(office, f.ids.lawn, mockPg);
+    expect(box.send).toMatchObject({ textOnly: true });
+    // The linked jobs' release asks the office again (askAgain).
+    await mockPg('linked_day_groups').where({ id: group.id }).update({ send_requested_at: null });
+    expect((await readBox(office, f.ids.lawn, mockPg)).box.send).toMatchObject({ invoices: 1 });
+    await expect(requestSend(office, f.ids.lawn, { stamp: box.stamp }, mockPg)).rejects.toMatchObject({ status: 409, code: 'jobs_changed' });
+    expect(await mockPg('linked_day_groups').where({ id: group.id }).first('send_requested_at')).toEqual({ send_requested_at: null });
   }));
 
   test('a bill that needs its pay link goes at once, and the text already waiting is dropped for it', () => withStop(['lawn', 'pest'], { pest: { price: 89 } }, async (f) => {

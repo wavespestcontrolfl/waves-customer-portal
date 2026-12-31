@@ -281,7 +281,8 @@ function totalOf(jobs, count, priceOf = jobPrice) {
 }
 
 // What the office's box showed, prices and Auto Pay included: a tap on a list that has changed since is refused.
-const stampOf = ({ day, jobs, linked, autopay, texts }) => [day, autopay, texts, ...jobs.map((j) => `${j.id}:${linked.has(String(j.id))}:${Boolean(j.ownInvoice)}:${j.hold_state === 'held'}:${j.status === 'completed'}:${jobPrice(j)}:${j.text_waits}`).sort()].join('|');
+// Whether Send bills is part of it: a yes to only the finish text is never a yes to an invoice.
+const stampOf = ({ day, jobs, linked, autopay, texts }, bills) => [day, autopay, texts, bills, ...jobs.map((j) => `${j.id}:${linked.has(String(j.id))}:${Boolean(j.ownInvoice)}:${j.hold_state === 'held'}:${j.status === 'completed'}:${jobPrice(j)}:${j.text_waits}`).sort()].join('|');
 
 const isLocked = ({ locked, jobs }) => locked || jobs.some((j) => j.send_requested_at);
 const namesOf = (jobs, homes) => jobs.map((j) => (homes > 1 ? j.address : j.service_type));
@@ -344,7 +345,7 @@ function boxOf(req, visitId, found) {
     })),
     count: linked.size,
     total: totalOf(mine.filter((j) => linked.has(String(j.id))), linked.size),
-    ...(office ? { stamp: stampOf(found), send } : {}),
+    ...(office ? { stamp: stampOf(found, Boolean(sendOf(found, homes))), send } : {}),
   };
 }
 
@@ -383,7 +384,7 @@ const officeChange = (req, visitId, stamp, conn, change, { sending = false } = {
   const found = (await dayOf(req, visitId, trx))?.found;
   // The invoice that went out is another job's: a finish text still waiting can go.
   if (found && isLocked(found) && !(sending && textSendOf(found, 1))) throw refuse(409, 'already_sent', 'These jobs were already sent.');
-  if (found?.day !== before.day || stampOf(found) !== stamp) throw refuse(409, 'jobs_changed', CHANGED);
+  if (found?.day !== before.day || stampOf(found, Boolean(sendOf(found, 1))) !== stamp) throw refuse(409, 'jobs_changed', CHANGED);
   await change(trx, found);
   return readBox(req, visitId, trx);
 });

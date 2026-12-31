@@ -19,8 +19,8 @@ const WITH_INVOICE = ['service_report_v1_with_invoice', 'service_complete_with_i
 const sha256 = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
 
 const longDay = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' });
-/** "today", or the date when the office sends them later. */
-const dayWords = (day) => (day === etDateString() ? 'today' : `on ${longDay(day)}`);
+/** "today", or the date when the customer gets them on a later day. */
+const dayWords = (day, on = etDateString()) => (day === on ? 'today' : `on ${longDay(day)}`);
 
 /** The link to the day's list of reports, made once per group. */
 async function reportsUrl(group) {

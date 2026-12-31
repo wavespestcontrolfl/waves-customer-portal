@@ -16,8 +16,7 @@ exports.up = async function up(knex) {
     // The report's link as the text prints it, and as the home's own contacts get it (null: they get none).
     t.text('report_url').notNullable();
     t.text('contact_report_url');
-    // Null = the office was told; it waits for their Send or for the last job.
-    t.timestamp('next_check_at', { useTz: true }).defaultTo(knex.fn.now());
+    t.timestamp('next_check_at', { useTz: true }).notNullable().defaultTo(knex.fn.now());
     t.timestamp('send_requested_at', { useTz: true });
     t.uuid('send_requested_by').references('id').inTable('technicians').onDelete('SET NULL');
     t.integer('tries').notNullable().defaultTo(0);

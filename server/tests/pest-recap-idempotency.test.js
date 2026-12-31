@@ -553,13 +553,17 @@ describe('pest recap idempotency (Codex P1)', () => {
     expect(store.records).toHaveLength(1);
   });
 
-  test('a recap while the finish text waits for the last job at the stop is suppressed (stop-text-hold.js)', async () => {
+  test.each([
+    ['waits for the last job at the stop', { completionSmsStatus: 'deferred', completionSmsWaitsForStop: true }],
+    ['is queued', { completionSmsStatus: 'deferred', completionSmsWaitsForStop: false }],
+    ['was sent for another job of the stop', { completionSmsStatus: 'skipped_recap_sms_already_sent', stopTextOnServiceRecordId: 'rec-other' }],
+  ])('a recap while the finish text %s is suppressed (stop-text-hold.js)', async (_label, notes) => {
     const store = {
       serviceStatus: 'completed',
       records: [{
         id: 'rec-complete',
         recap_sms_sent_at: null,
-        structured_notes: JSON.stringify({ completionSmsStatus: 'deferred', completionSmsWaitsForStop: true }),
+        structured_notes: JSON.stringify(notes),
       }],
     };
     const result = await submitRecap({
