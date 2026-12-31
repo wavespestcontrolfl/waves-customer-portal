@@ -11,6 +11,8 @@ const { BOND_KEY, NAME, BODY: FIRST_BODY, REPLACES, fingerprint } = migration._c
 const BODY = FINAL_BODY; // what a customer signs
 const bold = BODY.split('\n').filter((line) => /^\*\*.+\*\*$/.test(line)).map((line) => line.slice(2, -2));
 
+const SKIP = !process.env.DATABASE_URL;
+
 describe('the bond says what Florida asks a termite contract to say', () => {
   test('in bold before the customer signs anything: repair and retreatment, its limits, and the species', () => {
     const first = BODY.slice(0, BODY.indexOf('Customer:'));
@@ -40,7 +42,7 @@ describe('the bond says what Florida asks a termite contract to say', () => {
   });
 });
 
-(process.env.DATABASE_URL ? describe : describe.skip)('against PostgreSQL', () => {
+(SKIP ? describe.skip : describe)('against PostgreSQL', () => {
   let knex; let trx;
   beforeAll(() => { knex = knexLib({ client: 'pg', connection: process.env.DATABASE_URL }); });
   afterAll(() => knex.destroy());

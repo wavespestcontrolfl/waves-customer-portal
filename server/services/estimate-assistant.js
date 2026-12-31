@@ -1923,14 +1923,15 @@ function speaksOfTermiteRepair(text, context) {
   return rows.some((row) => rowGuaranteeLanes(row).some((lane) => TERMITE_LANES.has(lane)))
     || /termit|bora[- ]?care/i.test(JSON.stringify([rows, context.guarantees?.serviceTerms])); // a row the display merge left out
 }
-// "How much will you pay for repairs?" asks about cover; "How much do I pay for the repair bond?" asks a price.
-const WE_PAY_PATTERN = /\b(?:you|waves|bond|warranty|plan|it)\s+(?:\w+\s+)?pay/i;
+// The one price question about repair: what the bond itself costs. Any other amount ("How much of the repair cost is covered?") is a term.
+const BOND_PRICE_PATTERN = /^(?!.*\b(?:cover\w*|damage\w*|you\s+(?:\w+\s+)?pay)\b).*\b(?:bond|warranty|agreement|plan)\b/i;
+// "Can a damaged station hurt my dog?" is a safety question, answered from the label facts.
+const HARM_PATTERN = /\bsafe(?:ly|ty)?\b|\btoxic|\bpoison|\bharm|\bhurt|\bdangerous|\b(?:pets?|dogs?|cats?|kids?|child(?:ren)?|bab(?:y|ies))\b/i;
 function answersWithServiceTerms(question, context = {}) {
   const q = cleanText(question);
   if (!withoutEstimateWideTerms(context)) return false;
-  // "Is a damaged station safe for my dog?" is a safety question, answered from the label facts.
-  const repair = !/\bsafe(?:ly|ty)?\b/i.test(q) && speaksOfTermiteRepair(q, context);
-  if (repair && (/\bdamage/i.test(q) || WE_PAY_PATTERN.test(q))) return true;
+  const repair = !HARM_PATTERN.test(q) && !PRODUCT_SAFETY_QUESTION.test(q) && speaksOfTermiteRepair(q, context);
+  if (repair && !BOND_PRICE_PATTERN.test(q)) return true;
   if (PRICE_QUESTION_PATTERN.test(q)) return false;
   return EXPLICIT_GUARANTEE_PATTERN.test(q) || repair
     || (RECURRENCE_QUESTION_PATTERN.test(q) && !SCHEDULING_QUESTION_PATTERN.test(q));

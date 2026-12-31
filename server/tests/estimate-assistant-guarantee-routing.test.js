@@ -67,7 +67,7 @@ describe('Ask Waves routes guarantee questions before the live models', () => {
   const WITH_BOND = [{ service: 'termite_bond', name: 'Termite Bond (5-Year Term)', annual: 216 }];
   const WITHOUT_BOND = [{ service: 'termite_bait', name: 'Termite Bait Stations', monthly: 35 }];
 
-  test.each(['Will you repair termite damage?', 'Do you fix wood they ate?', 'If there is damage, who repairs it?', 'Will you pay for the damage?', 'Are repairs included?', 'Do you cover termite damage?', 'How much will you pay for termite damage?', 'How much will you pay for repairs?'])('repair is a term of the bond only: %s', async (question) => {
+  test.each(['Will you repair termite damage?', 'Do you fix wood they ate?', 'If there is damage, who repairs it?', 'Will you pay for the damage?', 'Are repairs included?', 'Do you cover termite damage?', 'How much will you pay for termite damage?', 'How much will you pay for repairs?', 'How much of the repair cost is covered?'])('repair is a term of the bond only: %s', async (question) => {
     expect((await ask(WITH_BOND, question)).answer).toContain(`Termite Bond: ${BOND}`);
     const without = await ask(WITHOUT_BOND, question);
     expect(without.source).toBe('fallback');
@@ -75,8 +75,8 @@ describe('Ask Waves routes guarantee questions before the live models', () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
-  test('the price of the bond is still a price question', async () => {
-    await ask(WITH_BOND, 'How much does the repair bond cost?');
+  test.each(['How much does the repair bond cost?', 'What is the price of the repair warranty?'])('the price of the bond is still a price question: %s', async (question) => {
+    await ask(WITH_BOND, question);
     expect(dispatch).toHaveBeenCalled();
   });
 
@@ -103,8 +103,8 @@ describe('Ask Waves routes guarantee questions before the live models', () => {
     expect(result.answer).not.toMatch(/repair/i);
   });
 
-  test('a damaged station near a pet is a safety question, not a warranty one', async () => {
-    const { answer } = await ask(WITHOUT_BOND, 'Is a damaged bait station safe around my dog?');
+  test.each(['Is a damaged bait station safe around my dog?', 'Can a damaged station hurt my dog?', 'Is a damaged bait station toxic?', 'Can a damaged bait station poison my dog?', 'Will the chemicals damage my plants?'])('a damaged station is a safety question, not a warranty one: %s', async (question) => {
+    const { answer } = await ask(WITHOUT_BOND, question);
     expect(answer).not.toMatch(/no guarantee/i);
   });
 
