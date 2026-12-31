@@ -97,7 +97,7 @@ describe('a photo of the check', () => {
     expect(screen.getByText('Payment recorded')).toBeInTheDocument();
   });
 
-  it('a payment whose answer never came is read back, with no Undo', async () => {
+  it('a payment whose answer never came is never called recorded', async () => {
     answers['POST record-payment'] = { error: 'Bad gateway', status: 502 };
     const paid = (status) => { fetch.mockImplementation(((usual) => async (url, options) => (url.endsWith('/inv-1')
       ? new Response(JSON.stringify({ id: 'inv-1', status }), { status: 200, headers: { 'Content-Type': 'application/json' } }) : usual(url, options)))(fetch.getMockImplementation())); };
@@ -108,10 +108,21 @@ describe('a photo of the check', () => {
     cleanup();
     paid('paid');
     await snap();
-    expect(await screen.findByText('Payment recorded')).toBeInTheDocument();
-    expect(screen.queryByText('Undo')).toBeNull();
-    fireEvent.click(screen.getByText('Done'));
-    expect(onRecorded).toHaveBeenCalledWith(expect.objectContaining({ invoice: expect.objectContaining({ status: 'paid' }) }));
+    expect(await screen.findByText(/this invoice now reads paid/)).toBeInTheDocument();
+    expect(screen.queryByText('Payment recorded')).toBeNull();
+    expect(onRecorded).not.toHaveBeenCalled();
+  });
+
+  it('an Undo nobody can confirm can be left, and reports no payment', async () => {
+    await snap();
+    const undo = await screen.findByText('Undo');
+    fetch.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
+    fireEvent.click(undo);
+    expect(await screen.findByText('Undo not confirmed')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onRecorded).not.toHaveBeenCalled();
   });
 
   it.each([502, 409])('an Undo answered with %s is checked before the visit reads as paid', async (failure) => {
@@ -124,7 +135,7 @@ describe('a photo of the check', () => {
     await screen.findByRole('alert');
     expect(onRecorded).not.toHaveBeenCalled();
     paid('viewed');
-    fireEvent.click(screen.getByText('Done'));
+    fireEvent.click(screen.getByText(failure === 502 ? 'Check again' : 'Undo'));
     expect(await screen.findByText('Take photo of check')).toBeInTheDocument();
     expect(onRecorded).not.toHaveBeenCalled();
   });
