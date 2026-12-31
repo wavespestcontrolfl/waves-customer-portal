@@ -41,8 +41,8 @@ async function techInvoiceList(req, res, next) {
     if (!isTechnicianRequest(req)) return next();
     const customerId = req.query.customerId || req.query.customer_id;
     if (!customerId || !(await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Not found' });
-    const send = res.json.bind(res);
-    res.json = ({ invoices, total, page }) => send({ invoices: invoices.map(techInvoice), total, page });
+    const json = res.json.bind(res);
+    res.json = ({ invoices, total, page }) => json({ invoices: invoices.map(techInvoice), total, page });
     return next();
   } catch (err) { return next(err); }
 }
@@ -65,14 +65,23 @@ const proveTheirs = async (conn, tech, invoice, act) => {
 };
 const invoiceRow = (id) => db('invoices').where({ id }).first();
 
-// Runs a change to a technician's invoice while their visit is held. Anyone else's just runs.
-async function onTheirInvoice(req, act, run) {
+// Refuses (409) a technician who may not `act` on this invoice, and answers with the invoice. Nothing for the office.
+async function checkTheirInvoice(req, act) {
   const tech = billingTech(req);
-  if (!tech) return run();
+  if (!tech) return null;
   const invoice = await invoiceRow(req.params.id);
   const refusal = await proveTheirs(db, tech, invoice, act);
   if (refusal) throw Object.assign(new Error(refusal), { statusCode: 409, isOperational: true });
-  return whileOnRoute(tech, invoice.customer_id, run);
+  return invoice;
+}
+
+// In front of a read that only serves such an action.
+const mayActOnInvoice = (act) => (req, res, next) => checkTheirInvoice(req, act).then(() => next(), next);
+
+// Runs a change to a technician's invoice while their visit is held. Anyone else's just runs.
+async function onTheirInvoice(req, act, run) {
+  const invoice = await checkTheirInvoice(req, act);
+  return invoice ? whileOnRoute(billingTech(req), invoice.customer_id, run) : run();
 }
 
 const LEG_KEYS = ['ok', 'error', 'code', 'skipped', 'deduped', 'scheduled', 'deliveryOutcome', 'recipient', 'cc'];
@@ -158,4 +167,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { onTheirCustomer, techInvoice, techInvoiceList, wantsFullInvoice, onTheirInvoice, techInvoiceSend, techSendAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { onTheirCustomer, techInvoice, techInvoiceList, wantsFullInvoice, mayActOnInvoice, onTheirInvoice, techInvoiceSend, techSendAnswer, techReceiptProof, techReminders, remindersForCaller };

@@ -24,7 +24,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
-const { techInvoice, techInvoiceList, wantsFullInvoice, onTheirInvoice, techInvoiceSend, techSendAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
+const { techInvoice, techInvoiceList, wantsFullInvoice, mayActOnInvoice, onTheirInvoice, techInvoiceSend, techSendAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -980,9 +980,9 @@ router.post('/payment-notices/:id/ignore', requireAdmin, async (req, res, next) 
   } catch (err) { next(err); }
 });
 
-router.get('/:id/recipients', billingAccess(customerOfInvoice), async (req, res, next) => {
+router.get('/:id/recipients', billingAccess(customerOfInvoice), mayActOnInvoice('send'), async (req, res, next) => {
   try {
-    const recipients = await onTheirInvoice(req, 'send', () => getInvoiceDeliveryRecipients(req.params.id));
+    const recipients = await getInvoiceDeliveryRecipients(req.params.id);
     if (!recipients) return res.status(404).json({ error: 'Invoice not found' });
     res.json(recipients);
   } catch (err) { next(err); }
