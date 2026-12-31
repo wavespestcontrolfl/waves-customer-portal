@@ -123,6 +123,16 @@ run('the job card of a one-time lawn visit', () => {
     expect(await loadLawnGrass({ customerId, serviceId: id, lawnSqft: 4800 }, trx)).toMatchObject({ cultivar: 'Palmetto', otherGrasses: ['bahiagrass'] });
   });
 
+  test('a home whose Bahia is only on its own property row is named Bahia, whatever the older customer text says', async () => {
+    const [home] = await trx('customer_properties').insert({ customer_id: customerId, active: true, is_primary: true, address_line1: '1 Test St', city: 'Bradenton', state: 'FL', zip: '34202', lawn_type: 'Bahia' }).returning('id');
+    await trx('customers').where({ id: customerId }).update({ lawn_type: 'St. Augustine' });
+    await trx('customer_turf_profiles').where({ customer_id: customerId }).update({ grass_type: null, track_key: null });
+    const { loadLawnGrass, visitGrassType } = require('../services/job-card-lawn-grass');
+    const [{ id }] = await trx('scheduled_services').insert({ customer_id: customerId, property_id: home.id, scheduled_date: '2026-12-28', service_type: 'One-Time Lawn Care Service' }).returning('id');
+    expect(await visitGrassType(id, trx)).toBe('bahia');
+    expect(await loadLawnGrass({ customerId, serviceId: id, lawnSqft: 4800 }, trx)).toMatchObject({ grassType: 'bahia', grassLabel: 'Bahia' });
+  });
+
   test('the weed mix still carries this lawn\'s yearly use, like any spot product', async () => {
     const built = await card('weed');
     expect(built.products.find((product) => product.name === 'Celsius WG').yearUse).toBeTruthy();

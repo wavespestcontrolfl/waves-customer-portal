@@ -1,5 +1,5 @@
-// Real migrated PostgreSQL, synthetic records, rolled back after every test. A technician's Estimates page lists their own
-// estimates and nobody else's (owner 2026-12-26).
+// Real migrated PostgreSQL, synthetic records, rolled back after every test. A technician's Estimates page lists every
+// estimate of a customer on their route and the ones they made, and nobody else's (owner 2026-12-30).
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
@@ -77,7 +77,7 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     await trx('tech_estimates').insert({ technician_id: mockStaff.id, estimate_id: visit.id });
     await walkup(await technician(), {});
     await walkup(mockStaff, { archived_at: new Date() });
-    await walkup(mockStaff, {}, { revoked_at: new Date() });
+    await walkup(mockStaff, { created_by_technician_id: mockStaff.id }, { revoked_at: new Date() });
     await estimate();
 
     const { status, body } = await mine();
@@ -85,22 +85,28 @@ postgres("a technician's own estimates against migrated PostgreSQL", () => {
     expect(body.map(({ id }) => id)).toEqual([open.est.id, old.est.id, visit.id]);
     expect(body[0]).toEqual({
       id: open.est.id, name: 'Dana Sample', address: '1 Main St', status: 'draft', createdAt: expect.any(String), sentAt: null, acceptedAt: null,
-      monthlyTotal: 59, oneTimeTotal: null, token: open.est.token, editIntakeId: open.intake.id,
+      monthlyTotal: 59, oneTimeTotal: null, oneTimeInstead: false, token: open.est.token, editIntakeId: open.intake.id,
     });
     // After its 24 hours a walk-up can be looked at and no longer edited. A visit estimate's page is not opened from here.
     expect(body[1]).toMatchObject({ token: old.est.token, editIntakeId: null, oneTimeTotal: 99 });
     expect(body[2]).toMatchObject({ name: 'Office Name', address: '9 Office Rd', token: null, editIntakeId: null });
   });
 
-  test('leaves out an estimate the office made for a customer on their route', async () => {
-    const { etDateString } = require('../utils/datetime-et');
-    const id = randomUUID();
-    await trx('customers').insert({ id, first_name: 'Route', last_name: 'Sample', phone: `fixture-${id.slice(0, 8)}` });
-    await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Synthetic', status: 'confirmed' });
-    await estimate({ customer_id: id, status: 'sent', sent_at: new Date() });
-    const own = await walkup(mockStaff, { customer_id: id });
+  test('lists every estimate of a customer on their route, whoever made it, and no other customer\'s', async () => {
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    const visitOf = async (tech, days, fields = {}) => {
+      const id = randomUUID();
+      await trx('customers').insert({ id, first_name: 'Route', last_name: 'Sample', phone: `fixture-${id.slice(0, 8)}` });
+      await trx('scheduled_services').insert({ id: randomUUID(), customer_id: id, technician_id: tech.id, scheduled_date: etDateString(addETDays(new Date(), days)), service_type: 'Synthetic', status: 'confirmed', ...fields });
+      return id;
+    };
+    const open = { status: 'sent', sent_at: new Date(), expires_at: new Date(Date.now() + 5 * 86400000) };
+    const today = await estimate({ customer_id: await visitOf(mockStaff, 0), ...open });
+    await estimate({ customer_id: await visitOf(await technician(), 0), ...open });
+    await estimate({ customer_id: await visitOf(mockStaff, -9, { status: 'completed' }), ...open });
+    await estimate({ customer_id: await visitOf(mockStaff, 0, { status: 'cancelled' }), ...open });
 
-    expect((await mine()).body).toEqual([expect.objectContaining({ token: own.est.token })]);
+    expect((await mine()).body).toEqual([expect.objectContaining({ id: today.id, token: today.token, editIntakeId: `estimate-${today.id}` })]);
   });
 
   test('offers Preview only while the page opens', async () => {

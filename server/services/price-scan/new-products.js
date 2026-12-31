@@ -240,7 +240,7 @@ async function keepNewPrices(results, { conn = dbModule, now = new Date() } = {}
   let kept = 0;
   for (const { product, scan } of results) {
     const offers = scan.verified.map((offer) => ({
-      delivered: offer.landedPrice, pack: offer.quantity, store: `${offer.seller_name} on Google Shopping`, rate: offer.landedPerOz, per: 'oz', estimated: offer.shipping.basis === 'estimated',
+      delivered: offer.landedPrice, pack: offer.quantity, store: `${offer.seller_name} on Google Shopping`, rate: offer.landedPerUnit, per: offer.per, estimated: offer.shipping.basis === 'estimated',
     }));
     await conn(TABLE).where({ registration: product.epaReg }).update({ offers: JSON.stringify(offers), offers_at: now });
     kept += offers.length;

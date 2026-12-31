@@ -69,7 +69,7 @@ describe("termite posted-notice pre-submit mirror", () => {
       posted_notice: "Not applicable",
     });
     expect(conflicts).toHaveLength(1);
-    expect(conflicts[0]).toContain("exterior/perimeter treatments require the posted notice");
+    expect(conflicts[0]).toContain("Exterior/perimeter treatments require the posted notice");
   });
 });
 

@@ -44,14 +44,14 @@ function NoticeList({ title, items, tone }) {
   return (
     <div className={cn(
       'rounded-sm border-hairline p-3',
-      tone === 'alert' ? 'border-red-200 bg-red-50' : 'border-amber-200 bg-amber-50'
+      tone === 'alert' ? 'border-red-200 bg-red-50' : 'border-zinc-200'
     )}>
-      <div className={cn('text-14 font-medium mb-2', tone === 'alert' ? 'text-red-900' : 'text-amber-900')}>
+      <div className={cn('text-14 font-medium mb-2', tone === 'alert' ? 'text-red-900' : 'text-alert-fg')}>
         {title}
       </div>
       <div className="space-y-2">
         {items.map((item, idx) => (
-          <div key={`${item.code || idx}-${idx}`} className={cn('text-14 leading-snug', tone === 'alert' ? 'text-red-800' : 'text-amber-800')}>
+          <div key={`${item.code || idx}-${idx}`} className={cn('text-14 leading-snug', tone === 'alert' ? 'text-red-800' : 'text-alert-fg')}>
             <span className="font-medium">{item.code ? item.code.replace(/_/g, ' ') : 'Notice'}:</span> {item.description || item.message}
           </div>
         ))}

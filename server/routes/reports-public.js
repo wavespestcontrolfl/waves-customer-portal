@@ -1,4 +1,5 @@
 const express = require('express');
+const { withoutLateLines, notesNow } = require('../services/lawn-weed-mix');
 const router = express.Router();
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
@@ -2565,7 +2566,7 @@ router.get('/:token', async (req, res, next) => {
     // routes notes through customerSafeVisitNotes (codex P1 #2797).
 
     // Generate PDF on-the-fly
-    const products = await db('service_products').where({ service_record_id: service.id });
+    const products = await db('service_products').where({ service_record_id: service.id }).then(async (rows) => withoutLateLines(rows, await notesNow(db, service)));
     const weather = service.weather_data ? (typeof service.weather_data === 'string' ? JSON.parse(service.weather_data) : service.weather_data) : null;
     const dryTimes = service.dry_time_data ? (typeof service.dry_time_data === 'string' ? JSON.parse(service.dry_time_data) : service.dry_time_data) : null;
     const irrigation = service.irrigation_recommendation ? (typeof service.irrigation_recommendation === 'string' ? JSON.parse(service.irrigation_recommendation) : service.irrigation_recommendation) : null;
@@ -2882,7 +2883,7 @@ router.get('/:token/data', async (req, res, next) => {
     }
 
     const [products] = await Promise.all([
-      db('service_products').where({ service_record_id: service.id }),
+      db('service_products').where({ service_record_id: service.id }).then(async (rows) => withoutLateLines(rows, await notesNow(db, service))),
       shouldTrackView ? trackServiceReportView(service) : Promise.resolve(),
     ]);
 

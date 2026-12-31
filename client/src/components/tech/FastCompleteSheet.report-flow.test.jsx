@@ -770,7 +770,7 @@ describe('generate and read', () => {
 // and a sweep heard sends the full form's one protocol action, so the report's
 // spider section can read it. This replaces the 10-05 box.
 const SWEEP_LABEL = 'Swept eaves, window frames, door frames, and lanai';
-const sweepBox = () => screen.queryByRole('checkbox', { name: 'Swept eaves and webs' });
+const sweepBox = () => screen.queryByRole('switch', { name: 'Swept eaves and webs' });
 const SWEPT_FACTS = { ...FACTS, sweptEaves: true };
 
 // Owner 2026-10-09: no chip either. The tech says it in the note or it is not
@@ -786,7 +786,7 @@ describe('the swept eaves and webs, read from the note', () => {
       await generate();
       expect(sweepOn()).toBeNull();
       expect(sweepOff()).toBeNull();
-      expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+      expect(screen.queryAllByRole('switch')).toHaveLength(0);
       cleanup();
     }
   });

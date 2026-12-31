@@ -26,7 +26,7 @@ import {
   cn,
   Field,
   Input, SearchInput,
-  Checkbox,
+  SwitchRow,
   UiSurface,
 } from "../../components/ui";
 import { MIN_BASE } from "../../lib/chartHeadlines";
@@ -395,15 +395,15 @@ function QuizResultsBreakdown({ data }) {
 const FEEDBACK_REACTION_LABELS = [
   {
     key: "great",
-    label: "👍 Great",
+    label: "Great",
   },
   {
     key: "okay",
-    label: "😐 Okay",
+    label: "Okay",
   },
   {
     key: "needs-work",
-    label: "👎 Needs work",
+    label: "Needs work",
   },
 ];
 const FEEDBACK_MISSING_LABELS = {
@@ -704,8 +704,8 @@ function ImportSubscribers({ target, onDone }) {
         <form onSubmit={(event) => { event.preventDefault(); confirmImport(); }}>
           <DialogBody className="space-y-3">
             <p className="text-ui-body text-ink-secondary">{plural(subscribers?.length || 0, "row")} in this file.</p>
-            <Checkbox label="They already agreed to get our emails" checked={preConsented} disabled={importing}
-              onChange={(event) => setPreConsented(event.target.checked)} />
+            <SwitchRow label="They already agreed to get our emails" checked={preConsented} disabled={importing}
+              onChange={setPreConsented} />
             <p className="text-ui-body text-zinc-900">
               {preConsented
                 ? "Each new address is subscribed right away. No confirmation email goes out."

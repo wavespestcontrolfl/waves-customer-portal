@@ -97,6 +97,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'cancel_payment_plan',
   // compose_email previews carry the recipient's name and address and the whole message.
   'compose_email',
+  // add_visit_service previews name the customer and the visit's address.
+  'add_visit_service',
   // create_invoice previews name the customer and city.
   'create_invoice',
   // set_customer_bill_to previews name the customer, the payer and the invoices.

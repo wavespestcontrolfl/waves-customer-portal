@@ -306,7 +306,7 @@ const lineNeedsPrice = (line) => line.needsPrice && !(Number(line.unitPrice) > 0
 // and came in blank ($0 must never save in its place).
 function unpricedRowProblem({ programsState, buildings, correctiveWork }) {
   const program = programsState.find((row) => !programRowIsPriced(row));
-  if (program) return `Program “${program.label?.trim() || '(unnamed)'}” needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52) — fix or remove it.`;
+  if (program) return `Program “${program.label?.trim() || '(unnamed)'}” needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52). Fix or remove it.`;
   const building = buildings.find((b) => b.lineItems.some(lineNeedsPrice));
   if (building) return `Type the monthly price for “${building.lineItems.find(lineNeedsPrice).description.split(':')[0]}”${buildings.length > 1 ? ` at ${building.name}` : ''}.`;
   const work = correctiveWork.find((w) => w.needsPrice && w.label.trim() && !(Number(w.amount) > 0));
@@ -856,7 +856,7 @@ function CommercialProposalEditor() {
   // r10 on #4270).
   const revenueIssue = useMemo(
     () => (programsState.some((row) => !programRowIsPriced(row))
-      ? 'Every program row needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52) — fix or remove it.'
+      ? 'Every program row needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52). Fix or remove it.'
       : proposalRevenueIssue({ buildings: programsMode ? [] : buildings, correctiveWork, programs: programsState, taxRate })),
     [programsMode, buildings, correctiveWork, programsState, taxRate],
   );
@@ -989,8 +989,8 @@ function CommercialProposalEditor() {
       else if (recurringRows.length && hasAuthoredBuildingLines) {
         setError('Nothing was generated: this proposal already has line items. Clear them first.');
       } else if ((recurringRows.length || draft?.correctiveWork?.length) && monetaryInstallBlocked) {
-        setError('Programs and corrective work were not generated: those sections already have rows. Generation replaces both monetary sections together — remove the started rows first.');
-      } else setError('Nothing to generate — the estimate has no derivable sections this proposal is missing.');
+        setError('Programs and corrective work were not generated: those sections already have rows. Generation replaces both monetary sections together. Remove the started rows first.');
+      } else setError('Nothing to generate. The estimate has no derivable sections this proposal is missing.');
     } catch (e) {
       setError(e.message);
     } finally {
@@ -1446,7 +1446,7 @@ function CommercialProposalEditor() {
         if ((payload.proposal.programs || []).length
           && (formRef.current.loadedAuthored || buildingsEditedRef.current || persistedBuildingsRef.current)
           && formRef.current.buildings.some((b) => (b.lineItems || []).some((l) => String(l.description || '').trim()))) {
-          setError('Programs replace building line items. Use “Clear building lines” (or remove the programs) before saving — building lines are never silently discarded.');
+          setError('Programs replace building line items. Use “Clear building lines” (or remove the programs) before saving. Building lines are never silently discarded.');
           return false;
         }
         const committed = await adminFetch(`/admin/estimates/${estimateId}/proposal`, {
@@ -1486,7 +1486,7 @@ function CommercialProposalEditor() {
         }
         // Edits landed mid-flight — loop and persist the newer state.
       }
-      setError('Your latest edits are still unsaved — pause typing and save again.');
+      setError('Your latest edits are still unsaved. Pause typing and save again.');
       return false;
     } catch (e) {
       setError(e.message);
@@ -1563,7 +1563,7 @@ function CommercialProposalEditor() {
     const invoiceMode = !!estimate?.billByInvoice;
     const confirmMsg = invoiceMode
       ? `Mark ${estimate?.customerName || 'this proposal'} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. No invoice is created now: each visit is billed once when it is completed, including any one-time work booked on it. The customer is NOT texted and NOT auto-scheduled.`
-      : `Mark ${estimate?.customerName || 'this proposal'} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. The customer is NOT texted, NOT auto-scheduled, and NO invoice is created — bill it from the proposal when ready.`;
+      : `Mark ${estimate?.customerName || 'this proposal'} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. The customer is NOT texted, NOT auto-scheduled, and NO invoice is created. Bill it from the proposal when ready.`;
     if (!(await ask(confirmMsg, { confirmLabel: "Mark won" }))) return;
     setMarkingWon(true);
     try {
@@ -1626,7 +1626,7 @@ function CommercialProposalEditor() {
       {dialog}
       {/* Header */}
       <AdminCommandHeader
-        title={`Commercial proposal — ${estimate?.customerName || 'Estimate'}`}
+        title={`Commercial proposal: ${estimate?.customerName || 'Estimate'}`}
         icon={Building2}
         actions={[
           {
@@ -1704,13 +1704,13 @@ function CommercialProposalEditor() {
                 <div className="block">
                   {showTaxInput ? (
                     <label className="block">
-                      <span className={LABEL}>Tax rate (%) — taxable lines only</span>
+                      <span className={LABEL}>Tax rate (%), taxable lines only</span>
                       <Input type="number" min="0" step="0.01" value={taxRatePct} className="mt-1"
                         onChange={(e) => { taxOperatorEditedRef.current = true; setTaxOverride(true); setTaxRatePct(e.target.value); touch(); }} />
                     </label>
                   ) : (
                     <>
-                      <span className={LABEL}>Tax rate — taxable lines only</span>
+                      <span className={LABEL}>Tax rate, taxable lines only</span>
                       <div className="mt-1 flex items-center gap-2">
                         <span data-testid="tax-rate-chip"
                           className="inline-flex min-w-0 items-center h-11 md:h-9 px-3 rounded-sm border border-hairline border-zinc-300 bg-zinc-50 text-14 tabular-nums text-zinc-900">
@@ -1771,7 +1771,7 @@ function CommercialProposalEditor() {
                 >
                   <ClipboardList size={15} className="text-zinc-500" />
                   <CardTitle>Prospect research</CardTitle>
-                  <span className="text-14 text-zinc-400">internal — never sent</span>
+                  <span className="text-14 text-zinc-400">internal, never sent</span>
                   <span className="ml-auto text-zinc-400">
                     {briefOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                   </span>
@@ -1806,7 +1806,7 @@ function CommercialProposalEditor() {
                           <li key={i} className="text-14 text-zinc-700">
                             <span className="text-zinc-900">{p.name}</span>
                             {p.cadence && <span className="text-zinc-500"> · {p.cadence.replace('_', '-')}</span>}
-                            {p.scope && <span className="text-zinc-500"> — {p.scope}</span>}
+                            {p.scope && <span className="text-zinc-500"> · {p.scope}</span>}
                           </li>
                         ))}
                       </ul>
@@ -1857,7 +1857,7 @@ function CommercialProposalEditor() {
             summary={scopeSummary} bodyClassName="space-y-2"
           >
             <div className="text-14 text-zinc-500">
-              Optional — facts the proposal was scoped against (buildings, units, turf sq ft,
+              Optional. Facts the proposal was scoped against (buildings, units, turf sq ft,
               device counts). Shown on the proposal when filled in.
             </div>
             {scopeItems.map((item, idx) => (
@@ -1905,7 +1905,7 @@ function CommercialProposalEditor() {
               bodyClassName="space-y-3"
             >
               <div className="text-14 text-zinc-500">
-                Per-service programs with per-application pricing — when any program is priced, programs
+                Per-service programs with per-application pricing. When any program is priced, programs
                 replace the building line items as the recurring itemization (use &ldquo;Covers&rdquo; for
                 building labels). Annual totals derive from price × frequency.
               </div>
@@ -1994,7 +1994,7 @@ function CommercialProposalEditor() {
                         <span className={LABEL}>Includes</span>
                         <Textarea
                           className="mt-1" rows={3} value={p.inclusionsText} disabled={!!locked}
-                          placeholder={'What this program includes — one per line'}
+                          placeholder={'What this program includes, one per line'}
                           onChange={(e) => patchProgram(idx, { inclusionsText: e.target.value })}
                         />
                       </label>
@@ -2002,7 +2002,7 @@ function CommercialProposalEditor() {
                         <span className={LABEL}>Not included</span>
                         <Textarea
                           className="mt-1" rows={3} value={p.exclusionsText} disabled={!!locked}
-                          placeholder={'Not included / quoted separately — one per line'}
+                          placeholder={'Not included / quoted separately, one per line'}
                           onChange={(e) => patchProgram(idx, { exclusionsText: e.target.value })}
                         />
                       </label>
@@ -2040,7 +2040,7 @@ function CommercialProposalEditor() {
           {programsMode && (
             <div className="flex flex-wrap items-center gap-3 text-14 text-zinc-600 bg-zinc-50 border border-hairline border-zinc-200 rounded px-3 py-2">
               <span className="flex-1 min-w-[240px]">
-                Service programs are the recurring itemization — the building line-item editor is hidden and
+                Service programs are the recurring itemization. The building line-item editor is hidden and
                 building lines are not saved alongside programs. Use each program&rsquo;s &ldquo;Covers&rdquo; field for building labels.
               </span>
               {!locked && buildings.some((b) => (b.lineItems || []).some((l) => String(l.description || '').trim())) && (
@@ -2175,7 +2175,7 @@ function CommercialProposalEditor() {
                   </div>
 
                   <label className="block pt-1">
-                    <span className={LABEL}>Building note (optional — shown on the PDF)</span>
+                    <span className={LABEL}>Building note (optional, shown on the PDF)</span>
                     <Input
                       size="sm" className="mt-1" value={b.note} disabled={!!locked}
                       placeholder="e.g. Rodent stations serviced quarterly; written activity report to the board after every visit."
@@ -2224,7 +2224,7 @@ function CommercialProposalEditor() {
                   <label className="block flex-1 min-w-[200px]">
                     <span className={LABEL}>Work description</span>
                     <Input
-                      size="sm" className="mt-1" placeholder="e.g. Initial German roach cleanout — Units 2 & 4" maxLength={160}
+                      size="sm" className="mt-1" placeholder="e.g. Initial German roach cleanout, Units 2 & 4" maxLength={160}
                       value={w.label} disabled={!!locked}
                       onChange={(e) => patchCorrective(idx, { label: e.target.value })}
                     />
@@ -2276,7 +2276,7 @@ function CommercialProposalEditor() {
           >
             <Textarea
               rows={3} value={responsibilitiesText} disabled={!!locked} aria-label="Customer responsibilities"
-              placeholder={'Optional — one per line\ne.g. Provide unit access with 24-hour tenant notice\nReport pest activity through the Waves app or office line'}
+              placeholder={'Optional, one per line\ne.g. Provide unit access with 24-hour tenant notice\nReport pest activity through the Waves app or office line'}
               onChange={(e) => { setResponsibilitiesText(e.target.value); touch(); }}
             />
           </FoldCard>
@@ -2329,7 +2329,7 @@ function CommercialProposalEditor() {
                   <span className="mt-1 block text-14 text-zinc-400">
                     {autopayEnabled
                       ? 'Auto Pay charges the saved card or bank account after each service. Net terms require Bill by invoice.'
-                      : 'Requires Bill by invoice — for manually billed agreements, put payment language in Additional terms.'}
+                      : 'Requires Bill by invoice. For manually billed agreements, put payment language in Additional terms.'}
                   </span>
                 )}
               </label>

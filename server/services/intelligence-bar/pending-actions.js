@@ -448,6 +448,7 @@ async function createPendingAction({ toolName, params, requestedBy, taskId, requ
     if (intent) await lockIntent(trx, requestedBy, toolName, intent);
     const { row, created } = await insertPendingRow(trx, { ...card, toolName, params: stored, requestedBy, taskId });
     const result = created && intent ? await applySupersession(trx, row, { toolName, params: stored }) : row;
+    require('./spoken-wallet').noteCard(result.id);
     if (result === row) logger.info(`[intelligence-bar:pending] Proposed ${toolName} as pending action ${row.id}`);
     return result;
   };

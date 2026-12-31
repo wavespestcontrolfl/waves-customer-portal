@@ -49,6 +49,7 @@ const {
   splitRepackMoves,
 } = require('./nightly-audit-phase1');
 const { summarizeJoins, formatJoinLine, splitJoinNote, buildJoinFailureIssues } = require('./same-home-audit');
+const { loadSharedHours, loadSplitDays, buildSharedHourIssues, pairsTextSection, pairsHtmlSection } = require('./schedule-pairs-audit');
 const { loadSkipReasons, formatSkipLine, logSkipReasons } = require('./skip-reasons-audit');
 const { loadStayReasons, formatStayLine, logStayReasons, runPlannerPreview, formatPlannerLine } = require('./stay-reasons-audit');
 const { loadMovePayoff, formatPayoffLine, logMovePayoff } = require('./move-payoff-audit');
@@ -623,6 +624,9 @@ async function loadNightAuditData(conn, nowDate) {
   const morningOpsNote = await loadMorningOpsCrossCheck(conn, nowDate);
   const lightDayLines = await loadLightDayLines(conn, { scheduledStops: overlapsRes.scheduledStops || [], runIds, todayEt });
 
+  const sharedHours = await loadSharedHours(conn, overlapsRes.scheduledStops, todayEt);
+  const splitDays = await loadSplitDays(conn, nowDate);
+
   const rawOverlaps = overlapsRes.rows || [];
   const hourStopCounts = buildHourStopCounts(rawOverlaps);
   const overlaps = dedupeOverlaps(
@@ -649,6 +653,8 @@ async function loadNightAuditData(conn, nowDate) {
     yesterdayGps,
     morningOpsNote,
     lightDayLines,
+    sharedHours,
+    splitDays,
   };
 }
 
@@ -902,7 +908,7 @@ function buildIssuesList(data) {
     ...buildDoubleMoveIssues([...(data.moves || []), ...(data.repackMoves || [])], data.dayReplan),
     ...buildProtectedMoveIssues(data.protectedMoves),
     ...buildFailureIssues(data.failures), ...smsIssues,
-    ...overlapIssues, ...buildSplitIssues(data.splitVisits, data.dayReplan?.joins), ...buildJoinFailureIssues(data.dayReplan?.joins), ...buildRainIssues(data.rainBlocks),
+    ...overlapIssues, ...buildSharedHourIssues(data.sharedHours), ...buildSplitIssues(data.splitVisits, data.dayReplan?.joins), ...buildJoinFailureIssues(data.dayReplan?.joins), ...buildRainIssues(data.rainBlocks),
     ...buildUnsureHoldIssues(data.proofreaderHolds),
   ];
 }
@@ -979,7 +985,7 @@ const retimedHtmlSection = (lines) => (lines.length
 function renderAuditText({
   summaryLine, reasonLines, planLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
-  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines,
+  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines, sharedHours, splitDays,
 }) {
   const custWord = dayReplanCustomerCount === 1 ? 'customer' : 'customers';
   return [
@@ -1002,6 +1008,7 @@ function renderAuditText({
     ] : []),
     ...(highWasteLines.length ? ['', `High-Drive Upcoming Days (${highWasteLines.length}):`, ...highWasteLines.map((l) => `- ${l}`)] : []),
     ...lightDaysTextSection(lightDayLines),
+    ...pairsTextSection({ sharedHours, splitDays }),
     ...(morningOpsNote ? ['', morningOpsNote] : []),
     '',
     `Dispatch board: ${adminPortalUrl()}/admin/dispatch`,
@@ -1011,7 +1018,7 @@ function renderAuditText({
 function renderAuditHtml({
   summaryLine, reasonLines, planLines, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
   unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
-  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines,
+  showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines, sharedHours, splitDays,
 }) {
   const issueList = issues.length
     ? `<ul>${issues.map((i) => `<li style="${i.severity === 'high' ? 'color:#b91c1c;font-weight:600;' : ''}">[${esc(i.severity.toUpperCase())}] ${esc(i.text)}</li>`).join('')}</ul>`
@@ -1055,6 +1062,7 @@ function renderAuditHtml({
     ...replanSection,
     ...highWasteSection,
     ...lightDaysHtmlSection(lightDayLines, esc),
+    ...pairsHtmlSection({ sharedHours, splitDays }, esc),
     ...(morningOpsNote ? [`<p style="font-size:13px;color:#475569;">${esc(morningOpsNote)}</p>`] : []),
     `<p><a href="${esc(adminPortalUrl())}/admin/dispatch">Open Dispatch Board</a></p>`,
   ].join('\n');
@@ -1092,6 +1100,7 @@ function composeNightlyAuditEmail(data) {
     unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
     showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
     morningOpsNote: data.morningOpsNote, lightDayLines: data.lightDayLines,
+    sharedHours: data.sharedHours, splitDays: data.splitDays,
   };
   return {
     subject, text: renderAuditText(sections), html: renderAuditHtml(sections),

@@ -22,7 +22,7 @@ import StickerButton from './StickerButton';
 import CertificateFields from './CertificateFields';
 import useCertificateAnswers from '../../hooks/useCertificateAnswers';
 import { certificateIssue } from '../../lib/certificateAnswers';
-import { wdoAnswersLine } from '../../lib/officialFormLabels';
+import { wdoAnswersLine, wdoBlankBoxes, wdoBlankQuestion } from '../../lib/officialFormLabels';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { VisitDetailsContext } from './FastCompleteHeaderParts';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings, applyRecordedTreatment, withPreviousTreatment } from '../../lib/wdoProfileToFindings';
@@ -260,11 +260,11 @@ async function deliverHeldInvoice(call, ask) {
 function chemistryNote(key, chemistry) {
   const notes = {
     ok: {
-      concentration_pct: 'Auto-filled with the label’s standard pre-construction dilution — overtype to record a different labeled rate.',
+      concentration_pct: 'Auto-filled with the label’s standard pre-construction dilution. Overtype to record a different labeled rate.',
     },
     not_applicable: {
       product_name: chemistry?.note,
-      concentration_pct: 'Not applicable for this product — kept blank on the certificate.',
+      concentration_pct: 'Not applicable for this product, kept blank on the certificate.',
     },
   };
   return notes[chemistry?.status]?.[key];
@@ -466,6 +466,15 @@ function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, s
 }
 
 const fieldNote = (key, lookupNotes, chemistry) => lookupNotes[key] || chemistryNote(key, chemistry);
+
+// Asks about blank boxes before a WDO report goes out. "Fill in" opens the first one.
+async function sendsWithBlanks(findings, confirm) {
+  const blanks = wdoBlankBoxes(findings);
+  if (!blanks.length || await confirm(wdoBlankQuestion(blanks), { confirmLabel: 'Send anyway', cancelLabel: 'Fill in' })) return true;
+  // After the save lock lifts: a disabled box cannot take the cursor.
+  setTimeout(() => document.getElementById(`create-project-${WDO_PROJECT_TYPE}-${blanks[0]}`)?.focus());
+  return false;
+}
 
 export default function CreateProjectModal({
   onClose, onCreated, onPendingPhotosChange,
@@ -1537,7 +1546,7 @@ export default function CreateProjectModal({
       const notes = String(suggested.previous_treatment_notes || '').trim();
       const evidence = String(suggested.previous_treatment_evidence || '').trim();
       if (!notes && !evidence) {
-        setTreatmentExtract({ status: 'done', message: 'No treatment details could be read from that photo — verify on site.' });
+        setTreatmentExtract({ status: 'done', message: 'No treatment details could be read from that photo. Verify on site.' });
         return;
       }
       // The tech explicitly asked to read THIS photo, so a readable sticker
@@ -1597,7 +1606,7 @@ export default function CreateProjectModal({
         status: 'done',
         message: [
           evidenceUpgraded ? 'Evidence of previous treatment changed to "Yes" based on the photo.' : '',
-          'Extracted from photo — verify before filing.',
+          'Extracted from photo. Verify before filing.',
           ...reviewNotes,
         ].filter(Boolean).join(' '),
       });
@@ -1616,7 +1625,7 @@ export default function CreateProjectModal({
     // close the modal, silently discarding the AI-read treatment details
     // (Codex P2 on #2748) — the save is a moment behind the photo anyway.
     if (treatmentExtract.status === 'working') {
-      return 'Photo extraction is still running — it fills the Previous Treatment fields when it finishes.';
+      return 'Photo extraction is still running. It fills the Previous Treatment fields when it finishes.';
     }
     if (projectType === WDO_PROJECT_TYPE) {
       const contradiction = wdoSectionTwoContradictionClient(findings);
@@ -1714,7 +1723,7 @@ export default function CreateProjectModal({
     const issue = isWdo ? wdoSectionTwoIssueClient(findings) : certificateIssue(findings);
     if (issue) throw new Error(issue);
     const ink = isWdo ? signaturePadRef.current.read() : null;
-    const project = await persistReport();
+    const project = (!isWdo || await sendsWithBlanks(findings, confirm)) && await persistReport();
     const step = project && await loadSendStep(project);
     // The billing request is another moment a native photo picker can finish in.
     if (!step || holdSaveForQueuedPhotos()) return;
@@ -2248,7 +2257,7 @@ export default function CreateProjectModal({
               />
               {projectType === WDO_PROJECT_TYPE && (
                 <>
-                  <WdoPreviews {...{ findings, projectDate }} padRef={signaturePadRef} onForm={previewFdacsPdf} formDisabled={readingPhoto || dictationPending} />
+                  <WdoPreviews {...{ findings, projectDate }} onForm={previewFdacsPdf} formDisabled={readingPhoto || dictationPending} />
                   <p className="m-0 text-ink-secondary">{wdoAnswersLine(findings)}</p>
                   <WdoSignaturePad projectId="new" captureRef={signaturePadRef} {...signer} />
                 </>
@@ -2282,11 +2291,11 @@ export default function CreateProjectModal({
   );
 }
 
-function WdoPreviews({ findings, projectDate, padRef, onForm, formDisabled }) {
+function WdoPreviews({ findings, projectDate, onForm, formDisabled }) {
   return (
     <div className="grid grid-cols-2 gap-2">
       <Button onClick={onForm} disabled={formDisabled}>Preview form</Button>
-      <StickerButton findings={findings} projectDate={projectDate} readInspector={() => padRef.current?.signerName()}>Preview sticker</StickerButton>
+      <StickerButton findings={findings} projectDate={projectDate}>Preview sticker</StickerButton>
     </div>
   );
 }

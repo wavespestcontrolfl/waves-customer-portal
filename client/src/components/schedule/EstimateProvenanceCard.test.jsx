@@ -187,7 +187,7 @@ describe('EstimateProvenanceCard quoted framing', () => {
       />,
     );
     expect(screen.getByText('Setup fee not invoiced')).toBeTruthy();
-    expect(screen.getByText(/owed but never billed — completion will park for manual billing/)).toBeTruthy();
+    expect(screen.getByText(/owed but never billed. Completion will park for manual billing/)).toBeTruthy();
     expect(screen.getByText('$99.00')).toBeTruthy();
   });
 
@@ -207,7 +207,7 @@ describe('EstimateProvenanceCard quoted framing', () => {
       />,
     );
     expect(screen.getByText('Setup fee not invoiced')).toBeTruthy();
-    expect(screen.getByText(/completion will NOT hold it; bill the setup fee manually/)).toBeTruthy();
+    expect(screen.getByText(/Completion will NOT hold it; bill the setup fee manually/)).toBeTruthy();
     expect(screen.queryByText(/will park for manual billing/)).toBeNull();
   });
 
@@ -258,9 +258,9 @@ describe('EstimateProvenanceCard quoted framing', () => {
         estimateRef="EST-2026-9904"
       />,
     );
-    expect(screen.getByText('Annual prepay — pending')).toBeTruthy();
-    expect(screen.getByText(/Charged to the card on file after the first visit.* — do not collect at the visit$/)).toBeTruthy();
-    expect(screen.queryByText(/Invoice drafted — not sent/)).toBeNull();
+    expect(screen.getByText('Annual prepay, pending')).toBeTruthy();
+    expect(screen.getByText(/Charged to the card on file after the first visit.*\. Do not collect at the visit$/)).toBeTruthy();
+    expect(screen.queryByText(/Invoice drafted, not sent/)).toBeNull();
     expect(screen.queryByText('Per application')).toBeNull();
     expect(screen.queryByText('Setup fee not invoiced')).toBeNull();
   });
@@ -280,8 +280,8 @@ describe('EstimateProvenanceCard quoted framing', () => {
         estimateRef="EST-2026-9905"
       />,
     );
-    expect(screen.getByText(/Invoice drafted — not sent to the customer yet/)).toBeTruthy();
-    expect(screen.queryByText(/do not collect at the visit/)).toBeNull();
+    expect(screen.getByText(/Invoice drafted, not sent to the customer yet/)).toBeTruthy();
+    expect(screen.queryByText(/Do not collect at the visit/)).toBeNull();
   });
 
   it('technician-redacted payload omits Quoted $0.00, keeps custom intervalDays, and shows verified annual prepay coverage without dollar amounts', () => {

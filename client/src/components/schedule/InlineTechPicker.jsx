@@ -123,7 +123,7 @@ export default function InlineTechPicker({ serviceId, currentTechId, technicians
     } catch (e) {
       // Stay open and say why — closing as if it had worked left the
       // dispatcher believing the reassignment happened.
-      setError(apiErrorMessage(e, "Couldn't assign — try again"));
+      setError(apiErrorMessage(e, "Couldn't assign. Try again"));
     }
     setBusy(false);
   };

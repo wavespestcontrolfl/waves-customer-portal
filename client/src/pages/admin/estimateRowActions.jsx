@@ -7,11 +7,9 @@ import {
   ArrowLeft,
   CalendarCheck,
   CalendarPlus,
-  Check,
   ClipboardList,
   FileText,
   Flag,
-  Plus,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -116,11 +114,11 @@ export function useEstimateToggles({
         { confirmLabel: "Turn on invoice mode" },
       ))
     )
-      return;
+      return true; // nothing was refused
+    const saved = await patchToggle(e, "billByInvoice", "invoice mode");
     // Invoice mode decides whether "Send booking link" applies: the list asks the server again.
-    if (await patchToggle(e, "billByInvoice", "invoice mode")) {
-      refreshEstimates({ silent: true });
-    }
+    if (saved) refreshEstimates({ silent: true });
+    return saved;
   };
   return {
     isPending: (estimate, field) => pendingKeys.has(`${estimate.id}:${field}`),
@@ -167,8 +165,8 @@ export function estimateOptionMenuItems(estimate, toggles) {
   return [
     {
       key: "one-time",
-      label: `1× Option: ${oneTime ? "On" : "Off"}`,
-      icon: oneTime ? <Check {...ICON} /> : <Plus {...ICON} />,
+      label: "1× Option",
+      on: Boolean(oneTime),
       title: oneTime
         ? "One-time option is visible to the customer"
         : "Let the customer pick one-time instead of recurring",
@@ -177,8 +175,8 @@ export function estimateOptionMenuItems(estimate, toggles) {
     },
     {
       key: "invoice",
-      label: `Invoice mode: ${invoice ? "On" : "Off"}`,
-      icon: invoice ? <Check {...ICON} /> : <Plus {...ICON} />,
+      label: "Invoice mode",
+      on: Boolean(invoice),
       title: invoice
         ? "Customer acceptance creates an invoice immediately"
         : "Switch to invoice mode (skip onboarding, invoice on accept)",

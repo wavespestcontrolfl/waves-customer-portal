@@ -21,11 +21,11 @@ function lineOf({ name, quote, price, on, billed }) {
 }
 
 // A listing's own name can hold what an alert may not ("50 lb. Bag" reads as two sentences). The detail has it whole.
-function whyOf({ name, price, quote }) {
-  const prices = ` is ${money(price)}, quoted ${money(quote.price)}.`;
-  const short = cutAtWord(name.replace(/\.(?=\s|$)/g, ''), MAX_WHY_CHARS - prices.length);
-  return breaksAlertRules(short) ? `The biggest rise${prices}` : `${short}${prices}`;
+function nameAnd(name, rest, instead) {
+  const short = cutAtWord(name.replace(/\.(?=\s|$)/g, ''), MAX_WHY_CHARS - rest.length);
+  return `${breaksAlertRules(short) ? instead : short}${rest}`;
 }
+const whyOf = ({ name, price, quote }) => nameAnd(name, ` is ${money(price)}, quoted ${money(quote.price)}.`, 'The biggest rise');
 
 function compose(items) {
   return composeAdminAlert({
@@ -57,4 +57,4 @@ async function tellBrokenQuotes({ conn = dbModule, now = new Date() } = {}) {
   }
 }
 
-module.exports = { tellBrokenQuotes, DEDUPE_KEY };
+module.exports = { tellBrokenQuotes, nameAnd, DEDUPE_KEY };

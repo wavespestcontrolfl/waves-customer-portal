@@ -91,6 +91,34 @@ function expiredUpdate(now) {
   };
 }
 
+// A never-sent quote made from a call, or for the caller or the call's lead, that still has an open quote promise. Over `estimates`.
+// An expired one counts only when it was made after that call: a customer's old quotes are not this promise's.
+function promisedUnsentQuoteSql(status = 'draft') {
+  const { staleAiRowSql } = require('./call-commitments');
+  return `(estimates.status = '${status}' AND estimates.sent_at IS NULL AND EXISTS (SELECT 1 FROM call_commitments cc JOIN call_log cl ON cl.id = cc.call_log_id
+    WHERE cc.party = 'waves' AND cc.kind = 'send_estimate' AND cc.status = 'open' AND NOT ${staleAiRowSql('cc')}
+      AND (cl.id::text = estimates.estimate_data -> 'estimatorEngine' ->> 'callLogId' OR cl.customer_id = estimates.customer_id
+        OR ((cl.customer_id IS NULL OR estimates.customer_id IS NULL) AND EXISTS (SELECT 1 FROM leads l WHERE l.deleted_at IS NULL
+          AND (l.twilio_call_sid = cl.twilio_call_sid OR l.id::text IN (cl.metadata ->> 'lead_id', cl.metadata ->> 'relay_lead_id'))
+          AND (l.customer_id IS NULL OR cl.customer_id IS NULL OR l.customer_id = cl.customer_id)
+          AND (l.id::text = estimates.estimate_data ->> 'lead_id' OR l.estimate_id = estimates.id))))
+      ${status === 'expired' ? 'AND estimates.created_at >= cl.created_at' : ''}))`;
+}
+
+// The other half: a promised quote that expired before it was sent is a draft again, so staff can finish it. Its date
+// stays in the past, so the automatic send still refuses it. A result staff picked is theirs and stays.
+async function reopenPromisedDrafts(now) {
+  const lapsed = (conn) => conn('estimates')
+    .whereNull('archived_at').whereNull('viewed_at').whereNull('price_locked_at')
+    .where({ disposition: 'expired_unsent', disposition_source: 'system' })
+    .whereRaw(promisedUnsentQuoteSql('expired'));
+  const ids = (await lapsed(db).select('id')).map((row) => row.id);
+  if (!ids.length) return;
+  await lapsed(db).whereIn('id', ids)
+    .update({ status: 'draft', disposition: null, disposition_source: null, disposition_at: null, updated_at: now });
+  logger.info(`[estimate-expiration] reopened ${ids.length} promised draft(s)`);
+}
+
 function getThresholdDays() {
   const raw = parseInt(process.env.ESTIMATE_EXPIRATION_DAYS, 10);
   if (!Number.isFinite(raw) || raw <= 0) return 7;
@@ -325,6 +353,9 @@ async function runEstimateExpiration() {
     // only) and put a phantom "walked away" line in the 6am bell for an
     // estimate no customer ever received (Codex #3395 r9 P1).
     .whereNot({ source: 'one_tap_purchase' })
+    // A quote we promised on a call and never sent stays a draft while that promise is open (owner 2026-12-30): expiring it
+    // hid the unfinished work. Nothing sends it: the automatic send refuses a draft past its date.
+    .whereRaw(`NOT ${promisedUnsentQuoteSql()}`)
     // Same first-booking hold as Rule 1 — an explicit expires_at date set
     // before the customer booked doesn't make expiring their live courtship
     // any less wrong.
@@ -349,6 +380,12 @@ async function runEstimateExpiration() {
     await sweepTerminalEstimateDeposits();
   } catch (e) {
     logger.error(`[estimate-expiration] terminal-estimate deposit sweep failed: ${e.message}`);
+  }
+
+  try {
+    await reopenPromisedDrafts(now);
+  } catch (e) {
+    logger.error(`[estimate-expiration] promised-draft reopen failed: ${e.message}`);
   }
 
   // Fire a single batched notification ONLY for estimates that actually reached

@@ -50,13 +50,13 @@ describe('CollapsibleWrapUp', () => {
     render(<CollapsibleWrapUp wrapUp={makeWrapUp()} />);
     expect(screen.queryByRole('button', { name: 'Edit wrap-up' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Wrap-up summary' })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Send completion text' })).toBeNull();
   });
 
   test('renders payerBanner directly inside always-open wrap-up', () => {
     render(<CollapsibleWrapUp wrapUp={makeWrapUp({ payerBanner: 'Billing goes to owner' })} />);
     expect(screen.getByText('Billing goes to owner')).toBeTruthy();
-    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Send completion text' })).toBeNull();
   });
 });
 
@@ -242,11 +242,11 @@ describe('UndoSendCountdownBar, StagedSheetBody & Tech #2 Preview Guard', () => 
     const { rerender } = render(<Harness ctx={{ undoSend: { enabled: true, directAllowed: false } }} />);
     expect(screen.getByRole('note', { name: 'New technician preview guard' })).toBeTruthy();
     expect(screen.getByTestId('reason').textContent).toBe('Confirm report details reviewed above before sending.');
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('switch'));
     expect(screen.getByTestId('reason').textContent).toBe('');
 
     rerender(<Harness ctx={{ undoSend: { enabled: true, directAllowed: true } }} />);
     expect(screen.queryByRole('note', { name: 'New technician preview guard' })).toBeNull();
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 });

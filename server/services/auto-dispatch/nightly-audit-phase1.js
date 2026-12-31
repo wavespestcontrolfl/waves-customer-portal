@@ -267,9 +267,10 @@ function toUnsureEntry(row, saved, idx) {
   const why = pr.why || row.reason_description || 'record incomplete';
   const entryId = pr.entry_id || null;
   const question = pr.question ? String(pr.question).trim() : null;
+  const reason = String(pr.reason || '').trim().replace(/\.$/, '');
   const svcKey = strId(row.scheduled_service_id) || `idx:${idx}`;
   return {
-    row, why, rowWhy: why, evidence, fullEvidence, entryId, question,
+    row, why, rowWhy: why, evidence, fullEvidence, entryId, question, reason,
     causeKey: unsureCauseKey(why, fullEvidence, entryId),
     bestSave: saved,
     cust: strId(row.customer_id),
@@ -302,7 +303,7 @@ function mergeEntryInto(target, incoming) {
   const keepTargetCause = whyRank(target.why) > whyRank(incoming.why);
   const causeFields = {
     why: incoming.why, evidence: incoming.evidence, fullEvidence: incoming.fullEvidence,
-    entryId: incoming.entryId, question: incoming.question, causeKey: incoming.causeKey,
+    entryId: incoming.entryId, question: incoming.question, reason: incoming.reason, causeKey: incoming.causeKey,
   };
   if (incomingBeatsTarget(target, incoming)) {
     Object.assign(target, {
@@ -343,7 +344,7 @@ function findUniqueReciprocalPartner(entry, byDir, consumed) {
   return partner;
 }
 
-function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, seenIds }, labelOf) {
+function formatUnsureGroupIssue({ row, why, evidence, entryId, reason, bestSave, seenIds }, labelOf) {
   const extraCount = Math.max(0, (seenIds?.size || 1) - 1);
   const saveTag = bestSave > 0 ? `, ~${Math.round(bestSave)} min` : '';
   const extraTag = extraCount > 0 ? ` (+${extraCount} paired ${extraCount === 1 ? 'visit' : 'visits'})` : '';
@@ -352,7 +353,7 @@ function formatUnsureGroupIssue({ row, why, evidence, entryId, bestSave, seenIds
     type: 'proofreader_unsure',
     date: fmtDate(row.old_scheduled_date),
     severity: 'low',
-    text: `Proofreader held (unsure) ${labelOf(row)} (${fmtDate(row.old_scheduled_date)}${saveTag})${extraTag}: ${detail}.`,
+    text: `Proofreader held (unsure) ${labelOf(row)} (${fmtDate(row.old_scheduled_date)}${saveTag})${extraTag}: ${detail}${reason ? `. ${reason}` : ''}.`,
   };
 }
 

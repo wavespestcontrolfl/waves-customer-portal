@@ -3,7 +3,7 @@
 // Staff > Documents files; the picker uploads there. An unknown date reads "not entered" and nothing is filled in for it.
 import React, { useRef, useState } from "react";
 import {
-  ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogHeader, DialogTitle, Field, Input, Select,
+  ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, Field, Input, Select, SwitchRow,
   Table, TBody, TD, TH, THead, TR, useConfirmDialog,
 } from "../../../components/ui";
 import ActionSlider from "../../../components/admin/ActionSlider";
@@ -140,8 +140,8 @@ function CertificateForm({ token, technician, target, data, onTarget, onSave, sa
     </div>
     {kind === "certified_operator" && <fieldset className="m-0 border-0 p-0">
       <legend className="mb-2 p-0 text-ui-body font-medium text-zinc-900">Categories on the certificate</legend>
-      <div className="flex flex-wrap gap-x-5 gap-y-3">
-        {data.options.categories.map((category) => <Checkbox key={category} label={category} checked={form.categories.includes(category)} onChange={() => toggle(category)} />)}
+      <div>
+        {data.options.categories.map((category) => <SwitchRow key={category} label={category} checked={form.categories.includes(category)} onChange={() => toggle(category)} />)}
       </div>
     </fieldset>}
     <ProofPicker token={token} technician={technician} documents={data.documents} value={form.proof_document_id} onChange={(id) => set("proof_document_id", id)} uploading={uploading} setUploading={setUploading} />

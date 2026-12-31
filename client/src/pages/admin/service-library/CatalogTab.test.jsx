@@ -187,14 +187,15 @@ describe("service catalog", () => {
     renderPage("/admin/service-library?service=wasp");
     await waitFor(() => expect(nameBox()).toHaveValue("Wasp Visit"));
     const answer = holdWrite();
-    fireEvent.click(screen.getByRole("button", { name: "○ Inactive" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Service active" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
     expect(address()).toBe("?service=wasp");
     expect(screen.queryByText("Discounts screen")).not.toBeInTheDocument();
 
     await answer();
-    expect(await screen.findByRole("button", { name: "● Active" })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Service active" })).toBeChecked());
+    expect(screen.getByRole("switch", { name: "Service active" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
     expect(screen.getByText("Discounts screen")).toBeInTheDocument();
   });
@@ -204,7 +205,7 @@ describe("service catalog", () => {
     render(<BrowserRouter><ServiceLibraryPage /></BrowserRouter>);
     fireEvent.click(await row("Wasp Visit"));
     const answer = holdWrite();
-    fireEvent.click(screen.getByRole("button", { name: "○ Inactive" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Service active" }));
 
     act(() => window.history.back());
     expect(await row("Wasp Visit")).toBeDisabled();

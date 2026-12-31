@@ -28,8 +28,8 @@ import { formatETDate, formatETDateOnly } from "../../lib/timezone";
 
 const REASON_LABELS = {
   price: "Price",
-  results_pest: "Results — pest",
-  results_lawn: "Results — lawn",
+  results_pest: "Results: pest",
+  results_lawn: "Results: lawn",
   service_experience: "Service experience",
   away: "Away / seasonal",
   scheduling_access_communication: "Scheduling, access, or communication",
@@ -300,8 +300,8 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                       {preview.scopeError === "scope_not_owned"
                         ? "That service is not on the plan any more."
                         : preview.scopeError === "scoped_covers_prepaid"
-                          ? "Upcoming visits in that selection are covered by the annual prepay term — cancel the whole plan instead (a prepaid plan is refunded only within 90 days of its start; after that it ends at the end of paid coverage, no refund), or leave the covered service in place."
-                          : "The services that would stay cannot be priced from the plan-rate ledger — cancel the whole plan, or repair the ledger first."}
+                          ? "Upcoming visits in that selection are covered by the annual prepay term. Cancel the whole plan instead (a prepaid plan is refunded only within 90 days of its start; after that it ends at the end of paid coverage, no refund), or leave the covered service in place."
+                          : "The services that would stay cannot be priced from the plan-rate ledger. Cancel the whole plan, or repair the ledger first."}
                     </div>
                   )}
                   {modeMismatch && (
@@ -352,7 +352,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                   <div className="ml-6 text-14 text-ink-secondary">
                     {prepay.refund.needsManualCalc
                       ? "Refund amount needs a manual calculation (the term has no included-visit count). An office task will say so."
-                      : `${money(prepay.refund.amount)} = ${money(prepay.refund.prepaidAmount)} ÷ ${prepay.refund.includedVisits} visits × ${prepay.refund.remainingVisits} remaining. Recorded on the case and opened as an office task — not refunded automatically.`}
+                      : `${money(prepay.refund.amount)} = ${money(prepay.refund.prepaidAmount)} ÷ ${prepay.refund.includedVisits} visits × ${prepay.refund.remainingVisits} remaining. Recorded on the case and opened as an office task, not refunded automatically.`}
                   </div>
                 )}
               </fieldset>
@@ -375,7 +375,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                 <div className="text-14 text-ink-secondary">
                   {preview.visitFees.total != null
                     ? `${money(preview.visitFees.total)} in scheduled-visit fees will be charged on ${preview.visitFees.visits.length} pulled visit${preview.visitFees.visits.length === 1 ? "" : "s"} unless waived.`
-                    : `A scheduled-visit fee may apply to ${preview.visitFees.visits.length} pulled visit${preview.visitFees.visits.length === 1 ? "" : "s"} — the amount could not be verified. Waive it, or the fee rail judges at commit.`}
+                    : `A scheduled-visit fee may apply to ${preview.visitFees.visits.length} pulled visit${preview.visitFees.visits.length === 1 ? "" : "s"}. The amount could not be verified. Waive it, or the fee rail judges at commit.`}
                 </div>
               )}
               </SwitchRow>
@@ -386,7 +386,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                 disabled={running || (preview?.repairRetry === true && !sendConfirmation)}
               >
               {sendConfirmation && preview && !preview.confirmationChannels.sms && !preview.confirmationChannels.email && (
-                <div className="text-14 text-ink-secondary">No phone or email on file — nothing can be sent.</div>
+                <div className="text-14 text-ink-secondary">No phone or email on file. Nothing can be sent.</div>
               )}
               </SwitchRow>
             </div>
@@ -409,7 +409,7 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
 
             {/* PREVIEW FACTS */}
             <div className="px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm">
-              <div className="font-medium text-zinc-900 mb-1">Preview — what pressing the button will do</div>
+              <div className="font-medium text-zinc-900 mb-1">Preview: what pressing the button will do</div>
               {preview?.repairRetry && (
                 <div className="text-14 text-ink-secondary mb-1">
                   A prior cancellation attempt left follow-up steps unfinished — cancelling again retries them.
@@ -470,8 +470,8 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
               {result.processed && !(result.errors?.length)
                 ? "Done."
                 : result.errors?.includes("review_alert_failed")
-                  ? "Partially done — and the office review alert could NOT be raised. Arrange the follow-up manually."
-                  : "Partially done — the office review alert has the details."}
+                  ? "Partially done, and the office review alert could NOT be raised. Arrange the follow-up manually."
+                  : "Partially done. The office review alert has the details."}
             </div>
             <div>
               <Fact label="Cancelled">{result.scope?.length ? result.scope.join(", ") : "whole account"}</Fact>

@@ -452,6 +452,43 @@ describe('processPaymentRetries — suppression guards', () => {
   });
 });
 
+describe('processPaymentRetries — the amount, and the second look under the billing lock', () => {
+  test('a declined charge that included the card fee is retried at the amount before the fee, from the recorded column alone', async () => {
+    mockFailedPayments = [monthlyFailedPayment({
+      amount: '33.96', base_amount_cents: 3300, metadata: JSON.stringify({ billed_month: '2026-06' }),
+    })];
+    const charge = StripeService.charge.mockResolvedValue({ id: 'pay-new', status: 'paid', amount: '33.96', metadata: '{}' });
+
+    await BillingCron.processPaymentRetries();
+
+    expect(charge).toHaveBeenCalledTimes(1);
+    expect(charge.mock.calls[0][1]).toBe(33);
+  });
+
+  test('a charge that reached Stripe without being recorded, found only on the look under the lock, stops the retry', async () => {
+    const db = require('../models/db');
+    const read = db.getMockImplementation();
+    let customerReads = 0;
+    db.mockImplementation((table) => {
+      // Read 1 is the sweep's first look, read 2 names the charge, read 3 is under the lock.
+      if (table === 'customers') customerReads += 1;
+      if (customerReads === 3) mockOrphanRow = { id: 'orphan-1', stripe_payment_intent_id: 'pi_unrecorded', invoice_id: null };
+      return read(table);
+    });
+    mockFailedPayments = [monthlyFailedPayment()];
+    try {
+      await BillingCron.processPaymentRetries();
+    } finally {
+      db.mockImplementation(read);
+    }
+
+    expect(mockOrphanRow).not.toBeNull(); // the first look passed; the one under the lock is what refused
+    expect(StripeService.charge).not.toHaveBeenCalled();
+    expect(StripeService.chargeOneTime).not.toHaveBeenCalled();
+    expect(mockPaymentUpdates).toHaveLength(0); // left armed for the next run
+  });
+});
+
 // billing_mode resolution guard (owner ruling 2026-07-09): a monthly
 // obligation mis-created for a per-application customer (the pre-
 // classification failed-charge cohort) resolves non-collectible — but ONLY

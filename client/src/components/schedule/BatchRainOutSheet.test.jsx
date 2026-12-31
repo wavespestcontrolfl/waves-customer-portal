@@ -120,6 +120,6 @@ describe('BatchRainOutSheet layering and controls', () => {
     expect(await screen.findByText('→ Matt')).toBeInTheDocument();
     expect(screen.getByText('+4m drive')).toBeInTheDocument();
     expect(screen.getByText(/Forecast unavailable for/)).toBeInTheDocument();
-    expect(screen.getByText('Forecast unavailable — verify before moving')).toBeInTheDocument();
+    expect(screen.getByText('Forecast unavailable. Verify before moving')).toBeInTheDocument();
   });
 });

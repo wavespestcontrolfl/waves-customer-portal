@@ -238,7 +238,7 @@ describe("same-visit choice", () => {
     fireEvent.click(box("Web Sweep"));
     fireEvent.click(box("Fire Ant Yard Treatment"));
     expect(screen.getAllByLabelText("Visit")).toHaveLength(1);
-    expect(screen.getByText("All selected add-ons share this visit.")).toBeInTheDocument();
+    expect(screen.queryByText("All selected add-ons share this visit.")).not.toBeInTheDocument();
     fireEvent.click(box("Web Sweep"));
     fireEvent.click(box("Fire Ant Yard Treatment"));
     expect(screen.queryByLabelText("Visit")).not.toBeInTheDocument();

@@ -60,6 +60,7 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 function setupDb({ batchRows, seqUpdateResult = 1 }) {
+  let batch;
   const seqUpdate = jest.fn(async () => seqUpdateResult);
   const transaction = jest.fn(async () => {});
   db.fn = { now: jest.fn(() => 'CURRENT_TIMESTAMP') };
@@ -84,6 +85,7 @@ function setupDb({ batchRows, seqUpdateResult = 1 }) {
         select: jest.fn(() => q),
         then: (resolve, reject) => Promise.resolve(rows).then(resolve, reject),
       };
+      batch = q;
       return q;
     }
     if (table === 'invoice_followup_sequences') {
@@ -95,7 +97,7 @@ function setupDb({ batchRows, seqUpdateResult = 1 }) {
     }
     throw new Error(`unexpected table in test: ${table}`);
   });
-  return { seqUpdate, transaction };
+  return { seqUpdate, transaction, batch: () => batch };
 }
 
 // Sequence row as runPending's batch select shapes it (s.* + invoice aliases).
@@ -115,6 +117,16 @@ function seqRow(overrides = {}) {
     ...overrides,
   };
 }
+
+test('the batch reads active reminders of open invoices that the customer pays, and nothing else', async () => {
+  const { batch } = setupDb({ batchRows: [] });
+
+  await runPending();
+
+  expect(batch().where).toHaveBeenCalledWith('s.status', 'active');
+  expect(batch().whereNotIn).toHaveBeenCalledWith('i.status', ['paid', 'prepaid', 'void', 'processing', 'refunded', 'canceled', 'cancelled']);
+  expect(batch().whereNull).toHaveBeenCalledWith('i.payer_id');
+});
 
 describe('runPending stale routing (the branch condition)', () => {
   test('a touch more than the grace overdue is skipped forward, never sent', async () => {

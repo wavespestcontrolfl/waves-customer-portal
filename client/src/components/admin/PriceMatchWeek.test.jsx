@@ -36,6 +36,18 @@ const pictures = () => [...document.querySelectorAll("img")].map((img) => img.ge
 beforeEach(() => { adminFetch.mockReset(); photos(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+it("says how many prices each store gave, or why it gave none", async () => {
+  await show(week({ stores: [{ store: "Zorvex Supply", prices: 14, reason: null, on: "2026-12-30" }, { store: "Quill Shop", prices: 0, reason: "blocked", on: "2026-12-29" }] }));
+  expect(screen.getByText("1 of 2 gave a price")).toBeInTheDocument();
+  expect(screen.getByText("Zorvex Supply: 14 prices, Dec 30")).toBeInTheDocument();
+  expect(screen.getByText("Quill Shop: Turned our check away, Dec 29")).toBeInTheDocument();
+});
+
+it.each([["no_candidate", "No price found"], ["non_usd", "Its price is not in US dollars"], ["no_proof_url", "Gave no page to prove its price"], ["unverified", "No exact match for our product and size"]])("a store with no price says why: %s", async (reason, words) => {
+  await show(week({ stores: [{ store: "Quill Shop", prices: 0, reason, on: "2026-12-29" }] }));
+  expect(screen.getByText(`Quill Shop: ${words}, Dec 29`)).toBeInTheDocument();
+});
+
 it("shows two sizes of one product apart, and that SiteOne asks more now", async () => {
   await show(week({ week: [finding({ priceNow: 109 }), finding({ name: "ZORVEX SC 16 fl oz.", title: "ZORVEX SC 16 fl oz.", size: "null|16" })] }));
   expect(screen.getByText("Zorvex SC, 32 fl oz")).toBeInTheDocument();

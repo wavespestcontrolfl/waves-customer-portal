@@ -101,13 +101,10 @@ function Credits({ credits, onOpen }) {
   );
 }
 
-const CREDIT_BOXES = ["company", "account", "left", "total", "expiresOn", "plan", "price"];
-function CreditDialog({ credit, onClose, onSaved }) {
-  const [form, setForm] = useState(() => Object.fromEntries(CREDIT_BOXES.map((key) => [key, String(credit[key] ?? "")])));
+// One save or delete at a time. A dropped connection does not say whether it happened.
+function useSend(onSaved) {
   const [busy, setBusy] = useState(null);
   const [failed, setFailed] = useState(null);
-  const [confirm, confirmDialog] = useConfirmDialog();
-  const box = (key) => ({ value: form[key], onChange: (e) => setForm((was) => ({ ...was, [key]: e.target.value })) });
   const send = async (doing, work) => {
     setBusy(doing);
     setFailed(null);
@@ -119,6 +116,15 @@ function CreditDialog({ credit, onClose, onSaved }) {
       setBusy(null);
     }
   };
+  return { busy, failed, send };
+}
+
+const CREDIT_BOXES = ["company", "account", "left", "total", "expiresOn", "plan", "price"];
+function CreditDialog({ credit, onClose, onSaved }) {
+  const [form, setForm] = useState(() => Object.fromEntries(CREDIT_BOXES.map((key) => [key, String(credit[key] ?? "")])));
+  const { busy, failed, send } = useSend(onSaved);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const box = (key) => ({ value: form[key], onChange: (e) => setForm((was) => ({ ...was, [key]: e.target.value })) });
   const save = (event) => {
     event.preventDefault();
     const body = JSON.stringify(form);
@@ -170,43 +176,44 @@ function CreditDialog({ credit, onClose, onSaved }) {
 function SubscriptionDialog({ sub, onClose, onSaved }) {
   const [plan, setPlan] = useState(sub.plan || "");
   const [account, setAccount] = useState(sub.account || "");
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(null);
-  const save = async (event) => {
+  const { busy, failed, send } = useSend(onSaved);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const save = (event) => {
     event.preventDefault();
-    setSaving(true);
-    setFailed(null);
-    try {
-      await adminFetch(`/admin/agents/subscriptions/${sub.id}`, { method: "PUT", body: JSON.stringify({ plan, account }) });
-      onSaved();
-    } catch (err) {
-      setFailed(err.status ? `Not saved. ${err.message}` : "The connection dropped, so this may not have saved. Save again.");
-      setSaving(false);
+    send("saved", () => adminFetch(`/admin/agents/subscriptions/${sub.id}`, { method: "PUT", body: JSON.stringify({ plan, account }) }));
+  };
+  const remove = async () => {
+    const ask = `Remove ${fullName(sub)} from this list?${sub.hasCredit ? " Its API credit goes too." : ""} This does not cancel the plan, and a new charge brings it back.`;
+    if (await confirm(ask, { confirmLabel: "Remove" })) {
+      send("removed", () => adminFetch(`/admin/agents/subscriptions/${sub.id}`, { method: "DELETE" }));
     }
   };
   return (
-    <Dialog open size="sm" onClose={onClose}>
-      <form onSubmit={save}>
-        <DialogHeader onClose={onClose}><DialogTitle><SourceLabel kind={sub.company}>{sub.name}</SourceLabel></DialogTitle></DialogHeader>
-        <DialogBody className="grid gap-4">
-          <Field label="Account"><Input value={account} maxLength={120} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setAccount(e.target.value)} /></Field>
-          <Field label="Plan"><Input value={plan} maxLength={60} onChange={(e) => setPlan(e.target.value)} /></Field>
-          <ul aria-label="Charges" className="m-0 list-none p-0 text-14 text-ink-primary">
-            {sub.charges.map((c) => (
-              <li key={c.day} className="flex justify-between gap-3 py-1">
-                <span>{day(c.day)}{c.card && <span className="text-ink-secondary">{`, card ${c.card}`}</span>}</span>
-                <span className="u-nums">{price(c.amount)}</span>
-              </li>
-            ))}
-          </ul>
-          {failed && <ActionFeedback error>{failed}</ActionFeedback>}
-        </DialogBody>
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button type="submit" loading={saving}>Save</Button>
-        </DialogFooter>
-      </form>
-    </Dialog>
+    <>
+      <Dialog open size="sm" onClose={onClose}>
+        <form onSubmit={save}>
+          <DialogHeader onClose={onClose}><DialogTitle><SourceLabel kind={sub.company}>{sub.name}</SourceLabel></DialogTitle></DialogHeader>
+          <DialogBody className="grid gap-4">
+            <Field label="Account"><Input value={account} maxLength={120} autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setAccount(e.target.value)} /></Field>
+            <Field label="Plan"><Input value={plan} maxLength={60} onChange={(e) => setPlan(e.target.value)} /></Field>
+            <ul aria-label="Charges" className="m-0 list-none p-0 text-14 text-ink-primary">
+              {sub.charges.map((c) => (
+                <li key={c.day} className="flex justify-between gap-3 py-1">
+                  <span>{day(c.day)}{c.card && <span className="text-ink-secondary">{`, card ${c.card}`}</span>}</span>
+                  <span className="u-nums">{price(c.amount)}</span>
+                </li>
+              ))}
+            </ul>
+            {failed && <ActionFeedback error>{failed}</ActionFeedback>}
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="ghost" loading={busy === "removed"} disabled={Boolean(busy)} onClick={remove}>Remove</Button>
+            <Button type="submit" loading={busy === "saved"} disabled={Boolean(busy)}>Save</Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+      {confirmDialog}
+    </>
   );
 }
 

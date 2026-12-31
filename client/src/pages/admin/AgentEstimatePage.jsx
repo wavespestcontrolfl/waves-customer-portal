@@ -79,7 +79,7 @@ function spendSourceLabel(value) {
   if (value === "prepaid_allocation") return "prepaid allocation";
   if (value === "per_application_fee") return "billing stamp";
   if (value === "monthly_rate_derived") return "derived from monthly rate";
-  if (value === "mixed_basis") return "mixed basis — see properties";
+  if (value === "mixed_basis") return "mixed basis, see properties";
   return "price unavailable";
 }
 
@@ -359,7 +359,7 @@ function summarizeSendOutcome(outcome) {
     return {
       failed,
       anyDelivered: entries.some(([, value]) => value && value.ok && value.real !== false && !value.uncertain),
-      message: "Send outcome is uncertain — check delivery records before resending.",
+      message: "Send outcome is uncertain. Check delivery records before resending.",
     };
   }
   const succeeded = entries.filter(([, value]) => value && value.ok && value.real !== false);
@@ -369,8 +369,8 @@ function summarizeSendOutcome(outcome) {
   const message = !issues.length
     ? "Estimate sent."
     : succeeded.length
-      ? `Estimate sent with an issue — ${issues.join("; ")}. Open Review & retry send to try again.`
-      : `Estimate send failed — ${issues.join("; ")}. Open Review & retry send to try again.`;
+      ? `Estimate sent with an issue: ${issues.join("; ")}. Open Review & retry send to try again.`
+      : `Estimate send failed: ${issues.join("; ")}. Open Review & retry send to try again.`;
   return { failed, anyDelivered: succeeded.length > 0, message };
 }
 
@@ -471,7 +471,7 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
           {draft.address && <div>{draft.address}</div>}
           {recipientMismatch && (
             <div className="mt-1">
-              The lead's contact info or service address changed after this draft was created — sending is disabled until you rebuild the draft so it prices and delivers against the current details.
+              The lead's contact info or service address changed after this draft was created. Sending is disabled until you rebuild the draft so it prices and delivers against the current details.
             </div>
           )}
         </div>
@@ -851,12 +851,12 @@ export default function AgentEstimatePage() {
                 <div className="space-y-3 p-4">
                   {!openLead && (
                     <div className="rounded-sm bg-zinc-50 p-3 text-ui-body leading-5 text-zinc-700">
-                      This lead is {String(contact?.status || "closed").replaceAll("_", " ")} — Agent Estimate drafting works on open leads only. Reopen the lead to build or revise a draft here.
+                      This lead is {String(contact?.status || "closed").replaceAll("_", " ")}. Agent Estimate drafting works on open leads only. Reopen the lead to build or revise a draft here.
                     </div>
                   )}
                   {openLead && buildBlocked && (
                     <div className="rounded-sm bg-zinc-50 p-3 text-ui-body leading-5 text-zinc-700">
-                      This lead is linked to {draft?.status === "draft" ? "a draft from another estimator flow" : `an estimate that is already ${String(draft?.status || "in progress").replaceAll("_", " ")}`} — Agent Estimate can’t revise it. Review it from the Estimates page instead.
+                      This lead is linked to {draft?.status === "draft" ? "a draft from another estimator flow" : `an estimate that is already ${String(draft?.status || "in progress").replaceAll("_", " ")}`}. Agent Estimate can’t revise it. Review it from the Estimates page instead.
                     </div>
                   )}
                   <Button variant="primary"
@@ -883,7 +883,7 @@ export default function AgentEstimatePage() {
                       <div className="text-ui-body font-medium text-zinc-800">Paste customer text</div>
                       <div className="text-ui-body leading-5 text-zinc-600">
                         An email, forwarded text, or note from this customer. The estimator reads it
-                        as customer-supplied context for the selected lead — it still verifies
+                        as customer-supplied context for the selected lead. It still verifies
                         contact and address against the lead record before using them.
                       </div>
                       <Textarea

@@ -417,13 +417,13 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
       return <FastCompleteWrapUp wrapUp={wrapUp} />;
     }
     render(<ToggleHarness />);
-    const checkbox = screen.getByRole('checkbox', { name: 'Send review request' });
-    expect(checkbox.checked).toBe(true);
-    // Tapping the text label alone must NOT toggle the checkbox off
+    const box = screen.getByRole('switch', { name: 'Send review request' });
+    expect(box.getAttribute('aria-checked')).toBe('true');
+    // Tapping the text label alone must NOT flip the switch
     fireEvent.click(screen.getByText('Send review request'));
-    expect(checkbox.checked).toBe(true);
-    // Tapping the checkbox itself DOES toggle it off
-    fireEvent.click(checkbox);
-    expect(checkbox.checked).toBe(false);
+    expect(box.getAttribute('aria-checked')).toBe('true');
+    // Tapping the switch itself DOES toggle it off
+    fireEvent.click(box);
+    expect(box.getAttribute('aria-checked')).toBe('false');
   });
 });

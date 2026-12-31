@@ -52,8 +52,9 @@ const { renderSmsTemplate } = require('../services/sms-template-renderer');
 const { optinHeldPhoneKeys } = require('../services/recipient-optin');
 const ContactReportText = require('../services/contact-report-text');
 
-// What the renderer returns: the one render carries the name marker.
-const RENDERED = 'Hello __CONTACT_FIRST_NAME__! The Waves service report for 12 Example Way is ready: https://portal.example/report/tok\n\nQuestions or requests? Reply here.';
+// What the renderer returns: the one render carries the name marker, and the link without its https://
+// (getTemplate ends in stripSmsUrlScheme). ARGS.reportUrl keeps the full link, as the closeout passes it.
+const RENDERED = 'Hello __CONTACT_FIRST_NAME__! The Waves service report for 12 Example Way is ready: portal.example/report/tok\n\nQuestions or requests? Reply here.';
 const BODY = RENDERED.replace('__CONTACT_FIRST_NAME__', 'Riley');
 const CUSTOMER = {
   id: 'cust-1', first_name: 'Dana', phone: '+19415550100', address_line1: '99 Profile Rd',
@@ -166,7 +167,7 @@ describe('queueContactReportTexts', () => {
 
   test('an edited body without a name carries no name to recheck: a later rename does not drop it', async () => {
     queueReads();
-    renderSmsTemplate.mockResolvedValue('Waves: your service report is ready: https://portal.example/report/tok');
+    renderSmsTemplate.mockResolvedValue('Waves: your service report is ready: portal.example/report/tok');
     expect(await ContactReportText.queueContactReportTexts(ARGS)).toBe(2);
     const meta = JSON.parse(inserts()[0].metadata);
     expect(meta.contact_report_first_name).toBeUndefined();
@@ -181,11 +182,46 @@ describe('queueContactReportTexts', () => {
     expect(db.transaction).toHaveBeenCalledTimes(1);
   });
 
-  test('an edited template that lost the report link queues nothing', async () => {
+  test.each([
+    ['no link', 'Waves Pest Control: The service report for 12 Example Way is ready.'],
+    ['another link', 'Waves: the service report for 12 Example Way is ready: portal.example/report/other'],
+    ['the site without the report', 'Waves: the service report for 12 Example Way is ready: portal.example'],
+  ])('a body that lost the report link (%s) queues nothing', async (_name, body) => {
     queueReads();
-    renderSmsTemplate.mockResolvedValue('Waves Pest Control: The service report for 12 Example Way is ready.');
+    renderSmsTemplate.mockResolvedValue(body);
     expect(await ContactReportText.queueContactReportTexts(ARGS)).toBe(0);
     expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  // The renderer itself, not a stand-in: from 2026-09-07 it returned the link without https:// while this
+  // module looked for the full link, so every contact text was dropped and these tests stayed green.
+  describe('through the real renderer', () => {
+    const { SEEDED_BODY, BODY: HOUSE_VOICE_BODY } = require('../models/migrations/20261004100000_contact_report_ready_house_voice');
+    // The body in production, read 2026-12-30.
+    const LIVE_BODY = 'Hi {first_name}, the Waves service report for {street_address} is ready: {report_url}\n\nQuestions? Reply here.';
+    const useRealRenderer = (body) => {
+      const templates = require('../routes/admin-sms-templates');
+      renderSmsTemplate.mockImplementation((key, vars, context, opts) => templates.getTemplate(key, vars, context, { ...opts, templateBody: body }));
+    };
+    beforeEach(() => { db.schema = { hasTable: async () => true }; });
+    afterEach(() => { delete db.schema; });
+
+    test.each([['the seeded body', SEEDED_BODY], ['the house voice body', HOUSE_VOICE_BODY], ['the live body', LIVE_BODY]])('%s queues one text per contact with the link in it', async (_name, body) => {
+      useRealRenderer(body);
+      queueReads();
+      expect(await ContactReportText.queueContactReportTexts(ARGS)).toBe(2);
+      for (const row of inserts()) {
+        expect(row.message_body).toContain('portal.example/report/tok');
+        expect(row.message_body).not.toMatch(/https:\/\/|CONTACT_FIRST_NAME|[{}]/);
+      }
+    });
+
+    test('a body edited to drop {report_url} still queues nothing', async () => {
+      useRealRenderer(LIVE_BODY.replace('{report_url}', ''));
+      queueReads();
+      expect(await ContactReportText.queueContactReportTexts(ARGS)).toBe(0);
+      expect(inserts()).toHaveLength(0);
+    });
   });
 
   test('runs under the customer row lock, the lock a contact save takes', async () => {

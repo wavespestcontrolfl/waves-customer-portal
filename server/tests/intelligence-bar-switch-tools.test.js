@@ -1,4 +1,4 @@
-/** "Why is this off?" (ask bar step 1, item 3): on or off, the owner's dated decision, and never a value or a guess. */
+/** "Why is this off?" (ask bar step 1, item 3): on, off or its mode, the owner's dated decision, and never a list or a guess. */
 let mockRows = [];
 let mockFails = false;
 jest.mock('../models/db', () => jest.fn(() => ({ orderBy: () => ({ select: async () => { if (mockFails) throw new Error('no table'); return mockRows; } }) })));
@@ -12,6 +12,7 @@ const mockGates = [
   gate('GATE_QUOTES_SINCE', { value: 'true', readsOn: true, takesMode: true }),
   gate('GATE_BELL_POLICY', { label: 'Quieter office notifications', summary: 'Rings only for work a person must do.' }),
   gate('GATE_TIER_STEPS', { label: 'Seller commission steps', summary: 'Pays more after ten plans.' }),
+  gate('GATE_BONUS_PLAN', { value: 'shadow', summary: 'Counts plans.' }),
   gate('GATE_MYSTERY_BADGE', { set: false, value: null }),
 ];
 jest.mock('../services/gate-list', () => ({ listGates: () => mockGates, mentionedGates: (name, text) => (String(text || '').match(/GATE_[A-Z_]+/g) || []).filter((n) => n !== name) }));
@@ -38,16 +39,26 @@ test('a switch with nothing on file says the reason is not known', async () => {
   expect(found.why).toMatch(/do not know why/);
 });
 
-test('a list or mode is neither on nor off, and its value never leaves', async () => {
+test('a list is neither on nor off, and its value never leaves', async () => {
   const { switches: [found] } = await ask('partner list');
-  expect(found.is_on).toBeNull();
+  expect(found).toMatchObject({ is_on: null, is_on_note: expect.stringMatching(/not shown/) });
   expect(found).not.toHaveProperty('value');
+  expect(found).not.toHaveProperty('set_to');
 });
 
-test('a mode such as shadow is not called off', async () => {
+test('a mode such as shadow is named, and not called on or off', async () => {
   const { switches: [found] } = await ask('GATE_SOLVER');
+  expect(found).toMatchObject({ is_on: null, set_to: 'shadow' });
+});
+
+test('the mode of a switch about staff pay stays private', async () => {
+  const { switches: [found] } = await ask('GATE_BONUS_PLAN');
   expect(found.is_on).toBeNull();
   expect(JSON.stringify(found)).not.toMatch(/shadow/);
+});
+
+test('a switch that is plainly on carries no mode', async () => {
+  expect((await ask('GATE_RAIN_CHECK')).switches[0]).not.toHaveProperty('set_to');
 });
 
 test('a decision with no switch is found by its words', async () => {

@@ -170,7 +170,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(onOpenService).toHaveBeenCalledWith(svcRow);
       fireEvent.click(screen.getByRole('button', { name: 'Undo Termite Foam' }));
       expect(onCancelHold).toHaveBeenCalledWith(pendingHold);
-      expect(screen.getByRole('button', { name: /Bee \/ Wasp Removal not sent — tap to fix/i }).closest('.tf-hold-pill')).toHaveClass('tf-error');
+      expect(screen.getByRole('button', { name: /Bee \/ Wasp Removal not sent\. tap to fix/i }).closest('.tf-hold-pill')).toHaveClass('tf-error');
     });
 
     // The minute's wait ends one of two ways: this screen asks and hears it went, or the schedule already says completed.

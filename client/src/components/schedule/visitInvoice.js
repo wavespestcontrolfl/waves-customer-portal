@@ -72,9 +72,9 @@ export function paidReportNotSent(service) {
 
 export function visitInvoiceStatusNote(inv) {
   if (!inv) return '';
-  if (inv.status === 'prepaid') return 'Covered by account credit — nothing to collect.';
-  if (inv.settled) return 'Paid — nothing to collect at this visit.';
-  if (inv.processing) return 'Payment processing — do not collect again.';
-  if (inv.uncollectible) return `${inv.status === 'refunded' ? 'Refunded' : 'Canceled'} — not collectible; bill via a new invoice.`;
+  if (inv.status === 'prepaid') return 'Covered by account credit. Nothing to collect.';
+  if (inv.settled) return 'Paid. Nothing to collect at this visit.';
+  if (inv.processing) return 'Payment processing. Do not collect again.';
+  if (inv.uncollectible) return `${inv.status === 'refunded' ? 'Refunded' : 'Canceled'}, not collectible; bill via a new invoice.`;
   return 'Collected when the visit is completed.';
 }

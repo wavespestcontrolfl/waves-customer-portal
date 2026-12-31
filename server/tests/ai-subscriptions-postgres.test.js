@@ -16,7 +16,7 @@ postgres('AI subscriptions (PostgreSQL)', () => {
   const knex = require('knex');
   const { readUsage } = require('../services/agent-control/usage-read');
   const AiCredits = require('../services/ai-credits');
-  const { changeCredit, label, list } = require('../services/ai-subscriptions');
+  const { changeCredit, label, list, remove } = require('../services/ai-subscriptions');
   const NOW = new Date('2035-06-20T15:00:00Z');
   let admin;
   let conn;
@@ -46,6 +46,7 @@ postgres('AI subscriptions (PostgreSQL)', () => {
     });
     await require('../models/migrations/20261230090000_ai_subscription_labels').up(conn);
     await require('../models/migrations/20261230180000_ai_credits').up(conn);
+    await require('../models/migrations/20261230220000_ai_subscriptions_removed').up(conn);
   });
   beforeEach(async () => {
     await conn('expenses').del();
@@ -435,6 +436,44 @@ postgres('AI subscriptions (PostgreSQL)', () => {
       await expect(AiCredits.remove(gone, { conn })).rejects.toMatchObject({ status: 404 });
       await expect(AiCredits.change(gone, CREDIT, { conn })).rejects.toMatchObject({ status: 404 });
     }
+  });
+
+  test('credits run from the most left to the least, and one past its day is last', async () => {
+    const add = (account, left, expiresOn = '') => credit({ account, left, expiresOn, plan: '', price: '' });
+    await add('some', '50', '2035-07-01');
+    await add('over', '190', '2035-06-19');
+    await add('most', '120');
+    await add('none', '0');
+    expect((await read()).credits.map((c) => c.account)).toEqual(['most', 'some', 'none', 'over']);
+  });
+
+  test('a removed plan goes with its credit and its old plan, and only a later charge brings it back', async () => {
+    const old = await book('2035-05-20', 'ANTHROPIC* CLAUDE SUB', 100);
+    const id = await book('2035-06-01', 'ANTHROPIC* CLAUDE SUB', 200);
+    const other = await book('2035-06-12', 'ANTHROPIC* CLAUDE SUB', 200);
+    for (const one of [old, id]) await label(one, { account: 'a@example.com' }, { now: NOW, conn });
+    await credit();
+    await credit({ plan: '', price: '', expiresOn: '' });
+    expect(await remove(id, { now: NOW, conn })).toEqual({ removed: true });
+    const { subscriptions, stopped, credits } = await read();
+    expect(subscriptions.map((s) => s.id)).toEqual([other]);
+    expect(stopped).toEqual([]);
+    expect(credits).toMatchObject([{ plan: null }]);
+    expect(await conn('expenses')).toHaveLength(3);
+    const july = new Date('2035-07-02T15:00:00Z');
+    expect((await read(july)).subscriptions.map((s) => s.id)).toEqual([other]);
+    const back = await book('2035-07-01', 'ANTHROPIC* CLAUDE SUB', 200);
+    expect((await read(july)).subscriptions).toMatchObject([{ id: other }, { id: back, account: 'a@example.com' }]);
+  });
+
+  test('a charge from before he removed it, booked late, does not bring a plan back; naming it again does', async () => {
+    const id = await book('2035-05-18', 'ANTHROPIC* CLAUDE SUB', 200);
+    await remove(id, { now: NOW, conn });
+    await book('2035-06-18', 'ANTHROPIC* CLAUDE SUB', 200);
+    expect((await read()).subscriptions).toEqual([]);
+    await label(id, { account: 'a@example.com' }, { now: NOW, conn });
+    expect((await read()).subscriptions).toMatchObject([{ account: 'a@example.com', last: '2035-06-18' }]);
+    await expect(remove(randomUUID(), { now: NOW, conn })).rejects.toMatchObject({ status: 404 });
   });
 
   test('a name lasts for years', async () => {

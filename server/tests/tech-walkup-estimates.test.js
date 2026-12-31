@@ -452,6 +452,47 @@ describe('GUARD 2: prior STOP / opt-out falls back to email + office alert via s
     expect(mockState.raiseAdminAlertCalls[0].spec.why).toContain('STOP');
   });
 
+  test('the email goes only while the estimate still says what the technician reviewed', async () => {
+    const now = new Date('2026-12-21T03:00:00.000Z');
+    pushSeededIntake({
+      id: INTAKE_ID, technician_id: TECH_ID, customer_id: CUST_ID, estimate_id: EST_ID, submitted_first_name: 'Pat', submitted_last_name: 'Stopped',
+      submitted_email: 'pat@example.com', consent_phone_normalized: '+19415550199', consent_at: new Date(now.getTime() - 10 * 60 * 1000), typed_by_tech: false,
+      send_count: 0, expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000), revoked_at: null,
+    });
+    mockState.estimates.push(makeSendableEstimateRow({ customer_email: 'pat@example.com' }));
+    // The office saves another price while the text is being refused.
+    const sendMock = jest.fn(async () => {
+      mockState.estimates[0].monthly_total = 999;
+      return { sent: false, channels: { sms: { ok: false, code: 'SMS_OPTED_OUT', error: 'STOP' } } };
+    });
+    const out = await walkup.sendWalkupEstimate({ body: { idempotencyKey: 'walkup-send-3' }, intakeId: INTAKE_ID, technician: TECH, channel: 'sms', now: () => now, sendEstimate: sendMock });
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject({ sent: false, fallbackEmailed: false });
+    expect(mockState.raiseAdminAlertCalls).toHaveLength(1);
+  });
+
+  test.each([
+    ['went', { result: { sent: true, channels: { email: { ok: true } } } }, { sent: true, fallbackEmailed: true }],
+    ['may have gone', { startedAt: '2026-12-21T02:59:00.000Z' }, { sent: false, fallbackEmailed: false }],
+  ])('a second tap after a lost answer says the email %s, and sends nothing again', async (_label, record, expected) => {
+    const now = new Date('2026-12-21T03:00:00.000Z');
+    pushSeededIntake({
+      id: INTAKE_ID, technician_id: TECH_ID, customer_id: CUST_ID, estimate_id: EST_ID, submitted_first_name: 'Pat', submitted_last_name: 'Stopped',
+      submitted_email: 'pat@example.com', consent_phone_normalized: '+19415550199', consent_at: new Date(now.getTime() - 10 * 60 * 1000), typed_by_tech: false,
+      send_count: 0, expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000), revoked_at: null,
+    });
+    mockState.estimates.push(makeSendableEstimateRow({ customer_email: 'pat@example.com' }));
+    const sendMock = jest.fn(async () => {
+      const row = mockState.estimates[0];
+      const data = typeof row.estimate_data === 'string' ? JSON.parse(row.estimate_data) : row.estimate_data;
+      row.estimate_data = { ...data, manualSendAttempts: [{ key: 'walkup-send-9:stop-email', binding: 'first tap', ...record }] };
+      return { sent: false, channels: { sms: { ok: false, code: 'SMS_OPTED_OUT', error: 'STOP' } } };
+    });
+    const out = await walkup.sendWalkupEstimate({ body: { idempotencyKey: 'walkup-send-9' }, intakeId: INTAKE_ID, technician: TECH, channel: 'sms', now: () => now, sendEstimate: sendMock });
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(out).toMatchObject(expected);
+  });
+
   test('SMS blocked by SMS_OPTED_OUT routes to email and rings office alert', async () => {
     const now = new Date('2026-12-21T03:00:00.000Z');
     pushSeededIntake({
@@ -1030,7 +1071,7 @@ describe('CARBON RETHINK: direct office persistence & send reuse (all 7 required
         result: { recurring: { grandTotal: 145 }, enginePrice: 160, priceOverrideReason: 'secret' },
         summary: { manualDiscount: null, serviceSpecificDiscounts: [] },
         engineRequest: {
-          profile: { homeSqFt: 2350, lotSqFt: 9200, stories: 1, estimatedTurfSf: 5100, turfSource: 'manatee_aerial_pixel' },
+          profile: { homeSqFt: 2350, lotSqFt: 9200, stories: 1, estimatedTurfSf: 5100, turfSource: 'manatee_aerial_pixel', countyPhotoLawn: { turfSf: 3200 } },
           selectedServices: ['PEST', 'LAWN'],
           options: { pestFreq: 4, lawnFreq: 9, grassType: 'st_augustine' },
         },
@@ -1080,6 +1121,8 @@ describe('CARBON RETHINK: direct office persistence & send reuse (all 7 required
       estimatedTurfSf: 5100,
       turfSource: 'manatee_aerial_pixel',
     });
+    // GATE_COUNTY_PHOTO_LAWN is off here, so a reading saved while it was on stays hidden.
+    expect(JSON.stringify(reopened)).not.toContain('countyPhotoLawn');
     expect(reopened.customer).toBeNull();
   });
 });

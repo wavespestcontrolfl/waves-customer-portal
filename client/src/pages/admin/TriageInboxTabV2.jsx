@@ -13,6 +13,8 @@ import {
   DialogTitle,
   DialogBody,
   DialogFooter,
+  Input,
+  SwitchRow,
   Textarea,
   cn,
   useConfirmDialog,
@@ -48,7 +50,7 @@ const WRONG_FIELD_OPTIONS = [
 
 // Human-readable labels for the deterministic + model triage reasons.
 const REASON_LABELS = {
-  additional_recording: "Second recording arrived — listen and adopt",
+  additional_recording: "Second recording arrived: listen and adopt",
   customer_creation_failed: "Customer record failed to save",
   lead_creation_failed: "Lead failed to save",
   out_of_service_area: "Out of service area",
@@ -67,8 +69,8 @@ const REASON_LABELS = {
   low_extraction_confidence: "Low extraction confidence",
   spam_or_wrong_number: "Spam / wrong number",
   caller_phone_missing: "Caller phone missing",
-  callback_number_needed: "Caller ID isn't theirs — need a callback number",
-  text_number_differs: "Caller's line can't get texts — fix the phones",
+  callback_number_needed: "Caller ID isn't theirs, need a callback number",
+  text_number_differs: "Caller's line can't get texts: fix the phones",
   do_not_contact_requested: "Do not contact",
   after_hours_emergency: "After-hours emergency",
   name_email_mismatch: "Name / email mismatch",
@@ -77,21 +79,21 @@ const REASON_LABELS = {
   outbound_booking_review: "Booking not confirmed",
   confirmed_without_start_time: "Confirmed, no start time",
   low_confidence: "Low confidence",
-  address_recovered: "Address recovered — read back",
-  on_file_house_number_conflict: "House number differs from record — confirm",
-  email_unverified: "Email spelled — read back",
+  address_recovered: "Address recovered: read back",
+  on_file_house_number_conflict: "House number differs from record: confirm",
+  email_unverified: "Email spelled: read back",
   email_invalid: "Email couldn't be captured",
-  secondary_contact_captured: "Second contact named — confirm",
-  missing_first_name: "First name missing — get it",
-  family_account_candidates: "Caller may match an account — confirm, then link",
-  name_spelling_differs: "Caller spelled their name — check it",
-  new_number_booking: "Booked from a new number — confirm it",
-  call_prepay_choice: "Caller chose annual prepay — accept the estimate",
+  secondary_contact_captured: "Second contact named: confirm",
+  missing_first_name: "First name missing: get it",
+  family_account_candidates: "Caller may match an account: confirm, then link",
+  name_spelling_differs: "Caller spelled their name: check it",
+  new_number_booking: "Booked from a new number: confirm it",
+  call_prepay_choice: "Caller chose annual prepay: accept the estimate",
   call_phone_yes: "Call booked a visit on an open estimate",
   property_role_confirm: "Property roles",
   unresolved_billing_party: "Third-party payer not linked",
   reschedule_link_promise: "Promised reschedule link",
-  attached_booking_followup_unbooked: "Follow-up visit not booked — book by hand",
+  attached_booking_followup_unbooked: "Follow-up visit not booked: book by hand",
 };
 
 // Human-readable occupancy names for property-role proposal rows.
@@ -144,7 +146,7 @@ function textNumberRows(p, livePhone) {
   return [
     { label: "What the caller said", value: p.note },
     { label: "Called from (calls)", value: p.ani_phone || "unknown" },
-    { label: "Texts go to", value: p.text_phone || "no number given — ask for one" },
+    { label: "Texts go to", value: p.text_phone || "no number given, ask for one" },
     { label: "Account phone now", value: livePhone || "no primary phone" },
     atCall && { label: "Account phone at the call", value: atCall },
   ];
@@ -185,7 +187,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
       c.phone || c.phone_e164 || null,
       c.email || null,
     ].filter(Boolean).join(" · ")
-      + (c.wants_notifications === true ? " — caller asked they get notifications" : "");
+      + (c.wants_notifications === true ? ", caller asked they get notifications" : "");
   const scValue = sc ? fmtContact(sc) : "";
   // 1.4.0 multi-party calls: every ADDITIONAL named party after the first —
   // without these rows the office could only see them in raw JSON.
@@ -201,7 +203,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     ...extraContacts.map((c, i) => ({ label: i === 0 ? "Also named" : `Also named (${i + 2})`, value: fmtContact(c) })),
     // 1.4.0 contract: this flag means a 4th+ party exists BEYOND the captured
     // three — without a row the card looks complete and nobody re-listens.
-    p.other_parties_mentioned === true && { label: "More parties", value: "Caller named more people than captured — re-listen to the call" },
+    p.other_parties_mentioned === true && { label: "More parties", value: "Caller named more people than captured. Re-listen to the call" },
     // shared_phone_ambiguous: the office adjudicates WHICH customer this call
     // belongs to — without the candidate names they'd have to search the
     // number by hand (the payload already carries them).
@@ -230,7 +232,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
       value: (() => {
         const outcome = String(p.address_request_sms);
         const code = p.address_request_sms_code ? String(p.address_request_sms_code) : "";
-        if (outcome === "sent") return "sent — watch for their reply";
+        if (outcome === "sent") return "sent, watch for their reply";
         // Every recipient-terminal verdict the service can emit: STOP-list
         // suppressions, per-purpose/SMS opt-outs, explicit no-consent, DNC,
         // wrong number, provider opt-out (21610). Checked BEFORE the
@@ -240,11 +242,11 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
         // catch SUPPRESSED_NON_MOBILE (landline), which means "SMS can't
         // reach them, CALL them", the opposite instruction.
         const DNC_RE = /SUPPRESSED_MANUAL|SUPPRESSED_OPT_OUT|SUPPRESSED_PROVIDER|SUPPRESSED_WRONG|SUPPRESSED_OTHER|OPTED_OUT|OPT_OUT|NO_CONSENT|NO_MARKETING|DNC|WRONG_NUMBER/i;
-        if (outcome === "undelivered" && !DNC_RE.test(code)) return "text never arrived — call them back";
+        if (outcome === "undelivered" && !DNC_RE.test(code)) return "text never arrived, call them back";
         if (DNC_RE.test(code) || DNC_RE.test(outcome)) {
-          return `blocked (${(code || outcome).replace(/_/g, " ").toLowerCase()}) — do NOT contact; check the record first`;
+          return `blocked (${(code || outcome).replace(/_/g, " ").toLowerCase()}). Do NOT contact; check the record first`;
         }
-        return `not sent (${outcome.replace(/_/g, " ")}${code ? `: ${code}` : ""}) — call them back`;
+        return `not sent (${outcome.replace(/_/g, " ")}${code ? `: ${code}` : ""}). Call them back`;
       })(),
     },
     // The unit ask is meaningless without the building it is about — a
@@ -263,7 +265,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     // to give the card its human verdict.
     p.customer_reply_unit && {
       label: "Customer replied",
-      value: `${p.customer_reply_unit} (by text${p.customer_reply_at ? ` ${new Date(p.customer_reply_at).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET` : ""}) — confirm and enter it on the record`,
+      value: `${p.customer_reply_unit} (by text${p.customer_reply_at ? ` ${new Date(p.customer_reply_at).toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET` : ""}). Confirm and enter it on the record`,
     },
     // House-number disagreement: the validated call address beside the
     // record's street so the reviewer picks a number, not just "confirm".
@@ -272,7 +274,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     p.stated_street && {
       label: p.spoken_street ? "Caller said" : "Caller stated",
       value: p.spoken_street
-        ? `${p.spoken_street} — validated as ${p.stated_unit ? `${p.stated_street}, ${p.stated_unit}` : p.stated_street}`
+        ? `${p.spoken_street}, validated as ${p.stated_unit ? `${p.stated_street}, ${p.stated_unit}` : p.stated_street}`
         : (p.stated_unit ? `${p.stated_street}, ${p.stated_unit}` : p.stated_street),
     },
     // …and the whole on-file door too: Accept means the entire saved
@@ -293,18 +295,18 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     // Accept here means "the address on file is right" — adopting the
     // caller's number is a record edit, after which the card closes itself.
     p.stated_street && { label: "To resolve", value: (p.scheduling_window?.status === "confirmed" || p.scheduling_status === "confirmed")
-      ? "Accept = the address on file is correct (a booking task is then filed for the confirmed appointment). Accept judges the WHOLE call — every other open card on it resolves too, so review those first. If the caller's number is right, edit the customer's address to it and book the appointment; the card closes once both are done."
-      : "Accept = the address on file is correct. Accept judges the WHOLE call — every other open card on it resolves too, so review those first. If the caller's number is right, edit the customer's address to it; the card closes once the record matches." },
+      ? "Accept = the address on file is correct (a booking task is then filed for the confirmed appointment). Accept judges the WHOLE call. Every other open card on it resolves too, so review those first. If the caller's number is right, edit the customer's address to it and book the appointment; the card closes once both are done."
+      : "Accept = the address on file is correct. Accept judges the WHOLE call. Every other open card on it resolves too, so review those first. If the caller's number is right, edit the customer's address to it; the card closes once the record matches." },
     // A promised follow-up (visit 2) the dispute hold kept from being
     // booked with the primary — book both, not just the recovered primary.
     p.follow_up_plan && (p.follow_up_plan.scheduled_date || p.follow_up_plan.window_start) && {
       label: "Promised follow-up",
-      value: `Visit 2 was promised for ${visitWhenText([p.follow_up_plan.scheduled_date?.slice(0, 10), p.follow_up_plan.window_start?.slice(0, 5)].filter(Boolean).join(" "))} — book it with the primary appointment.`,
+      value: `Visit 2 was promised for ${visitWhenText([p.follow_up_plan.scheduled_date?.slice(0, 10), p.follow_up_plan.window_start?.slice(0, 5)].filter(Boolean).join(" "))}. Book it with the primary appointment.`,
     },
     // Street-level address hold: the visit is booked pending on the address the
     // lead typed into their web form (Google matched only the street). It is
     // settled by the visit itself, so the card shows what to confirm and where.
-    p.street_level_address && p.address_on_file && { label: "Form address", value: `${p.address_on_file} — Google matched the street only` },
+    p.street_level_address && p.address_on_file && { label: "Form address", value: `${p.address_on_file}. Google matched the street only` },
     p.street_level_address && p.visit_when && { label: "Visit", value: visitWhenText(p.visit_when) },
     // A same-call visit the dispute retained on the caller's number: the
     // work is to correct THAT appointment's address, not to book another.
@@ -313,8 +315,8 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
     p.retained_service_id && {
       label: "Retained visit",
       value: p.skipped_reason === "retained_visit_review_after_denial"
-        ? `Visit ${p.retained_service_id}${p.retained_scheduled_date ? ` on ${String(p.retained_scheduled_date).slice(0, 10)}` : ""} is still scheduled on the caller-stated number after the call was denied — cancel it or review it; do not correct its address.`
-        : `Visit ${p.retained_service_id}${p.retained_scheduled_date ? ` on ${String(p.retained_scheduled_date).slice(0, 10)}` : ""} was kept on the caller-stated number — correct its address; do not book a second appointment.`,
+        ? `Visit ${p.retained_service_id}${p.retained_scheduled_date ? ` on ${String(p.retained_scheduled_date).slice(0, 10)}` : ""} is still scheduled on the caller-stated number after the call was denied. Cancel it or review it; do not correct its address.`
+        : `Visit ${p.retained_service_id}${p.retained_scheduled_date ? ` on ${String(p.retained_scheduled_date).slice(0, 10)}` : ""} was kept on the caller-stated number. Correct its address; do not book a second appointment.`,
     },
     p.address_as_heard && { label: "Heard", value: p.address_as_heard },
     p.address_recovered && { label: "Matched to", value: p.address_recovered },
@@ -343,7 +345,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
       value: `${String(p.arbiter.verdict).replace(/_/g, " ")}`
         + (typeof p.arbiter.confidence === "number" ? ` (${Math.round(p.arbiter.confidence * 100)}%)` : "")
         + (p.arbiter.chosen_value ? ` → ${p.arbiter.chosen_value}` : "")
-        + (p.arbiter.reasoning ? ` — ${p.arbiter.reasoning}` : ""),
+        + (p.arbiter.reasoning ? `: ${p.arbiter.reasoning}` : ""),
     },
     Array.isArray(p.arbiter?.eliminated) && p.arbiter.eliminated.length > 0 && {
       label: "Ruled out",
@@ -401,7 +403,7 @@ export function FamilyEvidence({ payload, openCustomerIds = null, canAttach = fa
     ["Caller", p.caller_name && [p.caller_name, p.caller_phone && `calling from ${p.caller_phone}`, p.caller_callback_phone && `callback ${p.caller_callback_phone}`]],
     ["Named", [p.account_holder_name]],
     ...candidates.map((c, i) => [i ? `Account (${i + 1})` : "Account", [c.name, c.city, c.matched_phone && `has the number ${c.matched_phone}`, c.address_matches === true && "address matches"]]),
-    ["More", [p.more_accounts === true && "more accounts share this name — search by name"]],
+    ["More", [p.more_accounts === true && "more accounts share this name, search by name"]],
     ["Next", [p.reason]],
   ].map(([label, parts]) => [label, [].concat(parts || []).filter(Boolean).join(" · ")]).filter(([, value]) => value);
   return (
@@ -606,7 +608,7 @@ export function NameSpellingEvidence({ payload, openCustomerIds = null }) {
         <div key={`${d.field}-${d.spelled_value}`} className="text-14 text-ink-secondary">
           <span className="text-ink-tertiary">{String(d.field || "name").replace(/_/g, " ")}:</span>{" "}
           caller spelled {d.spelled_value}; record says {d.saved_value}
-          {d.quote ? ` — “${d.quote}”` : ""}
+          {d.quote ? `: “${d.quote}”` : ""}
         </div>
       ))}
       {ids.map((id, i) => (
@@ -703,7 +705,7 @@ const ADMIN_RESOLVE_REASONS = new Set(["missing_first_name", "family_account_can
 // A Resolve the server refused with an instruction (the first name is still missing, the visit is still held)
 // says what to do. Only a moved version means the card changed.
 const conflictText = (err) => (err.code && err.code !== "STALE_CARD_VERSION"
-  ? err.message : "This card changed since it loaded — review the refreshed card before marking it handled.");
+  ? err.message : "This card changed since it loaded. Review the refreshed card before marking it handled.");
 
 function reasonLabel(code, payload) {
   if (!code) return "Needs review";
@@ -789,7 +791,7 @@ export function PropertyRoleEvidence({ item, payload, draft, isOpenView, isAdmin
               {occupancyLabel(pr.current_occupancy)} → {occupancyLabel(pr.proposed_occupancy)}
             </>
           )}
-          {pr.evidence && <span className="text-ink-tertiary italic"> — "{pr.evidence}"</span>}
+          {pr.evidence && <span className="text-ink-tertiary italic">: "{pr.evidence}"</span>}
         </div>
       ))}
     </div>
@@ -919,16 +921,12 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
       ))}
       {isOpenView && isAdmin && (
         <>
-          <label className="flex items-start gap-2 text-14 text-ink-secondary cursor-pointer">
-            <input
-              type="checkbox"
-              aria-label={`Confirm common responsibility for ${itemId}`}
-              checked={!!current.same_responsibility}
-              onChange={(e) => onChange({ ...current, same_responsibility: e.target.checked })}
-              className="mt-0.5"
-            />
-            <span>I confirm these properties share common service and billing responsibility on this customer’s account.</span>
-          </label>
+          <SwitchRow
+            label="I confirm these properties share common service and billing responsibility on this customer’s account."
+            name={`Confirm common responsibility for ${itemId}`}
+            checked={current.same_responsibility}
+            onChange={(on) => onChange({ ...current, same_responsibility: on })}
+          />
           <div>
             <Button
               size="sm"
@@ -974,35 +972,24 @@ export function EmailConfirmForm({ itemId, payload, draft, onChange, onConfirm, 
   return (
     <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2 flex flex-col gap-2">
       <div className="text-14 text-ink-tertiary font-medium">Confirm the correct spelling</div>
-      <div className="flex flex-col gap-1.5">
-        {candidates.map((c, i) => (
-          <label key={i} className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary cursor-pointer">
-            <input
-              type="radio"
-              name={`email-confirm-${itemId}`}
-              checked={selected === c.value}
-              onChange={() => onChange({ selected: c.value })}
-            />
-            {c.value}
-          </label>
+      <div>
+        {[...candidates.map((c) => c.value), "other"].map((value, i) => (
+          <SwitchRow
+            key={i}
+            label={value === "other" ? "Other" : value}
+            checked={selected === value}
+            onChange={(on) => onChange({ selected: on ? value : null, typed })}
+          >
+            {value === "other" && selected === "other" && (
+              <Input
+                aria-label="Correct email"
+                value={typed}
+                onChange={(e) => onChange({ selected: "other", typed: e.target.value })}
+                placeholder="type the correct address"
+              />
+            )}
+          </SwitchRow>
         ))}
-        <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary cursor-pointer">
-          <input
-            type="radio"
-            name={`email-confirm-${itemId}`}
-            checked={selected === "other"}
-            onChange={() => onChange({ selected: "other" })}
-          />
-          Other:
-          <input
-            type="text"
-            value={typed}
-            onFocus={() => onChange({ selected: "other" })}
-            onChange={(e) => onChange({ selected: "other", typed: e.target.value })}
-            placeholder="type the correct address"
-            className="h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 flex-1 min-w-0"
-          />
-        </label>
       </div>
       <Button
         size="sm"
@@ -1125,15 +1112,7 @@ function HoldConfirmDialog({ item, readBack, onReadBackChange, actioning, onClos
             {!view.addressLoaded && (
               <div className="text-14 text-alert-fg mb-2">The visit's current address did not load. Reload the inbox before confirming.</div>
             )}
-            <label className="flex items-start gap-2 text-14 text-zinc-900">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={readBack}
-                onChange={(e) => onReadBackChange(e.target.checked)}
-              />
-              <span>I read this address back to the customer.</span>
-            </label>
+            <SwitchRow label="I read this address back to the customer." checked={readBack} onChange={onReadBackChange} />
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
@@ -1198,7 +1177,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
       })
       .catch((err) => {
         if (seq !== loadSeqRef.current) return;
-        setLoadError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Failed to load.");
+        setLoadError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Failed to load.");
         setLoading(false);
       });
   }, []);
@@ -1238,7 +1217,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setDenyFor(null);
           setDenyFields([]);
           load(status, autoOnly);
-          setError("This card's evidence changed since it loaded — review the refreshed card before answering.");
+          setError("This card's evidence changed since it loaded. Review the refreshed card before answering.");
           return;
         }
         // Any other 409 (a relinked call, a reschedule proposal on the
@@ -1250,7 +1229,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.message);
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
       });
   };
 
@@ -1262,8 +1241,8 @@ export default function TriageInboxTabV2({ isAdmin }) {
   // resolution of this very card). Admin-only on the server too (technician tokens are refused).
   const confirmHold = (item) => {
     const visitId = parsePayload(item.payload)?.scheduled_service_id;
-    if (!visitId) { setError("This hold has no linked visit — open the schedule instead."); return; }
-    if (!item.visit_address) { setError("The visit's current address did not load — reload the inbox before confirming."); return; }
+    if (!visitId) { setError("This hold has no linked visit. Open the schedule instead."); return; }
+    if (!item.visit_address) { setError("The visit's current address did not load. Reload the inbox before confirming."); return; }
     setActioning(item.id);
     adminFetch(`/admin/dispatch/${visitId}/status`, {
       method: "PUT",
@@ -1281,7 +1260,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         setConfirmHoldFor(null);
         setHoldReadBack(false);
-        setError(err?.status === 409 && err?.message ? err.message : isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Could not confirm the visit — try again.");
+        setError(err?.status === 409 && err?.message ? err.message : isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Could not confirm the visit. Try again.");
       });
   };
 
@@ -1316,10 +1295,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
         }
         if (err?.status === 409) {
           load(status);
-          setError("This card changed since it loaded — review the refreshed proposals before dismissing.");
+          setError("This card changed since it loaded. Review the refreshed proposals before dismissing.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
       });
   };
 
@@ -1342,10 +1321,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         if (err?.status === 409) {
           load(status);
-          setError("This card changed since it loaded — review the refreshed proposals before dismissing.");
+          setError("This card changed since it loaded. Review the refreshed proposals before dismissing.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
       });
   };
 
@@ -1378,7 +1357,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(conflictText(err));
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
       });
   };
 
@@ -1413,10 +1392,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
           load(status, autoOnly);
           held.refresh();
           // NO_TEXT_LINE_NOT_HELD: someone released that line first; the server's own sentence says so.
-          setError(err.code === "NO_TEXT_LINE_NOT_HELD" && err.message ? err.message : "This card changed since it loaded — review the refreshed card first.");
+          setError(err.code === "NO_TEXT_LINE_NOT_HELD" && err.message ? err.message : "This card changed since it loaded. Review the refreshed card first.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
       });
   };
 
@@ -1455,14 +1434,14 @@ export default function TriageInboxTabV2({ isAdmin }) {
         if (err?.status === 409) {
           const v = viewRef.current;
           load(v.status, v.autoOnly);
-          setError(err?.message || "This card changed since it loaded — review the refreshed proposals before applying.");
+          setError(err?.message || "This card changed since it loaded. Review the refreshed proposals before applying.");
           return;
         }
         if ((err?.status === 400 || err?.status === 403) && err?.message) {
           setError(err.message);
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Apply failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Apply failed. Try again.");
       });
   };
 
@@ -1480,10 +1459,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         if (err?.status === 409) {
           load(status);
-          setError(err.message || "This card changed since it loaded — review it and try again.");
+          setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : err?.status === 400 ? err.message : "Save failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : err?.status === 400 ? err.message : "Save failed. Try again.");
       });
   };
 
@@ -1509,10 +1488,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
           load(status);
-          setError(err.message || "This card changed since it loaded — review it and try again.");
+          setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : failText);
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : failText);
       });
   };
   // GATE_CALL_PREPAY_CHOICE: Accept as annual prepay. Version-bound like the other card actions; the server refuses with a plain
@@ -1533,10 +1512,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
           load(status);
-          setError(err.message || "This card changed since it loaded — review it and try again.");
+          setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Accept failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Accept failed. Try again.");
       });
   };
   // GATE_CALL_PHONE_YES_ACCEPT: Accept as pay per application. Version-bound like the other card actions; the server refuses
@@ -1557,14 +1536,14 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
           load(status);
-          setError(err.message || "This card changed since it loaded — review it and try again.");
+          setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Accept failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Accept failed. Try again.");
       });
   };
-  const attachContact = (item, customerId, role) => familyCardAction(item, "attach-contact", { customer_id: customerId, role }, "Attach failed — try again.");
-  const newCustomerFromCard = (item) => familyCardAction(item, "new-customer", {}, "New customer failed — try again.");
+  const attachContact = (item, customerId, role) => familyCardAction(item, "attach-contact", { customer_id: customerId, role }, "Attach failed. Try again.");
+  const newCustomerFromCard = (item) => familyCardAction(item, "new-customer", {}, "New customer failed. Try again.");
 
   const openDeny = (item) => { setDenyFields([]); setDenyFor(item); };
   const toggleDenyField = (key) =>
@@ -1602,7 +1581,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         // carries the server's own instruction, which a reload would bury.
         if (err?.status === 409 && err?.code === "STALE_CARD_VERSION") {
           load(status, autoOnly);
-          setError("This card changed since it loaded — review the refreshed evidence before confirming.");
+          setError("This card changed since it loaded. Review the refreshed evidence before confirming.");
           return;
         }
         if (err?.status === 409 && err?.message) {
@@ -1613,7 +1592,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.message);
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Confirm failed — try again.");
+        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Confirm failed. Try again.");
       });
   };
 
@@ -1708,7 +1687,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                     className={cn(
                       "py-4 first:pt-0 last:pb-0 pl-3 border-l-[3px]",
                       isOpenView && item.severity === "blocking"
-                        ? "border-l-alert-fg bg-alert-bg/30"
+                        ? "border-l-alert-fg"
                         : "border-l-transparent"
                     )}
                   >

@@ -99,11 +99,11 @@ const TERMINAL_COMPLETE_STATUSES = new Set(["completed", "cancelled", "skipped",
 
 function openResolvedCompleteService(svc, { asComplete, onSiteMinutes }, handleComplete, completedVisitOwesCompletion) {
   if (!svc) {
-    showScheduleSaveNotice("That appointment isn't on this dispatch date — find it on the schedule to complete it.");
+    showScheduleSaveNotice("That appointment isn't on this dispatch date. Find it on the schedule to complete it.");
     return;
   }
   if (TERMINAL_COMPLETE_STATUSES.has(String(svc.status || "")) && !completedVisitOwesCompletion(svc)) {
-    showScheduleSaveNotice(`That visit is already ${svc.status} — nothing to complete.`);
+    showScheduleSaveNotice(`That visit is already ${svc.status}. Nothing to complete.`);
     return;
   }
   handleComplete(onSiteMinutes ? { ...svc, onSiteMinutes } : svc, { fullForm: !asComplete });

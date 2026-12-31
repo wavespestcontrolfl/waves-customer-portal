@@ -78,7 +78,7 @@ function YardFindingPhotoControls({ ff, status, disabled, onApply }) {
         </a>
       )}
       {broken && !ff.showPhotoToCustomer && (
-        <p className="text-14 text-ink-secondary">Preview photo could not load — inspect photo before enabling customer view.</p>
+        <p className="text-14 text-ink-secondary">Preview photo could not load. Inspect photo before enabling customer view.</p>
       )}
       <SwitchRow label="Show photo to customer (inspect photo for privacy before turning on)" disabled={toggleDisabled} checked={ff.showPhotoToCustomer === true} onChange={(on) => { if (!toggleDisabled) onApply({ showPhotoToCustomer: on }); }} />
       <CaptionSelect choices={observationEntries(ff.observationChoices)} value={ff.observationKey} disabled={disabled} onChange={(observationKey) => onApply({ observationKey })} />

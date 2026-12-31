@@ -73,7 +73,7 @@ describe('EstimateWalkthroughPhotosPanel', () => {
 
     expect(await screen.findByText('Site Walkthrough Photos')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Draft captions' })).toBeNull();
-    expect(screen.getByText('AI draft — check before sending')).toBeTruthy();
+    expect(screen.getByText('AI draft, check before sending')).toBeTruthy();
     const previewLink = screen.getByRole('link', { name: 'Preview Estimate Glass' });
     expect(previewLink.getAttribute('href')).toBe('/estimate/sampletoken123456?adminPreview=1');
 
@@ -147,7 +147,7 @@ describe('EstimateWalkthroughPhotosPanel', () => {
       expect.objectContaining({ method: 'POST' }),
     ));
     expect(await screen.findByText(/Drafted captions for 1 photo/)).toBeTruthy();
-    expect(screen.getByText('AI draft — check before sending')).toBeTruthy();
+    expect(screen.getByText('AI draft, check before sending')).toBeTruthy();
   });
 
   test.each([

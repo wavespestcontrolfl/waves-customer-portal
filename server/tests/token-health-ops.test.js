@@ -29,7 +29,7 @@ jest.mock('nodemailer', () => ({
   createTransport: mockCreateTransport,
 }));
 
-const { OPS_PLATFORMS, checkOpsPlatform, checkAllOps } = require('../services/token-health-ops');
+const { OPS_PLATFORMS, checkOpsPlatform, checkAllOps, workingUntil } = require('../services/token-health-ops');
 
 function okJson(body, status = 200) {
   return {
@@ -59,6 +59,8 @@ const OPS_ENV_KEYS = [
   'GOOGLE_SMTP_PASSWORD',
   'OPEN_METEO_API_KEY',
   'INDEXNOW_KEY', 'INDEXNOW_HOST',
+  'APIFY_API_TOKEN', 'STICKERMULE_API_KEY', 'ZERNIO_API_KEY', 'GA4_PROPERTY_ID', 'GOOGLE_SERVICE_ACCOUNT_JSON',
+  'MERCURY_API_TOKEN', 'MERCURY_ACCOUNT_ID', 'MERCURY_API_BASE',
 ];
 
 describe('token-health-ops ($0 active integration checks)', () => {
@@ -85,13 +87,58 @@ describe('token-health-ops ($0 active integration checks)', () => {
     global.fetch = originalFetch;
   });
 
-  test('exports all 18 active ops platforms and returns not_configured when unset', async () => {
-    expect(OPS_PLATFORMS).toHaveLength(18);
+  test('exports all 23 active ops platforms and returns not_configured when unset', async () => {
+    expect(OPS_PLATFORMS).toHaveLength(23);
     const results = await checkAllOps(upsert);
-    expect(results).toHaveLength(18);
+    expect(results).toHaveLength(23);
     expect(results.every((r) => r.status === 'not_configured')).toBe(true);
     expect(global.fetch).not.toHaveBeenCalled();
-    expect(upsert).toHaveBeenCalledTimes(18);
+    expect(upsert).toHaveBeenCalledTimes(23);
+  });
+
+  test.each([
+    ['apify', 'APIFY_API_TOKEN', 'https://api.apify.com/v2/users/me/limits'],
+    ['sticker_mule', 'STICKERMULE_API_KEY', 'https://www.stickermule.com/api/orders?limit=1'],
+    ['zernio', 'ZERNIO_API_KEY', 'https://api.zernio.com/v2/accounts'],
+  ])('%s: one free read with its key; a refused key is expired, an outage is an error', async (platform, envVarName, url) => {
+    process.env[envVarName] = 'synthetic';
+    global.fetch.mockResolvedValueOnce(okJson({})).mockResolvedValueOnce(okJson({}, 401)).mockResolvedValueOnce(okJson({}, 503));
+    expect((await checkOpsPlatform(platform, upsert)).status).toBe('healthy');
+    expect((await checkOpsPlatform(platform, upsert)).status).toBe('expired');
+    expect((await checkOpsPlatform(platform, upsert)).status).toBe('error');
+    for (const [asked, options] of global.fetch.mock.calls) {
+      expect(asked).toBe(url);
+      expect(options.method || 'GET').toBe('GET');
+      expect(options.headers.Authorization).toBe('Bearer synthetic');
+    }
+  });
+
+  test('Google Analytics asks for the property itself, so lost access to it fails', async () => {
+    process.env.GA4_PROPERTY_ID = '123';
+    process.env.GOOGLE_SERVICE_ACCOUNT_JSON = JSON.stringify({ client_email: 'a@example.com', private_key: 'k' });
+    mockGetAccessToken.mockResolvedValue({ token: 'ga-tok' });
+    global.fetch.mockResolvedValueOnce(okJson({})).mockResolvedValueOnce(okJson({}, 403));
+    expect((await checkOpsPlatform('google_analytics', upsert)).status).toBe('healthy');
+    expect(global.fetch.mock.calls[0][0]).toBe('https://analyticsdata.googleapis.com/v1beta/properties/123/metadata');
+    expect((await checkOpsPlatform('google_analytics', upsert)).status).toBe('expired');
+  });
+
+  test('Mercury reads the account and never sends', async () => {
+    Object.assign(process.env, { MERCURY_API_TOKEN: 'synthetic', MERCURY_ACCOUNT_ID: 'acct' });
+    global.fetch.mockResolvedValueOnce(okJson({ availableBalance: 5 })).mockResolvedValueOnce(okJson({}, 401));
+    const ok = await checkOpsPlatform('mercury', upsert);
+    expect(ok.status).toBe('healthy');
+    expect(JSON.stringify(upsert.mock.calls)).not.toMatch(/availableBalance|500/);
+    expect((await checkOpsPlatform('mercury', upsert)).status).toBe('expired');
+    expect(global.fetch.mock.calls.every(([, options]) => options.method === 'GET')).toBe(true);
+  });
+
+  test('a working key is expiring soon in its last 14 days, and its text does not change from day to day', () => {
+    const inDays = (n) => new Date(Date.now() + n * 86_400_000);
+    expect(workingUntil(null).status).toBe('healthy');
+    expect(workingUntil(inDays(15)).status).toBe('healthy');
+    expect(workingUntil(inDays(13)).status).toBe('expiring-soon');
+    expect(workingUntil('2020-02-24T17:00:00Z').lastError).toBe('Expires Feb 24, 2020. Renew it before then.');
   });
 
   test('Railway supports Project-Access-Token and Bearer token and flags GraphQL auth errors as expired', async () => {
@@ -251,13 +298,13 @@ describe('token-health-ops ($0 active integration checks)', () => {
       signerValidTo = new Date(Date.now() + 12 * 86_400_000).toUTCString();
       const warn = await checkOpsPlatform('apple_wallet', upsert);
       expect(warn.status).toBe('expiring-soon');
-      expect(warn.lastError).toMatch(/signing certificate expires in 1[12] days/);
+      expect(warn.lastError).toMatch(/signing certificate expires [A-Z][a-z]{2} \d{1,2}, \d{4}\./);
 
       signerValidTo = new Date(Date.now() + 120 * 86_400_000).toUTCString();
       wwdrValidTo = new Date(Date.now() + 9 * 86_400_000).toUTCString();
       const wwdrWarn = await checkOpsPlatform('apple_wallet', upsert);
       expect(wwdrWarn.status).toBe('expiring-soon');
-      expect(wwdrWarn.lastError).toMatch(/WWDR certificate expires in [89] days/);
+      expect(wwdrWarn.lastError).toMatch(/WWDR certificate expires [A-Z][a-z]{2} \d{1,2}, \d{4}\./);
 
       wwdrValidTo = new Date(Date.now() - 2 * 86_400_000).toUTCString();
       const exp = await checkOpsPlatform('apple_wallet', upsert);

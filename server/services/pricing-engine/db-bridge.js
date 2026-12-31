@@ -1277,6 +1277,7 @@ function syncSpecialtyOneTimeConfigs(config) {
 }
 
 const lastSyncedBoraFoamRatchet = new Map();
+const RATCHET_PRODUCTS = Object.freeze({ boraCare: 'Bora-Care', foamDrill: 'Termidor Foam' });
 
 function computeUpwardUnitCostRatchet(base, row, expectedUnitOz) {
   const price = Number(row?.best_price);
@@ -1297,7 +1298,7 @@ async function syncBoraCareAndFoamCatalogRatchet(db) {
   const linkBora = constants.SPECIALTY.boraCare.linkContainerCostsToCatalog !== false;
   const linkFoam = constants.SPECIALTY.foamDrill.linkContainerCostsToCatalog !== false;
   const staged = new Map();
-  const names = [...(linkBora ? ['Bora-Care'] : []), ...(linkFoam ? ['Termidor Foam'] : [])];
+  const names = [...(linkBora ? [RATCHET_PRODUCTS.boraCare] : []), ...(linkFoam ? [RATCHET_PRODUCTS.foamDrill] : [])];
   if (names.length) {
     try {
       const byName = await loadApprovedCatalogRows(db, names, ['name', 'best_price', 'unit_size_oz', 'best_vendor_pricing_id']);
@@ -1360,6 +1361,25 @@ async function loadApprovedCatalogRows(db, names, columns) {
   return new Map(rows
     .filter((row) => row?.best_vendor_pricing_id && approvedBackingIds.has(row.best_vendor_pricing_id))
     .map((row) => [row.name, row]));
+}
+
+// Every product whose catalog price can move a customer quote, as lower-case names: each catalogProductName link in the
+// constants and in pricing_config, and the two ratcheted products, also while a link is switched off. The daily price check
+// asks the owner before it changes the price of one of these.
+async function quotedProductNames(db) {
+  const names = new Set(Object.values(RATCHET_PRODUCTS));
+  const seen = new Set();
+  const collect = (node) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return;
+    seen.add(node);
+    for (const [key, value] of Object.entries(node)) {
+      if (typeof value === 'string' && /^catalog_?product_?name$/i.test(key)) names.add(value);
+      collect(value);
+    }
+  };
+  collect(constants);
+  collect(await db('pricing_config').pluck('data'));
+  return new Set([...names].map((name) => name.trim().toLowerCase()));
 }
 
 // Fat-finger / bad-scrape guard shared by every catalog link: a per-unit
@@ -2908,6 +2928,7 @@ function withSettingsForUnattendedPrice(price) {
 }
 
 module.exports = {
+  quotedProductNames,
   getLastSyncAt,
   isSyncInFlight,
   syncConstantsFromDB,

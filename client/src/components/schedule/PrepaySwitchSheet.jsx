@@ -236,7 +236,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
           // (the undo refuses while a live prepay term stands).
           setRecovery({
             title: 'Connection dropped mid-switch',
-            message: 'The switch request didn\u2019t come back. Close this and try again \u2014 if it then reports an annual prepay already exists, the switch DID go through: find the prepay invoice in Invoices. Restore below puts the per-application invoice back, and is automatically refused if the prepay is live.',
+            message: 'The switch request didn\u2019t come back. Close this and try again. If it then reports an annual prepay already exists, the switch DID go through: find the prepay invoice in Invoices. Restore below puts the per-application invoice back, and is automatically refused if the prepay is live.',
             detail: e.message,
             voided: supersedes,
           });
@@ -250,7 +250,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
       const invoice = result?.invoice;
       const voided = Array.isArray(result?.voided) ? result.voided : [];
       if (!invoice?.id) {
-        setActionError('The prepay invoice did not come back in the response \u2014 check Invoices before retrying.');
+        setActionError('The prepay invoice did not come back in the response. Check Invoices before retrying.');
         return;
       }
       setCollecting({ invoice, voided });
@@ -290,7 +290,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
             setCollecting(null);
             setRecovery({
               title: 'Payment still processing',
-              message: `The ${money(Number(invoice.total) || 0)} charge is processing — do not charge again. If it settles, the prepaid year activates on its own and this visit completes covered. If it fails, void ${invoice.invoice_number || 'the prepay invoice'} from Invoices, then tap Restore to put the per-application invoice back.`,
+              message: `The ${money(Number(invoice.total) || 0)} charge is processing. Do not charge again. If it settles, the prepaid year activates on its own and this visit completes covered. If it fails, void ${invoice.invoice_number || 'the prepay invoice'} from Invoices, then tap Restore to put the per-application invoice back.`,
               voided,
             });
             setBusy('');
@@ -358,8 +358,8 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
             return false;
           };
           setRecovery({
-            title: 'Payment settled — coverage still activating',
-            message: 'The payment is in, but the prepaid year hasn\u2019t stamped onto the visits yet. Tap Check again in a moment. Do NOT complete the visit until this confirms — completing now would bill per application on top of the prepay.',
+            title: 'Payment settled, coverage still activating',
+            message: 'The payment is in, but the prepaid year hasn\u2019t stamped onto the visits yet. Tap Check again in a moment. Do NOT complete the visit until this confirms. Completing now would bill per application on top of the prepay.',
             detail: act ? `term: ${act.termStatus || 'none'} \u00b7 visit covered: ${act.visitCovered ? 'yes' : 'no'}` : 'Could not read the activation status.',
             voided: [],
             checkAgain,
@@ -370,8 +370,8 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
         setCollecting(null);
         setRecovery({
           title: 'Payment still processing',
-          message: `The ${money(Number(invoice.total) || 0)} charge went in but hasn\u2019t settled yet \u2014 do not charge again. If it settles, the prepaid year activates on its own. If it fails, void ${invoice.invoice_number || 'the prepay invoice'} from Invoices, then tap Restore to put the per-application invoice back.`,
-          detail: fresh ? `Invoice status: ${status}` : 'Could not confirm the invoice status \u2014 check Invoices.',
+          message: `The ${money(Number(invoice.total) || 0)} charge went in but hasn\u2019t settled yet. Do not charge again. If it settles, the prepaid year activates on its own. If it fails, void ${invoice.invoice_number || 'the prepay invoice'} from Invoices, then tap Restore to put the per-application invoice back.`,
+          detail: fresh ? `Invoice status: ${status}` : 'Could not confirm the invoice status. Check Invoices.',
           voided,
         });
       });
@@ -414,7 +414,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
                 setBusy('checking');
                 const ok = await recovery.checkAgain();
                 setBusy('');
-                if (!ok) setRecovery((r) => (r ? { ...r, detail: `${r.detail || ''} \u2014 still not active, check again shortly`.trim() } : r));
+                if (!ok) setRecovery((r) => (r ? { ...r, detail: `${r.detail ? `${r.detail}. ` : ''}Still not active, check again shortly` } : r));
               }}
             >
               {busy === 'checking' ? 'Checking\u2026' : 'Check again'}
@@ -447,7 +447,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
           Annual prepay collected
         </div>
         <div className="text-ink-secondary" style={{ fontSize: 14, marginBottom: 14 }}>
-          {customerName} is on annual prepay — the year's visits are marked prepaid as the payment settles.
+          {customerName} is on annual prepay. The year's visits are marked prepaid as the payment settles.
           {supersedes.length > 0 ? ' The per-application invoice for this visit was voided.' : ''}
         </div>
         {/* The payment path stamps coverage before it returns, so completing
@@ -514,7 +514,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
         </div>
         {Number(preview.discountAmount) > 0 && (
           <div className="text-zinc-900" style={{ fontSize: 14, marginTop: 4 }}>
-            Includes the {preview.discountLabel} prepay discount — {money(preview.discountAmount)} off.
+            Includes the {preview.discountLabel} prepay discount, {money(preview.discountAmount)} off.
           </div>
         )}
         {preview.setupFee?.waivedWithPrepay && (
@@ -524,7 +524,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
         )}
         {Number(preview.rodentSetupFee?.amount) > 0 && (
           <div className="text-zinc-900" style={{ fontSize: 14, marginTop: 4 }}>
-            Includes the {money(preview.rodentSetupFee.amount)} bait station setup — billed once, not waived.
+            Includes the {money(preview.rodentSetupFee.amount)} bait station setup, billed once, not waived.
           </div>
         )}
       </div>
@@ -534,7 +534,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
           <div className="text-14 font-medium text-ink-secondary" style={{ marginBottom: 4 }}>Replaces</div>
           {supersedes.map((inv) => (
             <div key={inv.id} className="text-zinc-900" style={{ fontSize: 14 }}>
-              {inv.invoiceNumber || 'Invoice'} — {money(inv.total)} ({inv.status})
+              {inv.invoiceNumber || 'Invoice'}, {money(inv.total)} ({inv.status})
               {inv.lines.length > 0 && (
                 <span className="text-ink-secondary">
                   {' '}· {inv.lines.map((li) => li.description).join(' + ')}
@@ -544,7 +544,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
           ))}
           <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>
             Voided the moment you tap below, so it can’t be paid while you collect. Back out and an identical
-            invoice is put straight back (new number) — this visit keeps billing exactly as it does now.
+            invoice is put straight back (new number). This visit keeps billing exactly as it does now.
           </div>
         </div>
       )}
@@ -557,7 +557,7 @@ export default function PrepaySwitchSheet({ service, onClose, onSaved }) {
         {busy === 'charge' ? 'Creating…' : `Collect ${money(preview.prepayTotal)} now`}
       </Button>
       <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 8, textAlign: 'center' }}>
-        Collecting now is the only on-site path — to send a pay-by-link invoice instead, use Customer 360 → Annual prepay.
+        Collecting now is the only on-site path. To send a pay-by-link invoice instead, use Customer 360 → Annual prepay.
       </div>
       <Button density="touch" className="w-full !min-h-12" variant="ghost"
         disabled={!!busy}

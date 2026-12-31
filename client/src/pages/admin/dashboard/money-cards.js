@@ -5,7 +5,7 @@ import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, fmtMoneyCompact } from "../../.
 import { leader } from "../../../components/dashboard/slide-parts";
 import { formatETDateOnly } from "../../../lib/timezone";
 import { customerSlides, profitSlides } from "./growth-cards";
-import { blankSlide as blank, money, percent, signedMoney } from "./key-numbers";
+import { FEW_OLD_PLANS as FEW, blankSlide as blank, money, percent, signedMoney } from "./key-numbers";
 
 const day = (date) => formatETDateOnly(date, { month: "short", day: "numeric" });
 const monthName = (date) => formatETDateOnly(date, { month: "long", year: "numeric" });
@@ -131,6 +131,7 @@ function againstLost(net) {
 function keptSlide(kept) {
   if (!kept) return blank("Kept", {});
   if (kept?.pct == null) return { name: "Kept", say: "No plans that old yet", sub: "Plan dollars from a year ago" };
+  if (kept.customers < FEW) return { name: "Kept", say: "Too early to say who stays a year", sub: `Only ${kept.customers} ${kept.customers === 1 ? "plan is" : "plans are"} a year old. This needs ${FEW}.` };
   const left = Math.max(0, kept.monthly - kept.keptMonthly);
   return {
     name: "Kept", say: `You kept ${percent(kept.pct)} of last year’s plan dollars`, sub: `Of ${money(kept.monthly)} a month in plans a year ago`,

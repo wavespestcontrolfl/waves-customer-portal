@@ -134,10 +134,10 @@ export default function FollowThroughCards({ ui, onSummary, pollMs = DEFAULT_POL
       <Text>{r.description}</Text>
       {r.evidence?.[0]?.quote && <Text>“{r.evidence[0].quote}”</Text>}
       {r.human_note && <Text>Note: {r.human_note}</Text>}
-      {possiblyKept(r) && <Text tone="alert">Possibly kept: {humanize(possiblyKept(r).kind)}{possiblyKept(r).matched_at ? ` on ${when(possiblyKept(r).matched_at)}` : ''} · {humanize(possiblyKept(r).basis)} — confirm with Done</Text>}
+      {possiblyKept(r) && <Text tone="alert">Possibly kept: {humanize(possiblyKept(r).kind)}{possiblyKept(r).matched_at ? ` on ${when(possiblyKept(r).matched_at)}` : ''} · {humanize(possiblyKept(r).basis)}, confirm with Done</Text>}
       {/* A technician's feed carries no phone number: the line starts at the call time. */}
       <Text tone="muted">{phone(r) ? `${formatPhone(phone(r))} · ` : ''}Call {when(r.call_started_at)}{r.owner_name ? ` · ${r.owner_name}` : ''}</Text>
-      {r.owner_name && r.owner_active === false && <Text tone="alert">Assigned to {r.owner_name}, who is no longer active — take this over</Text>}
+      {r.owner_name && r.owner_active === false && <Text tone="alert">Assigned to {r.owner_name}, who is no longer active. Take this over</Text>}
       {snoozed.includes(r) && <Text tone="muted">Snoozed until {when(r.snoozed_until)}</Text>}
       <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
         {openCall && <Button disabled={!!busy || !phone(r)} onClick={() => act(r.id, () => adminFetch('/admin/communications/call', { method: 'POST', body: JSON.stringify({

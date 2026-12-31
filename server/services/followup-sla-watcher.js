@@ -823,8 +823,10 @@ function standingOf(latest) {
 }
 
 // A callback already on the open list stays on it past the rolling 24 hours, until someone reaches the person (owner
-// 2026-12-27). It rings no more for that: staying listed is not a fresh miss. A list a person marked done keeps nothing.
-const staysUntilReached = (r, stays) => r.kind === 'callback' && isPagerScope(r) && r.status === 'open' && stays.includes(String(r.id));
+// 2026-12-27), and so does a visit we promised to schedule, until it is booked or someone follows up (owner 2026-12-30).
+// It rings no more for that: staying listed is not a fresh miss. A list a person marked done keeps nothing.
+const STAYING_KINDS = ['callback', 'schedule_visit'];
+const staysUntilReached = (r, stays) => STAYING_KINDS.includes(r.kind) && isPagerScope(r) && r.status === 'open' && stays.includes(String(r.id));
 
 async function slaOwnedIds(conn, rows, now = new Date()) {
   const eligible = (rows || []).filter(isPagerScope);

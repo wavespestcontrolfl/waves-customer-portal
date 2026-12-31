@@ -35,3 +35,13 @@ export function CardChoice({ value, inPerson, required, onChange }) {
     </fieldset>
   );
 }
+
+export function BoosterMonthSwitches({ months, selected, disabled, onToggle }) {
+  return (
+    <div className="px-3">
+      {months.map((m) => (
+        <SwitchRow key={m.value} label={m.label} name={`Booster month ${m.value}`} checked={selected.includes(m.value)} disabled={disabled} onChange={() => onToggle(m.value)} />
+      ))}
+    </div>
+  );
+}

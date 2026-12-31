@@ -205,7 +205,7 @@ const visitText = (visit) => [
   visit.customer, visit.service_type, formatETDate(visit.completed_at), formatMoney(visit.price),
   ...reviewTags(visit), ...visitNotes(visit).map((note) => note.text),
 ];
-const MARKED_FREE_NOTE = "Visit marked free — resolve the conflict before sending";
+const MARKED_FREE_NOTE = "Visit marked free. Resolve the conflict before sending";
 const draftText = (draft) => [
   personName(draft.first_name, draft.last_name), draft.service_type, draft.invoice_number, draftDay(draft), formatMoney(draft.total),
   draft.visit_marked_free && MARKED_FREE_NOTE,

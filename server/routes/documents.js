@@ -1,4 +1,5 @@
 const express = require('express');
+const { withoutLateLines, notesNow } = require('../services/lawn-weed-mix');
 const router = express.Router();
 const crypto = require('crypto');
 const PDFDocument = require('pdfkit');
@@ -1274,7 +1275,7 @@ router.get('/service-report/:serviceRecordId', authenticate, async (req, res, ne
     const compliance = await db('property_application_history')
       .where({ service_record_id: service.id })
       .whereNull('retracted_at')
-      .select('product_id', 'epa_registration_number', 'target_pest', 'application_method',
+      .select('area_addon_key', 'product_id', 'epa_registration_number', 'target_pest', 'application_method',
         'dilution_rate', 'area_treated_sqft', 'wind_speed_mph', 'weather_conditions', 'application_site')
       .catch(() => []);
 
@@ -1289,12 +1290,13 @@ router.get('/service-report/:serviceRecordId', authenticate, async (req, res, ne
       .first()
       .catch(() => null);
 
+    const notes = await notesNow(db, service);
     const credentialText = await getServiceReportCredentialText();
     // Same completion-time identity the tokenized report renders (name,
     // serviced address, technician, product facts) — the portal download
     // must not diverge from the /report/:token preview after a customer,
     // technician, or catalog edit.
-    const frozen = applyReportIdentitySnapshotToLegacyPdf({ customer: req.customer, service, products });
+    const frozen = applyReportIdentitySnapshotToLegacyPdf({ customer: req.customer, service, products: withoutLateLines(products, notes) });
     // A contact's copy is addressed to the contact and carries the property
     // facts only — never the holder's name, phone, email or plan (the same
     // projection the contact's own session reads; codex #6363 r2 P1). A
@@ -1306,7 +1308,7 @@ router.get('/service-report/:serviceRecordId', authenticate, async (req, res, ne
         address: readReportIdentitySnapshot(service)?.address ? null : contactAddress(frozen.customer, scope),
       })
       : frozen.customer;
-    generateServiceReportPDF(pdfCustomer, frozen.service, frozen.products, res, { compliance, invoice, credentialText, withholdPlan: !!req.contactSession });
+    generateServiceReportPDF(pdfCustomer, frozen.service, frozen.products, res, { compliance: withoutLateLines(compliance, notes), invoice, credentialText, withholdPlan: !!req.contactSession });
   } catch (err) {
     next(err);
   }
@@ -1515,9 +1517,10 @@ router.get('/shared/:token', sharedDocLimiter, async (req, res, next) => {
         .whereNull('retracted_at')
         .catch(() => []);
 
+      const notes = await notesNow(db, service);
       const credentialText = await getServiceReportCredentialText();
-      const frozen = applyReportIdentitySnapshotToLegacyPdf({ customer, service, products });
-      return generateServiceReportPDF(frozen.customer, frozen.service, frozen.products, res, { compliance, credentialText });
+      const frozen = applyReportIdentitySnapshotToLegacyPdf({ customer, service, products: withoutLateLines(products, notes) });
+      return generateServiceReportPDF(frozen.customer, frozen.service, frozen.products, res, { compliance: withoutLateLines(compliance, notes), credentialText });
     }
 
     // Stored document — mint the S3 URL only after the public share token has

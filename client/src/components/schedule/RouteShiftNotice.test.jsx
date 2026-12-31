@@ -19,32 +19,32 @@ describe('RouteShiftNotice', () => {
 
   it('the office: one stop, its window, and the shift hours alone do not block the move', () => {
     render(<RouteShiftNotice rows={[late]} formatTime={upper} />);
-    expect(screen.getByText("⚠️ With the rest of the route, 1 stop lands outside the technician's shift hours (<17:00>-<18:00>). Shift hours alone do not block this move.")).toBeInTheDocument();
+    expect(screen.getByText("With the rest of the route, 1 stop lands outside the technician's shift hours (<17:00>-<18:00>). Shift hours alone do not block this move.")).toBeInTheDocument();
   });
 
   it('the office: several stops are counted and the first window is named', () => {
     render(<RouteShiftNotice rows={[late, later, later]} formatTime={upper} />);
-    expect(screen.getByText("⚠️ With the rest of the route, 3 stops land outside the technician's shift hours (first: <17:00>-<18:00>). Shift hours alone do not block this move.")).toBeInTheDocument();
+    expect(screen.getByText("With the rest of the route, 3 stops land outside the technician's shift hours (first: <17:00>-<18:00>). Shift hours alone do not block this move.")).toBeInTheDocument();
   });
 
   it('the technician: the stop will not move', () => {
     render(<RouteShiftNotice own rows={[late]} formatTime={upper} />);
-    expect(screen.getByText('⚠️ With the rest of the route, 1 stop lands outside your shift hours (<17:00>-<18:00>) — that stop will not move. Pick a different time.')).toBeInTheDocument();
+    expect(screen.getByText('With the rest of the route, 1 stop lands outside your shift hours (<17:00>-<18:00>); that stop will not move. Pick a different time.')).toBeInTheDocument();
   });
 
   it('the technician: several stops will not move', () => {
     render(<RouteShiftNotice own rows={[late, later]} formatTime={upper} />);
-    expect(screen.getByText('⚠️ With the rest of the route, 2 stops land outside your shift hours (first: <17:00>-<18:00>) — those stops will not move. Pick a different time.')).toBeInTheDocument();
+    expect(screen.getByText('With the rest of the route, 2 stops land outside your shift hours (first: <17:00>-<18:00>); those stops will not move. Pick a different time.')).toBeInTheDocument();
   });
 
   it('a stop with no stored end: the start alone, and no end is formatted', () => {
     const noEnd = { windowStart: '10:45', windowEnd: null };
     const strict = (value) => { if (value == null) throw new Error('no time to format'); return upper(value); };
     render(<RouteShiftNotice rows={[noEnd]} formatTime={strict} />);
-    expect(screen.getByText("⚠️ With the rest of the route, 1 stop lands outside the technician's shift hours (from <10:45>). Shift hours alone do not block this move.")).toBeInTheDocument();
+    expect(screen.getByText("With the rest of the route, 1 stop lands outside the technician's shift hours (from <10:45>). Shift hours alone do not block this move.")).toBeInTheDocument();
     cleanup();
     render(<RouteShiftNotice own rows={[noEnd, late]} formatTime={strict} />);
-    expect(screen.getByText('⚠️ With the rest of the route, 2 stops land outside your shift hours (first: from <10:45>) — those stops will not move. Pick a different time.')).toBeInTheDocument();
+    expect(screen.getByText('With the rest of the route, 2 stops land outside your shift hours (first: from <10:45>); those stops will not move. Pick a different time.')).toBeInTheDocument();
   });
 
   it('a stored 24:00 is midnight, at a start and at an end', () => {

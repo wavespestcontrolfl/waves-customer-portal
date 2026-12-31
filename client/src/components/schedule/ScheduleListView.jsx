@@ -465,7 +465,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
           const previews = await Promise.allSettled(recurring.map((m) => fetchSeriesMovePreview(m.id, bulkDate)));
           const unreadable = previews.filter((p) => p.status !== 'fulfilled').length;
           if (unreadable > 0) {
-            showScheduleSaveNotice(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'} — nothing was moved. Try again.`);
+            showScheduleSaveNotice(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'}. Nothing was moved. Try again.`);
             setBulkBusy(false);
             return;
           }

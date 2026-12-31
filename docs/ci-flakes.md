@@ -8,6 +8,20 @@ A scheduled task runs once a week. It finds the tests that failed by chance in C
 
 Read the whole failure with `gh api repos/wavespestcontrolfl/waves-customer-portal/actions/jobs/<job id>/logs`. Then see whether a merge after that date already fixed it.
 
+## Try new random cases
+
+The property tests check a rule on made-up cases. Pull requests always get the same 100, so nobody's change turns red on a new one. Once a week, on the latest `main`, run:
+
+```
+node scripts/random-cases.js
+```
+
+It takes a new seed and 3,000 cases for each rule, with no database (about 15 seconds).
+
+- No output and exit 0: every rule held. Leave it out of the report.
+- Exit 1: a rule broke. It prints the seed, the smallest case and the command that repeats it. Put the seed and the case in the report. Decide from the code and the owner's rulings whether the app or the rule is wrong, and fix that one. Add the case as an ordinary test, so pull requests check it too.
+- Exit 2: the run proves nothing. Find out why it did not run.
+
 ## Look ahead
 
 A test with a fixed date can pass for months and then fail every pull request on one morning. Run the tests with the clock five weeks ahead (`apt-get install -y faketime`), and fix what fails only there:

@@ -23,7 +23,8 @@ export function promiseItem(check) {
     id: check.id, title: check.what, fact: said, late,
     plain: { title: check.what, lines: late ? [] : [said], warnings: late ? [said] : [] },
     link: check.chat_link && { href: check.chat_link, label: "Open chat" },
-    answers: [["done", "Done"]],
+    // Both only take it off the list, and an answer saved later brings it back. "Done" on a late one read as if it had been checked.
+    answers: [late ? ["done", "Drop", "secondary"] : ["done", "Done"]],
     send: () => adminFetch(`/admin/agents/checks/${check.id}/done`, { method: "POST" }),
   };
 }

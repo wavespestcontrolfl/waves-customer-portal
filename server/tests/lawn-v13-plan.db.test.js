@@ -143,7 +143,7 @@ describeDb('the v13 plan through PostgreSQL', () => {
   });
 
   // The inactive-row and alias notices (round 12) on a base line of the plan: the October Stonewall 0.37% 18-0-10 bag stands in
-  // (the July potash step is gone: 20261007189000).
+  // (written while July had no whole-lawn product).
   describe('a recipe base product whose catalog row is inactive or under another name', () => {
     const BAG = 'LESCO Stonewall 0.37% 18-0-10';
     beforeAll(async () => {
@@ -198,28 +198,38 @@ describeDb('the v13 plan through PostgreSQL', () => {
     });
   });
 
-  describe('July is the scout visit: no 0-0-50 on the 12-visit or the 9-visit plan', () => {
-    // The staged July window as main has it: the scout window, no products.
+  describe('July: the 0-0-50 on the 12-visit plan only (20261230223000)', () => {
+    const { PRODUCT, ROW, NEW_WINDOW, WINDOW_KEY } = require('../models/migrations/20261230223000_lawn_v13_july_potassium');
+    const { AFTER } = require('../models/migrations/20261230224000_lawn_v13_july_window_title');
+    const stored = (spec) => Object.fromEntries(Object.entries(spec).map(([column, value]) => [column, value && typeof value === 'object' ? JSON.stringify(value) : value]));
     beforeAll(async () => {
       const staged = await knex('lawn_protocols').where({ protocol_key: KEY, version: LAWN_V13_VERSION }).first();
-      await knex('lawn_protocol_windows').insert({ lawn_protocol_id: staged.id, month: 7, window_key: 'jul_v13_inspect_spot', title: 'July Inspect and Spot', visit_type: 'scout_first', goal: 'No whole-lawn tool: inspect the lawn and treat spots only.', required_tasks: JSON.stringify(['required_10_minute_inspection']) });
+      // The catalog default stays 2.0 lb, as in production: only the row says 1.0.
+      const [bag] = await knex('products_catalog').insert({ name: PRODUCT, category: 'fertilizer', product_type: 'fertilizer', default_rate_per_1000: 2, rate_unit: 'lb', analysis_n: 0, analysis_p: 0, analysis_k: 50, label_verified_at: new Date(), inventory_on_hand: 1000, inventory_unit: 'lb', active: true }).returning('*');
+      const [window] = await knex('lawn_protocol_windows').insert({ lawn_protocol_id: staged.id, month: 7, window_key: WINDOW_KEY, ...stored({ ...NEW_WINDOW, ...AFTER }) }).returning('*');
+      await knex('lawn_protocol_products').insert({ lawn_protocol_window_id: window.id, product_id: bag.id, ...stored(ROW) });
     });
     const julyCard = async (recurring_pattern) => {
       const jobCard = require('../services/job-card');
       const visit = await plannedVisit({ scheduled_date: '2026-07-14', recurring_pattern });
       const built = await plan(visit);
       const out = await jobCard.resolveVisitProducts({ facts: { serviceId: visit.id, isLawn: true }, protocols: {}, catalog: [], dbh: knex, deps: { buildPlan: async () => built } });
-      return { built, procedure: out.procedure };
+      return { built, procedure: out.procedure, whole: built.mixCalculator.items.filter((item) => item.role === 'base' && item.product) };
     };
-    test.each([['monthly', '12 visits a year'], ['every_6_weeks', '9 visits a year']])('%s (%s): no whole-lawn product is planned and the card is the scout step', async (pattern) => {
+
+    test('monthly: 1.0 lb per 1,000 sq ft (10 lb on 10,000 sq ft, not the catalog 2.0), with the fertilizer safety lines on the card', async () => {
       setGates();
-      const { built, procedure } = await julyCard(pattern);
+      const { procedure, whole } = await julyCard('monthly');
+      expect(whole.map((item) => [item.product.name, item.mix.ratePer1000, item.mix.amount, item.mix.rateSource])).toEqual([[PRODUCT, 1, 10, 'protocol_rate']]);
+      expect(JSON.stringify(procedure)).toMatch(/deflector/);
+    });
+
+    test.each(['every_6_weeks', 'bimonthly'])('%s: no whole-lawn product, and nothing on the card about potassium or fertilizer', async (pattern) => {
+      setGates();
+      const { built, procedure, whole } = await julyCard(pattern);
+      expect(whole).toEqual([]);
       expect(built.protocol.objective).toBe('N rate: 0 lb N. No whole-lawn tool this month. No N or P from June 1 through September 30.');
-      expect(built.mixCalculator.items.filter((item) => item.role === 'base' && item.product)).toEqual([]);
-      expect(JSON.stringify(built.protocol.base)).not.toMatch(/0-0-50/);
-      expect(procedure.objective).toBe('No whole-lawn tool: inspect the lawn and treat spots only.');
-      expect(procedure.visitNotes.join(' ')).toMatch(/No whole-lawn tool this month/);
-      expect(JSON.stringify([procedure.objective, procedure.visitNotes, procedure.steps])).not.toMatch(/K rate|K2O|[Ss]preader|0-0-50|[Pp]otassium|deflector|fertilizer-free band|Manatee BMP/);
+      expect(JSON.stringify([procedure.title, procedure.objective, procedure.visitNotes, procedure.steps])).not.toMatch(/K rate|K2O|[Ss]preader|0-0-50|[Pp]otassium|deflector|fertilizer-free band|Manatee BMP/);
     });
   });
 
@@ -241,41 +251,62 @@ describeDb('the v13 plan through PostgreSQL', () => {
     }
   });
 
-  // Celsius and Blindside are not labeled for bahiagrass, so v13 has no bahia track (owner 2026-10-06):
-  // an explicit bahia lawn plans nothing and never borrows the St. Augustine program.
+  // One program for every lawn (owner 2026-12-30): a bahia lawn plans what a St. Augustine lawn plans. The Celsius and
+  // Blindside warnings for bahiagrass are pinned in lawn-bahia-warnings.test.js.
+  // The shared program is the st_augustine one: the fixture's staged protocol is filed under it while these run.
+  const ST_AUGUSTINE = { grass_type: 'st_augustine', track_key: 'st_augustine' };
+  const fileStagedUnder = (grass_track) => knex('lawn_protocols').where({ protocol_key: KEY, version: LAWN_V13_VERSION }).update({ grass_track });
   describe.each(PREREQ)('an explicit bahia lawn: completion defaults %s, property history %s', (completion, history) => {
+    beforeAll(() => fileStagedUnder('st_augustine'));
+    afterAll(() => fileStagedUnder('bermuda'));
+
     test.each([
       ['grass_type', { grass_type: 'bahia', track_key: null }], ['track_key', { grass_type: null, track_key: 'bahia' }],
       ['grass_type bahia over track_key st_augustine', { grass_type: 'bahia', track_key: 'st_augustine' }],
       ['track_key bahia over grass_type st_augustine', { grass_type: 'st_augustine', track_key: 'bahia' }],
-    ])('recorded by %s: the bahia block, no products, no amounts', async (_name, turf) => {
+    ])('recorded by %s: the same visit as a St. Augustine lawn', async (_name, turf) => {
       setGates({ v13: 'on', completion, history });
       const result = await plan(await plannedVisit({}, turf));
-      expect(codes(result)).toContain('lawn_v13_bahia_no_program');
-      expect(result.status).toBe('blocked');
-      expect(result.mixCalculator.items).toEqual([]);
-      expect(result.protocol.base).toEqual([]);
-      expect(result.protocol.conditional).toEqual([]);
-      expect(JSON.stringify(result.mixCalculator.items) + JSON.stringify(result.protocol)).not.toMatch(/"amount":\s*[1-9]/);
+      const plain = await plan(await plannedVisit({}, ST_AUGUSTINE));
+      expect(plain.protocol.structured.version).toBe(LAWN_V13_VERSION);
+      expect(codes(result)).toEqual(codes(plain));
+      expect(result.protocol.structured.window).toEqual(plain.protocol.structured.window);
+      const lines = (one) => [...one.mixCalculator.items, ...one.mixCalculator.conditionalOptions].map((item) => [item.product?.name || item.raw, item.amount]);
+      expect(lines(plain).length).toBeGreaterThan(0);
+      expect(lines(result)).toEqual(lines(plain));
     });
 
-    test('a bahia lawn pinned to a protocol assignment reads no protocol window and no products', async () => {
+    test('a bahia lawn pinned to a protocol assignment reads its window', async () => {
       setGates({ v13: 'on', completion, history });
       const pinned = { lawn_protocol_key: KEY, lawn_protocol_version: LAWN_V13_VERSION, lawn_protocol_window_key: 'may_v13' };
       const result = await plan(await plannedVisit(pinned, { grass_type: 'bahia', track_key: 'st_augustine' }));
-      expect(codes(result)).toContain('lawn_v13_bahia_no_program');
-      expect(result.protocol.structured ?? null).toBeNull();
-      expect(result.mixCalculator.items).toEqual([]);
-      expect(result.protocol.base).toEqual([]);
-      // The same assignment on a lawn that has a program is read as before.
-      const fine = await plan(await plannedVisit(pinned));
-      expect(fine.protocol.structured.version).toBe(LAWN_V13_VERSION);
+      const plain = await plan(await plannedVisit(pinned, ST_AUGUSTINE));
+      expect(plain.protocol.structured.version).toBe(LAWN_V13_VERSION);
+      expect(result.protocol.structured.window).toEqual(plain.protocol.structured.window);
+      expect(codes(result)).toEqual(codes(plain));
     });
 
-    test('a mixed lawn still plans from the one program (the any-grass fallback), with no bahia block', async () => {
+    test('a visit pinned to the retired staged bahia rows plans the shared program', async () => {
+      setGates({ v13: 'on', completion, history });
+      const [retired] = await knex('lawn_protocols').insert({ protocol_key: 'fixture_bahia_v13', version: LAWN_V13_VERSION, name: 'Fixture bahia v13', status: 'staged', grass_track: 'bahia', region: 'swfl' }).returning('*');
+      const [window] = await knex('lawn_protocol_windows').insert({ lawn_protocol_id: retired.id, month: 5, window_key: 'may_v13', title: 'retired', visit_type: 'fixture' }).returning('*');
+      try {
+        const pinned = { lawn_protocol_key: 'fixture_bahia_v13', lawn_protocol_version: LAWN_V13_VERSION, lawn_protocol_window_key: 'may_v13' };
+        const result = await plan(await plannedVisit(pinned, { grass_type: 'bahia', track_key: 'bahia' }));
+        const plain = await plan(await plannedVisit({}, ST_AUGUSTINE));
+        // (With completion defaults and history both on, a saved version that is not the one served still asks for the actual work.)
+        expect(result.protocol.structured.window).toEqual(plain.protocol.structured.window);
+        expect(result.protocol.structured.protocolKey).toBe(KEY);
+      } finally {
+        await knex('lawn_protocol_windows').where({ id: window.id }).del();
+        await knex('lawn_protocols').where({ id: retired.id }).del();
+      }
+    });
+
+    test('a mixed lawn still plans from the one program (the any-grass fallback)', async () => {
       setGates({ v13: 'on', completion, history });
       const result = await plan(await plannedVisit({}, { grass_type: 'mixed', track_key: null }));
-      expect(codes(result)).not.toContain('lawn_v13_bahia_no_program');
+      expect(result.protocol.structured.version).toBe(LAWN_V13_VERSION);
     });
   });
 
@@ -318,9 +349,11 @@ describeDb('the v13 plan through PostgreSQL', () => {
       } finally { await knex('municipality_ordinances').where({ id: rule.id }).del(); }
     });
 
-    test('Bahia in the customer record still plans nothing', async () => {
+    test('Bahia in the customer record plans like any lawn', async () => {
       read.mockResolvedValue({ areas: { lawn: { sqft: 18500, source: 'imagery', reviewedAt: null } } });
-      expect(codes(await plan(await unrecordedVisit({ lawn_type: 'Bahia' })))).toContain('lawn_v13_bahia_no_program');
+      const result = await plan(await unrecordedVisit({ lawn_type: 'Bahia' }));
+      expect(codes(result)).not.toContain('missing_protocol_visit');
+      expect(result.mixCalculator.lawnSqft).toBe(18500);
     });
 
     test.each([['no estimate', { areas: { lawn: null } }], ['a failed read', new Error('down')]])('%s: the plan asks for the lawn size', async (_name, answer) => {
@@ -335,12 +368,6 @@ describeDb('the v13 plan through PostgreSQL', () => {
       expect(result.mixCalculator.lawnSqft).toBe(10000);
       expect(read).not.toHaveBeenCalled();
     });
-  });
-
-  test('gate off: an explicit bahia lawn carries no bahia block', async () => {
-    setGates({ v13: 'off' });
-    const result = await plan(await plannedVisit({}, { grass_type: 'bahia', track_key: null }));
-    expect(codes(result)).not.toContain('lawn_v13_bahia_no_program');
   });
 
   test('gate off: a visit pinned to the older version plans exactly as before, with no v13 block', async () => {
@@ -375,9 +402,9 @@ describeDb('the v13 plan through PostgreSQL', () => {
     expect((await plan(visit)).protocol.structured.version).toBe(LAWN_V13_VERSION);
   });
 
-  // Track IDENTITY is separate from live availability: a historical report for an unassigned bahia lawn
-  // keeps its bahia guidance (the old active bahia protocol) across the gate flip, while planning refuses.
-  test('an unassigned bahia report keeps its bahia protocol context with the gate on or off; planning refuses', async () => {
+  // A historical report for an unassigned bahia lawn keeps its bahia guidance (the old active bahia protocol) across the gate
+  // flip, while planning reads the one program.
+  test('an unassigned bahia report keeps its bahia protocol context with the gate on or off; planning reads the one program', async () => {
     const [bahiaProtocol] = await knex('lawn_protocols').insert({ protocol_key: 'fixture_bahia_old', version: OLD_VERSION, name: 'Fixture old bahia', status: 'active', grass_track: 'bahia', region: 'swfl' }).returning('*');
     await knex('lawn_protocol_windows').insert({ lawn_protocol_id: bahiaProtocol.id, month: 5, window_key: 'bahia_5', title: 'bahia_5', visit_type: 'fixture' });
     try {
@@ -388,12 +415,13 @@ describeDb('the v13 plan through PostgreSQL', () => {
         const context = await buildLawnProtocolReportContext(record, knex, new Date('2026-05-12T16:00:00Z'));
         expect({ v13, key: context?.window?.key, track: context?.grassTrack }).toEqual({ v13, key: 'bahia_5', track: 'bahia' });
       }
-      // Planning, gate on: no program for this lawn.
       setGates({ v13: 'on' });
+      await fileStagedUnder('st_augustine');
       const result = await plan(await plannedVisit({}, { grass_type: 'bahia', track_key: null }));
-      expect(codes(result)).toContain('lawn_v13_bahia_no_program');
-      expect(result.mixCalculator.items).toEqual([]);
+      expect(result.protocol.structured.version).toBe(LAWN_V13_VERSION);
+      expect(result.protocol.structured.window.key).not.toBe('bahia_5');
     } finally {
+      await fileStagedUnder('bermuda');
       await knex('lawn_protocol_windows').where({ lawn_protocol_id: bahiaProtocol.id }).del();
       await knex('lawn_protocols').where({ id: bahiaProtocol.id }).del();
     }

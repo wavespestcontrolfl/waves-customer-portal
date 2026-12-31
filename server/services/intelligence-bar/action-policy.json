@@ -2475,6 +2475,14 @@
     "scope": "record",
     "press_with_own_gate": true
   },
+  "add_visit_service": {
+    "module": "add-visit-service-tools.js",
+    "domain": "schedule",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "split_visit": {
     "module": "split-visit-tools.js",
     "domain": "schedule",
@@ -2794,6 +2802,62 @@
     "domain": "tech",
     "kind": "read",
     "role": "technician_or_admin",
+    "approval": null,
+    "scope": "none"
+  },
+  "get_bank_accounts": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
+  "get_mercury_account": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
+  "get_youtube_stats": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
+  "get_local_services_ads_results": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
+  },
+  "get_gmail_reputation": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "none"
+  },
+  "get_indexnow_status": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "broad"
+  },
+  "get_sticker_mule_orders": {
+    "module": "outside-account-tools.js",
+    "domain": "outside-accounts",
+    "kind": "read",
+    "role": "admin",
     "approval": null,
     "scope": "none"
   }

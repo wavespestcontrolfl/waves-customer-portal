@@ -20,6 +20,7 @@ let withdrawDefaults;
 let catalog;
 let optionalOptions;
 let planWarnings;
+let visitGrass;
 let delayFlags;
 let flagResolvers;
 let reentryDefaultsFromEvidence;
@@ -45,6 +46,7 @@ beforeEach(async () => {
   catalog = products;
   optionalOptions = [];
   planWarnings = [];
+  visitGrass = null;
   localStorage.clear();
   localStorage.setItem('waves_admin_token', 'test-token');
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
@@ -63,6 +65,7 @@ beforeEach(async () => {
     if (url.includes('turf-profile')) data = { profile: { lawn_sqft: 5000 } };
     if (url.includes('lawn-assessment/service')) data = { assessment: { id: 'assessment-current', confirmed_by_tech: true, turf_density: 82, weed_suppression: 85, color_health: 85, stress_damage: 80 } };
     if (url.includes('lawn-assessment/history')) data = { history };
+    if (url.includes('/default-products')) data = { grassType: visitGrass };
     if (url.includes('treatment-plans')) {
       const body = options.body ? JSON.parse(options.body) : {};
       const sqft = Object.hasOwn(body, 'lawnSqft') ? body.lawnSqft : 5000;
@@ -515,7 +518,7 @@ it.each(['after generation', 'during generation', 'with a recorded measurement']
   }
   await waitFor(() => expect(screen.getByPlaceholderText('Linear ft').value).toBe(measured ? '100' : '240'));
   await waitFor(() => expect(notes.value).toBe(measured ? report : originalNotes));
-  if (!measured) expect(screen.getByText(/the draft\s+was cleared/)).toBeTruthy();
+  if (!measured) expect(screen.getByText(/The draft\s+was cleared/)).toBeTruthy();
 }, 15000);
 
 it('prefills the engine mix and submits inspection actions once, with no finding box, with edited quantities', async () => {
@@ -646,7 +649,7 @@ it.each([
     selectedProtocolActionLabels: ['Earlier palm fertilizer'],
   });
   await restoreAndSubmit(visit, 'May palm fertilizer');
-  expect(screen.getByText(/the draft\s+was cleared/)).toBeTruthy();
+  expect(screen.getByText(/The draft\s+was cleared/)).toBeTruthy();
   expect(screen.queryByText(/Earlier palm fertilizer/)).toBeNull();
   const body = await submittedBody();
   expect(body.protocolActionsCompleted).toEqual([]);
@@ -687,7 +690,7 @@ it('a tree & shrub draft restored before its list arrives is reconciled once the
   render(<CompletionPanel service={visit} products={[]} onClose={() => {}} onSubmit={submit} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
   releaseList();
-  await screen.findByText(/the draft\s+was cleared/);
+  await screen.findByText(/The draft\s+was cleared/);
   const body = await submittedBody();
   expect(body.protocolActionsCompleted).toEqual([]);
   expect(body.technicianNotes).toBe('Checked the side-yard palms.');
@@ -704,7 +707,7 @@ it('a palm injection action its "Any" list doesn\'t offer is kept with its repor
   releaseList();
   await screen.findByRole('option', { name: /Injected palm trunk/ });
   const body = await submittedBody();
-  expect(screen.queryByText(/the draft\s+was cleared/)).toBeNull();
+  expect(screen.queryByText(/The draft\s+was cleared/)).toBeNull();
   expect(body.protocolActionsCompleted).toEqual(['Checked trunk ports']);
   expect(body.technicianNotes).toBe(report);
 });
@@ -1571,6 +1574,16 @@ it('with the appointment plan in use, the plan\'s bermuda warnings show beside t
   expect(screen.queryByText(/unrelated plan warning/)).toBeNull();
   // The actions list is not fetched on this path: the line came from the plan.
   expect(fetch.mock.calls.some(([url]) => /completion-actions/.test(url))).toBe(false);
+});
+
+// The visit's own lawn comes with its default products; never from the older text on the customer.
+it.each([['bahia', 'St. Augustine', 1], ['st_augustine', 'Bahia', 0]])('with the appointment plan in use, a lawn recorded as %s (customer text %s) says so beside Celsius: %s', async (grassType, lawnType, times) => {
+  enableDefaults();
+  catalog = [{ ...products[0], name: 'Celsius WG', category: 'herbicide' }, secondProduct];
+  visitGrass = grassType;
+  render(<CompletionPanel service={{ ...service, lawnType }} products={catalog} onClose={() => {}} onSubmit={submit} />);
+  await waitFor(() => expect(totals()).toHaveLength(2));
+  expect(screen.queryAllByText('Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.')).toHaveLength(times);
 });
 
 it('no warnings, no warning lines beside the Additional work selector', async () => {

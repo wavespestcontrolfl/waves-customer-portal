@@ -11,7 +11,9 @@ const NOT_NEEDED = ['customer_declined', 'settled', 'duplicate', 'wrong_number']
 
 const refuse = (message) => { throw Object.assign(new Error(message), { status: 400 }); };
 
-function readMove({ due_at: dueAt, customer_told: told }, kind, now) {
+function readMove({ due_at: dueAt, customer_told: told, description }, kind, now) {
+  // The office may move a promise only the owner may reword (promise-owner-only.js).
+  if (description != null) refuse('Moving a promise changes only its date');
   // Its own worker sends a promised reschedule link, and leaves alone one a person edited: moving it would stop the link.
   if (kind === 'send_reschedule_link') refuse('A reschedule link is sent by itself and cannot be moved');
   // A time with no offset is Eastern, as everywhere else on the ledger (parseDueAt).

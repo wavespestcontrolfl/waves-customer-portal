@@ -8,10 +8,10 @@ const AUTO_ACTION_LABELS = {
 };
 
 const UNLOGGED_INVOICE_REVIEW_LABELS = {
-  "invoice_detected:unauthenticated": "Invoice — check sender, not logged",
-  "invoice_detected:amount_mismatch": "Invoice — amount mismatch, not logged",
-  "invoice_detected:possible_duplicate": "Invoice — possible duplicate, not logged",
-  "invoice_detected:closed_period": "Invoice — closed period, not logged",
+  "invoice_detected:unauthenticated": "Invoice: check sender, not logged",
+  "invoice_detected:amount_mismatch": "Invoice: amount mismatch, not logged",
+  "invoice_detected:possible_duplicate": "Invoice: possible duplicate, not logged",
+  "invoice_detected:closed_period": "Invoice: closed period, not logged",
 };
 
 function newsletterActionNote(action) {
@@ -23,7 +23,7 @@ function newsletterActionNote(action) {
   }
   if (action === "newsletter_kept") return { text: "Kept in inbox", needsReview: false };
   if (action === "operational_sender_skipped" || action.startsWith("newsletter_skipped_known_")) {
-    return { text: "Known sender — kept", needsReview: false };
+    return { text: "Known sender, kept", needsReview: false };
   }
   if (action === "newsletter_archived") return { text: "Archived", needsReview: false };
   if (action.startsWith("newsletter_unsub")) return { text: "Unsubscribed", needsReview: false };
@@ -31,15 +31,15 @@ function newsletterActionNote(action) {
 }
 
 function spamActionNote(action) {
-  if (action === "spam_quarantined") return { text: "Spam Hold — trashes 8 PM", needsReview: true };
+  if (action === "spam_quarantined") return { text: "Spam Hold: trashes 8 PM", needsReview: true };
   if (action === "spam_quarantine_failed" || action === "spam_quarantine_ambiguous") {
-    return { text: "Spam Hold failed — check", needsReview: true };
+    return { text: "Spam Hold failed: check", needsReview: true };
   }
-  if (action === "spam_low_confidence_kept") return { text: "Low spam score — kept", needsReview: false };
-  if (action === "spam_skipped_outbound_thread") return { text: "Active thread — kept", needsReview: false };
-  if (action === "spam_skipped_transactional") return { text: "Account/listing mail — kept", needsReview: false };
+  if (action === "spam_low_confidence_kept") return { text: "Low spam score, kept", needsReview: false };
+  if (action === "spam_skipped_outbound_thread") return { text: "Active thread, kept", needsReview: false };
+  if (action === "spam_skipped_transactional") return { text: "Account/listing mail, kept", needsReview: false };
   if (action === "operational_sender_skipped" || action.startsWith("spam_skipped_known_")) {
-    return { text: "Known sender — kept", needsReview: false };
+    return { text: "Known sender, kept", needsReview: false };
   }
   if (action.startsWith("quarantine_restored") || action === "restored_false_positive_spam") {
     return { text: "Restored to inbox", needsReview: false };
@@ -50,7 +50,7 @@ function spamActionNote(action) {
 const REGULATORY_ACTION_NOTES = {
   regulatory_alerted: { text: "Owner alerted", needsReview: false },
   regulatory_alert_pending: { text: "Alert retrying", needsReview: true },
-  regulatory_alert_stale_skipped: { text: "Older than 14d — no alert", needsReview: false },
+  regulatory_alert_stale_skipped: { text: "Older than 14d, no alert", needsReview: false },
   regulatory_digest_only: { text: "Weekly gov summary", needsReview: false },
 };
 
@@ -77,7 +77,7 @@ export function autoActionNote(email) {
     const reviewText = UNLOGGED_INVOICE_REVIEW_LABELS[action];
     return reviewText
       ? { text: reviewText, needsReview: true }
-      : { text: "Invoice — not logged", needsReview: false };
+      : { text: "Invoice: not logged", needsReview: false };
   }
   return { text: label, needsReview: false };
 }

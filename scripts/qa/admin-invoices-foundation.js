@@ -306,7 +306,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await invoiceRoute(page,server,paid.id);
   await page.getByRole('button',{name:'Send receipt',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'Send receipt',exact:true});
-  await dialog.getByRole('checkbox',{name:/^SMS/}).uncheck();
+  await dialog.getByRole('switch',{name:'Text',exact:true}).uncheck();
   await dialog.getByLabel('Note in the email (optional)').fill('Retain receipt memo.');
   submit=dialog.getByRole('button',{name:'Send receipt',exact:true});key=`POST /api/admin/invoices/${paid.id}/send-receipt`;
   await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Note in the email (optional)').inputValue(),'Retain receipt memo.');

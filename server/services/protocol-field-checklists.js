@@ -5,14 +5,6 @@ const treatment = 'For applications, follow the booked treatment and approved pr
 const checklist = (category, scope, steps, closeout) => ({ category, scope, steps, closeout });
 
 const guides = {
-  plugging: checklist('lawn_care', 'Confirm plug spacing and area on the quote.',
-    ['Walk bare and thin patches. Check access.',
-      'Install plugs at the agreed spacing and water them in.'],
-    'Record spacing, areas planted and any changes.'),
-  lawn_soil_test: checklist('lawn_care', 'Collect one sample for the UF/IFAS soil lab.',
-    ['Collect 10 to 15 cores from the top 4 inches across the lawn.',
-      'Combine the cores. Bag 1 pint and label it for the standard test (SL136).'],
-    'Photograph the labeled bag. Note turf concerns and return the sample to the office.'),
   mosquito_misting_system: checklist('mosquito', 'Design consultation only. Do not install, refill, or apply products.',
     ['Walk the property. Sketch the cabinet, tubing runs and nozzle locations.',
       'Check power, water, access and HOA requirements. Mark areas to avoid.'],

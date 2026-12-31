@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
-// A technician's own estimates (owner 2026-12-26). The office has every estimate on the Quotes page.
+// A technician's estimates (owner 2026-12-30): every one of a customer on their route, and the ones they made. The office has
+// every estimate on the Quotes page.
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileText } from 'lucide-react';
@@ -11,10 +12,10 @@ import { formatETDate } from '../../lib/timezone';
 const money = (value) => value.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: Number.isInteger(value) ? 0 : 2 });
 const STATUS = { sending: 'Sending', viewed: 'Viewed', declined: 'Declined', expired: 'Expired', send_failed: 'Not sent' };
 
-const priceOf = ({ monthlyTotal, oneTimeTotal }) => [monthlyTotal && `${money(monthlyTotal)} a month`, oneTimeTotal && `${money(oneTimeTotal)} one time`]
+export const priceOf = ({ monthlyTotal, oneTimeTotal, oneTimeInstead }) => [monthlyTotal && `${money(monthlyTotal)} a month${oneTimeInstead ? ', or one time' : ''}`, oneTimeTotal && `${money(oneTimeTotal)} one time`]
   .filter(Boolean).join(' + ');
 
-function stateOf({ status, createdAt, sentAt, acceptedAt }) {
+export function stateOf({ status, createdAt, sentAt, acceptedAt }) {
   const on = (at) => formatETDate(at, { month: 'short', day: 'numeric' });
   if (acceptedAt || status === 'accepted') return acceptedAt ? `Accepted ${on(acceptedAt)}` : 'Accepted';
   if (STATUS[status]) return STATUS[status];

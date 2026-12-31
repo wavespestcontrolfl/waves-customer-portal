@@ -11,6 +11,7 @@ import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import usePortalRead, { PortalReadProvider, READ_TIMEOUT_MS, usePortalRefresh } from '../hooks/usePortalRead';
 import { homeIdentityKey, readHomeReads } from '../lib/homeSnapshot';
 import ProgressSliderCard from '../components/lawn/ProgressSliderCard';
+import { GoldSwitch } from '../components/portal/GoldSwitch';
 import PropertySelectionRevalidator from '../components/portal/PropertySelectionRevalidator';
 import { OfflineCard, PortalRefreshArea, SavedPortalRead } from '../components/portal/PortalRefresh';
 import { formatAddress } from '../utils/format-address';
@@ -2469,7 +2470,7 @@ function WavesLogoTile({ compact }) {
       background: B.wavesBlue, border: '1px solid rgba(4,57,94,0.22)', overflow: 'hidden',
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     }}>
-      <img src="/waves-logo.png" alt="" style={{ width: '84%', height: '84%', objectFit: 'contain', display: 'block' }} />
+      <img src="/waves-logo-small.png" alt="" style={{ width: '84%', height: '84%', objectFit: 'contain', display: 'block' }} />
     </span>
   );
 }
@@ -2597,7 +2598,7 @@ function SavedHomeView({ customer, entry, identity, property }) {
           padding: '12px 16px', paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))',
           display: 'flex', alignItems: 'center', gap: 10,
         }}>
-          <img src="/waves-logo.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
+          <img src="/waves-logo-small.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 16, fontWeight: 700, color: PORTAL_SHELL.text, lineHeight: 1.2 }}>Waves</div>
             <div role="status" data-testid="portal-updating" style={{ fontSize: 14, color: PORTAL_SHELL.muted, lineHeight: 1.3 }}>Updating…</div>
@@ -4054,44 +4055,6 @@ const CHANNEL_OPTIONS = [
 const PROPERTY_OWNED_PREF_KEYS = ['appointmentConfirmation', 'serviceReminder72h', 'serviceReminder24h', 'techEnRoute', 'techArrived'];
 const APP_CHANNEL_KEYS = ['appointmentConfirmationChannel', 'serviceReminder72hChannel', 'serviceReminder24hChannel', 'enRouteChannel', 'techArrivedChannel', 'serviceCompleteChannel', 'paymentConfirmationChannel', 'invoiceChannel', 'paymentIssueChannel', 'requestChannel'];
 const APP_OPTION = { value: 'push', label: 'App' };
-
-// Gold on/off switch — the ONE toggle idiom for customer notification rows
-// (owner 2026-08-28: keep the gold on/off look; 2026-09-06: switches, never
-// pill buttons). 44x44 hit target around the 44x24 track. `locked` renders
-// the always-on state without a handler.
-function GoldSwitch({ on, onChange, label, disabled = false, locked = false }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      disabled={disabled || locked}
-      onClick={locked ? undefined : onChange}
-      style={{
-        width: 44, height: 44, border: 'none', padding: 0,
-        background: 'transparent',
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        cursor: locked ? 'default' : disabled ? 'wait' : 'pointer',
-        opacity: locked ? 0.85 : disabled ? 0.6 : 1,
-        flexShrink: 0,
-      }}
-    >
-      <span aria-hidden="true" style={{
-        width: 44, height: 24, borderRadius: 12, flexShrink: 0,
-        // Gold = on, pale gold = off (owner 2026-08-28)
-        background: on ? B.yellow : `${B.yellow}55`,
-        position: 'relative', display: 'inline-block', transition: 'background 0.3s',
-      }}>
-        <span style={{
-          position: 'absolute', top: 2, width: 20, height: 20,
-          borderRadius: '50%', background: '#fff', boxShadow: '0 1px 4px rgba(0,0,0,0.2)',
-          left: on ? 22 : 2, transition: 'left 0.3s',
-        }} />
-      </span>
-    </button>
-  );
-}
 
 function NotificationLabelDisclosure({ label, description }) {
   const [open, setOpen] = useState(false);
@@ -7718,8 +7681,8 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
                     : 'Off. Your credit stays on your account until you turn this on.'}
                 </div>
               </div>
-              <ToggleSwitch
-                checked={autoApplyCredit}
+              <GoldSwitch
+                on={autoApplyCredit}
                 disabled={autoApplyCreditBusy}
                 onChange={handleAutoApplyCreditToggle}
                 label="Apply my account credit to invoices automatically"
@@ -8230,47 +8193,6 @@ function NumberStepper({ value, onChange, min = 0, max = 99, label = 'Value' }) 
   );
 }
 
-function ToggleSwitch({ checked, onChange, disabled, label }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={!!checked}
-      aria-label={label}
-      data-glass-pill=""
-      onClick={onChange}
-      disabled={disabled}
-      style={{
-        width: 50,
-        height: 44,
-        borderRadius: 999,
-        border: 'none',
-        cursor: disabled ? 'wait' : 'pointer',
-        background: 'transparent',
-        position: 'relative',
-        flexShrink: 0,
-        opacity: disabled ? 0.7 : 1,
-      }}
-    >
-      {/* Preserve the 30px gold track inside a full-height touch target. */}
-      <span aria-hidden="true" style={{ position: 'absolute', inset: '7px 0', borderRadius: 999,
-        background: checked ? B.yellow : `${B.yellow}55`, transition: 'background 0.18s ease' }}>
-      <span style={{
-        position: 'absolute',
-        top: 4,
-        left: checked ? 24 : 4,
-        width: 22,
-        height: 22,
-        borderRadius: 999,
-        background: '#fff',
-        boxShadow: '0 1px 3px rgba(15,23,42,0.22)',
-        transition: 'left 0.18s ease',
-      }} />
-      </span>
-    </button>
-  );
-}
-
 // Service preferences — customer can opt out of interior spraying or
 // exterior eave sweep for their pest control visits. Reads/writes
 // /api/service-preferences; the PUT pings the admin notification bus
@@ -8384,8 +8306,8 @@ function ServicePrefsSection() {
                 <div style={{ fontSize: 14, color: '#475569', marginTop: 2, lineHeight: 1.45 }}>{desc}</div>
               </div>
             </div>
-            <ToggleSwitch
-              checked={on}
+            <GoldSwitch
+              on={on}
               onChange={() => { if (!locked) toggle(r.key); }}
               disabled={busy === r.key || locked}
               label={`${r.title} ${on ? 'enabled' : 'disabled'}${locked ? ' (set by your plan)' : ''}`}
@@ -9471,7 +9393,7 @@ function PropertyTab({
           </div>
           <IfAnswered value={loadedPrefs.rainSensor}><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '10px 12px', border: '1px solid #E7E2D7', borderRadius: 8, background: subtle }}>
             <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Rain sensor</div>
-            <ToggleSwitch checked={!!prefs.rainSensor} onChange={() => updateField('rainSensor', !prefs.rainSensor)} label="Rain sensor installed" />
+            <GoldSwitch on={!!prefs.rainSensor} onChange={() => updateField('rainSensor', !prefs.rainSensor)} label="Rain sensor installed" />
           </div></IfAnswered>
         </div>
         <div style={{ marginTop: 16 }}>
@@ -16710,7 +16632,7 @@ function ChatWidget({ customer, onClose, initialQuestion, onNavigate }) {
           background: 'rgba(255,255,255,0.96)',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <img src="/waves-logo.png" alt="Waves" style={{ height: 40, width: 'auto', display: 'block', flexShrink: 0 }} />
+            <img src="/waves-logo-small.png" alt="Waves" style={{ height: 40, width: 'auto', display: 'block', flexShrink: 0 }} />
             <div>
               <div style={{ fontSize: 15, fontWeight: 700, color: PORTAL_SHELL.text }}>Waves Assistant</div>
               <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, marginTop: 2 }}>Usually replies instantly</div>
@@ -17367,7 +17289,7 @@ export default function PortalPage() {
         position: 'sticky', top: 0, zIndex: 100,
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0 }}>
-          <img src="/waves-logo.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
+          <img src="/waves-logo-small.png" alt="" style={{ height: 34, width: 'auto', display: 'block', flexShrink: 0 }} />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 16, fontWeight: 700, color: PORTAL_SHELL.text, lineHeight: 1.2, overflowWrap: 'anywhere' }}>Waves</div>
           </div>

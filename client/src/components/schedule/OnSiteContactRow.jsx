@@ -81,7 +81,7 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, nameButt
 
       {optedOut && (
         <div role="status" className="text-14 font-medium text-alert-fg mt-1.5">
-          Opted out of texts — call only
+          Opted out of texts. Call only
         </div>
       )}
 
@@ -206,7 +206,7 @@ export function VisitBriefOnSiteCard({ service, services }) {
             {entry.contact.roleLabel ? <span style={{ fontWeight: 400, color: TECH_CARD.muted }}> · {entry.contact.roleLabel}</span> : null}
           </div>
           {showServiceLabel && entry.serviceLabels.length > 0 && (
-            <div style={{ fontSize: 12, color: TECH_CARD.muted }}>{entry.serviceLabels.join(', ')}</div>
+            <div style={{ fontSize: 14, color: TECH_CARD.muted }}>{entry.serviceLabels.join(', ')}</div>
           )}
         </div>
       ))}

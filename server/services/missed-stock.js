@@ -7,7 +7,7 @@
  * includes the use, by the same rule the deduction itself follows (inventory-count-guard.js). Reads only.
  */
 const db = require('../models/db');
-const { latestCount, usedBeforeCount } = require('./inventory-count-guard');
+const { recentCounts, countFor, usedBeforeCount } = require('./inventory-count-guard');
 const { addETDays, etCalendarDayOf, etDateString } = require('../utils/datetime-et');
 
 const DAYS = 30;
@@ -33,7 +33,7 @@ function missedLines(conn, since) {
     .whereRaw("line.deduction->>'status' = ANY(?)", [MISSED])
     .orderBy([{ column: 'sr.service_date', order: 'desc' }, { column: 'sr.id' }])
     .select('sr.id as record_id', 'sr.service_date', 'sr.started_at', 'sr.service_type', 'c.first_name', 'c.last_name',
-      'ss.arrived_at', 'ss.check_in_time', 'ss.actual_start_time', 'ss.scheduled_date',
+      'ss.arrived_at', 'ss.check_in_time', 'ss.actual_start_time', 'ss.scheduled_date', 'ss.technician_id',
       'p.id as product_id', 'p.name as product_name', 'p.inventory_unit', 'line.deduction');
 }
 
@@ -50,9 +50,9 @@ const visitOf = (row) => ({
 async function listMissedStock({ conn = db, now = new Date() } = {}) {
   const missed = await missedLines(conn, etDateString(addETDays(now, -DAYS)));
   const productIds = [...new Set(missed.map((row) => row.product_id))];
-  const counts = new Map(await Promise.all(productIds.map(async (id) => [id, await latestCount(conn, id)])));
+  const counts = new Map(await Promise.all(productIds.map(async (id) => [id, await recentCounts(conn, id)])));
   // Capped only after counted visits are out, so they never hide an older miss that is still open.
-  const open = missed.filter((row) => !usedBeforeCount({ scheduledService: row, serviceRecord: row }, counts.get(row.product_id)));
+  const open = missed.filter((row) => !usedBeforeCount({ scheduledService: row, serviceRecord: row }, countFor(counts.get(row.product_id), row.technician_id)));
   const products = new Map();
   for (const row of open.slice(0, LINE_LIMIT)) {
     if (!products.has(row.product_id)) {

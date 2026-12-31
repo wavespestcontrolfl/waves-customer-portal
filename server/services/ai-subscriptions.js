@@ -57,6 +57,7 @@ function chargeOf(row) {
     // The bank's line for this receipt was matched to it, so it was never booked on its own.
     linked: emailed && Boolean(row.bank_words),
     label: row.plan || row.account ? { plan: row.plan, account: row.account } : null,
+    removedOn: row.removed_on,
   };
 }
 
@@ -66,7 +67,7 @@ async function readCharges(conn) {
     .where('e.amount', '>', 0)
     .whereRaw("concat_ws(' ', b.description, e.description, e.vendor_name) ~* ?", ['anthropic|claude|openai|chatgpt|google ?\\*? ?one'])
     .orderBy('e.expense_date').orderBy('e.created_at').orderBy('e.id')
-    .select('e.id', 'e.description', 'e.vendor_name', 'e.amount', 'e.payment_method', 'e.notes', conn.raw("to_char(e.expense_date, 'YYYY-MM-DD') as day"), 'l.plan', 'l.account', 'b.description as bank_words', 'b.account_label as bank_account');
+    .select('e.id', 'e.description', 'e.vendor_name', 'e.amount', 'e.payment_method', 'e.notes', conn.raw("to_char(e.expense_date, 'YYYY-MM-DD') as day"), 'l.plan', 'l.account', conn.raw("to_char(l.removed_on, 'YYYY-MM-DD') as removed_on"), 'b.description as bank_words', 'b.account_label as bank_account');
   return withBankedKinds(rows.map(chargeOf).filter((c) => c.kind));
 }
 
@@ -87,7 +88,7 @@ function withoutDoubles(charges) {
     const twin = !charge.linked && kept.find((k) => !k.linked && k.ids.length === 1 && k.emailed !== charge.emailed && k.kind.name === charge.kind.name
       && k.amount === charge.amount && diffDateOnlyDays(k.day, charge.day) <= SAME_CHARGE_DAYS && (k.emailed || k.day === charge.day));
     if (!twin) kept.push({ ...charge });
-    else Object.assign(twin, { ids: [...twin.ids, ...charge.ids], card: twin.card || charge.card, payer: twin.payer || charge.payer, label: charge.label || twin.label });
+    else Object.assign(twin, { ids: [...twin.ids, ...charge.ids], card: twin.card || charge.card, payer: twin.payer || charge.payer, label: charge.label || twin.label, removedOn: charge.removedOn || twin.removedOn });
   }
   return kept;
 }
@@ -176,6 +177,9 @@ const PRODUCTS = { anthropic: 'Claude', openai: 'ChatGPT', gemini: 'Google One' 
 
 const lastDay = (sub) => sub.charges.at(-1).day;
 
+// He took it off the list and it was not charged since. A credit he saves for it shows it again.
+const removed = (sub) => !sub.credit && sub.charges.some((c) => c.removedOn && c.removedOn >= lastDay(sub));
+
 const priceOf = (sub) => sub.charges.at(-1).amount;
 
 // How many days apart a subscription and a credit renew, or null when it is not the credit's plan: another price, another day,
@@ -241,7 +245,7 @@ function subscriptionRow(sub, today) {
   const all = [...before, ...charges].sort((a, b) => a.day.localeCompare(b.day));
   return {
     // Without a charge there is only the saved credit to open.
-    id: last ? last.ids[0] : credit.id, creditOnly: !last, company, name: PRODUCTS[company], ...facts,
+    id: last ? last.ids[0] : credit.id, creditOnly: !last, hasCredit: Boolean(credit), company, name: PRODUCTS[company], ...facts,
     account: labelOf(sub)?.account || credit?.account || null, state: stateOf(facts.due, today), last: last ? last.day : credit.notedOn,
     charges: all.slice(-4).reverse().map(({ day, amount, card }) => ({ day, amount, card })),
   };
@@ -274,12 +278,13 @@ async function list({ now = new Date(), conn = db } = {}) {
   const [read, api, credits] = await Promise.all([readCharges(conn), apiCost(conn, now), AiCredits.list({ conn })]);
   const charges = withoutDoubles(read);
   const subs = onePerAccount(subscriptionsOf(charges.filter((c) => c.kind.plan)));
-  const rows = withCredits(subs, credits).map((sub) => subscriptionRow(sub, today))
+  const rows = withCredits(subs, credits).filter((sub) => !removed(sub)).map((sub) => subscriptionRow(sub, today))
     .sort((a, b) => a.name.localeCompare(b.name) || a.due.localeCompare(b.due));
   return {
     subscriptions: rows.filter((r) => r.state !== 'stopped'),
     stopped: rows.filter((r) => r.state === 'stopped' && diffDateOnlyDays(r.due, today) <= GONE_DAYS),
-    credits: credits.map((c) => ({ ...c, over: Boolean(c.expiresOn) && c.expiresOn < today })),
+    // The most credit first (owner 2026-12-30). One past its day has no amount to show, so it goes last.
+    credits: credits.map((c) => ({ ...c, over: Boolean(c.expiresOn) && c.expiresOn < today })).sort((a, b) => a.over - b.over || b.left - a.left),
     other: otherRows(charges, today),
     api,
   };
@@ -292,22 +297,38 @@ async function subsNow(conn) {
 
 const allCharges = (sub) => [...sub.charges, ...(sub.before || [])];
 
+async function withCharge(id, conn) {
+  const sub = (await subsNow(conn)).find((s) => allCharges(s).some((c) => c.ids.includes(id)));
+  if (!sub) throw wrong('That subscription is not in the books anymore.', 404);
+  return sub;
+}
+
 /** Name a subscription's plan and account. Kept on every charge it has, so a charge taken out of the books does not lose it. */
 async function label(id, body = {}, { now = new Date(), conn = db } = {}) {
   const plan = textOrNull(body?.plan, 60, 'Plan');
   const account = textOrNull(body?.account, 120, 'Account');
-  const sub = (await subsNow(conn)).find((s) => allCharges(s).some((c) => c.ids.includes(id)));
-  if (!sub) throw wrong('That subscription is not in the books anymore.', 404);
-  const rowsOf = (list, planFor) => list.flatMap((c) => c.ids.map((expense_id) => ({ expense_id, plan: planFor(c), account, updated_at: now })));
+  const sub = await withCharge(id, conn);
+  const rowsOf = (list, planFor) => list.flatMap((c) => c.ids.map((expense_id) => ({ expense_id, plan: planFor(c), account, removed_on: null, updated_at: now })));
   // A plan it replaced moves to the new account with it and keeps its own name.
   const rows = [...rowsOf(sub.charges, () => plan), ...rowsOf(sub.before || [], (c) => c.label?.plan || null)];
   await conn.transaction(async (trx) => {
-    await trx('ai_subscription_labels').insert(rows).onConflict('expense_id').merge(['plan', 'account', 'updated_at']);
-    await trx('ai_subscription_labels').whereNull('plan').whereNull('account').del();
+    await trx('ai_subscription_labels').insert(rows).onConflict('expense_id').merge(['plan', 'account', 'removed_on', 'updated_at']);
+    await trx('ai_subscription_labels').whereNull('plan').whereNull('account').whereNull('removed_on').del();
     // The list reads the name from the credit until the next charge, so the two change together.
     if (sub.credit) await AiCredits.rename(sub.credit, { plan, account }, { now, conn: trx });
   });
   return { saved: true };
+}
+
+/** Take a subscription he cancelled off the list, with the credit that came with it. The charges stay in the books. */
+async function remove(id, { now = new Date(), conn = db } = {}) {
+  const sub = await withCharge(id, conn);
+  const rows = allCharges(sub).flatMap((c) => c.ids.map((expense_id) => ({ expense_id, removed_on: etDateString(now), updated_at: now })));
+  await conn.transaction(async (trx) => {
+    await trx('ai_subscription_labels').insert(rows).onConflict('expense_id').merge(['removed_on', 'updated_at']);
+    if (sub.credit) await AiCredits.remove(sub.credit.id, { conn: trx });
+  });
+  return { removed: true };
 }
 
 /** Save a credit he changed. Its plan's charges follow it to a new account, or the plan would show once for each of the two. */
@@ -334,4 +355,4 @@ async function changeCredit(id, body, { now = new Date(), conn = db } = {}) {
   });
 }
 
-module.exports = { changeCredit, label, list };
+module.exports = { changeCredit, label, list, remove };

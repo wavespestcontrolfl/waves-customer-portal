@@ -99,7 +99,7 @@ function SendReportResult({ result, to }) {
             ? outcome.error
             : outcome.blocked
               ? `${noun} did not go out. ${outcome.error}`
-              : `${noun} did not go out (${outcome.error || "send failed"}) — the link below still works, copy and share it manually.`;
+              : `${noun} did not go out (${outcome.error || "send failed"}). The link below still works, copy and share it manually.`;
         return <div key={channel} className="text-[14px] text-zinc-900">{line}</div>;
       })}
       <div className="flex gap-2 items-center">
@@ -300,7 +300,7 @@ function LawnTechView({ contract }) {
       <>
         <SodRow sod={contract?.new_sod} />
         <div className="text-[14px] text-zinc-500">
-          {contract?.cards ? "Everything found is on the photo cards in the report." : "No defensible findings — the report released in minimal mode."}
+          {contract?.cards ? "Everything found is on the photo cards in the report." : "No defensible findings. The report released in minimal mode."}
         </div>
       </>
     );
@@ -628,7 +628,7 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
         <div className="flex flex-col gap-3 min-w-0">
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="min-w-0">
-              <div className="text-[16px] font-semibold text-zinc-900">{TYPE_LABELS[type] || "Assessment"}{contactName ? ` — ${contactName}` : ""}</div>
+              <div className="text-[16px] font-semibold text-zinc-900">{TYPE_LABELS[type] || "Assessment"}{contactName ? `, ${contactName}` : ""}</div>
               {assessment ? (
                 <div className="flex items-center gap-2 mt-1 flex-wrap">
                   <Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge>

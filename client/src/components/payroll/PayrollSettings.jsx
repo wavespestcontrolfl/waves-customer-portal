@@ -3,11 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActionFeedback } from '../ui/ActionFeedback';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { Checkbox } from '../ui/Checkbox';
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui/Dialog';
 import { Field } from '../ui/Field';
+import { SwitchRow } from '../ui/FormParts';
 import { Input } from '../ui/Input';
-import { Radio } from '../ui/Radio';
 import { Select } from '../ui/Select';
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table';
 import { Textarea } from '../ui/Textarea';
@@ -70,7 +69,8 @@ export function W4Dialog({ technician, onClose, onSaved }) {
   const [form, setForm] = useState(blankForm);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const set = key => event => setForm(prev => ({ ...prev, [key]: event.target.type === 'checkbox' ? event.target.checked : event.target.value }));
+  const set = key => event => setForm(prev => ({ ...prev, [key]: event.target.value }));
+  const turn = key => on => setForm(prev => ({ ...prev, [key]: on }));
 
   async function submit(event) {
     event.preventDefault();
@@ -120,12 +120,12 @@ export function W4Dialog({ technician, onClose, onSaved }) {
             {FILING_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </Select>
         </Field>
-        <div className="sm:col-span-2"><Checkbox id="w4-step2" label="Step 2(c) box checked" checked={form.step2Checkbox} onChange={set('step2Checkbox')} /></div>
+        <div className="sm:col-span-2"><SwitchRow label="Step 2(c) box checked" checked={form.step2Checkbox} onChange={turn('step2Checkbox')} /></div>
         {money('step3Amount', 'Step 3 total credits ($)')}
         {money('step4aOtherIncome', 'Step 4(a) other income ($)')}
         {money('step4bDeductions', 'Step 4(b) deductions ($)')}
         {money('step4cExtraWithholding', 'Step 4(c) extra withholding per pay period ($)')}
-        <div className="sm:col-span-2"><Checkbox id="w4-exempt" label="Exempt" checked={form.exempt} onChange={set('exempt')} /></div>
+        <div className="sm:col-span-2"><SwitchRow label="Exempt" checked={form.exempt} onChange={turn('exempt')} /></div>
         <Field label="Date the employee signed" required>
           <Input type="date" max={etDateString(new Date())} value={form.signedOn} onChange={set('signedOn')} />
         </Field>
@@ -173,10 +173,10 @@ export function PayMethodDialog({ technician, onClose, onSaved }) {
         <p className="mt-1 text-ui-caption text-ink-secondary">Bank account numbers stay off the portal.</p>
       </DialogHeader>
       <DialogBody className="grid gap-4">
-        <fieldset className="grid gap-2 border-0 p-0">
+        <fieldset className="border-0 p-0">
           <legend className="ui-label mb-1">How this employee is paid</legend>
-          <Radio id="pay-method-check" name="pay-method" label="Paper check" checked={payMethod === 'check'} onChange={() => setPayMethod('check')} />
-          <Radio id="pay-method-bank" name="pay-method" label="Bank transfer" checked={payMethod === 'bank_transfer'} onChange={() => setPayMethod('bank_transfer')} />
+          <SwitchRow label="Paper check" checked={payMethod === 'check'} onChange={() => setPayMethod('check')} />
+          <SwitchRow label="Bank transfer" checked={payMethod === 'bank_transfer'} onChange={() => setPayMethod('bank_transfer')} />
         </fieldset>
         {payMethod === 'bank_transfer' && (
           <Field label="Written OK received on" required help="Florida law needs the employee's written OK before pay goes to a bank. Keep that paper.">

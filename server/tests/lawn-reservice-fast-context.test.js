@@ -404,6 +404,16 @@ describe('methods, areas and lawn size', () => {
     ]);
   });
 
+  test('square feet the last visit worked out do not start this one as if they were measured', async () => {
+    const [record] = lawnRecord;
+    const ctx = await build({
+      'service_records as sr': [{ ...record, structured_notes: { lawnSprayEntries: { v: 1, rows: [{ productId: 'talak', entered: 'gallons', typed: ['gallons'], gallons: 4, estimatedSqft: 2000 }] } } }],
+      service_products: [{ product_id: 'talak', product_name: 'Talak 7.9%', total_amount: '2', amount_unit: 'fl_oz', application_method: 'broadcast_spray', area_value: '2000', area_unit: 'sqft' }],
+      customer_turf_profiles: { lawn_sqft: 6400 },
+    });
+    expect(ctx.lastVisit.products).toEqual([expect.objectContaining({ productId: 'talak', areaValue: null, areaUnit: null })]);
+  });
+
   test('the recorded rate and its unit come back per product; a missing or zero rate is null with no unit', async () => {
     const ctx = await build({
       'service_records as sr': lawnRecord,

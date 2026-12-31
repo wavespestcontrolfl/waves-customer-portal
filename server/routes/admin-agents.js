@@ -108,6 +108,7 @@ const saves = (work) => async (req, res, next) => {
   }
 };
 router.put('/subscriptions/:id', ownerOnly, saves((req) => AiSubscriptions.label(req.params.id, req.body)));
+router.delete('/subscriptions/:id', ownerOnly, saves((req) => AiSubscriptions.remove(req.params.id)));
 // The credit left on each account, which he reads on the company's page (services/ai-credits.js).
 router.post('/credits', ownerOnly, saves((req) => AiCredits.add(req.body)));
 router.put('/credits/:id', ownerOnly, saves((req) => AiSubscriptions.changeCredit(req.params.id, req.body)));

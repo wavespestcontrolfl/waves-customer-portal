@@ -52,6 +52,17 @@ describe("Agents subscriptions", () => {
     expect(adminFetch.mock.calls.filter(([, options]) => !options)).toHaveLength(2);
   });
 
+  it("removes a subscription only after asking, and says its credit goes too", async () => {
+    adminFetch.mockResolvedValue({ ...READ, subscriptions: [{ ...SUB, plan: "Pro", hasCredit: true }] });
+    render(<AgentSubscriptionsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /ChatGPT Pro/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const ask = await screen.findByText("Remove ChatGPT Pro from this list? Its API credit goes too. This does not cancel the plan, and a new charge brings it back.");
+    expect(adminFetch.mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);
+    fireEvent.click(within(ask.closest('[role="dialog"], [role="alertdialog"]')).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/agents/subscriptions/s1", { method: "DELETE" }));
+  });
+
   it("keeps what was typed when a save fails, and says whether it may have saved", async () => {
     adminFetch.mockResolvedValue(READ);
     render(<AgentSubscriptionsTab />);
@@ -59,7 +70,7 @@ describe("Agents subscriptions", () => {
     fireEvent.change(screen.getByLabelText("Account"), { target: { value: "typed" } });
     adminFetch.mockRejectedValueOnce(new Error("Failed to fetch"));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("this may not have saved");
+    expect(await screen.findByRole("alert")).toHaveTextContent("this may already be saved");
     expect(screen.getByLabelText("Account")).toHaveValue("typed");
   });
 

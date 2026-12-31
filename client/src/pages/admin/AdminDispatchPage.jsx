@@ -44,6 +44,7 @@ import { useTechNavigationLock } from "../../components/tech/TechNavigationLock"
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
 import { SOP_LINK_PARAMS } from "../../components/protocols/sopGroups";
 import useFollowUps from "./followUps/useFollowUps";
+import useReadyOrders from "./truck/useReadyOrders";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
@@ -102,9 +103,9 @@ const HUB_PAGES = {
   [TABS.SCOREBOARD]: ScoreboardPage,
 };
 
-function DispatchTabContent({ calendarRef, onToday, tab, followUps, setOpenCreateHandler, renderHeader, isAdmin }) {
+function DispatchTabContent({ calendarRef, onToday, tab, followUps, readyOrders, setOpenCreateHandler, renderHeader, isAdmin }) {
   const HubPage = HUB_PAGES[tab];
-  if (HubPage) return <HubPage renderHubHeader={renderHeader} isAdmin={isAdmin} />;
+  if (HubPage) return <HubPage renderHubHeader={renderHeader} isAdmin={isAdmin} onPickedUp={readyOrders.refresh} />;
   if (tab === TABS.FOLLOW_UPS) return <FollowUpsPage followUps={followUps} />;
   if (tab === TABS.REPORTS) return <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6"><ReportArchivePanel /></UiSurface>;
   return (
@@ -184,9 +185,9 @@ function useScheduleTabs(isAdmin, searchParams) {
   return { tabList, tab };
 }
 
-// How many follow-ups there are, on their tab. None says nothing.
-const withCount = (tabs, count) => tabs.map((item) => (
-  item.key === TABS.FOLLOW_UPS && count ? { ...item, label: <>Follow-ups <span className="u-nums">{count}</span></> } : item
+// How many follow-ups there are and how many orders are ready to pick up, on their tabs. None says nothing.
+const withCounts = (tabs, counts) => tabs.map((item) => (
+  counts[item.key] ? { ...item, label: <>{item.label} <span className="u-nums">{counts[item.key]}</span></> } : item
 ));
 
 // Today's visits, for the time clock above the route. A failed read keeps what is known, and so
@@ -209,6 +210,7 @@ export default function AdminDispatchPage() {
   const isAdmin = verifiedRole === "admin";
   const { tabList, tab } = useScheduleTabs(isAdmin, searchParams);
   const followUps = useFollowUps({ enabled: isAdmin, own: verifiedRole === "technician", operatorId: fastCompleteOperatorOf(outlet), open: tab === TABS.FOLLOW_UPS });
+  const readyOrders = useReadyOrders({ open: tab === TABS.TRUCK });
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const [visitMoves, setVisitMoves] = useState(0);
@@ -243,7 +245,7 @@ export default function AdminDispatchPage() {
   if (destination) return destination;
 
   const renderHeader = (own) => (
-    <ScheduleHeader isAdmin={isAdmin} sections={withCount(tabList, followUps.count)} activeKey={tab} onSectionChange={setTab} openCreate={openCreate} {...own} />
+    <ScheduleHeader isAdmin={isAdmin} sections={withCounts(tabList, { [TABS.FOLLOW_UPS]: followUps.count, [TABS.TRUCK]: readyOrders.count })} activeKey={tab} onSectionChange={setTab} openCreate={openCreate} {...own} />
   );
   const ownsHeader = !HUB_PAGES[tab];
 
@@ -268,7 +270,7 @@ export default function AdminDispatchPage() {
           <DispatchTabContent
             key={visitMoves}
             calendarRef={calendarRef} onToday={onToday}
-            tab={tab} followUps={followUps}
+            tab={tab} followUps={followUps} readyOrders={readyOrders}
             setOpenCreateHandler={setOpenCreateHandler}
             renderHeader={renderHeader}
             isAdmin={isAdmin}

@@ -71,13 +71,13 @@ function LoadState({ rows, error, reload }) {
   return rows ? null : <ActionFeedback>Loading</ActionFeedback>;
 }
 
-export default function TruckPage({ renderHubHeader }) {
+export default function TruckPage({ renderHubHeader, onPickedUp }) {
   const role = (useOutletContext()?.user || getAdminUser())?.role;
   const isAdmin = role === 'admin';
   const wide = !useIsMobile(1024);
   const [params, setParams] = useSearchParams();
   const { rows, day, later, gasPrices, pickDay, error, reload, recheck } = useTruckDay();
-  const plan = { date: day, gasPrices, onChange: reload };
+  const plan = { date: day, gasPrices, onChange: reload, onPickedUp: () => Promise.all([reload(), onPickedUp?.()]) };
   const change = (changes) => setParams((had) => withParams(had, changes), { replace: true });
   const [saved, setSaved] = useState('');
   const openCheck = (check) => { setSaved(''); change({ check }); };

@@ -207,8 +207,14 @@ postgres('planned costs (live Postgres)', () => {
     expect(await planOf('rodent')).toBeNull();
   });
 
-  it('has no plan for bahia, a one-time visit, a lawn with no size, or a visit from before the program', async () => {
-    await visit('2026-12-10', { grass: 'bahia' });
+  it('plans a bahia lawn like any other', async () => {
+    await visit('2026-12-10');
+    const { products } = (await lawn()).plan;
+    await visit('2026-12-11', { grass: 'bahia' });
+    expect((await lawn()).plan.products).toMatchObject({ visits: 2, planned: 2 * products.planned });
+  });
+
+  it('has no plan for a one-time visit, a lawn with no size, or a visit from before the program', async () => {
     await visit('2026-12-10', { pattern: null });
     await visit('2026-12-10', { sqft: null });
     await visit('2026-12-10', { version: '2026.05' });

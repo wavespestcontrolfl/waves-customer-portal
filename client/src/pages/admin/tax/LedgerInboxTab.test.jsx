@@ -441,7 +441,7 @@ it('a row the bank corrected after it was decided shows the notice and holds eve
   const buttons = within(card).getAllByRole('button');
   expect(buttons.map((b) => b.textContent)).toEqual(expect.arrayContaining(['Business', 'Personal', 'Transfer', 'Later']));
   for (const b of buttons) expect(b).toBeDisabled();
-  expect(within(card).getByRole('checkbox', { name: /Always treat this payee/ })).toBeDisabled();
+  expect(within(card).getByRole('switch', { name: /Always treat this payee/ })).toBeDisabled();
 });
 
 it('a money-in row offers no Business button', async () => {

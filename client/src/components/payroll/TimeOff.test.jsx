@@ -183,7 +183,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
     expect(screen.getByText(/A pay run pays only the hours the bank holds then\. The day is saved\./)).toBeInTheDocument();
   });
 
-  it('marks a paid-time-off day as illness with a checkbox that a holiday does not have', async () => {
+  it('marks a paid-time-off day as illness with a switch that a holiday does not have', async () => {
     entries = [entry({ illness: true })];
     renderPayroll();
     const view = within(await panel());
@@ -193,7 +193,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
     fireEvent.change(within(form).getByLabelText(/Date/), { target: { value: '2026-10-15' } });
     fireEvent.change(within(form).getByLabelText(/Hours/), { target: { value: '10' } });
     fireEvent.click(within(form).getByLabelText('Illness'));
-    // A holiday has no illness mark: the checkbox goes, and a mark set before is not sent.
+    // A holiday has no illness mark: the switch goes, and a mark set before is not sent.
     fireEvent.change(within(form).getByLabelText(/Kind/), { target: { value: 'holiday' } });
     expect(within(form).queryByLabelText('Illness')).toBeNull();
     // Unpaid time off has no illness mark either.

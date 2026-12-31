@@ -47,6 +47,7 @@ const HTML_CHARS = BODY_CHARS * 4;
 // query is capped; a run that reaches the cap says so (log + a line in the bell).
 const MAX_CANDIDATE_ROWS = 300;
 const DEADLINE_MAX_DAYS = 180;
+const PROGRAM_MAX_DAYS = 366; // a maker's rebate can run the whole year
 const MAX_PRODUCTS = 6;
 const SUBJECT_CLIP = 120;
 const CAP_NOTE = `Note: only the newest ${MAX_CANDIDATE_ROWS} candidate emails were read; older mail this week may be missing.`;
@@ -211,7 +212,8 @@ const dayNumber = (iso) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86400000)
  */
 const END_MARKER_BEFORE = /(?:through|thru|ends?(?:\s+on)?|ending|expires?(?:\s+on)?|until|before|valid\s+(?:through|thru|until)|[-–—])\s*$/i;
 
-function collectDeadlineCandidates(text, receivedAt, { includePastExplicit = false } = {}) {
+// With `maxDays`, an end date further out than a deal's 180 days counts too, unless its year had to be guessed as the next one.
+function collectDeadlineCandidates(text, receivedAt, { includePastExplicit = false, maxDays = DEADLINE_MAX_DAYS } = {}) {
   const received = receivedAt instanceof Date ? receivedAt : new Date(receivedAt);
   if (!text || Number.isNaN(received.getTime())) return [];
   const today = etDateString(received);
@@ -236,10 +238,9 @@ function collectDeadlineCandidates(text, receivedAt, { includePastExplicit = fal
     const iso = isoOf(year, month, day);
     const away = dayNumber(iso) - todayNum;
     const minAway = includePastExplicit && yearText ? -DEADLINE_MAX_DAYS : 0;
-    if (away >= minAway && away <= DEADLINE_MAX_DAYS) {
-      const prefix = body.slice(Math.max(0, index - 24), index);
-      candidates.push({ iso, isEnd: END_MARKER_BEFORE.test(prefix) });
-    }
+    const isEnd = END_MARKER_BEFORE.test(body.slice(Math.max(0, index - 24), index));
+    const furthest = isEnd && (yearText || year === todayYear) ? maxDays : DEADLINE_MAX_DAYS;
+    if (away >= minAway && away <= furthest) candidates.push({ iso, isEnd });
   };
 
   for (const m of body.matchAll(MONTH_DAY)) consider(MONTHS[m[1].slice(0, 3).toLowerCase()], Number(m[2]), m[3], m.index);
@@ -256,8 +257,8 @@ function extractDeadline(text, receivedAt) {
  * Promotion end date for expiration filtering: prefers explicit end-marker
  * dates (including explicit past years before receipt), else latest offer date.
  */
-function extractOfferEndDate(text, receivedAt) {
-  const candidates = collectDeadlineCandidates(text, receivedAt, { includePastExplicit: true });
+function extractOfferEndDate(text, receivedAt, { maxDays } = {}) {
+  const candidates = collectDeadlineCandidates(text, receivedAt, { includePastExplicit: true, maxDays });
   if (!candidates.length) return null;
   const ended = candidates.filter((c) => c.isEnd).map((c) => c.iso).sort();
   if (ended.length) return ended.at(-1);
@@ -380,13 +381,13 @@ const DEAL_DAYS = 30;
 const NO_END_DAYS = 14; // a deal that states no end counts this long
 const PRICE_MATCH_SUBJECT = /\bprice[\s-]match/i; // Mark's own answers: the owner's list has those
 
-function toLiveDeal(email) {
+function toLiveDeal(email, { maxDays } = {}) {
   const text = dealText(email);
   const store = STORE_SENDERS[listedDomain(email.from_address, STORE_DOMAINS)];
   return {
     text,
     store: store || (listedDomain(email.from_address, [SITEONE_DOMAIN]) ? 'SiteOne' : clip(email.from_name, 60) || senderDomain(email.from_address)),
-    subject: clip(email.subject, SUBJECT_CLIP), receivedOn: etDateString(new Date(email.received_at)), endsOn: extractOfferEndDate(text, email.received_at),
+    subject: clip(email.subject, SUBJECT_CLIP), receivedOn: etDateString(new Date(email.received_at)), endsOn: extractOfferEndDate(text, email.received_at, { maxDays }),
     codes: [...new Set([...text.matchAll(PROMO_CODE)].map((m) => m[1]))], wholeOrder: Boolean(store) && WHOLE_ORDER_OFF.test(text),
   };
 }
@@ -400,7 +401,18 @@ async function readLiveDeals({ conn, now = new Date() }) {
   const offered = suppliers.filter((email) => isDealEmail(email) && !PRICE_MATCH_SUBJECT.test(email.subject || '') && states(email));
   const [today, noEndSince] = [etDateString(now), etDateString(addETDays(now, -NO_END_DAYS))];
   const isLive = ({ endsOn, receivedOn }) => (endsOn ? endsOn >= today : receivedOn >= noEndSince);
-  return [...offered, ...shops].sort((a, b) => new Date(b.received_at) - new Date(a.received_at)).map(toLiveDeal).filter(isLive);
+  return [...offered, ...shops].sort((a, b) => new Date(b.received_at) - new Date(a.received_at)).map((email) => toLiveDeal(email)).filter(isLive);
+}
+
+/**
+ * The deal mail of SiteOne, the makers and `extraSenders` since a day, newest first, for the Rebates list
+ * (price-scan/rebate-sources.js). The same sender proof and held-back rules as the bell.
+ */
+async function readMakerPrograms({ conn, now, since, extraSenders = [] }) {
+  const domains = [...SENDER_DOMAINS, ...extraSenders];
+  return (await candidateEmailQuery(conn, since, now, { domains }))
+    .filter((email) => isAuthenticatedSender(email, domains) && !isHeldBack(email) && !TRANSACTIONAL_SUBJECT.test(email.subject || ''))
+    .map((email) => ({ ...toLiveDeal(email, { maxDays: PROGRAM_MAX_DAYS }), receivedAt: email.received_at }));
 }
 
 /**
@@ -573,6 +585,6 @@ async function runSiteOneDealsCatchUp({ now = new Date(), db, notify } = {}) {
 
 module.exports = {
   weekIsMissing, runSiteOneDealsCatchUp, scheduledTickFor,
-  runSiteOneDealsDigest, isDealEmail, extractDeadline, extractOfferEndDate, matchProducts, isDealSenderDomain, isStoreDeal, dealsForProduct, readLiveDeals, dealsOn,
+  runSiteOneDealsDigest, isDealEmail, extractDeadline, extractOfferEndDate, matchProducts, isDealSenderDomain, isStoreDeal, dealsForProduct, readLiveDeals, dealsOn, readMakerPrograms,
   candidateEmailQuery, MAX_CANDIDATE_ROWS, BODY_CHARS, HTML_CHARS, claimAiPass, AI_PASS_KEY,
 };

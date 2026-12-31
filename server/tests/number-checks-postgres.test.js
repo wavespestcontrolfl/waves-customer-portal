@@ -29,11 +29,11 @@ test('one check that throws takes no other down', async () => {
   const seen = [];
   const runCheck = async (key, label, fn) => { seen.push(key); return fn().then((out) => ({ key, ok: true, ...out }), () => ({ key, ok: false, meta: {} })); };
   const ran = await runNumberChecks({ raw: async () => { throw new Error('down'); } }, new Date('2026-12-29T10:30:00Z'), runCheck); // a Tuesday
-  expect(ran).toHaveLength(CHECKS.length);
+  expect(ran).toHaveLength(CHECKS.length + 2);
   expect(ran.filter((check) => !check.ok).length).toBeGreaterThan(5);
 });
 
-test('the weekly records are looked at on Mondays, and counted only then', async () => {
+test('all four records are looked at on Mondays, yesterday\'s rates and sales tax on the other days', async () => {
   const runCheck = async (key) => ({ key, ok: true, meta: { number: { off: false, line: 'Fine.' } } });
   const weekly = ['number_free', 'number_rates', 'number_prepaid', 'number_tax'];
   const lineOn = async (day) => {
@@ -43,7 +43,9 @@ test('the weekly records are looked at on Mondays, and counted only then', async
   const both = CHECKS.length + weekly.length;
   expect(await lineOn('2026-12-28T10:30:00Z')).toEqual([4, `${both} of ${both} numbers agree.`]);
   expect(await lineOn('2026-12-29T03:30:00Z')).toEqual([4, `${both} of ${both} numbers agree.`]); // still Monday evening here
-  expect(await lineOn('2026-12-29T10:30:00Z')).toEqual([0, `${CHECKS.length} of ${CHECKS.length} numbers agree.`]);
+  const daily = CHECKS.length + 2;
+  expect(await lineOn('2026-12-29T10:30:00Z')).toEqual([2, `${daily} of ${daily} numbers agree.`]);
+  expect(await lineOn('2027-01-03T10:30:00Z')).toEqual([2, `${daily} of ${daily} numbers agree.`]); // a Sunday
 });
 
 postgres('The numbers against migrated PostgreSQL', () => {

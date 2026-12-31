@@ -231,7 +231,7 @@ describe('GET /api/program-guides/:serviceLine', () => {
     20000,
   );
 
-  test('blocks commercial accounts, commercial scheduled rows, cross-customer properties, and bahia turf', async () => {
+  test('blocks commercial accounts, commercial scheduled rows, and cross-customer properties, never a bahia lawn', async () => {
     await withServer(async (baseUrl) => {
       mockAuthState.customer.property_type = 'commercial';
       const comRes = await fetch(`${baseUrl}/api/program-guides/pest_control`);
@@ -261,8 +261,12 @@ describe('GET /api/program-guides/:serviceLine', () => {
 
       mockAuthState.customer.lawn_type = 'Bahia';
       const bahiaRes = await fetch(`${baseUrl}/api/program-guides/lawn_care`);
-      expect(bahiaRes.status).toBe(404);
-      expect((await bahiaRes.json()).reason).toBe('unavailable_for_property');
+      expect(bahiaRes.status).toBe(200);
+      const guide = await bahiaRes.json();
+      expect(guide.available).toBe(true);
+      // `turf` is the record behind the guide, for every grass; no page draws it.
+      const { turf: _turf, ...shown } = guide.content;
+      expect(JSON.stringify(shown)).not.toMatch(/bahia|no (lawn )?program|Celsius|Blindside/i);
     });
   });
 
@@ -340,7 +344,7 @@ describe('GET /api/program-guides/:serviceLine', () => {
     expect(lawn.content.localRule.jurisdictionId).toBe('north_port_fl');
   });
 
-  test('resolves county from selected property address and uses property lawn_type over customer fallback', async () => {
+  test('resolves county from the selected property address, whatever grass it or the customer records', async () => {
     const PROP_MANATEE_BAHIA = '55555555-5555-4555-8555-555555555555';
     const PROP_MANATEE_STAUG = '66666666-6666-4666-8666-666666666666';
     setupDb({
@@ -419,7 +423,7 @@ describe('GET /api/program-guides/:serviceLine', () => {
       serviceLine: 'lawn_care',
       propertyId: PROP_MANATEE_BAHIA,
     });
-    expect(bahiaSecondary).toEqual({ available: false, reason: 'unavailable_for_property' });
+    expect(bahiaSecondary).toMatchObject({ available: true, content: { property: { turfType: null } } });
 
     mockAuthState.customer.lawn_type = 'Bahia';
     const stAugSecondary = await buildPortalProgramGuide({

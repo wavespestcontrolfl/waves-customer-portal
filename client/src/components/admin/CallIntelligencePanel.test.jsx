@@ -344,6 +344,15 @@ describe("CallIntelligencePanel", () => {
     expect(await screen.findByText(queued)).toBeInTheDocument();
   });
 
+  it("leaves staff only Confirm on a promise the owner clears", async () => {
+    const [first] = intelligence().commitments;
+    const view = intelligence({ next_action: null, commitments: [{ ...first, kind: "other", description: "Refund the July visit", evidence: [], owner_only: true }] });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ intelligence: view, features: { commitments: true, admin: true } }) })));
+    render(<CallIntelligencePanel callId={CALL_ID} />);
+    const row = (await screen.findByText("Only Adam can clear this")).closest("li");
+    expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Confirm"]);
+  });
+
   it("does not save a promise with no words", async () => {
     render(<CallIntelligencePanel callId={CALL_ID} />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);

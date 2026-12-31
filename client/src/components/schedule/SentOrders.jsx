@@ -4,7 +4,8 @@
 import { Button, useConfirmDialog } from '../ui';
 import { CartRow, StoreHead, atBranch, byStore, firstName, usd } from './CartParts';
 
-const STATES = [['stopped', 'Not ordered'], ['check', 'Check with the store'], ['ordering', 'Ordering'], ['ordered', 'Ordered']];
+const STATES = [['stopped', 'Not ordered'], ['check', 'Check with the store'], ['ready', 'Ready'], ['ordering', 'Ordering'], ['ordered', 'Ordered'], ['picked_up', 'Picked up']];
+const NUMBERED = ['ready', 'ordered', 'picked_up'];
 const CAN_REMOVE = ['stopped', 'ordering'];
 
 function noteOf(line) {
@@ -25,7 +26,7 @@ export default function SentOrders({ sent, busy, onAct }) {
     .flatMap((number) => byStore(sent.filter((line) => line.state === state && line.orderNumber === number)).map((group) => ({ ...group, number })));
   return <>{STATES.flatMap(([state, word]) => orders(state).map((group) => (
     <section key={`${state}${group.key}${group.number}`} aria-label={`${word}, ${group.store?.name || 'No store set'}`} className="order-cart-store">
-      <StoreHead store={group.store} right={state === 'ordered' && group.number ? `${word} #${group.number}` : word} />
+      <StoreHead store={group.store} right={NUMBERED.includes(state) && group.number ? `${word} #${group.number}` : word} />
       <ul className="m-0 list-none p-0">{group.lines.map((line) => (
         <CartRow key={line.requestId} photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={atBranch(line.forName ? `${noteOf(line)}, for ${firstName(line.forName)}` : noteOf(line), line)}>
           {CAN_REMOVE.includes(state) && <Button variant="ghost" disabled={Boolean(busy)} aria-label={`Remove ${line.name}`} onClick={() => remove(line)}>Remove</Button>}

@@ -74,7 +74,7 @@ describe('PrepGuideForm how-to guide', () => {
     const onInsertSteps = vi.fn();
     render(<PrepGuideForm active guide={{ key: 'howto:alerts_iphone', name: 'Make app alerts show on iPhone', steps: ['Open Settings.'] }}
       initialSearch="Orlan Stompf" onSendingChange={() => {}} onInsertSteps={onInsertSteps} />);
-    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
     fireEvent.click(await screen.findByText('Orlan Stompf'));
     fetcher.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, message: 'Guide emailed.' }) });
     fireEvent.click(screen.getByRole('button', { name: 'Send by email' }));
@@ -94,7 +94,7 @@ describe('PrepGuideForm send-it-again emails', () => {
   ])('%s goes by email only through its own route, with no steps button', async (key, path) => {
     const fetcher = stubCustomers([exact]);
     render(<PrepGuideForm active guide={EMAIL_AGAIN_LINKS.find((link) => link.key === key)} initialSearch="Orlan Stompf" onSendingChange={() => {}} onInsertSteps={() => {}} />);
-    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Put the steps in my message instead' })).toBeNull();
     fireEvent.click(await screen.findByText('Orlan Stompf'));
     fetcher.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true, message: 'Welcome email sent.' }) });

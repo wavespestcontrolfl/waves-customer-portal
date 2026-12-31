@@ -22,12 +22,12 @@ describe('held payer texts in the scheduled queue', () => {
 
   test('a technician never sees a held payer text; rows with no message type stay visible', () => {
     const q = scheduledQuery({ techRole: 'technician', technicianId: 'tech-A' });
-    expect(q.sql).toMatch(/\("sms_log"\."message_type" is null or "sms_log"\."message_type" <> \$2\)/);
-    expect(q.bindings).toEqual(['scheduled', 'payer_invoice']);
+    expect(q.sql).toMatch(/\("sms_log"\."message_type" is null or "sms_log"\."message_type" not in \(\$2, \$3\)\)/);
+    expect(q.bindings).toEqual(['scheduled', 'payer_invoice', 'payer_visit_notice']);
   });
 
   test('a reader with no staff request is treated as not the office', () => {
-    expect(scheduledQuery(null).bindings).toEqual(['scheduled', 'payer_invoice']);
+    expect(scheduledQuery(null).bindings).toEqual(['scheduled', 'payer_invoice', 'payer_visit_notice']);
   });
 
   test('GET /scheduled applies the payer filter next to the recruiting one', () => {

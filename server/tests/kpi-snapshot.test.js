@@ -85,7 +85,8 @@ describe('recordKpiSnapshot', () => {
     expect(byMetric.lead_conversion).toBe(41.2);
     expect(byMetric.response_speed_min).toBe(9);
     expect(byMetric.csat_avg).toBe(8.7); // parsed from the "8.7" toFixed string
-    expect(byMetric.retention_pct).toBe(96.4);
+    expect(byMetric.plan_customers_kept_pct).toBe(96.4);
+    expect(byMetric).not.toHaveProperty('retention_pct');
     expect(byMetric.collection_rate).toBe(88.5);
     expect(byMetric.recurring_autopay_pct).toBe(73.1);
     expect(byMetric.autopay_pct).toBeUndefined();

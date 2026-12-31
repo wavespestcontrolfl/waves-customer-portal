@@ -29,7 +29,7 @@ const aprilPolymerMigration = require('../models/migrations/20261022195000_lawn_
 const potassiumMigration = require('../models/migrations/20261029170000_lawn_v13_summer_potassium');
 
 const GRASSES = ['st_augustine', 'bermuda', 'zoysia', 'bahia'];
-// The v13 recipe has no bahia track (owner 2026-10-06); protocols.json (gate off) still does.
+// The v13 recipe files its one program under three keys and a bahia lawn reads the shared one; protocols.json (gate off) has all four.
 const V13_GRASSES = ['st_augustine', 'bermuda', 'zoysia'];
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -117,7 +117,7 @@ describe('gate and loader', () => {
   test('gate off: the protocol reader and the engine see no addOns anywhere', () => {
     withGate('true', () => {
       expect(JSON.stringify(protocolReader.getProtocol({ service_type: 'lawn', lawn_track: 'zoysia' }))).not.toContain('addOns');
-      for (const grass of V13_GRASSES) { // bahia has no v13 program at all
+      for (const grass of V13_GRASSES) {
         for (const month of [4, 6]) {
           const got = engine.selectProtocolVisit({ track_key: grass }, new Date(Date.UTC(2026, month - 1, 15, 16)));
           expect(got.visit).not.toHaveProperty('addOns');
@@ -190,48 +190,62 @@ describe('gate off is byte-identical for the readers', () => {
     });
   });
 
-  // Bahiagrass: Celsius and Blindside (the v13 weed spots) are not labeled for it, so v13 has no bahia
-  // track and a bahia lawn must never borrow another grass's program (owner 2026-10-06).
-  test('gate on: a bahia lawn has no v13 track and no fallback, however the grass is recorded', () => {
+  // One program for every lawn (owner 2026-12-30). Celsius and Blindside are warned about on the card, the mix sheet and the
+  // completion form (lawn-bahia-warnings.test.js).
+  test('gate on: a bahia lawn plans the one v13 program, however the grass is recorded', () => {
     const date = new Date(Date.UTC(2026, 1, 15, 16));
     expect(v13.bahia).toBeUndefined();
     withGate('true', () => {
-      for (const [profile, legacy] of [[{ grass_type: 'bahia' }, null], [{ track_key: 'bahia' }, null], [{ grass_type: 'bahia', track_key: 'bahia' }, null], [{ grass_type: 'mixed', track_key: 'bahia' }, null],
-        // Either field naming bahia ends the lookup, whichever other track the other field names.
+      for (const [profile, legacy] of [[{ grass_type: 'bahia' }, null], [{ track_key: 'bahia' }, null], [{ grass_type: 'bahia', track_key: 'bahia' }, null],
         [{ grass_type: 'bahia', track_key: 'st_augustine' }, null], [{ grass_type: 'st_augustine', track_key: 'bahia' }, null],
         [{ grass_type: 'bahia', track_key: 'zoysia' }, null], [{ grass_type: 'bermuda', track_key: 'bahia' }, null], [null, 'Argentine Bahia']]) {
         for (const requireKnownGrass of [false, true]) {
           const got = engine.selectProtocolVisit(profile, date, legacy, { requireKnownGrass });
-          expect({ profile, legacy, trackKey: got.trackKey, track: got.track, visit: got.visit, noProgram: got.v13NoProgram }).toEqual({ profile, legacy, trackKey: null, track: null, visit: null, noProgram: true });
+          // Another grass recorded beside a Bahia code keeps its own copy of the program.
+          const want = profile?.track_key === 'zoysia' ? 'zoysia' : profile?.grass_type === 'bermuda' ? 'bermuda' : 'st_augustine';
+          expect({ profile, legacy, trackKey: got.trackKey, visit: got.visit?.month }).toEqual({ profile, legacy, trackKey: want, visit: 'Feb' });
+          expect(got.track.name).toBe(v13[want].name);
+          expect('herbicideTurfHold' in got).toBe(false);
         }
       }
-      expect(protocolReader.getProtocol({ service_type: 'lawn', lawn_track: 'bahia' }).protocol).toBeUndefined();
+      expect(protocolReader.getProtocol({ service_type: 'lawn', lawn_track: 'bahia' })).toMatchObject(protocolReader.getProtocol({ service_type: 'lawn', lawn_track: 'st_augustine' }));
     });
   });
 
-  test('gate on: mixed and unknown lawns keep the any-grass fallback and carry no no-program flag', () => {
+  test('gate on: mixed and unknown lawns keep the any-grass fallback', () => {
     withGate('true', () => {
       for (const grass of ['mixed', 'unknown']) {
         const got = engine.selectProtocolVisit({ grass_type: grass }, new Date(Date.UTC(2026, 1, 15, 16)));
         expect(got.trackKey).toBe('st_augustine');
-        expect('v13NoProgram' in got).toBe(false);
       }
     });
   });
 
-  test('gate off: conflicting recorded fields resolve as before (the explicit track key wins), no flag', () => {
-    withGate(undefined, () => {
-      const got = engine.selectProtocolVisit({ grass_type: 'bahia', track_key: 'st_augustine' }, new Date(Date.UTC(2026, 1, 15, 16)));
-      expect(got.trackKey).toBe('st_augustine');
-      expect('v13NoProgram' in got).toBe(false);
+  test.each(['bahia', 'D'])('gate on: a mixed or unknown lawn with the old Bahia code %s keeps its weed killers on hold', (track_key) => {
+    withGate('true', () => {
+      for (const grass_type of ['mixed', 'unknown']) {
+        expect(engine.selectProtocolVisit({ grass_type, track_key }, new Date(Date.UTC(2026, 1, 15, 16)))).toMatchObject({ trackKey: 'st_augustine', herbicideTurfHold: true });
+      }
     });
   });
 
-  test('gate off: a bahia lawn keeps its old track and no flag appears on any result', () => {
+  test.each(['Bahia / Paspalum', 'mixed with Bahia patches'])('gate on: older text "%s" is a mixed lawn, so its weed killers wait', (text) => {
+    withGate('true', () => {
+      expect(engine.selectProtocolVisit(null, new Date(Date.UTC(2026, 1, 15, 16)), text)).toMatchObject({ trackKey: 'st_augustine', herbicideTurfHold: true });
+    });
+  });
+
+  test('gate off: conflicting recorded fields resolve as before (the explicit track key wins)', () => {
+    withGate(undefined, () => {
+      const got = engine.selectProtocolVisit({ grass_type: 'bahia', track_key: 'st_augustine' }, new Date(Date.UTC(2026, 1, 15, 16)));
+      expect(got.trackKey).toBe('st_augustine');
+    });
+  });
+
+  test('gate off: a bahia lawn keeps its old track', () => {
     withGate(undefined, () => {
       const got = engine.selectProtocolVisit({ grass_type: 'bahia' }, new Date(Date.UTC(2026, 1, 15, 16)));
       expect(got.trackKey).toBe('bahia');
-      expect('v13NoProgram' in got).toBe(false);
     });
   });
 });
@@ -431,7 +445,7 @@ describe('getActiveLawnProtocol', () => {
     const { knex, calls } = recordingKnex();
     await withGateAsync('true', () => getActiveLawnProtocol(knex, { grassTrack: 'bermuda', region: 'swfl', planning: true }));
     expect(calls).toEqual([
-      // The staged bahia rows are never served for planning (the v13 program has no bahia track).
+      // The staged bahia rows are never served for planning (a bahia lawn reads the shared track).
       ['table', 'lawn_protocols'], ['where', { status: 'staged', version: LAWN_V13_VERSION }], ['whereNot', 'grass_track', 'bahia'],
       ['orderBy', 'effective_from', 'desc'], ['orderBy', 'created_at', 'desc'],
       ['where', { grass_track: 'bermuda' }], ['where', { region: 'swfl' }],
@@ -462,8 +476,8 @@ describe('getActiveLawnProtocol', () => {
   const ACTIVE = { id: 'a1', protocol_key: 'k', version: '2026.06', status: 'active', grass_track: 'bermuda', region: 'swfl' };
   const STAGED = { id: 's1', protocol_key: 'k', version: LAWN_V13_VERSION, status: 'staged', grass_track: 'bermuda', region: 'swfl' };
 
-  // The v13 program has no bahia track: the staged bahia rows stay in the table for history but are
-  // never served for planning, whatever the caller filters on.
+  // The staged bahia rows stay in the table for history but are never served for planning, whatever the
+  // caller filters on: a bahia lawn reads the shared track.
   const STAGED_BAHIA = { id: 's2', protocol_key: 'swfl_bahia_10_10', version: LAWN_V13_VERSION, status: 'staged', grass_track: 'bahia', region: 'swfl' };
 
   test('gate on, planning caller: the staged bahia protocol is never served', async () => {
@@ -471,6 +485,8 @@ describe('getActiveLawnProtocol', () => {
     for (const filters of [{ grassTrack: 'bahia', region: 'swfl' }, { grassTrack: 'bahia', protocolKey: 'swfl_bahia_10_10' }, { protocolKey: 'swfl_bahia_10_10' }]) {
       expect(await withGateAsync('true', () => getActiveLawnProtocol(rows, { ...filters, planning: true }))).toBeNull();
     }
+    const shared = { ...STAGED_BAHIA, id: 's3', protocol_key: 'swfl_st_augustine_10_10', grass_track: 'st_augustine' };
+    expect((await withGateAsync('true', () => getActiveLawnProtocol(tableKnex([STAGED_BAHIA, shared]), { grassTrack: 'bahia', region: 'swfl', planning: true }))).id).toBe('s3');
     // With no track filter the bahia row is skipped, not returned ahead of the real tracks.
     expect((await withGateAsync('true', () => getActiveLawnProtocol(rows, { region: 'swfl', planning: true }))).grass_track).toBe('bermuda');
     // Gate off, and a historical reader, keep the old reads (bahia has its own active protocol then).
@@ -479,11 +495,12 @@ describe('getActiveLawnProtocol', () => {
     expect((await withGateAsync('true', () => getActiveLawnProtocol(tableKnex([active]), { grassTrack: 'bahia' }))).id).toBe('a2');
   });
 
-  test('a visit pinned to the staged bahia version plans from no protocol; a historical read still gets it', async () => {
+  test('a visit pinned to the staged bahia version plans from the shared program; a historical read still gets its pin', async () => {
     const { getProtocolWindowContext } = require('../services/lawn-protocol-operating-layer');
-    const knex = tableKnex([STAGED_BAHIA]);
+    const shared = { ...STAGED_BAHIA, id: 's3', protocol_key: 'swfl_st_augustine_10_10', grass_track: 'st_augustine' };
+    const knex = tableKnex([STAGED_BAHIA, shared]);
     const pinned = { protocolId: 's2', region: 'swfl' };
-    expect(await withGateAsync('true', () => getProtocolWindowContext(knex, { ...pinned, planning: true }))).toBeNull();
+    expect((await withGateAsync('true', () => getProtocolWindowContext(knex, { ...pinned, planning: true }))).protocol.id).toBe('s3');
     expect((await withGateAsync('true', () => getProtocolWindowContext(knex, pinned))).protocol.grass_track).toBe('bahia');
     expect((await withGateAsync(undefined, () => getProtocolWindowContext(knex, { ...pinned, planning: true }))).protocol.grass_track).toBe('bahia');
   });
@@ -502,6 +519,7 @@ describe('getActiveLawnProtocol', () => {
 
 // ── The completion prefill ───────────────────────────────────────────────────
 describe('completion defaults with the v13 protocol resolved', () => {
+  const julyPotassium = require('../models/migrations/20261230223000_lawn_v13_july_potassium');
   const WHOLE = {
     1: [migration.NAMES.NT],
     2: [migration.NAMES.F24],
@@ -509,7 +527,7 @@ describe('completion defaults with the v13 protocol resolved', () => {
     4: [migration.NAMES.F24],
     5: [F44_0_0],
     6: [migration.NAMES.NT],
-    7: [],
+    7: [julyPotassium.PRODUCT],
     8: [migration.NAMES.NT],
     9: [migration.NAMES.NT],
     10: [STONEWALL_18],
@@ -544,6 +562,7 @@ describe('completion defaults with the v13 protocol resolved', () => {
     }));
     const calFixes = [
       ...(windowKey === 'may_v13_tetrino_hose' ? [{ productId: idOf(F44_0_0), defaultInPlan: true, gates: { targetN: '1.0 lb N/1000' }, applicationMode: 'broadcast', ratePer1000: null, rateUnit: 'lb_n' }] : []),
+      ...(windowKey === julyPotassium.WINDOW_KEY ? [{ productId: idOf(julyPotassium.PRODUCT), defaultInPlan: true, gates: julyPotassium.ROW.gates, applicationMode: 'broadcast', ratePer1000: 1, rateUnit: 'lb' }] : []),
       ...(['nov_v13_spreader_feeding', 'dec_v13_spreader_feeding'].includes(windowKey) ? [{ productId: idOf(migration.NAMES.NT), defaultInPlan: true, gates: {}, applicationMode: 'broadcast', ratePer1000: 6, rateUnit: 'fl oz' }] : []),
     ];
     const products = [...staged, ...added, ...calFixes];
@@ -556,22 +575,14 @@ describe('completion defaults with the v13 protocol resolved', () => {
     };
   }
 
-  test.each(V13_GRASSES)('%s: each month prefills exactly the whole-lawn products (July none)', async (grass) => {
+  test.each(V13_GRASSES)('%s: each month prefills exactly the whole-lawn products', async (grass) => {
     await withGateAsync('true', async () => {
       for (const month of MONTHS) {
         const result = buildLawnCompletionDefaults(planFor(grass, month), { isLawn: true, propertyId: 'p', propertyMatchesProfile: true, history: { rows: [] } });
         expect({ month, names: result.items.map((i) => i.product.name).sort() }).toEqual({ month, names: [...WHOLE[month]].sort() });
         // Every spot product is still offered as an option, never prefilled.
-        if (month !== 7) expect(result.options.length).toBeGreaterThan(WHOLE[month].length - 1);
+        expect(result.options.length).toBeGreaterThan(WHOLE[month].length - 1);
       }
-    });
-  });
-
-  test('July carries no default and no "unregistered" explanation (the scout visit)', async () => {
-    await withGateAsync('true', async () => {
-      const result = buildLawnCompletionDefaults(planFor('bermuda', 7), { isLawn: true, propertyId: 'p', propertyMatchesProfile: true, history: { rows: [] } });
-      expect(result.items).toEqual([]);
-      expect(result.message).toBeNull();
     });
   });
 });

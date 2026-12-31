@@ -59,7 +59,7 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'oneTimePestLargeHomeBracketsReplay',
   'oneTimePestMemberPerkUnclampedReplay',
   'catalogPricing',
-  // The GATE_LAWN_V13 bahia review exemption and GATE_ESTIMATOR_NEW_SERVICES_V1 saved-quote replay:
+  // The saved-quote replay (GATE_ESTIMATOR_NEW_SERVICES_V1 among its readers):
   // a stored estimate replayed as sold (savedEstimateReplay), minus the service lines that same replay ADDS
   // (addedServiceKeys), scoped to the new-service keys already saved on the row (savedNewServicesV1Keys).
   // Only the server replay branches set them.
@@ -93,6 +93,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyWholeHomeSizing',
   // One lawn price lane (new quotes only, owner 2026-11-26): server-derived from its own stamp, same rule.
   'legacyLawnOneLane',
+  // Bahia on the one lawn price (new quotes only, owner 2026-12-30): server-derived from its own stamp, same rule.
+  'legacyBahiaLawnPrice',
   // Specialty prices stamp (bed bug rooms, mosquito above 2 acres, wasp level; 2026-11-26): server-derived from its own stamp, same rule.
   'legacySpecialty1126',
   'specialty1126CurrentServices',

@@ -6,7 +6,7 @@
  * Left out on purpose:
  *   - `font-mono`, `uppercase` and `text-11/12/13` classes: adminTypography.css and index.css already correct them.
  *   - text inside charts and drawings (`tick={{ fontSize: 11 }}`, `<text style>`), and a lone "—" for a missing value.
- *   - checkboxes, circles and a switch's `detail`: the switches changes (#12212, #12216, #12219, #12224) are moving those now.
+ *   - checkboxes and circles: rule 27 of `check:domain-rules` (staff-choices-are-switches) blocks those.
  *   - `note` and `sub`: on the field guides and charts they hold instructions and numbers, not explanations.
  */
 const PARSER_PLUGINS = { sourceType: 'module', plugins: ['jsx'] };
@@ -36,7 +36,7 @@ const RULES = {
 
 const EMOJI = /\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|[\u26A0\u2705\u274C]/gu;
 const YELLOW_BOX = /(?:^|[\s:!])(?:bg-(?:amber|yellow|orange)-(?:50|[123]00)|bg-warn-bg|bg-waves-gold-light|waves-tint-warn)(?![\w-])|--[a-z-]*warn-bg(?![\w-])/g;
-const HELP_PROP = /^(?:description|subtitle|help|helpText|helper|hint|caption|intro|blurb|explain)$/;
+const HELP_PROP = /^(?:description|subtitle|help|helpText|helper|hint|caption|intro|blurb|explain|detail)$/;
 // In an object, `description` and the others are often saved data, so only the names that always mean help count there.
 const HELP_KEY = /^(?:help|helpText|hint)$/;
 const HELP_WORDS = 5;

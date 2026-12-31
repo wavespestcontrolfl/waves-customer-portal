@@ -450,7 +450,7 @@ describe("BillingRecoveryPage unsent drafts section", () => {
     expect(draft).toHaveTextContent("WPC-2026-0101");
     expect(screen.getByRole("link", { name: /Second Draft/ })).toBeInTheDocument();
     expect(screen.getByText("2 drafts · $184.30")).toBeInTheDocument();
-    expect(screen.getAllByText("Visit marked free — resolve the conflict before sending")).toHaveLength(1);
+    expect(screen.getAllByText("Visit marked free. Resolve the conflict before sending")).toHaveLength(1);
     expect(screen.queryByText("No unsent drafts older than 24 hours.")).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith("/api/admin/billing-recovery/unsent-drafts?days=90", expect.anything());
   });

@@ -327,3 +327,16 @@ it("Draft waits while a typed answer is not saved, so a new read cannot drop it"
   expect(draft()).toBeDisabled();
   expect(field).toHaveValue("Other LLC");
 });
+
+it("opens Write with our approved words in the box, and saves what is there", async () => {
+  const onDirtyChange = show(ready({ missing: [{ id: "narrative:rodents", name: "Rodent plan", fact: "", step: "write", start: "We number each trap.", document: 1, page: 4 }] }));
+  fireEvent.click(screen.getByRole("button", { name: /: Rodent plan$/ }));
+  const box = screen.getByLabelText("Answer");
+  expect(box).toHaveValue("We number each trap.");
+  expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+  fireEvent.change(box, { target: { value: "Calls in 9 hours. We number each trap." } });
+  adminFetch.mockReturnValue(reply({ ok: true, draft: ready() }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(adminFetch).toHaveBeenCalled());
+  expect(saved()).toMatchObject({ item_id: "narrative:rodents", value: "Calls in 9 hours. We number each trap." });
+});

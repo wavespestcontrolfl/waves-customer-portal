@@ -758,7 +758,7 @@ export function CSRCoachTabV2() {
                         isOverdue ? "text-alert-fg" : "text-ink-primary",
                       )}
                     >
-                      {isOverdue ? "OVERDUE" : "DUE"}: {t.assigned_to} —{" "}
+                      {isOverdue ? "OVERDUE" : "DUE"}: {t.assigned_to},{" "}
                       {t.task_type?.replace(/_/g, " ")}
                       {t.first_name && ` ${t.first_name} ${t.last_name || ""}`}
                     </div>{" "}

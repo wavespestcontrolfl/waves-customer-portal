@@ -12,7 +12,7 @@ test('a termite inspection has its steps, and every piece of equipment has its p
   for (const visitNumber of [8, '8']) {
     const card = await attach('termite', visitNumber);
     expect(card.parts).toEqual(['Bring', 'Check', 'Inspect', 'Identify', 'Finish']);
-    expect(Object.keys(card.gear)).toEqual(['flashlight', 'screwdriver', 'headlamp', 'ladder', 'tape_measure', 'gloves', 'safety_glasses', 'wdo_notice']);
+    expect(Object.keys(card.gear)).toEqual(['flashlight', 'screwdriver', 'headlamp', 'ladder', 'gloves', 'wdo_notice']);
     expect(Object.values(card.gear).filter(({ photo }) => !photo)).toEqual([]);
   }
 });

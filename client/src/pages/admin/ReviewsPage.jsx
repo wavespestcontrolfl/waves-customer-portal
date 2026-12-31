@@ -1080,7 +1080,7 @@ const NO_VISIT_CONFIRM_REASONS = new Set([
 const QUEUE_REASON_WORDS = {
   missing_customer: "No customer matched",
   missing_technician: "No technician matched",
-  click_auto_confirm: "Matched by a review link tap",
+  click_auto_confirm: "Matched automatically",
 };
 
 function nameMatchReasonText(review) {

@@ -107,7 +107,7 @@ function VisitField({ visit, oneTimeHostSelected, onVisitChange }) {
     <Field
       label="Visit"
       id="estimate-areaAddOns-visit"
-      help={same && !oneTimeHostSelected ? "Same visit needs a one-time service on this estimate. Sell the add-on on its own visit, or on its own estimate." : "All selected add-ons share this visit."}
+      help={same && !oneTimeHostSelected ? "Same visit needs a one-time service on this estimate. Sell the add-on on its own visit, or on its own estimate." : undefined}
       className="mb-4"
     >
       <Select value={same ? SAME_VISIT : STANDALONE_VISIT} onChange={(e) => onVisitChange(e.target.value)}>

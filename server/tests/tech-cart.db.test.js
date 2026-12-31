@@ -77,6 +77,26 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await order(over)).toEqual({ state: 'asked', why: 'over_limit' });
   });
 
+  test('what SiteOne said is ready says so in the technician\'s own cart, and to the ask box', async () => {
+    const [ready, coming] = [await put(100), await put(100)];
+    for (const id of [ready, coming]) await bought(id, 10700);
+    await mockTrx('product_restock_requests').whereIn('id', [ready, coming]).update({ status: 'ordered' });
+    const placed = (id, poNumber) => mockTrx('vendor_orders').insert({ restock_request_id: id, vendor_id: auto, adapter: 'siteone', status: 'placed', placed_at: new Date(Date.now() - 3600000), request_payload: JSON.stringify({ poNumber }) });
+    await placed(ready, 'WAVES-1A2B3C4D');
+    await placed(coming, 'WAVES-5E6F7A8B');
+    await mockTrx('emails').insert({
+      gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'customersupport@ec.siteone.com', subject: 'Your SiteOne order #M900000001 is ready to go.', received_at: new Date(),
+      authentication_results: 'mx.google.com; dkim=pass header.i=@ec.siteone.com', body_html: '<p>PO Number: WAVES-1A2B3C4D</p>',
+    });
+    const states = async () => Object.fromEntries((await techCart.readTechCart({ techId: tech })).lines.map((line) => [line.requestId, line.state]));
+    const said = async () => (await require('../services/intelligence-bar/tech-cart-action').readMyCart(tech)).products.map(({ status }) => status).sort();
+    expect(await states()).toEqual({ [ready]: 'ready', [coming]: 'ordered' });
+    expect(await said()).toEqual(['ordered', 'ready to pick up']);
+    await require('../services/procurement/siteone-ready').pickUp({ number: 'M900000001', now: new Date(Date.now() + 60000), conn: mockTrx });
+    expect(await states()).toEqual({ [ready]: 'picked_up', [coming]: 'ordered' });
+    expect(await said()).toEqual(['ordered', 'picked up']);
+  });
+
   test('fertilizer a technician orders in July keeps its price and goes through', async () => {
     const id = await put(50);
     await mockTrx('products_catalog').where({ id: (await row(id)).product_id }).update({ category: 'fertilizer', analysis_n: 24 });

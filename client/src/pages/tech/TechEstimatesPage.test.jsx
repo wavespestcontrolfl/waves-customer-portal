@@ -30,12 +30,14 @@ it('shows who, where it stands and the price', async () => {
     { ...ROW, id: 'e2', name: 'Sam Test', status: 'sent', sentAt: '2026-12-25T15:00:00Z', oneTimeTotal: null },
     { ...ROW, id: 'e3', name: 'Pat Test', status: 'accepted', sentAt: '2026-12-20T15:00:00Z', acceptedAt: '2026-12-22T15:00:00Z', monthlyTotal: null },
     { ...ROW, id: 'e4', name: 'Lee Test', status: 'declined', sentAt: '2026-12-20T15:00:00Z', monthlyTotal: null, oneTimeTotal: null },
+    { ...ROW, id: 'e5', name: 'Ray Test', oneTimeInstead: true, oneTimeTotal: null },
   ]);
   show();
   expect(await screen.findByText('Draft Dec 26 · $59 a month + $99.50 one time')).toBeInTheDocument();
   expect(screen.getByText('Sent Dec 25 · $59 a month')).toBeInTheDocument();
   expect(screen.getByText('Accepted Dec 22 · $99.50 one time')).toBeInTheDocument();
   expect(screen.getByText('Declined')).toBeInTheDocument();
+  expect(screen.getByText('Draft Dec 26 · $59 a month, or one time')).toBeInTheDocument();
   expect(adminFetch).toHaveBeenCalledWith('/tech/walkup-estimates/mine');
 });
 

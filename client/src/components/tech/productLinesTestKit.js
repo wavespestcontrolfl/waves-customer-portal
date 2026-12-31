@@ -71,7 +71,7 @@ export function typeGallons(name, gallons) {
 export function sprayBothTanks() {
   for (const [name, gallons] of [['Taurus SC', '¾'], ['LESCO Crosscheck Plus', '2']]) {
     const line = screen.queryByRole('group', { name });
-    if (line && within(line).queryByText('How much?')) tapGallons(name, gallons);
+    if (line && within(line).getAllByRole('button')[0].textContent.includes('How much?')) tapGallons(name, gallons);
   }
 }
 
@@ -97,7 +97,7 @@ export function productCard(name) {
 }
 const cardTile = (name) => within(productCard(name)).getAllByRole('button')[0];
 export const tapCard = (name) => fireEvent.click(cardTile(name));
-export const surfactantBox = (name) => within(productCard(name)).queryByRole('checkbox');
+export const surfactantBox = (name) => within(productCard(name)).queryByRole('switch');
 /** Whether the lawn visit has the product: its card is picked. */
 export const onLawnVisit = (name) => !!productCard(name) && cardTile(name).getAttribute('aria-pressed') === 'true';
 /** What a picked card says went down: "6.4 fl oz", or "How much?". */
@@ -112,17 +112,14 @@ export function sqftTreated(name) {
   productCard(name);
   return screen.getByLabelText(/^Sq ft treated/);
 }
-/** The block with a product's exact amount, in its tab. A spray's opens with Other on its tank's gallons. */
+/** The block with a product's amount, in its tab. */
 export function amountBlock(name) {
   productCard(name);
-  const block = () => screen.queryByRole('group', { name: `Amount of ${name}` });
-  if (!block()) {
-    const tanks = screen.getAllByRole('group', { name: /^Gallons sprayed/ });
-    fireEvent.click(within(tanks.find((tank) => tank.textContent.includes(fieldName(name))) || tanks[0]).getByRole('button', { name: 'Other' }));
-  }
-  return block();
+  return screen.queryByRole('group', { name: `Amount of ${name}` });
 }
-export const typeAmount = (name, value) => fireEvent.change(within(amountBlock(name)).getByLabelText('How much?'), { target: { value } });
+/** The box a product's amount is typed in. */
+export const amountField = (name) => within(amountBlock(name)).getByLabelText(fieldName(name));
+export const typeAmount = (name, value) => fireEvent.change(amountField(name), { target: { value } });
 /** How an added product went down: its dropdown, or null when it is not asked. */
 export const howSelect = (name) => productCard(name) && screen.queryByRole('combobox', { name: `Method for ${name}` });
 /** What the sheet says of a product on the visit, under the tabs, whichever tab is open. */

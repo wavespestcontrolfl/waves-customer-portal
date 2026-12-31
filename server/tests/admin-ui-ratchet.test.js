@@ -41,6 +41,7 @@ test.each([
   ['help-text', '<Row caption={"Goes to the payer " + "once it is sent"} />'],
   ['help-text', '<Field help={<>Each riser <b>carries</b> one nozzle.</>} />'],
   ['help-text', '<Field help="This sets the schedule." />'],
+  ['help-text', '<SwitchRow detail="Goes to the payer once it is sent" />'],
   ['help-text', "const copy = { help: 'Each riser carries one nozzle.' }"],
 ])('sees %s in %s', (rule, source) => { expect(found(source)).toEqual([rule]); });
 
@@ -65,7 +66,6 @@ test.each([
   '<Field help="Up to 15 ft" />',
   '<Field help={<>{open ? "Count each palm" : "Not needed"}</>} />',
   '<Field help="Never spray within ten feet of water." /> // admin-ui-keep: safety',
-  '<SwitchRow detail="Goes to the payer once it is sent" />',
   '<Row note="Photo and call the office first" />',
   '// admin-ui-keep: safety\n<Field help="Never spray within ten feet of water." />',
 ])('leaves %s alone', (source) => { expect(found(source)).toEqual([]); });

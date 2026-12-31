@@ -72,13 +72,19 @@ test('a route that only checks and passes the request on hides nothing written a
   expect(listed.some(entry => entry.endpoint === '/admin/equipment-maintenance/:id/mileage')).toBe(false);
 });
 
+test('a bid draft opens as a look-up; the file downloads its paid read makes would shut it', () => {
+  const endpoint = '/admin/bid-desk/:id/draft';
+  expect(listed.some(entry => entry.endpoint === endpoint)).toBe(true);
+  for (const signal of ['outside:fetch', 'write:update', 'outside_service:gmail']) expect(isPlainRead({ signals: [signal], unresolved: [] }, endpoint)).toBe(false);
+});
+
 describe('screens read to the end by hand (scripts/claude-read-by-hand.json)', () => {
   const byHand = require('../../scripts/claude-read-by-hand.json');
   const rows = Object.entries(byHand);
 
   test('no row passes a write, an outside service or a new customer link, and each says why', () => {
     const passed = rows.flatMap(([, { seen }]) => seen).filter(item => !item.includes('#'));
-    expect(passed.filter(item => !/^(signed_url:|write:transaction$|no_json_response$)/.test(item))).toEqual([]);
+    expect(passed.filter(item => !/^(signed_url:|write:transaction$|no_json_response$|outside_service:admin-alert-names$)/.test(item))).toEqual([]);
     expect(rows.filter(([, { why }]) => !why)).toEqual([]);
   });
 

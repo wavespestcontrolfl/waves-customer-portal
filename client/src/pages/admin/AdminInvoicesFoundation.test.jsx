@@ -194,7 +194,7 @@ describe("Invoice foundation workflow preservation", () => {
       review_hold: true,
     }];
     await openPage(); await expand();
-    const dialog = await dialogFrom("Send", "Resend invoice — delivery unverified");
+    const dialog = await dialogFrom("Send", "Resend invoice: delivery unverified");
     await dialog.findByText("billing@example.invalid");
     const key = `POST /api/admin/invoices/${invoice.id}/send`;
     overrides.set(key, () => response({ ok: true, sms: { ok: true }, email: { ok: true } }));
@@ -223,7 +223,7 @@ describe("Invoice foundation workflow preservation", () => {
     }];
     await openPage(); await expand();
     const dialog = await dialogFrom("Send", "Resend invoice");
-    expect(screen.queryByRole("dialog", { name: "Resend invoice — delivery unverified" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Resend invoice: delivery unverified" })).not.toBeInTheDocument();
     const key = `POST /api/admin/invoices/${invoice.id}/send`;
     overrides.set(key, () => response({ ok: true, sms: { ok: true }, email: { ok: true } }));
     fireEvent.click(dialog.getByRole("button", { name: /Send/, exact: false }));

@@ -34,7 +34,7 @@ async function open({ days, preview = PREVIEW, service = {}, undoSend } = {}) {
   await act(async () => {});
   return answers;
 }
-const box = () => screen.queryByRole('checkbox', { name: /^Backdated closeout/ });
+const box = () => screen.queryByRole('switch', { name: /^Backdated closeout/ });
 
 describe('who sees the box', () => {
   test.each([[0, 'admin', false], [1, 'admin', true], [10, 'technician', false]])('%i days late as %s: %s', async (days, role, shown) => {
@@ -46,18 +46,18 @@ describe('who sees the box', () => {
 
   test.each([[1, false], [6, false], [7, true]])('%i days late starts checked: %s', async (days, checked) => {
     await open({ days });
-    expect(box().checked).toBe(checked);
+    expect(box().getAttribute('aria-checked')).toBe(String(checked));
   });
 });
 
 test('checked: the quiet body, and nothing on the screen that offers a text or a charge', async () => {
   await open({ days: 10, undoSend: { enabled: true } });
-  expect(screen.getByText('Backdated closeout – 10 days late')).toHaveTextContent('Saved to the visit day. No messages, no charge.');
+  expect(box()).toHaveAccessibleDescription('Saved to the visit day. No messages, no charge.');
   const body = wrapUp.fields();
   expect(body).toMatchObject({ backfill: true, sendCompletionSms: false, requestReview: false });
   // A blank time is unknown: the running clock spans the missed days.
   for (const key of ['timeOnSite', 'skipCardCharge', 'visitFollowups']) expect(body).not.toHaveProperty(key);
-  for (const name of [/Don't charge saved card/, /review request/i]) expect(screen.queryByRole('checkbox', { name })).toBeNull();
+  for (const name of [/Don't charge saved card/, /review request/i]) expect(screen.queryByRole('switch', { name })).toBeNull();
   expect(screen.queryByPlaceholderText('Follow-up text')).toBeNull();
   expect(screen.getByText('+ Follow-up visit')).toBeVisible();
   expect(screen.getByText('Nothing will be sent. Bill stays open.')).toBeVisible();
@@ -67,7 +67,7 @@ test('checked: the quiet body, and nothing on the screen that offers a text or a
 
 test('a card choice and a follow-up text made before the box is checked are not sent', async () => {
   await open({ days: 2 });
-  fireEvent.click(screen.getByRole('checkbox', { name: /Don't charge saved card/ }));
+  fireEvent.click(screen.getByRole('switch', { name: /Don't charge saved card/ }));
   act(() => { wrapUp.view.composer.setFirstFollowup('Checking in on the ants.'); });
   expect(wrapUp.fields()).toMatchObject({ sendCompletionSms: true, skipCardCharge: 'other', visitFollowups: [{ text: 'Checking in on the ants.' }] });
   fireEvent.click(box());
@@ -96,7 +96,7 @@ describe('a review request the server keeps', () => {
 
   test('can be turned off and on again', async () => {
     await open({ days: 7, preview: { ...PREVIEW, lateCloseAskKept: true } });
-    const ask = () => screen.getByRole('checkbox', { name: /^(?!Backdated).*review request/i });
+    const ask = () => screen.getByRole('switch', { name: /^(?!Backdated).*review request/i });
     fireEvent.click(ask());
     await act(async () => {});
     expect(wrapUp.fields().requestReview).toBe(false);
@@ -117,13 +117,13 @@ describe('a review request the server keeps', () => {
 
 test.each([[true, true], [false, false]])('an undone send with backfill %s opens as it was', async (backfill, checked) => {
   await open({ days: 10, service: { restoredFromUndo: { autoGenerateReport: true, requestReview: !backfill, ...(backfill ? { backfill } : {}) } } });
-  expect(box().checked).toBe(checked);
+  expect(box().getAttribute('aria-checked')).toBe(String(checked));
   expect(wrapUp.fields().requestReview).toBe(!backfill);
 });
 
 test('a late review request turned off, then undone, stays off', async () => {
   await open({ days: 7, preview: { ...PREVIEW, lateCloseAskKept: true }, service: { restoredFromUndo: { backfill: true, requestReview: false, autoGenerateReport: true } } });
-  expect(box().checked).toBe(true);
+  expect(box().getAttribute('aria-checked')).toBe('true');
   expect(wrapUp.fields().requestReview).toBe(false);
   fireEvent.click(box());
   await act(async () => {});

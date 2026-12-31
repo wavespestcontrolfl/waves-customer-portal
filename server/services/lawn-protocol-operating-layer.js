@@ -4,7 +4,7 @@ const { etParts } = require('../utils/datetime-et');
 const { isDeepStrictEqual } = require('node:util');
 const featureGates = require('../config/feature-gates');
 const { activeProtocolProducts } = require('./lawn-protocol-retired');
-const { LAWN_V13_VERSION, BAHIA_TRACK, bahiaHasNoProgram, isAsNeededRow } = require('./lawn-program');
+const { LAWN_V13_VERSION, BAHIA_TRACK, plannedLawnTrack, isAsNeededRow } = require('./lawn-program');
 const { roundSpotMonth } = require('./lawn-rounds');
 
 // The checked-in field reference and plan matcher are released with protocol
@@ -122,11 +122,10 @@ function normalizeGate(row) {
 // callers that persist derived state keyed on this data (pre-visit brief
 // grounding hash) must not read a transient outage as "no protocol".
 // Default stays fail-soft for existing consumers (waveguard plan engine).
-// GATE_LAWN_V13: the v13 program has no bahia track (Celsius and Blindside are not labeled for
-// bahiagrass), so the staged bahia rows are never served for planning. The rows stay in the
-// database for the history that points at them; only the planning readers skip them.
-function v13NoProgramRow(protocol) {
-  return protocol?.version === LAWN_V13_VERSION && bahiaHasNoProgram(protocol?.grass_track);
+// GATE_LAWN_V13: every grass plans from the one program, so the staged bahia rows are never served for planning (a bahia
+// lawn reads the shared track's). They stay in the database for the history that points at them.
+function v13UnservedRow(protocol) {
+  return protocol?.version === LAWN_V13_VERSION && plannedLawnTrack(protocol.grass_track) !== protocol.grass_track;
 }
 
 async function getActiveLawnProtocol(knex = db, filters = {}) {
@@ -147,7 +146,6 @@ async function getActiveLawnProtocol(knex = db, filters = {}) {
   // pre-gate resolution and never reads as having followed v13. Off, the query is
   // exactly the old one.
   const v13Planning = planning && featureGates.lawnV13Live?.() === true;
-  if (v13Planning && bahiaHasNoProgram(filters.grassTrack)) return null;
   const query = knex('lawn_protocols');
   if (v13Planning) {
     query.where({ status: 'staged', version: LAWN_V13_VERSION }).whereNot('grass_track', BAHIA_TRACK);
@@ -155,7 +153,7 @@ async function getActiveLawnProtocol(knex = db, filters = {}) {
   query.orderBy('effective_from', 'desc').orderBy('created_at', 'desc');
 
   if (filters.protocolKey) query.where({ protocol_key: filters.protocolKey });
-  if (filters.grassTrack) query.where({ grass_track: filters.grassTrack });
+  if (filters.grassTrack) query.where({ grass_track: v13Planning ? plannedLawnTrack(filters.grassTrack) : filters.grassTrack });
   if (filters.region) query.where({ region: filters.region });
 
   const protocol = normalizeProtocol(await soft(query.first(), null));
@@ -300,11 +298,11 @@ async function getProtocolWindowContext(knex = db, { serviceDate = new Date(), g
   // active protocol when that assignment can no longer be resolved.
   const assignedId = !protocolId && protocolKey ? await resolveAssignedProtocolId(knex, protocolKey, protocolVersion) : protocolId;
   if (!assignedId && protocolKey) return null;
-  const protocol = assignedId
-    ? await getLawnProtocolById(knex, assignedId, { strict })
-    : await getActiveLawnProtocol(knex, { grassTrack, region, strict, planning });
-  // A visit pinned to the staged bahia version plans from nothing too (the rows stay for history).
-  if (!protocol || (planning && v13NoProgramRow(protocol))) return null;
+  const active = (track) => getActiveLawnProtocol(knex, { grassTrack: track, region, strict, planning });
+  let protocol = assignedId ? await getLawnProtocolById(knex, assignedId, { strict }) : await active(grassTrack);
+  // A visit pinned to the staged bahia rows plans from the one program (same window keys); a historical read keeps its pin.
+  if (planning && v13UnservedRow(protocol)) protocol = await active(protocol.grass_track);
+  if (!protocol) return null;
 
   const realMonth = etParts(serviceDate).month;
   const window = windowForVisit(protocol, windowKey, stepMonthOf(roundStep, realMonth));

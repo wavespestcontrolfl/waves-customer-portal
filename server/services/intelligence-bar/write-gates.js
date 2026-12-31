@@ -95,7 +95,7 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
 // named here beside FULL_ACCESS_TWO_STEP_TOOL_NAMES because they use the same
 // one predicate (ibFullAccess). action-registry.js allowed() refuses them
 // without fullAccess, so no tool list offers them to another login.
-const FULL_ACCESS_READ_TOOL_NAMES = new Set(['find_admin_reads', 'read_admin_data', 'find_admin_edits', 'list_field_dev_notes', 'read_staff_document']);
+const FULL_ACCESS_READ_TOOL_NAMES = new Set(['find_admin_reads', 'read_admin_data', 'find_admin_edits', 'list_field_dev_notes', 'read_staff_document', 'get_bank_accounts', 'get_mercury_account']);
 
 // Writes with a structural preview→confirmed two-step in their executor.
 // Their no-confirmed call produces the rich preview shown to the operator.
@@ -157,6 +157,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // quick_move (owner 2026-12-21, build 3): the Quick Move sheet's own commit (POST /admin/dispatch/:id/rain-out), run in
   // process behind a card; one of today's visits, no text unless the operator asked (the card says which).
   'quick_move',
+  // add_visit_service (owner 2026-12-30): the Schedule visit edit's own save, one more priced line on one booked visit; it raises that visit's bill.
+  'add_visit_service',
   // send_estimate (owner ruling 2026-11-24): one unsent draft, through the estimate page's own Send handler.
   'send_estimate',
   // send_invoice (owner ruling 2026-10-07): an existing invoice only,

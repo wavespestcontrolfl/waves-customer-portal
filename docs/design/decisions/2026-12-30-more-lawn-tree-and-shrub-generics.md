@@ -19,8 +19,12 @@
 - The state's registration look-up could not be read. Florida was checked on the makers' and Greenbook's state lists.
 
 **Left out:**
-- Not a home lawn label: Propam Select, tebuconazole 3.6F, chlorothalonil 720 (ornamentals only).
+- Not a home lawn label: Propam Select, tebuconazole 3.6F, chlorothalonil 720 (it joined for ornamentals only, see below).
 - Not cheaper: Strobe Pro G, Prodoxaben G, T/I 2.5 G, and the emamectin and dinotefuran generics.
-- Waiting on a Florida check: Taurus G (Topchoice), chlorothalonil 720 (Manicure 6FL, ornamentals only), DominAnt 1% ant bait.
+- Taurus G (Topchoice): not registered in Florida under that name. Florida lists the same EPA number (53883-272) as Quali-Pro Fipronil 0.0143G Broadcast. The one price found, $96.93 for 30 lb, is dearer per pound than Topchoice.
+
+**Added the same day,** after the owner looked them up on the state's list:
+- Quali-Pro Chlorothalonil 720 SFT (Manicure 6FL), Florida 0000037054. The owner: "keep it to spot treatments on labeled landscape ornamentals. No home lawns." The lawn plan and closeout now flag chlorothalonil on a home lawn, Manicure included. Its landscape rate is 1.3 teaspoons in 2 gallons.
+- DominAnt 1% Liquid Ant Bait, Florida 0000032186. The label lists ghost ants. It has no brand to stand in for.
 
 **Revisit if:** a generic costs more than its brand, or a label changes.

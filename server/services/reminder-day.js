@@ -300,35 +300,69 @@ async function planReminderDays(rows, now, helpers) {
   return plans;
 }
 
-async function dayStillListed({ customer_id: customerId, day }) {
-  return dayMayBeListed(await db('customers').where({ id: customerId }).first(), await loadDayVisits(db, customerId, day));
+// The phone company reported a moved text back as not delivered (twilio-webhook.js keeps that on sms_log). A reminder that bounces
+// has its own recovery (same-day-reminder-digest.js).
+const BOUNCED_MOVE = `(jsonb_exists(a.metadata, 'day_move') AND EXISTS (
+  SELECT 1 FROM sms_log l WHERE l.twilio_sid = a.provider_message_id AND l.status IN ('failed', 'undelivered'))) as bounced`;
+
+async function dayStillListed({ customer_id: customerId, told_customer_id: toldCustomerId, day }) {
+  // The first stop went to another account: the link was for that customer's day alone.
+  return customerId === toldCustomerId && dayMayBeListed(await db('customers').where({ id: customerId }).first(), await loadDayVisits(db, customerId, day));
+}
+
+// Gives the visits one text stood for (`rows`: the closes it made) their reminder of this tier back. The visit the text went
+// out on keeps its own, unless the text never arrived.
+async function reopen(tier, rows, text, { now, past72h }) {
+  const { sent } = TIERS[tier];
+  const query = rows(db('appointment_reminders').where({ cancelled: false, suppressed_by_sibling: false, windows_preclosed: false, [sent]: true })
+    .whereIn('scheduled_service_id', text.metadata.digest_service_ids.filter((id) => (text.bounced || id !== text.appointment_id) && !(tier === '72h' && past72h.has(`${id}@${dayToldBy(text)}`)))));
+  if (tier === '72h') query.where('appointment_time', '>', new Date(now.getTime() + 24.25 * HOUR));
+  else query.whereRaw("(appointment_time AT TIME ZONE 'America/New_York')::date = ?::date", [etDateString(addETDays(now, 1))]);
+  // updated_at moves past the text's sent_at, so the crash repair does not close them again.
+  const reopened = await query.update({ [sent]: false, [`${sent}_at`]: null, updated_at: new Date() });
+  if (reopened) logger.info(`[reminder-day] ${tier}: the first stop left the day, its page lists it no more, its text bounced, or the gate is off: ${reopened} reminder(s) reopened`);
+}
+
+// A moved text about several stops (customer-day-move.js) closed the reminders it came inside of: reminder flags set by the
+// route's sync within CLOSED_WITHIN of the send, at the hour the text gave. Read only once that text is SETTLED old, so a
+// reminder sent after a reopen is never inside that span and nothing is reopened twice.
+const CLOSED_WITHIN = 3 * 60000;
+const SETTLED = 5 * 60000;
+const dayToldBy = (text) => (text.metadata.day_reminder || text.metadata.day_move).day;
+
+// The closes one text made, by tier: [{ tier, rows: (query) => query }].
+function closesOf(text) {
+  if (text.metadata.day_reminder) {
+    const [tier, { sent }] = Object.entries(TIERS).find(([, t]) => t.purpose === text.purpose);
+    return [{ tier, rows: (query) => query.where(`${sent}_at`, new Date(text.metadata.day_reminder.covered_at)) }];
+  }
+  const at = new Date(text.sent_at).getTime();
+  // Each visit at the hour the text gave it: one moved since has a notice of its own.
+  const told = (query) => text.metadata.digest_members.forEach((m) => query
+    .orWhere({ scheduled_service_id: m.scheduled_service_id, appointment_time: new Date(Number(m.rendered_slot_ms ?? m.guard_slot_ms)) }));
+  return Object.entries(TIERS).map(([tier, { sent }]) => ({
+    tier, rows: (query) => query.where(told).whereBetween(`${sent}_at`, [new Date(at - 60000), new Date(at + CLOSED_WITHIN)]),
+  }));
 }
 
 /**
  * Before the scan reads its rows: a first stop that left the day after its text, or a day its page may no longer list (a
- * service contact, a payer or a grouped stop came since; or the gate was switched off, which closes the list), gives the visits it stood for their reminder back, once (only
- * closes stamped by that text). Never throws. Gate off: nothing.
+ * service contact, a payer or a grouped stop came since; or a moved text that bounced; or the gate was switched off, which closes the list), gives the visits it stood for their reminder back, once (only
+ * closes made by that text, a reminder's or a moved text's). Never throws. Gate off: nothing.
  */
 async function reopenLostDays(now) {
   try {
     const told = await db('messaging_audit_log as a').join('scheduled_services as s', db.raw('s.id::text'), 'a.appointment_id')
-      .whereIn('a.purpose', Object.values(TIERS).map((t) => t.purpose))
+      .where((q) => q.where((reminder) => reminder.whereIn('a.purpose', Object.values(TIERS).map((t) => t.purpose)).whereRaw("jsonb_exists(a.metadata, 'day_reminder')"))
+        .orWhere((moved) => moved.where('a.purpose', 'appointment').where('a.sent_at', '<=', new Date(now.getTime() - SETTLED)).whereRaw("jsonb_exists(a.metadata, 'day_move')")))
       .where('a.sent_at', '>=', new Date(now.getTime() - 5 * 24 * HOUR)).whereRaw(REAL_TEXT)
-      .whereRaw("jsonb_exists(a.metadata, 'day_reminder') AND jsonb_exists(a.metadata, 'digest_members')")
-      .select('a.purpose', 'a.appointment_id', 'a.metadata', 's.customer_id', 's.status', db.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
+      .whereRaw("jsonb_exists(a.metadata, 'digest_members')")
+      .select('a.purpose', 'a.appointment_id', 'a.metadata', 'a.sent_at', 'a.customer_id as told_customer_id', 's.customer_id', 's.status', db.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"), db.raw(BOUNCED_MOVE));
     // A visit a 24-hour text stood for is past its 72-hour reminder: only the 24-hour one comes back.
-    const past72h = new Set(told.filter((t) => t.purpose === TIERS['24h'].purpose).flatMap((t) => t.metadata.digest_service_ids.map((id) => `${id}@${t.metadata.day_reminder.day}`)));
+    const past72h = new Set(told.filter((t) => t.purpose === TIERS['24h'].purpose).flatMap((t) => t.metadata.digest_service_ids.map((id) => `${id}@${dayToldBy(t)}`)));
     for (const row of told) {
-      if (live() && !RETAINED_HISTORY_STATUSES.includes(row.status) && row.day === row.metadata.day_reminder.day && await dayStillListed(row)) continue;
-      const [tier, { sent }] = Object.entries(TIERS).find(([, t]) => t.purpose === row.purpose);
-      const query = db('appointment_reminders').where({ cancelled: false, [sent]: true })
-        .whereIn('scheduled_service_id', row.metadata.digest_service_ids.filter((id) => id !== row.appointment_id && !(tier === '72h' && past72h.has(`${id}@${row.metadata.day_reminder.day}`))))
-        .where(`${sent}_at`, new Date(row.metadata.day_reminder.covered_at));
-      if (tier === '72h') query.where('appointment_time', '>', new Date(now.getTime() + 24.25 * HOUR));
-      else query.whereRaw("(appointment_time AT TIME ZONE 'America/New_York')::date = ?::date", [etDateString(addETDays(now, 1))]);
-      // updated_at moves past the text's sent_at, so the crash repair does not close them again.
-      const reopened = await query.update({ [sent]: false, [`${sent}_at`]: null, updated_at: new Date() });
-      if (reopened) logger.info(`[reminder-day] ${tier}: the first stop left the day, its page lists it no more, or the gate is off: ${reopened} reminder(s) reopened`);
+      if (live() && !row.bounced && !RETAINED_HISTORY_STATUSES.includes(row.status) && row.day === dayToldBy(row) && await dayStillListed(row)) continue;
+      for (const { tier, rows } of closesOf(row)) await reopen(tier, rows, row, { now, past72h });
     }
   } catch (err) {
     logger.warn(`[reminder-day] reopen pass skipped: ${err.message}`);

@@ -11,6 +11,7 @@
 // The saved snapshot replaces the generic schematic on the customer's service
 // report (treatmentMap.traced). Gated server-side by GATE_TREATMENT_ZONE_MAP.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { getAdminAuthToken } from '../../lib/adminAuth';
@@ -323,9 +324,9 @@ export default function TechTreatmentZoneModal({
       if (!res.ok || !data.suggestion?.perimeter?.length) {
         throw new Error(data.error || (lawnMode
           ? (yardMode
-            ? 'Could not detect the yard outline — trace it manually.'
-            : 'Could not detect the lawn outline — trace it manually.')
-          : 'Could not detect the building outline — trace it manually.'));
+            ? 'Could not detect the yard outline. Trace it manually.'
+            : 'Could not detect the lawn outline. Trace it manually.')
+          : 'Could not detect the building outline. Trace it manually.'));
       }
       let pts = data.suggestion.perimeter.map((pt) => ({ x: pt.x * MAP_WIDTH, y: pt.y * MAP_HEIGHT }));
       // Align the photo with the home (owner 2026-07-29): satellite tiles are
@@ -353,10 +354,10 @@ export default function TechTreatmentZoneModal({
       setPoints(pts);
       setClosed(true);
       setSuggestNote(data.suggestion.includesPoolEnclosure
-        ? `Auto-traced — pool enclosure included. Drag any corner to adjust, then ${lawnMode ? 'Set outline' : 'Play spray'}.`
+        ? `Auto-traced, pool enclosure included. Drag any corner to adjust, then ${lawnMode ? 'Set outline' : 'Play spray'}.`
         : `Auto-traced. Drag any corner to adjust, then ${lawnMode ? 'Set outline' : 'Play spray'}.`);
     } catch (err) {
-      setSuggestNote(err.message || 'Auto-trace failed — trace manually.');
+      setSuggestNote(err.message || 'Auto-trace failed. Trace manually.');
     } finally {
       setSuggesting(false);
     }
@@ -373,7 +374,7 @@ export default function TechTreatmentZoneModal({
     // Zooming in pushes points outward — never let a dropped point leave the
     // frame where it becomes untappable and undraggable.
     if (delta > 0 && scaled.some((p) => p.x < 0 || p.y < 0 || p.x > MAP_WIDTH || p.y > MAP_HEIGHT)) {
-      setSuggestNote('Your trace fills the frame — finish it at this zoom.');
+      setSuggestNote('Your trace fills the frame. Finish it at this zoom.');
       return;
     }
     setZoomBusy(true);
@@ -392,7 +393,7 @@ export default function TechTreatmentZoneModal({
       // (pre-push audit P1 2026-07-29).
       setPoints((prev) => rescalePointsForZoom(prev, delta));
     } catch {
-      setSuggestNote('That zoom level failed to load — try again.');
+      setSuggestNote('That zoom level failed to load. Try again.');
     } finally {
       setZoomBusy(false);
     }
@@ -588,18 +589,18 @@ export default function TechTreatmentZoneModal({
   const statusText = lawnMode
     ? (settled
       ? (yardMode
-        ? `Treated yard outlined — ${Math.round(totalFeet)} linear ft`
+        ? `Treated yard outlined: ${Math.round(totalFeet)} linear ft`
         : (lawnRender === 'outline'
-          ? `Treated lawn area outlined — ${Math.round(totalFeet)} linear ft`
-          : `Lawn areas highlighted — ${Math.round(totalFeet)} ft boundary`))
+          ? `Treated lawn area outlined: ${Math.round(totalFeet)} linear ft`
+          : `Lawn areas highlighted: ${Math.round(totalFeet)} ft boundary`))
       : (yardMode
         ? 'Outlining the treated yard…'
         : (lawnRender === 'outline' ? 'Outlining the treated lawn…' : 'Highlighting the lawn…')))
     : settled
       ? (interior
-        ? `Home protected — interior + ${Math.round(totalFeet)} linear ft perimeter`
-        : `Barrier set — ${Math.round(totalFeet)} linear ft treated`)
-      : `Applying perimeter barrier — ${Math.round(status.pct * 100)}%`;
+        ? `Home protected: interior + ${Math.round(totalFeet)} linear ft perimeter`
+        : `Barrier set: ${Math.round(totalFeet)} linear ft treated`)
+      : `Applying perimeter barrier: ${Math.round(status.pct * 100)}%`;
 
   // Every close path locks while the upload is in flight (same reason
   // Back/Replay/Done do): closing lets the tech reopen and re-save, and the
@@ -713,7 +714,7 @@ export default function TechTreatmentZoneModal({
               {points.length === 0
                 ? (lawnMode
                   ? (yardMode
-                    ? 'Auto-trace the yard outline — lawn and landscape beds — or tap the photo to drop points yourself. Photo too tight? Tap − to zoom out.'
+                    ? 'Auto-trace the yard outline, lawn and landscape beds, or tap the photo to drop points yourself. Photo too tight? Tap − to zoom out.'
                     : 'Auto-trace the lawn outline, or tap the photo to drop points yourself. Photo too tight? Tap − to zoom out.')
                   : 'Auto-trace the building outline (pool cage included), or tap the photo to drop points yourself. Photo too tight? Tap − to zoom out.')
                 : 'Tap the photo to drop points along the treated line. Drag any point to adjust it.'}
@@ -851,18 +852,7 @@ export default function TechTreatmentZoneModal({
             {!lawnMode && (
               /* Interior spray showcase (owner 2026-07-29): also flood the
                  traced footprint with the brand-blue wash on the report. */
-              <label style={{
-                display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0 0',
-                fontSize: smallText, color: T.text, cursor: 'pointer', width: 'fit-content',
-              }}>
-                <input
-                  type="checkbox"
-                  checked={interior}
-                  onChange={(e) => setInterior(e.target.checked)}
-                  style={{ width: 18, height: 18, accentColor: LIGHT.accent }}
-                />
-                Interior spray too — shade the whole home as treated
-              </label>
+              <FieldSwitchRow style={{ margin: '10px 0 0', color: T.text }} label="Interior spray too: shade the whole home as treated" checked={interior} onChange={setInterior} />
             )}
             {(lawnMode || interior) && points.length >= 3 && !closed && (
               <p style={{ margin: '8px 0 0', fontSize: smallText, color: T.muted }}>

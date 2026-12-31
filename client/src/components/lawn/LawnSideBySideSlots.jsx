@@ -80,7 +80,7 @@ const CAPTION = "block truncate px-3 py-1 text-14 font-medium text-zinc-900";
 function PriorPhoto({ shot, prior, onZoom }) {
   const opened = prior.isBaseline
     ? { url: prior.url, ariaLabel: "Visit 1 front lawn reference", title: `Match Visit 1 angle${prior.date ? ` (${prior.date})` : ""}` }
-    : { url: prior.url, title: `${shot.label} — ${prior.caption}` };
+    : { url: prior.url, title: `${shot.label}: ${prior.caption}` };
   return (
     <button
       type="button"

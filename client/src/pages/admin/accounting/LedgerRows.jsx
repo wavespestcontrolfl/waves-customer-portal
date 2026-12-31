@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React, { useId } from "react";
 import { ChevronRight } from "lucide-react";
-import { Checkbox, cn } from "../../../components/ui";
+import { Switch, cn } from "../../../components/ui";
 
 // A row that cannot be used right now keeps its shape and drops the pointer and hover cues.
 const STILL_ROW = "flex w-full min-h-12 items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-14 text-[var(--text-primary)]";
@@ -76,12 +76,12 @@ export function RecordRow({ title, meta, amount, onOpen, popup = false, disabled
   );
 }
 
-// A row ticked as a whole: the box and its text are one target.
+// A row turned on as a whole: the switch and its text are one target.
 export function TickRow({ label, title, meta, amount, checked, disabled = false, onChange }) {
   return (
     <div className={LINE}>
       <label className={disabled ? STILL_ROW : ROW}>
-        <Checkbox data-swipe-free aria-label={label} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+        <Switch data-swipe-free aria-label={label} checked={Boolean(checked)} disabled={disabled} onChange={onChange} />
         <RowText title={title} meta={meta} amount={amount} />
       </label>
     </div>

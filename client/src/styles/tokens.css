@@ -51,15 +51,14 @@
   font-weight: 500;
 }
 
-/* 44px effective touch target for the compact toggle primitives
-   (ui/Switch, ui/Checkbox, ui/Radio — 16px visual boxes). The visuals stay
-   identical everywhere; on coarse pointers only, a transparent ::before
+/* 44px effective touch target for the compact switch
+   (ui/Switch, 28 x 16). It looks the
+   same everywhere; on coarse pointers only, a transparent ::before
    overlay centered on the control extends the hit area to 44x44
    (pseudo-elements hit-test as part of their originating element, so taps
    on the overlay activate the control/label as normal). Requires
-   position: relative on the host — all three primitives already set it —
-   and ::before is free on all three (their check/thumb glyphs use ::after
-   or a child span). Desktop/fine pointers keep the compact hit box per the
+   position: relative on the host — the switch already sets it —
+   and ::before is free on it (its thumb is a child span). Desktop/fine pointers keep the compact hit box per the
    touch-target contract. */
 @media (pointer: coarse) {
   .u-touch-hit::before {

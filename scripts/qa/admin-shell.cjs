@@ -47,6 +47,7 @@ const frameAnswers = (role) => ({
     '/admin/inventory/tech-cart': { lines: [], groups: [] },
     '/tech/timetracking/status': { clockedIn: false },
     '/tech/follow-ups': { visits: [], alerts: [] },
+    '/tech/truck-day/ready': { count: 0 },
     '/tech/walkup-estimates/setup': { enabled: false },
 });
 

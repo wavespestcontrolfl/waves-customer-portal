@@ -22,6 +22,7 @@ const { attachPatch, reminderDue, datesDue, lapsedBid, OPEN_STATUSES, AUTO_CLOSE
 const alerts = require('./alerts');
 const { closeDoneAlerts } = require('./close-alerts');
 const { remindUndecidedBids } = require('./undecided-alert');
+const { syncContractAlerts } = require('./contracts');
 const { tradesOf } = require('./trades');
 const { shortDateET } = require('../admin-alert-names');
 const { hasAlignedAuth, hasStrictDmarcPass } = require('../email/inbox-hygiene');
@@ -499,6 +500,7 @@ async function runBidDeskTick({ now = new Date(), limit = BATCH_LIMIT } = {}) {
   result.reminders = await sendDueReminders({ now });
   result.autoClosed = await closeLapsedBids({ now });
   result.undecided = await remindUndecidedBids({ now });
+  result.contracts = await syncContractAlerts({ now });
   return result;
 }
 

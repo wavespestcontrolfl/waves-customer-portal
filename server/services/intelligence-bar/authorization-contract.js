@@ -301,6 +301,7 @@ const BILLING_TOOL_NAMES = new Set([
   'save_customer_estimate',
   // Changes what each listed visit will bill.
   'reprice_future_visits',
+  'add_visit_service',
   'request_instant_payout',
   'request_standard_payout',
   'cancel_pending_payout',
@@ -457,6 +458,7 @@ const ACTION_LABELS = {
   reprice_future_visits: 'Change the price of upcoming visits',
   book_plan_visits: 'Book a plan\'s visits',
   quick_move: 'Quick Move a visit',
+  add_visit_service: 'Add a service to a booked visit',
 };
 
 // reprice_future_visits' card lines come from its own preview (one line per
@@ -464,6 +466,7 @@ const ACTION_LABELS = {
 CURATED_PREVIEW_TOOL_NAMES.add('reprice_future_visits');
 CURATED_PREVIEW_TOOL_NAMES.add('book_plan_visits');
 CURATED_PREVIEW_TOOL_NAMES.add('quick_move');
+CURATED_PREVIEW_TOOL_NAMES.add('add_visit_service');
 
 // Tools whose card lines are their own module's cardLines(preview), once the preview is a full card.
 const OWN_CARD_LINES = {
@@ -473,6 +476,8 @@ const OWN_CARD_LINES = {
   // The old and new slot, the technician, each overlap, the later plan visits, and the text with its words or
   // "No text to the customer".
   quick_move: (p) => (p?.quick_move === true ? require('./quick-move-tools').cardLines(p) : []),
+  // The visit, the added service and its price, the old and new total, who it bills, and any bill that may already cover it.
+  add_visit_service: (p) => (p?.preview === true && p.visit ? require('./add-visit-service-tools').cardLines(p) : []),
   // Who gets the money, how much and what stays collected (the refund email is in PREVIEW_CONTACT_LABELS).
   refund_payment: (p) => require('./refund-tools').cardLines(p),
   // The total, the method, the invoice, any credit, surcharge, billing dispute or payment plan.

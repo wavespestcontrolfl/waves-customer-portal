@@ -172,10 +172,14 @@ export default function useQuickEstimate(tool) {
   // A discount this person cannot give or keep (the office typed it, or it left the list).
   const foreignDiscount = tool.discountsReady && !tool.canCustomDiscount && tool.form.manualDiscountType !== 'NONE' && !tool.discounts.some((row) => row.discount_key === given);
 
-  const setDiscount = (key) => {
+  const setDiscount = async (key) => {
     const before = given;
-    tool.applyDiscount(key || '');
-    edits.setRemoved(!key && before ? { label: tool.form.manualDiscountLabel || 'Discount', undo: () => tool.applyDiscount(before) } : null);
+    const saidWhy = tool.form.manualDiscountInternalReason;
+    const name = tool.discounts.find((row) => row.discount_key === key)?.name;
+    const reason = key && tool.everyDiscountNeedsReason ? await tool.ask(`Why give ${name}?`, { input: 'Reason', confirmLabel: before ? 'Change' : 'Add' }) : '';
+    if (reason === null) return;
+    tool.applyDiscount(key || '', reason);
+    edits.setRemoved(!key && before ? { label: tool.form.manualDiscountLabel || 'Discount', undo: () => tool.applyDiscount(before, saidWhy) } : null);
   };
 
   const hear = (text) => {

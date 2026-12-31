@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { createPortal } from 'react-dom';
 import { useFieldPortalClass } from './fieldPortal';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -237,13 +238,7 @@ function ServicesPicker({ services, keys, busy, onToggle }) {
     <fieldset style={{ border: 'none', padding: 0, margin: '0 0 14px' }} disabled={busy}>
       <legend style={s.label}>Services</legend>
       {services.map((svc) => (
-        <label key={svc.key} className="tf-estimate-service">
-          <input
-            type="checkbox" style={{ width: 20, height: 20 }} checked={keys.includes(svc.key)}
-            onChange={(e) => onToggle(svc.key, e.target.checked)}
-          />
-          {svc.label}
-        </label>
+        <FieldSwitchRow key={svc.key} label={svc.label} checked={keys.includes(svc.key)} onChange={(on) => onToggle(svc.key, on)} />
       ))}
     </fieldset>
   );

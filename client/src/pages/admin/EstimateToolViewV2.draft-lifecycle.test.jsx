@@ -109,6 +109,43 @@ describe('draft identity and reviewed version',()=>{
  });
 });
 
+describe('what the server asks a technician before a save',()=>{
+ const asks=(answers)=>{
+  const original=fetcher.getMockImplementation();
+  fetcher.mockImplementation((url,opts={})=>{
+   const body=opts.method==='PUT'?JSON.parse(opts.body):null;
+   const open=body&&answers.find(([field])=>!body[field]);
+   return open?response({error:open[2],code:open[1]},409):original(url,opts);
+  });
+ };
+ it('asks why a price change came off and for the check, then saves with both answers',async()=>{
+  asks([['priceChangeReason','PRICE_CHANGE_REASON_REQUIRED','Why did the price change?'],['acknowledgeEngineReview','ENGINE_REVIEW_REQUIRED','We are not sure of a size.']]);
+  renderEditor({editEstimateId:source.id});await screen.findByDisplayValue('QA Contact');
+  fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
+  await screen.findByText('Why did the price change?');
+  const box=screen.getByRole('dialog');
+  fireEvent.change(box.querySelector('input,textarea'),{target:{value:'Old deal ended'}});
+  fireEvent.click([...box.querySelectorAll('button')].find(b=>b.textContent==='Save'));
+  fireEvent.click(await screen.findByRole('button',{name:'I checked it'}));
+  await waitFor(()=>expect(committed()).toHaveLength(1));
+  expect(committed()[0]).toMatchObject({priceChangeReason:'Old deal ended',acknowledgeEngineReview:true});
+ });
+ it('saves nothing when they do not say they checked it',async()=>{
+  asks([['acknowledgeEngineReview','ENGINE_REVIEW_REQUIRED','We are not sure of a size.']]);
+  renderEditor({editEstimateId:source.id});await screen.findByDisplayValue('QA Contact');
+  fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
+  await screen.findByRole('button',{name:'I checked it'});
+  fireEvent.click(screen.getByRole('button',{name:/cancel/i}));
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'I checked it'})).not.toBeInTheDocument());
+  expect(writes).toHaveLength(0);
+ });
+ it('opens a draft with no form on the price changes it holds',async()=>{
+  currentSource={...structuredClone(source),inputs:null,draftPriceRaises:null,draftPriceFields:{manualDiscountPreset:'__custom__',manualDiscountType:'PERCENT',manualDiscountValue:'10',manualDiscountLabel:'Neighbor',manualDiscountInternalReason:'Already on this estimate'}};
+  renderEditor({editEstimateId:source.id});await screen.findByDisplayValue('QA Contact');
+  expect(screen.getByDisplayValue('Neighbor')).toBeInTheDocument();
+ });
+});
+
 describe('a lead that already has an estimate', () => {
  const setup=async(status)=>{
   const creates=[];

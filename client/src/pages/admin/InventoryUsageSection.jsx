@@ -1,6 +1,6 @@
 // Inventory > Usage: what each service line needs, and one card per service with a short row per product.
 import { Fragment, useState } from "react";
-import { Badge, Button, Card, Checkbox, Field, Input, Select, cn } from "../../components/ui";
+import { Badge, Button, Card, Field, Input, Select, SwitchRow, cn } from "../../components/ui";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
 import { unitCostText, unitText } from "./inventoryCompactHelpers";
 
@@ -179,7 +179,7 @@ export function UsageForm({ products, row, setRow, unitOpts, saving, action, onS
       <Field label="Per 1,000 sq ft">
         <Input type="number" inputMode="decimal" step="0.001" value={row.usagePer1000sf} onChange={(e) => set("usagePer1000sf", e.target.value)} />
       </Field>
-      <Checkbox label="Main product" checked={row.isPrimary} onChange={(e) => set("isPrimary", e.target.checked)} />
+      <SwitchRow label="Main product" checked={row.isPrimary} onChange={(on) => set("isPrimary", on)} />
       <Field label="Notes" className="col-span-full">
         <Input value={row.notes} onChange={(e) => set("notes", e.target.value)} />
       </Field>

@@ -140,7 +140,7 @@ export default function CustomerRequestsPanel({ customerId }) {
         // with the still-open row. Reflect reality instead of optimistically
         // hiding it (which would falsely imply the dedup lock was released).
         change((rows) => rows.map((r) => (r.id === id ? { ...r, ...(updated || {}) } : r)));
-        setError("That request changed before you could resolve it — still open.");
+        setError("That request changed before you could resolve it. It is still open.");
       }
     } catch (e) {
       setError(e?.message || "Could not update request");

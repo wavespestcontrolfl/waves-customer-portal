@@ -101,7 +101,7 @@ export function FollowUpModalV2({ estimate, onClose, onSent }) {
       {" "}
       <DialogHeader className="[overflow-wrap:anywhere]">
         {" "}
-        <DialogTitle>Follow Up — {estimate.customerName}</DialogTitle>{" "}
+        <DialogTitle>Follow up: {estimate.customerName}</DialogTitle>{" "}
         <div className="text-ui-body text-ink-secondary mt-0.5">
           {estimate.address || "—"}
         </div>{" "}
@@ -188,7 +188,7 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
         <DialogTitle>{reasonOnly ? "Pick reason" : "Mark as lost"}</DialogTitle>{" "}
         <div className="text-ui-body text-ink-secondary mt-0.5">
           {estimate.customerName}
-          {estimate.address ? ` — ${estimate.address.split(",")[0]}` : ""}
+          {estimate.address ? `, ${estimate.address.split(",")[0]}` : ""}
         </div>{" "}
       </DialogHeader>{" "}
       <DialogBody>
@@ -319,7 +319,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
         <DialogTitle>Extend estimate</DialogTitle>{" "}
         <div className="text-ui-body text-ink-secondary mt-0.5">
           {estimate.customerName}
-          {estimate.address ? ` — ${estimate.address.split(",")[0]}` : ""}
+          {estimate.address ? `, ${estimate.address.split(",")[0]}` : ""}
         </div>{" "}
         {estimate.expiresAt && (
           <div className="text-ui-body text-ink-tertiary mt-0.5">
@@ -384,7 +384,7 @@ export function ExtendEstimateModalV2({ estimate, onClose, onExtended }) {
           </div>
         )}{" "}
         <SwitchRow
-            label={`Skip the customer SMS (just extend silently — Waves voice text is sent by default${hasPhone ? "" : "; no phone on file so this would be skipped anyway"}).`}
+            label={`Skip the customer SMS (just extend silently; Waves voice text is sent by default${hasPhone ? "" : "; no phone on file so this would be skipped anyway"}).`}
             checked={silent}
             onChange={setSilent}
           />{" "}

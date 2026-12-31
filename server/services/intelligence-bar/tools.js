@@ -5677,6 +5677,7 @@ async function resolveActiveTechnicianById(id) {
 }
 
 module.exports = {
+  memberOneOffDiscount,
   TOOLS, executeTool, resolveTechnicianByName, resolveActiveTechnicianById, UPDATABLE_FIELDS, seriesAnchorWindow, ibBookingProposal, ibBookingOverlapProposal, ibBookingOverlapWho, ibBookingPropertyProposal, bookingPropertyLabel,
   // Shared with routes/admin-intelligence-bar.js's proposePendingWrite (PR B
   // of the ib-cancel-pinned-effects lane): the proposal-time refusal for a

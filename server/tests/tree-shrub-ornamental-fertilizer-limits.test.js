@@ -37,6 +37,31 @@ const flag = (opts, advisory = null) => {
   return limits.flagOrnamentalFertilizer({ svc, record, database: fakeDb(opts), advisory, notify }).then((out) => ({ out, notify }));
 };
 
+describe('square feet the sheet worked out from the pounds', () => {
+  const context = require('../services/tree-shrub-fast-context');
+  const notes = JSON.stringify({ lawnSprayEntries: { v: 1, rows: [{ productId: 'orn', entered: 'amount', typed: ['amount'], estimatedSqft: 1333 }] } });
+  const run = async (bedSqft, over = {}, visit = svc) => {
+    const beds = jest.spyOn(context, 'loadBedSqft').mockResolvedValue({ bedSqft });
+    const notify = jest.fn(async () => {});
+    await limits.flagOrnamentalFertilizer({ svc: visit, record: { ...record, structured_notes: notes }, advisory: null, notify,
+      database: fakeDb({ rows: [row({ total_amount: 10, amount_unit: 'lb', area_value: 1333, area_unit: 'sqft', ...over })] }) });
+    beds.mockRestore();
+    return notify.mock.calls.flatMap(([{ findings }]) => findings.map(({ limitType, current }) => [limitType, current]));
+  };
+  test('are judged over the home\'s beds, and never pass by themselves', async () => {
+    expect(await run(2000)).toEqual([]);
+    expect(await run(1000)).toEqual([['ornamental_fertilizer_rate', 10]]);
+    expect(await run(null)).toEqual([['ornamental_fertilizer_rate_unchecked', null]]);
+    expect(await run(null, { area_value: 1000 })).toEqual([['ornamental_fertilizer_rate', 10]]);
+    // Exactly the cap: 7.2 / 960 is a hair past it in floating point.
+    expect(limits.rateFindings([row({ total_amount: 7.2, amount_unit: 'lb', area_value: 960, area_unit: 'sqft' })])).toEqual([]);
+    // 33 whole feet for 33.3: rounding, not a rate over the cap.
+    expect(await run(null, { total_amount: 0.25, area_value: 33 })).toEqual([['ornamental_fertilizer_rate_unchecked', null]]);
+    // A lawn's feeding is not judged by its beds.
+    expect(await run(2000, {}, { ...svc, service_type: 'Lawn Care' })).toEqual([['ornamental_fertilizer_rate_unchecked', null]]);
+  });
+});
+
 describe('the rate cap (7.5 lb per 1,000 sq ft = 0.75 lb per 100 sq ft = 0.98 lb N)', () => {
   test('a rate or a total over the treated area at or under the cap is not flagged; over it is', async () => {
     for (const ok of [row({ application_rate: 7.5, rate_unit: 'lb' }), row({ total_amount: 9, amount_unit: 'lb', area_value: 1200, area_unit: 'sqft' }), row({ application_rate: 3, rate_unit: 'lb/1000sf' })]) {

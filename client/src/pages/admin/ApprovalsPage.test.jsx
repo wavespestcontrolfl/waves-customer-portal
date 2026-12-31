@@ -108,13 +108,14 @@ const promise = { id: 'check-1', what: 'Did the route save?', chat: 'Route chat'
 const question = { key: 'leads:1', title: 'Right to make 3 leads for one phone number?', fact: 'Ann, Bo, Cy', rows: [{ label: 'Phone', value: '(555) 070-0012' }], customer_id: 'c-1', at: '2027-01-05T11:45:00Z' };
 const audit = { key: 'missed:one', title: 'Sample agent did not run', fact: 'Last good run', at: '2027-01-04T11:45:00Z' };
 
-test('a promise with no answer says so and links its chat; Done puts it away', async () => {
+test('a promise with no answer says so, links its chat and is dropped, never Done', async () => {
   serve([], {}, [promise]);
   page();
   expect(await screen.findByText(/^No answer since Jan 5, 6:45/)).toBeInTheDocument();
   await press('Review: Did the route save?');
   expect(screen.getByRole('link', { name: 'Open chat' })).toHaveAttribute('href', 'https://claude.ai/code/session_1');
-  await press('Done');
+  expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
+  await press('Drop');
   expect(await screen.findByText('All done')).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
@@ -126,7 +127,7 @@ test('every kind has the same row, and each answer opens the next one until none
   await press('Review: Sample change 1');
   await press('Do it');
   await press('Next');
-  await press('Done');
+  await press('Drop');
   expect(await screen.findByRole('link', { name: 'Open customer' })).toHaveAttribute('href', '/admin/customers?customerId=c-1');
   expect(screen.getByText('(555) 070-0012')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Right' })).toBeInTheDocument();
@@ -135,6 +136,15 @@ test('every kind has the same row, and each answer opens the next one until none
   await press('Done');
   expect(await screen.findByText('All done')).toBeInTheDocument();
   expect(sent().slice(1)).toEqual([['answer', { key: 'leads:1', answer: 'wrong' }], ['answer', { key: 'missed:one', answer: 'done' }]]);
+});
+
+test('a promise answered with something for him is Done', async () => {
+  serve([], {}, [{ ...promise, answer: 'It saved. Pick a day.', needs_you: true, answered_at: '2027-01-05T11:50:00Z' }]);
+  page();
+  await press('Review: Did the route save?');
+  expect(screen.queryByRole('button', { name: 'Drop' })).not.toBeInTheDocument();
+  await press('Done');
+  expect(await screen.findByText('All done')).toBeInTheDocument();
 });
 
 test('promises still coming and those answered are only read', async () => {

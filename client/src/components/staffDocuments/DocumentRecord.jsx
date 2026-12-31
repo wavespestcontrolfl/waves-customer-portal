@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { etDatetimeLocalValue } from '../../lib/timezone';
 import { OpenRow, RowCard } from '../protocols/SheetRows';
-import { ActionFeedback, Button, Checkbox, Field, Input, Select, Textarea } from '../ui';
+import { ActionFeedback, Button, Field, Input, Select, SwitchRow, Textarea } from '../ui';
 import { FormCard, SignatureName } from './FormParts';
 import { savePdfBlob } from '../../lib/savePdfBlob';
 import { request, dateLabel, signedNameValid } from './common';
@@ -60,7 +60,7 @@ function clearSignerAnswers(fields, rawAnswers) {
   return cleaned;
 }
 
-// `assigningOther`: a record for somebody else, who ticks and signs it themselves.
+// `assigningOther`: a record for somebody else, who answers and signs it themselves.
 function RecordFields({ fields, answers, setAnswers, assigningOther }) {
   return fields.map(({ id, type, label: name, required }) => {
     const label = `${name}${required ? ' *' : ''}`;
@@ -68,7 +68,7 @@ function RecordFields({ fields, answers, setAnswers, assigningOther }) {
     const answer = (next) => setAnswers({ ...answers, [id]: next });
     const typed = (event) => answer(event.target.value);
     if (type === 'checkbox') {
-      return <div key={id}><Checkbox id={`record-${id}`} label={label} disabled={assigningOther} checked={!assigningOther && value === true} onChange={(event) => answer(event.target.checked)} /></div>;
+      return <div key={id}><SwitchRow label={label} disabled={assigningOther} checked={!assigningOther && value === true} onChange={answer} /></div>;
     }
     if (id === 'signed-name' && type === 'text') {
       return assigningOther ? <Field key={id} label={label}><Input disabled placeholder="Filled by the assigned staff member" value="" readOnly /></Field>
@@ -129,10 +129,10 @@ function RecordOwnerAndDue({ manage, assignable, record, owner, setOwner, due, s
 function ProcedureSteps({ kind, sections, steps, setSteps }) {
   if (kind !== 'procedure') return null;
   return (
-    <div className="grid justify-items-start">
+    <div>
       {sections.map(({ id, number, title }) => (
-        <Checkbox key={id} id={`step-${id}`} label={`${number}. ${title}`} checked={steps.includes(id)}
-          onChange={(event) => setSteps(event.target.checked ? [...steps, id] : steps.filter((step) => step !== id))} />
+        <SwitchRow key={id} label={`${number}. ${title}`} checked={steps.includes(id)}
+          onChange={(on) => setSteps(on ? [...steps, id] : steps.filter((step) => step !== id))} />
       ))}
     </div>
   );

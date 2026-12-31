@@ -99,7 +99,7 @@ describe('callback cards', () => {
       fulfillment: { kind: 'outbound_call', strength: 'association', basis: 'completed_outbound_call_to_caller_within_14_days', matched_at: '2026-09-03T14:00:00Z' } }] });
     render(<FollowThroughCards ui={ui} />);
     await screen.findByText('Note: Ask for Pat');
-    expect(screen.getByText(/^Possibly kept: outbound call on .* · completed outbound call to caller within 14 days — confirm with Done$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Possibly kept: outbound call on .* · completed outbound call to caller within 14 days, confirm with Done$/)).toBeInTheDocument();
   });
   it('warns when the assigned owner is no longer active', async () => {
     adminFetch.mockResolvedValue({ ...feed, commitments: [
@@ -108,7 +108,7 @@ describe('callback cards', () => {
     ] });
     render(<FollowThroughCards ui={ui} />);
     await screen.findByText('Covered callback');
-    expect(screen.getByText('Assigned to Former Tech, who is no longer active — take this over')).toBeInTheDocument();
+    expect(screen.getByText('Assigned to Former Tech, who is no longer active. Take this over')).toBeInTheDocument();
     expect(screen.getAllByText(/no longer active/)).toHaveLength(1);
   });
   it('marks a card the ledger judged overdue and lists a snoozed card separately', async () => {

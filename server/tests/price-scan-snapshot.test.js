@@ -1,7 +1,8 @@
 // No jsdom: collectSnapshot's DOM querying is browser I/O (exercised by the live
 // proof). The unit-testable part — preferring microdata attributes over text,
 // and the structured-size oz gate — is covered here with plain objects.
-const { priceValue, availabilityValue, targetOzOf, bestMatchingLink, rankedMatchingLinks, selectSearchCandidates, searchTokens } = require('../services/price-scan/adapters/base');
+const { priceValue, availabilityValue, bestMatchingLink, rankedMatchingLinks, selectSearchCandidates, searchTokens } = require('../services/price-scan/adapters/base');
+const { packOfProduct } = require('../services/price-scan/extract');
 
 // Minimal element stub: attributes + textContent, like a DOM node.
 const el = (attrs = {}, text = '') => ({
@@ -49,14 +50,14 @@ describe('availabilityValue (reads href for the schema.org stock link)', () => {
   });
 });
 
-describe('targetOzOf (structured pack size -> oz gate)', () => {
+describe('packOfProduct (structured pack size -> oz gate)', () => {
   test('canonical units (fl_oz) resolve via convertToOz', () => {
-    expect(targetOzOf({ packSizeValue: 30, packSizeUnit: 'fl_oz' })).toBe(30);
-    expect(targetOzOf({ packSizeValue: 2.5, packSizeUnit: 'gal' })).toBe(320);
-    expect(targetOzOf({ packSizeValue: 10, packSizeUnit: 'lb' })).toBe(160);
+    expect(packOfProduct({ packSizeValue: 30, packSizeUnit: 'fl_oz' })).toEqual({ per: 'oz', amount: 30 });
+    expect(packOfProduct({ packSizeValue: 2.5, packSizeUnit: 'gal' })).toEqual({ per: 'oz', amount: 320 });
+    expect(packOfProduct({ packSizeValue: 10, packSizeUnit: 'lb' })).toEqual({ per: 'oz', amount: 160 });
   });
   test('falls back to a free-text quantity string', () => {
-    expect(targetOzOf({ quantity: '78 oz' })).toBe(78);
+    expect(packOfProduct({ quantity: '78 oz' })).toEqual({ per: 'oz', amount: 78 });
   });
 });
 

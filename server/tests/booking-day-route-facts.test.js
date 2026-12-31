@@ -50,7 +50,8 @@ test('a day with committed visits, an empty day, a held quote time and a neighbo
     [EMPTY]: [70, { measured: false, wet: false }],
     [HOLD_ONLY]: [65, { measured: false, wet: false }],
   });
-  expect(JSON.stringify(days)).not.toMatch(/measured|wet/);
+  // The key names, not the bare words: a slot's signature is random text and can hold "wet".
+  expect(JSON.stringify(days)).not.toMatch(/"(measured|wet)":/);
 });
 
 test('when the day\'s visits cannot be read, no time is judged', async () => {

@@ -69,12 +69,12 @@ describe('Closeout "Don\'t charge saved card"', () => {
     expect(screen.queryByText(/Don't charge saved card/i)).toBeNull();
   });
 
-  it('is one checkbox with only its words, for the office and the technician: ticked, no card is charged and no pay link is texted', () => {
+  it('is one switch with only its words, for the office and the technician: ticked, no card is charged and no pay link is texted', () => {
     const service = { id: 's3', estimatedPrice: 117, createInvoiceOnComplete: true, billingLane: { activeCardHold: false, canSkipCardCharge: true, prediction: { kind: 'auto_charge', amount: 117 } } };
     for (const isAdmin of [false, true]) {
       render(<Harness isAdmin={isAdmin} service={service} />);
       const posted = () => JSON.parse(screen.getByTestId('posted').textContent);
-      const box = screen.getByRole('checkbox', { name: "Don't charge saved card" });
+      const box = screen.getByRole('switch', { name: "Don't charge saved card" });
       expect(posted()).toMatchObject({ includePayLink: true });
       expect(posted()).not.toHaveProperty('skipCardCharge');
       fireEvent.click(box);

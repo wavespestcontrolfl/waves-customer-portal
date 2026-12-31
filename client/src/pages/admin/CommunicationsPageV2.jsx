@@ -861,7 +861,7 @@ function SenderField({ threadLock, onOverride, fromNumber, onPick, groups, disab
         <optgroup key={group.group} label={group.group}>
           {group.numbers.map((n) => (
             <option key={n.number} value={n.number}>
-              {n.formatted} — {n.label}
+              {n.formatted} · {n.label}
             </option>
           ))}
         </optgroup>
@@ -2313,7 +2313,7 @@ export function SmsTab({
     if (scheduledFor && attachments.length > 0) {
       setSendResult({
         ok: false,
-        text: "Attachments aren't supported on scheduled sends yet — send now, or remove attachments.",
+        text: "Attachments aren't supported on scheduled sends yet. Send now, or remove attachments.",
       });
       return;
     }
@@ -2332,7 +2332,7 @@ export function SmsTab({
     if (insertedCustomerLinks.review_request && (scheduledFor || loadedMessageDraft?.id)) {
       setSendResult({
         ok: false,
-        text: "Review request links can only go on an immediate send — send now, or remove the review link first.",
+        text: "Review request links can only go on an immediate send. Send now, or remove the review link first.",
       });
       return;
     }
@@ -2349,7 +2349,7 @@ export function SmsTab({
         const name = CUSTOMER_COMPOSER_LINKS.find((l) => l.key === bearer[0])?.name || "This";
         setSendResult({
           ok: false,
-          text: `${name}s are re-checked at delivery — send now, or remove that link first.`,
+          text: `${name}s are re-checked at delivery. Send now, or remove that link first.`,
         });
         return;
       }
@@ -2373,7 +2373,7 @@ export function SmsTab({
       if (staleLink) {
         setSendResult({
           ok: false,
-          text: "A customer link in this message was minted for a different recipient — remove it and re-insert before sending.",
+          text: "A customer link in this message was minted for a different recipient. Remove it and re-insert before sending.",
         });
         return;
       }
@@ -2642,7 +2642,7 @@ export function SmsTab({
       setInsertedResched(null);
       setSendResult({
         ok: true,
-        text: "Reschedule link removed — the recipient changed.",
+        text: "Reschedule link removed. The recipient changed.",
       });
     }
   }, [insertedResched, msgBody, toNumber, selectedCustomerId]);
@@ -2748,7 +2748,7 @@ export function SmsTab({
       setInsertedReservice(null);
       setSendResult({
         ok: true,
-        text: "Re-service link removed — the recipient changed.",
+        text: "Re-service link removed. The recipient changed.",
       });
     }
   }, [insertedReservice, msgBody, toNumber, selectedCustomerId]);
@@ -2848,7 +2848,7 @@ export function SmsTab({
       setInsertedMoving(null);
       setSendResult({
         ok: true,
-        text: "Moving link removed — the recipient changed.",
+        text: "Moving link removed. The recipient changed.",
       });
     }
   }, [insertedMoving, msgBody, toNumber, selectedCustomerId]);
@@ -3013,8 +3013,8 @@ export function SmsTab({
         setSendResult({
           ok: true,
           text: kind === "card_request"
-            ? "A consented card was already on file — the appointment is secured, no link needed."
-            : "A consented card was already on file — Auto Pay is now enrolled, no link needed.",
+            ? "A consented card was already on file. The appointment is secured, no link needed."
+            : "A consented card was already on file. Auto Pay is now enrolled, no link needed.",
         });
         return;
       }
@@ -3064,7 +3064,7 @@ export function SmsTab({
     if (Object.keys(kept).length !== entries.length) {
       setInsertedCustomerLinks(kept);
       if (removedForRecipient) {
-        setSendResult({ ok: true, text: "Customer link removed — the recipient changed." });
+        setSendResult({ ok: true, text: "Customer link removed. The recipient changed." });
       }
     }
   }, [insertedCustomerLinks, msgBody, toNumber, selectedCustomerId, sending]);
@@ -3082,7 +3082,7 @@ export function SmsTab({
     const stripped = removeConsultationClause(msgBody, remembered.line);
     if (stripped !== msgBody) {
       setMsgBody(stripped);
-      setSendResult({ ok: true, text: "Customer link removed — the recipient changed." });
+      setSendResult({ ok: true, text: "Customer link removed. The recipient changed." });
     }
   }, [msgBody, toNumber, selectedCustomerId, sending]);
 
@@ -3605,7 +3605,7 @@ export function SmsTab({
                     const name = getCustomerOptionName(c);
                     const selectedDraft = selectSmsRecipient(selection.phone, null, selection.customerId);
                     if ((selectedDraft?.selectedCustomerId || null) === (selection.customerId || null)) {
-                      setToSearch(`${name} — ${selection.phone}`);
+                      setToSearch(`${name}, ${selection.phone}`);
                     }
                     setToLookup("");
                   }}

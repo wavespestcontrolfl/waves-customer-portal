@@ -418,7 +418,7 @@ describe('processor wiring (source pins; nothing automatic uses the dictated num
     expect(src).toMatch(/text_number_differs: "caller said the line they called from can't get texts/);
     expect(src).not.toContain('texts to the calling line resume');
     const client = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/TriageInboxTabV2.jsx'), 'utf8');
-    expect(client).toContain('text_number_differs: "Caller\'s line can\'t get texts — fix the phones"');
+    expect(client).toContain('text_number_differs: "Caller\'s line can\'t get texts: fix the phones"');
     expect(client).toContain('livePhone: item.customer_phone');
     // in the shared tables, not parallel branches
     expect(client).toMatch(/const NO_VERDICT_REASONS = new Set\(\[[^\]]*"text_number_differs"/);

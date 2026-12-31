@@ -13,6 +13,7 @@ jest.mock('../models/db', () => {
   db.fn = { now: jest.fn(() => 'NOW()') };
   return db;
 });
+jest.mock('../services/truck-split', () => ({ ...jest.requireActual('../services/truck-split'), splitTrucks: async () => null, refuseTotal: async () => {} })); // one truck
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn(async () => 'audit-1') }));
 jest.mock('../services/inventory-operations', () => ({

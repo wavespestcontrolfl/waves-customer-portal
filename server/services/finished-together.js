@@ -137,6 +137,16 @@ async function reportSections(service, serviceData, conn) {
       ? checks.filter((check) => joined.some(({ row, snapshot }) => row.id === check.service_record_id && shows(snapshot.type))) : checks),
     extraMapTypes: joined.slice(1).map(({ snapshot }) => snapshot.type),
     productRows: joined.length ? (query) => query.whereIn('service_record_id', [service.id, ...rows.keys()]) : { service_record_id: service.id },
+    // Each visit's own late products are left off, by its own notes, read after the products: one added in between is on them.
+    withoutLateLines: async (products) => {
+      // Only a product recorded minutes ago can be newer than the notes this report started from.
+      const justAdded = products.some((row) => Date.now() - new Date(row.created_at || 0) < 10 * 60 * 1000);
+      const loaded = (id) => (rows.get(id) || service).structured_notes;
+      const read = async (id) => [id, justAdded ? (await conn('service_records').where({ id }).first('structured_notes'))?.structured_notes : loaded(id)];
+      const notes = new Map(await Promise.all([service.id, ...rows.keys()].map(read)));
+      return products.filter((row) => (
+        require('./lawn-weed-mix').withoutLateLines([row], notes.get(row.service_record_id) || service.structured_notes).length > 0));
+    },
     productFacts: frozenProductFacts(service.report_identity_snapshot, ...joined.map(({ row }) => readReportIdentitySnapshot(row))),
     visitOf: (snapshot) => (snapshot.recordId ? { ...service, ...rows.get(snapshot.recordId) } : service),
   };

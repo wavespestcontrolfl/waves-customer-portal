@@ -16,6 +16,7 @@ describe('shared protocol reader', () => {
       'field_nonchemical',
       'flea',
       'lawn',
+      'lawn_jobs',
       'mosquito',
       'mosquito_misting',
       'palm_injection',

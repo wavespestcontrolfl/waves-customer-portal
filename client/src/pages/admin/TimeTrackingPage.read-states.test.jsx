@@ -209,7 +209,7 @@ describe("approvals week switch", () => {
     render(<ApprovalsTab showToast={toast} />);
 
     expect(await screen.findByText("Previous week technician")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("switch"));
     expect(screen.getByRole("button", { name: "Approve 1 selected" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Next/ }));

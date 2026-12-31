@@ -6,7 +6,7 @@ import {
   ActionFeedback,
   Badge,
   Button,
-  Checkbox,
+  Switch,
   Card,
   CloseButton,
   Dialog,
@@ -1308,12 +1308,11 @@ function Pipeline({
           <THead>
             <TR>
               <TH>
-                <Checkbox
+                <Switch
                   checked={allVisibleSelected}
                   disabled={customers.length === 0}
                   aria-label="Select all customers"
-                  onChange={(e) => toggleAll(e.target.checked)}
-                  className="cursor-pointer"
+                  onChange={toggleAll}
                 />
               </TH>
               <TH>Customer</TH>
@@ -1337,9 +1336,9 @@ function Pipeline({
                     onClick={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => e.stopPropagation()}
                   >
-                    <Checkbox
+                    <Switch
+                      aria-label={`Select ${c.name}`}
                       checked={isSelected}
-                      onClick={(e) => e.stopPropagation()}
                       onChange={() => toggleSel(c.id)}
                     />
                   </TD>
@@ -1842,7 +1841,7 @@ function BatchModal({
     const said = batchSaid(results);
     addLog("batch", said);
     showToast(said);
-    // The customers it could not text stay ticked.
+    // The customers it could not text stay picked.
     setSelectedIds(new Set(targets.filter((_, i) => !results[i].ok).map((c) => c.id)));
     onClose();
   };

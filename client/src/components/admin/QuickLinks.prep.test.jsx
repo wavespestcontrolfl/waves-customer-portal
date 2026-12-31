@@ -53,9 +53,9 @@ describe("Quick Links prep delivery", () => {
     await waitFor(() => expect(screen.getByRole("searchbox")).toHaveFocus());
   });
 
-  it.each([["Email only", "email", "Send by email"], ["Text only", "sms", "Send by text"], ["Email and text", "both", "Send email and text"]])("delivers only the selected %s channel through the existing sender", async (label, channel, action) => {
+  it.each([["Text message", "email", "Send by email"], ["Email", "sms", "Send by text"], [null, "both", "Send email and text"]])("with %s turned off, sends by %s through the existing sender", async (turnOff, channel, action) => {
     const { onPick } = await selectGuide();
-    fireEvent.click(screen.getByRole("radio", { name: label }));
+    if (turnOff) fireEvent.click(screen.getByRole("switch", { name: turnOff }));
     expect(sends()).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: action }));
     await screen.findByText("Fixture guide delivered.");
@@ -64,6 +64,16 @@ describe("Quick Links prep delivery", () => {
     expect(sends()[0][1].headers.Authorization).toBe("Bearer fixture-token");
     expect(onPick).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: action })).toBeDisabled();
+  });
+
+  it("has nothing to send with Email and Text message both off", async () => {
+    await selectGuide();
+    fireEvent.click(screen.getByRole("switch", { name: "Email" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Text message" }));
+    const send = screen.getByRole("button", { name: "Send" });
+    expect(send).toBeDisabled();
+    fireEvent.submit(send.closest("form"));
+    expect(sends()).toHaveLength(0);
   });
 
   it("holds the customer, channel, close and back controls while a send is pending", async () => {
@@ -77,7 +87,7 @@ describe("Quick Links prep delivery", () => {
     for (const name of ["Change customer", "Close", "Back"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
-    expect(screen.getByRole("radio", { name: "Email only" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Email" })).toBeDisabled();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => complete(response({ success: true, message: "Fixture guide delivered." })));
@@ -90,7 +100,7 @@ describe("Quick Links prep delivery", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send email and text" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Email delivered. Text was not sent.");
     sendResponse = async () => response({ error: "This customer has no phone number on file." }, 400);
-    fireEvent.click(screen.getByRole("radio", { name: "Text only" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Email" }));
     fireEvent.click(screen.getByRole("button", { name: "Send by text" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("This customer has no phone number on file.");
   });

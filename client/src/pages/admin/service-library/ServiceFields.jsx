@@ -91,7 +91,7 @@ function RareFields({ form, set, isNew, blankColor }) {
   );
 }
 
-export default function ServiceFields({ form, saved, set, isNew, archived, closeoutSource, blankColor }) {
+export default function ServiceFields({ form, saved, set, isNew, closeoutSource, blankColor }) {
   const { text, number, pick, area, row } = boxes(form, set);
   // A box that does not apply is left out, unless it holds a value. One being cleared stays until the save.
   const filled = (...keys) => keys.some((key) => has(form[key]) || has(saved[key]));
@@ -120,7 +120,7 @@ export default function ServiceFields({ form, saved, set, isNew, archived, close
       </FormSection>
       <FormSection title="How it works">
         <div>
-          {!archived && row("is_active", "Active")}
+          {isNew && row("is_active", "Active")}
           {row("is_waveguard", "WaveGuard")}
           {row("customer_visible", "Customer Visible")}
           {row("booking_enabled", "Booking Enabled")}

@@ -17,25 +17,34 @@ const AREAS = Object.freeze([
 // Outside services, each with its own switch (owner "Yes." 2026-12-30). They hold back Claude only: the portal's own texts,
 // payments and posts keep running. Ids never repeat an area's, so one list of what is off covers both.
 const CONNECTIONS = Object.freeze([
+  { id: 'ai', label: 'AI companies' },
   { id: 'app_stores', label: 'App stores' },
   { id: 'apify', label: 'Apify' },
+  { id: 'bank', label: 'Bank (Plaid and Mercury)' },
   { id: 'bouncie', label: 'Bouncie' },
   { id: 'cloudflare', label: 'Cloudflare' },
   { id: 'dataforseo', label: 'DataForSEO' },
   { id: 'github', label: 'GitHub' },
   { id: 'gmail', label: 'Gmail' },
+  { id: 'gmail_postmaster', label: 'Gmail Postmaster' },
   { id: 'google_ads', label: 'Google Ads' },
   { id: 'google_analytics', label: 'Google Analytics' },
   { id: 'google_business', label: 'Google Business Profile' },
   { id: 'growthbook', label: 'GrowthBook' },
+  { id: 'indexnow', label: 'IndexNow' },
   { id: 'linkedin', label: 'LinkedIn' },
+  { id: 'local_services', label: 'Local Services Ads' },
   { id: 'meta', label: 'Meta' },
   { id: 'railway', label: 'Railway' },
+  { id: 'sam_gov', label: 'SAM.gov' },
   { id: 'search_console', label: 'Search Console' },
   { id: 'sendgrid', label: 'SendGrid' },
   { id: 'sentry', label: 'Sentry' },
+  { id: 'sticker_mule', label: 'Sticker Mule' },
   { id: 'stripe', label: 'Stripe' },
   { id: 'twilio', label: 'Twilio' },
+  { id: 'zernio', label: 'X and TikTok (Zernio)' },
+  { id: 'youtube', label: 'YouTube' },
 ]);
 const EVERY_AREA = AREAS.map(({ id }) => id);
 const EVERY = [...EVERY_AREA, ...CONNECTIONS.map(({ id }) => id)];
@@ -53,13 +62,15 @@ const PLACES = [
     get_mrr_trend compute_estimate read_pricing_config recent_pricing_changes get_waveguard_tiers get_filing_deadlines get_quarterly_estimate get_advisor_alerts`],
   ['staff', 'search_staff_documents read_staff_document'],
   ['equipment', 'query_vendors query_stock get_tool_issues get_product_info'],
-  ['marketing', `get_dataforseo_balance get_ga4_snapshot get_gbp_status get_google_ads_disapprovals get_meta_ads_issues get_social_channel_status get_review_stats get_review_trends
+  ['marketing', `get_dataforseo_balance get_ga4_snapshot get_gbp_status get_google_ads_disapprovals get_meta_ads_issues get_social_channel_status get_youtube_stats get_indexnow_status get_review_stats get_review_trends
     query_gsc_performance query_top_queries query_top_pages query_seo_rankings check_site_health query_blog_performance get_content_pipeline get_backlink_overview
     compare_domains get_content_decay_alerts get_semantic_concept_map score_page_refresh_priority get_content_workflow_brief inspect_url scan_url_issues indexation_report
     canonical_conflicts sitemap_validation detect_duplicates intent_routing_report seo_action_queue seo_experiment_results internal_link_graph`],
   ['systems', `get_apify_status get_cloudflare_zones get_cloudflare_pages_builds get_cloudflare_edge_errors get_recent_merged_prs get_commit_info get_growthbook_experiments
     get_growthbook_features get_scheduled_job_health get_managed_agent_runs get_sentry_top_issues get_sentry_new_issues get_sentry_issue_detail get_app_store_status
     get_play_store_status get_integration_token_health get_railway_deployments get_railway_logs get_railway_status get_railway_variable_names explain_switch`],
+  ['messages marketing', 'get_gmail_reputation'],
+  ['customers money staff', 'get_bank_accounts'],
   ['customers schedule', 'get_recent_completions cancel_and_reschedule_far_out get_zone_density find_available_slots get_service_history'],
   ['customers messages', `draft_sms get_conversation_thread get_call_log get_open_commitments get_customer_text_status search_messages get_unanswered_threads list_queued_messages
     list_agent_review_drafts list_call_partners get_partner_call_history get_response_times get_inbox_summary search_emails get_email_thread get_email_stats
@@ -71,10 +82,10 @@ const PLACES = [
   ['schedule staff', 'find_schedule_gaps'],
   ['schedule equipment', 'get_truck_kit'],
   ['messages money', 'get_vendor_invoices'],
-  ['money staff', 'get_expenses get_pnl'],
+  ['money staff', 'get_expenses get_pnl get_mercury_account'],
   ['money equipment', `get_equipment query_products compare_vendor_pricing find_cheapest_vendor get_approval_queue get_price_trends get_unpriced_summary get_restock_queue
     get_equipment_depreciation`],
-  ['money marketing', 'get_google_ads_serving_status get_meta_ads_delivery_status'],
+  ['money marketing', 'get_local_services_ads_results get_google_ads_serving_status get_meta_ads_delivery_status'],
   ['money systems', 'get_stripe_webhook_endpoints get_stripe_webhook_failures'],
   ['staff equipment', 'get_truck_status get_truck_trips'],
   ['customers schedule messages', 'get_report_engagement'],
@@ -96,6 +107,7 @@ const PLACES = [
   ['customers schedule staff equipment', 'get_customer_visit_gps_proof'],
   [EVERY_AREA.join(' '), 'get_todays_activity get_today_briefing list_gap_reports needs_me explain_alert list_field_dev_notes search_ib_history'],
   ['', 'find_admin_reads find_admin_edits'], // name screens, read none
+  ['money equipment', 'get_sticker_mule_orders'],
 ];
 
 // Every change that goes behind a card, under every area it writes to or whose records its card reads. A bill is Money
@@ -118,7 +130,7 @@ const CHANGE_PLACES = [
   ['customers marketing', 'submit_review_reply'],
   ['money equipment', 'approve_price run_price_lookup price_store_order buy_store_order'],
   ['customers schedule messages', 'move_stops_to_day quick_move mark_en_route trigger_review_request'],
-  ['customers schedule money', 'reprice_future_visits switch_visit_to_annual_prepay create_invoice split_visit'],
+  ['customers schedule money', 'reprice_future_visits add_visit_service switch_visit_to_annual_prepay create_invoice split_visit'],
   ['customers messages money', `create_customer_link send_autopay_setup_link resend_receipt send_estimate send_invoice pause_invoice_reminders resume_invoice_reminders
     stop_invoice_reminders send_invoice_reminder_now schedule_invoice_send update_lead_status bulk_update_leads update_lead_contact send_contract new_contract`],
   ['customers schedule messages money', 'create_appointment reschedule_appointment cancel_appointment cancel_plan repair_closeout book_plan_visits accept_estimate complete_visit convert_lead'],
@@ -132,17 +144,21 @@ const CHANGE_PLACES = [
 const CONNECTION_PLACES = [
   ['app_stores', 'get_app_store_status get_play_store_status'],
   ['apify', 'get_apify_status'],
+  ['bank', 'get_bank_accounts get_mercury_account'],
   ['bouncie', 'get_truck_status get_truck_trips get_customer_visit_gps_proof get_mileage_summary'],
   ['cloudflare', 'get_cloudflare_zones get_cloudflare_pages_builds get_cloudflare_edge_errors purge_cloudflare_cache retry_cloudflare_pages_build'],
   ['dataforseo', 'get_dataforseo_balance query_seo_rankings get_backlink_overview'],
   ['github', 'get_recent_merged_prs get_commit_info rerun_failed_github_checks add_github_pr_label request_codex_review open_blog_preview publish_blog_post'],
   ['gmail', `get_inbox_summary search_emails get_email_thread get_email_stats get_vendor_invoices get_blocked_senders draft_email_reply
     send_email_reply compose_email block_sender unblock_sender`],
+  ['gmail_postmaster', 'get_gmail_reputation'],
   ['google_ads', 'get_google_ads_serving_status get_google_ads_disapprovals'],
   ['google_ads meta', 'get_ad_attribution'],
   ['google_analytics', 'get_ga4_snapshot'],
   ['google_business', 'get_gbp_status get_review_stats get_unresponded_reviews search_reviews get_review_trends draft_review_reply submit_review_reply'],
   ['growthbook', 'get_growthbook_experiments get_growthbook_features set_growthbook_feature_environment'],
+  ['indexnow', 'get_indexnow_status'],
+  ['local_services', 'get_local_services_ads_results'],
   ['meta', 'get_meta_ads_delivery_status get_meta_ads_issues'],
   ['railway', `get_railway_status get_railway_deployments get_railway_logs get_railway_variable_names redeploy_railway_service restart_railway_service
     set_railway_gate`],
@@ -152,6 +168,7 @@ const CONNECTION_PLACES = [
   ['search_console dataforseo', 'get_content_workflow_brief'],
   ['sendgrid', 'get_email_suppressions check_email_suppression update_customer bulk_update_customers'],
   ['sentry', 'get_sentry_top_issues get_sentry_new_issues get_sentry_issue_detail resolve_sentry_issue ignore_sentry_issue assign_sentry_issue'],
+  ['sticker_mule', 'get_sticker_mule_orders'],
   ['stripe', `get_stripe_balance get_payout_history get_payout_details get_cash_flow get_fee_analysis list_pending_payouts get_unreconciled_payouts
     export_payouts get_stripe_webhook_endpoints get_stripe_webhook_failures get_stripe_payment_intents send_payout cancel_payout
     remove_saved_payment_method void_invoice unvoid_invoice merge_customers delete_duplicate_customer
@@ -164,9 +181,10 @@ const CONNECTION_PLACES = [
     book_plan_visits mark_en_route`],
   ['stripe twilio sendgrid', `charge_saved_card record_payment refund_payment create_payment_plan cancel_plan cancel_appointment complete_visit
     repair_closeout accept_estimate send_invoice send_invoice_reminder_now schedule_invoice_send`],
+  ['youtube', 'get_youtube_stats'],
 ];
 // Where a social post goes decides what it needs. A page not named here needs every switch.
-const SOCIAL_CONNECTIONS = { facebook: ['meta'], linkedin: ['linkedin'], google: ['google_business'] };
+const SOCIAL_CONNECTIONS = { facebook: ['meta'], linkedin: ['linkedin'], google: ['google_business'], x: ['zernio'] };
 const listed = (areas) => areas.split(/\s+/).filter(Boolean);
 
 // Made for the bar's own screen or for a technician's own day: nothing to answer here.
@@ -210,11 +228,37 @@ const TOOL_AREAS = byName([...PLACES, ...CHANGE_PLACES]);
 const TOOL_CONNECTIONS = byName(CONNECTION_PLACES);
 const SCREEN_AREAS = byName(SCREEN_PLACES);
 
+// A screen not placed by name needs every area, and the connections its section uses: one that is off closes that
+// service's own screens, never the rest (owner 2026-12-30, "Yes."). By the start of its endpoint after `/admin/`; every line that fits counts.
+const SECTION_CONNECTIONS = [
+  [/^agents\/(control\/usage|models)(\/|$)/, ['ai']],
+  [/^(tax\/(bank-import|filings|shared-bills|worksheets)|accounting|banking|payroll)(\/|$)/, ['bank']],
+  [/^(mileage|vehicles|tax\/(mileage|dashboard)|equipment-maintenance\/:id\/mileage|schedule\/vehicle-location)(\/|$)/, ['bouncie']],
+  [/^(seo|seo-diagnosis|content-registry|content|backlink-agent)(\/|$)/, ['dataforseo', 'search_console']],
+  [/^(content|content-registry)(\/|$)/, ['github', 'indexnow']],
+  [/^email(\/|$)/, ['gmail']],
+  [/^(ads|analytics)(\/|$)/, ['google_ads', 'meta']],
+  [/^ads(\/|$)/, ['local_services']],
+  [/^analytics(\/|$)/, ['google_analytics']],
+  [/^(gbp|reviews|review-requests|social-media|social-videos|dashboard\/review-trend|seo\/(gbp|geo-grid))(\/|$)/, ['google_business']],
+  [/^(social-media|social-videos|settings\/linkedin)(\/|$)/, ['linkedin']],
+  [/^(social-media|social-videos)(\/|$)/, ['meta', 'youtube', 'zernio']],
+  [/^(bid-desk|bid-kit)(\/|$)/, ['sam_gov']],
+  [/^(newsletter|automations|email-templates\/suppressions)(\/|$)/, ['sendgrid']],
+  [/^(banking|billing-health|billing-recovery|payments|customers\/:id\/payment-methods)(\/|$)/, ['stripe']],
+  [/^(agent-decisions|communications|dashboard\/calls-by-source|dashboard-ops\/inbox|call-recordings|voicemail|portal-inbox|triage|mic-test|settings\/call-routing|schedule\/(:id\/visit-texts|new-caller|cancel-call-notice))(\/|$)/, ['twilio']],
+];
+// Nearly any save can text, email or charge someone, so one not placed by name needs these too.
+const ANY_SAVE = ['gmail', 'sendgrid', 'stripe', 'twilio'];
+const afterAdmin = (endpoint) => String(endpoint).replace(/^\/admin\//, '');
+const unplacedScreen = (path, always = []) => [...new Set([...EVERY_AREA, ...always, ...SECTION_CONNECTIONS.flatMap(([starts, ids]) => (starts.test(path) ? ids : []))])];
+
 /** The areas and connections a look-up or change needs. `input` matters to read_admin_data, where each screen has its own, and to post_to_social. */
 function areasFor(action, input = null) {
   if (action.id === 'read_admin_data') {
     if (!input) return []; // offered whenever a key works; each screen is checked when it is asked for
-    return SCREEN_AREAS.get(String(input.endpoint).replace(/^\/admin\//, '')) || EVERY;
+    const path = afterAdmin(input.endpoint);
+    return SCREEN_AREAS.get(path) || unplacedScreen(path);
   }
   const areas = TOOL_AREAS.get(action.id);
   if (!areas) return EVERY;
@@ -223,13 +267,13 @@ function areasFor(action, input = null) {
 }
 
 // The areas a screen change needs (claude-screen-changes.js), by the start of its endpoint after `/admin/`. Every other
-// screen needs all of them.
+// screen needs all of them, and the connections above.
 const SCREEN_CHANGE_AREAS = [
   [/^(equipment\/(equipment|tank-mixes)|equipment-maintenance|equipment-systems|vehicles)(\/|$)/, ['equipment']],
   [/^inventory(\/|$)/, ['money', 'equipment']],
 ];
-const areasForScreenChange = (endpoint) => SCREEN_CHANGE_AREAS.find(([starts]) => starts.test(String(endpoint).replace(/^\/admin\//, '')))?.[1] || EVERY;
+const areasForScreenChange = (endpoint) => SCREEN_CHANGE_AREAS.find(([starts]) => starts.test(afterAdmin(endpoint)))?.[1] || unplacedScreen(afterAdmin(endpoint), ANY_SAVE);
 
 const labelOf = (id) => [...AREAS, ...CONNECTIONS].find((area) => area.id === id).label;
 
-module.exports = { AREAS, CONNECTIONS, NOT_FOR_CLAUDE, PLACES, CHANGE_PLACES, CONNECTION_PLACES, SCREEN_PLACES, areasFor, areasForScreenChange, labelOf };
+module.exports = { AREAS, CONNECTIONS, NOT_FOR_CLAUDE, PLACES, CHANGE_PLACES, CONNECTION_PLACES, SECTION_CONNECTIONS, SCREEN_PLACES, areasFor, areasForScreenChange, labelOf };

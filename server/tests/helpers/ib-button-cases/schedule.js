@@ -172,6 +172,18 @@ module.exports = {
     read: async (h, s) => ({ shared: Number((await h.db('scheduled_services').where({ visit_id: s.stop.id }).count('id as n').first()).n), stop: (await h.db('service_visits').where({ id: s.stop.id }).first()).status }),
     expect: () => ({ shared: 0, stop: 'dissolved' }),
   }),
+  add_visit_service: onCustomer('add a nest removal for $95 to the next pest visit', {
+    gates: ['GATE_IB_ADD_VISIT_SERVICE'],
+    seed: async (cast) => {
+      const s = await booked(cast, { primary_line_price: 149, create_invoice_on_complete: true });
+      s.extra = await cast.db('services').where({ is_active: true, pricing_type: 'variable', billing_type: 'one_time' }).whereNot('service_key', 'like', 'area_addon%').whereNotIn('service_key', ['mosquito_misting_refill', ...require('../../../services/package-followup-booking').PACKAGE_FOLLOWUP_SERVICE_KEYS]).orderBy('service_key').first();
+      return s;
+    },
+    input: (s) => ({ appointment_id: s.visit.id, service_id: s.extra.id, price: 95 }),
+    card: [/Visit total: \$149\.00 → \$244\.00, before any tax/, /Nothing is sent, charged or billed now/],
+    read: async (h, s) => ({ price: (await theVisit(h, s)).price, lines: (await h.db('scheduled_service_addons').where({ scheduled_service_id: s.visit.id })).map((a) => `${a.service_id === s.extra.id}:${Number(a.estimated_price)}:${a.recurring_pattern}`).join() }),
+    expect: () => ({ price: 244, lines: 'true:95:one_time' }),
+  }),
   reprice_future_visits: onCustomer('make the pest visits $159 from now on', {
     gates: ['GATE_IB_REPRICE_VISITS'],
     seed: (cast) => booked(cast),

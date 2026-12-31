@@ -7,3 +7,5 @@ else's, also for customers on their route. Everything else in
 [Technicians see their own estimates](2026-12-26-technicians-see-their-own-estimates.md) stands again.
 
 This replaces [Technicians see the estimates of the customers on their route](2026-12-27-technicians-see-route-estimates.md).
+
+Replaced on 2026-12-30 by [Technicians see their clients' estimates](2026-12-30-technicians-see-their-clients-estimates.md).

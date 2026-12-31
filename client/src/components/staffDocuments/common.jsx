@@ -24,5 +24,5 @@ export function dateLabel(value) {
 
 export function reviewLabel(value) {
   if (!value) return 'Unscheduled';
-  return `${value}${value < etDateString() ? ' — review overdue' : ''}`;
+  return `${value}${value < etDateString() ? ', review overdue' : ''}`;
 }

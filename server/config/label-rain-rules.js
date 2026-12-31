@@ -355,6 +355,7 @@ const LABEL_RAIN_RULES = Object.freeze({
       { mph: 10, services: /\bmosquito/i, page: 7, quote: 'Do not apply when wind speed exceeds 10 mph' },
     ],
   },
+  '53883-310': { product: 'Quali-Pro Chlorothalonil 720 SFT', label: '053883-00310-20240306.pdf', wind: { mph: 10, page: 8, quote: 'Do not apply when wind speeds exceed 10 miles per hour at the application site.' } },
   '53883-389': {
     product: 'Cyzmic CS',
     label: '053883-00389-20260731.pdf',

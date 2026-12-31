@@ -499,7 +499,7 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
               </div>
             )}
             {(validation.warnings || []).length > 0 && (
-              <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <div className="mt-3 text-sm text-alert-fg">
                 <div className="font-medium">Warnings</div>
                 <ul className="mt-2 space-y-1">
                   {validation.warnings.map((item, index) => <li key={index}>{item}</li>)}

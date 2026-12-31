@@ -8,6 +8,6 @@ The first version kept checkboxes for picking several and for "I confirm". Later
 
 **Reasoning:** One control means nobody has to learn which kind of choice they are looking at. A switch that picks something to cancel or remove says so in its own words ("Cancel Pest Control"), because "on" alone reads as "keep". Rule 20 said never to use closed blocks. Advanced is the one exception, because a setting nobody changes for months should not sit between the ones people came for. It starts open when it holds a limit, so nothing that changes how a record works is out of sight. Services starts closed (the owner chose this), and opens by itself when the duration falls outside the limits kept there. A required box never goes there, because a refused save would point at something hidden.
 
-**Still to change:** the smaller settings, the schedule page, row pickers in lists, and the technician sheets, in groups, with pictures first.
+**Done:** every staff screen, office and technician. `check:domain-rules` (`staff-choices-are-switches`) refuses a new checkbox or radio circle; customer pages are on its allowlist.
 
 **Revisit if:** people keep opening Advanced for the same setting. Move that setting up.

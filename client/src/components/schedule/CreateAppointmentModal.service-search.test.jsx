@@ -133,7 +133,7 @@ describe('CreateAppointmentModal service picker', () => {
     fireEvent.change(input, { target: { value: 'termite' } });
 
     await waitFor(() => {
-      expect(screen.getByText('5 matches — scroll list for more')).toBeTruthy();
+      expect(screen.getByText('5 matches. Scroll list for more')).toBeTruthy();
     });
   });
 });

@@ -8,7 +8,7 @@ const adminFetch = vi.fn();
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: (...a) => adminFetch(...a) }));
 import AutopayDetails from './AutopayDetails';
 
-const dates = { fmtDate: (d) => d, fmtDateOnly: (d) => d };
+const dates = { fmtDateOnly: (d) => d };
 const active = { state: 'active', next_charge_date: '2027-01-15' };
 
 const open = (onDone = vi.fn()) => {

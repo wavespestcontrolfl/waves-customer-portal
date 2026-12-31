@@ -98,7 +98,7 @@ export default function ServiceSearchResults({
       </div>
       {rows.length > 4 && (
         <div style={{ marginTop: 6, fontSize: 14, color: muted }}>
-          {rows.length} matches — scroll list for more
+          {rows.length} matches. Scroll list for more
         </div>
       )}
     </>

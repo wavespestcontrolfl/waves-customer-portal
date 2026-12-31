@@ -358,7 +358,7 @@ function renderMarkdown(text, onNavigate, canCall) {
 // ─── MAIN COMPONENT ─────────────────────────────────────────────
 // `askDraft`: the unsent question carried across pages (useAskText). Photos stay with their page.
 const SavedTasks = ({ tasks, onOpen }) => <div style={{ marginBottom: 12 }}>
-  <div style={{ fontSize: 14, marginBottom: 8 }}>Saved requests — clearing a chat does not cancel actions</div>
+  <div style={{ fontSize: 14, marginBottom: 8 }}>Saved requests. Clearing a chat does not cancel actions</div>
   {tasks.map(task => <button key={task.id} type="button" onClick={() => onOpen(task.id)}
     style={{ display: 'block', width: '100%', minHeight: 44, padding: 8, textAlign: 'left', fontSize: 14 }}>
     {task.target?.target?.label || 'Platform request'} · {task.state.replaceAll('_', ' ')}

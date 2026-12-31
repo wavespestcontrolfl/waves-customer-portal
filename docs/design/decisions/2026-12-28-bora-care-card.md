@@ -11,5 +11,7 @@ The owner saw the drawing, answered the open questions and said to build it. He 
 - An attic's gallons are the Complete sheet's own (`plannedMixGallons`).
 - Signed paperwork is not a line on the card (owner). The appointment warns when the agreement is missing (`VisitAgreementBanner.jsx`). It does not know Florida's consumer notice (FDACS-13692), so the card shows one red line only when that is not on file.
 - Bora-Care has its own safety rules, on the Brief and in its SOP; the termite program's are about trenching. Pest visits with their own rules still show the program's in the SOP.
-- Left open: a picture of the attic sprayer, and what state paperwork new framing needs.
+- Left open: what state paperwork new framing needs.
+- Since 2026-12-30 the attic sprayer has a picture made with ChatGPT (owner: "use ChatGPT", then "Yes" to the picture), until there is a photo of the real one.
 - A finished visit keeps the words saved that day. The PDF keeps the full written steps.
+- Since 2026-12-30 it asks for no moisture reading and lists no moisture meter (owner: "take the moisture reading off").

@@ -224,8 +224,8 @@ function ExitBriefRow({ exitGate, hasRestrictedExit }) {
   if (!exitGate && !hasRestrictedExit) return null;
   const exitHref = gateFirstDirectionsHref(exitGate);
   const label = exitGate
-    ? `Exit: ${exitGate.label}${exitGate.laneNote ? ` — ${exitGate.laneNote}` : ''}`
-    : 'Restricted exit warning — use verified visitor exit.';
+    ? `Exit: ${exitGate.label}${exitGate.laneNote ? `, ${exitGate.laneNote}` : ''}`
+    : 'Restricted exit warning: use verified visitor exit.';
   return (
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-zinc-200 pt-2 text-ink-secondary">
       <span>{label}</span>

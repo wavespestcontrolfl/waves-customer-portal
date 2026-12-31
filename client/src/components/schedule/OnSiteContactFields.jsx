@@ -129,7 +129,7 @@ function OnSiteAutoTextToggle({ checked, disabled, mode, idPrefix, onToggle }) {
         label="Auto-send appointment reminders & on-the-way map link to this contact"
         detail={mode === 'edit'
           ? 'Applies to upcoming reminders and on-the-way map link for this visit (saving never sends an immediate text).'
-          : 'Single visit only. Informational texts and map-only link — no invoices or account details.'}
+          : 'Single visit only. Informational texts and map-only link. No invoices or account details.'}
         checked={checked}
         disabled={disabled}
         onChange={onToggle}

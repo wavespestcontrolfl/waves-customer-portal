@@ -12,6 +12,7 @@ const { dispatchWithFallback } = require('../llm/call');
 const catalog = require('../../../shared/bid-kit-catalog.cjs');
 const { SERVICE_KEYS, ONE_TIME_FAMILIES } = require('./draft-quote');
 const { toPdf, plainName } = require('./draft-files');
+const { TOPICS, TOPIC_KEYS } = require('./apartment-wording');
 
 const MAX_PAGES = 120; // about $2 for one read at the flagship's price (owner 2026-12-30: "$1 to $2 per bid")
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -44,6 +45,7 @@ const SCHEMA = object({
       count: { type: 'integer' },
       limits: { type: 'array', items: object({ key: { type: 'string', enum: catalog.LIMIT_KEYS }, dollars: { type: 'integer' } }) },
       draft: text,
+      topics: { type: 'array', items: { type: 'string', enum: TOPIC_KEYS } },
       section: { type: 'integer' },
       ...where,
     }),
@@ -58,6 +60,7 @@ const SCHEMA = object({
   }),
   scope: object({
     client_name: text,
+    apartments: { type: 'boolean' },
     sites: {
       type: 'array',
       items: object({
@@ -85,6 +88,8 @@ ${catalog.ITEMS.filter((item) => item.kind !== 'reference').map((item) => `  ${i
 - count: how many are asked for, or 1.
 - limits: for insurance only, every dollar limit the bidder must carry. When it must carry statutory workers' compensation and an exemption is not accepted, add workersComp with dollars 0; when an exemption is accepted, leave workersComp out.
 - draft: for a narrative only. Write the answer in "we" form, in short plain sentences, promising only the work these documents require. Never state a fact about the company (its size, history, licenses, products, equipment or past work); you do not know any. Otherwise "".
+- topics: for a narrative only, and only when scope.apartments is true: each topic below that the answer must explain. Otherwise []. We add our own words on each topic after your draft, so the draft then holds only what these documents require about it (times, schedules, methods they name, records), or "" when they name nothing.
+${TOPIC_KEYS.map((key) => `  ${key}: ${TOPICS[key].about}`).join('\n')}
 - section: the place in packet.sections of the section this belongs in, counting from 1, or 0.
 packet: how the documents say the proposal must be put together.
 - sections: only when the documents set the order or the parts of a written proposal. One entry for each part, in their order, with an addendum's changes made. Leave out the title page and the table of contents. A form with blanks to fill in is not a set of sections. Otherwise [].
@@ -97,6 +102,7 @@ document is the file's number from the list you are given; page is the page's pl
 
 scope: the work asked for. A number that is not written is null: never estimate it or work it out from another one.
 - client_name: the community, business or agency the work is for, not the manager who wrote. Use "" when not written.
+- apartments: true only when the work includes the inside of apartments or other rental homes in shared buildings.
 - sites: one entry for each place that is priced or listed by itself, such as each address in a site list, in their order. A community, a campus or one address is one site. Never add up sites and never leave one out.
 - name: what they call the site. address: where it is, with city, state and ZIP when written. Use "" when not written. Every size is that site's own.
 - turf_sqft: the lawn area to be treated (1 acre is 43,560 square feet). building_sqft: floor area. lot_sqft: total land.
@@ -166,6 +172,13 @@ function safeDraft(entry, quoted) {
   return numbersIn(draft).every((n) => quoted.has(n)) ? draft : '';
 }
 
+// The topics our approved words answer (apartment-wording.js). `unfinished`: the draft of what they require was dropped above,
+// so a person writes that part and our words alone never pass for the whole answer.
+function topicsOf(entry, draft, apartments) {
+  const topics = apartments && entry.kind === 'narrative' ? TOPIC_KEYS.filter((key) => entry.topics?.includes(key)) : [];
+  return topics.length ? { topics, ...(!draft && String(entry.draft || '').trim() ? { unfinished: true } : {}) } : {};
+}
+
 // Whether a kit item is a fact, a paper or a reference is the kit's to say, not the model's: "document, legal name" is a fact.
 function kitMatch({ kind, kit_key: key }) {
   const item = ['fact', 'document'].includes(kind) ? catalog.catalogItem(key) : null;
@@ -232,9 +245,10 @@ function normalize(reply, documents) {
     const detail = clean(entry.detail, 200);
     const id = idOf({ kind, kit_key: kitKey, label, detail });
     const place = placeOf(entry, documents);
+    const draft = safeDraft(entry, quoted);
     const req = {
       id, kind, kit_key: kitKey, label, detail, count: Math.min(Math.max(entry.count || 1, 1), 20),
-      limits: entry.limits.filter((limit) => limit.dollars > 0 || limit.key === 'workersComp').map((limit) => ({ ...limit, document: place.document, page: place.page })), draft: safeDraft(entry, quoted), ...(parts.has(entry.section) ? { section: entry.section } : {}), ...place,
+      limits: entry.limits.filter((limit) => limit.dollars > 0 || limit.key === 'workersComp').map((limit) => ({ ...limit, document: place.document, page: place.page })), draft, ...topicsOf(entry, draft, reply.scope?.apartments), ...(parts.has(entry.section) ? { section: entry.section } : {}), ...place,
     };
     requirements.set(id, requirements.has(id) ? merged(requirements.get(id), req) : req);
   }

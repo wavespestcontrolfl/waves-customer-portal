@@ -220,7 +220,7 @@ function ProductLine({ row, work, locked, onChange }) {
     <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
       <AmountTile
         productId={row.productId} row={row} detail={lineDetail(row)} off={!row.active} added={row.active} disabled={locked}
-        ariaProps={{ 'aria-pressed': row.active, 'aria-label': row.active ? undefined : `${row.name} — not used` }}
+        ariaProps={{ 'aria-pressed': row.active, 'aria-label': row.active ? undefined : `${row.name}, not used` }}
         onClick={() => { shut(); onChange({ active: !row.active }); }}
         onAmount={row.active ? tap : undefined}
       />

@@ -155,6 +155,15 @@ it('stays for one contract form while the other gets its link', async () => {
   await open('Documents');
 });
 
+it('stays when the only change to a document is its switch', async () => {
+  mount('admin', { embedded: true, initialTab: 'contracts' });
+  await open('Documents');
+  fireEvent.click(await screen.findByRole('switch', { name: 'Allow unresolved merge fields', hidden: true }));
+  swipe(150);
+  await settle();
+  await open('Documents');
+});
+
 it('goes on from a document whose link was made', async () => {
   mount('admin', { embedded: true, initialTab: 'contracts' });
   const documentName = (await screen.findAllByLabelText(/^Service name/i)).at(-1);

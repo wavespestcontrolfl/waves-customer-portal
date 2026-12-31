@@ -70,7 +70,7 @@ describe('IssueWarrantyDialog', () => {
     await screen.findByText('WARRANTY TEXT FOR REVIEW');
     const create = screen.getByRole('button', { name: 'Create warranty' });
     expect(create).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('switch'));
     fireEvent.click(create);
     await screen.findByText(/Warranty saved as a draft. Nothing has gone to the owner yet./);
     expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();

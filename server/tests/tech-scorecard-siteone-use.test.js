@@ -385,7 +385,7 @@ describe('tech-scorecard-siteone-use', () => {
       expect(res.products.find((p) => p.productId === 'prod-bif')).toBeUndefined();
       expect(res.products.find((p) => p.productId === 'prod-scion').expectedQty).toBe(3);
       expect(res.products.find((p) => p.productId === 'prod-igr')).toMatchObject({ expectedQty: 2, expectedCost: 6 });
-      expect(mockConn.raw.mock.calls[1][0]).toMatch(/pc\.best_price,\s+pc\.unit_size_oz,\s+pc\.container_size/);
+      expect(mockConn.raw.mock.calls[1][0]).toMatch(/pc\.best_price,\s+pc\.unit_size_oz,\s+pc\.unit_weight_oz,\s+pc\.container_size/);
     });
 
     test('rejects invalid technicianId or inverted window', async () => {

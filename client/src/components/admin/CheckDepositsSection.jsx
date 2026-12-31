@@ -57,7 +57,7 @@ function OrphanCheckDepositsCard({ orphans, busyId, choice, setChoice, onStartRe
             <div className="min-w-0">
               <Select aria-label={`Select ${isQuestion ? "check" : "invoice"} for ${fmtCents(o.amount_cents)} bank deposit`} value={pickedId} onChange={(e) => setChoice((prev) => ({ ...prev, [o.id]: e.target.value }))} disabled={pending}>
                 <option value="">{isQuestion ? "Which check is this?" : "Choose an invoice…"}</option>
-                {candidates.map((c) => <option key={candidateKey(c)} value={candidateKey(c)}>{c.invoice_number} — {c.customer_name || "Customer"}{candidateDetail(c)}</option>)}
+                {candidates.map((c) => <option key={candidateKey(c)} value={candidateKey(c)}>{c.invoice_number} · {c.customer_name || "Customer"}{candidateDetail(c)}</option>)}
               </Select>
             </div>
             <div className="grid grid-cols-2 gap-2"><Button variant="ghost" className="w-full" disabled={pending} onClick={() => onDismiss(o)}>Dismiss</Button><Button className="w-full" disabled={pending || !picked} onClick={() => picked && submit()}>{isQuestion ? "Match" : "Record check"}</Button></div>

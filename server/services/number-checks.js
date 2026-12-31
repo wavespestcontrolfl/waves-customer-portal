@@ -3,7 +3,7 @@
 /**
  * Eleven numbers the owner runs the business on, each held against a second record that something else wrote, then costs and
  * margins (number-costs.js), then the numbers several screens show, held against each other (number-screens.js) (owner 2026-12-26), and on
- * Mondays the records looked at once a week (number-records.js).
+ * Mondays the records looked at once a week, the other days yesterday's treatment rates and sales tax (number-records.js).
  * Plain code inside the 5:30 AM Morning Ops email; read-only, no email, alert or screen of its own.
  * A check answers { off, line, rows }: `off` when the two records differ, `line` says both, `rows` are the records behind an off line
  * as { kind, table, id } (number-rows.js), for the office Mac's night worker; the email prints only the line. One that cannot run
@@ -19,7 +19,7 @@ const { coveredTermsAsOf } = require('./annual-prepay-renewals');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { COST_CHECKS } = require('./number-costs');
 const { SCREEN_CHECKS } = require('./number-screens');
-const { WEEKLY_CHECKS } = require('./number-records');
+const { DAILY_CHECKS, WEEKLY_CHECKS } = require('./number-records');
 const { behind } = require('./number-rows');
 
 const TEN = (column) => `RIGHT(REGEXP_REPLACE(COALESCE(${column}, ''), '\\D', '', 'g'), 10)`;
@@ -325,7 +325,7 @@ const CHECKS = [
   ...SCREEN_CHECKS,
 ];
 
-const checksOf = (now) => (etParts(now).dayOfWeek === 1 ? [...CHECKS, ...WEEKLY_CHECKS] : CHECKS);
+const checksOf = (now) => [...CHECKS, ...(etParts(now).dayOfWeek === 1 ? WEEKLY_CHECKS : DAILY_CHECKS)];
 
 /** Every number of the day, each on its own: one that breaks takes no other down. */
 async function runNumberChecks(conn, nowDate, runCheck) {
@@ -340,8 +340,8 @@ function numberSection(checks) {
   if (!ran.length) return [];
   const off = ran.filter((number) => number.off);
   const same = ran.length - off.length;
-  const weekly = checks.filter((check) => WEEKLY_CHECKS.some(([key]) => key === check.key)).length;
-  const lines = [...off.map((number) => number.line), `${same} of ${CHECKS.length + weekly} numbers agree.`];
+  const records = checks.filter((check) => WEEKLY_CHECKS.some(([key]) => key === check.key)).length;
+  const lines = [...off.map((number) => number.line), `${same} of ${CHECKS.length + records} numbers agree.`];
   return [{ title: 'DO THE NUMBERS AGREE', lines, need: off.length ? 'fix' : undefined }];
 }
 

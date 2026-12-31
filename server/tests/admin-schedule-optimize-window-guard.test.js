@@ -58,6 +58,7 @@ const db = require('../models/db');
 const { dayStopsQuery } = require('../services/scheduling/day-stops');
 const RouteOptimizer = require('../services/route-optimizer');
 const adminScheduleRouter = require('../routes/admin-schedule');
+const refitStops = jest.spyOn(require('../services/truck-stops'), 'refitStops').mockResolvedValue(undefined);
 
 const DATE = '2026-09-20';
 
@@ -224,6 +225,19 @@ async function optimizeAll(body) {
   });
   return { status: res.status, body: await res.json() };
 }
+
+test('a new order fits the stops added from the Truck page again; a refused one leaves them', async () => {
+  stopsByDate[DATE] = [stop('A', { lng: 1, route_order: 2 }), stop('B', { lng: 2, route_order: 1 })];
+  mockOptimizerOrder(['A', 'B']);
+  await optimizeRoute({ technicianId: 't1', date: DATE });
+  await optimizeAll({ date: DATE });
+  expect(refitStops.mock.calls).toEqual([[{ date: DATE, technicianId: 't1' }], [{ date: DATE, technicianId: null }]]);
+  stopsByDate[DATE] = infeasibleDay();
+  mockOptimizerOrder(['T2', 'T1', 'U']);
+  await optimizeRoute({ technicianId: 't1', date: DATE });
+  await optimizeAll({ date: DATE });
+  expect(refitStops).toHaveBeenCalledTimes(2);
+});
 
 describe('POST /schedule/optimize-route (single tech-day)', () => {
   test('(d) a legal Google order is written exactly as before', async () => {

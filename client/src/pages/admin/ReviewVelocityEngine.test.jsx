@@ -479,17 +479,17 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     expect(await screen.findByText("Taylor Example")).toBeInTheDocument();
     expect(screen.getByText("Alex Blocked")).toBeInTheDocument();
 
-    // Select All checks header checkbox; clicking Clear unchecks it.
+    // Select All checks header switch; clicking Clear unchecks it.
     const selectAll = screen.getByLabelText("Select all customers");
     fireEvent.click(selectAll);
     expect(selectAll).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(selectAll).not.toBeChecked();
 
-    // Toggling or double-clicking a row checkbox never opens the customer drawer.
+    // Toggling or double-clicking a row switch never opens the customer drawer.
     const firstRow = screen.getByText("Taylor Example").closest("tr");
-    const rowCheckbox = within(firstRow).getByRole("checkbox");
-    fireEvent.doubleClick(rowCheckbox);
+    const rowSwitch = within(firstRow).getByRole("switch");
+    fireEvent.doubleClick(rowSwitch);
     expect(screen.queryByRole("dialog")).toBeNull();
 
     // Select all 3 (2 sendable + 1 ineligible with phone) and run Batch Send.
@@ -533,7 +533,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
       return response({ items: [] });
     }));
     render(<ReviewVelocityEngine view="pipeline" />);
-    const ticked = (name) => within(screen.getByText(name).closest("tr")).getByRole("checkbox");
+    const ticked = (name) => within(screen.getByText(name).closest("tr")).getByRole("switch");
     await screen.findByText("Casey Third");
 
     fireEvent.click(screen.getByLabelText("Select all customers"));

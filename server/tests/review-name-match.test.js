@@ -7,6 +7,8 @@
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+// The auto-link step runs on a real database in review-name-autolink-postgres.test.js.
+jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn(async () => ({ skipped: true })) }));
 jest.mock('../services/review-link-candidates', () => ({ loadEvidenceCandidates: jest.fn() }));
 
 const { runReviewNameMatch, dismissNameMatch } = require('../services/review-name-match');

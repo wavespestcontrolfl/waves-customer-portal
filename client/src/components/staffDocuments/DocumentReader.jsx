@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FieldDocumentBody, FieldFooter, FieldMasthead, FieldTitle } from '../FieldDocument';
 import { etDatetimeLocalValue } from '../../lib/timezone';
 import SheetRows, { OpenRow, RowCard } from '../protocols/SheetRows';
-import { ActionFeedback, Button, Checkbox, Field, Input, Select, Switch, cn } from '../ui';
+import { ActionFeedback, Button, Field, Input, Select, Switch, SwitchRow, cn } from '../ui';
 import DocumentRecord from './DocumentRecord';
 import { FormCard, SignatureName } from './FormParts';
 import { savePdfBlob } from '../../lib/savePdfBlob';
@@ -122,8 +122,8 @@ function IssueForm({ version, issue, blocked, busy, onIssue }) {
       <Field label="Effective date and time (Eastern)"><Input type="datetime-local" required disabled={busy} value={effective} onChange={(event) => change(event.target.value)} /></Field>
       {error && <ActionFeedback error onRetry={refresh}>{error}</ActionFeedback>}
       {!error && !preview && <ActionFeedback>Loading the wording for this date</ActionFeedback>}
-      <Checkbox id="issue-approved" label="I reviewed the wording, authority, owner, citations and next-review date." required disabled={!ready}
-        checked={ready && approved === preview} onChange={(event) => setApproved(event.target.checked ? preview : null)} />
+      <SwitchRow label="I reviewed the wording, authority, owner, citations and next-review date." disabled={!ready}
+        checked={ready && approved === preview} onChange={(on) => setApproved(on ? preview : null)} />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" aria-label={`Issue version ${version.version_number}`} disabled={!ready || approved !== preview || blocked}>Issue</Button>
         <Button disabled={busy} onClick={refresh}>Refresh</Button>
@@ -139,7 +139,7 @@ function SignForm({ version, statement, busy, onSign }) {
     <FormCard title="Sign" onSubmit={() => onSign(name.trim(), accepted)}>
       <p className="m-0">{statement}</p>
       <SignatureName label="Full name" required maxLength={180} value={name} onChange={setName} />
-      <Checkbox id="sign-accepted" label={`I acknowledge version ${version.version_number} shown above.`} required checked={accepted} onChange={(event) => setAccepted(event.target.checked)} />
+      <SwitchRow label={`I acknowledge version ${version.version_number} shown above.`} checked={accepted} onChange={setAccepted} />
       <div><Button type="submit" disabled={busy || !accepted || !signedNameValid(name)}>Sign</Button></div>
     </FormCard>
   );
@@ -184,13 +184,13 @@ function Paper({ document, version, rendered }) {
     <FieldDocumentBody className="staff-document-reader-body">
       <FieldMasthead variant="staff" />
       <FieldTitle
-        eyebrow={`${document.staff_kind} · v${version.version_number} · ${hash ? 'Issued' : 'Draft — not issued'}`}
+        eyebrow={`${document.staff_kind} · v${version.version_number} · ${hash ? 'Issued' : 'Draft, not issued'}`}
         title={rendered.title}
         subtitle={`Owner role: ${rendered.metadata.owner_role || 'Unassigned'} · Next review: ${reviewLabel(rendered.metadata.review_on)}`}
         reference={`Effective: ${dateLabel(version.effective_at)} (Eastern)`}
       />
       <RenderedSections document={document} rendered={rendered} />
-      <FieldFooter label={hash ? `SHA-256: ${hash}` : 'Draft — no issued hash'} />
+      <FieldFooter label={hash ? `SHA-256: ${hash}` : 'Draft, no issued hash'} />
     </FieldDocumentBody>
   );
 }

@@ -107,8 +107,8 @@ describe('wrapUp key in the context', () => {
     const request = makeRequest();
     await openSheet(request);
     expect(await screen.findByRole('heading', { name: 'Wrap-up' })).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
-    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
+    expect(screen.getByRole('switch', { name: 'Send review request' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('switch', { name: 'Send completion text' })).toBeNull();
     expect(screen.getAllByRole('heading', { name: 'Time on-site' })).toHaveLength(1);
     tapRequired();
     const body = await complete(request);
@@ -121,7 +121,7 @@ describe('wrapUp key in the context', () => {
     const request = makeRequest();
     await openSheet(request, BILLED_SERVICE);
     tapRequired();
-    expect(screen.queryByRole('checkbox', { name: /payment link/ })).toBeNull();
+    expect(screen.queryByRole('switch', { name: /payment link/ })).toBeNull();
     expect(await complete(request)).toMatchObject({ sendCompletionSms: true, requestReview: true, wrapUpReviewAsk: true, includePayLink: true });
   });
 
@@ -142,7 +142,7 @@ describe('wrapUp key in the context', () => {
   test('review off posts today\'s requestReview false and no timing', async () => {
     const request = makeRequest();
     await openSheet(request);
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Send review request' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Send review request' }));
     tapRequired();
     const body = await complete(request);
     expect(body).toMatchObject(TODAY);
@@ -166,7 +166,7 @@ describe('while the review send time is being re-checked', () => {
   test('the form, Complete, Close and Esc are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(completeButton().disabled).toBe(true);
     const before = previewReads(request);
     fireEvent.click(completeButton());

@@ -36,7 +36,7 @@ function reportAction(signStep) {
 function cardAction(signStep, savedCardLabel) {
   const card = signStep.cardCompletion;
   if (signStep.invoiceDelivery) return null;
-  if (card?.blocked) return ['card', 'Payment needs verification — do not retry'];
+  if (card?.blocked) return ['card', 'Payment needs verification. Do not retry'];
   if (card?.reportSent) return ['card', 'Finish service', 'Finishing service…'];
   if (card) return ['card', 'Deliver & finish', 'Delivering report…'];
   return savedCardLabel && isReady(signStep) ? ['card', `Charge ${savedCardLabel} & finish service`, 'Charging card…'] : null;
@@ -77,7 +77,7 @@ function signStepSummary(signStep, { reportOnly, officeCompletes }) {
     [!officeCompletes && signStep.reportOnlyDelivery, `The customer’s ${noun} was delivered. The office bills and finishes the visit.`],
     [signStep.reportOnlyDelivery, `The customer’s ${noun} was delivered; finish the service without sending anything again.`],
     [card?.reportSent, `Card payment received and the customer’s ${noun} delivered. Finish the service without charging or sending again.`],
-    [card?.charged, `Card payment received. Deliver the customer’s ${noun} and finish—this retry will not charge the card again.`],
+    [card?.charged, `Card payment received. Deliver the customer’s ${noun} and finish. This retry will not charge the card again.`],
     [reportOnly, `This visit is already paid or has no invoice balance. Send the ${noun} and finish the service.`],
     [!officeCompletes && isReady(signStep), isCertificate(signStep)
       ? 'Saved. Send the certificate now; the office bills and finishes the visit.'

@@ -159,9 +159,7 @@ export function interleaveMobileRows({ rows, sorted, reminders, dateStr, parseTi
     getItemMinutes: (svc) => parseTime(svc.windowStart),
     getItemAddress: (svc) => svc.address || svc.customerAddress || '',
   });
-  return interleaveWithReminders(rows, inline, (entry) => (
-    entry.svc ? parseTime(entry.svc.windowStart) : entry.hour * 60
-  ));
+  return interleaveWithReminders(rows, inline, (entry) => (entry.svc ? entry.start : entry.hour * 60));
 }
 
 function callbackDurationMinutes(startMin, rawEnd) {

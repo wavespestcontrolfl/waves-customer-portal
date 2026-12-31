@@ -157,7 +157,7 @@ describe('while the review send time is being re-checked', () => {
   test('the form, Complete and Close are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(screen.getByRole('button', { name: /^Chelated Iron Plus/ }).closest('fieldset').disabled).toBe(true);
     const reads = () => opened(request).filter((path) => path.startsWith('/admin/reviews/send-time-preview')).length;
     const before = reads();

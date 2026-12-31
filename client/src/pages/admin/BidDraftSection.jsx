@@ -88,7 +88,7 @@ function AnswerField({ row, documents, onSave, onDirty }) {
     settled.current = [row.value, next];
     onSave(row.id, next);
   };
-  const props = { value, maxLength: 6000, onChange: (event) => setValue(event.target.value), onBlur: leave };
+  const props = { value, maxLength: 12000, onChange: (event) => setValue(event.target.value), onBlur: leave };
   return (
     <Field id={`bid-draft-${row.id}`} label={[row.name, pageText(row, documents)].filter(Boolean).join(" · ")} className={row.long ? "md:col-span-2" : ""}>
       {row.long ? <Textarea rows={7} {...props} /> : <Input {...props} />}
@@ -137,12 +137,12 @@ function Rules({ rows, documents }) {
 
 // The field locks and the dialog stays open while it saves, so neither a change made meanwhile nor a failed save loses the text.
 function WriteDialog({ row, busy, error, onClose, onSave, onDirty }) {
-  const [value, setValue] = useState("");
-  const typed = Boolean(value.trim());
+  const [value, setValue] = useState(row.start || "");
+  const typed = Boolean(value.trim()) && value !== row.start;
   useEffect(() => { onDirty("write", typed); return () => onDirty("write", false); }, [onDirty, typed]);
   const close = () => { if (!busy) onClose(); };
   const price = row.step === "price";
-  const ready = price ? PRICE.test(value.trim()) : typed;
+  const ready = price ? PRICE.test(value.trim()) : Boolean(value.trim());
   return (
     <Dialog open onClose={close} size="sm">
       <DialogHeader onClose={close}><DialogTitle>{row.name}</DialogTitle></DialogHeader>
@@ -150,7 +150,7 @@ function WriteDialog({ row, busy, error, onClose, onSave, onDirty }) {
         <Field id="bid-draft-write" label={price ? "Dollars" : "Answer"}>
           {price
             ? <Input inputMode="decimal" disabled={busy} value={value} onChange={(event) => setValue(event.target.value)} />
-            : <Textarea rows={5} maxLength={6000} disabled={busy} value={value} onChange={(event) => setValue(event.target.value)} />}
+            : <Textarea rows={row.start ? 12 : 5} maxLength={12000} disabled={busy} value={value} onChange={(event) => setValue(event.target.value)} />}
         </Field>
         {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
       </DialogBody>

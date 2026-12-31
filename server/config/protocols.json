@@ -2379,15 +2379,15 @@
     "notes": [
       "A free property walk to find the problem and recommend a plan. Booked when the call could not name the service.",
       "No product is applied or logged on an assessment. A treatment sold on the spot is done and logged on its own visit (owner pick D13, 2026-11-25).",
-      "Log: outcome, customer interest, call-back date if not sold, problem found, site limits, photos.",
-      "Bring a flashlight, phone, hand lens and a specimen jar. Closed shoes; gloves for an attic hatch or meter box."
+      "Log: problem found, site limits, photos.",
+      "Bring the iPad, charged, with the estimate started. No light, hand lens or gloves: this is a sales visit."
     ],
     "visits": [
       {
         "visit": 1,
         "month": "Any",
-        "primary": "Waves Assessment (about 30 minutes, no product)\nBefore the door: read the call note and the named problem; open the draft estimate\nAsk: what did you see, and where; since when; pets, children, a well, pond or canal on the lot\nWalk outside, clockwise from the front door. Pest: trails, droppings, webs, nests, entry gaps, mulch on the wall, branches on the roof, standing water\nOutside walk, lawn and plants: grass type, weeds, thin or brown areas, irrigation; shrubs and palms: scale, whitefly, frond color\nRecord site limits: water within 15 ft (fresh) or 60 ft (canal or bay), pool cage, lanai, eave height, locked gate, dog, edible garden\nTake 4 to 8 photos: the front of the home, each problem, each site limit\nFinish the estimate on the phone; show the recommended plan, then one alternative. Never write or say a price not on the estimate\nAsk for the booking. Yes: book the first visit before leaving. No: set the call-back date",
-        "secondary": "Inside only where the customer reports a problem: kitchen, baths, garage; attic hatch for rodents. Flashlight only\nSold and wants treatment today: call the office to book the sold service on this visit, then treat from that service's card and log there\nNobody home: use the no-show choice on the sheet",
+        "primary": "Waves Assessment (about 30 minutes, no product)\nBefore the door: read the call note and the named problem; open the draft estimate\nAsk: what did you see, and where; since when; pets, children, a well, pond or canal on the lot\nWalk outside, clockwise from the front door. Pest: trails, droppings, webs, nests, entry gaps, mulch on the wall, branches on the roof, standing water\nOutside walk, lawn and plants: grass type, weeds, thin or brown areas, irrigation; shrubs and palms: scale, whitefly, frond color\nRecord site limits: water within 15 ft (fresh) or 60 ft (canal or bay), pool cage, lanai, eave height, locked gate, dog, edible garden\nTake 4 to 8 photos: the front of the home, each problem, each site limit\nFinish the estimate on the iPad; show the recommended plan, then one alternative. Never write or say a price not on the estimate\nAsk for the booking. Yes: book the first visit before leaving",
+        "secondary": "Inside only where the customer reports a problem: kitchen, baths, garage. Rats or termites: offer the $75 inspection\nSold and wants treatment today: call the office to book the sold service on this visit, then treat from that service's card and log there\nNobody home: tap No-show under Details",
         "material_cost": "inspection",
         "labor_cost": "inspection",
         "tiers": {
@@ -2426,15 +2426,15 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Finish the estimate on the phone; show the recommended plan, then one alternative. Never write or say a price not on the estimate": {
+          "Finish the estimate on the iPad; show the recommended plan, then one alternative. Never write or say a price not on the estimate": {
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Ask for the booking. Yes: book the first visit before leaving. No: set the call-back date": {
+          "Ask for the booking. Yes: book the first visit before leaving": {
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Inside only where the customer reports a problem: kitchen, baths, garage; attic hatch for rodents. Flashlight only": {
+          "Inside only where the customer reports a problem: kitchen, baths, garage. Rats or termites: offer the $75 inspection": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2442,7 +2442,7 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Nobody home: use the no-show choice on the sheet": {
+          "Nobody home: tap No-show under Details": {
             "scope": "exterior",
             "treatmentApplied": false
           }
@@ -4903,7 +4903,7 @@
         "month": "Any",
         "visit_type": "Real-Estate WDO Inspection (Form FDACS-13645)",
         "stepsOnly": true,
-        "primary": "Real-Estate WDO Inspection (Form FDACS-13645)\nInspect foundation, plumbing penetrations, garage, attic access, windows, bath traps, expansion joints, moisture\nDocument swarmers, wings, mud tubes, damaged wood, conducive conditions, evidence of prior treatment, and inaccessible areas on Florida WDO Inspection Report form FDACS-13645\nCollect wide and close-up photos of findings, inaccessible zones, and posted inspection notice",
+        "primary": "Real-Estate WDO Inspection (Form FDACS-13645)\nInspect foundation, plumbing penetrations, garage, attic access, windows, bath traps, expansion joints, moisture\nDocument swarmers, wings, mud tubes, damaged wood, conducive conditions, evidence of prior treatment, and inaccessible areas on Florida WDO Inspection Report form FDACS-13645. Exit holes go under both evidence and damage\nCollect wide and close-up photos of findings, inaccessible zones, and posted inspection notice",
         "secondary": "If active activity or damage is found, prepare a separate bait, liquid, foam, or Bora-Care estimate after the inspection\nDo not state any warranty or guarantee on Form FDACS-13645\nEscalate active structural findings immediately",
         "material_cost": "0.00",
         "labor_cost": "inspection",
@@ -5428,6 +5428,40 @@
         "material_cost": "0.00",
         "labor_cost": "inspection",
         "notes": "Waves refers non-rodent wildlife out and does not trap."
+      }
+    ]
+  },
+  "lawn_jobs": {
+    "name": "Lawn Jobs With No Product",
+    "one_time": true,
+    "notes": [
+      "Lawn plugging and the lawn soil test: steps only, no product goes down."
+    ],
+    "safety_rules": [
+      "Ask where sprinkler lines, lights and dog fence wire run before you cut or probe."
+    ],
+    "visits": [
+      {
+        "visit": 1,
+        "month": "Any",
+        "visit_type": "Lawn Plugging",
+        "stepsOnly": true,
+        "primary": "Lawn Plugging\nMatch the area, the spacing and the grass to the quote\nRake out dead grass and weeds, and flag the sprinkler heads\nMark the spacing on the quote, center to center\nCut each hole 3 in deep with the sod plugger\nSet each plug level with the soil and press it in with your foot\nFill the gaps with the soil you cut out\nWater each area as you finish it",
+        "secondary": "Call the office before you plant if you see yellow streaks between the veins, live chinch bugs or grubs, or deep shade\nTell the customer: water every day for 2 weeks, mow around the plugs for 3 to 4 weeks, and no weed preventer for 8 weeks\nPhotograph the same spots before and after",
+        "material_cost": "0.00",
+        "labor_cost": "standard",
+        "notes": "The plugs have no die-off guarantee."
+      },
+      {
+        "visit": 2,
+        "month": "Any",
+        "visit_type": "Lawn Soil Test",
+        "stepsOnly": true,
+        "primary": "Lawn Soil Test\nWalk the whole lawn. Never mix healthy and problem grass\nTake 10 to 15 cores from the top 4 in, all over the lawn\nPull off the grass and roots, and mix the soil in a clean plastic bucket\nFill the bag: 1 pint, about 2 cups\nWrite the name, address, date, part of the lawn and grass type on the bag\nPhotograph the bag with its label showing",
+        "secondary": "Do not sample right after fertilizer or lime: call the office to move the visit\nBring the bag back to the office. The office mails it to the UF/IFAS lab with form SL136\nWet soil: tell the office, as it has to air dry before it is mailed",
+        "material_cost": "0.00",
+        "labor_cost": "inspection",
+        "notes": "The customer gets the lab results and our notes."
       }
     ]
   },

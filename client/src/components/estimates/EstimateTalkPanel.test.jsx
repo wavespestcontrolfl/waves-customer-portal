@@ -203,6 +203,19 @@ describe('EstimateTalkPanel', () => {
     expect(await screen.findByText('5% off for the year')).toBeInTheDocument();
   });
 
+  it('asks a technician why before it gives a discount, and gives none without a reason', async () => {
+    const ask = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce('Showed ID');
+    const applyDiscount = vi.fn();
+    render(<Screen form={{ svcPest: true }} over={{ everyDiscountNeedsReason: true, ask, applyDiscount }} />);
+    await screen.findByText('$100.00');
+    const give = () => { fireEvent.click(screen.getByRole('button', { name: 'Add' })); fireEvent.click(screen.getByRole('button', { name: /^Senior Discount/ })); };
+    give();
+    await waitFor(() => expect(ask).toHaveBeenCalledWith('Why give Senior Discount?', { input: 'Reason', confirmLabel: 'Add' }));
+    expect(applyDiscount).not.toHaveBeenCalled();
+    give();
+    await waitFor(() => expect(applyDiscount).toHaveBeenCalledWith('senior', 'Showed ID'));
+  });
+
   it('asks about words it did not understand instead of dropping them', () => {
     render(<Screen />);
     say('pest control and gutter cleaning');

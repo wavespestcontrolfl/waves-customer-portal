@@ -19,7 +19,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     calls.push({ url: String(url), ...options });
     let data; let status = 200;
-    if (String(url).endsWith('/send-preview')) data = {
+    if (String(url).includes('/send-preview')) data = {
       ...saved.estimate, editVersion: previewVersion, updatedAt: '2026-01-01T12:00:00Z',
       previewPath: '/estimate/synthetic?adminPreview=1', messageVersion: 'message-version',
       messages: { sms: 'Synthetic proposal link', email: { subject: 'Synthetic proposal', text: 'Review the proposal PDF.' } },
@@ -195,7 +195,7 @@ it('saves edits before review and sends only the explicitly reviewed channel/ver
   await screen.findByRole('dialog');
   await emailAlone();
   expect(calls.filter((call) => call.url.endsWith('/send'))).toHaveLength(0);
-  expect(calls.findIndex((call) => call.method === 'PUT')).toBeLessThan(calls.findIndex((call) => call.url.endsWith('/send-preview')));
+  expect(calls.findIndex((call) => call.method === 'PUT')).toBeLessThan(calls.findIndex((call) => call.url.includes('/send-preview')));
   fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   const sends = calls.filter((call) => call.url.endsWith('/send'));
@@ -313,10 +313,10 @@ it('updates costing eligibility when tax pushes the combined first invoice over 
   };
   saved.projectCosting = { revenueYears: 1, rows: [{ category: 'labor', description: 'Synthetic cost', quantity: 1, unit: 'hour', unitCost: 10, occurrences: 1 }] };
   mount(); await screen.findByText('$95,999,990.00');
-  fireEvent.change(screen.getByLabelText('Tax rate (%) — taxable lines only'), { target: { value: '7' } });
+  fireEvent.change(screen.getByLabelText('Tax rate (%), taxable lines only'), { target: { value: '7' } });
   expect(screen.queryByText('$95,999,990.00')).not.toBeInTheDocument();
   expect(screen.getByText(/combined acceptance invoice/)).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText('Tax rate (%) — taxable lines only'), { target: { value: '0' } });
+  fireEvent.change(screen.getByLabelText('Tax rate (%), taxable lines only'), { target: { value: '0' } });
   expect(screen.getByText('$95,999,990.00')).toBeInTheDocument();
 });
 

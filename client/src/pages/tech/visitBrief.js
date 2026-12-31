@@ -53,10 +53,10 @@ export function smsHref(phone) {
 const PREDICTION_COPY = {
   invoice: (amt) => (amt > 0 ? `Collect ${fmtMoney(amt)} today` : 'No charge today'),
   auto_charge: (amt) => (amt > 0 ? `${fmtMoney(amt)} auto-charges on completion` : 'Nothing to charge'),
-  payer: () => 'Billed to payer — do not collect',
-  prepaid: () => 'Prepaid — nothing to collect',
-  covered_membership: () => 'Covered by plan — nothing to collect',
-  covered_annual: () => 'Covered by annual plan — nothing to collect',
+  payer: () => 'Billed to payer. Do not collect',
+  prepaid: () => 'Prepaid. Nothing to collect',
+  covered_membership: () => 'Covered by plan. Nothing to collect',
+  covered_annual: () => 'Covered by annual plan. Nothing to collect',
   no_charge: () => 'No charge',
   // Same-day combined per-application trip — a sibling visit's
   // first-application invoice already bills it (billing-lane.js
@@ -71,13 +71,13 @@ const PREDICTION_COPY = {
   // collect on that invoice instead of walking off the job.
   covered_sibling_invoice: (_amt, prediction, siblingCoverage) => {
     const coverage = siblingCoverageCopy(siblingCoverage, { siblingServiceType: prediction?.siblingServiceType });
-    return coverage?.collectible ? coverage.short : 'Covered by sibling invoice — nothing to collect';
+    return coverage?.collectible ? coverage.short : 'Covered by sibling invoice. Nothing to collect';
   },
   // The sibling lookup came back needs_review/error — the mint resolver
   // refuses to charge this visit either way, so the brief must say "go
   // resolve it," never stay silent (codex round-6 P2, mirrors
   // BillingLaneCard's own copy for this kind).
-  sibling_needs_review: () => 'Combined-trip invoice needs review — do not collect',
+  sibling_needs_review: () => 'Combined-trip invoice needs review. Do not collect',
 };
 
 /**

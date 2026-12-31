@@ -608,6 +608,20 @@ class GoogleBusinessService {
     return readJsonOrThrow(res, 'GBP getLocationDetails');
   }
 
+  // Whether customers can see and use the listing. Google closed the old v4 listing read, which answers 404. The
+  // profile read says yes or no; only a no asks the verifications API why (suspended, not verified, waiting).
+  async getListingState(locationResourceName, locationId) {
+    const headers = await this._getHeaders(locationId);
+    const location = String(locationResourceName).replace(/^accounts\/[^/]+\//, '');
+    const res = await fetch(`https://mybusinessbusinessinformation.googleapis.com/v1/${location}?readMask=metadata`, { headers });
+    const { metadata } = await readJsonOrThrow(res, 'GBP listing read');
+    // Google leaves a false flag out of its answer, so a missing flag is a no. No metadata at all is no answer.
+    if (!metadata) throw new Error('GBP listing read returned no metadata');
+    if (metadata.hasVoiceOfMerchant === true) return { live: true };
+    const why = await fetch(`https://mybusinessverifications.googleapis.com/v1/${location}/VoiceOfMerchantState`, { headers });
+    return { live: false, why: await readJsonOrThrow(why, 'GBP listing state') };
+  }
+
   // =========================================================================
   // GOOGLE POSTS
   // =========================================================================

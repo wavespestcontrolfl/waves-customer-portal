@@ -733,7 +733,7 @@ describe('the re-service form and the swept eaves and webs', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
     sprayBothTanks();
-    expect(screen.queryByRole('checkbox', { name: 'Swept eaves and webs' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Swept eaves and webs' })).toBeNull();
     expect(screen.getByRole('button', { name: '+ Swept eaves' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));

@@ -23,7 +23,7 @@ export default function SeriesMoveNotice({
     >
       {stale ? (
         <p className="text-14 font-medium text-ink-primary mb-1">
-          The recurring plan changed since you looked — review the updated line and confirm again.
+          The recurring plan changed since you looked. Review the updated line and confirm again.
         </p>
       ) : null}
       <p className="m-0 text-14 text-ink-primary leading-relaxed">

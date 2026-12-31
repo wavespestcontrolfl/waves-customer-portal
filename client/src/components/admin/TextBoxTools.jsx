@@ -63,8 +63,8 @@ const keptLink = (d) => ({
 });
 
 const AUTO_SECURED = {
-  card_request: "A consented card was already on file — the appointment is secured, no link needed.",
-  autopay_setup: "A consented card was already on file — Auto Pay is now enrolled, no link needed.",
+  card_request: "A consented card was already on file. The appointment is secured, no link needed.",
+  autopay_setup: "A consented card was already on file. Auto Pay is now enrolled, no link needed.",
 };
 
 function useQuickLinks({ phone, customerId, leadId, getBody, setBody, links, setLinks, joinConsultation, report, stillHere, trackPartner }) {

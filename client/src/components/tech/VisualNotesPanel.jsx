@@ -1,9 +1,10 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
-import { ActionFeedback, Button, Checkbox, Field, Select, Textarea } from '../ui';
+import { ActionFeedback, Button, Field, Select, Textarea } from '../ui';
 import { requestReason } from '../../lib/requestReason';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -115,17 +116,17 @@ function TagGrid({ onPick }) {
   );
 }
 
-// The condition under the box is a privacy rule for a public post: it stays in full.
+// The condition under the switch is a privacy rule for a public post: it stays in full.
 function YoutubeOkBox({ media, checked, disabled, onChange }) {
   if (!isVideoFile(media)) return null;
   return (
-    <label className="flex cursor-pointer items-start gap-3 py-1">
-      <Checkbox className="mt-0.5" checked={checked} onChange={(e) => onChange(e.target.checked)} disabled={disabled} />
-      <span className="text-14">
-        <span className="block font-medium text-ink-primary">OK to post on the Waves YouTube channel</span>
-        <span className="block text-ink-secondary">Only if no faces, house numbers, car plates, gate codes or inside of the home show.</span>
-      </span>
-    </label>
+    <FieldSwitchRow
+      label="OK to post on the Waves YouTube channel"
+      detail="Only if no faces, house numbers, car plates, gate codes or inside of the home show."
+      checked={checked}
+      disabled={disabled}
+      onChange={onChange}
+    />
   );
 }
 

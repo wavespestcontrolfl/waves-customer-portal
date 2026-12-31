@@ -1,4 +1,5 @@
 const db = require('../../models/db');
+const { lateLinesOut } = require('../lawn-weed-mix');
 const logger = require('../logger');
 const { buildWavesAiSummaryContext, loadAiSummaryRows } = require('./ai-summary');
 const { buildPremiumExperienceContext, loadPremiumRows } = require('./premium-experience');
@@ -324,7 +325,8 @@ async function buildLawnProtocolReportContext(record, knex, now) {
   }
 
   const summary = await withCatchUpIfApplied(summarizeProtocolContext(context), { record, knex, catchUp });
-  const listed = await withBagAsOfVisit(await withoutUnappliedSwapRows(summary, { record, knex }), { record, completion, knex });
+  const applied = await withoutUnappliedPotassium(await withoutUnappliedSwapRows(summary, { record, knex }), { record, knex });
+  const listed = await withBagAsOfVisit(applied, { record, completion, knex });
   return attachProtocolOperationalContext(listed, { completion, assignment });
 }
 
@@ -407,7 +409,8 @@ async function withCatchUpIfApplied(summary, { record, knex, catchUp }) {
   if (!rows.length) return summary;
   const ids = rows.map((product) => product.productId).filter(Boolean);
   const applied = record?.id && ids.length
-    ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', ids).select('product_id').catch(() => [])
+    ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', ids).select('product_id', 'area_addon_key')
+      .then(lateLinesOut(knex, record)).catch(() => [])
     : [];
   const appliedIds = new Set(applied.map((row) => String(row.product_id)));
   return {
@@ -433,7 +436,8 @@ async function withoutUnappliedSwapRows(summary, { record, knex }) {
   if (record?.id && swapRows.some((entry) => featureGates[entry.rule.gate]?.() === true)) {
     const ids = [...new Set(swapRows.map((entry) => entry.product.productId).filter(Boolean))];
     const rows = ids.length
-      ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', ids).select('product_id').catch(() => [])
+      ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', ids).select('product_id', 'area_addon_key')
+      .then(lateLinesOut(knex, record)).catch(() => [])
       : [];
     for (const row of rows) applied.add(String(row.product_id));
   }
@@ -441,6 +445,19 @@ async function withoutUnappliedSwapRows(summary, { record, knex }) {
     .filter((entry) => !(featureGates[entry.rule.gate]?.() === true && applied.has(String(entry.product.productId))))
     .map((entry) => entry.product));
   return { ...summary, products: products.filter((product) => !drop.has(product)) };
+}
+
+// July's window is read by every plan, and only the 12-visit plan feeds potassium in it: the bag, and the spreader route that goes with it,
+// are on the report of a visit that recorded the bag as applied. A failed read leaves both out.
+async function withoutUnappliedPotassium(summary, { record, knex }) {
+  const bag = summary?.products?.find((product) => product.role === 'potassium_nutrition');
+  if (!bag) return summary;
+  const row = record?.id && bag.productId
+    ? await knex('service_products').where({ service_record_id: record.id }).whereIn('product_id', [bag.productId]).select('product_id', 'area_addon_key')
+      .then(lateLinesOut(knex, record)).then((rows) => rows[0]).catch(() => null)
+    : null;
+  if (row) return summary;
+  return { ...summary, window: { ...summary.window, productionMode: null }, products: summary.products.filter((product) => product !== bag) };
 }
 
 async function buildServiceReportDynamicContext({
@@ -459,7 +476,7 @@ async function buildServiceReportDynamicContext({
     : Promise.resolve(undefined);
 
   const aiSummaryRowsPromise = record?.id && typeof loadAiSummaryRows === 'function'
-    ? loadAiSummaryRows(record.id, knex).catch(() => null)
+    ? loadAiSummaryRows(record.id, knex, record.structured_notes).catch(() => null)
     : Promise.resolve(null);
   const premiumRowsPromise = record?.id && typeof loadPremiumRows === 'function'
     ? loadPremiumRows(record, knex).catch(() => null)

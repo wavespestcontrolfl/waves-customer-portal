@@ -1,6 +1,6 @@
 // Presentational parts of the misting layout designer: tool bar, map canvas, notices, counts, legend.
 // Everything but the map is the admin's normal UI, outside the photo; the drawing itself is plain.
-import { Button, Checkbox } from '../../ui';
+import { Button, SwitchRow } from '../../ui';
 import { MAP_HEIGHT, MAP_WIDTH } from '../../tech/treatmentZoneSpray';
 import { MISTING_LEGEND_KEYS } from '../../../lib/mistingLayoutCounts';
 import { pumpLoad, pumpLoadLine, pumpNotice } from '../../../lib/mistingLayoutLimits';
@@ -268,14 +268,13 @@ export function PumpChecklist({ layout }) {
   return (
     <fieldset data-testid="layout-pump-checklist" className="mt-3 border-0 p-0 m-0 min-w-0">
       <legend className="text-14 font-medium text-zinc-900 mb-1 p-0">Pump spot (Pynamite manual)</legend>
-      <div className="flex flex-col gap-1.5">
+      <div>
         {PUMP_CHECKS.map(({ key, label }) => (
-          <Checkbox
+          <SwitchRow
             key={key}
-            id={`misting-pump-check-${key}`}
             label={label}
             checked={checks[key]}
-            onChange={(e) => checkPump(key, e.target.checked)}
+            onChange={(on) => checkPump(key, on)}
           />
         ))}
       </div>

@@ -34,7 +34,6 @@ import {
   CardBody,
   CardHeader,
   CardTitle,
-  Checkbox,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -44,6 +43,7 @@ import {
   Input, SearchInput,
   Select,
   Switch,
+  SwitchRow,
   Table,
   TBody,
   TD,
@@ -410,10 +410,7 @@ function GateBlackoutOverride({ blackoutWindow, ready, checked, onCheckedChange,
       </ActionFeedback>
       {ready && (
         <>
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-ui-body text-ink-primary">
-            <Checkbox checked={checked} onChange={(e) => onCheckedChange(e.target.checked)} />
-            <span>Override blackout window</span>
-          </label>
+          <SwitchRow label="Override blackout window" checked={checked} onChange={onCheckedChange} />
           {checked && (
             <Field label="Override reason" required>
               <Input
@@ -1673,14 +1670,10 @@ function BlackoutDaysTab({ initial, keep }) {
                 {h.observedDate ? ` · observed ${fmtDay(h.observedDate)}` : ""}
               </div>
             </div>
-            <Button
-              onClick={() => toggleHoliday(h.key)}
-              disabled={holidaySaving}
-              aria-pressed={h.closed}
-              aria-label={`${h.name} ${h.closed ? "closed" : "open"}`}
-            >
-              {h.closed ? "Closed" : "Open"}
-            </Button>
+            <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 text-ui-body text-zinc-900">
+              <span>Closed</span>
+              <Switch aria-label={`${h.name} closed`} checked={Boolean(h.closed)} disabled={holidaySaving} onChange={() => toggleHoliday(h.key)} />
+            </label>
             {error?.at === h.key && <ActionFeedback error className="basis-full">{error.text}</ActionFeedback>}
           </div>
         ))}

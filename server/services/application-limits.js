@@ -212,6 +212,9 @@ function plannedRate(limit, ctx) {
   return counts ? rateInUnit(ctx.proposed.ratePer1000, ctx.proposed.unit, capUnitOf(limit.limit_unit)) || 0 : 0;
 }
 
+// A strength in the tank ("g/gal") says nothing of the amount on 1,000 sq ft, so it adds nothing to a yearly rate.
+const isPerGallon = (unit) => /\/\s*(100\s*)?gal/i.test(String(unit || ''));
+
 // The year's total against an annual_max_rate row, and the note its message carries.
 // An ordinary row judges recorded history only, each row's rate as recorded. The bermuda removal
 // row counts each row in the cap's own unit (bermudaRowRate) and warns on the PROJECTED year, as
@@ -220,7 +223,7 @@ function plannedRate(limit, ctx) {
 function yearRateTotal(limit, history, ctx) {
   const max = Number(limit.limit_value);
   if (!isBermudaProgramRow(limit)) {
-    const totalApplied = history.reduce((sum, h) => sum + (parseFloat(h.application_rate) || 0), 0);
+    const totalApplied = history.reduce((sum, h) => sum + (isPerGallon(h.rate_unit) ? 0 : parseFloat(h.application_rate) || 0), 0);
     const adds = plannedRate(limit, ctx);
     return { totalApplied, note: adds ? ` plus ${adds.toFixed(3)} for this application` : '', reached: totalApplied >= max * 0.95 || totalApplied + adds > max * (1 + 1e-9) };
   }

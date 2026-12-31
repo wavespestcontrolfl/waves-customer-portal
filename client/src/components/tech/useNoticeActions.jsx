@@ -46,7 +46,7 @@ function useQuickMoveSheet(onVisitMoved) {
       onDone={(result) => {
         moved.current = result?.movedCount > 0;
         // The sheet stays open to say what went wrong; closing it then refreshes the schedule.
-        if (!result?.failedCount && !result?.notTexted && !result?.overlapCount) close();
+        if (!result?.needsAttention) close();
       }} />
   );
   return [setMove, sheet];

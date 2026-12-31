@@ -356,13 +356,13 @@ function SendAutomationModal({ template, onClose, onSent }) {
               )}
               {preview && !preview.overCap && preview.count === 0 && (
                 <div className="text-14 text-ink-secondary">
-                  No customers match this segment — nothing to send.
+                  No customers match this segment. Nothing to send.
                 </div>
               )}
               {preview && preview.overCap && (
                 <div className="text-14 text-alert-fg">
                   {preview.count} customers exceeds the {preview.cap}-customer
-                  cap for one send — narrow the segment.
+                  cap for one send. Narrow the segment.
                 </div>
               )}
             </>

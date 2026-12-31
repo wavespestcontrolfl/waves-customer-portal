@@ -16,7 +16,7 @@ it('reviews only the selected job and toggles application without writing money'
   await screen.findByText('WaveGuard Gold · 15%');
   expect(fetch).toHaveBeenCalledWith('/admin/schedule/job-1/estimate-source?completion=1');
   await waitFor(() => expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ amount: 85, review: { witness: data.witness, applyDiscounts: true } })));
-  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(screen.getByRole('switch'));
   await waitFor(() => expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ amount: 100, apply: false })));
   expect(fetch).toHaveBeenCalledTimes(1);
 });
@@ -56,7 +56,7 @@ it('shows an accepted discount once when the same net is already stamped on the 
   render(<CompletionPricingCard service={service} adminFetch={vi.fn().mockResolvedValue({ completionPricing: saved })} onReviewChange={vi.fn()} />);
   expect(await screen.findByText('WaveGuard Gold · 15%')).toBeInTheDocument();
   expect(screen.getAllByText('−$15.00')).toHaveLength(1);
-  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
 });
 
 // Codex round-6 P2: a same-day combined per-application trip whose sibling
@@ -73,7 +73,7 @@ it('never falls back to a positive fee charge for a sibling-needs-review predict
   const reviewData = { ...data, serviceId: reviewSvc.id, currentAmount: 97.2, proposedAmount: 97.2, canApply: false, lines: [] };
   render(<CompletionPricingCard service={reviewSvc} adminFetch={vi.fn().mockResolvedValue({ completionPricing: reviewData })} onReviewChange={vi.fn()} />);
   expect(await screen.findByText('Needs review before charging')).toBeInTheDocument();
-  expect(screen.getByText('Combined-trip invoice needs review — resolve on Customer 360')).toBeInTheDocument();
+  expect(screen.getByText('Combined-trip invoice needs review. Resolve on Customer 360')).toBeInTheDocument();
   expect(screen.getByText('$0.00')).toBeInTheDocument();
   expect(screen.queryByText('$97.20')).not.toBeInTheDocument();
 });
@@ -84,7 +84,7 @@ it('reads a covered_sibling_invoice prediction as covered — no charge', async 
   const coveredData = { ...data, serviceId: coveredSvc.id, currentAmount: 97.2, proposedAmount: 97.2, canApply: false, lines: [] };
   render(<CompletionPricingCard service={coveredSvc} adminFetch={vi.fn().mockResolvedValue({ completionPricing: coveredData })} onReviewChange={vi.fn()} />);
   expect(await screen.findByText('Covered application')).toBeInTheDocument();
-  expect(screen.getByText('Covered by sibling invoice — nothing to collect')).toBeInTheDocument();
+  expect(screen.getByText('Covered by sibling invoice. Nothing to collect')).toBeInTheDocument();
   expect(screen.getByText('$0.00')).toBeInTheDocument();
 });
 
@@ -137,7 +137,7 @@ it('shows a technician the price without the discount choice or the estimate lin
   await waitFor(() => expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ serviceId: 'job-1', ready: true,
     review: { witness: data.witness, applyDiscounts: false }, apply: false, amount: 100 })));
   expect(document.body).toHaveTextContent('$100.00');
-  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'View estimate' }));
   expect(screen.queryByRole('link')).not.toBeInTheDocument();
 });

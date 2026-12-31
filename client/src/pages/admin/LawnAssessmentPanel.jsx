@@ -775,7 +775,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
           {/* No visit today (the office's customer list): the confirm route texts
               the customer their lawn report, since no visit text will follow. */}
           {!selectedCustomer.serviceId && (
-            <div role="note" className="waves-tint-warn mb-3 rounded-[10px] border p-3 text-ui-body">
+            <div role="note" className="mb-3 text-ui-body text-alert-fg">
               No visit today: Confirm also texts the customer their lawn report.
             </div>
           )}
@@ -803,7 +803,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
         <div>
           {" "}
           <h2 className="mb-3 text-18 font-medium text-zinc-900">
-            {selectedCustomer.firstName} {selectedCustomer.lastName} —
+            {selectedCustomer.firstName} {selectedCustomer.lastName}:
             Assessment History
           </h2>
           {!history?.length ? (
@@ -843,7 +843,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
         <div className="mx-auto max-w-[520px]">
           {" "}
           <h2 className="mb-3 text-18 font-medium text-zinc-900">
-            {selectedCustomer.firstName} {selectedCustomer.lastName} — Turf
+            {selectedCustomer.firstName} {selectedCustomer.lastName}: Turf
             Profile
           </h2>
           {profileLoading ? (

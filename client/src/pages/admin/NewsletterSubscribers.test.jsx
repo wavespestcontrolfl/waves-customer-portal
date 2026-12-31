@@ -178,11 +178,11 @@ describe('Newsletter subscriber dialogs', () => {
     const { container } = render(<SubscribersView />);
     await screen.findByText('reader@example.com');
     // The choice is made where its effect is spelled out, not in the toolbar.
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
 
     let dialog = await pickCsv(container);
     expect(dialog).toHaveTextContent('1 row in this file.');
-    expect(within(dialog).getByRole('checkbox', { name: 'They already agreed to get our emails' })).not.toBeChecked();
+    expect(within(dialog).getByRole('switch', { name: 'They already agreed to get our emails' })).not.toBeChecked();
     expect(dialog).toHaveTextContent('Each address that is new, or never got its confirmation email, gets one now and joins the list after they click it.');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(importPosts(fetchMock)).toEqual([]);
@@ -213,7 +213,7 @@ describe('Newsletter subscriber dialogs', () => {
     await screen.findByText('reader@example.com');
 
     let dialog = await pickCsv(container);
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'They already agreed to get our emails' }));
+    fireEvent.click(within(dialog).getByRole('switch', { name: 'They already agreed to get our emails' }));
     expect(dialog).toHaveTextContent('Each new address is subscribed right away. No confirmation email goes out.');
     expect(dialog).not.toHaveTextContent('gets one now');
     fireEvent.submit(within(dialog).getByRole('button', { name: 'Import' }).closest('form'));
@@ -221,7 +221,7 @@ describe('Newsletter subscriber dialogs', () => {
     expect(importPosts(fetchMock).map((body) => body.preConsented)).toEqual([true]);
 
     dialog = await pickCsv(container);
-    expect(within(dialog).getByRole('checkbox', { name: 'They already agreed to get our emails' })).not.toBeChecked();
+    expect(within(dialog).getByRole('switch', { name: 'They already agreed to get our emails' })).not.toBeChecked();
     expect(within(dialog).getByRole('button', { name: 'Import and email' })).toBeInTheDocument();
   });
 

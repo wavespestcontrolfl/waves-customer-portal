@@ -378,7 +378,7 @@ describe("what the result shows", () => {
     await lookUp();
     typeInto("Nozzles", "90");
     await generate();
-    await screen.findByText("1 recurring service —", { exact: false });
+    await screen.findByText("1 recurring service,", { exact: false });
     expect(screen.queryByTestId("misting-plan")).not.toBeInTheDocument();
     expect(screen.getByText("Quote Required")).toBeInTheDocument();
     expect(screen.queryByText("$0.00/mo")).not.toBeInTheDocument();
@@ -398,7 +398,7 @@ describe("what the result shows", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
     await generate();
-    await screen.findByText("1 recurring service —", { exact: false });
+    await screen.findByText("1 recurring service,", { exact: false });
     expect(screen.queryByTestId("misting-plan")).not.toBeInTheDocument();
     expect(screen.getAllByText("Mosquito Misting Service Plan")).toHaveLength(1);
   });

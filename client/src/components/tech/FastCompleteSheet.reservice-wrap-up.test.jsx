@@ -110,8 +110,8 @@ describe('wrapUp key in the context', () => {
     const request = makeRequest();
     await openSheet(request);
     expect(await screen.findByRole('heading', { name: 'Wrap-up' })).toBeTruthy();
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
-    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
+    expect(screen.getByRole('switch', { name: 'Send review request' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('switch', { name: 'Send completion text' })).toBeNull();
     tapRequired();
     const body = await complete(request);
     expect(body).toMatchObject({ ...TODAY, requestReview: true, wrapUpReviewAsk: true });
@@ -142,7 +142,7 @@ describe('wrapUp key in the context', () => {
   test('review off posts requestReview false and no timing', async () => {
     const request = makeRequest();
     await openSheet(request);
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Send review request' }));
+    fireEvent.click(await screen.findByRole('switch', { name: 'Send review request' }));
     tapRequired();
     const body = await complete(request);
     expect(body).toMatchObject(TODAY);
@@ -164,13 +164,13 @@ describe('wrapUp key in the context', () => {
 
 describe('the backdated closeout', () => {
   const LATE = { ...SERVICE, routedScheduledDate: VISIT.scheduledDate };
-  const backdatedBox = () => screen.queryByRole('checkbox', { name: /^Backdated closeout/ });
+  const backdatedBox = () => screen.queryByRole('switch', { name: /^Backdated closeout/ });
 
   test.each([[true], [false]])('fixed text on: %s. One box, and the body is the quiet one', async (recapEnabled) => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
     const request = makeRequest();
     await openSheet(request, { ...LATE, recapEnabled });
-    await waitFor(() => expect(backdatedBox()?.checked).toBe(true));
+    await waitFor(() => expect(backdatedBox()?.getAttribute('aria-checked')).toBe('true'));
     expect(Boolean(wrapUpHeading())).toBe(recapEnabled);
     tapRequired();
     expect(await complete(request)).toMatchObject({ backfill: true, sendCompletionSms: false, requestReview: false });
@@ -202,7 +202,7 @@ describe('while the review send time is being re-checked', () => {
   test('the form, Complete, Close and Esc are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
-    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('switch', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(completeButton().disabled).toBe(true);
     const before = previewReads(request);
     fireEvent.click(completeButton());

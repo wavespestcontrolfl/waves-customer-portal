@@ -213,7 +213,7 @@ describe('CancelPlanDialog', () => {
     await screen.findByText('the whole plan');
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'price' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel the whole plan' }));
-    await screen.findByText('Partially done — the office review alert has the details.');
+    await screen.findByText('Partially done. The office review alert has the details.');
     expect(screen.queryByText('Done.')).not.toBeInTheDocument();
     expect(screen.getByText(/Needs review: refund_task_failed/)).toBeInTheDocument();
   });
@@ -449,6 +449,6 @@ describe('CancelPlanDialog', () => {
       }))
       : response({})));
     render(<CancelPlanDialog customer={CUSTOMER} onClose={vi.fn()} onDone={vi.fn()} />);
-    await screen.findByText(/A scheduled-visit fee may apply to 1 pulled visit — the amount could not be verified/);
+    await screen.findByText(/A scheduled-visit fee may apply to 1 pulled visit\. The amount could not be verified/);
   });
 });

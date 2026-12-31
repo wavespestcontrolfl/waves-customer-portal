@@ -149,7 +149,7 @@ describe('the swept eaves and webs box on a typed visit', () => {
   test('is not on the visit step', async () => {
     const request = makeRequest();
     await openSheet(request);
-    expect(screen.queryByRole('checkbox', { name: 'Swept eaves and webs' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Swept eaves and webs' })).toBeNull();
   });
 });
 
@@ -444,15 +444,15 @@ describe('a typed inspection\'s credit (step 3: inspections)', () => {
     typedFacts: { available: true, status: 'read', type: 'pest_inspection', values: { severity: 'Moderate' }, heard: {}, unclearFields: [] },
   });
   const INSPECTION = { ...SERVICE, serviceType: 'Pest Inspection', typedType: 'pest_inspection', typedSchema: INSPECTION_SCHEMA, inspectionCredit: true };
-  const creditButton = () => within(screen.getByRole('region', { name: 'Inspection credit' })).getByRole('button', { name: 'Credit this inspection toward booked service' });
+  const creditButton = () => within(screen.getByRole('region', { name: 'Inspection credit' })).getByRole('switch', { name: 'Credit this inspection toward booked service' });
 
   test('is on unless the tech turns it off, and the completion says which', async () => {
     const request = inspectionRequest();
     await openSheet(request, INSPECTION);
     await generate('Moderate ghost ant activity in the kitchen.');
-    expect(creditButton().getAttribute('aria-pressed')).toBe('true');
+    expect(creditButton().getAttribute('aria-checked')).toBe('true');
     fireEvent.click(creditButton());
-    expect(creditButton().getAttribute('aria-pressed')).toBe('false');
+    expect(creditButton().getAttribute('aria-checked')).toBe('false');
     await waitFor(() => expect(sendButton().disabled).toBe(false));
     fireEvent.click(sendButton());
     await screen.findByTestId('fast-complete-sent');

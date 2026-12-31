@@ -6,9 +6,10 @@
 // date picker, the route's best times, the $0 re-service and every price rule are that form's own.
 // What the text says about the visit is the server's line (GET /admin/dispatch/:id/followup-visit-line),
 // never typed here; the completion re-derives it and refuses a visit that left the schedule.
-import React, { Suspense, useId, useState } from 'react';
+import React, { Suspense, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { formatETDateOnly } from '../../lib/timezone';
-import { Button, Checkbox } from '../ui';
+import { Button } from '../ui';
 import { lazyPanel } from '../LazyPanel';
 
 const CreateAppointmentModal = lazyPanel(() => import('../schedule/CreateAppointmentModal'), { dialog: 'New appointment' });
@@ -65,24 +66,15 @@ export function FollowUpVisitCard({ meta, followUpVisit, disabled }) {
 
 // "Add the visit to this text" on one follow-up row: on, the row carries the booked visit and its text ends with the line.
 export function VisitLineSwitch({ row, visit, disabled, onChange }) {
-  const labelId = useId();
   if (!row) return null;
   const on = Boolean(row.visit?.id);
   return (
-    <div className="ui-choice-label tech-visit-choice tech-wrapup-toggle-row">
-      <Checkbox
-        className="tech-visit-checkbox"
-        checked={on}
-        disabled={disabled || (!visit && !on)}
-        aria-labelledby={labelId}
-        onChange={(e) => onChange(e.target.checked ? visit : null)}
-      />
-      <span id={labelId} className="tech-wrapup-toggle-label">
-        Add the visit to this text
-        <span className="tech-visit-muted tech-wrapup-hint">
-          {visit || on ? 'Waves writes the visit line. The text is cancelled if the visit moves or is cancelled first.' : 'Add a follow-up visit first.'}
-        </span>
-      </span>
-    </div>
+    <FieldSwitchRow
+      label="Add the visit to this text"
+      detail={visit || on ? 'Waves writes the visit line. The text is cancelled if the visit moves or is cancelled first.' : 'Add a follow-up visit first.'}
+      checked={on}
+      disabled={disabled || (!visit && !on)}
+      onChange={(next) => onChange(next ? visit : null)}
+    />
   );
 }

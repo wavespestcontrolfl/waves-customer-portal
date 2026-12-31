@@ -154,7 +154,7 @@ function recoveryRowText(hold) {
 function skippedPushMessage(c) {
   const skipped = c.decision?.push?.skipped || c.decision?.pushSkipped;
   if (!skipped) return null;
-  if (skipped === "manual_budget_edit") return "Recovery skipped — manual Google budget edit detected; keeping current budget.";
+  if (skipped === "manual_budget_edit") return "Recovery skipped: manual Google budget edit detected; keeping current budget.";
   return `Budget update skipped (${String(skipped).replace(/_/g, " ")}); no change sent.`;
 }
 

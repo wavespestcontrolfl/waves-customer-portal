@@ -305,7 +305,7 @@ async function beginPrepayBooking(requests = {}) {
   const { fetcher, ...fetchState } = installModalFetch({ ...requests, enablePrepay: true });
   const booking = renderBooking();
   await addOneSeasonalService();
-  fireEvent.click(await screen.findByRole('button', { name: /Annual prepay — invoices/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /Annual prepay, invoices/ }));
   const submit = screen.getByRole('button', { name: 'Schedule appointment' });
   await waitFor(() => expect(submit.disabled).toBe(false));
   fireEvent.click(submit);
@@ -893,7 +893,7 @@ describe('appointment discount submission eligibility', () => {
     const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await screen.findByText('Military Discount: -$10.00');
-    fireEvent.click(await screen.findByRole('button', { name: /Annual prepay — invoices/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Annual prepay, invoices/ }));
     await waitFor(() => expect(fetcher.mock.calls.some(
       ([url]) => String(url).includes('/annual-prepay-preview?'),
     )).toBe(true));
@@ -1094,7 +1094,7 @@ describe('appointment discount gate-drift protection (Codex pre-push audit P1, r
 
   it('flip true -> false after picking: blocks Save, shows the retry banner, and keeps the selection visible — never silently drops it', async () => {
     const { fetcher } = await pickThenFlipGateTo(false);
-    await screen.findByText('Could not confirm the discount-stacking status — retry before saving.');
+    await screen.findByText('Could not confirm the discount-stacking status. Retry before saving.');
     // Never silently stripped: the picker still shows the pick and the
     // preview still reflects its dollars, even though the LIVE gate now
     // disagrees with what was selected under.
@@ -1108,7 +1108,7 @@ describe('appointment discount gate-drift protection (Codex pre-push audit P1, r
 
   it('a later flip back to the ORIGINAL gate (false -> true) never needed to have silently dropped the selection either', async () => {
     const { booking, fetcher } = await pickThenFlipGateTo(false);
-    await screen.findByText('Could not confirm the discount-stacking status — retry before saving.');
+    await screen.findByText('Could not confirm the discount-stacking status. Retry before saving.');
     // Still selected and still previewed through the blocked window —
     // this is the invariant the true -> false flip already proved; the
     // false -> true transition below must never have depended on it
@@ -1150,10 +1150,10 @@ describe('appointment discount gate-drift protection (Codex pre-push audit P1, r
   // consequence of the operator's own Retry click.
   it('Retry resolving to a confirmed-off gate clears the discount with a visible toast, never silently', async () => {
     const { fetcher } = await pickThenFlipGateTo(false);
-    await screen.findByText('Could not confirm the discount-stacking status — retry before saving.');
+    await screen.findByText('Could not confirm the discount-stacking status. Retry before saving.');
     vi.mocked(ensureStackingFresh).mockResolvedValueOnce({ enabled: false, known: true });
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await screen.findByText('Discount stacking is now off — the appointment discount was removed. Add it again if stacking comes back on.');
+    await screen.findByText('Discount stacking is now off. The appointment discount was removed. Add it again if stacking comes back on.');
     // The picker honestly reflects the removal — never a silent revert. The
     // gate reads confirmed-off now with nothing selected, so the whole
     // appointment-discount section correctly disappears (same as any other
@@ -1176,7 +1176,7 @@ describe('appointment discount gate-drift protection (Codex pre-push audit P1, r
   // path none of the Retry-focused tests above covered.
   it('disables the picker while a drift/unconfirmed banner is showing, so a re-pick cannot silently discard itself', async () => {
     await pickThenFlipGateTo(false);
-    await screen.findByText('Could not confirm the discount-stacking status — retry before saving.');
+    await screen.findByText('Could not confirm the discount-stacking status. Retry before saving.');
     const picker = screen.getByLabelText('Appointment discount');
     expect(picker.disabled).toBe(true);
     // The DOM `disabled` attribute stops genuine user interaction; the
@@ -1503,7 +1503,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     await addOneSeasonalService();
     const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'ten-pct' } });
-    await screen.findByText('Could not confirm which services this percentage discount excludes — retry before saving.');
+    await screen.findByText('Could not confirm which services this percentage discount excludes. Retry before saving.');
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     expect(submit.disabled).toBe(true);
   });
@@ -1576,7 +1576,7 @@ describe('GitHub review round 2 on PR #4656', () => {
       onCreated={booking.onCreated}
       onChange={booking.onChange}
     />);
-    await screen.findByText('Could not confirm the discount-stacking status — retry before saving.');
+    await screen.findByText('Could not confirm the discount-stacking status. Retry before saving.');
 
     // The line-level picker must still hide Gold (same non-stackable tier
     // as the frozen appointment-level Silver) — never fall back to the
@@ -1665,7 +1665,7 @@ describe('GitHub review round 2 on PR #4656', () => {
     fireEvent.change(cadenceSelect, { target: { value: 'quarterly' } });
     await waitFor(() => expect(cadenceSelect.value).toBe('quarterly'));
 
-    await screen.findByText("Gold and Silver can't both apply to the same line — remove one before saving.");
+    await screen.findByText("Gold and Silver can't both apply to the same line. Remove one before saving.");
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     expect(submit.disabled).toBe(true);
   });
@@ -1860,8 +1860,8 @@ describe('GitHub review round 3 on PR #4656', () => {
     // NEVER cleared, NEVER announced as removed, and NEVER blocked on a
     // confirmation banner -- the committed group's own saved row still
     // carries it, and nothing further depends on the now-drifted live gate.
-    expect(screen.queryByText('Could not confirm the discount-stacking status — retry before saving.')).toBeNull();
-    expect(screen.queryByText('Discount stacking is now off — the appointment discount was removed. Add it again if stacking comes back on.')).toBeNull();
+    expect(screen.queryByText('Could not confirm the discount-stacking status. Retry before saving.')).toBeNull();
+    expect(screen.queryByText('Discount stacking is now off. The appointment discount was removed. Add it again if stacking comes back on.')).toBeNull();
     expect(screen.getByLabelText('Appointment discount').value).toBe('mil');
     expect(screen.getByText('Military Discount: -$10.00')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Schedule appointment' }).disabled).toBe(false);
@@ -1924,13 +1924,13 @@ describe('GitHub review round 3 on PR #4656', () => {
       onCreated={booking.onCreated}
       onChange={booking.onChange}
     />);
-    await screen.findByText('Could not confirm the discount-stacking status — retry before saving.');
+    await screen.findByText('Could not confirm the discount-stacking status. Retry before saving.');
     vi.mocked(ensureStackingFresh).mockResolvedValue({ enabled: false, known: true });
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     // CLEARED and announced -- correctly, since it was never actually
     // saved anywhere, unlike the "own group already committed" case above.
-    await screen.findByText('Discount stacking is now off — the appointment discount was removed. Add it again if stacking comes back on.');
+    await screen.findByText('Discount stacking is now off. The appointment discount was removed. Add it again if stacking comes back on.');
     await waitFor(() => expect(screen.queryByLabelText('Appointment discount')).toBeNull());
   });
 });
@@ -2009,7 +2009,7 @@ describe('GitHub review round 3 P2 :4599 on PR #4656', () => {
     // The cadence edit merges the two groups -- no appointment-level
     // discount is selected at all, so this is a pure LINE-vs-LINE conflict.
     fireEvent.change(screen.getByLabelText('Repeats for First seasonal service'), { target: { value: 'quarterly' } });
-    await screen.findByText("Silver and Gold can't both apply to the same line — remove one from its line above before saving.");
+    await screen.findByText("Silver and Gold can't both apply to the same line. Remove one from its line above before saving.");
     // The only "Remove discount" buttons are the two PER-LINE ones
     // (Silver's and Gold's own "x" controls) -- no banner-level button
     // was added for this reason, since it would be a no-op
@@ -2081,7 +2081,7 @@ describe('GitHub review round 4 on PR #4656', () => {
     await addOneSeasonalService();
     // An ordinary LINE discount -- no appointment-level pick at all.
     await pickDiscount('Discount for First seasonal service', /Five Percent/);
-    fireEvent.click(await screen.findByRole('button', { name: /Annual prepay — invoices/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Annual prepay, invoices/ }));
 
     const submitBtn = screen.getByRole('button', { name: 'Schedule appointment' });
     fireEvent.click(submitBtn);
@@ -2152,7 +2152,7 @@ describe('GitHub review round 4 on PR #4656', () => {
     />);
     // No banner, no block -- the discount's own group already committed,
     // so this drift changes nothing further to reconcile.
-    expect(screen.queryByText('Could not confirm the discount-stacking status — retry before saving.')).toBeNull();
+    expect(screen.queryByText('Could not confirm the discount-stacking status. Retry before saving.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Schedule appointment' }).disabled).toBe(false);
 
     // The selection stays (round 3's own fix) AND its regime stays frozen
@@ -2426,14 +2426,14 @@ describe('GitHub round 4 P1 :3916 (Codex, blocked push 4 on PR #4656)', () => {
     // retry loop until it times out, reading as "never found" instead of
     // the real ambiguity. An exact full-text match hits only the <span>.
     await screen.findByText(
-      "Couldn't confirm today's price (discount temporarily unavailable) — retry before saving.",
+      "Couldn't confirm today's price (discount temporarily unavailable). Retry before saving.",
       {},
       { timeout: 4000 },
     );
     expect(submit.disabled).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(screen.queryByText("Couldn't confirm today's price (discount temporarily unavailable) — retry before saving.")).toBeNull(), { timeout: 4000 });
+    await waitFor(() => expect(screen.queryByText("Couldn't confirm today's price (discount temporarily unavailable). Retry before saving.")).toBeNull(), { timeout: 4000 });
     await waitFor(() => expect(submit.disabled).toBe(false));
 
     fireEvent.click(submit);
@@ -2534,7 +2534,7 @@ describe('GitHub round 5 P1 follow-up (Codex, on a271bcefe6) — handleSubmit\'s
 
   it('a discountSaveBlockedReason banner message alone (previewConfirming false) still blocks it', () => {
     expect(handleSubmitBlockedByDiscountOrPreviewState({
-      discountSaveBlockedReason: 'Could not confirm the discount-stacking status — retry before saving.',
+      discountSaveBlockedReason: 'Could not confirm the discount-stacking status. Retry before saving.',
       previewConfirming: false,
     })).toBe(true);
   });
@@ -2936,7 +2936,7 @@ describe('GitHub round 6 P2 (Codex, blocked push 10 on PR #4656) — a permanent
     await addOneSeasonalService();
     await pickDiscount('Discount for First seasonal service', /Five Percent/);
 
-    await screen.findByText("Couldn't confirm today's price (too many groups) — retry before saving.", {}, { timeout: 4000 });
+    await screen.findByText("Couldn't confirm today's price (too many groups). Retry before saving.", {}, { timeout: 4000 });
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     expect(submit.disabled).toBe(true);
     expect(schedulePosts(fetcher)).toHaveLength(0);
@@ -3105,7 +3105,7 @@ describe('GitHub round 7 P2 :3214 (Codex, blocked push 11 on PR #4656) — the s
     await addOneSeasonalService();
     await pickDiscount('Discount for First seasonal service', /Five Percent/);
 
-    await screen.findByText("Gold and Silver can't both apply to the same line — remove one before saving.", {}, { timeout: 4000 });
+    await screen.findByText("Gold and Silver can't both apply to the same line. Remove one before saving.", {}, { timeout: 4000 });
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     expect(submit.disabled).toBe(true);
     fireEvent.click(submit);
@@ -3131,7 +3131,7 @@ describe('GitHub round 7 P2 :5372 (Codex, blocked push 11 on PR #4656) — appoi
     const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'mil' } });
     await screen.findByText(
-      "Couldn't confirm today's price (not eligible for this customer) — retry before saving.",
+      "Couldn't confirm today's price (not eligible for this customer). Retry before saving.",
       {}, { timeout: 4000 },
     );
     // The whole point of this fix: the select is NOT disabled by this

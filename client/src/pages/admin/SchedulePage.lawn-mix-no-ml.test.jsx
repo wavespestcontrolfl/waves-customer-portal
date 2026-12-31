@@ -8,6 +8,7 @@
 // unit prints exactly as the plan serves it.
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProductWarningsProvider } from '../../components/ProductWarnings';
 import { CompletionPanel, ProtocolPanel } from './SchedulePage';
 
 vi.mock('../../hooks/useFeatureFlag', () => ({
@@ -69,6 +70,29 @@ describe('Service Protocol drawer lawn mix', () => {
     expect(potassium.getByText('30 fl oz')).toBeTruthy();
     expect(potassium.getByText('60 fl oz/tank')).toBeTruthy();
     expect(screen.getByRole('dialog', { name: 'Service Protocol' }).textContent).not.toMatch(ML_WORD);
+  });
+
+  it.each([['St. Augustine with Bahia patches', 'st_augustine'], ['Palmetto with bahia', 'st_augustine'], ['Argentine bahia', 'bahia']])('older lawn text "%s" opens the %s program', async (lawnType, track) => {
+    vi.stubGlobal('fetch', vi.fn((url) => reply(String(url).includes('/turf-profile') ? { profile: null } : fixture(url))));
+    await act(async () => { render(<ProtocolPanel service={{ ...service, lawnType }} onClose={() => {}} />); });
+    await waitFor(() => expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => /programs\?track=|lawn-mix\?track=/.test(url)).map((url) => /track=([a-z_]+)/.exec(url)[1])).toEqual([track, track]));
+  });
+
+  it('on a Bahia lawn, says what stays off it even with product warnings off; other product warnings stay hidden', async () => {
+    const asked = [];
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      asked.push(String(url));
+      if (String(url).includes('/turf-profile')) return reply({ profile: { track_key: 'D_Bahia', lawn_sqft: 10000 } });
+      const body = fixture(url);
+      return reply(String(url).includes('/lawn-mix') ? { ...body, warnings: [
+        { code: 'not_on_bahia', message: 'Celsius WG: Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.' },
+        { code: 'lawn_v13_gate', message: 'Fixture product warning' },
+      ] } : body);
+    }));
+    await act(async () => { render(<ProductWarningsProvider value={false}><ProtocolPanel service={service} onClose={() => {}} /></ProductWarningsProvider>); });
+    expect(await screen.findByText(/Celsius WG: Not on Bahia\. Use Three-Way/)).toBeTruthy();
+    expect(screen.queryByText(/Fixture product warning/)).toBeNull();
+    expect(asked.some((url) => url.includes('/lawn-mix?track=bahia'))).toBe(true);
   });
 });
 

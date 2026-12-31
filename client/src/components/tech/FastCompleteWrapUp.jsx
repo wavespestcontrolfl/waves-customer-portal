@@ -11,7 +11,8 @@
 // customer-text flags, so the shared submit hook (stored attempts, retry under the same key) sees
 // one body. Untouched, the fragment is exactly those four flags. "One-time
 // recap + review only" changes invoicing: it stays on the full form. "Backdated closeout" (hooks/useBackdate.js) leads the section.
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { FieldSwitchRow } from './FieldSwitch';
 import { getAdminUser } from '../../lib/adminAuth';
 import {
   backfillCheckboxHint,
@@ -49,7 +50,7 @@ import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFol
 import { TimeOnSite } from './FastCompleteParts';
 import ValueRow from './ValueRow';
 import { onSiteMinutesOf } from '../../lib/on-site-time';
-import { Button, Checkbox, Input, Select, buttonStyles, useUiDensity } from '../ui';
+import { Button, Input, Select, buttonStyles, useUiDensity } from '../ui';
 import useBackdate from '../../hooks/useBackdate';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
@@ -281,22 +282,9 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   };
 }
 
-// Switch-only hit target: tapping the text label while scrolling never flips a toggle off
-// (owner 2026-12-19). Checkbox's u-touch-hit gives a 44px touch target on the switch itself.
-function Toggle({ checked, disabled, onChange, children, indent = false }) {
-  const labelId = useId();
-  return (
-    <div className={indent ? 'ui-choice-label tech-visit-choice tech-wrapup-toggle-row tech-wrapup-indent' : 'ui-choice-label tech-visit-choice tech-wrapup-toggle-row'}>
-      <Checkbox
-        className="tech-visit-checkbox"
-        checked={checked}
-        disabled={disabled}
-        aria-labelledby={labelId}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      <span id={labelId} className="tech-wrapup-toggle-label">{children}</span>
-    </div>
-  );
+// Tapping the words while scrolling never flips one off (owner 2026-12-19): FieldSwitchRow answers on the switch only.
+function Toggle({ children, indent = false, ...row }) {
+  return <FieldSwitchRow label={children} className={indent ? 'tech-wrapup-indent' : ''} {...row} />;
 }
 
 function ReentryRow({ label, step, value, onStep }) {
@@ -419,10 +407,7 @@ export function BackdatedCloseout({ backdate, reviewAskGoes = false }) {
   if (!backdate.offered) return null;
   return (
     <div className="tech-wrapup tech-wrapup-block">
-      <Toggle checked={backdate.on} onChange={backdate.set}>
-        {backfillCheckboxLabel(backdate.daysPast)}
-        <span className="tech-visit-muted tech-wrapup-hint">{backfillCheckboxHint({ backfillCloseout: backdate.on, reviewAskGoes })}</span>
-      </Toggle>
+      <Toggle checked={backdate.on} onChange={backdate.set} detail={backfillCheckboxHint({ backfillCloseout: backdate.on, reviewAskGoes })}>{backfillCheckboxLabel(backdate.daysPast)}</Toggle>
     </div>
   );
 }

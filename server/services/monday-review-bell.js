@@ -99,7 +99,7 @@ async function loadOverduePromises({ now = new Date(), database = db } = {}) {
   const open = [];
   for (let page = 0; page < PROMISE_MAX_PAGES; page += 1) {
     const rows = await commitments.listOpenCommitments(database, {
-      party: 'waves', limit: PROMISE_PAGE, offset: page * PROMISE_PAGE, includeHints: true, prepare: false, now,
+      party: 'waves', limit: PROMISE_PAGE, offset: page * PROMISE_PAGE, includeHints: true, withBooked: true, prepare: false, now,
     });
     open.push(...rows);
     if (rows.length < PROMISE_PAGE) break;

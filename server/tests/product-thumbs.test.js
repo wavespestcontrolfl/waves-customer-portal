@@ -320,6 +320,7 @@ test.each([
 test.each([
   ['7-in-1 soil test meter', '7-in-1-soil-test-meter'], ['ACCUPOUR measuring pitcher 8 oz', 'accupour-measuring-pitcher-8-oz'],
   ['Bezall measuring spoons (1 to 15 g)', 'bezall-measuring-spoons-1-to-15-g'],
+  ['Bora-Care 12V Attic Sprayer', 'bora-care-12v-attic-sprayer'], ['Bora-Care', 'bora-care'],
   ['Briidea 12V wireless sprayer remote', 'briidea-12v-wireless-sprayer-remote'],
   ['DC Cargo E-track rail kit 3 ft (2-pack)', 'dc-cargo-e-track-rail-kit-3-ft-2-pack'],
   ['ePackageSupply 5 gal bucket with screw-on lid', 'epackagesupply-5-gal-bucket-with-screw-on-lid'],

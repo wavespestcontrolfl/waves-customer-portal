@@ -187,7 +187,7 @@ describe('the New Appointment form for a customer with an open estimate', () => 
   it('the only open estimate links by itself: its services fill, the form says saving accepts it, and the booking carries it', async () => {
     const fetcher = installFetch();
     mount();
-    expect(await screen.findByText(/saving marks it accepted and links it/)).toBeTruthy();
+    expect(await screen.findByText(/Saving marks it accepted and links it/)).toBeTruthy();
     expect(pickerValue()).toBe('est-1');
     expect(screen.getAllByText('Quarterly Lawn Care').length).toBeGreaterThan(0);
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
@@ -202,7 +202,7 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     await takeOff();
     expect(pickerValue()).toBe('');
     expect(screen.queryByText('Quarterly Lawn Care')).toBeNull();
-    expect(screen.queryByText(/saving marks it accepted and links it/)).toBeNull();
+    expect(screen.queryByText(/Saving marks it accepted and links it/)).toBeNull();
     expect(screen.getByTestId('open-estimate-link-notice').textContent).toContain('Link it so this booking counts as won.');
   });
 
@@ -212,7 +212,7 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     await takeOff();
     fireEvent.click(await screen.findByRole('button', { name: 'Link it' }));
     await waitFor(() => expect(pickerValue()).toBe('est-1'));
-    expect(await screen.findByText(/saving marks it accepted and links it/)).toBeTruthy();
+    expect(await screen.findByText(/Saving marks it accepted and links it/)).toBeTruthy();
     expect(screen.getAllByText('Quarterly Lawn Care').length).toBeGreaterThan(0);
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
@@ -255,7 +255,7 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     const fetcher = installFetch({ estimates });
     mount();
     // The customer's one open quote links itself.
-    expect(await screen.findByText(/saving marks it accepted and links it/)).toBeTruthy();
+    expect(await screen.findByText(/Saving marks it accepted and links it/)).toBeTruthy();
     edit();
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));

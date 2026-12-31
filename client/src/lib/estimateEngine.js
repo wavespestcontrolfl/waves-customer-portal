@@ -1407,11 +1407,11 @@ function lawnPricesFor(grassType) {
   return grid[grassType] || grid.st_augustine;
 }
 
-// One lawn price lane (owner 2026-11-26; server mirror: LAWN_ONE_LANE and lawnMarketTrack in service-pricing.js). A bermuda or
-// zoysia plan prices from the St. Augustine grid, and the one-time anchor reads that grid for every grass. The grass stays a real
+// One lawn price lane (owner 2026-11-26, bahia 2026-12-30; server mirror: LAWN_ONE_LANE and lawnMarketTrack in service-pricing.js). A
+// bermuda, zoysia or bahia plan prices from the St. Augustine grid, and the one-time anchor reads that grid for every grass. The grass stays a real
 // input everywhere else: the cost floor, the grass name and code a row reports. This estimator only
 // prices new quotes, so it has no path for a quote saved before the rule (the server replays those).
-const LAWN_ONE_LANE = { priceTrack: 'st_augustine', recurringTracks: ['bermuda', 'zoysia'] };
+const LAWN_ONE_LANE = { priceTrack: 'st_augustine', recurringTracks: ['bermuda', 'zoysia', 'bahia'] };
 function lawnPlanPricesFor(grassType) {
   return lawnPricesFor(LAWN_ONE_LANE.recurringTracks.includes(grassType) ? LAWN_ONE_LANE.priceTrack : grassType);
 }
@@ -1946,9 +1946,7 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
   const reported = computeLawnReportedCost({
     lawnSqFt: sf,
     visits,
-    materialCostPerVisit,
     laborRate: LAWN_PRICING_V2.laborRateLoaded,
-    callbackReservePerVisit: LAWN_PRICING_V2.callbackReservePerVisitDefault,
     equipmentReservePerVisit: LAWN_PRICING_V2.equipmentReservePerVisit,
     adminAnnual: LAWN_PRICING_V2.adminAnnualDefault,
   });
@@ -2594,7 +2592,7 @@ export function calculateEstimate(inputs) {
     // One lawn price lane (2026-11-26): this fallback prices lawn plans and one-time lawn under the rule, and says so. It is the
     // preview's own record only: the server never stores a browser-priced lawn row (409), and writes its own reading of this stamp
     // on a save it could not price.
-    legacyLawnOneLane: false,
+    legacyLawnOneLane: false, legacyBahiaLawnPrice: false,
     // Termite bait % discount exclusion (owner 2026-11-28): termite_bait counts toward WaveGuard tier, receives 0% discount.
     legacyTermiteBaitPercentDiscount: false,
     // Resolved program minimum for THIS run (0 = disarmed) — same replay

@@ -39,6 +39,7 @@ jest.mock('../services/lawn-fast-complete', () => ({
   prepareLawnRecommendations: jest.fn(),
   resolveLawnFastEligibility: jest.fn(),
 }));
+jest.mock('../services/visit-late-products', () => ({ ...jest.requireActual('../services/visit-late-products'), readLateProducts: jest.fn() }));
 jest.mock('../services/lawn-trouble-areas', () => ({ clearArea: jest.fn(), propertyOf: jest.fn(async (_knex, visit) => visit.property_id || null) }));
 jest.mock('../services/lawn-sod-sheet', () => ({ confirmSodRooted: jest.fn() }));
 
@@ -177,6 +178,24 @@ describe('GET lawn-fast/context', () => {
     expect(buildLawnFastContext).toHaveBeenLastCalledWith(VISIT, { technicianId: 'tech-1', sodAware: true });
     await invoke('get', CONTEXT, { params, query: { sodAware: 'true' }, actor: { techRole: 'technician', technicianId: 'tech-1' } });
     expect(buildLawnFastContext).toHaveBeenLastCalledWith(VISIT, { technicianId: 'tech-1' });
+  });
+
+  test('finished=1 opens a finished lawn visit for its products only when the visit has them', async () => {
+    const { readLateProducts } = require('../services/visit-late-products');
+    buildLawnFastContext.mockResolvedValue({ ok: true, eligible: true });
+    const asked = async (query) => {
+      await invoke('get', CONTEXT, { params, query });
+      return buildLawnFastContext.mock.calls.at(-1)[1].finished;
+    };
+    readLateProducts.mockResolvedValue({ eligible: true, line: 'lawn' });
+    expect(await asked({})).toBeUndefined();
+    expect(readLateProducts).not.toHaveBeenCalled();
+    expect(await asked({ finished: '1' })).toBe(true);
+    // The quick completion's own gate does not hold them back.
+    delete process.env.GATE_LAWN_FAST_COMPLETE;
+    expect(await asked({ finished: '1' })).toBe(true);
+    readLateProducts.mockResolvedValue({ eligible: false });
+    expect(await asked({ finished: '1' })).toBeUndefined();
   });
 
   test('an admin reads any visit; an ineligible visit is a 200 with its reason', async () => {

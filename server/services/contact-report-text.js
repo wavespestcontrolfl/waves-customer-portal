@@ -140,7 +140,9 @@ async function queueContactReportTexts({ customerId, sourceKey, reportUrl, sched
     street_address: street,
     report_url: reportUrl,
   }, { workflow: TEMPLATE_KEY, entity_type: 'customer', entity_id: customerId }, { throwOnError: true, requiredVars: ['report_url'] });
-  if (!rendered || !rendered.includes(reportUrl)) return 0;
+  // The renderer drops https:// from every SMS link, so the bare link is what a good body carries.
+  const { stripSmsUrlScheme } = require('./messaging/sms-link-policy');
+  if (!rendered || !stripSmsUrlScheme(rendered).includes(stripSmsUrlScheme(reportUrl))) return 0;
   const personalized = rendered.includes(FIRST_NAME_MARKER);
   const bodyFor = (row, phone) => rendered.split(FIRST_NAME_MARKER).join(greetingName(row, phone));
   return db.transaction(async (trx) => {

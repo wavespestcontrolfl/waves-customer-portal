@@ -20,20 +20,20 @@ describe("discountRowCaption — origin", () => {
   test("a scheduled_service stamp reads as frozen, from a visit", () => {
     const item = { discount_for: null, stored_discount_source: "scheduled_service", discount_dollars: 10 };
     expect(discountRowCaption({ item, serviceLineItems: [], discountRowById: new Map() }))
-      .toBe("Frozen — from visit · Applies to: entire invoice");
+      .toBe("Frozen: from visit · Applies to: entire invoice");
   });
 
   test("a validated_checkout stamp reads as frozen, from checkout", () => {
     const item = { discount_for: "l1", stored_discount_source: "validated_checkout", discount_dollars: 10 };
     expect(discountRowCaption({ item, serviceLineItems: [], discountRowById: new Map() }))
-      .toBe("Frozen — from checkout");
+      .toBe("Frozen: from checkout");
   });
 
   test("an ordinary persisted row (no trusted source) reads as frozen, saved, via persistedClientIds", () => {
     const item = { client_id: "d1", discount_for: "l1", discount_id: "row-1" };
     expect(discountRowCaption({
       item, serviceLineItems: [], discountRowById: new Map(), persistedClientIds: new Set(["d1"]),
-    })).toBe("Frozen — saved");
+    })).toBe("Frozen: saved");
   });
 
   test("a fresh (unsaved) per-line pick has no origin caption at all", () => {
@@ -51,7 +51,7 @@ describe("discountRowCaption — applies-to, document-wide/scoped credits only",
   test("an unscoped document-wide credit reaches the entire invoice", () => {
     const item = { discount_for: null, stored_discount_source: "scheduled_service", discount_dollars: 10 };
     expect(discountRowCaption({ item, serviceLineItems: lines, discountRowById: new Map() }))
-      .toBe("Frozen — from visit · Applies to: entire invoice");
+      .toBe("Frozen: from visit · Applies to: entire invoice");
   });
 
   test("a scoped document-wide credit names the line(s) it reaches", () => {
@@ -60,7 +60,7 @@ describe("discountRowCaption — applies-to, document-wide/scoped credits only",
       document_scope_service_key: "pest",
     };
     expect(discountRowCaption({ item, serviceLineItems: lines, discountRowById: new Map() }))
-      .toBe("Frozen — from visit · Applies to: Quarterly Pest");
+      .toBe("Frozen: from visit · Applies to: Quarterly Pest");
   });
 
   test("an orphaned scope (matches no line) reads as resolving to $0, not a silent full-face replay", () => {
@@ -69,13 +69,13 @@ describe("discountRowCaption — applies-to, document-wide/scoped credits only",
       document_scope_service_key: "termite",
     };
     expect(discountRowCaption({ item, serviceLineItems: lines, discountRowById: new Map() }))
-      .toBe("Frozen — from visit · Applies to: no matching line (resolves to $0)");
+      .toBe("Frozen: from visit · Applies to: no matching line (resolves to $0)");
   });
 
   test("a per-line pick (discount_for set) never gets an applies-to caption — its row is already nested under that line", () => {
     const item = { discount_for: "l1", stored_discount_source: "scheduled_service", discount_dollars: 10 };
     expect(discountRowCaption({ item, serviceLineItems: lines, discountRowById: new Map() }))
-      .toBe("Frozen — from visit");
+      .toBe("Frozen: from visit");
   });
 
   // GitHub review round 1 P1 (PR #4659, round 3): discountRowScopeLabel
@@ -127,7 +127,7 @@ describe("discountRowCaption — cap", () => {
     };
     const discountRowById = new Map([["row-1", { id: "row-1", discount_type: "percentage", amount: 10, max_discount_dollars: 15 }]]);
     expect(discountRowCaption({ item, serviceLineItems: sampleLines(), discountRowById }))
-      .toBe("Frozen — from visit · Applies to: Quarterly Pest · capped at $15.00");
+      .toBe("Frozen: from visit · Applies to: Quarterly Pest · capped at $15.00");
   });
 });
 

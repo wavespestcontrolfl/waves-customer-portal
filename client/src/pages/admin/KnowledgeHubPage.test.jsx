@@ -356,6 +356,13 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(popup()).not.toBeInTheDocument());
 
+    // A switch turned is a change too.
+    open();
+    fireEvent.click(screen.getByRole("switch", { name: "Visible to technicians" }));
+    escape();
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(popup()).not.toBeInTheDocument());
+
     // Cancel is the plain way out.
     open();
     fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "Half an article" } });

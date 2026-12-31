@@ -60,7 +60,7 @@ describe("switch off (can_text_report false)", () => {
       sendResult: ok({ success: true, sent: false, channels: { email: outcome({ sent: false, error: "Email is not configured — copy the report link instead." }) }, reportUrl: REPORT_URL }),
     });
     await submit(dialog);
-    expect(dialog.getByText("Email did not go out (Email is not configured — copy the report link instead.) — the link below still works, copy and share it manually.")).toBeInTheDocument();
+    expect(dialog.getByText("Email did not go out (Email is not configured — copy the report link instead.). The link below still works, copy and share it manually.")).toBeInTheDocument();
     expect(dialog.getByDisplayValue(REPORT_URL)).toBeInTheDocument();
   });
 });

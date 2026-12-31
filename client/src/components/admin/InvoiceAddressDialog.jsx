@@ -75,7 +75,7 @@ export default function InvoiceAddressDialog({ invoice, onClose, onSaved }) {
         <DialogTitle>Edit invoice address</DialogTitle>
         <div className="text-ui-body text-ink-secondary">
           Invoice #{invoice.invoice_number} · {invoice.first_name} {invoice.last_name}. Changes the
-          address on this invoice and its receipt only — not the customer profile, amounts or
+          address on this invoice and its receipt only, not the customer profile, amounts or
           status. Nothing is sent; use Resend receipt if the customer needs a corrected copy.
         </div>
         {error && <ActionFeedback error>{error}</ActionFeedback>}

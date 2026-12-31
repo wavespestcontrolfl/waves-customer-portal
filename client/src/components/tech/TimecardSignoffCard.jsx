@@ -91,7 +91,7 @@ export default function TimecardSignoffCard() {
     const signedAs = weekly.tech_signature ? ` as "${weekly.tech_signature}"` : '';
     return (
       <div className="tf-card tf-signoff-done">
-        Last week signed{signedAs} — awaiting admin approval.
+        Last week signed{signedAs}, awaiting admin approval.
       </div>
     );
   }

@@ -28,6 +28,10 @@ describe('how a Waves promise ends', () => {
     expect(read({ action: 'move', due_at: '2026-12-30T10:30', customer_told: true })).toMatchObject({ due_at: '2026-12-30T15:30:00.000Z' });
   });
 
+  test('a move changes the date and never the wording', () => {
+    expect(() => read({ action: 'move', due_at: '2027-01-02T15:00:00.000Z', customer_told: true, description: 'Call them back' })).toThrow('Moving a promise changes only its date');
+  });
+
   test('a promised reschedule link is not moved: the worker that sends it leaves an edited one alone', () => {
     expect(() => read({ action: 'move', due_at: '2027-01-02T15:00:00.000Z', customer_told: true }, { party: 'waves', kind: 'send_reschedule_link' })).toThrow('A reschedule link is sent by itself and cannot be moved');
   });

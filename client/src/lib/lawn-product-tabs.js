@@ -3,10 +3,8 @@
 // The lawn sheet's products in sections, A to Z (owner 2026-12-30), and the tank a section's sprays share.
 import { surfactantRule } from '@surfactant-rules';
 import { normalizeApplicationMethod } from '@application-method';
-import { hasAmount, lawnProductGroup, productServiceLines } from './fast-complete-products';
+import { lawnProductGroup, productServiceLines } from './fast-complete-products';
 import { fieldName } from './field-names';
-import { MOST_LAWN_GALLONS, treatedSqftOf } from './lawn-sheet-rows';
-import { gallonsOf } from './lawn-weed-gallons';
 
 const HERBICIDES = new Set(['herbicide', 'pre-emergent', 'post-emergent']);
 export const PRODUCT_TABS = ['Dyes', 'Fertilizer', 'Fungicide', 'Herbicide', 'Insecticide', 'Micros', 'Soil'];
@@ -15,7 +13,7 @@ const idOf = (value) => String(value ?? '').toLowerCase();
 const onHandOf = (product) => (product.inventory_on_hand == null || product.inventory_on_hand === '' ? null : Number(product.inventory_on_hand));
 
 // What the boxes add. A dye or a soil wetting agent is an adjuvant too, never this: it has its own card.
-const isSurfactant = (product) => /surfactant$/i.test(String(product?.name || '').trim());
+export const isSurfactant = (product) => /surfactant$/i.test(String(product?.name || '').trim());
 
 // The catalog files these under "fertilizer", "adjuvant" and others, so their names say what they are.
 const NAMED_TABS = [
@@ -122,7 +120,7 @@ const USUAL_WATER = 2;
 const isSpread = (row) => normalizeApplicationMethod(row.method) === 'granular_broadcast';
 
 function waterOf(row) {
-  if (Number(row.plannedCarrierGalPer1000) > 0) return Number(row.plannedCarrierGalPer1000);
+  if (!row.carrierAssumed && Number(row.plannedCarrierGalPer1000) > 0) return Number(row.plannedCarrierGalPer1000);
   const sites = Array.isArray(row.product?.use_site_rates) ? row.product.use_site_rates : [];
   return Number(sites.find((site) => site?.serviceLines?.includes('lawn') && site.carrierGalPer1000 > 0)?.carrierGalPer1000) || null;
 }
@@ -130,72 +128,21 @@ function waterOf(row) {
 // What feeds or conditions the lawn goes in one tank, and a dye goes in with the weed killers.
 const TANKS = { Dyes: 'Herbicide', Micros: 'Fertilizer', Soil: 'Fertilizer' };
 
-/** Which tank a row goes in, spots apart from the whole lawn. Null for a granule. */
+/** Which tank a row goes in, spots apart from the whole lawn. Null for a granule. `tankId`: the one its sheet says. */
 export function tankKeyOf(row) {
+  if (row.tankId !== undefined) return row.tankId;
   if (isSpread(row)) return null;
   const tab = tabOf(row.product || row);
   return `${TANKS[tab] || tab}:${normalizeApplicationMethod(row.method) === 'spot_treatment' ? 'spots' : 'lawn'}`;
 }
 
-/** The rows with the square feet typed for a tank on every product in it, one added later too. Gallons picked or an amount entered stand. */
-export function withTankArea(rows) {
-  const typed = rows.filter((row) => tankKeyOf(row) && treatedSqftOf(row));
-  return rows.map((row) => {
-    if (row.treatedSqft || row.sprayedGallons || row.gallonsOther || row.amountEntered) return row;
-    const mate = typed.find((other) => tankKeyOf(other) === tankKeyOf(row));
-    return mate ? { ...row, treatedSqft: mate.treatedSqft } : row;
-  });
-}
-
 /**
  * The rows with one water rate for each tank, the most any of its products calls for: products sprayed together go down in the same
- * gallons, so each one's amount is its own rate per 1,000 sq ft in that water, never more than its rate.
+ * gallons, so each one's amount is its own rate per 1,000 sq ft in that water, never more than its rate. `waterKnown`: one of them has a
+ * water rate on file. Without one the usual water works out the amounts, and never an area.
  */
 export function inSharedWater(rows) {
   const water = new Map();
   for (const row of rows.filter(tankKeyOf)) water.set(tankKeyOf(row), Math.max(water.get(tankKeyOf(row)) || 0, waterOf(row) || 0));
-  return rows.map((row) => (tankKeyOf(row) ? { ...row, plannedCarrierGalPer1000: water.get(tankKeyOf(row)) || USUAL_WATER } : row));
-}
-
-const isSpot = (row) => normalizeApplicationMethod(row.method) === 'spot_treatment';
-
-/** An exact amount entered for a spray. Gallons picked for a whole lawn fill its amount in too, and are not one. */
-export const isExact = (row) => !!row.amountEntered && (isSpot(row) || !gallonsOf(row, MOST_LAWN_GALLONS));
-
-/** Whether a spray's own amount box is open: Other was tapped, an exact amount was entered, or it was cleared to enter another. */
-export const isByHand = (row) => !!row.gallonsOther || isExact(row) || (!!row.amountPicked && !hasAmount(row));
-
-const isMeasured = (row) => !!(gallonsOf(row, MOST_LAWN_GALLONS) || treatedSqftOf(row));
-const pickedIn = (rows, key) => rows.find((row) => tankKeyOf(row) === key && isMeasured(row));
-const sameRow = (rows, row) => rows.find((other) => other.productId === row.productId);
-
-// A row that moved to another tank: the amount its old gallons came to is gone, and gallons already picked there are its own now.
-function moved(row, was, rows) {
-  if (!was || !isMeasured(row) || tankKeyOf(was) === tankKeyOf(row)) return row;
-  const taken = !tankKeyOf(row) || pickedIn(rows.filter((other) => other !== row), tankKeyOf(row));
-  return { ...row, ...(isSpot(was) ? {} : { totalAmount: '', amountPicked: false, amountEntered: false }), ...(taken ? { sprayedGallons: '', gallonsOther: false, treatedSqft: '' } : {}) };
-}
-
-// Square feet typed on a product that leaves its tank stay with the products still in it.
-function keepTankArea(before, rows) {
-  const left = before.filter((row) => treatedSqftOf(row) && tankKeyOf(row) && tankKeyOf(sameRow(rows, row) || {}) !== tankKeyOf(row));
-  return left.reduce((kept, gone) => withTankArea([...kept, gone]).slice(0, -1), rows);
-}
-
-/**
- * The rows after a change, each tank still at the gallons picked for it: when the product they were picked on leaves the tank, or gets an
- * amount typed, the others in it keep them. A whole-lawn surfactant is worked out from its tank's, so it never holds any.
- */
-export function keepTankGallons(before, after) {
-  const rows = after.map((row) => moved(row, sameRow(before, row), after));
-  const left = before.filter((row) => gallonsOf(row, MOST_LAWN_GALLONS)).filter((row) => {
-    const now = sameRow(rows, row);
-    return !now || tankKeyOf(now) !== tankKeyOf(row) || now.amountEntered;
-  });
-  return left.reduce((kept, gone) => {
-    const key = tankKeyOf(gone);
-    if (!key || pickedIn(kept, key)) return kept;
-    const takes = (row) => tankKeyOf(row) === key && !row.amountEntered && !row.gallonsOther && (isSpot(row) || !isSurfactant(row.product));
-    return kept.map((row) => (takes(row) ? { ...row, sprayedGallons: gone.sprayedGallons, gallonsOther: gone.gallonsOther } : row));
-  }, keepTankArea(before, rows));
+  return rows.map((row) => (tankKeyOf(row) ? { ...row, plannedCarrierGalPer1000: water.get(tankKeyOf(row)) || USUAL_WATER, waterKnown: water.get(tankKeyOf(row)) > 0 } : row));
 }

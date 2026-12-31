@@ -30,8 +30,8 @@ test('nitrogen says so where North Port bans it, and no other month does', () =>
   expect(everyRow().filter(({ note }) => /North Port/.test(note || '')).map(({ at }) => at)).toEqual(['lawn Apr', 'lawn May']);
 });
 
-test('July is spots only, and a use for one grass names it', () => {
-  expect(visit('lawn', 'Jul').sections.map(({ title }) => title)).toEqual(['If found, per 1,000 sq ft']);
+test('July has a whole-lawn product and spots, and a use for one grass names it', () => {
+  expect(visit('lawn', 'Jul').sections.map(({ title }) => title)).toEqual(['Whole lawn, per 1,000 sq ft', 'If found, per 1,000 sq ft']);
   const rust = rows('lawn', 'Mar', 'If found').filter(({ note }) => note.startsWith('Rust'));
   expect(rust.map(({ name, note, value }) => [name, note, value])).toEqual([['Velista', 'Rust, zoysia', '0.3 to 0.5 oz'], ['Gravex 20 EW', 'Rust, zoysia', '1.2 fl oz']]);
 });

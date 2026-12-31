@@ -100,7 +100,7 @@ export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
           <Field label="WaveGuard"><Select value={tier} onChange={(event) => change("tier", event.target.value)}><option value="bronze">Bronze</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="platinum">Platinum</option></Select></Field>
         </div></fieldset>
         <Button className="w-full sm:w-auto" onClick={fetchMargins} loading={loading}>{loading ? "Calculating..." : "Calculate"}</Button>
-        {margins?.waveguardTierMismatch && <div role="status" className="waves-tint-warn rounded-md border px-3 py-2 text-14">{`Engine priced this bundle as ${margins.waveguardTier.toUpperCase()} (requested ${String(margins.waveguardTierRequested || tier).toUpperCase()}) — tier thresholds are out of line with the engine; margins below are ${margins.waveguardTier.toUpperCase()} margins.`}</div>}
+        {margins?.waveguardTierMismatch && <div role="status" className="text-14 text-alert-fg">{`Engine priced this bundle as ${margins.waveguardTier.toUpperCase()} (requested ${String(margins.waveguardTierRequested || tier).toUpperCase()}). Tier thresholds are out of line with the engine; margins below are ${margins.waveguardTier.toUpperCase()} margins.`}</div>}
         {margins?.error && <ActionFeedback error>{margins.error}</ActionFeedback>}
       </CardBody>
     </Card>

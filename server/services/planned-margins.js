@@ -1,0 +1,239 @@
+/**
+ * Pricing > Margins, one row a service: what a visit SHOULD keep (goals only) beside what the visits MADE. Read-only.
+ *
+ * Should is the live quote price of the sample home, the target minutes, the planned drive, the pricing labor rate and the planned
+ * amount of each product at today's catalog price. Nothing in plannedServices comes from a visit: no logged minute, drive, product or
+ * bill. A price match, a price change or a product swapped in the program moves it. Before office costs, as on the rest of the screen.
+ *
+ * Lawn follows a swap in the program by itself. Pest, mosquito, roach, flea and rodent bait read the amounts stored for one visit
+ * (service_product_usage), because their protocol cards give a strength and not how much a visit uses. protocol-list-watch.js raises
+ * a staff alert when a card and its list name different products.
+ */
+const { addETDays, etDateString } = require('../utils/datetime-et');
+const pricingEngine = require('./pricing-engine');
+const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-offer');
+const jobCosting = require('./job-costing');
+const { resolveConfiguredLaborRate } = require('./labor-rate');
+const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
+const { PLANNED_DRIVE_MINUTES, quotedProducts } = require('./planned-costs');
+const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
+const { readUsageRows } = require('./tech-scorecard-siteone-use');
+const { SNAPSHOT_PROGRAM_LB_PER_1000 } = require('./tree-shrub-completion-defaults');
+const treeShrubYear = require('../../shared/tree-shrub-year.json');
+
+// The home every row is for (owner 2026-12-30). It has no trees or palms: how many a usual home has is not on file.
+const HOME = Object.freeze({ home: 2150, lot: 12000, lawn: 8545, beds: 1400 });
+const ENGINE_HOME = Object.freeze({
+  propertyType: 'single_family', stories: 1, homeSqFt: HOME.home, lotSqFt: HOME.lot, lawnSqFt: HOME.lawn, measuredTurfSf: HOME.lawn, bedArea: HOME.beds,
+});
+const SIZING = Object.freeze({ homeSqFt: HOME.home, groundSqFt: HOME.home, turfSqFt: HOME.lawn, bedSqFt: HOME.beds });
+
+// One lawn visit's spot spray (owner 2026-12-28): 0.22 oz of Celsius in 2 gallons with surfactant at 0.25%, or 0.22 oz of Arena.
+const CELSIUS = [['Celsius WG', 0.22, 'oz'], ['LESCO 90/10 Nonionic Surfactant', 0.64, 'fl_oz']];
+const ARENA = [['Arena 50 WDG', 0.22, 'oz']];
+const ARENA_MONTHS = [4, 6, 8, 10]; // Celsius in every other month
+const spotSpray = (month) => (ARENA_MONTHS.includes(month) ? ARENA : CELSIUS);
+const SNAPSHOT = 'Snapshot 2.5TG';
+const CARTRIDGE = 'Trelona Compressed Termite Bait Cartridges';
+
+const lawnQuote = (visits, tier) => ({ lawnFreq: visits, services: { lawn: { track: 'st_augustine', tier, lawnFreq: visits } } });
+
+/**
+ * The rows, in the order of the screen. `booked` is the service's name on a visit: it picks the target minutes and the visits of Made.
+ * `list` names its stored amounts and `area` the part of the home they are for. `trips` are the visits one price pays for: every figure is a visit's share of it, as Made is.
+ */
+const SERVICES = [
+  { key: 'pest_quarterly', name: 'Quarterly pest', booked: 'Quarterly Pest Control Service', services: { pest: { frequency: 'quarterly' } }, list: 'Quarterly Pest Control', area: 'home' },
+  { key: 'pest_bimonthly', name: 'Every other month pest', booked: 'Bi-Monthly Pest Control Service', services: { pest: { frequency: 'bimonthly' } }, list: 'Bi-Monthly Pest Control', area: 'home' },
+  { key: 'pest_monthly', name: 'Monthly pest', booked: 'Monthly Pest Control Service', services: { pest: { frequency: 'monthly' } }, list: 'Monthly Pest Control', area: 'home' },
+  { key: 'lawn_12', name: '12-visit lawn', booked: 'Monthly Lawn Care Service', ...lawnQuote(12, 'premium') },
+  { key: 'lawn_9', name: '9-visit lawn', booked: 'Every 6 Weeks Lawn Care Service', ...lawnQuote(9, 'enhanced') },
+  { key: 'tree_shrub', name: 'Tree and shrub, 6 visits', booked: 'Bi-Monthly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true } }, products: treeShrubProducts },
+  { key: 'mosquito', name: 'Monthly mosquito', booked: 'Monthly Mosquito Control Service', services: { mosquito: { tier: 'monthly12' } }, list: 'Mosquito Treatment - Monthly Plan', area: 'lot' },
+  { key: 'rodent_bait', name: 'Rodent bait stations', booked: 'Quarterly Rodent Bait Station Service', services: { rodentBait: {} }, list: 'Rodent Bait', area: 'home' },
+  { key: 'termite_bait', name: 'Termite bait stations, yearly', booked: 'Annual Termite Active Bait Station Service', services: { termiteBait: NEW_TERMITE_BAIT_OFFER }, products: termiteBaitProducts },
+  { key: 'cockroach', name: 'Cockroach, 2 visits', booked: 'Cockroach Treatment Service', services: { germanRoach: {} }, list: 'Cockroach Treatment', area: 'home', trips: 2 },
+  { key: 'flea', name: 'Flea, 2 visits', booked: 'Flea Control Service', services: { flea: {} }, list: 'Flea Treatment', area: 'home', trips: 2 },
+  { key: 'wdo', name: 'WDO inspection', booked: 'WDO Inspection Service', services: { wdo: {} }, products: () => [] },
+];
+
+/** Services with a fact only the owner has. Each says which one, never a guess. */
+const WAITING = [
+  ['one_time_pest', 'One-time pest', 'No product list'],
+  ['bee_wasp', 'Bee and wasp', 'No product list'],
+  ['rodent_trapping', 'Rodent trapping', 'No number of trap checks'],
+  ['bed_bug', 'Bed bug', 'No target minutes'],
+  ['trenching', 'Trenching', 'No target minutes'],
+  ['bora_care', 'Bora-Care', 'No target minutes'],
+  ['exclusion', 'Exclusion', 'No typical job size'],
+  ['palm_injection', 'Palm injection', 'No typical number of palms'],
+  ['termite_foam', 'Termite foam', 'No target minutes'],
+].map(([key, name, waiting]) => ({ key, name, waiting }));
+
+const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item), 0);
+const round = (value, places = 2) => Math.round(value * 10 ** places) / 10 ** places;
+
+/** The package price goes first: a price match moves it, and can leave an older stored cost per ounce behind. */
+const todaysCost = (row, areaSqFt) => {
+  const line = costLineWithBlockWeight({ ...row, cost_per_unit: null }, areaSqFt);
+  return line.source ? line : costLineWithBlockWeight(row, areaSqFt);
+};
+
+/** One planned product for a visit. `cost` is null when the catalog cannot price that amount. */
+function priced(row, areaSqFt = 0, times = 1) {
+  const { cost, source, usageAmount } = todaysCost(row, areaSqFt);
+  return { id: row.product_id, name: row.product_name, amount: usageAmount && round(usageAmount * times, 4), unit: row.usage_unit, cost: source ? cost * times : null };
+}
+
+/** Amounts the program sets outside the stored lists, priced as a stored amount is. */
+const named = (catalog, amounts) => amounts.map(([name, amount, unit]) => {
+  const { id, ...product } = catalog.get(name) || {};
+  return priced({ ...product, product_id: id, product_name: name, usage_amount: amount, usage_unit: unit });
+});
+
+/** Bait counted in blocks is for one station; an amount in grams is for the house (its note says so). */
+const timesOf = (row, trips, stations = 1) => (usageOncePerPackage(row) ? 1 / trips : 1) * (/^blocks?$/.test(row.usage_unit || '') ? stations : 1);
+
+function listedProducts({ list, area, trips = 1 }, { usage, line }) {
+  return usage.filter((row) => row.service_type === list).map((row) => priced(row, HOME[area], timesOf(row, trips, line.stations)));
+}
+
+/** The year's Snapshot rounds spread over its visits. Palm food is left out with the palms. */
+function treeShrubProducts({ catalog }) {
+  const visits = Object.values(treeShrubYear['6 a year']);
+  const rounds = visits.filter((due) => due.includes('snapshot')).length;
+  return named(catalog, [[SNAPSHOT, (rounds / visits.length) * SNAPSHOT_PROGRAM_LB_PER_1000 * (HOME.beds / 1000), 'lb']]);
+}
+
+/** The cartridges the price itself plans to replace in a year, spread over its visits. */
+function termiteBaitProducts({ catalog, line }) {
+  const { cartridgesPerStation, cartridgeReplacementRate } = line.costs;
+  return named(catalog, [[CARTRIDGE, (line.stations * cartridgesPerStation * cartridgeReplacementRate) / line.visitsPerYear, 'each']]).map((product) => ({ ...product, unit: 'cartridges' }));
+}
+
+/** A year of lawn visits: the 15th of each month, or a week into each of the nine rounds. */
+function lawnVisits(count, year, serviceType) {
+  const rounds = count === ROUNDS_PER_YEAR;
+  return Array.from({ length: count }, (_, i) => {
+    const day = rounds ? etDateString(addETDays(new Date(`${roundStart(year, i + 1)}T17:00:00Z`), 7)) : `${year}-${String(i + 1).padStart(2, '0')}-15`;
+    return { month: Number(day.slice(5, 7)), service_type: serviceType, scheduled_date: day, recurring_pattern: rounds ? LAWN_ROUNDS_9 : 'monthly' };
+  });
+}
+
+const minutesOf = (visit) => jobCosting.standardLaborMinutesFor({ ...visit, property_sizing: SIZING });
+
+/** The month's spot spray as one product: the surfactant is in its cost. */
+function spotOf(catalog, month) {
+  const [spot, ...mixedIn] = named(catalog, spotSpray(month));
+  return mixedIn.find(({ cost }) => cost == null) || { id: spot.id, name: spot.name, cost: spot.cost == null ? null : spot.cost + sum(mixedIn, ({ cost }) => cost) };
+}
+
+/** The lawn plan visit by visit, each with its own products and minutes. */
+async function lawnYear(service, { db, catalog, year }) {
+  const booked = lawnVisits(service.lawnFreq, year, service.booked);
+  const program = await quotedProducts(db, { key: 'lawn', booked, visitsPerYear: service.lawnFreq, sizes: HOME });
+  if (!program) return null;
+  const thousands = HOME.lawn / 1000;
+  return booked.map((visit, i) => ({
+    month: visit.month,
+    minutes: minutesOf(visit),
+    products: [...program.months[i].products.map(({ id, name, cost }) => ({ id, name, cost: cost == null ? null : cost * thousands })), spotOf(catalog, visit.month)],
+  }));
+}
+
+const minutesOfTrips = ({ booked, trips = 1 }) => Array.from({ length: trips }, (_, i) => minutesOf({ service_type: booked, followup_included: i > 0 }));
+
+/** The price of one row in the live engine: a visit of a plan, or the whole job. */
+function quoted({ services, lawnFreq }) {
+  const line = pricingEngine.generateEstimate({ ...ENGINE_HOME, services, ...(lawnFreq && { lawnFreq }) }).lineItems?.[0];
+  return { line, price: Number(line?.perVisit ?? line?.perApp ?? line?.price ?? line?.total) };
+}
+
+const basis = ({ price, minutes, products }, rate) => {
+  const [labor, drive] = [minutes, PLANNED_DRIVE_MINUTES].map((spent) => (spent / 60) * rate);
+  const kept = price - labor - drive - products;
+  return { price: round(price), minutes: round(minutes, 1), labor: round(labor), driveMinutes: PLANNED_DRIVE_MINUTES, drive: round(drive), products: round(products), kept: round(kept), marginPct: round((kept / price) * 100) };
+};
+
+/** What keeps a row from having a figure, or null. An unknown is never counted as $0. */
+function missingFrom({ minutes, products }) {
+  if (minutes.some((value) => value == null)) return 'No target minutes';
+  const unpriced = products.find(({ cost }) => cost == null);
+  return unpriced ? `No price for ${unpriced.name}` : null;
+}
+
+async function plannedLawn(service, price, context) {
+  const year = await lawnYear(service, context);
+  if (!year) return { waiting: 'No lawn program' };
+  const waiting = missingFrom({ minutes: year.map(({ minutes }) => minutes), products: year.flatMap(({ products }) => products) });
+  if (waiting) return { waiting };
+  const cost = ({ products }) => sum(products, (product) => product.cost);
+  return {
+    should: basis({ price, minutes: sum(year, ({ minutes }) => minutes) / year.length, products: sum(year, cost) / year.length }, context.rate),
+    months: year.map((visit) => ({ month: visit.month, items: visit.products, ...basis({ price, minutes: visit.minutes, products: cost(visit) }, context.rate) })),
+  };
+}
+
+function plannedJob(service, { line, price }, context) {
+  const items = service.list ? listedProducts(service, { ...context, line }) : service.products({ ...context, line });
+  if (service.list && !items.length) return { waiting: 'No product list' };
+  const minutes = minutesOfTrips(service);
+  const waiting = missingFrom({ minutes, products: items });
+  if (waiting) return { waiting };
+  const { trips = 1 } = service;
+  return { items, trips, should: basis({ price: price / trips, minutes: sum(minutes, (value) => value) / trips, products: sum(items, ({ cost }) => cost) }, context.rate) };
+}
+
+async function plannedService(service, context) {
+  const quote = quoted(service);
+  const row = { key: service.key, name: service.name, booked: service.booked };
+  if (!(quote.price > 0)) return { ...row, waiting: 'No price' };
+  return { ...row, ...(service.lawnFreq ? await plannedLawn(service, quote.price, context) : plannedJob(service, quote, context)) };
+}
+
+async function readPlanned(db, now) {
+  const products = [SNAPSHOT, CARTRIDGE, ...[...CELSIUS, ...ARENA].map(([name]) => name)];
+  const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
+  const context = {
+    db,
+    year: Number(etDateString(now).slice(0, 4)),
+    rate: await resolveConfiguredLaborRate(db, { preferPricingConfig: true }),
+    usage: await readUsageRows(db),
+    catalog: new Map(rows.map((row) => [row.name, row])),
+  };
+  const planned = [];
+  for (const service of SERVICES) planned.push(await plannedService(service, context));
+  await useDisplayNames(db, planned);
+  return [...planned, ...WAITING];
+}
+
+/** The short name staff gave a product, where it has one. */
+async function useDisplayNames(db, planned) {
+  const items = planned.flatMap((row) => [...(row.items || []), ...(row.months || []).flatMap((month) => month.items)]);
+  const rows = await db('products_catalog').whereIn('id', [...new Set(items.map(({ id }) => id))]).whereNotNull('display_name').select('id', 'display_name');
+  const names = new Map(rows.map((row) => [row.id, row.display_name]));
+  for (const item of items) item.name = names.get(item.id) || item.name;
+}
+
+/** The goal of every service, in the order of the screen. It never reads a visit. */
+async function plannedServices(db, { now = new Date() } = {}) {
+  // A goal at yesterday's price is no goal: without the live prices the screen says that it did not load.
+  if (pricingEngine.needsSync() && !(await pricingEngine.syncConstantsFromDB(db))) throw new Error('The live prices could not be read');
+  return db.transaction((trx) => readPlanned(trx, now), { isolationLevel: 'repeatable read', readOnly: true });
+}
+
+/** What the average visit made, those billed $0 included, at the buyer's rate as in the rest of the screen (real-margins.js `byName`). */
+function madeOf(own) {
+  if (!own) return null;
+  const { visits, unbilled, noProducts, noTime, billed, products, other, onJobMinutes, driveMinutes, buyer } = own;
+  const each = (total) => round(total / visits);
+  return {
+    visits, unbilled, noProducts, noTime, price: each(billed), minutes: each(onJobMinutes), labor: each(buyer.labor), driveMinutes: each(driveMinutes), drive: each(buyer.drive),
+    products: each(products), other: each(other), kept: each(buyer.kept), marginPct: billed > 0 ? round((buyer.kept / billed) * 100) : null,
+  };
+}
+
+/** The services list of the screen: each goal beside its own visits. */
+const besideMade = (planned, byName) => planned.map(({ booked, ...service }) => ({ ...service, made: madeOf(byName[booked]) }));
+
+module.exports = { besideMade, plannedServices, spotSpray };

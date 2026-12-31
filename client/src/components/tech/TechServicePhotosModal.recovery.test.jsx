@@ -89,7 +89,7 @@ it('retries the same failed photo with its original caption and type, and protec
   release();
   await screen.findByText('Example upload failed.');
   fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }));
-  await screen.findByText(/Photo saved — it will attach/);
+  await screen.findByText(/Photo saved. It will attach/);
   await waitFor(() => expect(writes).toHaveLength(2));
   for (const body of writes) {
     expect(body.get('photo').name).toBe('example.png');
@@ -209,7 +209,7 @@ it('keeps successful upload feedback when its photo-list refresh fails', async (
   await screen.findByText('No photos yet.');
   fireEvent.change(screen.getByLabelText('Choose service photo'), { target: { files: [new File(['example'], 'example.png', { type: 'image/png' })] } });
   await screen.findByText('Refresh unavailable.');
-  expect(screen.getByText(/Photo saved — it will attach/)).toBeInTheDocument();
+  expect(screen.getByText(/Photo saved. It will attach/)).toBeInTheDocument();
   expect(screen.queryByText('No photos yet.')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: /Close|×/ })).toBeEnabled();
 });

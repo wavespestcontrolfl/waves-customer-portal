@@ -24,6 +24,8 @@ const MAX_DAYS_AHEAD = 60;
 const FIRST_START_HOUR = 7;
 const LAST_START_HOUR = 19;
 const MIN_QUOTE_WORDS = 2;
+// "Okay." is often the customer's whole answer (owner 2026-12-30).
+const ONE_WORD_YES = new Set(['okay', 'ok', 'yes', 'yeah', 'yep', 'sure']);
 const LOOSE_TIMES = new Set(['morning', 'afternoon', 'any']);
 
 const nullable = (type, extra = {}) => ({ type: [type, 'null'], ...extra });
@@ -102,9 +104,9 @@ const words = (text) => String(text || '').toLowerCase().replace(/[’']/g, '').
 
 // The words were really said: the quote is in the transcript, ignoring case and
 // punctuation. It does not judge what the words mean.
-function wasSaid(quote, transcript) {
+function wasSaid(quote, transcript, minWords = MIN_QUOTE_WORDS) {
   const said = words(quote);
-  return said.split(' ').length >= MIN_QUOTE_WORDS && ` ${words(transcript)} `.includes(` ${said} `);
+  return said.split(' ').length >= minWords && ` ${words(transcript)} `.includes(` ${said} `);
 }
 
 const refuse = (reason) => ({ action: 'person', reason });
@@ -128,7 +130,8 @@ function newDayProblem(answer, now) {
 
 function quoteProblem(answer, transcript) {
   if (!wasSaid(answer.staff_quote, transcript)) return 'staff_words_not_found';
-  if (!wasSaid(answer.caller_quote, transcript)) return 'caller_words_not_found';
+  const callerWords = ONE_WORD_YES.has(words(answer.caller_quote)) ? 1 : MIN_QUOTE_WORDS;
+  if (!wasSaid(answer.caller_quote, transcript, callerWords)) return 'caller_words_not_found';
   return wasSaid(answer.day_quote, transcript) ? null : 'day_words_not_found';
 }
 

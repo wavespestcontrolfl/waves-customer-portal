@@ -817,9 +817,9 @@ describe('matchesPrepayTarget', () => {
 describe('submitFailureNotice', () => {
   it('a phone-agent conflict gets its own toast, never the recurring-program one (codex #5183 r1 P2)', () => {
     expect(submitFailureNotice({ firstError: { callBooking: true, label: 'Quarterly', message: 'x' }, created: 0, total: 1 }))
-      .toEqual({ toastText: 'The phone agent already booked this visit — review it below.', alertText: null });
+      .toEqual({ toastText: 'The phone agent already booked this visit. Review it below.', alertText: null });
     expect(submitFailureNotice({ firstError: { callBooking: true, label: 'Quarterly', message: 'x' }, created: 1, total: 2 }).toastText)
-      .toBe('1 of 2 appointment series saved. The phone agent already booked the rest — review it below.');
+      .toBe('1 of 2 appointment series saved. The phone agent already booked the rest. Review it below.');
   });
   it('reads as a toast for a duplicate-program conflict, review-only wording with nothing yet created', () => {
     expect(submitFailureNotice({ firstError: { duplicate: true, label: 'Quarterly', message: 'x' }, created: 0, total: 2 }))
@@ -861,7 +861,7 @@ describe('assertManualPrepayMintEligible', () => {
 
   it('throws when the re-priced total drifted from what the operator approved on screen', () => {
     expect(() => assertManualPrepayMintEligible({ fresh: { eligible: true, prepayTotal: 520 }, manualPrepay: { prepayTotal: 500 } }))
-      .toThrow('the price changed while booking — you approved $500.00 but the committed visit prices at $520.00, so nothing was invoiced');
+      .toThrow('the price changed while booking: you approved $500.00 but the committed visit prices at $520.00, so nothing was invoiced');
   });
 
   it('does not throw when eligible and the total is unchanged (cent-rounding tolerant)', () => {
@@ -876,7 +876,7 @@ describe('classifyManualPrepayMintOutcome', () => {
       fresh: { prepayTotal: 500 },
     });
     expect(outcome).toEqual({
-      notice: 'Annual prepay invoice INV-9 for $500.00 was settled by account credit — nothing was sent to the customer.',
+      notice: 'Annual prepay invoice INV-9 for $500.00 was settled by account credit. Nothing was sent to the customer.',
       warnings: ['note'],
       blockingAlert: null,
     });
@@ -896,7 +896,7 @@ describe('classifyManualPrepayMintOutcome', () => {
       fresh: { prepayTotal: 300 },
     });
     expect(outcome).toEqual({
-      notice: 'Annual prepay invoice INV-10 for $300.00 was settled — nothing is due, so nothing was sent to the customer.',
+      notice: 'Annual prepay invoice INV-10 for $300.00 was settled. Nothing is due, so nothing was sent to the customer.',
       warnings: [],
       blockingAlert: null,
     });
@@ -910,7 +910,7 @@ describe('classifyManualPrepayMintOutcome', () => {
       minted: { invoice: { invoice_number: 'INV-11' }, settledByDepositCredit: true, delivery: null },
       fresh: { prepayTotal: 300 },
     });
-    expect(outcome.notice).toContain('was settled — nothing is due');
+    expect(outcome.notice).toContain('was settled. Nothing is due');
     expect(outcome.blockingAlert).toBeNull();
   });
 
@@ -933,12 +933,12 @@ describe('classifyManualPrepayMintOutcome', () => {
 describe('composeAppointmentSuccessToast', () => {
   it('names the estimate acceptance and a single appointment, invoice-with-report copy', () => {
     expect(composeAppointmentSuccessToast({ resultsCount: 1, createdCount: 0, estimateAccepted: true, prepayNotice: '' }))
-      .toBe('Estimate marked accepted. Appointment created — invoice will send with service report');
+      .toBe('Estimate marked accepted. Appointment created. Invoice will send with service report');
   });
 
   it('pluralizes for a split save and falls back to createdCount when nothing posted this attempt', () => {
     expect(composeAppointmentSuccessToast({ resultsCount: 0, createdCount: 2, estimateAccepted: false, prepayNotice: '' }))
-      .toBe('2 appointment series created — invoices will send with each service report');
+      .toBe('2 appointment series created. Invoices will send with each service report');
   });
 
   it('drops the per-visit invoicing copy when a prepay notice is present', () => {
@@ -953,11 +953,11 @@ describe('composeAppointmentSuccessToast', () => {
 
   it('re-service fold: with some created and some folded, today\'s text counts only the created ones and the fold is added', () => {
     expect(composeAppointmentSuccessToast({ resultsCount: 2, createdCount: 0, estimateAccepted: false, prepayNotice: '', foldedCount: 1 }))
-      .toBe('Appointment created — invoice will send with service report A plan visit moved up instead of a re-service.');
+      .toBe('Appointment created. Invoice will send with service report A plan visit moved up instead of a re-service.');
     expect(composeAppointmentSuccessToast({ resultsCount: 3, createdCount: 0, estimateAccepted: false, prepayNotice: '', foldedCount: 2 }))
-      .toBe('Appointment created — invoice will send with service report 2 plan visits moved up instead of a re-service.');
+      .toBe('Appointment created. Invoice will send with service report 2 plan visits moved up instead of a re-service.');
     expect(composeAppointmentSuccessToast({ resultsCount: 3, createdCount: 0, estimateAccepted: false, prepayNotice: '', foldedCount: 1 }))
-      .toBe('2 appointment series created — invoices will send with each service report A plan visit moved up instead of a re-service.');
+      .toBe('2 appointment series created. Invoices will send with each service report A plan visit moved up instead of a re-service.');
   });
 });
 
