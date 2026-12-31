@@ -1,6 +1,6 @@
 'use strict';
 
-const { editable, withChanges, sameRecord } = require('../services/intelligence-bar/card-edits');
+const { editable, withChanges, nowAsks, sameRecord } = require('../services/intelligence-bar/card-edits');
 const ActionRegistry = require('../services/intelligence-bar/action-registry');
 
 const ID = '11111111-1111-4111-8111-111111111111';
@@ -76,6 +76,13 @@ test('a title that moved to another document is not the same record', () => {
   const pin = (id) => ({ plain: { document_id: id } });
   expect(sameRecord('draft_staff_document', pin('a'), pin('a'))).toBe(true);
   expect(sameRecord('draft_staff_document', pin('a'), pin('b'))).toBe(false);
-  expect(sameRecord('draft_staff_document', {}, {})).toBe(false);
+  expect(sameRecord('draft_staff_document', pin('a'), {})).toBe(false);
+  expect(sameRecord('charge_saved_card', pin('a'), pin('b'))).toBe(true);
   expect(sameRecord('send_sms', {}, {})).toBe(true);
+});
+
+test('what the chat asked for takes the change too, in the chat\'s own words for who it is about', () => {
+  expect(nowAsks('send_sms', { asked: { customer_name: 'Test', message: 'Hello' } }, { message: 'Hi' }, CARDS.send_sms)).toEqual({ customer_name: 'Test', message: 'Hi' });
+  expect(nowAsks('send_sms', { asked: { customer_name: 'Test', message: 'Hello' }, edited: { customer_name: 'Test', message: 'Hey' } }, { message: 'Hi' }, CARDS.send_sms).message).toBe('Hi');
+  expect(nowAsks('send_sms', {}, { message: 'Hi' }, CARDS.send_sms)).toEqual({ message: 'Hi' });
 });

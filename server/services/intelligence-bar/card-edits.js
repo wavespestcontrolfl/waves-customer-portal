@@ -37,11 +37,13 @@ const KINDS = {
 
 const at = (input, key) => key.split('.').reduce((value, part) => value?.[part], input);
 
+const kindOf = (tool) => (Object.hasOwn(KINDS, tool) ? KINDS[tool] : null);
+const fieldsOf = (tool, input) => kindOf(tool)?.fields(input).map((field) => ({ ...field, value: at(input, field.key) ?? '' })) || [];
+
 /** The fields of this card he can change, each with its value now. */
 function editable(tool, input) {
-  const kind = Object.hasOwn(KINDS, tool) ? KINDS[tool] : null;
-  if (!kind || !input || (kind.target && !kind.target.some((key) => has(input[key])))) return [];
-  return kind.fields(input).map((field) => ({ ...field, value: at(input, field.key) ?? '' }));
+  const target = kindOf(tool)?.target;
+  return input && (!target || target.some((key) => has(input[key]))) ? fieldsOf(tool, input) : [];
 }
 
 // Each new value as the tool takes it, or undefined when it does not fit its field.
@@ -61,8 +63,8 @@ const TAKES = {
 TAKES.text = TAKES.line;
 
 /** The card's input with his changes in it, or what is wrong with them. The input itself is not touched. */
-function withChanges(tool, input, changes) {
-  const fields = new Map(editable(tool, input).map((field) => [field.key, field]));
+function withChanges(tool, input, changes, from = editable) {
+  const fields = new Map(from(tool, input).map((field) => [field.key, field]));
   const keys = changes && typeof changes === 'object' && !Array.isArray(changes) ? Object.keys(changes) : [];
   if (!keys.length || keys.some((key) => !fields.has(key))) return { error: 'That cannot be changed on this card.', code: 'not_editable' };
   const next = structuredClone(input);
@@ -80,15 +82,15 @@ function withChanges(tool, input, changes) {
 }
 
 /** What the request asks for after his change: the same change put into the chat's own input, so a repeat of it is known
- * (claude-changes.js). A chat that named the record only by words has no fields to change: then it is the card's `input`. */
+ * (claude-changes.js). A chat can have named the record by words: the card found it, so here that is no reason to refuse. */
 function nowAsks(tool, request, changes, input) {
-  return withChanges(tool, request.edited || request.asked || {}, changes).input || input;
+  return withChanges(tool, request.edited || request.asked || {}, changes, fieldsOf).input || input;
 }
 
-/** Whether the card made from an edit is about the record the first one was: a title can have moved to another document. */
+/** Whether a card made again is about the record the first one was: a title can have moved to another document. */
 function sameRecord(tool, before, after) {
-  const { record } = KINDS[tool];
-  return !record || Boolean(before?.plain?.[record] && before.plain[record] === after?.plain?.[record]);
+  const id = before?.plain?.[kindOf(tool)?.record];
+  return !id || id === after?.plain?.[kindOf(tool).record];
 }
 
 module.exports = { editable, withChanges, nowAsks, sameRecord };

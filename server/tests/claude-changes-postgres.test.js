@@ -190,6 +190,25 @@ suite('a change Claude asks for', () => {
       expect(await waiting()).toHaveLength(2);
     });
 
+    test('a card cannot be edited into one that already waits', async () => {
+      await use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: 'unresponsive' }, why: 'No answer' });
+      const items = await waiting();
+      expect(items).toHaveLength(2);
+      const first = items.find(({ edit: [field] }) => field.value === 'duplicate');
+      expect(await edit(first.id, { new_status: 'unresponsive' })).toMatchObject({ status: 409, body: { code: 'already_waiting' } });
+      expect((await waiting()).map(({ id }) => id).sort()).toEqual(items.map(({ id }) => id).sort());
+      // Turned at the same moment into one and the same thing, one stays as it was.
+      const answers = await Promise.all(items.map(({ id }) => edit(id, { new_status: 'disqualified' })));
+      expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+      expect((await waiting()).filter(({ edit: [field] }) => field.value === 'disqualified')).toHaveLength(1);
+    });
+
+    test('a card another screen already changed opens with that screen\'s words', async () => {
+      const [item] = await waiting();
+      await edit(item.id, { new_status: 'unresponsive' });
+      expect((await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id })).body).toMatchObject({ replayed: true, edit: [expect.objectContaining({ value: 'unresponsive' })] });
+    });
+
     test('a refused edit leaves the card as it was, and the key cannot edit', async () => {
       const [item] = await waiting();
       for (const changes of [{ lead_id: crypto.randomUUID() }, { new_status: 'unresponsive', lead_id: lead }, { new_status: 'handled' }]) {
@@ -873,6 +892,8 @@ suite('a change Claude asks for', () => {
         await db('document_template_versions').insert({ template_id: second, version_number: 1, title, body, staff_metadata: JSON.stringify(metadata) });
         expect(await edit(card.id, 'Truck care is 5%.')).toMatchObject({ status: 409, body: { code: 'other_record' } });
         expect((await waiting()).map(({ id }) => id)).toEqual([card.id]);
+        await db('ib_pending_actions').where({ id: card.id }).update({ expires_at: new Date(Date.now() - 1000) });
+        expect(await send('POST', `${IB}/show-again`, staff(), { pending_action_id: card.id })).toMatchObject({ status: 409, body: { code: 'other_record' } });
       } finally {
         await db('document_template_versions').where({ template_id: second }).del();
         await db('document_templates').where({ id: second }).del();

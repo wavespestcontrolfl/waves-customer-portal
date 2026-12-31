@@ -2934,6 +2934,15 @@ function platformInputRefusal(req, row, input) {
   return ActionRegistry.validateInput(row.tool_name, input, { role: req.techRole, context: row.context || null, fullAccess: ibFullAccess(req) });
 }
 
+// Why the card just made cannot take the first one's place, or null. An edit that can is written on its request.
+async function madeAgainRefusal(row, made, { actor, trx, changed }) {
+  if (!CardEdits.sameRecord(row.tool_name, row.contract, made.contract)) return { error: 'The card no longer matches its record. Nothing was changed.', code: 'other_record' };
+  if (!changed) return null;
+  if (await PendingActions.alsoWaiting(made.id, actor, trx)) return { error: 'Another card already waits for this same thing.', code: 'already_waiting' };
+  await trx('ib_tasks').where({ id: row.task_id }).update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ edited: changed.edited })]) });
+  return null;
+}
+
 // Retires the expired card and stores its fresh proposal in ONE transaction:
 // a refusal or an error on the way rolls the retirement back, so the card
 // stays expired and a retry can succeed. The proposal is prepared from `row`
@@ -2956,11 +2965,11 @@ async function showCardAgain(req, row, spoken = null, changed = null) {
         answer = cardRefusal(stored, { error: 'This action could not be shown again.' });
         throw rollback;
       }
-      if (changed && !CardEdits.sameRecord(row.tool_name, row.contract, stored.clientPayload.contract)) {
-        answer = { status: 409, body: { error: 'The card no longer matches its record. Nothing was changed.', code: 'other_record' } };
+      const refused = await madeAgainRefusal(row, stored.clientPayload, { actor, trx, changed });
+      if (refused) {
+        answer = { status: 409, body: refused };
         throw rollback;
       }
-      if (changed) await trx('ib_tasks').where({ id: row.task_id }).update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ edited: changed.edited })]) });
       answer = { status: 200, body: { success: true, pendingAction: stored.clientPayload } };
     });
   } catch (err) {
@@ -5952,6 +5961,14 @@ router.post('/choose-product', async (req, res, next) => {
   }
 });
 
+// What goes with a card of one of Claude's requests made again: its time, which can differ from the list's, and what he can
+// change on it, read from that card, because another screen may have made it.
+async function besideCard(card, task, actorId) {
+  if (!card) return null;
+  const row = await PendingActions.getPendingRow(card.id, actorId);
+  return { by: VoiceWaiting.deadline(card.contract?.plain, task.request), edit: CardEdits.editable(row.tool_name, row.params) };
+}
+
 // Show again (owner 2026-10-07): stock cards, and since 2026-12-21 the card of
 // any spoken request until 9 PM Eastern that day (voice-waiting.js). An adjust_stock card or
 // its product picker that expired before the operator confirmed or cancelled
@@ -5971,9 +5988,7 @@ router.post('/show-again', async (req, res, next) => {
     const invalid = platformInputRefusal(req, row, shownAgainInput(row, spoken));
     if (invalid) return res.status(409).json({ error: invalid.error || 'This action cannot be shown again.', code: invalid.code });
     const shown = await showCardAgain(req, row, spoken);
-    // The new card can name another time than the list did.
-    const by = VoiceWaiting.fromClaude(spoken) && shown.body.pendingAction ? { by: VoiceWaiting.deadline(shown.body.pendingAction.contract?.plain, spoken.request) } : {};
-    return res.status(shown.status).json({ ...shown.body, ...by });
+    return res.status(shown.status).json({ ...shown.body, ...(VoiceWaiting.fromClaude(spoken) && await besideCard(shown.body.pendingAction, spoken, getAdminActorId(req))) });
   } catch (err) {
     logger.error(`[intelligence-bar] show-again failed (code=${err.code || 'unknown'})`);
     return next(err);
@@ -6028,8 +6043,7 @@ router.post('/waiting/edit', async (req, res, next) => {
     const shown = await showCardAgain(req, row, task, { input: changed.input, edited });
     // Another screen made its own new card from this one: that card does not have his change.
     if (shown.body.replayed) return res.status(409).json({ error: 'This card was opened on another screen. Open it again.', code: 'opened_elsewhere' });
-    const card = shown.body.pendingAction;
-    return res.status(shown.status).json({ ...shown.body, ...(card && { edit: CardEdits.editable(row.tool_name, changed.input), by: VoiceWaiting.deadline(card.contract?.plain, task.request) }) });
+    return res.status(shown.status).json({ ...shown.body, ...(await besideCard(shown.body.pendingAction, task, actorId)) });
   } catch (err) { return next(err); }
 });
 
