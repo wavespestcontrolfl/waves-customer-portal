@@ -7,7 +7,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const scope = require('./technician-visit-scope');
-const { namedToTechnicians, routeCustomers, withOffice } = require('./tech-own-estimates');
+const { estimateRow, namedToTechnicians, routeCustomers, withOffice } = require('./tech-own-estimates');
 const { techHandlesBilling, alertTechBilling } = require('./tech-billing');
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -18,6 +18,7 @@ const REASON_FIELDS = ['disposition', 'dispositionNote', 'declineReason', 'compe
 const SENT_TO = ['customer_id', 'customer_phone', 'customer_email', 'token'];
 const NOT_BILLING = 'Only someone who handles billing can mark an estimate won. Ask the office.';
 const WITH_OFFICE = 'The office handles this estimate. Ask them.';
+const JUST_WENT = 'A follow-up just went out for this estimate. Wait a minute.';
 const refusal = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
 const pick = (from, fields) => Object.fromEntries(fields.filter((field) => from?.[field] !== undefined).map((field) => [field, from[field]]));
 
@@ -29,11 +30,11 @@ async function mayUseEstimates(req, conn = db) {
 }
 
 const ownEstimate = (req, id) => namedToTechnicians(db('estimates as e'), 'e').where('e.id', id)
-  .whereIn('e.customer_id', routeCustomers(req.technicianId)).first('e.estimate_group_id', 'e.estimate_data');
+  .whereIn('e.customer_id', routeCustomers(req.technicianId)).first('e.estimate_group_id', 'e.estimate_data', 'e.last_send_error');
 
 // What a technician may ask for: a loss and its reason, or a plain win. Nothing else about the estimate.
 function limitBody(req, { won }) {
-  if (won) req.body = { source: 'verbal_yes' };
+  if (won) { req.shownPrice = req.body; req.body = { source: 'verbal_yes' }; }
   if (req.method === 'PATCH') req.body = { ...pick(req.body, REASON_FIELDS), ...(req.body?.status === 'declined' ? { status: 'declined' } : {}) };
 }
 
@@ -57,9 +58,19 @@ async function estimateAccess(req, res, next) {
   } catch (err) { return next(err); }
 }
 
+// A walk-up quote goes out so many times and no more (tech-walkup-estimates.js). A follow-up and an extension's text are sends too.
+// `by` is -1 to give one back.
+async function countWalkupSend(trx, id, by = 1) {
+  const { WALKUP_MAX_SENDS } = require('./tech-walkup-estimates');
+  const intake = await trx('tech_walkup_intakes').where({ estimate_id: id }).orderBy('created_at', 'desc').first('id');
+  if (intake && !await trx('tech_walkup_intakes').where({ id: intake.id }).whereRaw('send_count + ? BETWEEN 0 AND ?', [by, WALKUP_MAX_SENDS]).increment('send_count', by) && by > 0) {
+    throw refusal(409, 'This quote has gone out as many times as it may. Ask the office.');
+  }
+}
+
 // In a write's own transaction, on the locked estimate (the estimate before the customer, as an accept locks them): every rule
 // above is asked again, and holds until the write commits.
-async function fenceOwnEstimate(trx, req, seen, { won = false, extend = false } = {}) {
+async function fenceOwnEstimate(trx, req, seen, { won = false, extend = false, sending = false } = {}) {
   if (!scope.isTechnicianRequest(req)) return;
   const estimate = await namedToTechnicians(trx('estimates as e'), 'e').where('e.id', seen.id).forUpdate().first('e.*');
   const may = await mayUseEstimates(req, trx);
@@ -69,6 +80,7 @@ async function fenceOwnEstimate(trx, req, seen, { won = false, extend = false } 
   // What goes out next is addressed from the row read before the lock, so that row must still be this one.
   if (SENT_TO.some((field) => estimate[field] !== seen[field])) throw refusal(409, 'This estimate just changed. Refresh and try again.');
   if (extend && !require('./estimate-extension').isExtendEligibleRow(estimate)) throw refusal(409, 'This estimate is not out with the customer.');
+  if (sending) await countWalkupSend(trx, estimate.id);
 }
 
 // A save of the office's that a technician may make too: theirs inside a transaction that asks every rule first, the office's as before.
@@ -87,19 +99,19 @@ async function assertOut(trx, id) {
 
 // One follow-up text a minute, whoever taps, so two taps never send two.
 const claimFollowUp = (req, estimate) => db.transaction(async (trx) => {
-  await fenceOwnEstimate(trx, req, estimate);
+  await fenceOwnEstimate(trx, req, estimate, { sending: true });
   if (scope.isTechnicianRequest(req)) await assertOut(trx, estimate.id);
   const claim = new Date();
   const claimed = await trx('estimates').where({ id: estimate.id })
     .whereRaw("(last_follow_up_at IS NULL OR last_follow_up_at < now() - interval '1 minute')").update({ last_follow_up_at: claim });
-  if (!claimed) throw refusal(409, 'A follow-up just went out for this estimate. Wait a minute.');
+  if (!claimed) throw refusal(409, JUST_WENT);
   return claim;
 });
 const certaintyOf = (result) => require('./messaging/send-customer-message').classifyDeliveryCertainty(result);
 // Given back only for a text that surely did not go, and only while the turn is still this one's.
 async function releaseFollowUp(estimate, claim, result) {
-  if (certaintyOf(result) !== 'not_sent') return;
-  await db('estimates').where({ id: estimate.id, last_follow_up_at: claim }).update({ last_follow_up_at: estimate.last_follow_up_at || null });
+  if (certaintyOf(result) !== 'not_sent') return 0;
+  return db('estimates').where({ id: estimate.id, last_follow_up_at: claim }).update({ last_follow_up_at: estimate.last_follow_up_at || null });
 }
 
 // Sends with the turn taken as the last check before the provider, and every rule and the address
@@ -119,7 +131,11 @@ async function sendInTurn(req, estimate, send) {
   try {
     result = await send({
       preDispatchCheck: verdict(async () => { claim = claim || await claimFollowUp(req, estimate); }),
-      preSendCheck: verdict(({ database } = {}) => saveOwn(req, estimate, (trx) => trx && assertOut(trx, estimate.id), database)),
+      preSendCheck: verdict(async ({ database } = {}) => {
+        await saveOwn(req, estimate, (trx) => trx && assertOut(trx, estimate.id), database);
+        // Prepared for over a minute, and someone else has the turn now.
+        if (claim && !await (database || db)('estimates').where({ id: estimate.id, last_follow_up_at: claim }).first('id')) throw refusal(409, JUST_WENT);
+      }),
     });
     // A text the sender held back can still answer "sent".
     if (certaintyOf(result) === 'not_sent') result = { ...result, sent: false };
@@ -128,7 +144,7 @@ async function sendInTurn(req, estimate, send) {
     result = err.providerOutcome;
     throw err;
   } finally {
-    if (claim && !result?.sent) await releaseFollowUp(estimate, claim, result);
+    if (claim && !result?.sent && await releaseFollowUp(estimate, claim, result) && scope.isTechnicianRequest(req)) await countWalkupSend(db, estimate.id, -1);
   }
 }
 
@@ -141,10 +157,11 @@ async function closeLeadOfLoss(req, estimate) {
   const { leadMatchesEstimateContact } = require('./lead-estimate-link');
   const open = (q) => applyOpenLeadPredicate(q.where({ estimate_id: estimate.id }));
   try {
+    const saved = await db('estimates').where({ id: estimate.id }).first('disposition', 'competitor_name');
     const leads = await db('leads').whereNull('deleted_at').modify(open).select('id', 'customer_id', 'phone', 'email');
     for (const lead of leads.filter((row) => leadMatchesEstimateContact(row, estimate))) {
       await require('./lead-attribution').markLost(lead.id, {
-        reason: LEAD_LOST_REASON[req.body.disposition] || 'other', competitor: req.body.competitorName,
+        reason: LEAD_LOST_REASON[saved.disposition] || 'other', competitor: saved.competitor_name,
         onlyIf: (q) => open(q).whereRaw('(customer_id, phone, email) IS NOT DISTINCT FROM (?, ?, ?)', [lead.customer_id, lead.phone, lead.email]),
       });
     }
@@ -158,9 +175,19 @@ async function saveEdit(req, estimate, save) {
   return saved;
 }
 
+// The customer said yes to the price on the technician's screen, so an estimate repriced since then is not won.
+function assertShownPrice({ shownPrice = {} }, estimate) {
+  const now = estimateRow(estimate);
+  if (['monthlyTotal', 'oneTimeTotal'].some((total) => (shownPrice[total] ?? null) !== now[total])) {
+    throw refusal(409, 'The price on this estimate just changed. Refresh and look again.');
+  }
+}
+
 // A technician's win: every rule is asked again as the last step before it commits, and the admins hear about it.
-const winOnRoute = (req) => (scope.isTechnicianRequest(req)
-  ? { beforeCommit: (trx, { estimate }) => fenceOwnEstimate(trx, req, estimate, { won: true }) } : {});
+const winOnRoute = (req) => (scope.isTechnicianRequest(req) ? {
+  beforeConvert: async (_trx, { estimate }) => assertShownPrice(req, estimate),
+  beforeCommit: (trx, { estimate }) => fenceOwnEstimate(trx, req, estimate, { won: true }),
+} : {});
 const bellForWin = (req, result) => (result.alreadyAccepted ? null
   : alertTechBilling(req, { customerId: result.estimate?.customer_id, estimateId: result.estimate?.id, what: 'won estimate', did: 'marked it won' }));
 

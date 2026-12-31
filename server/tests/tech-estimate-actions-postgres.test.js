@@ -23,6 +23,7 @@ jest.mock('../services/admin-alert-compose', () => ({ ...jest.requireActual('../
 const mockWin = jest.fn();
 jest.mock('../services/estimate-manual-acceptance', () => ({ ...jest.requireActual('../services/estimate-manual-acceptance'), markEstimateManuallyAccepted: (...args) => mockWin(...args) }));
 
+const { testPhone } = require('./helpers/test-phone');
 const { randomUUID } = require('node:crypto');
 const express = require('express');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -76,7 +77,7 @@ postgres("a technician's actions on their clients' estimates", () => {
   }
   async function estimateFor(owner, fields = {}) {
     const customerId = randomUUID();
-    await trx('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Sample', phone: `+1941555${String(Math.random()).slice(2, 6)}` });
+    await trx('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Sample', phone: testPhone() });
     const [{ id: visitId }] = await trx('scheduled_services').insert({
       customer_id: customerId, technician_id: owner.id, scheduled_date: etDateString(addETDays(new Date(), 1)), service_type: 'Quarterly Pest Control', status: 'confirmed',
     }).returning('id');
@@ -99,7 +100,7 @@ postgres("a technician's actions on their clients' estimates", () => {
       return { status: res.status, body: await res.json() };
     } finally { await new Promise((resolve) => { server.close(resolve); }); }
   }
-  const LOST = { status: 'declined', disposition: 'declined_price' };
+  const LOST = { status: 'declined', disposition: 'declined_price', competitorName: 'Not Kept Co' };
   const every = (id) => [
     ['GET', `/${id}/follow-up-draft`], ['POST', `/${id}/follow-up`, { message: 'Any questions?' }], ['POST', `/${id}/extend`, { days: 7, silent: true }],
     ['POST', `/${id}/mark-accepted`, {}], ['PATCH', `/${id}`, LOST], ['DELETE', `/${id}`],
@@ -112,9 +113,10 @@ postgres("a technician's actions on their clients' estimates", () => {
     const group = await estimateFor(me, { estimate_group_id: randomUUID() });
     const commercial = await estimateFor(me, { estimate_data: { proposal: { enabled: true } } });
     const newHome = await estimateFor(me, { estimate_data: { move: { moveId: randomUUID() } } });
+    const parked = await estimateFor(me, { last_send_error: 'tech_send_uncertain' });
     const archived = await estimateFor(me);
     await trx('customers').where({ id: archived.customer_id }).update({ deleted_at: new Date() });
-    for (const [row, status] of [[theirs, 404], [archived, 404], [group, 409], [newHome, 409], [commercial, 409]]) {
+    for (const [row, status] of [[theirs, 404], [archived, 404], [group, 409], [newHome, 409], [parked, 409], [commercial, 409]]) {
       for (const request of every(row.id)) expect([request[1], (await call(...request)).status]).toEqual([request[1], status]);
       expect(await read(row.id)).toMatchObject({ status: 'sent', expires_at: row.expires_at, last_follow_up_at: null });
     }
@@ -216,6 +218,38 @@ postgres("a technician's actions on their clients' estimates", () => {
     expect((await read(mine.id)).last_follow_up_at).not.toBeNull();
   });
 
+  test('a text overtaken while it was made ready does not go too', async () => {
+    const mine = await estimateFor(me);
+    const newer = new Date();
+    mockSend.mockImplementationOnce(sendWith({ sent: true }, () => trx('estimates').where({ id: mine.id }).update({ last_follow_up_at: newer })));
+    expect(await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).toMatchObject({ status: 422, body: { error: expect.stringMatching(/just went out/) } });
+    expect(mockProvider).not.toHaveBeenCalled();
+    expect((await read(mine.id)).last_follow_up_at).toEqual(newer);
+  });
+
+  test("a walk-up quote's own limit on sends holds for a follow-up and an extension's text", async () => {
+    const mine = await estimateFor(me);
+    const [intake] = await trx('tech_walkup_intakes').insert({
+      technician_id: me.id, customer_id: mine.customer_id, estimate_id: mine.id, customer_was_created: true, submitted_first_name: 'Dana', submitted_last_name: 'Sample',
+      submitted_phone_raw: '9415550131', submitted_address: '9 Sample Rd', consent_text_version: 'x', consent_text: 'x', consent_phone_normalized: '+19415550131', consent_at: new Date(),
+      idempotency_key: randomUUID(), send_count: 2, expires_at: new Date(Date.now() + 86400000),
+    }).returning('id');
+    const count = async () => (await trx('tech_walkup_intakes').where({ id: intake.id }).first()).send_count;
+    mockSend.mockImplementationOnce(sendWith({ sent: false, deliveryOutcome: 'not_sent' }));
+    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
+    expect(await count()).toBe(2); // given back
+    mockSend.mockImplementationOnce(sendWith({ sent: true }));
+    expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(200);
+    expect(await count()).toBe(3);
+    await trx('estimates').where({ id: mine.id }).update({ last_follow_up_at: null });
+    mockSend.mockImplementationOnce(sendWith({ sent: true }));
+    expect(await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).toMatchObject({ status: 422, body: { error: expect.stringMatching(/as many times as it may/) } });
+    expect(mockProvider).toHaveBeenCalledTimes(2);
+    mockSend.mockClear();
+    expect(await call('POST', `/${mine.id}/extend`, { days: 7 })).toMatchObject({ status: 200, body: { sms: { sent: false }, email: { sent: false } } });
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
   test('extends without a text when they choose so, marks lost with a reason, and deletes a draft', async () => {
     const mine = await estimateFor(me);
     const [lead] = await trx('leads').insert({ first_name: 'Dana', phone: '+19415550131', status: 'estimate_sent', estimate_id: mine.id, customer_id: mine.customer_id }).returning('*');
@@ -226,7 +260,7 @@ postgres("a technician's actions on their clients' estimates", () => {
     expect(mockSend).not.toHaveBeenCalled();
     expect((await call('PATCH', `/${mine.id}`, LOST)).status).toBe(200);
     expect(await read(mine.id)).toMatchObject({ status: 'declined', disposition: 'declined_price' });
-    expect(await trx('leads').where({ id: lead.id }).first()).toMatchObject({ status: 'lost', lost_reason: 'price' }); // as on the office's page
+    expect(await trx('leads').where({ id: lead.id }).first()).toMatchObject({ status: 'lost', lost_reason: 'price', lost_to_competitor: null }); // as on the office's page
     expect(await trx('leads').whereIn('id', [moved.id, converted.id]).orderBy('status').pluck('status')).toEqual(['contacted', 'estimate_sent']);
     const draft = await estimateFor(me, { status: 'draft', sent_at: null });
     expect((await call('DELETE', `/${draft.id}`)).status).toBe(200);
@@ -277,7 +311,7 @@ postgres("a technician's actions on their clients' estimates", () => {
 
   test('marks won only with "Can handle billing", never as a prepaid year, and the admins hear about it', async () => {
     const mine = await estimateFor(me);
-    const won = () => call('POST', `/${mine.id}/mark-accepted`, { billingTerm: 'prepay_annual', source: 'verbal_annual_prepay' });
+    const won = () => call('POST', `/${mine.id}/mark-accepted`, { billingTerm: 'prepay_annual', source: 'verbal_annual_prepay', monthlyTotal: 59, oneTimeTotal: null });
     expect((await won()).status).toBe(403);
     expect(mockWin).not.toHaveBeenCalled();
     await trx('technicians').where({ id: me.id }).update({ can_manage_billing: true });
@@ -286,6 +320,11 @@ postgres("a technician's actions on their clients' estimates", () => {
     mockWin.mockResolvedValue({ alreadyAccepted: false, warnings: ['Book the first visit'], estimate: { id: mine.id, customer_id: mine.customer_id }, conversion: { secret: 'plan row' } });
     expect(await won()).toEqual({ status: 200, body: { success: true, alreadyAccepted: false, warnings: ['Book the first visit'] } });
     expect(mockWin.mock.calls[0][0]).toMatchObject({ estimateId: mine.id, source: 'verbal_yes', billingTerm: 'standard', beforeCommit: expect.any(Function) });
+    // The accept's own step before it converts anything: the price is still the one on the technician's screen.
+    const { beforeConvert } = mockWin.mock.calls[0][0];
+    await expect(beforeConvert(trx, { estimate: mine })).resolves.toBeUndefined();
+    await expect(beforeConvert(trx, { estimate: { ...mine, monthly_total: '69.00' } })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(beforeConvert(trx, { estimate: { ...mine, onetime_total: '99.00' } })).rejects.toMatchObject({ statusCode: 409 });
     expect(mockBell).toHaveBeenCalledTimes(1);
     const key = () => mockBell.mock.calls.at(-1)[2].dedupeKey;
     const first = key();

@@ -51,7 +51,7 @@ function useEstimateActions(load) {
     setNotice(null);
     if (!(await confirm(wonQuestion(estimate), { confirmLabel: 'Mark won' })) || !actionLocks.enter(`won:${estimate.id}`)) return;
     try {
-      const { warnings = [] } = await adminFetch(`/admin/estimates/${estimate.id}/mark-accepted`, { method: 'POST', body: JSON.stringify({ source: 'verbal_yes' }) });
+      const { warnings = [] } = await adminFetch(`/admin/estimates/${estimate.id}/mark-accepted`, { method: 'POST', body: JSON.stringify({ monthlyTotal: estimate.monthlyTotal, oneTimeTotal: estimate.oneTimeTotal }) });
       if (warnings.length) setNotice({ text: warnings.join('\n') });
       void load();
     } catch (err) {

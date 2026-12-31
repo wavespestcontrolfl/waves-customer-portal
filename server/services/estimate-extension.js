@@ -743,7 +743,7 @@ async function extendEstimate({
         if (estimate.estimate_group_id) {
           await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['estimate-group-send', String(estimate.estimate_group_id)]);
         }
-        await beforeWrite?.(trx);
+        await beforeWrite?.(trx, { sending: true });
         const row = await trx('estimates')
           .where({ id: estimate.id }).whereNull('archived_at')
           .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)

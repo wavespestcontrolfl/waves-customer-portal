@@ -6,10 +6,12 @@ const db = require('../models/db');
 const { technicianCustomerIdsSubquery } = require('./technician-visit-scope');
 const logger = require('./logger');
 const { isCommercialProposalData } = require('./estimate-proposal');
+const { EARLIER_SEND } = require('./tech-client-estimates');
 
 // An estimate for several homes, for the home a customer is moving to, or a commercial proposal: each can reach a home or a
-// payer off the technician's route.
-const withOffice = ({ estimate_group_id: group, estimate_data: data }) => Boolean(group) || Boolean(data?.move?.moveId) || isCommercialProposalData(data);
+// payer off the technician's route. And one whose last send failed, or may have gone: the office finishes that.
+const withOffice = ({ estimate_group_id: group, estimate_data: data, last_send_error: failed }) => Boolean(group) || Boolean(data?.move?.moveId)
+  || EARLIER_SEND.includes(failed) || isCommercialProposalData(data);
 
 const LIST_LIMIT = 200;
 const money = (value) => (Number(value) > 0 ? Math.round(Number(value) * 100) / 100 : null);
@@ -105,7 +107,7 @@ async function listOwnEstimates(technicianId, { now = new Date(), handlesBilling
       .orWhere((made) => made.where('e.created_by_technician_id', technicianId).whereNotExists(db('tech_walkup_intakes').whereRaw('estimate_id = e.id').select(db.raw('1')))))
     .orderBy('e.created_at', 'desc').limit(LIST_LIMIT)
     .select('e.id', 'e.token', 'e.status', 'e.created_at', 'e.sent_at', 'e.accepted_at', 'e.monthly_total', 'e.onetime_total', 'e.show_one_time_option', 'e.address',
-      'e.customer_name', 'e.customer_id', 'e.customer_phone', 'e.source', 'e.viewed_at', 'e.last_viewed_at', 'e.last_follow_up_at', 'e.bill_by_invoice', 'e.disposition', 'e.disposition_source', 'e.estimate_group_id',
+      'e.customer_name', 'e.customer_id', 'e.customer_phone', 'e.source', 'e.viewed_at', 'e.last_viewed_at', 'e.last_follow_up_at', 'e.bill_by_invoice', 'e.disposition', 'e.disposition_source', 'e.estimate_group_id', 'e.last_send_error',
       'w.id as intake_id', 'w.expires_at as intake_expires_at', 'w.submitted_first_name', 'w.submitted_last_name', 'w.submitted_address', 'e.expires_at', 'e.archived_at',
       // A walk-up quote the technician typed goes by email only (validators/walkup-email-only.js).
       db.raw('EXISTS (SELECT 1 FROM tech_walkup_intakes typed WHERE typed.estimate_id = e.id AND typed.typed_by_tech) as email_only'),

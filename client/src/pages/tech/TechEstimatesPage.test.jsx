@@ -99,6 +99,8 @@ describe('the office\'s menu, for a customer on their route', () => {
     expect(writes()).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Mark won' }));
     await waitFor(() => expect(writes()).toEqual([['POST', '/admin/estimates/e1/mark-accepted']]));
+    // The price on the screen goes with it, so a price changed since is not won.
+    expect(JSON.parse(adminFetch.mock.calls.find(([path]) => path.endsWith('/mark-accepted'))[1].body)).toEqual({ monthlyTotal: SENT.monthlyTotal, oneTimeTotal: SENT.oneTimeTotal });
   });
 
   it('says when an extension reached the customer neither way', async () => {
