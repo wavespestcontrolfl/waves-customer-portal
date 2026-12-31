@@ -6045,7 +6045,7 @@ router.post('/waiting/edit', async (req, res, next) => {
     const edited = CardEdits.nowAsks(row.tool_name, task.request, changes, changed.input);
     const shown = await showCardAgain(req, row, task, { input: changed.input, edited });
     // Another screen made its own new card from this one: that card does not have his change.
-    if (shown.body.replayed) return res.status(409).json({ error: 'This card was opened on another screen. Open it again.', code: 'opened_elsewhere' });
+    if (shown.body.replayed) return res.status(409).json({ error: 'This card was already made again. Close it and open it once more.', code: 'opened_elsewhere' });
     return res.status(shown.status).json({ ...shown.body, ...(await besideCard(shown.body.pendingAction, task, actorId)) });
   } catch (err) { return next(err); }
 });
