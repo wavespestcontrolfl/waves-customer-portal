@@ -6813,7 +6813,7 @@ router.post('/:id/follow-up', async (req, res, next) => {
       });
     if (!msg) return res.status(422).json({ error: 'SMS template estimate_followup_unviewed is missing or inactive' });
 
-    const smsResult = await techActions.sendInTurn(req, estimate, (preDispatchCheck) => sendCustomerMessage({
+    const smsResult = await techActions.sendInTurn(req, estimate, (checks) => sendCustomerMessage({
       to: estimate.customer_phone,
       body: msg,
       channel: 'sms',
@@ -6829,7 +6829,7 @@ router.post('/:id/follow-up', async (req, res, next) => {
       },
       entryPoint: 'admin_estimate_follow_up',
       metadata: { original_message_type: 'estimate_followup_manual' },
-      preDispatchCheck,
+      ...checks,
     }));
     if (!smsResult.sent) {
       return res.status(422).json({ error: smsResult.reason || smsResult.code || 'SMS send blocked/failed' });
@@ -7073,8 +7073,8 @@ router.post('/:id/send-booking-link', async (req, res, next) => {
 // Send SMS by default; pass { silent: true } to skip the customer text.
 // Core (expiry anchoring, status revival, nudge re-arm, estimate_extended
 // SMS) lives in services/estimate-extension.js, shared with the public
-// expired-screen auto-grant — behavior here is 1:1 with the pre-extraction
-// inline version, including the 422-after-write template quirk.
+// expired-screen auto-grant. The extension stands whatever became of the text
+// and email: `sms` and `email` say what went out.
 router.post('/:id/extend', async (req, res, next) => {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
@@ -7091,10 +7091,6 @@ router.post('/:id/extend', async (req, res, next) => {
       smsMetadata: { original_message_type: 'estimate_extended_manual' },
       beforeWrite: (trx) => techActions.fenceOwnEstimate(trx, req, estimate, { extend: true }),
     });
-    if (smsResult.reason === 'template_missing') {
-      return res.status(422).json({ error: 'SMS template estimate_extended is missing or inactive' });
-    }
-
     res.json({
       success: true,
       expires_at: newExpiry.toISOString(),
@@ -7407,11 +7403,10 @@ router.patch('/:id', async (req, res, next) => {
       if (!locked || estimateEditVersion(locked) !== estimateEditVersion(estimate)) return 0;
       await assertNoRevisionDuringGroupSend(trx, locked);
       return updateQuery.transacting(trx).update(updates);
-    }) : await db.transaction((trx) => techActions.fenceOwnEstimate(trx, req, estimate).then(() => updateQuery.transacting(trx).update(updates)));
+    }) : await techActions.saveEdit(req, estimate, (trx) => (trx ? updateQuery.transacting(trx) : updateQuery).update(updates));
     if (!updatedCount) {
       return res.status(409).json({ error: 'Estimate changed while you were editing. Refresh and retry.' });
     }
-    await techActions.closeLeadOfLoss(req, estimate);
     logger.info(`[estimates] Updated estimate ${req.params.id}: ${JSON.stringify(Object.keys(updates))}`);
     res.json({ success: true });
   } catch (err) {

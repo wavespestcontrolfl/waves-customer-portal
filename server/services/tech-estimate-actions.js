@@ -71,6 +71,13 @@ async function fenceOwnEstimate(trx, req, seen, { won = false, extend = false } 
   if (extend && !require('./estimate-extension').isExtendEligibleRow(estimate)) throw refusal(409, 'This estimate is not out with the customer.');
 }
 
+// A save of the office's that a technician may make too: theirs inside a transaction that asks every rule first, the office's as before.
+async function saveOwn(req, estimate, save, database = null) {
+  if (!scope.isTechnicianRequest(req)) return save(null);
+  const fenced = async (trx) => { await fenceOwnEstimate(trx, req, estimate); return save(trx); };
+  return database ? fenced(database) : db.transaction(fenced);
+}
+
 // Sent or opened, and not a quote the customer started that nobody sent them: those never get a follow-up.
 async function isOutWithCustomer(trx, id) {
   const now = await trx('estimates').where({ id }).first('status', 'source', 'estimate_data');
@@ -87,20 +94,21 @@ const claimFollowUp = (req, estimate) => db.transaction(async (trx) => {
   if (!claimed) throw refusal(409, 'A follow-up just went out for this estimate. Wait a minute.');
   return claim;
 });
+const certaintyOf = (result) => require('./messaging/send-customer-message').classifyDeliveryCertainty(result);
 // Given back only for a text that surely did not go, and only while the turn is still this one's.
 async function releaseFollowUp(estimate, claim, result) {
-  if (require('./messaging/send-customer-message').classifyDeliveryCertainty(result) !== 'not_sent') return;
+  if (certaintyOf(result) !== 'not_sent') return;
   await db('estimates').where({ id: estimate.id, last_follow_up_at: claim }).update({ last_follow_up_at: estimate.last_follow_up_at || null });
 }
 
-// Sends with the turn taken as the last check before the provider, so every rule and the address hold right then. The check can
-// run again for the same text (the app first, then a text): one turn covers both.
+// Sends with the turn taken as the last check before the provider, and every rule and the address
+// asked once more at the provider itself. The checks can run again for the same text (the app first, then a text): one turn covers both.
 async function sendInTurn(req, estimate, send) {
   let claim = null;
   let result = {};
-  const takeTurn = async () => {
+  const verdict = (check) => async (at) => {
     try {
-      claim = claim || await claimFollowUp(req, estimate);
+      await check(at);
       return { ok: true };
     } catch (err) {
       if (!err.isOperational) throw err;
@@ -108,7 +116,12 @@ async function sendInTurn(req, estimate, send) {
     }
   };
   try {
-    result = await send(takeTurn);
+    result = await send({
+      preDispatchCheck: verdict(async () => { claim = claim || await claimFollowUp(req, estimate); }),
+      preSendCheck: verdict(({ database } = {}) => saveOwn(req, estimate, () => null, database)),
+    });
+    // A text the sender held back can still answer "sent".
+    if (certaintyOf(result) === 'not_sent') result = { ...result, sent: false };
     return result;
   } catch (err) {
     result = err.providerOutcome;
@@ -123,13 +136,25 @@ async function sendInTurn(req, estimate, send) {
 async function closeLeadOfLoss(req, estimate) {
   if (!scope.isTechnicianRequest(req) || req.body.status !== 'declined') return;
   const { LEAD_LOST_REASON } = require('../../shared/estimate-call-today.cjs');
-  const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
-  const open = (q) => q.where({ estimate_id: estimate.id }).whereIn('status', OPEN_LEAD_STATUSES);
+  const { applyOpenLeadPredicate } = require('./lead-statuses');
+  const { leadMatchesEstimateContact } = require('./lead-estimate-link');
+  const open = (q) => applyOpenLeadPredicate(q.where({ estimate_id: estimate.id }));
   try {
-    for (const id of await db('leads').whereNull('deleted_at').modify(open).pluck('id')) {
-      await require('./lead-attribution').markLost(id, { reason: LEAD_LOST_REASON[req.body.disposition] || 'other', competitor: req.body.competitorName, onlyIf: open });
+    const leads = await db('leads').whereNull('deleted_at').modify(open).select('id', 'customer_id', 'phone', 'email');
+    for (const lead of leads.filter((row) => leadMatchesEstimateContact(row, estimate))) {
+      await require('./lead-attribution').markLost(lead.id, {
+        reason: LEAD_LOST_REASON[req.body.disposition] || 'other', competitor: req.body.competitorName,
+        onlyIf: (q) => open(q).whereRaw('customer_id IS NOT DISTINCT FROM ?', [lead.customer_id]),
+      });
     }
   } catch (err) { logger.warn(`[tech-estimates] lead of lost estimate ${estimate.id} left open (${err.code || err.message})`); }
+}
+
+// PATCH's save, and what follows a technician's loss once it is in.
+async function saveEdit(req, estimate, save) {
+  const saved = await saveOwn(req, estimate, save);
+  if (saved) await closeLeadOfLoss(req, estimate);
+  return saved;
 }
 
 // A technician's win: every rule is asked again as the last step before it commits, and the admins hear about it.
@@ -141,4 +166,4 @@ const bellForWin = (req, result) => (result.alreadyAccepted ? null
 // A technician's answer is that it worked, and what to know: never the converted customer, plan or invoice rows.
 const winForCaller = (req, result) => ({ success: true, ...(scope.isTechnicianRequest(req) ? pick(result, ['alreadyAccepted', 'warnings']) : result) });
 
-module.exports = { estimateAccess, fenceOwnEstimate, sendInTurn, closeLeadOfLoss, releaseFollowUp, winOnRoute, bellForWin, winForCaller };
+module.exports = { estimateAccess, fenceOwnEstimate, saveEdit, sendInTurn, releaseFollowUp, winOnRoute, bellForWin, winForCaller };

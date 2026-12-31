@@ -29,11 +29,14 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 
 jest.setTimeout(60000);
 
-// The sender's own order: the caller's last check, then the provider.
+// The sender's own order: the caller's last check, its own preparation, the check at the provider, then the provider.
 let mockProvider;
-const sendWith = (outcome) => async ({ preDispatchCheck }) => {
+const sendWith = (outcome, between) => async ({ preDispatchCheck, preSendCheck }) => {
   const last = await preDispatchCheck();
   if (!last.ok) return { sent: false, blocked: true, deliveryOutcome: 'not_sent', code: last.code, reason: last.reason };
+  if (between) await between();
+  const atProvider = await preSendCheck({});
+  if (!atProvider.ok) return { sent: false, blocked: true, deliveryOutcome: 'not_sent', code: atProvider.code, reason: atProvider.reason };
   mockProvider();
   if (outcome instanceof Error) throw outcome;
   return outcome;
@@ -184,7 +187,17 @@ postgres("a technician's actions on their clients' estimates", () => {
     const moved = await estimateFor(me);
     mockSend.mockImplementationOnce(async (input) => { await trx('estimates').where({ id: moved.id }).update({ customer_phone: '+19415550199' }); return sendWith({ sent: true })(input); });
     expect((await call('POST', `/${moved.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
+    // Or between the last check and the provider: the turn is free again.
+    const late = await estimateFor(me);
+    mockSend.mockImplementationOnce(sendWith({ sent: true }, () => trx('scheduled_services').where({ id: late.visitId }).update({ technician_id: colleague.id })));
+    expect((await call('POST', `/${late.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
+    expect((await read(late.id)).last_follow_up_at).toBeNull();
     expect(mockProvider).toHaveBeenCalledTimes(2);
+    // Held back by the sender, though it answers "sent".
+    const held = await estimateFor(me);
+    mockSend.mockImplementationOnce(sendWith({ sent: true, deliveryOutcome: 'not_sent' }));
+    expect((await call('POST', `/${held.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
+    expect(await read(held.id)).toMatchObject({ last_follow_up_at: null, follow_up_count: held.follow_up_count });
   });
 
   test('a text that may have gone keeps the turn, and a late answer never frees a newer one', async () => {
@@ -200,13 +213,16 @@ postgres("a technician's actions on their clients' estimates", () => {
 
   test('extends without a text when they choose so, marks lost with a reason, and deletes a draft', async () => {
     const mine = await estimateFor(me);
-    const [lead] = await trx('leads').insert({ first_name: 'Dana', phone: '+19415550131', status: 'estimate_sent', estimate_id: mine.id }).returning('*');
+    const [lead] = await trx('leads').insert({ first_name: 'Dana', phone: '+19415550131', status: 'estimate_sent', estimate_id: mine.id, customer_id: mine.customer_id }).returning('*');
+    const other = await estimateFor(colleague); // a lead since moved to someone else, and one already won
+    const [moved, converted] = await trx('leads').insert([{ first_name: 'Robin', phone: '+19415550131', status: 'estimate_sent', estimate_id: mine.id, customer_id: other.customer_id }, { first_name: 'Dana', status: 'contacted', estimate_id: mine.id, customer_id: mine.customer_id, converted_at: new Date() }]).returning('*');
     expect((await call('POST', `/${mine.id}/extend`, { days: 14, silent: true })).status).toBe(200);
     expect((await read(mine.id)).expires_at.getTime()).toBeGreaterThan(mine.expires_at.getTime());
     expect(mockSend).not.toHaveBeenCalled();
     expect((await call('PATCH', `/${mine.id}`, LOST)).status).toBe(200);
     expect(await read(mine.id)).toMatchObject({ status: 'declined', disposition: 'declined_price' });
     expect(await trx('leads').where({ id: lead.id }).first()).toMatchObject({ status: 'lost', lost_reason: 'price' }); // as on the office's page
+    expect(await trx('leads').whereIn('id', [moved.id, converted.id]).orderBy('status').pluck('status')).toEqual(['contacted', 'estimate_sent']);
     const draft = await estimateFor(me, { status: 'draft', sent_at: null });
     expect((await call('DELETE', `/${draft.id}`)).status).toBe(200);
     expect(await read(draft.id)).toBeUndefined();
@@ -220,6 +236,9 @@ postgres("a technician's actions on their clients' estimates", () => {
     await trx('scheduled_services').where({ id: mine.visitId }).update({ technician_id: colleague.id });
     await expect(trx.transaction((inner) => fenceOwnEstimate(inner, req, mine))).rejects.toMatchObject({ statusCode: 404 });
     await expect(trx.transaction((inner) => winOnRoute(req).beforeCommit(inner, { estimate: mine }))).rejects.toMatchObject({ statusCode: 404 });
+    const save = jest.fn();
+    await expect(require('../services/tech-estimate-actions').saveEdit({ ...req, body: LOST }, mine, save)).rejects.toMatchObject({ statusCode: 404 });
+    expect(save).not.toHaveBeenCalled();
     // Their own switches, taken away after the first check.
     const kept = await estimateFor(me);
     const win = () => trx.transaction((inner) => winOnRoute(req).beforeCommit(inner, { estimate: kept }));
@@ -237,7 +256,7 @@ postgres("a technician's actions on their clients' estimates", () => {
     }
   });
 
-  test('delete, extend and lost all ask again inside the save, and change nothing when refused', async () => {
+  test('delete and extend ask again inside the save, and change nothing when refused', async () => {
     const actions = require('../services/tech-estimate-actions');
     const draft = await estimateFor(me, { status: 'draft', sent_at: null });
     const mine = await estimateFor(me);
@@ -245,8 +264,7 @@ postgres("a technician's actions on their clients' estimates", () => {
     try {
       expect((await call('DELETE', `/${draft.id}`)).status).toBe(409);
       expect((await call('POST', `/${mine.id}/extend`, { days: 7, silent: true })).status).toBe(409);
-      expect((await call('PATCH', `/${mine.id}`, LOST)).status).toBe(409);
-      expect(fence).toHaveBeenCalledTimes(3);
+      expect(fence).toHaveBeenCalledTimes(2);
     } finally { fence.mockRestore(); }
     expect(await read(draft.id)).toMatchObject({ status: 'draft' });
     expect(await read(mine.id)).toMatchObject({ status: 'sent', expires_at: mine.expires_at });
