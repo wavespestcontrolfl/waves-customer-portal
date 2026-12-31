@@ -27,7 +27,7 @@ function Row({ item, children }) {
 }
 
 function RowButton({ item, word, busy, onOpen }) {
-  return <Button variant={word === "Decide" ? "primary" : "secondary"} className="shrink-0" loading={busy === item.id} disabled={Boolean(busy) || item.held} aria-label={`${word}: ${item.title}`} onClick={() => onOpen(item)}>{word}</Button>;
+  return <Button variant={word === "Decide" ? "primary" : "row"} className="shrink-0" loading={busy === item.id} disabled={Boolean(busy) || item.held} aria-label={`${word}: ${item.title}`} onClick={() => onOpen(item)}>{word}</Button>;
 }
 
 // Its card could not be made, for example because the record is gone: say why, and let it be dropped.
@@ -145,7 +145,7 @@ function PutBack({ item, onBack }) {
     } catch (err) { setFailed(err.message || "That was not put back."); setBusy(false); }
   };
   if (failed) return <ActionFeedback error>{failed}</ActionFeedback>;
-  return <Button variant="secondary" className="shrink-0" loading={busy} disabled={item.held} aria-label={`Reopen: ${item.title}`} onClick={back}>Reopen</Button>;
+  return <Button variant="row" className="shrink-0" loading={busy} disabled={item.held} aria-label={`Reopen: ${item.title}`} onClick={back}>Reopen</Button>;
 }
 
 // Every list is drawn together, so a late one never moves a button of another.
