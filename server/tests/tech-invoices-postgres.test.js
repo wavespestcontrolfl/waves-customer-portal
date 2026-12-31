@@ -17,10 +17,11 @@ jest.mock('../middleware/admin-auth', () => ({
 // The two providers. Each runs the sender's own last check before it "sends", as the real one does.
 const mockText = jest.fn();
 const mockEmail = jest.fn();
+const mockStore = jest.fn();
 jest.mock('../services/messaging/send-customer-message', () => ({ ...jest.requireActual('../services/messaging/send-customer-message'), sendCustomerMessage: (input) => mockText(input) }));
 jest.mock('../services/email-template-library', () => ({ ...jest.requireActual('../services/email-template-library'), sendTemplate: (input) => mockEmail(input) }));
 jest.mock('../services/sendgrid-mail', () => ({ ...jest.requireActual('../services/sendgrid-mail'), isConfigured: () => true }));
-jest.mock('@aws-sdk/client-s3', () => ({ ...jest.requireActual('@aws-sdk/client-s3'), S3Client: jest.fn(() => ({ send: jest.fn(async () => ({})) })) }));
+jest.mock('@aws-sdk/client-s3', () => ({ ...jest.requireActual('@aws-sdk/client-s3'), S3Client: jest.fn(() => ({ send: (...args) => mockStore(...args) })) }));
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn(async () => 'https://files.example.invalid/x') }));
 
 const { randomUUID } = require('node:crypto');
@@ -28,6 +29,7 @@ const express = require('express');
 const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
 const { testPhone } = require('./helpers/test-phone');
+const { STALE_SEND_PARK_ERROR } = require('../services/invoice-helpers');
 
 jest.setTimeout(120000);
 
@@ -63,8 +65,15 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, ...(body instanceof FormData ? { body } : { headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }) });
     return { status: res.status, body: await res.json() };
   }
-  // The bell is rung after the answer.
-  const soon = async (read) => { let found; for (let i = 0; i < 40 && !found; i += 1) { found = await read(); if (!found) await new Promise((r) => { setTimeout(r, 50); }); } return found; };
+  // The admins' bells about this technician. A send rings after its answer.
+  const bells = async (count) => {
+    let titles = [];
+    for (let i = 0; i < 40 && titles.length < count; i += 1) {
+      titles = await db('notifications').whereRaw("metadata->>'technicianId' = ?", [me.id]).orderBy('created_at').pluck('title');
+      if (titles.length < count) await new Promise((r) => { setTimeout(r, 50); });
+    }
+    return titles;
+  };
   const upload = () => { const form = new FormData(); form.append('attachments', new Blob(['%PDF-1.4 x']), 'note.pdf'); return form; };
 
   // Every route this opens, by what it is asked for.
@@ -110,6 +119,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     me = await person('technician');
     mockStaff = me;
     sent = [];
+    mockStore.mockReset().mockResolvedValue({});
     const through = (channel, ok) => async (input) => {
       const before = sent.length;
       const handed = await input.withProviderHandoff(async () => { sent.push(channel); return ok; });
@@ -148,7 +158,12 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await untouched(mine, ours);
     // The whole business's list is the office's.
     mockStaff = me;
-    expect((await call('GET', '/invoices')).status).toBe(404);
+    await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
+    const list = (query) => call('GET', `/invoices${query}`);
+    // Nor another customer's, however the request names two.
+    for (const query of ['', `?customerId=${mine.customer_id}&customer_id=${theirs.customer_id}`, `?customer_id=${theirs.customer_id}&customerId=${mine.customer_id}`, `?customer_id=${mine.customer_id}`,
+      `?customerId=${mine.customer_id}&customerId=${theirs.customer_id}`, `?customerId[]=${mine.customer_id}`]) expect((await list(query)).status).toBe(404);
+    expect((await list(`?customerId=${mine.customer_id}&search=${theirs.invoice_number}`)).body).toMatchObject({ invoices: [], total: 0 });
   });
 
   test('a third party\'s bill, and one held for the office, can be read but not acted on', async () => {
@@ -157,7 +172,8 @@ postgres('the Invoices page of a technician who handles billing', () => {
       const stamped = await bill(me.id, { payer_id: payer.id });
       const assignedLater = await bill(me.id, {}, { payer_id: payer.id });
       const held = await bill(me.id, { status: 'draft', sent_at: null, scheduled_send_error: 'chemical_addon_review: 40% area' });
-      for (const invoice of [stamped, assignedLater, held]) {
+      const unconfirmed = await bill(me.id, { status: 'scheduled', sent_at: null, scheduled_send_error: STALE_SEND_PARK_ERROR });
+      for (const invoice of [stamped, assignedLater, held, unconfirmed]) {
         await reminders(invoice);
         const attachment = await file(invoice);
         expect(await statuses(READS, invoice, attachment)).toEqual(READS.map(() => 200));
@@ -165,7 +181,16 @@ postgres('the Invoices page of a technician who handles billing', () => {
         expect(await statuses(WRITES, invoice, attachment)).toEqual(WRITES.map((_, i) => (i === 2 ? 400 : 409)));
         await untouched(invoice, attachment);
       }
-      expect((await call('GET', `/invoices/${stamped.id}?full=1`)).body).toMatchObject({ payer_billed: true });
+      for (const invoice of [stamped, assignedLater]) {
+        expect((await call('GET', `/invoices/${invoice.id}?full=1`)).body).toMatchObject({ payer_billed: true });
+        expect((await call('GET', `/invoices?customerId=${invoice.customer_id}`)).body.invoices).toMatchObject([{ payer_billed: true }]);
+      }
+      expect((await call('GET', `/invoices/${unconfirmed.id}?full=1`)).body).toMatchObject({ payer_billed: false, review_hold: true });
+      // A payer named while the files are being stored: none is kept.
+      const late = await bill(me.id);
+      mockStore.mockImplementationOnce(async () => { await db('customers').where({ id: late.customer_id }).update({ payer_id: payer.id }); return {}; });
+      expect((await call('POST', `/invoices/${late.id}/attachments`, upload())).status).toBe(409);
+      expect(await db('invoice_attachments').where({ invoice_id: late.id })).toEqual([]);
       const paid = await bill(me.id, { status: 'paid', paid_at: new Date() }, { payer_id: payer.id });
       expect((await call('POST', `/invoices/${paid.id}/send-receipt`, { via: 'email' })).status).toBe(409);
       expect(sent).toEqual([]);
@@ -204,8 +229,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(answer).toMatchObject({ status: 200, body: { ok: true, sms: { ok: true }, email: { ok: true } } });
     expect(sent).toEqual(['text', 'email']);
     expect(JSON.stringify(answer.body)).not.toMatch(new RegExp(`${mine.token}|payUrl|/pay/|/l/`));
-    const bell = await soon(() => db('notifications').whereRaw("metadata->>'technicianId' = ?", [me.id]).first('title'));
-    expect(bell.title).toMatch(/^Billing — check .*sent invoice/);
+    expect(await bells(1)).toEqual([expect.stringMatching(/^Billing — check .*sent invoice/)]);
+    // A second send is a second bell.
+    await call('POST', `/invoices/${mine.id}/send`, { resend: true });
+    expect(await bells(2)).toHaveLength(2);
     // Sending never closes a visit that has no report.
     expect(await db('audit_log').where({ resource_type: 'invoices', resource_id: mine.id }).whereRaw("metadata->>'approvedTarget' = 'none'").first('id')).toBeTruthy();
   });
@@ -265,6 +292,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(answer).toMatchObject({ status: 200, body: { ok: true, email: { ok: true } } });
     expect(JSON.stringify(answer.body)).not.toMatch(new RegExp(`${mine.token}|slow payer`));
     expect(sent).toEqual(['email']);
+    expect(await bells(1)).toEqual([expect.stringMatching(/sent receipt/)]);
     const late = await bill(me.id, paid);
     const queue = require('../services/receipt-delivery-queue');
     const real = queue.claimReceiptJobForOperatorSend;
@@ -296,6 +324,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(await row('invoice_followup_sequences', id)).toMatchObject({ status: 'paused', paused_reason: 'Paying Friday', paused_by_admin_id: me.id, next_touch_at: null });
     expect((await call('POST', `/invoices/${mine.id}/followup/resume`)).status).toBe(200);
     expect((await row('invoice_followup_sequences', id)).status).toBe('active');
+    expect(await bells(2)).toHaveLength(2);
     await db('invoice_followup_sequences').where({ id }).update({ status: 'stopped', stopped_reason: 'Agreed with the office' });
     for (const control of ['pause', 'resume']) expect((await call('POST', `/invoices/${mine.id}/followup/${control}`, {})).status).toBe(409);
     expect((await row('invoice_followup_sequences', id)).status).toBe('stopped');

@@ -3,10 +3,11 @@
  * time: what their copy of an invoice carries, and what is checked again when they send one or change its files or reminders.
  * The routes mount billingAccess first (tech-billing.js: the switch, and the customer is on their route).
  */
+const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
-const { billingTech, techHandlesBilling, fenceTechRoute, refusePayerInvoice, whileOnRoute, alertTechBilling } = require('./tech-billing');
-const { invoiceHeldForChemicalReview, isStaleClaimReviewHold, invoiceWithdrawnFromCustomer } = require('./invoice-helpers');
+const { billingTech, techHandlesBilling, fenceTechRoute, payerOwnsNow, refusePayerInvoice, whileOnRoute, alertTechBilling } = require('./tech-billing');
+const { invoiceHeldForChemicalReview, isStaleClaimReviewHold } = require('./invoice-helpers');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
 
@@ -20,29 +21,38 @@ const INVOICE_KEYS = [
 const LINE_KEYS = ['description', 'quantity', 'unit_price', 'amount', 'category'];
 const linesOf = (value) => (typeof value === 'string' ? JSON.parse(value) : value) || [];
 
-function techInvoice(invoice) {
+async function techInvoice(invoice) {
   const { customer, active_payment_plan: plan, scheduled_send_error: sendError } = invoice;
   return {
     ...pick(customer, ['first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file']),
     ...pick(invoice, INVOICE_KEYS),
     line_items: linesOf(invoice.line_items).map((line) => pick(line, LINE_KEYS)),
     active_payment_plan: plan ? pick(plan, ['id', 'payment_amount', 'payment_frequency']) : null,
-    // Billed to a third party: yes or no, never who.
-    payer_billed: Boolean(invoice.payer_id || invoice.payer_statement_id || invoiceWithdrawnFromCustomer(invoice)),
+    // Billed to a third party, or not known: yes or no, never who. The same live answer the actions are refused by.
+    payer_billed: Boolean(await payerOwnsNow(invoice)),
     review_hold: isStaleClaimReviewHold(invoice),
     chemical_review_hold: invoiceHeldForChemicalReview(invoice),
     ...(sendError ? { scheduled_send_error: 'Ask the office.' } : {}),
   };
 }
 
+// One at a time: each asks who pays it now.
+async function techInvoices(invoices) {
+  const rows = [];
+  for (const invoice of invoices) rows.push(await techInvoice(invoice));
+  return rows;
+}
+
 // The list is one customer's, on their route: every invoice of a business is the office's to browse.
 async function techInvoiceList(req, res, next) {
   try {
     if (!isTechnicianRequest(req)) return next();
-    const customerId = req.query.customerId || req.query.customer_id;
-    if (!customerId || !(await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Not found' });
+    // One id, given once: the customer checked here is the customer the list reads.
+    const { customerId, customer_id: alias, ...filters } = req.query;
+    if (alias !== undefined || typeof customerId !== 'string' || !(await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Not found' });
+    req.query = { ...filters, customerId };
     const json = res.json.bind(res);
-    res.json = ({ invoices, total, page }) => json({ invoices: invoices.map(techInvoice), total, page });
+    res.json = ({ invoices, total, page }) => techInvoices(invoices).then((rows) => json({ invoices: rows, total, page }), next);
     return next();
   } catch (err) { return next(err); }
 }
@@ -50,10 +60,11 @@ async function techInvoiceList(req, res, next) {
 // The open invoice on that page (?full=1). The visit checkout keeps its own smaller copy.
 const wantsFullInvoice = async (req, invoice) => req.query.full === '1' && techHandlesBilling(req) && technicianServicesCustomer(req, invoice.customer_id);
 
-// Not theirs to act on: a bill somebody else pays, one held for the office, or a customer no longer on their route. Their visit
+// Not theirs to act on: a bill somebody else pays, one held for the office (a send nobody could confirm is one), or a customer no
+// longer on their route. Their visit
 // stays read-locked until `trx` ends.
 async function refuseNotTheirs(trx, tech, invoice, act) {
-  if (invoiceHeldForChemicalReview(invoice)) throw new Error('This invoice is held for the office to review.');
+  if (invoiceHeldForChemicalReview(invoice) || isStaleClaimReviewHold(invoice)) throw new Error('This invoice is held for the office to review.');
   await refusePayerInvoice(trx, tech, invoice, act);
   await fenceTechRoute(trx, tech, invoice.customer_id, { share: true });
 }
@@ -63,26 +74,41 @@ const proveTheirs = async (conn, tech, invoice, act) => {
     return null;
   } catch (err) { return err.code && !err.isOperational ? 'Could not check this invoice. Try again.' : err.message; }
 };
-const invoiceRow = (id) => db('invoices').where({ id }).first();
+const refused = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
+const invoiceRow = (id, conn = db) => conn('invoices').where({ id }).first();
 
-// Refuses (409) a technician who may not `act` on this invoice, and answers with the invoice. Nothing for the office.
+// Refuses (409) a technician who may not `act` on this invoice as it is now. In a transaction their visit stays held until it ends.
+async function proveOrRefuse(conn, tech, invoiceId, act) {
+  const refusal = await proveTheirs(conn, tech, await invoiceRow(invoiceId, conn), act);
+  if (refusal) throw refused(refusal);
+}
 async function checkTheirInvoice(req, act) {
   const tech = billingTech(req);
-  if (!tech) return null;
-  const invoice = await invoiceRow(req.params.id);
-  const refusal = await proveTheirs(db, tech, invoice, act);
-  if (refusal) throw Object.assign(new Error(refusal), { statusCode: 409, isOperational: true });
-  return invoice;
+  if (!tech) return undefined;
+  return proveOrRefuse(db, tech, req.params.id, act);
 }
 
 // In front of a read that only serves such an action.
 const mayActOnInvoice = (act) => (req, res, next) => checkTheirInvoice(req, act).then(() => next(), next);
 
-// Runs a change to a technician's invoice while their visit is held. Anyone else's just runs.
-async function onTheirInvoice(req, act, run) {
-  const invoice = await checkTheirInvoice(req, act);
-  return invoice ? whileOnRoute(billingTech(req), invoice.customer_id, run) : run();
+// For a writer that locks the invoice itself: it runs this in that transaction, on the locked row. Nothing for the office.
+function lockedInvoiceCheck(req, act) {
+  const tech = billingTech(req);
+  return tech ? (trx, invoiceId) => proveOrRefuse(trx, tech, invoiceId, act) : undefined;
 }
+
+// Runs a change to a technician's invoice while the check holds. Anyone else's just runs.
+async function onTheirInvoice(req, act, run) {
+  const tech = billingTech(req);
+  if (!tech) return run();
+  return db.transaction(async (trx) => {
+    await proveOrRefuse(trx, tech, req.params.id, act);
+    return run();
+  });
+}
+
+// One bell for each thing they did.
+const ring = (req, what) => alertTechBilling(req, { ...what, eventId: randomUUID() });
 
 const LEG_KEYS = ['ok', 'error', 'code', 'skipped', 'deduped', 'scheduled', 'deliveryOutcome', 'recipient', 'cc'];
 const ANSWER_KEYS = ['ok', 'code', 'error', 'delivery', 'already_delivered', 'queued_delivery', 'in_progress', 'settled_zero_due', 'covered_by_credit', 'voided'];
@@ -113,7 +139,7 @@ async function techInvoiceSend(req, res, next) {
     };
     const send = res.json.bind(res);
     res.json = (body) => {
-      if (body.sms?.ok || body.email?.ok) void alertTechBilling(req, { invoice, what: 'sent invoice', did: 'sent the customer the pay link' });
+      if (body.sms?.ok || body.email?.ok) void ring(req, { invoice, what: 'sent invoice', did: 'sent the customer the pay link' });
       return send(techSendAnswer(body));
     };
     return next();
@@ -129,6 +155,12 @@ function techReceiptProof(req) {
     return refusal ? null : { theirs: true };
   };
   return { expect: { approved: { theirs: true }, rederive: theirs } };
+}
+
+// What the technician is told of a receipt. The admins hear of one that went out by either way.
+async function techReceiptAnswer(req, answer) {
+  if (answer?.sms?.ok || answer?.email?.ok) await ring(req, { invoice: await invoiceRow(req.params.id), what: 'sent receipt', did: 'sent the customer the receipt' });
+  return techSendAnswer(answer);
 }
 
 // Reminders: paused while they run, resumed while paused. Ones the office stopped, or that finished, are not theirs to start.
@@ -147,7 +179,7 @@ const techReminders = (control) => async (req, res, next) => {
       ? pauseSequence(req.params.id, { reason, adminId: req.technicianId, approved })
       : resumeSequence(req.params.id, undefined, { approved })));
     if (out?.previewChanged) return res.status(409).json(changed);
-    await alertTechBilling(req, { invoice: await invoiceRow(req.params.id), what: 'invoice reminders', did });
+    await ring(req, { invoice: await invoiceRow(req.params.id), what: 'invoice reminders', did });
     return res.json({ ok: true });
   } catch (err) { return next(err); }
 };
@@ -163,8 +195,8 @@ const remindersForCaller = (req, body) => (isTechnicianRequest(req) ? {
 async function onTheirCustomer(req, control, run) {
   const customerId = req.params.id;
   const answer = await whileOnRoute(billingTech(req), customerId, run);
-  if (answer.status === 200 && REMINDERS[control]) await alertTechBilling(req, { customerId, what: 'reminders', did: REMINDERS[control].did });
+  if (answer.status === 200 && REMINDERS[control]) await ring(req, { customerId, what: 'reminders', did: REMINDERS[control].did });
   return answer;
 }
 
-module.exports = { onTheirCustomer, techInvoice, techInvoiceList, wantsFullInvoice, mayActOnInvoice, onTheirInvoice, techInvoiceSend, techSendAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { onTheirCustomer, techInvoice, techInvoiceList, wantsFullInvoice, mayActOnInvoice, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };

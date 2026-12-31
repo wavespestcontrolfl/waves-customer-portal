@@ -160,7 +160,8 @@ async function list(invoiceId) {
     .select('id', 'invoice_id', 'file_name', 'mime_type', 'file_size_bytes', 'created_at');
 }
 
-async function upload(invoice, files = [], { uploadedByTechId = null } = {}) {
+// `mayChange(trx, invoiceId)` throws when the person adding the files may not (tech-invoices.js), asked on the locked invoice.
+async function upload(invoice, files = [], { uploadedByTechId = null, mayChange = null } = {}) {
   if (!invoice?.id) {
     throw attachmentError('Invoice not found', 404);
   }
@@ -185,6 +186,7 @@ async function upload(invoice, files = [], { uploadedByTechId = null } = {}) {
     const locked = await trx('invoices').where({ id: invoice.id }).forUpdate()
       .first('id', 'status', 'sent_at', 'sms_sent_at', 'email_sent_at');
     if (!locked) throw attachmentError('Invoice not found', 404);
+    await mayChange?.(trx, invoice.id);
     assertNotBeingSent(locked);
     return Helpers.reserveAttachmentUpload(trx, locked, { uploadedByTechId });
   });
@@ -220,6 +222,7 @@ async function upload(invoice, files = [], { uploadedByTechId = null } = {}) {
       const lockedInvoice = await trx('invoices').where({ id: invoice.id }).forUpdate()
         .first('id', 'customer_id', 'status', 'sent_at', 'sms_sent_at', 'email_sent_at');
       if (!lockedInvoice) throw attachmentError('Invoice not found', 404);
+      await mayChange?.(trx, invoice.id);
       assertNotBeingSent(lockedInvoice);
       // The send episode moved since the reservation (a delivery landed while the files were being stored), or the
       // reservation ran out: the files are not part of anything a send approved. Nothing is inserted; the objects are removed.
@@ -295,11 +298,12 @@ async function deleteStoredObject(attachment) {
   }
 }
 
-async function remove(invoiceId, attachmentId) {
+async function remove(invoiceId, attachmentId, { mayChange = null } = {}) {
   // The invoice row is locked first (the send claim's UPDATE waits on it, and this waits on a claim), so the
   // sending check, the storage delete and the row delete are one decision. A storage failure rolls it all back.
   return db.transaction(async (trx) => {
     const lockedInvoice = await trx('invoices').where({ id: invoiceId }).forUpdate().first('id', 'status');
+    await mayChange?.(trx, invoiceId);
     assertNotBeingSent(lockedInvoice);
     const attachment = await trx('invoice_attachments').where({ id: attachmentId, invoice_id: invoiceId }).first();
     if (!attachment) {

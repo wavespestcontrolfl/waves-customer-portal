@@ -24,7 +24,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
-const { techInvoice, techInvoiceList, wantsFullInvoice, mayActOnInvoice, onTheirInvoice, techInvoiceSend, techSendAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
+const { techInvoice, techInvoiceList, wantsFullInvoice, mayActOnInvoice, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -1028,7 +1028,7 @@ router.get('/:id', async (req, res, next) => {
   try {
     const invoice = await InvoiceService.getById(req.params.id);
     if (!invoice) return res.status(404).json({ error: 'Not found' });
-    if (isTechnicianRequest(req) && await wantsFullInvoice(req, invoice)) return res.json(techInvoice(invoice));
+    if (isTechnicianRequest(req) && await wantsFullInvoice(req, invoice)) return res.json(await techInvoice(invoice));
     if (!(await technicianMayReadInvoice(req, invoice))) {
       return res.status(404).json({ error: 'Not found' });
     }
@@ -1065,9 +1065,9 @@ router.post('/:id/attachments', billingAccess(customerOfInvoice), attachmentUplo
   try {
     const invoice = await db('invoices').where({ id: req.params.id }).first();
     if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
-    const attachments = await onTheirInvoice(req, 'add files to', () => InvoiceAttachments.upload(invoice, req.files || [], {
-      uploadedByTechId: req.technicianId || null,
-    }));
+    const attachments = await InvoiceAttachments.upload(invoice, req.files || [], {
+      uploadedByTechId: req.technicianId || null, mayChange: lockedInvoiceCheck(req, 'add files to'),
+    });
     await db('activity_log').insert({
       customer_id: invoice.customer_id,
       admin_user_id: req.technicianId || null,
@@ -1093,7 +1093,7 @@ router.delete('/:id/attachments/:attachmentId', billingAccess(customerOfInvoice)
   try {
     const invoice = await db('invoices').where({ id: req.params.id }).first();
     if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
-    const removed = await onTheirInvoice(req, 'remove files from', () => InvoiceAttachments.remove(req.params.id, req.params.attachmentId));
+    const removed = await InvoiceAttachments.remove(req.params.id, req.params.attachmentId, { mayChange: lockedInvoiceCheck(req, 'remove files from') });
     await db('activity_log').insert({
       customer_id: invoice.customer_id,
       admin_user_id: req.technicianId || null,
@@ -3055,7 +3055,7 @@ router.post('/:id/send-receipt', billingAccess(customerOfInvoice), async (req, r
     // Per-leg certainty ('sent' | 'not_sent' | 'unknown' | 'not_requested') rides along so the dialog
     // never offers to resend a text or email that may already have reached the customer.
     const answer = body && delivery ? { ...body, delivery } : body;
-    res.status(status).json(isTechnicianRequest(req) ? techSendAnswer(answer) : answer);
+    res.status(status).json(isTechnicianRequest(req) ? await techReceiptAnswer(req, answer) : answer);
   } catch (err) { next(err); }
 });
 

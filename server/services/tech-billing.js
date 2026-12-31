@@ -73,14 +73,15 @@ async function fenceTechRoute(trx, tech, customerId, { share = false } = {}) {
 
 // A bill that belongs to a third-party payer stays with the office: billed to one, on a payer's statement, withdrawn to one, or
 // owned by the payer now set on the customer, the visit or any visit it bills together. Not known = refused.
+async function payerOwnsNow(invoice, conn = db) {
+  const owner = await require('./invoice-payer-ownership').invoicePayerOwnership(invoice, conn);
+  return owner || (await require('./visit-completion-packets').invoicePayerOwnedNow(invoice.id, conn) ? 'payer_owned' : null);
+}
 async function refusePayerInvoice(conn, tech, invoice, act = 'void') {
   if (!tech) return;
-  const { invoicePayerOwnership } = require('./invoice-payer-ownership');
-  const owner = await invoicePayerOwnership(invoice, conn);
+  const owner = await payerOwnsNow(invoice, conn);
   if (owner === 'payer_unverifiable') throw new Error(`Cannot ${act}: who pays this invoice could not be checked. Try again, or ask the office.`);
-  if (owner || await require('./visit-completion-packets').invoicePayerOwnedNow(invoice.id, conn)) {
-    throw new Error(`Cannot ${act} an invoice billed to a third party. Ask the office.`);
-  }
+  if (owner) throw new Error(`Cannot ${act} an invoice billed to a third party. Ask the office.`);
 }
 
 // The same proof for money that leaves through Stripe: `send` runs while the technician's visit is locked, so the customer
@@ -120,9 +121,8 @@ const staffName = async (req) => req.technician?.name
 //   paymentId: the payment or refund it is about, when there is one: a retry stays quiet, a second one always rings.
 //              Without one, the same action on the same invoice rings again only once its bell is closed.
 // About an invoice, or (a refund: the payment may have none) about `customerId`.
-// `eventId`: a payment or an estimate, so each one rings. Without it, one open alert stands for the customer or invoice.
-async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did, paymentId, estimateId, office = false }) {
-  const eventId = paymentId || estimateId;
+// `eventId`: a payment, an estimate or one act (a send), so each one rings. Without it, one open alert stands for the customer or invoice.
+async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did, paymentId, estimateId, eventId = paymentId || estimateId, office = false }) {
   if (!office && !isTechnicianRequest(req)) return;
   const about = invoice
     ? { on: ` on invoice ${invoice.invoice_number || 'with no number'}`, link: `/admin/invoices?invoice=${invoice.id}`, subject: { type: 'invoice', id: String(invoice.id) } }
@@ -224,5 +224,5 @@ async function alertTappedPrepay({ id: paymentId, metadata, amount_received: rec
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, refusePayerInvoice, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, payerOwnsNow, refusePayerInvoice, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };
