@@ -1454,10 +1454,13 @@ suite('a change Claude asks for', () => {
       test.each([
         [{ topic: 'chart-visibility', ask: 'Who can see this chart?', choices: ['All staff', 'Admins only'] }],
         [{ topic: 'chart-style', ask: 'Which chart can dispatchers edit?' }],
+        [{ topic: 'homepage-layout', ask: 'Which layout for the new homepage?', choices: ['Compact', 'Wide'] }],
+        [{ topic: 'chart-style', choices: ['Option A', 'Option B'] }],
+        [{ topic: 'chart-style', choices: ['The first one', 'The second one'] }],
         [{ topic: 'caption-wording', ask: 'Which wording for the Instagram caption?' }],
         [{ topic: 'report-audience', ask: 'Which one for this?', choices: ['The first', 'The second'] }],
         [{ topic: 'chart-style', ask: 'Which group can view this chart?', choices: ['Managers only', 'Everyone'] }],
-      ])('who sees what, and what the public sees, is his to say each time: %j', async (more) => {
+      ])('who sees what, what the public sees, and a choice that means nothing by itself, are asked each time: %j', async (more) => {
         const { id } = await ask(more);
         expect((await shown(id)).can_keep).toBe(false);
       });
@@ -1469,6 +1472,8 @@ suite('a change Claude asks for', () => {
         const { data } = await use('answer_check', { id, answer: 'Both fit.', needs_you: true, ask: 'Which chart goes first?', choices: ['Bars', 'Lines'], topic: 'first-chart', start: '1-aaaaaaaa' });
         expect(data.owner_answer).toBeUndefined();
         expect(await shown(id)).toMatchObject({ can_keep: false });
+        await says(id, 'Lines');
+        expect(await kept()).toEqual([expect.objectContaining({ answer: 'Bars' })]);
       });
 
       test('Remove on an old screen leaves the answer he gave since', async () => {

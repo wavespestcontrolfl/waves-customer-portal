@@ -54,7 +54,7 @@ async function list(technicianId, now = new Date(), rows = MAX_ROWS, page = 0) {
       .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     SavedAnswers.list(technicianId),
   ]);
-  return { needsYou: needsYou.map((check) => ({ ...check, can_keep: !check.job && SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers };
+  return { needsYou: needsYou.map((check) => ({ ...check, can_keep: SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers };
 }
 
 /** Whether any check waits on the owner: the bell in Agents stays on while one does. */
@@ -147,8 +147,7 @@ async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask
       .where((q) => (saw ? q.where({ owner_answered_at: saw }).whereRaw(HE_ANSWERED) : q.whereRaw(`${HE_ANSWERED} IS NOT TRUE`)))
       .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_ANSWERED))
       .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question }).returning(FIELDS);
-    // A repeating job's run is handed on by his own reply, so he is always asked there.
-    return { saved: row, before: row && !row.job && await usesBefore(trx, actor, row) };
+    return { saved: row, before: row && await usesBefore(trx, actor, row) };
   });
   if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks: if he answered it, give his owner_answered_at too. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
   // Loaded here: the bell reads this file to know what still waits.

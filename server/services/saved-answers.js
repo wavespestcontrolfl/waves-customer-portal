@@ -27,17 +27,17 @@ const ALWAYS_HIS = new RegExp(`[$%@]|\\d{4,}|\\b(?:${[
   'law\\w*', 'legal\\w*', 'licen[sc]\\w*', 'permits?', 'tax\\w*', 'insur\\w*', 'contracts?', 'sign\\w*',
   'safe\\w*', 'unsafe', 'danger\\w*', 'chemical\\w*', 'pesticid\\w*', 'products?', 'rates?', 'dos(?:e|es|age)', 'mix\\w*', 'labels?', 'spray\\w*', 'ounces?', 'oz', 'gallons?',
   'who', 'whom', 'see', 'visib\\w*', 'shar\\w*', 'hid(?:e|den)', 'staff', 'admins?', 'team', 'managers?', 'everyone', 'groups?', 'roles?', 'audience', 'views?', 'open\\w*', 'edit\\w*', 'chang\\w*', 'dispatch\\w*', 'office',
-  'captions?', 'social\\w*', 'instagram', 'facebook', 'google', 'tik ?tok', 'youtube', 'linkedin', 'blog\\w*', 'newsletters?', 'flyers?', 'signs?', 'technicians?', 'employees?',
+  'home ?pages?', 'landing', 'sites?', '\\w*\\.com', 'captions?', 'social\\w*', 'instagram', 'facebook', 'google', 'tik ?tok', 'youtube', 'linkedin', 'blog\\w*', 'newsletters?', 'flyers?', 'signs?', 'technicians?', 'employees?',
   'rules?', 'allow\\w*', 'always', 'never',
 ].join('|')})\\b`, 'i');
 
-// Yes and No mean something only beside their own question.
-const BARE = /^(?:yes|no)\b/i;
+// These mean something only beside their own question.
+const BARE = /^(?:yes|no|ok|same|both|neither|either|this|that|options?|choices?|plan|version|(?:the )?(?:first|second|third|last|other|new|old|current|left|right|top|bottom)(?: one)?$|\w$)\b/i;
 const topicOf = (topic) => (typeof topic === 'string' && topic.length <= MAX_TOPIC && TOPIC.test(topic) ? topic : null);
 
-/** Whether this question's answer may be kept: it is about looks, it has choices, and nothing in it is always his. */
-function canKeep({ topic, ask, what, answer, choices }) {
-  if (!topicOf(topic) || !LOOKS.test(topic) || !choices?.length || choices.some((choice) => BARE.test(choice))) return false;
+/** Whether this question's answer may be kept: it is about looks, it has choices, it is no repeating job's (his own reply hands that on), and nothing in it is always his. */
+function canKeep({ job, topic, ask, what, answer, choices }) {
+  if (job || !topicOf(topic) || !LOOKS.test(topic) || !choices?.length || choices.some((choice) => BARE.test(choice))) return false;
   return ![topic.replace(/-/g, ' '), ask, what, answer, ...choices].some((words) => ALWAYS_HIS.test(String(words || '')) || MAYBE_PAY.test(String(words || '')));
 }
 
