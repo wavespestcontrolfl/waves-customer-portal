@@ -68,6 +68,7 @@ import {
   STILL_DECIDING_HELP,
   isCallableEstimate,
   isCallTodayEstimate,
+  LEAD_LOST_REASON,
 } from "@estimate-call-today";
 import { etDateString, formatETDate, formatETTime } from "../../lib/timezone";
 import {
@@ -1632,10 +1633,6 @@ function useLastEstimates(selectedQuote, filter, loading) {
 }
 
 // The lead's reason for the reason picked on its estimate.
-const LEAD_LOST_REASON = {
-  declined_price: "price", declined_competitor: "competitor", declined_timing: "not_ready", not_needed: "no_need",
-  diy: "diy", no_response: "no_response",
-};
 const markLeadLost = (lead, reason) => adminFetch(`/admin/leads/${lead.id}/lost`, {
   method: "POST",
   body: JSON.stringify({ reason: LEAD_LOST_REASON[reason] || "other", seen_status: lead.status, seen_updated_at: lead.updated_at }),

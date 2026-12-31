@@ -7,8 +7,9 @@ const { technicianCustomerIdsSubquery } = require('./technician-visit-scope');
 const logger = require('./logger');
 const { isCommercialProposalData } = require('./estimate-proposal');
 
-// An estimate for several homes, or a commercial proposal: either can reach a home or a payer off the technician's route.
-const withOffice = ({ estimate_group_id: group, estimate_data: data }) => Boolean(group) || isCommercialProposalData(data);
+// An estimate for several homes, for the home a customer is moving to, or a commercial proposal: each can reach a home or a
+// payer off the technician's route.
+const withOffice = ({ estimate_group_id: group, estimate_data: data }) => Boolean(group) || Boolean(data?.move?.moveId) || isCommercialProposalData(data);
 
 const LIST_LIMIT = 200;
 const money = (value) => (Number(value) > 0 ? Math.round(Number(value) * 100) / 100 : null);
@@ -109,7 +110,7 @@ async function listOwnEstimates(technicianId, { now = new Date(), handlesBilling
       // A walk-up quote the technician typed goes by email only (validators/walkup-email-only.js).
       db.raw('EXISTS (SELECT 1 FROM tech_walkup_intakes typed WHERE typed.estimate_id = e.id AND typed.typed_by_tech) as email_only'),
       db.raw('(e.customer_id IN (?)) as on_route', [routeCustomers(technicianId)]),
-      db.raw("jsonb_build_object('addressUnverified', e.estimate_data->'addressUnverified', 'estimatorEngine', e.estimate_data->'estimatorEngine', 'proposal', e.estimate_data->'proposal', 'deliveryState', e.estimate_data->'deliveryState') as estimate_data"));
+      db.raw("jsonb_build_object('addressUnverified', e.estimate_data->'addressUnverified', 'estimatorEngine', e.estimate_data->'estimatorEngine', 'proposal', e.estimate_data->'proposal', 'move', e.estimate_data->'move', 'deliveryState', e.estimate_data->'deliveryState') as estimate_data"));
   const followedUp = await followedUpIds(rows.filter(hasMenu));
   const riskReview = await riskReviewIds(rows.filter((row) => handlesBilling && hasMenu(row) && ['sent', 'viewed'].includes(row.status)));
   return rows.map((row) => ({ ...estimateRow(row, now), menu: menuFields(row, { handlesBilling, followedUp, riskReview }) }));

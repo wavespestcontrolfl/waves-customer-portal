@@ -7412,6 +7412,7 @@ router.patch('/:id', async (req, res, next) => {
     if (!updatedCount) {
       return res.status(409).json({ error: 'Estimate changed while you were editing. Refresh and retry.' });
     }
+    await techActions.closeLeadOfLoss(req, estimate);
     logger.info(`[estimates] Updated estimate ${req.params.id}: ${JSON.stringify(Object.keys(updates))}`);
     res.json({ success: true });
   } catch (err) {

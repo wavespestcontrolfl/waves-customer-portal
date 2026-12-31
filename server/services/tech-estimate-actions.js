@@ -5,6 +5,7 @@
  * proposal, stays with the office: either can reach a home or a payer that is not on the technician's route.
  */
 const db = require('../models/db');
+const logger = require('./logger');
 const scope = require('./technician-visit-scope');
 const { namedToTechnicians, routeCustomers, withOffice } = require('./tech-own-estimates');
 const { techHandlesBilling, alertTechBilling } = require('./tech-billing');
@@ -117,6 +118,20 @@ async function sendInTurn(req, estimate, send) {
   }
 }
 
+// The office's page closes a lost estimate's lead with it. For a technician, who has no leads, the server does. The loss stands
+// when this fails: the lead is still open for the office.
+async function closeLeadOfLoss(req, estimate) {
+  if (!scope.isTechnicianRequest(req) || req.body.status !== 'declined') return;
+  const { LEAD_LOST_REASON } = require('../../shared/estimate-call-today.cjs');
+  const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+  const open = (q) => q.where({ estimate_id: estimate.id }).whereIn('status', OPEN_LEAD_STATUSES);
+  try {
+    for (const id of await db('leads').whereNull('deleted_at').modify(open).pluck('id')) {
+      await require('./lead-attribution').markLost(id, { reason: LEAD_LOST_REASON[req.body.disposition] || 'other', competitor: req.body.competitorName, onlyIf: open });
+    }
+  } catch (err) { logger.warn(`[tech-estimates] lead of lost estimate ${estimate.id} left open (${err.code || err.message})`); }
+}
+
 // A technician's win: every rule is asked again as the last step before it commits, and the admins hear about it.
 const winOnRoute = (req) => (scope.isTechnicianRequest(req)
   ? { beforeCommit: (trx, { estimate }) => fenceOwnEstimate(trx, req, estimate, { won: true }) } : {});
@@ -126,4 +141,4 @@ const bellForWin = (req, result) => (result.alreadyAccepted ? null
 // A technician's answer is that it worked, and what to know: never the converted customer, plan or invoice rows.
 const winForCaller = (req, result) => ({ success: true, ...(scope.isTechnicianRequest(req) ? pick(result, ['alreadyAccepted', 'warnings']) : result) });
 
-module.exports = { estimateAccess, fenceOwnEstimate, sendInTurn, releaseFollowUp, winOnRoute, bellForWin, winForCaller };
+module.exports = { estimateAccess, fenceOwnEstimate, sendInTurn, closeLeadOfLoss, releaseFollowUp, winOnRoute, bellForWin, winForCaller };

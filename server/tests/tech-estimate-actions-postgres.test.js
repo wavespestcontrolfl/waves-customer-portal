@@ -108,9 +108,10 @@ postgres("a technician's actions on their clients' estimates", () => {
     const theirs = await estimateFor(colleague);
     const group = await estimateFor(me, { estimate_group_id: randomUUID() });
     const commercial = await estimateFor(me, { estimate_data: { proposal: { enabled: true } } });
+    const newHome = await estimateFor(me, { estimate_data: { move: { moveId: randomUUID() } } });
     const archived = await estimateFor(me);
     await trx('customers').where({ id: archived.customer_id }).update({ deleted_at: new Date() });
-    for (const [row, status] of [[theirs, 404], [archived, 404], [group, 409], [commercial, 409]]) {
+    for (const [row, status] of [[theirs, 404], [archived, 404], [group, 409], [newHome, 409], [commercial, 409]]) {
       for (const request of every(row.id)) expect([request[1], (await call(...request)).status]).toEqual([request[1], status]);
       expect(await read(row.id)).toMatchObject({ status: 'sent', expires_at: row.expires_at, last_follow_up_at: null });
     }
@@ -160,6 +161,17 @@ postgres("a technician's actions on their clients' estimates", () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  test('an extension given away before its text and email stands, and tells nobody', async () => {
+    const { extendEstimate } = require('../services/estimate-extension');
+    const mine = await estimateFor(me);
+    let checks = 0;
+    const beforeWrite = async () => { checks += 1; if (checks === 2) throw Object.assign(new Error('gone'), { statusCode: 404 }); };
+    const { smsResult, emailResult } = await extendEstimate({ estimate: mine, days: 7, silent: false, entryPoint: 'admin_estimate_extend', workflow: 'x', smsMetadata: {}, beforeWrite });
+    expect([checks, smsResult.sent, emailResult.sent]).toEqual([2, false, false]);
+    expect(mockSend).not.toHaveBeenCalled();
+    expect((await read(mine.id)).expires_at.getTime()).toBeGreaterThan(mine.expires_at.getTime());
+  });
+
   test('a send that breaks before the provider frees the turn, and the app and the text share one', async () => {
     const mine = await estimateFor(me);
     const broken = Object.assign(new Error('down'), { providerOutcome: { deliveryOutcome: 'not_sent' } });
@@ -188,11 +200,13 @@ postgres("a technician's actions on their clients' estimates", () => {
 
   test('extends without a text when they choose so, marks lost with a reason, and deletes a draft', async () => {
     const mine = await estimateFor(me);
+    const [lead] = await trx('leads').insert({ first_name: 'Dana', phone: '+19415550131', status: 'estimate_sent', estimate_id: mine.id }).returning('*');
     expect((await call('POST', `/${mine.id}/extend`, { days: 14, silent: true })).status).toBe(200);
     expect((await read(mine.id)).expires_at.getTime()).toBeGreaterThan(mine.expires_at.getTime());
     expect(mockSend).not.toHaveBeenCalled();
     expect((await call('PATCH', `/${mine.id}`, LOST)).status).toBe(200);
     expect(await read(mine.id)).toMatchObject({ status: 'declined', disposition: 'declined_price' });
+    expect(await trx('leads').where({ id: lead.id }).first()).toMatchObject({ status: 'lost', lost_reason: 'price' }); // as on the office's page
     const draft = await estimateFor(me, { status: 'draft', sent_at: null });
     expect((await call('DELETE', `/${draft.id}`)).status).toBe(200);
     expect(await read(draft.id)).toBeUndefined();
