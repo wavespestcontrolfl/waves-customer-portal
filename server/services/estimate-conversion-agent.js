@@ -413,10 +413,12 @@ async function recentCustomerTexts(customer) {
 // "Cancel Tuesday, can we do Friday instead?" moves one visit; it does not leave.
 const withoutMovedVisit = (text) => (REBOOK_RE.test(text)
   ? String(text).replace(/\bcancel\w*(?=\s+(?:on\s+|my\s+|the\s+)?(?:visit|appointment|today|tomorrow|mon|tue|wed|thu|fri|sat|sun))/gi, '') : text);
-function needsPerson(body, recentTexts = []) {
-  const { reserviceOfferSuppressed } = require('./sms-shadow-drafter');
-  return [body, ...recentTexts].map(withoutMovedVisit).some((text) => matchesIssue(text, ALL_HOLD_RES) || reserviceOfferSuppressed(text));
-}
+const wordsHold = (text) => matchesIssue(withoutMovedVisit(text), ALL_HOLD_RES);
+// The drafter's own hand-off words. They also catch "No thanks" and "What chemicals do you use?", so an earlier text the model cleared no longer holds.
+const handOffWords = (text) => require('./sms-shadow-drafter').reserviceOfferSuppressed(withoutMovedVisit(text));
+const needsPerson = (body) => wordsHold(body) || handOffWords(body);
+const heldByEarlier = (rows) => rows.some((row) => row.person_check === 'yes' || wordsHold(row.message_body)
+  || (row.person_check !== 'no' && handOffWords(row.message_body)));
 
 // "Thanks" needs no reply. "Yes" does when it answers something we asked.
 function noReplyNeeded(decision, recentSmsThread = []) {
@@ -665,14 +667,16 @@ const asking = new Map(); // both lanes run at once on a new text: the second wa
  */
 async function heldForPerson({ customer, smsLogId, body }) {
   const recent = await recentCustomerTexts(customer);
-  const others = recent.filter((row) => row.id !== smsLogId);
-  const earlier = others.map((row) => row.message_body);
-  if (needsPerson(body, earlier) || recent.some((row) => row.person_check === 'yes')) return true;
-  if (!smsLogId) return true; // nowhere to keep the verdict
-  const saved = recent.find((row) => row.id === smsLogId)?.person_check;
-  if (saved && !asking.has(smsLogId)) return saved !== 'no'; // while it is being asked, the saved word is only a placeholder
-  if (!asking.has(smsLogId)) asking.set(smsLogId, askPersonCheck(smsLogId, body, earlier).finally(() => asking.delete(smsLogId)));
-  return (await asking.get(smsLogId)) !== 'no';
+  const others = (rows) => rows.filter((row) => row.id !== smsLogId);
+  if (!smsLogId || wordsHold(body) || heldByEarlier(others(recent))) return true; // with no record there is nowhere to keep the verdict
+  let verdict = recent.find((row) => row.id === smsLogId)?.person_check;
+  if (!verdict || asking.has(smsLogId)) { // while it is being asked, the saved word is only a placeholder
+    if (!asking.has(smsLogId)) asking.set(smsLogId, askPersonCheck(smsLogId, body, others(recent).map((row) => row.message_body)).finally(() => asking.delete(smsLogId)));
+    verdict = await asking.get(smsLogId);
+    // Another text can turn out to be a complaint while this one was being read.
+    if (verdict === 'no' && heldByEarlier(others(await recentCustomerTexts(customer)))) return true;
+  }
+  return verdict !== 'no' || handOffWords(body);
 }
 
 /** Whether a draft may be written at all: nobody has to answer it in person, and today's limit has room. */

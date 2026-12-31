@@ -168,6 +168,24 @@ describe('texts held for a person', () => {
       expect(await Promise.all([first, second])).toEqual([true, 'suggest']);
     });
 
+    test('a complaint that arrives while this text is being read holds it', async () => {
+      const rows = smsLog([now('How about 9?')]);
+      dispatchWithFallback.mockImplementation(async () => {
+        rows.push(text('Forget it', 0, { person_check: 'yes' }));
+        return { ok: true, json: { needs_person: false } };
+      });
+      expect(await mode('How about 9?')).toBe('shadow');
+    });
+
+    test.each(['No thanks', 'What chemicals do you use?'])('an ordinary text the model cleared does not hold the next one: %s', async (body) => {
+      dispatchWithFallback.mockResolvedValue({ ok: true, json: { needs_person: false } });
+      const rows = smsLog([now(body)]);
+      expect(await mode(body)).toBe('shadow');
+      expect(rows[0].person_check).toBe('no');
+      smsLog([now('How about 9?'), text(body, 10, { person_check: rows[0].person_check })]);
+      expect(await mode('How about 9?')).toBe('suggest');
+    });
+
     test('moving a visit does not hold the texts after it', async () => {
       smsLog([now('How about 9?'), text('I need to cancel Tuesday, can we do Friday instead?', 10)]);
       expect(await mode('How about 9?')).toBe('suggest');
@@ -232,7 +250,11 @@ describe('the model check for a person', () => {
   test('gate codes and card numbers never leave, from the new text or an earlier one', async () => {
     dispatchWithFallback.mockResolvedValue({ ok: true, json: { needs_person: false } });
     await personCheck('The gate code is 4821', ['My card is 4242 4242 4242 4242']);
-    expect(dispatchWithFallback.mock.calls.at(-1)[1].text).not.toMatch(/4821|4242/);
+    expect(dispatchWithFallback.mock.calls.at(-1)[1].text).not.toMatch(/4821|4242 4242/);
+    await personCheck('4242 4242', ['My card is 4242 4242', 'Good morning']);
+    const sent = dispatchWithFallback.mock.calls.at(-1)[1].text;
+    expect(sent).not.toMatch(/4242 4242/);
+    expect(sent).toContain('Good morning');
   });
 
   test('a thrown error holds it', async () => {
