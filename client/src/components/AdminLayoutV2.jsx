@@ -422,7 +422,7 @@ export default function AdminLayoutV2({ pageBoundary }) {
   // UX scoping only: the API's requireAdmin middleware is the boundary.
   useEffect(() => {
     if (!user || user.role === "admin") return;
-    if (isPathAdminOnly(location.pathname, { billing: user.canManageBilling === true })) {
+    if (isPathAdminOnly(location.pathname, user)) {
       // Schedule, not dashboard: admin-dashboard.js is requireAdmin, so the
       // dashboard would land a technician on a page of 403s (codex P1).
       navigate(TECHNICIAN_HOME, { replace: true });
@@ -480,7 +480,7 @@ export default function AdminLayoutV2({ pageBoundary }) {
   // it is not ready in this very render, before the re-verify effect runs, so
   // no other admin page mounts on it for a frame (pre-push P1).
   const canRenderRoute = sessionReady
-    && (user?.role === "admin" || !isPathAdminOnly(location.pathname, { billing: user?.canManageBilling === true }));
+    && (user?.role === "admin" || !isPathAdminOnly(location.pathname, user));
 
   const smsSession = staffSmsSession(sessionReady, user);
   const routeKey = `${location.pathname}${location.search}${location.hash}`;

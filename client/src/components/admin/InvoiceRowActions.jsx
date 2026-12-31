@@ -42,20 +42,19 @@ function takeBackItems({ inv, can, canCollect, canUndoPayment, isAdmin, busy, on
       onClick: () => on.cancelPlan(inv.id, inv.active_payment_plan.id),
     },
     canUndoPayment && { key: "undo", label: "Undo payment", onClick: () => on.undoPayment(inv) },
-    can.office !== false && inv.status === "prepaid" && { key: "reverse", label: "Reverse prepaid", disabled: busy.reverse, onClick: () => on.reversePrepaid(inv.id) },
+    isAdmin && inv.status === "prepaid" && { key: "reverse", label: "Reverse prepaid", disabled: busy.reverse, onClick: () => on.reversePrepaid(inv.id) },
     canCollect && !can.readOnly && { key: "void", label: "Void", disabled: busy.row, onClick: () => on.void(inv.id) },
   ];
 }
 
 function moreItems(props) {
   const { inv, can, isAdmin, on, pdf } = props;
-  const office = can.office !== false;
   return [
-    office && isEditable(inv) && { key: "edit", label: "Edit", onClick: () => on.edit(inv) },
+    isAdmin && isEditable(inv) && { key: "edit", label: "Edit", onClick: () => on.edit(inv) },
     can.copyPayLink && { key: "link", label: "Copy link", onClick: () => on.copyLink(inv) },
     pdf && { key: "pdf", label: "Download PDF", onClick: () => window.open(pdf, "_blank", "noopener,noreferrer") },
     isAdmin && { key: "address", label: "Edit address", onClick: () => on.editAddress(inv) },
-    office && { key: "prepay", label: inv.annual_prepay_term_id ? "Annual prepay ✓" : "Annual prepay", onClick: () => on.annualPrepay(inv) },
+    isAdmin && { key: "prepay", label: inv.annual_prepay_term_id ? "Annual prepay ✓" : "Annual prepay", onClick: () => on.annualPrepay(inv) },
     ...takeBackItems(props),
   ];
 }
@@ -63,7 +62,7 @@ function moreItems(props) {
 function SendButton({ inv, can, canSendReceipt, on }) {
   if (can.canSendInitial) return <Button onClick={() => on.send(inv)}>Send</Button>;
   if (can.canResend) return <Button onClick={() => on.send(inv)}>Resend</Button>;
-  if (!canSendReceipt) return null;
+  if (!canSendReceipt || can.readOnly) return null;
   return (
     <Button aria-label={inv.receipt_sent_at ? "Resend receipt" : "Send receipt"} onClick={() => on.receipt(inv)}>
       Receipt
@@ -85,11 +84,11 @@ function StatementLink({ payerId }) {
 }
 
 function VoidedActions(props) {
-  const { inv, can, isAdmin, busy, on } = props;
+  const { inv, isAdmin, busy, on } = props;
   return (
     <>
       {isAdmin && <Button disabled={busy.row} onClick={() => on.unvoid(inv.id)}>Unvoid</Button>}
-      {can.office !== false && !inv.archived_at && (
+      {isAdmin && !inv.archived_at && (
         <Button variant="ghost" disabled={busy.row} onClick={() => on.archive(inv.id)}>Archive</Button>
       )}
       <RowActionsMenu items={takeBackItems(props)} text="More" title="More" />
@@ -118,14 +117,14 @@ function OpenActions(props) {
   );
 }
 
-// `can.office` is false for a technician who handles billing: no editing, prepay, archiving or prepaid reversal.
-// The open invoice's buttons: the main step, Payment, More for the rest, and Add files.
+// The open invoice's buttons: the main step, Payment, More for the rest, and Add files. A technician who handles billing has no
+// editing, prepay, archiving or prepaid reversal.
 export default function InvoiceRowActions(props) {
-  const { inv, busy, on, addFiles } = props;
+  const { inv, isAdmin, busy, on, addFiles } = props;
   return (
     <div role="group" aria-label="Invoice actions" className="u-mobile-slider u-action-row mb-3 flex gap-2 px-4 md:flex-wrap">
       {inv.status === "void" ? <VoidedActions {...props} /> : <OpenActions {...props} />}
-      {props.can.office !== false && inv.archived_at && <Button disabled={busy.row} onClick={() => on.unarchive(inv.id)}>Unarchive</Button>}
+      {isAdmin && inv.archived_at && <Button disabled={busy.row} onClick={() => on.unarchive(inv.id)}>Unarchive</Button>}
       {addFiles && <Button variant="row" {...addFiles}>Add files</Button>}
     </div>
   );
