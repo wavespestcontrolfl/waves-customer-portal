@@ -1062,6 +1062,27 @@ describe('phoneReuseStillValidOnLockedRow — the phone arm revalidated under th
     expect(phoneReuseStillValidOnLockedRow({ ...base, customer_id: 'cust-1' }, { ...args, customerId: 'cust-1' })).toBe(true);
   });
 
+  test('a surname conflict stands unless the repeat-call lookup, asked again under the lock, names this lead', () => {
+    const lead = { ...base, id: 'lead-1', first_name: 'Nora', last_name: 'Dell' };
+    const call = { ...args, firstName: 'Nora', lastName: 'Tell' };
+    expect(phoneReuseStillValidOnLockedRow(lead, { ...call, repeatLeadId: 'lead-1' })).toBe(true);
+    expect(phoneReuseStillValidOnLockedRow(lead, { ...call, repeatLeadId: 'lead-2' })).toBe(false);
+    expect(phoneReuseStillValidOnLockedRow(lead, { ...call, repeatLeadId: null })).toBe(false);
+    expect(phoneReuseStillValidOnLockedRow({ ...lead, id: undefined }, call)).toBe(false);
+  });
+
+  test('the surname is flagged from the locked lead this call reused, never from its own fresh one', () => {
+    const { surnameConfirmReasons } = require('../services/repeat-call-lead');
+    const call = { first_name: 'Nora', last_name: 'Tell' };
+    const locked = { first_name: 'Nora', last_name: 'Dell' };
+    expect(surnameConfirmReasons(call, locked, 'phone')).toEqual(['last_name_heard_differently']);
+    expect(surnameConfirmReasons(call, locked, 'same_call_stamp')).toEqual(['last_name_heard_differently']);
+    expect(surnameConfirmReasons(call, locked, 'same_call_sid')).toEqual([]);
+    expect(surnameConfirmReasons(call, call, 'phone')).toEqual([]);
+    expect(surnameConfirmReasons(call, { ...locked, last_name: null }, 'phone')).toEqual([]);
+    expect(surnameConfirmReasons(call, null, 'phone')).toEqual([]);
+  });
+
   test('a name conflict landing between selection and lock revokes the reuse (audit 2026-08-30 #1 race)', () => {
     // A concurrent call or admin edit named the row after the lookup's
     // corroboration passed — writing past it is the cross-caller merge.
