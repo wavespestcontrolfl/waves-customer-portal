@@ -12,6 +12,7 @@ const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
 const AgentChecks = require('../services/agent-checks');
+const ClaudeJobs = require('../services/claude-jobs');
 const AgentBoard = require('../services/agent-board');
 const AiCredits = require('../services/ai-credits');
 const AiSubscriptions = require('../services/ai-subscriptions');
@@ -63,9 +64,19 @@ router.get('/checks', ownerOnly, async (req, res, next) => {
 });
 router.post('/checks/:id/done', ownerOnly, async (req, res, next) => {
   try {
-    if (!(await AgentChecks.putAway(req.technicianId, req.params.id))) return res.status(404).json({ error: 'That one is not open anymore.' });
+    if (!(await AgentChecks.putAway(req.technicianId, req.params.id, req.body?.answered_at))) return res.status(404).json({ error: 'That one is not open anymore.' });
     await ApprovalsBell.settle(req.technicianId);
     return res.json({ done: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+// A repeating Claude job neither account started: the next sweep asks again (services/claude-jobs.js).
+router.post('/checks/:id/retry', ownerOnly, async (req, res, next) => {
+  try {
+    if (!uuidOrNull(req.params.id) || !(await ClaudeJobs.retry(req.technicianId, req.params.id, req.body?.answered_at))) return res.status(409).json({ error: 'That one cannot be tried again now.' });
+    await ApprovalsBell.settle(req.technicianId);
+    return res.json({ retrying: true });
   } catch (err) {
     return next(err);
   }
