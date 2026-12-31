@@ -35,7 +35,7 @@ function pdfHref(inv) {
 }
 
 // What takes something back comes last, and asks first.
-function takeBackItems({ inv, can, canCollect, canUndoPayment, isAdmin, busy, on }) {
+function takeBackItems({ inv, canCollect, canUndoPayment, isAdmin, busy, on }) {
   return [
     isAdmin && inv.active_payment_plan && {
       key: "cancel-plan", label: "Cancel plan", disabled: busy.cancelPlan,
@@ -43,7 +43,7 @@ function takeBackItems({ inv, can, canCollect, canUndoPayment, isAdmin, busy, on
     },
     canUndoPayment && { key: "undo", label: "Undo payment", onClick: () => on.undoPayment(inv) },
     isAdmin && inv.status === "prepaid" && { key: "reverse", label: "Reverse prepaid", disabled: busy.reverse, onClick: () => on.reversePrepaid(inv.id) },
-    canCollect && !can.readOnly && { key: "void", label: "Void", disabled: busy.row, onClick: () => on.void(inv.id) },
+    canCollect && { key: "void", label: "Void", disabled: busy.row, onClick: () => on.void(inv.id) },
   ];
 }
 
@@ -62,7 +62,7 @@ function moreItems(props) {
 function SendButton({ inv, can, canSendReceipt, on }) {
   if (can.canSendInitial) return <Button onClick={() => on.send(inv)}>Send</Button>;
   if (can.canResend) return <Button onClick={() => on.send(inv)}>Resend</Button>;
-  if (!canSendReceipt || can.readOnly) return null;
+  if (!canSendReceipt) return null;
   return (
     <Button aria-label={inv.receipt_sent_at ? "Resend receipt" : "Send receipt"} onClick={() => on.receipt(inv)}>
       Receipt

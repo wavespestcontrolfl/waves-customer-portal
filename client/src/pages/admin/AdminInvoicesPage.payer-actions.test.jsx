@@ -169,8 +169,11 @@ describe("invoice row bar", () => {
     });
 
     it.each([["a third party pays", { payer_billed: true }], ["is held for the office", { chemical_review_hold: true }]])("offers nothing on a bill that %s", async (_, extra) => {
-      await expandInvoice(extra, THEIRS);
-      expect(offered()).toEqual([]);
+      rows = [{ ...baseInvoice, ...extra }];
+      render(<MemoryRouter initialEntries={[THEIRS]}><AdminInvoicesPage /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
+      expect(await screen.findByRole("link", { name: "Customer" })).toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: "Invoice actions" })).not.toBeInTheDocument();
     });
 
     it("records cash or a check for the whole balance the box showed", async () => {

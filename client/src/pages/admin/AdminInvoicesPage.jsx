@@ -2352,10 +2352,10 @@ function InvoiceList({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
-      {customerFilterId && (
+      {isAdminUser && customerFilterId && (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-md border-hairline border-zinc-200 bg-white pl-4 text-ui-body">
           <span>One customer's invoices</span>
-          {isAdminUser && <TapButton type="button" onClick={clearCustomerFilter} variant="ghost">Show all</TapButton>}
+          <TapButton type="button" onClick={clearCustomerFilter} variant="ghost">Show all</TapButton>
         </div>
       )}
       {/* List */}
@@ -2994,7 +2994,7 @@ function OpenInvoiceBody({ showToast, actions, children }) {
   const files = useInvoiceFiles(actions.inv.id, showToast);
   return (
     <>
-      <InvoiceRowActions {...actions} addFiles={!actions.can.readOnly && files.addFiles} />
+      {!actions.can.readOnly && <InvoiceRowActions {...actions} addFiles={files.addFiles} />}
       <input
         id={`invoice-attachments-${actions.inv.id}`}
         name="invoice_attachments"
