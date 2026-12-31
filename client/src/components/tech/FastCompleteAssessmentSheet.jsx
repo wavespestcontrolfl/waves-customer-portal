@@ -50,7 +50,6 @@ import useBackdate from '../../hooks/useBackdate';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import useWalkupSetup from '../../hooks/useWalkupSetup';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
-import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import { adminEstimateHref, customerEstimateHref } from '../admin/StickyActionBar';
 import { estimateLineOf } from '../../lib/assessment-fast-complete';
@@ -186,27 +185,25 @@ function EstimateLine({ summary, service }) {
 // Build assessment: before Complete while the visit is on site, so the estimate
 // can carry it while Treat today is still open (owner 2026-12-22), and on the
 // saved view as Send assessment. The server answers this visit's photos only
-// while the switch is on, only for an assessment visit and only to an admin (a
-// technician login never asks). Anything else, a failed read included, shows no
+// while the switch is on, only for an assessment visit and, to a technician, only
+// for their own. Anything else, a failed read included, shows no
 // section: it is an extra and never holds the sheet.
 //
 // Held above both views, so a run started before Complete is still the same run
 // after it. `built` is what the visit already has, the server's list first: a
 // sheet opened again offers the review, not a second paid build.
 function useVisitAssessment(serviceId, request) {
-  const isAdmin = useIsStaffAdmin();
   const [offer, setOffer] = useState(null);
   const [run, setRun] = useState({ state: 'idle' });
   const latest = useRef(0);
   const load = useCallback(async () => {
-    if (!isAdmin) return;
     const mine = ++latest.current;
     try {
       const data = await request(`/admin/photo-assessments/visit/${encodeURIComponent(serviceId)}/photos`);
       if (mine !== latest.current || data?.enabled !== true || !Array.isArray(data.photos)) return;
       setOffer((prev) => ({ photos: data.photos, max: data.max_photos, onSite: data.on_site === true, built: mergeBuilt(data.built, prev?.built) }));
     } catch { /* the last answer stands */ }
-  }, [isAdmin, serviceId, request]);
+  }, [serviceId, request]);
   const build = async (kind, photoIds, note) => {
     setRun({ state: 'building' });
     try {
