@@ -1,0 +1,67 @@
+// A repeat call and the open lead it belongs to, when only the last name was heard differently.
+const logger = require('./logger');
+const { applyOpenLeadPredicate } = require('./lead-statuses');
+const { buildTriageItem } = require('./call-routing-gates');
+const { lockTriageCall } = require('../utils/triage-locks');
+const { primaryServiceInterest } = require('../utils/lead-service-interest');
+const { properCase } = require('../utils/name-case');
+const { normalizeNamePart, sameSpokenFirstName, spokenFirstNameVariants } = require('../utils/name-match');
+
+function surnameHeardDifferently(extracted, lead) {
+  const [first, leadFirst] = [extracted.first_name, lead.first_name].map(normalizeNamePart);
+  const [last, leadLast] = [extracted.last_name, lead.last_name].map(normalizeNamePart);
+  return Boolean(first && leadFirst && last && leadLast && last !== leadLast && sameSpokenFirstName(first, leadFirst));
+}
+// The lead keeps the surname it has; the office confirms which one is right. Judged on the locked row this call reused.
+const surnameConfirmReasons = (extracted, lockedLead, via) => (
+  ['phone', 'same_call_stamp'].includes(via) && lockedLead && surnameHeardDifferently(extracted, lockedLead) ? ['last_name_heard_differently'] : []);
+
+// The open lead a repeat call belongs to when the transcript heard another surname ("Dell", then "Tell"), or null.
+// Owner 2026-12-30: same phone, first name and service is one lead. First names keep the fixed list (no sound-alikes).
+// Two open leads for that first name on the phone are two people until someone says otherwise. The lookup asks this,
+// and the write asks it again under the row lock.
+async function repeatCallLeadId(database, { phone, firstName, lastName, services }) {
+  if (!phone || !firstName || !lastName || !services?.length) return null;
+  const variants = spokenFirstNameVariants(normalizeNamePart(firstName));
+  const open = await applyOpenLeadPredicate(database('leads').where({ phone }).whereNull('deleted_at'))
+    .whereRaw("LOWER(REGEXP_REPLACE(first_name, '[^a-zA-Z0-9]', '', 'g')) = ANY(?::text[])", [variants])
+    .limit(2).select('id', 'first_name', 'last_name', 'service_interest');
+  const primary = (label) => primaryServiceInterest(label).trim().toLowerCase();
+  const fits = open.length === 1 && surnameHeardDifferently({ first_name: firstName, last_name: lastName }, open[0])
+    && services.map(primary).includes(primary(open[0].service_interest));
+  return fits ? open[0].id : null;
+}
+// The labels a call like this one can leave on its lead: the lead writer's own, and what the recurring rule turns it
+// into when the booking pass backfills service_interest.
+function repeatCallServices(extracted, service, recurringDefault) {
+  if (!service) return [];
+  const program = recurringDefault({ ...extracted, matched_service: service, specific_service_name: service });
+  return [...new Set([service, program.matched_service, program.specific_service_name].filter(Boolean))];
+}
+
+// The Needs Review card for that surname: one per call, and a surname a person already settled on the call is not
+// asked again. Returns the reasons that keep the call open for review.
+async function fileSurnameCard(conn, { reasons, written, lead, callLogId, extracted, extraction, procToken }) {
+  if (!written || !reasons.length) return [];
+  const card = { call_log_id: callLogId, reason_code: reasons[0] };
+  try {
+    return await conn.transaction(async (trx) => {
+      await lockTriageCall(trx, callLogId);
+      if (!(await trx('call_log').where({ id: callLogId, processing_token: procToken }).forUpdate().first('id'))) return [];
+      const settled = await trx('triage_items').where({ ...card, resolution_source: 'human' }).whereIn('status', ['resolved', 'dismissed']).select('payload');
+      const heard = normalizeNamePart(extracted.last_name);
+      if (settled.some((row) => normalizeNamePart(row.payload?.heard_last_name) === heard)) return [];
+      await trx('triage_items').insert(buildTriageItem({
+        callLogId, flag: reasons[0], severity: 'advisory',
+        extraction: extraction || { meta: { call_summary: extracted.call_summary || null } },
+        extraPayload: { lead_id: lead.id, heard_last_name: properCase(extracted.last_name), lead_last_name: lead.last_name },
+      })).onConflict(trx.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
+      return reasons;
+    });
+  } catch (err) {
+    logger.warn(`[call-proc] surname card skipped: ${err.code || err.name || 'error'}`);
+    return reasons;
+  }
+}
+
+module.exports = { surnameConfirmReasons, repeatCallLeadId, repeatCallServices, fileSurnameCard };

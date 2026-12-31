@@ -4,7 +4,8 @@ const { randomUUID } = require('crypto');
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../config/twilio-numbers', () => ({ isInternalNumber: () => false, isOwnedNumber: () => false }));
-const { _test: { findReusableCallLead, extractedNameMatchesCustomer, leadPrimaryService, repeatCallLeadId } } = require('../services/call-recording-processor');
+const { _test: { findReusableCallLead, extractedNameMatchesCustomer, leadPrimaryService } } = require('../services/call-recording-processor');
+const { repeatCallLeadId, repeatCallServices, fileSurnameCard } = require('../services/repeat-call-lead');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('caller identity lookup on PostgreSQL', () => {
@@ -50,7 +51,7 @@ jest.setTimeout(30000);
   describe('a repeat call heard with another surname (owner 2026-12-30)', () => {
     const roach = 'Cockroach Treatment Service';
     const open = (extra = {}) => lead('Nora', 6, { last_name: 'Dell', status: 'contacted', service_interest: roach, ...extra });
-    const again = (extra = {}) => lookup('Nora', { lastName: 'Tell', service: roach, ...extra });
+    const again = (extra = {}) => lookup('Nora', { lastName: 'Tell', services: [roach], ...extra });
     test.each([
       ['the same service', {}],
       ['the same first service with another added', { service_interest: `${roach} + Lawn Care Service` }],
@@ -72,7 +73,7 @@ jest.setTimeout(30000);
     });
     test('stays separate when the call names no service', async () => {
       await trx('leads').insert(open());
-      expect((await again({ service: null })).lead).toBeNull();
+      expect((await again({ services: [] })).lead).toBeNull();
     });
     test('stays separate when two open leads both fit', async () => {
       await trx('leads').insert([open(), open({ last_name: 'Cruz' })]);
@@ -85,7 +86,7 @@ jest.setTimeout(30000);
     });
     test('asked again before the write, a second open lead for that first name ends the match', async () => {
       const first = open();
-      const ask = () => repeatCallLeadId(trx, { phone, firstName: 'Nora', lastName: 'Tell', service: roach });
+      const ask = () => repeatCallLeadId(trx, { phone, firstName: 'Nora', lastName: 'Tell', services: [roach] });
       await trx('leads').insert(first);
       expect(await ask()).toBe(first.id);
       await trx('leads').insert(open({ last_name: 'Cruz' }));
@@ -94,16 +95,59 @@ jest.setTimeout(30000);
     test('a catalog name with a plus sign is one service, not its first word', async () => {
       const first = open({ service_interest: 'Lawn + Tree & Shrub' });
       await trx('leads').insert(first);
-      expect((await again({ service: 'Lawn' })).lead).toBeNull();
-      expect((await again({ service: 'Lawn + Tree & Shrub' })).lead?.id).toBe(first.id);
+      expect((await again({ services: ['Lawn'] })).lead).toBeNull();
+      expect((await again({ services: ['Lawn + Tree & Shrub'] })).lead?.id).toBe(first.id);
     });
     test('the service compared is the one the lead writer saves, not the coarse category', async () => {
       const service = leadPrimaryService({ matched_service: 'Rodent Control' }, { service_request: { primary_service_category: 'exclusion' } });
       expect(service).toBe('Rodent Exclusion');
       const first = open({ service_interest: service });
       await trx('leads').insert(first);
-      expect((await again({ service })).lead?.id).toBe(first.id);
-      expect((await again({ service: 'Rodent Control' })).lead).toBeNull();
+      expect((await again({ services: [service] })).lead?.id).toBe(first.id);
+      expect((await again({ services: ['Rodent Control'] })).lead).toBeNull();
+    });
+  });
+  test('a repeat call still joins after the recurring rule renamed the first call\u2019s service', async () => {
+    const services = repeatCallServices({ matched_service: 'General Pest Control' }, 'General Pest Control',
+      (view) => ({ ...view, matched_service: 'Quarterly Pest Control', specific_service_name: 'Quarterly Pest Control' }));
+    expect(services).toEqual(['General Pest Control', 'Quarterly Pest Control']);
+    expect(repeatCallServices({}, null, (view) => view)).toEqual([]);
+    const first = lead('Nora', 6, { last_name: 'Dell', service_interest: 'Quarterly Pest Control' });
+    await trx('leads').insert(first);
+    expect((await lookup('Nora', { lastName: 'Tell', services })).lead?.id).toBe(first.id);
+  });
+  describe('the Needs Review card for a surname heard two ways', () => {
+    const callId = randomUUID(); const procToken = randomUUID();
+    const cards = () => trx('triage_items').where({ call_log_id: callId, reason_code: 'last_name_heard_differently' });
+    const file = (extra = {}) => fileSurnameCard(trx, { reasons: ['last_name_heard_differently'], written: true, callLogId: callId, procToken,
+      lead: { id: randomUUID(), last_name: 'Dell' }, extracted: { first_name: 'Nora', last_name: 'tell' }, extraction: null, ...extra });
+    beforeEach(async () => {
+      await trx.raw('CREATE TEMP TABLE triage_items (LIKE public.triage_items INCLUDING ALL) ON COMMIT DROP');
+      await trx.raw('CREATE TEMP TABLE call_log ON COMMIT DROP AS SELECT * FROM public.call_log WITH NO DATA');
+      await trx('call_log').insert({ id: callId, processing_token: procToken });
+    });
+    test('one open advisory card, however often the call is processed', async () => {
+      expect(await file()).toEqual(['last_name_heard_differently']);
+      expect(await file()).toEqual(['last_name_heard_differently']);
+      const [card, ...more] = await cards();
+      expect(more).toEqual([]);
+      expect(card).toMatchObject({ status: 'open', severity: 'advisory', category: 'name_review',
+        payload: { heard_last_name: 'Tell', lead_last_name: 'Dell' } });
+    });
+    test('a surname a person settled is not asked again, another one is', async () => {
+      await file();
+      await cards().update({ status: 'resolved', resolution_source: 'human' });
+      expect(await file()).toEqual([]);
+      expect(await file({ extracted: { last_name: 'Bell' } })).toEqual(['last_name_heard_differently']);
+      expect(await cards().where({ status: 'open' })).toHaveLength(1);
+    });
+    test.each([
+      ['the lead write did not land', { written: false }],
+      ['the surname agrees', { reasons: [] }],
+      ['another pass took the call over', { procToken: randomUUID() }],
+    ])('no card when %s', async (_name, extra) => {
+      expect(await file(extra)).toEqual([]);
+      expect(await cards()).toEqual([]);
     });
   });
   test('spelling support cannot override surname or ownership conflicts', async () => {

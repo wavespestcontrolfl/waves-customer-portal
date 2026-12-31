@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render as renderPlain, screen, waitFor, within } fr
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../utils/admin-fetch';
-import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, LongDriveEvidence, NameSpellingEvidence, NewNumberEvidence, PhoneYesEvidence, visitWhenText } from './TriageInboxTabV2';
+import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, LongDriveEvidence, NameSpellingEvidence, HeardLastNameEvidence, NewNumberEvidence, PhoneYesEvidence, visitWhenText } from './TriageInboxTabV2';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 
@@ -584,6 +584,16 @@ describe('NewNumberEvidence', () => {
     expect(screen.queryByRole('button')).toBeNull();
     rerender(<NewNumberEvidence payload={payload} isOpenView isAdmin={false} />);
     expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+describe('HeardLastNameEvidence', () => {
+  it('shows both last names, and nothing without one', () => {
+    const { rerender } = render(<HeardLastNameEvidence payload={JSON.stringify({ heard_last_name: 'Tell', lead_last_name: 'Dell' })} />);
+    expect(screen.getByText('Heard on this call:').parentElement).toHaveTextContent('Heard on this call: Tell');
+    expect(screen.getByText('On the lead:').parentElement).toHaveTextContent('On the lead: Dell');
+    rerender(<HeardLastNameEvidence payload={{}} />);
+    expect(screen.queryByText('On the lead:')).toBeNull();
   });
 });
 

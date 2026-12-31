@@ -1072,7 +1072,7 @@ describe('phoneReuseStillValidOnLockedRow — the phone arm revalidated under th
   });
 
   test('the surname is flagged from the locked lead this call reused, never from its own fresh one', () => {
-    const { surnameConfirmReasons } = CallRecordingProcessor._test;
+    const { surnameConfirmReasons } = require('../services/repeat-call-lead');
     const call = { first_name: 'Nora', last_name: 'Tell' };
     const locked = { first_name: 'Nora', last_name: 'Dell' };
     expect(surnameConfirmReasons(call, locked, 'phone')).toEqual(['last_name_heard_differently']);
