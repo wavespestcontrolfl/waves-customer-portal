@@ -300,7 +300,7 @@ const SERVICE_DETAILS_COPY = {
         ['Signal word', 'CAUTION'],
         ['Standard station checks', '4 per year (quarterly)'],
         ['Required for coverage', 'Annual inspection + current payments'],
-        ['Retreatment', 'As your signed agreement or bond states. New agreements cover retreatment only, with no damage repair'],
+        ['Retreatment and repair', 'As your signed agreement or bond states. A new termite bond, if you add one, covers retreatment and repair of new subterranean termite damage, up to $1,000,000 in total. Without a bond there is no damage repair'],
         // Bond option (owner 2026-07-20): terms are program structure and
         // stable; the per-application price for each term lives on the
         // estimate's bond selector, never in this static guide (rates are
@@ -378,11 +378,11 @@ const SERVICE_DETAILS_COPY = {
       },
       {
         q: 'What exactly does the agreement cover?',
-        a: 'Your signed agreement covers subterranean termites, including Formosan. It does not cover drywood termites, powderpost beetles or old house borers; drywood treatment such as Bora-Care\u00ae is quoted separately. Retreatment terms are the ones in your signed agreement or bond. New agreements cover retreatment only, with no damage repair; a bond signed earlier follows its own terms.',
+        a: 'Your signed agreement covers subterranean termites, including Formosan. It does not cover drywood termites, powderpost beetles or old house borers; drywood treatment such as Bora-Care\u00ae is quoted separately. Retreatment and repair terms are the ones in your signed agreement or bond. A new termite bond, if you add one, covers retreatment and repair of new subterranean termite damage, up to $1,000,000 in total, with limits and conditions. Without a bond there is no damage repair; a bond signed earlier follows its own terms.',
       },
       {
         q: 'What does the agreement NOT cover?',
-        a: 'Drywood termites, powderpost beetles, old house borers and other wood-destroying organisms; damage that existed before coverage began; repair of termite damage on new agreements (a bond signed earlier follows its own terms); detached structures (sheds, fences, decks) unless added in writing; and whole-structure fumigation. Keeping coverage active requires the annual inspection, current payments, and reasonable property conditions \u2014 no wood-to-soil contact, moisture problems addressed, and access for inspections. Your signed agreement is the authority; read it and ask us anything unclear.',
+        a: 'Drywood termites, powderpost beetles, old house borers and other wood-destroying organisms; damage that existed before coverage began; repair of termite damage unless you have a termite bond that includes it (a bond signed earlier follows its own terms); detached structures (sheds, fences, decks) unless added in writing; and whole-structure fumigation. Keeping coverage active requires the annual inspection, current payments, and reasonable property conditions \u2014 no wood-to-soil contact, moisture problems addressed, and access for inspections. Your signed agreement is the authority; read it and ask us anything unclear.',
       },
     ],
     // Termite-specific customer responsibilities (external review): the
