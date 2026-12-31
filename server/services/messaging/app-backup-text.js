@@ -121,9 +121,8 @@ async function subjectOf(input) {
 
 /** What a visit alert is about to say, read before it goes: a visit that moves on while it is sent has changed. */
 async function subjectBefore(input) {
-  if (!appBackupTextsLive()) return null;
   try {
-    return WAIT_MINUTES[typeOf(input)] && input.customerId ? await subjectOf(input) : null;
+    return WAIT_MINUTES[typeOf(input)] && input.customerId && appBackupTextsLive() ? await subjectOf(input) : null;
   } catch (err) {
     logger.error(`[app-backup-text] an alert gets no backup text: its visit was not read (${err.code || err.name || 'error'})`);
     return null;
