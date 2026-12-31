@@ -608,6 +608,14 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         expect(await row(id)).toMatchObject({ pet_details: 'Two dogs, side gate K4821', mowing_notes: 'Mows Mondays' });
       });
 
+      test('a refused change to the sensitivity details leaves their warning on', async () => {
+        const id = await withPreferences(mockStaff);
+        await trx('property_preferences').where({ customer_id: id }).update({ chemical_sensitivities: true, chemical_sensitivity_details: 'Asthma, gate K4821' });
+        expect(await save(id, { chemicalSensitivities: false, chemicalSensitivityDetails: '', mowingNotes: 'Mows Mondays' }))
+          .toMatchObject({ status: 200, body: { rejected: [{ field: 'chemicalSensitivityDetails' }] } });
+        expect(await row(id)).toMatchObject({ chemical_sensitivities: true, chemical_sensitivity_details: 'Asthma, gate K4821', mowing_notes: 'Mows Mondays' });
+      });
+
       test('a code on file anywhere for the customer is hidden in every text, nested ones too, and in the page itself', async () => {
         const id = await withPreferences(mockStaff);
         await trx('customers').where({ id }).update({ gate_code: 'K7755' });
@@ -682,6 +690,13 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         expect([move.status, estimateEnabled, 'apply' in move, 'new_home' in move, 'estimate_id' in move]).toEqual(['open', false, false, false, false]);
         expect(JSON.stringify(move)).not.toMatch(/Office only|40 Sample|34285/);
         expect([move.typed_address, move.normalized_address]).toEqual([true, { city: 'Venice' }]);
+        const { GATE_TECH_QUICK_LINK_TEXTS: was } = process.env;
+        const target = async () => (await call(`/../m/${own}/moves`)).body.text;
+        delete process.env.GATE_TECH_QUICK_LINK_TEXTS;
+        expect([await target(), await asAdmin(target)]).toEqual([null, expect.objectContaining({ hasTexts: false })]);
+        process.env.GATE_TECH_QUICK_LINK_TEXTS = 'true';
+        expect(await target()).toEqual(expect.objectContaining({ hasTexts: false }));
+        if (was === undefined) delete process.env.GATE_TECH_QUICK_LINK_TEXTS; else process.env.GATE_TECH_QUICK_LINK_TEXTS = was;
 
         sendMovingLink.mockClear();
         for (const [path, method] of [['moves', 'GET'], ['moving-link', 'POST'], ['moving-email', 'POST']]) {

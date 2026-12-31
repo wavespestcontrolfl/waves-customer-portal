@@ -190,6 +190,11 @@ describe('CustomerMovingCardV2', () => {
     state.list = { moves: [], text: { phone: null, hasTexts: false } };
     render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
     expect(await screen.findByRole('button', { name: 'Text link' })).toBeDisabled();
+    cleanup();
+    state.list = { moves: [], text: null }; // a technician who may not text links
+    render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
+    await screen.findByRole('button', { name: 'Email link' });
+    expect(screen.queryByLabelText('Text link')).toBeNull();
   });
 
   it('new-home estimate: start, open and blocked each show their own control', async () => {

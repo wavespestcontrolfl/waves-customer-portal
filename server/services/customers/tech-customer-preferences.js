@@ -20,7 +20,7 @@ const camel = (field) => field.replace(/_([a-z])/g, (_, letter) => letter.toUppe
 
 // People type a code into any text, so every text is read through `hide`, nested ones too. Only a value that is a whole date,
 // date and time or id, a clock time in a time column, or how much of the lawn the sod covers (the holds go by it) is not text.
-const NOT_TEXT = /^(?:\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)?|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+const NOT_TEXT = /^(?:(?:19|20)\d{2}-(?:0\d|1[0-2])-[0-3]\d(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)?|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const isClockTime = (key, value) => /_(?:time|start|end)$/.test(key) && /^\d{2}:\d{2}:\d{2}$/.test(value);
 function hideIn(value, hide, key = '') {
   if (typeof value === 'string') return NOT_TEXT.test(value) || key === 'sod_covers' || isClockTime(key, value) ? value : hide(value);
@@ -32,7 +32,7 @@ function hideIn(value, hide, key = '') {
 async function codeHider(req, customerId, conn = db) {
   if (!scope.isTechnicianRequest(req)) return (value) => value;
   const hide = await customerCodeRedactor(conn, customerId);
-  return (value) => hideIn(value, hide);
+  return (value, field) => hideIn(value, hide, field);
 }
 
 function preferencesForTechnician(preferences, hide) {
@@ -66,12 +66,14 @@ async function keepHiddenTexts(trx, req, customerId, { stored, updates, outcome 
   const hide = await codeHider(req, customerId, trx);
   outcome.hiddenRejected = [];
   if (!scope.isTechnicianRequest(req)) return (record) => record;
-  const hides = (field) => !isDeepStrictEqual(hide(stored?.[field]), stored?.[field]);
+  const hides = (field) => !isDeepStrictEqual(hide(stored?.[field], field), stored?.[field]);
   for (const [field, sent] of Object.entries(updates)) {
     if (!hides(field) && !/\[redacted\]/i.test(JSON.stringify(sent))) continue;
     delete updates[field];
-    if (!isDeepStrictEqual(parsed(hide(stored?.[field])), parsed(sent))) outcome.hiddenRejected.push({ field: camel(field), message: HIDDEN_PART });
+    if (!isDeepStrictEqual(parsed(hide(stored?.[field], field)), parsed(sent))) outcome.hiddenRejected.push({ field: camel(field), message: HIDDEN_PART });
   }
+  // The warning goes with its details: not switched off by a change to them that was refused.
+  if (outcome.hiddenRejected.some(({ field }) => field === 'chemicalSensitivityDetails')) delete updates.chemical_sensitivities;
   return (record) => {
     const field = Object.keys(record.columns || {}).find((name) => hides(name) && record.columns[name] !== stored[name]);
     return field ? { ok: false, field: camel(field), message: HIDDEN_PART } : record;

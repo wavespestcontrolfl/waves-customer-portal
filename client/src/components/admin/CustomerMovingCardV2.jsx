@@ -390,11 +390,12 @@ export default function CustomerMovingCardV2({ customerId, onChanged }) {
           <Button variant="primary" className="shrink-0" onClick={copyLink} disabled={!!busy}>
             {busy === "copy" ? "Making link" : "Copy"}
           </Button>
-          {textLink ? (
+          {/* No text target at all: this login may not text the link. */}
+          {text && (textLink ? (
             <a className={buttonStyles({ variant: "primary", density, className: "no-underline shrink-0" })} aria-label="Text link" href={textLink}>Text</a>
           ) : (
             <Button variant="primary" className="shrink-0" aria-label="Text link" disabled title="No phone on file">Text</Button>
-          )}
+          ))}
         </div>
         {newHomeMoves.map((move) => (
           <NewHomeAction key={move.id} move={move} customerId={customerId} />

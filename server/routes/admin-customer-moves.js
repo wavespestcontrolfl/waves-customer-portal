@@ -40,7 +40,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { isTechnicianRequest, lockOwnCustomer, ownCustomerOnly } = require('../services/technician-visit-scope');
-const { movingEstimateLive } = require('../config/feature-gates');
+const { movingEstimateLive, techQuickLinkTextsLive } = require('../config/feature-gates');
 const Moves = require('../services/customer-moves');
 // A knex error message carries the query's bindings (typed addresses, link
 // tokens): log the code only (AGENTS.md, no PII in logs).
@@ -49,7 +49,7 @@ const errCode = (err) => String(err?.code || err?.name || 'error');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const adminOnly = [adminAuthenticate, requireAdmin];
 // The card's status and its link (owner 2026-12-30): the office, or a technician for a customer on their route. A technician
-// reads the newest move only, and of the new home whether its address is known and its city. The new home's estimate and
+// reads the newest move only (and no text target while a technician may not text a customer's link), and of the new home whether its address is known and its city. The new home's estimate and
 // Apply move change what the customer is billed: the office's.
 const MOVE_FIELDS = ['id', 'status', 'closed_reason', 'closed_at', 'link_sent_at', 'link_channel', 'submitted_at', 'address_verdict', 'move_out_date', 'move_in_date', 'applied_at', 'pause_reminder_at', 'pause_reminder_sent',
   'pause_state', 'paused_at', 'pause_ends_on'];
@@ -81,7 +81,7 @@ router.get('/:id/moves', adminAuthenticate, requireTechOrAdmin, ownCustomerOnly,
   try {
     const [rows, text] = await Promise.all([Moves.recentMoves(id, 5), Moves.textTarget(id)]);
     if (isTechnicianRequest(req)) {
-      return res.json({ estimateEnabled: false, moves: rows.slice(0, 1).map(moveForTechnician), text });
+      return res.json({ estimateEnabled: false, moves: rows.slice(0, 1).map(moveForTechnician), text: techQuickLinkTextsLive() ? text : null });
     }
     const estimateEnabled = movingEstimateLive();
     const moves = await Promise.all(rows.map(async (move) => ({
