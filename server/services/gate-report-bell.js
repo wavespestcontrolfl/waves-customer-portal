@@ -23,7 +23,7 @@ async function ringGateReport(conn, rootId) {
       subject: { type: 'check', id: `gate-report:${rootId}` },
       doneWhen: 'entrance_checked',
       who: 'person',
-    }, { dedupeKey: bellKey(rootId) });
+    }, { dedupeKey: bellKey(rootId), dedupeOpenOnly: true });
   } catch (err) {
     logger.warn(`[gate-report-bell] bell failed for ${rootId} (${err.code || err.name || 'error'})`);
     return null;

@@ -432,11 +432,13 @@ async function persistCommunityTracks(trx, memberIds, existingGates, tracks, sta
 
 const near = (a, b) => haversineMeters(Number(a.lat), Number(a.lng), Number(b.lat), Number(b.lng)) <= MERGE_RADIUS_M;
 
-// Gated for sure: a code on file, an entrance a person saved or answered, or a guardhouse stop.
+// Gated for sure: a confirmed code or instruction on file (never a customer's unreviewed note), an entrance a person
+// saved or answered, or a guardhouse stop.
 async function knownGated(trx, memberIds, existingGates, candidates) {
   if (existingGates.some((g) => g.source !== 'bouncie' || g.access_kind === 'guardhouse')) return true;
   if (candidates.some((c) => c.accessKind === 'guardhouse')) return true;
-  return Boolean(await trx('neighborhood_access').whereIn('neighborhood_id', memberIds).whereNot('status', 'retired').whereNot('access_type', 'open').first('id'));
+  return Boolean(await trx('neighborhood_access').whereIn('neighborhood_id', memberIds).whereNot('status', 'retired').whereNot('access_type', 'open')
+    .where((q) => q.where('status', 'active').orWhereNotNull('code')).first('id'));
 }
 
 const scanNote = (trx, hoodId, gate, outcome, note, at) => trx('gate_observations').insert({
@@ -471,10 +473,17 @@ async function upsertCandidate(trx, ctx, c) {
   if (live && !protectedGate) { await scanNote(trx, hood.id, upd, 'crossed', 'Scan: live after a clean entry', c.lastCleanAt); stats.gatesVerified += 1; }
 }
 
-// A turn-back with no entrance on file within reach becomes a resident gate nobody is sent to.
+// A turn-back with no entrance on file within reach becomes a resident gate nobody is sent to. At an entrance
+// the scan itself put live (no person verified it), it pauses that entrance for the office.
 async function persistTurnBacks(trx, { hood, existingGates, stats, turnBacks }) {
   for (const t of turnBacks) {
-    if (existingGates.some((g) => near(g, t))) continue;
+    const hit = existingGates.find((g) => near(g, t));
+    if (hit?.status === 'verified' && hit.source === 'bouncie' && !hit.verified_by) {
+      const [paused] = await trx('community_gates').where({ id: hit.id }).update({ status: 'disputed', verified_at: null, updated_at: trx.fn.now() }).returning('*');
+      Object.assign(hit, paused); stats.gatesPaused += 1;
+      await scanNote(trx, hood.id, hit, 'other', 'Scan: the van turned back here after it went live', t.lastObservedAt);
+    }
+    if (hit) continue;
     const [ins] = await trx('community_gates').insert({
       neighborhood_id: hood.id, label: 'Resident gate', entry_ok: false, exit_ok: false, status: 'restricted', access_kind: 'resident_only',
       lat: t.lat, lng: t.lng, approach_bearing: t.approachBearing, source: 'bouncie', observed_days: t.observedDays, last_observed_at: t.lastObservedAt,
@@ -505,13 +514,13 @@ async function mineCommunityGates(conn, { lookbackDays = 210, dryRun = true, nei
     targetRootId = rootByNb.get(neighborhoodId) || neighborhoodId;
   }
   const legs = await loadAnchoredLegs(conn, minDate);
-  if (!legs.length) return { dryRun, lookbackDays: days, busy: false, tripsScanned: 0, legsScanned: 0, communitiesAnalyzed: 0, gatesInserted: 0, gatesUpdated: 0, gatesVerified: 0, gatesBlocked: 0, tracksSaved: 0, candidates: [] };
+  if (!legs.length) return { dryRun, lookbackDays: days, busy: false, tripsScanned: 0, legsScanned: 0, communitiesAnalyzed: 0, gatesInserted: 0, gatesUpdated: 0, gatesVerified: 0, gatesBlocked: 0, gatesPaused: 0, tracksSaved: 0, candidates: [] };
   const minMs = legs[0].arrMs - 4 * 3600000;
   const maxMs = Math.max(...legs.map((l) => l.depMs || l.arrMs)) + 12 * 3600000;
   const allTrips = await loadDedupedTrips(conn, minMs, maxMs);
   const legWindows = buildLegWindows(legs, allTrips);
   const plans = analyzeCommunities(legWindows, buildPublicRoadClassifier(allTrips, legWindows), targetRootId);
-  const stats = { gatesInserted: 0, gatesUpdated: 0, gatesVerified: 0, gatesBlocked: 0, tracksSaved: 0, busy: false };
+  const stats = { gatesInserted: 0, gatesUpdated: 0, gatesVerified: 0, gatesBlocked: 0, gatesPaused: 0, tracksSaved: 0, busy: false };
   if (!dryRun && plans.length) {
     await conn.transaction(async (trx) => {
       await trx.raw("SET LOCAL lock_timeout = '500ms'");
@@ -523,7 +532,7 @@ async function mineCommunityGates(conn, { lookbackDays = 210, dryRun = true, nei
   return {
     dryRun, lookbackDays: days, busy: stats.busy, tripsScanned: allTrips.length, legsScanned: legs.length,
     communitiesAnalyzed: plans.length, gatesInserted: stats.gatesInserted, gatesUpdated: stats.gatesUpdated,
-    gatesVerified: stats.gatesVerified, gatesBlocked: stats.gatesBlocked, tracksSaved: stats.tracksSaved,
+    gatesVerified: stats.gatesVerified, gatesBlocked: stats.gatesBlocked, gatesPaused: stats.gatesPaused, tracksSaved: stats.tracksSaved,
     candidates: plans.map((p) => ({ neighborhoodId: p.rootId, name: p.name, gateCount: p.candidates.length, trackCount: p.tracks.length })),
   };
 }
@@ -533,7 +542,7 @@ async function runNightlyGateScan(conn, log) {
   if (!entranceAutoScanLive()) return null;
   try {
     const out = await mineCommunityGates(conn, { dryRun: false });
-    log.info(`[gate-scan] ${out.communitiesAnalyzed} neighborhood(s): ${out.gatesVerified} live, ${out.gatesBlocked} resident, ${out.gatesInserted} new`);
+    log.info(`[gate-scan] ${out.communitiesAnalyzed} neighborhood(s): ${out.gatesVerified} live, ${out.gatesBlocked} resident, ${out.gatesPaused} paused, ${out.gatesInserted} new`);
     return out;
   } catch (err) {
     log.error(`[gate-scan] nightly scan failed (${err.code || err.name || 'error'})`);

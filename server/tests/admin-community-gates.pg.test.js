@@ -265,6 +265,11 @@ postgres('admin-community-gates routes and dispatchGateCoverage', () => {
     expect((await call('PATCH', `/gates/${made.id}`, { label: 'North resident gate' })).status).toBe(200);
     const [closed] = await bells();
     expect(closed.done_at).toBeTruthy();
+
+    // A later report there rings again: the closed bell does not swallow it.
+    mockStaff = tech1;
+    expect((await call('POST', `/visits/${v1.visitId}/report`, { outcome: 'resident_only', lat: 27.49, lng: -82.45 })).status).toBe(201);
+    expect((await bells()).filter((b) => !b.done_at)).toHaveLength(1);
   });
 
   test('visit track binds address_key, protects office tracks for same address, and refreshes after address move', async () => {

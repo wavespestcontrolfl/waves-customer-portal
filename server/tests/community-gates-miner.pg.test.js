@@ -202,6 +202,15 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
     { lat: 27.453, lon: -82.413, speed: 20, t: 320 }, { lat: HOME.lat, lon: HOME.lng, speed: 0, t: 400 },
   ];
   // Up a private road to a gate at 27.446, a 20 s stop, and back out the way it came.
+  // Turned back at the south gate, then in through a second one north of the home.
+  const TURNED_BACK_THEN_NORTH = [
+    { lat: 27.449, lon: -82.409, speed: 25, t: 0 }, { lat: 27.450, lon: -82.410, speed: 15, t: 30 },
+    { lat: 27.451, lon: -82.411, speed: 0, t: 60 }, { lat: 27.451, lon: -82.411, speed: 0, t: 80 },
+    { lat: 27.450, lon: -82.410, speed: 10, t: 100 },
+    { lat: 27.462, lon: -82.422, speed: 15, t: 190 },
+    { lat: 27.461, lon: -82.421, speed: 0, t: 220 }, { lat: 27.461, lon: -82.421, speed: 0, t: 255 },
+    { lat: 27.459, lon: -82.419, speed: 20, t: 320 }, { lat: HOME.lat, lon: HOME.lng, speed: 0, t: 400 },
+  ];
   const TURN_BACK = [
     { lat: 27.443, lon: -82.400, speed: 25, t: 0 }, { lat: 27.445, lon: -82.400, speed: 15, t: 30 },
     { lat: 27.446, lon: -82.400, speed: 0, t: 60 }, { lat: 27.446, lon: -82.400, speed: 0, t: 80 },
@@ -273,23 +282,31 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
       await seedTrip(home, 3, drive(12));
       expect(await scan(home.nb)).toMatchObject({ gatesInserted: 1, gatesVerified: 0 });
       expect((await gatesOf(home.nb))[0]).toMatchObject({ status: 'observed', access_kind: 'unknown' });
+      // A customer's unreviewed note is not proof of a gate.
+      await trx('neighborhood_access').insert({ neighborhood_id: home.nb, access_type: 'instructions', status: 'needs_confirm', instructions: 'synthetic note', source: 'customer_sms' });
+      expect(await scan(home.nb)).toMatchObject({ gatesVerified: 0 });
       await trx('neighborhood_access').insert({ neighborhood_id: home.nb, access_type: 'keypad', code: '0000', source: 'office' });
       expect(await scan(home.nb)).toMatchObject({ gatesInserted: 0, gatesVerified: 1 });
       expect((await gatesOf(home.nb))[0].status).toBe('verified');
+    });
+
+    test('an entrance the scan put live is paused for the office when a later trip is turned back there', async () => {
+      const home = await seedHome('Synthetic Later Turn Back');
+      await seedTrip(home, 30, drive(35));
+      expect(await scan(home.nb)).toMatchObject({ gatesVerified: 1 });
+      await seedTrip(home, 3, TURNED_BACK_THEN_NORTH);
+      expect(await scan(home.nb)).toMatchObject({ gatesPaused: 1, gatesBlocked: 0 });
+      const [north, contested] = await gatesOf(home.nb);
+      expect(north.status).toBe('verified');
+      expect(contested).toMatchObject({ status: 'disputed', verified_at: null });
+      expect(await scan(home.nb)).toMatchObject({ gatesPaused: 0, gatesVerified: 0 });
     });
 
     test('a gate a van entered once and was turned back from once waits for the office, and a blocked gate is never put live', async () => {
       const home = await seedHome('Synthetic Two Gates');
       await seedTrip(home, 30, drive(35));
       // Another day: turned back at that same gate, then in through a second one north of the home.
-      await seedTrip(home, 3, [
-        { lat: 27.449, lon: -82.409, speed: 25, t: 0 }, { lat: 27.450, lon: -82.410, speed: 15, t: 30 },
-        { lat: 27.451, lon: -82.411, speed: 0, t: 60 }, { lat: 27.451, lon: -82.411, speed: 0, t: 80 },
-        { lat: 27.450, lon: -82.410, speed: 10, t: 100 },
-        { lat: 27.462, lon: -82.422, speed: 15, t: 190 },
-        { lat: 27.461, lon: -82.421, speed: 0, t: 220 }, { lat: 27.461, lon: -82.421, speed: 0, t: 255 },
-        { lat: 27.459, lon: -82.419, speed: 20, t: 320 }, { lat: HOME.lat, lon: HOME.lng, speed: 0, t: 400 },
-      ]);
+      await seedTrip(home, 3, TURNED_BACK_THEN_NORTH);
       expect(await scan(home.nb)).toMatchObject({ gatesInserted: 2, gatesVerified: 1, gatesBlocked: 0 });
       const [north, contested] = await gatesOf(home.nb);
       expect(north.status).toBe('verified');
