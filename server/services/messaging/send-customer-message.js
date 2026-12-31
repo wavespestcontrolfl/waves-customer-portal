@@ -598,10 +598,12 @@ async function sendCustomerMessage(input) {
   // The feature's canonical compound gate (this delivery gate AND
   // GATE_CALL_COMMITMENTS); live mode only — shadow observes, it never locks.
   const promises = require('../reschedule-link-promises');
-  if (promises.mode() === 'true') {
-    return promises.withSendLock(input, (lockedInput) => sendCustomerMessageCore(lockedInput));
-  }
-  return sendCustomerMessageCore(input);
+  const result = await (promises.mode() === 'true'
+    ? promises.withSendLock(input, (lockedInput) => sendCustomerMessageCore(lockedInput))
+    : sendCustomerMessageCore(input));
+  // An accepted app alert that no phone confirms is texted a few minutes later (GATE_APP_BACKUP_TEXTS).
+  await require('./app-backup-text').arm(input, result?.providerMessageId);
+  return result;
 }
 
 // The WDO report hold's two locked texts (admin-projects.js, GATE_WDO_REPORT_HOLD): the paid report's text
@@ -1775,9 +1777,6 @@ async function sendCustomerMessageCore(input) {
   // Only for a send that actually quotes a slot for a known visit, and never
   // blocking: the text is already out.
   await recordPromiseEvidenceFallback(sendInput, providerOutcome, audit);
-
-  // An alert no phone confirms is texted a few minutes later (GATE_APP_BACKUP_TEXTS).
-  if (providerOutcome.provider === 'push') await require('./app-backup-text').arm(input, providerOutcome.providerMessageId);
 
   // SMS offer ledger (GATE_SMS_OFFER_LEDGER, dark): a reply that came from an
   // agent decision and quoted appointment times leaves a record of the slots

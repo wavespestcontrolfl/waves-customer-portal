@@ -60,9 +60,21 @@ function confirmingSince(messageType, now = Date.now()) {
 
 const isProven = (sub, since) => Boolean(since && !sub.contact_phone_key && sub.alert_receipts_at && new Date(sub.updated_at) >= since);
 
+/** Limits a phone lookup to recently opened apps (minUpdatedAt), plus the phones that say when an alert arrives. */
+function reachablePhones(query, { minUpdatedAt, confirmingSince: since }) {
+  if (!minUpdatedAt) return;
+  if (!since) { query.where('updated_at', '>=', minUpdatedAt); return; }
+  query.where((q) => q.where('updated_at', '>=', minUpdatedAt)
+    .orWhere((proven) => proven.whereNotNull('alert_receipts_at').whereNull('contact_phone_key').where('updated_at', '>=', since)));
+}
+
+/** What the bell records when this phone's provider took the alert: whether its text can wait for the phone's answer. */
+const confirmsMark = (sub, { confirmingSince: since }) => (isProven(sub, since) ? { pushConfirms: true } : {});
+
 /** The alert with the token this phone answers with. Only the account holder's own phones are asked. */
 function withToken(notification, sub) {
-  if (!appBackupTextsLive() || !process.env.JWT_SECRET || !notification.notificationId || sub.contact_phone_key || !['ios', 'android'].includes(sub.platform)) return notification;
+  if (!notification.notificationId || sub.contact_phone_key || !['ios', 'android'].includes(sub.platform)) return notification;
+  if (!process.env.JWT_SECRET || !appBackupTextsLive()) return notification;
   return { ...notification, arrivalToken: `${notification.notificationId}.${sub.id}.${sign(notification.notificationId, sub.id)}` };
 }
 
@@ -170,4 +182,4 @@ async function promisesText(customerId) {
   return phones.some((phone) => isProven(phone, new Date(Date.now() - PROVEN_PHONE_DAYS * DAY)));
 }
 
-module.exports = { confirmingSince, isProven, withToken, recordArrival, arm, releaseDue, promisesText, WAIT_MINUTES };
+module.exports = { confirmingSince, reachablePhones, confirmsMark, withToken, recordArrival, arm, releaseDue, promisesText, WAIT_MINUTES };

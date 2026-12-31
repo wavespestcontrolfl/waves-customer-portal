@@ -1972,12 +1972,11 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         if (stagedSweepRunning) return;
         stagedSweepRunning = true;
         try {
-          // The visit alerts no phone confirmed (GATE_APP_BACKUP_TEXTS). A failure does not keep the closeouts back.
-          await require('./services/messaging/app-backup-text').releaseDue().catch((err) => logger.error(`[app-backup-text] sweep failed: ${err.code || err.name}`));
           await require('./services/staged-service-completion').sweepDueStagedCompletions();
           // Then the linked jobs and the finish texts whose last job just closed, with their gates off too: none strands.
-          // A failure of the first does not keep the texts back.
-          await require('./services/linked-day-release').releaseDueGroups().finally(() => require('./services/stop-text-hold').releaseDue());
+          // A failure of one does not keep the next back.
+          await require('./services/linked-day-release').releaseDueGroups().finally(() => require('./services/stop-text-hold').releaseDue())
+            .finally(() => require('./services/messaging/app-backup-text').releaseDue()); // alerts no phone confirmed
         } catch (err) {
           logger.error(`[staged-complete] sweep failed: ${err.message}`);
         } finally {
