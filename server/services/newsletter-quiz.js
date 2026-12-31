@@ -209,9 +209,9 @@ function addPolls(polls, landingLine) {
 }
 const NEWSLETTER_POLL_IDS = addPolls(NEWSLETTER_POLLS, 'Your vote is in. See you in the next Waves Newsletter.');
 // The Waves Pest Insider's next issue opens with the last poll's result (pollResultLine).
-const PEST_INSIDER_POLL_IDS = addPolls(PEST_INSIDER_POLLS, "Your vote is in. We'll share the top answer in the Waves Pest Insider.");
+const PEST_INSIDER_POLL_IDS = addPolls(PEST_INSIDER_POLLS, "Your vote is in. We'll share the top answer in Waves Insider.");
 // A retired poll keeps the thank-you line it had: it promises no result.
-const RETIRED_PEST_INSIDER_POLL_IDS = addPolls(RETIRED_PEST_INSIDER_POLLS, 'Your vote is in. See you in the next Waves Pest Insider.');
+const RETIRED_PEST_INSIDER_POLL_IDS = addPolls(RETIRED_PEST_INSIDER_POLLS, 'Your vote is in. See you in the next Waves Insider.');
 const isNewsletterPoll = (quizId) => NEWSLETTER_POLL_IDS.includes(quizId);
 // A CURRENT Waves Pest Insider poll: one a new issue may show.
 const isPestInsiderPoll = (quizId) => PEST_INSIDER_POLL_IDS.includes(quizId);

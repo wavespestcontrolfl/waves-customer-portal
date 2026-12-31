@@ -1,5 +1,5 @@
 /**
- * settlePlannedIssues: the one place that tells the owner a planned Waves Pest Insider issue did
+ * settlePlannedIssues: the one place that tells the owner a planned Waves Insider issue did
  * not go out as its FYI copy said (the plan's skip rule: one admin alert). It runs every minute
  * after the dispatcher, reads each 'scheduled' issue's send, each 'failed' issue nobody was told
  * about yet, each 'sent' one whose readers' mail servers later refused it, and each told 'failed'

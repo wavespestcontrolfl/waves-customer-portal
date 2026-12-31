@@ -652,7 +652,7 @@ describe('triggerNotification bell outcome', () => {
     expect(require('../services/push-notifications').sendToAdminUsers).not.toHaveBeenCalled();
   });
 
-  // A planned Waves Pest Insider issue's outcome alert is keyed per issue: a hit is the settle
+  // A planned Waves Insider issue's outcome alert is keyed per issue: a hit is the settle
   // step's retry of an alert that landed before its row was marked told.
   test('a keyed send-stop alert retry reuses its bell and does not push again', async () => {
     NotificationService.notifyAdmin.mockResolvedValueOnce({ id: 'outcome-bell', deduped: true });

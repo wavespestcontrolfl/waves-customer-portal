@@ -244,7 +244,7 @@ describe('buildIssue', () => {
     expect(JSON.parse(line.slice('RESULT '.length))).toEqual({ ok: true, factId: expect.any(String), pollId: PEST_INSIDER_POLL_IDS[0], loaded: [] });
   }, 60000);
 
-  test('a Waves Pest Insider poll goes in both parts and the diagnostics; any other id adds none', () => {
+  test('a Waves Insider poll goes in both parts and the diagnostics; any other id adds none', () => {
     usePlan(A01);
     const [poll] = PEST_INSIDER_POLL_IDS;
     const r = buildIssue({ sendDate: '2026-12-03', livePostFactIds: LIVE, pollQuizId: poll });

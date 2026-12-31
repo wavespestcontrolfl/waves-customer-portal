@@ -1,6 +1,6 @@
 /**
  * buildSubscriberQuery's subscriber_ids key (services/newsletter-sender.js): an exact list of
- * newsletter_subscribers ids, which a Waves Pest Insider issue uses for its audience
+ * newsletter_subscribers ids, which a Waves Insider issue uses for its audience
  * (services/newsletter-warm-audience.js). Shape only: knex toSQL, no database connection.
  */
 const { buildSubscriberQuery } = require('../services/newsletter-sender');
