@@ -5550,7 +5550,7 @@ function savedPrefFieldNames(updates, outcome) {
 
 // The sensitivity warning goes with its details the same way: never switched off by a save that kept them.
 function dropFieldsSavedTogether(updates, rejected) {
-  if (rejected.some((r) => r.field === 'chemicalSensitivityDetails')) delete updates.chemical_sensitivities;
+  if (updates.chemical_sensitivities === false && rejected.some((r) => r.field === 'chemicalSensitivityDetails')) delete updates.chemical_sensitivities;
   if (!rejected.some((r) => SOD_PREFS_INPUT_CAMEL.includes(r.field))) return;
   SOD_PREFS_INPUT_FIELDS.forEach((f) => delete updates[f]);
 }

@@ -526,6 +526,8 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       await trx('treatment_zone_maps').where({ scheduled_service_id: theirs.id }).update({ snapshot_s3_key: `treatment-zone-maps/${other.id}/a.png` });
       expect(await lawn()).toMatchObject({ scheduledServiceId: theirs.id, snapshotUrl: null });
       const editor = async () => (await call(`/../t/${theirs.id}/treatment-zone`)).body.treatmentZone;
+      const resave = async () => (await call(`/../t/${theirs.id}/treatment-zone`, 'POST', { payload: JSON.stringify({ captureMode: 'lawn', pathPoints: [{ px: { x: 1, y: 1 } }, { px: { x: 9, y: 1 } }, { px: { x: 9, y: 9 } }], closedLoop: true }) })).body;
+      expect(await resave()).toMatchObject({ treatmentZone: { scheduled_service_id: theirs.id, snapshot_s3_key: null } });
       expect(await editor()).toMatchObject({ capture_mode: 'lawn', snapshot_s3_key: null, mask_s3_key: null, snapshotUrl: null });
       expect((await asAdmin(editor)).snapshot_s3_key).toContain(other.id);
       const [mine] = await trx('scheduled_services').insert({ customer_id: id, technician_id: mockStaff.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn Care', status: 'confirmed' }).returning('id');
@@ -623,6 +625,9 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         const tooLong = () => save(id, { chemicalSensitivities: false, chemicalSensitivityDetails: 'x'.repeat(2001), mowingNotes: 'Mows Tuesdays' });
         for (const answer of [await tooLong(), await asAdmin(tooLong)]) expect(answer.body.rejected).toEqual([expect.objectContaining({ field: 'chemicalSensitivityDetails' })]);
         expect(await row(id)).toMatchObject({ chemical_sensitivities: true, chemical_sensitivity_details: 'Asthma', mowing_notes: 'Mows Tuesdays' });
+        await trx('property_preferences').where({ customer_id: id }).update({ chemical_sensitivities: false });
+        await save(id, { chemicalSensitivities: true, chemicalSensitivityDetails: 'x'.repeat(2001) });
+        expect((await row(id)).chemical_sensitivities).toBe(true); // switching it on is always kept
       });
 
       test('a one-digit code never hides a sprinkler number', async () => {

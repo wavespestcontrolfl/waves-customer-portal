@@ -1891,7 +1891,7 @@ router.post('/:id/treatment-zone', upload.fields([
       .first('id');
     if (completedRecord) await invalidateServiceReportPdfCache(completedRecord.id);
 
-    return res.json({ treatmentZone: row });
+    return res.json({ treatmentZone: ownPictures(req, row) });
   } catch (err) {
     logger.error(`[tech-track] treatment zone save failed: ${err.message}`);
     return next(err);
@@ -2030,6 +2030,11 @@ router.get('/:id/geocode', async (req, res, next) => {
   }
 });
 
+// A picture's address names the visit it was drawn on: one copied from another visit stays out of a technician's answer.
+const ownPictures = (req, row) => (isTechnicianRequest(req) ? {
+  ...row, ...Object.fromEntries(['snapshot_s3_key', 'mask_s3_key'].map((key) => [key, row[key]?.includes(`/${row.scheduled_service_id}/`) ? row[key] : null])),
+} : row);
+
 router.get('/:id/treatment-zone', async (req, res, next) => {
   try {
     // Read stays 200 with enabled:false when the gate is off so the modal
@@ -2051,15 +2056,14 @@ router.get('/:id/treatment-zone', async (req, res, next) => {
       }
       return res.json({ treatmentZone: null, enabled: true, ...(reusableOutline ? { reusableOutline } : {}) });
     }
-    // A picture's address names the visit it was drawn on: one copied from another visit stays out of a technician's answer.
-    for (const key of isTechnicianRequest(req) ? ['snapshot_s3_key', 'mask_s3_key'] : []) if (!row[key]?.includes(`/${row.scheduled_service_id}/`)) row[key] = null;
+    const mine = ownPictures(req, row);
     let snapshotUrl = null;
-    if (row.snapshot_s3_key && config.s3?.bucket) {
+    if (mine.snapshot_s3_key && config.s3?.bucket) {
       snapshotUrl = await getSignedUrl(s3, new GetObjectCommand({
-        Bucket: config.s3.bucket, Key: row.snapshot_s3_key,
+        Bucket: config.s3.bucket, Key: mine.snapshot_s3_key,
       }), { expiresIn: 3600 });
     }
-    return res.json({ treatmentZone: { ...row, snapshotUrl }, enabled: true });
+    return res.json({ treatmentZone: { ...mine, snapshotUrl }, enabled: true });
   } catch (err) {
     logger.error(`[tech-track] treatment zone fetch failed: ${err.message}`);
     return next(err);
