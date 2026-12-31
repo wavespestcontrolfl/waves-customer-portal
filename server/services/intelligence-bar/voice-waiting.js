@@ -138,7 +138,9 @@ async function finished(actorId, now = new Date()) {
 async function reopen(actorId, id) {
   return db.transaction(async (trx) => {
     const [card] = await trx('ib_pending_actions').where({ id, requested_by: String(actorId), status: 'cancelled' }).whereNotNull('task_id')
-      .whereRaw("result->>'already_true' IS NOT NULL").update({ status: 'pending', result: null, expires_at: trx.fn.now(), updated_at: trx.fn.now() }).returning('task_id');
+      .whereRaw("result->>'already_true' IS NOT NULL").update({ status: 'pending', result: null, expires_at: trx.fn.now(), updated_at: trx.fn.now(),
+        // It opens again from what was asked: a post asked for by its words stays the post it was.
+        params: trx.raw("params || jsonb_strip_nulls(jsonb_build_object('post_id', contract->'plain'->'post_id'))") }).returning('task_id');
     if (!card) return false;
     await trx('ib_tasks').where({ id: card.task_id }).update({ request: trx.raw(`request || '{"keep_open": true}'::jsonb`) });
     return true;

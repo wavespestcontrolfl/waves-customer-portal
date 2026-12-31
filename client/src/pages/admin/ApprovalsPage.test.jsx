@@ -232,6 +232,8 @@ test('a deadline is red, and the button for no says what stays', async () => {
   expect(screen.getByText('Fact 2')).not.toHaveClass('text-alert-fg');
   await press('Decide: Sample change 1');
   expect(await screen.findByRole('button', { name: 'Let it post' })).toBeInTheDocument();
+  // Start and Next pass the list by, so the card says it too.
+  expect(screen.getByRole('dialog')).toHaveTextContent('Posts Tue, Jan 5, 12:05 PM');
 });
 
 test.each([['says so', true], ['was made before cards said so', undefined]])('a card with more to say than its short words that %s shows all of it, with nothing to unfold', async (_what, more) => {

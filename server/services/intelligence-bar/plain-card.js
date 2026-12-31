@@ -446,6 +446,7 @@ function label(key) {
 const isSentence = (text) => /^[A-Z\d$“"]/.test(text);
 const PLUMBING = /\b(hash|version|ids?|fingerprint)$|^(would (create|update|merge)|sends to customer|notif(y|ies) customers?|will text customers|status|lines|eligible)$/i;
 const WRITTEN = /\b(body|message|subject|text|reply)$|^notes?$/i; // words someone will read: shown exactly as they are
+const SENT = /\b(body|message|subject|reply)$/i; // these go to someone: "No" is then a message, not a missing value
 const EMPTY = /^(none|no|nothing|false|unset|—|)( (→|->) (none|unset|—))?$/i;
 const MANY = 12;
 
@@ -462,7 +463,7 @@ function factsOf(contract, alreadySaid, off = new Map()) {
     .map((e) => ({ kind: e.kind, key: e.label.slice(0, e.label.indexOf(': ')), value: e.label.slice(e.label.indexOf(': ') + 2).trim() }))
     .map((fact) => (WRITTEN.test(fact.key) ? fact : { ...fact, value: noIds(fact.value).trim() }))
     .map((fact) => (off.has(label(fact.key)) ? { ...fact, value: off.get(label(fact.key)), off: true } : fact))
-    .filter(({ key, value, off: changed }) => !PLUMBING.test(key) && (changed || (!EMPTY.test(value) && !/[{}]/.test(value) && !(value.length > 3 && (spoken.includes(value) || spoken.includes(sentence(value)))))))
+    .filter(({ key, value, off: changed }) => !PLUMBING.test(key) && (changed || ((!EMPTY.test(value) || (SENT.test(key) && value)) && !/[{}]/.test(value) && !(value.length > 3 && (spoken.includes(value) || spoken.includes(sentence(value)))))))
     // The same words twice (a cut copy ends in an ellipsis) are said once.
     .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
 }

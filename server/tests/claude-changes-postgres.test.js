@@ -226,7 +226,12 @@ suite('a change Claude asks for', () => {
       expect((await send('POST', `${IB}/waiting/reopen`, staff(), { pending_action_id: item.id })).body).toEqual({ reopened: true });
       expect((await bells())[0].done_at).toBeNull();
       expect((await waiting()).map(({ id }) => id)).toEqual([item.id]);
-    } finally { await db('social_media_posts').where({ id: post }).del(); }
+      // Another post with the same name never takes its place.
+      await db('social_media_posts').insert({ title, source_type: 'series', status: 'scheduled', publish_status: 'pending', platforms_posted: JSON.stringify(['gbp']), custom_content: JSON.stringify({ gbp: 'Sample words' }), scheduled_for: new Date(Date.now() + 86400000) });
+      const again = await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id });
+      expect(again.body.pendingAction).toBeUndefined();
+      expect(JSON.stringify(again.body)).toMatch(/not scheduled/);
+    } finally { await db('social_media_posts').where({ title }).del(); }
   });
 
   test('the same words for another record are another request, and for the same record they are not', async () => {

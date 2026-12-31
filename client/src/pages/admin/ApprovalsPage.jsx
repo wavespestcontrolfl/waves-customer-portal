@@ -60,6 +60,7 @@ function ReviewDialog({ open, left, next, onClose, onDecided, onAnswered, onNext
         <CloseButton className="absolute right-2 top-2" onClick={onClose} />
         <div className="pr-10">
           {left > 1 && <p className="m-0 mb-1 text-14 text-ink-secondary">{left} left</p>}
+          {item.due && <p className="m-0 mb-1 text-14 font-medium text-alert-fg">{item.fact}</p>}
           {item.answers && <AnswerCard item={item} onAnswered={onAnswered} />}
           {card && <PendingActionsCard waiting why={item.why} cancelLabel={item.no} actions={[card]} onResolved={() => { setSettled(true); onDecided(item); }} />}
           {problem && <RefusedRequest item={item} problem={problem} onDropped={onClose} />}

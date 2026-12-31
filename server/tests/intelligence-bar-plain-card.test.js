@@ -254,3 +254,8 @@ test('sending a bill says there is more when the bill has lines the card does no
   expect(more([{ kind: 'billing', label: 'Line 1: Pest control, $42.00' }])).toBe(true);
   expect(more([])).toBeUndefined();
 });
+
+test('a message that is only "No" is still shown before it goes out', () => {
+  const contract = contractOf({ effects: [{ kind: 'operational', label: 'body: No' }, { kind: 'operational', label: 'reason: none' }] });
+  expect(plainCard({ toolName: 'send_email_reply', preview: {}, contract }).rows).toEqual([{ label: 'Body', value: 'No' }]);
+});
