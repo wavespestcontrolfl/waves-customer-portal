@@ -2518,7 +2518,7 @@ function isLiveLeadConversation({ call, extracted, leadId, finalStatus, nonLeadC
 // Name normalization + nickname-aware first-name matching live in
 // utils/name-match.js (shared with the Zelle notice reconciler, 2026-09-02).
 const { normalizeNamePart, firstNameVariants, sameFirstName, sameSpokenFirstName, spokenFirstNameVariants } = require('../utils/name-match');
-const { surnameConfirmReasons, repeatCallLeadId, repeatCallServices, fileSurnameCard } = require('./repeat-call-lead');
+const { surnameConfirmReasons, repeatCallLeadId, orRepeatCallLead, repeatCallServices, fileSurnameCard, closeFormerLeadSurnameCard } = require('./repeat-call-lead');
 
 function extractedNameMatchesCustomer(extracted = {}, customer = {}) {
   const extractedFirst = normalizeNamePart(extracted.first_name);
@@ -6648,15 +6648,14 @@ async function findReusableCallLead(database, { phone, email = null, firstName =
     if (extractedLast) {
       // AND-able formulation of "matched firsts require non-conflicting
       // lasts": a blank first already passed above, and a blank last (or a
-      // name-less extraction) never conflicts, and neither does a repeat
-      // call for the same service heard with another surname.
-      const repeatId = await repeatCallLeadId(database, { phone, firstName, lastName, services });
+      // name-less extraction) never conflicts.
       compatQuery.whereRaw(
-        `(first_name IS NULL OR TRIM(first_name) = '' OR last_name IS NULL OR TRIM(last_name) = '' OR id = ?::uuid OR ${LAST_NORM} = ?)`,
-        [repeatId, extractedLast],
+        `(first_name IS NULL OR TRIM(first_name) = '' OR last_name IS NULL OR TRIM(last_name) = '' OR ${LAST_NORM} = ?)`,
+        [extractedLast],
       );
     }
-    const compatible = await compatQuery.orderBy('created_at', 'desc').first();
+    // …and only when none is compatible, a repeat call for the same service heard with another surname.
+    const compatible = await orRepeatCallLead(await compatQuery.orderBy('created_at', 'desc').first(), query, database, { phone, firstName, lastName, services });
     if (compatible) return { lead: compatible, matchedVia: 'phone' };
     const conflicting = await query.clone().orderBy('created_at', 'desc').first('id');
     if (conflicting) return { lead: null, matchedVia: null, phoneNameConflictLeadId: conflicting.id };
@@ -19543,8 +19542,7 @@ const CallRecordingProcessor = {
                 } catch { /* unparseable metadata — no breadcrumb */ }
               }
               let phoneReuseRevokedUnderLock = false;
-              let surnameReasons = [];
-              let reusedLead = null;
+              let surnameReasons = []; let reusedLead = null;
               phoneNameConflictUnderLock = false;
               enriched = await db.transaction(async (trx) => {
                 // Snapshot under a ROW LOCK inside the same transaction that
@@ -20239,6 +20237,7 @@ const CallRecordingProcessor = {
             leadLinkagePending = false;
           }
 
+          await closeFormerLeadSurnameCard(db, { callLogId: call.id, formerLeadId: priorStampedLeadId, leadId, procToken });
           // Former-lead linkage reconciliation for EVERY successful
           // replacement linkage, not only stamped ones (codex P1 r18): a
           // standalone keep-settle persisted attribution_former_lead_id,

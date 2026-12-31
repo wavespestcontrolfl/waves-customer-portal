@@ -5,7 +5,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../config/twilio-numbers', () => ({ isInternalNumber: () => false, isOwnedNumber: () => false }));
 const { _test: { findReusableCallLead, extractedNameMatchesCustomer, leadPrimaryService } } = require('../services/call-recording-processor');
-const { repeatCallLeadId, repeatCallServices, fileSurnameCard } = require('../services/repeat-call-lead');
+const { repeatCallLeadId, repeatCallServices, fileSurnameCard, closeFormerLeadSurnameCard } = require('../services/repeat-call-lead');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('caller identity lookup on PostgreSQL', () => {
@@ -88,6 +88,11 @@ jest.setTimeout(30000);
       await trx('leads').insert([exact, open()]);
       expect((await again()).lead?.id).toBe(exact.id);
     });
+    test('an older exact match parked as unresponsive still wins over a newer respelled lead', async () => {
+      const parked = lead('Nora', 60, { last_name: 'Tell', status: 'unresponsive', service_interest: roach });
+      await trx('leads').insert([parked, open()]);
+      expect((await again()).lead?.id).toBe(parked.id);
+    });
     test('asked again before the write, a second open lead for that first name ends the match', async () => {
       const first = open();
       const ask = () => repeatCallLeadId(trx, { phone, firstName: 'Nora', lastName: 'Tell', services: [roach] });
@@ -153,6 +158,16 @@ jest.setTimeout(30000);
       await cards().update({ status: 'resolved', resolution_source: 'human' });
       expect(await file({ lead: other })).toEqual(['last_name_heard_differently']);
       expect(await cards().where({ status: 'open' })).toHaveLength(1);
+    });
+    test('moving the call to another lead closes the former lead\u2019s card, and only that one', async () => {
+      const moved = (extra) => closeFormerLeadSurnameCard(trx, { callLogId: callId, procToken, formerLeadId: savedLead.id, leadId: randomUUID(), ...extra });
+      await file();
+      await moved({ leadId: savedLead.id });
+      await moved({ formerLeadId: null });
+      await moved({ formerLeadId: randomUUID() });
+      expect(await cards().where({ status: 'open' })).toHaveLength(1);
+      await moved();
+      expect(await cards()).toMatchObject([{ status: 'resolved', resolution_source: 'auto' }]);
     });
     test('a card that cannot be saved fails the pass for a retry, without the names in the error', async () => {
       await trx.raw("ALTER TABLE triage_items ADD CONSTRAINT refuse CHECK (reason_code <> 'last_name_heard_differently')");
