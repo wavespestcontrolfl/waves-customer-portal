@@ -503,8 +503,8 @@ async function resolveLeadForUpdate({ lead_id, lead_name }) {
 
 // A repeat no one tapped (claude-done.js) is filed the way the nightly sweep files it: both leads locked and read again.
 async function fileProvenRepeat({ lead_id: id }, operationId) {
-  const { filed, lead } = await ClaudeDone.fileRepeat(id, operationId);
-  return filed ? { success: true, lead: `${lead.first_name} ${lead.last_name || ''}`.trim(), old_status: 'new', new_status: 'duplicate', lost_reason: null }
+  const { filed, bridged, lead } = await ClaudeDone.fileRepeat(id, operationId);
+  return filed ? { success: true, lead: `${lead.first_name} ${lead.last_name || ''}`.trim(), old_status: 'new', new_status: 'duplicate', lost_reason: null, ...(bridged === false && { warning: 'The ad reports were not updated.' }) }
     : { error: 'Lead changed while the update was being applied. Re-check the lead and rebuild the confirmation card.', code: 'lead_changed', preview_changed: true };
 }
 

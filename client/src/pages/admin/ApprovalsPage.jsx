@@ -93,6 +93,8 @@ const saidItem = (check) => ({ id: check.id, title: check.ask || check.what, fac
 const notedItem = (request) => ({ id: request.id, title: request.title, fact: toldClaude(request.note.at), opens: request });
 const answeredItem = (check) => ({ id: check.id, title: check.what, fact: check.answer, at: check.answered_at });
 const endedItem = (request) => ({ ...request, fact: `${request.fact} ${when(request.at)}`, whole: true });
+const usedWords = ({ used, used_at: at }) => (used ? `Used ${used} ${used === 1 ? "time" : "times"}, last ${when(at)}` : "Not used yet");
+const keptItem = (kept) => ({ id: kept.id, title: kept.ask, fact: `${kept.answer}\n${usedWords(kept)}`, whole: true });
 const without = (id, key = "id") => (list) => list.filter((one) => one[key] !== id);
 
 /** Each list of the page. An item carries its read's hold, so a stale one cannot be tapped, and how it leaves once answered. */
@@ -107,6 +109,7 @@ function listsOf({ requests, checks, board }) {
     decide: [...asked.filter(({ note }) => !note), ...promises.filter(({ late }) => !late), ...ofBoard("fixes", fixItem), ...ofBoard("questions", questionItem)],
     read: [...promises.filter(({ late }) => late), ...ofBoard("audits", auditItem)],
     working: [...asked.filter(({ note }) => note).map(notedItem), ...(checks.value?.ownerAnswered || []).map(saidItem), ...(checks.value?.waiting || []).map(comingUp)],
+    kept: from(checks, (checks.value?.savedAnswers || []).map(keptItem)),
     done: ended.filter(({ done }) => done),
     finished: [...ended.filter(({ done }) => !done), ...(checks.value?.answered || []).map(answeredItem)].sort((a, b) => new Date(b.at) - new Date(a.at)),
   };
@@ -150,8 +153,9 @@ function NeedYou({ items, busy, onOpen }) {
   );
 }
 
-// A request that finished by itself can be put back, and what Claude did without asking can be undone.
+// A request that finished by itself can be put back, what Claude did without asking can be undone, and a kept answer can be dropped.
 const reopen = (item) => adminFetch("/admin/intelligence-bar/waiting/reopen", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
+const forget = (item) => adminFetch(`/admin/agents/saved-answers/${item.id}`, { method: "DELETE" });
 const undo = (item) => adminFetch(`/admin/agents/done/${item.done.id}/undo`, { method: "POST" });
 function PutBack({ item, word, save, onBack }) {
   const [busy, setBusy] = useState(false);
@@ -168,7 +172,7 @@ function PutBack({ item, word, save, onBack }) {
 }
 
 // Every list is drawn together, so a late one never moves a button of another.
-function WaitingLists({ lists, reads, busy, onOpen, onBack }) {
+function WaitingLists({ lists, reads, busy, onOpen, onBack, onForgot }) {
   if (!reads.every(({ answered }) => answered)) return <PhoneListLoading>Loading requests…</PhoneListLoading>;
   const clear = !lists.decide.length && !lists.read.length && reads.every(({ known, error }) => known && !error);
   return (
@@ -179,6 +183,7 @@ function WaitingLists({ lists, reads, busy, onOpen, onBack }) {
         <Section title="To read" items={lists.read}>{(item) => <Row key={item.id} item={item}><RowButton item={item} word="Read" busy={busy} onOpen={onOpen} /></Row>}</Section>
         <Fold title="Done for you" items={lists.done}>{(item) => <Row key={item.id} item={item}>{!item.done.undone && <PutBack item={item} word="Undo" save={undo} onBack={onBack} />}</Row>}</Fold>
         <Fold title="Claude is working on" items={lists.working}>{(item) => <Row key={item.id} item={item}>{item.opens && <RowButton item={item.opens} word="Open" busy={busy} onOpen={onOpen} />}</Row>}</Fold>
+        <Fold title="Answers Claude uses" items={lists.kept}>{(item) => <Row key={item.id} item={item}><PutBack item={item} word="Remove" save={forget} onBack={onForgot} /></Row>}</Fold>
         <Fold title="Finished" items={lists.finished}>{(item) => <Row key={item.id} item={item}>{item.reopens && <PutBack item={item} word="Reopen" save={reopen} onBack={onBack} />}</Row>}</Fold>
       </div>
     </HoldUntilFresh>
@@ -239,7 +244,7 @@ export default function ApprovalsPage() {
       {requests.error && <ActionFeedback error onRetry={requests.reread}>What Claude asked for did not load.</ActionFeedback>}
       {checks.error && <ActionFeedback error onRetry={checks.reread}>Checks did not load.</ActionFeedback>}
       {board.error && <ActionFeedback error onRetry={board.reread}>Audits and questions did not load.</ActionFeedback>}
-      <WaitingLists lists={lists} reads={[requests, checks, board]} busy={busy} onOpen={review} onBack={requests.reread} />
+      <WaitingLists lists={lists} reads={[requests, checks, board]} busy={busy} onOpen={review} onBack={requests.reread} onForgot={checks.reread} />
       {open && <ReviewDialog key={open.card?.id || open.item.id} open={open} left={left} next={next} onClose={() => { setOpen(null); requests.reread(); checks.reread(); }} onDecided={decided} onAnswered={answered} onNext={review} onReplaced={(made) => replaced(open.card.id, made)} />}
     </UiSurface>
   );
