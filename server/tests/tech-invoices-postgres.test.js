@@ -256,6 +256,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
     // A customer they only added: seen, with nothing to act on until there is a visit.
     const added = await bill(null, {}, { assigned_to: me.id });
     for (const copy of [(await call('GET', `/invoices/${added.id}?full=1`)).body, (await call('GET', `/invoices?customerId=${added.customer_id}`)).body.invoices[0]]) expect(copy).toMatchObject({ id: added.id, read_only: true });
+    // Taking money needs the visit too, and is refused before the customer's own open payment is touched.
+    const release = jest.spyOn(require('../services/pay-combined'), 'releaseCombinedSessionBeforeCollection');
+    expect((await call(...MONEY[1](added))).status).toBe(404);
+    expect(release).not.toHaveBeenCalled();
+    release.mockRestore();
     const panel = (await call('GET', `/invoices/${mine.id}/followup`)).body;
     expect(panel.sequence.status).toBe('paused');
     expect(JSON.stringify(panel)).not.toMatch(/lost his job/);
@@ -380,6 +385,22 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(sent).toEqual(['text']);
   });
 
+  test('the address they save goes on the customer it was sent to, and nobody else\'s', async () => {
+    const saved = async (invoice) => (await db('notification_prefs').where({ customer_id: invoice.customer_id }).first('billing_email'))?.billing_email || null;
+    const save = (invoice, email) => call('POST', `/invoices/${invoice.id}/send`, { resend: true, invoiceRecipientEmail: email, saveBillingRecipient: true });
+    const mine = await bill(me.id);
+    expect((await save(mine, 'books@example.invalid')).body).toMatchObject({ email: { ok: true } });
+    expect(await saved(mine)).toBe('books@example.invalid');
+    // The invoice moves to another of their customers right after it goes out.
+    const moved = await bill(me.id);
+    const Invoices = require('../services/invoice');
+    const real = Invoices.sendViaSMSAndEmail;
+    const spy = jest.spyOn(Invoices, 'sendViaSMSAndEmail').mockImplementationOnce(async function after(...args) { const out = await real.apply(this, args); await db('invoices').where({ id: moved.id }).update({ customer_id: mine.customer_id }); return out; });
+    expect((await save(moved, 'late@example.invalid')).body).toMatchObject({ email: { ok: true } });
+    spy.mockRestore();
+    expect([await saved(mine), await saved(moved)]).toEqual(['books@example.invalid', null]);
+  });
+
   test('a text that cannot go out now is not queued to go later', async () => {
     const mine = await bill(me.id);
     mockText.mockImplementation(async () => ({ sent: false, blocked: true, code: 'QUIET_HOURS_HOLD', deferred: true, deliveryOutcome: 'not_sent', nextAllowedAt: new Date(Date.now() + 3600000).toISOString() }));
@@ -435,7 +456,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const named = (table) => (invoice) => db(table).where(table === 'customers' ? { id: invoice.customer_id } : { customer_id: invoice.customer_id }).update({ payer_id: payer.id });
     try {
       const turnedOn = () => db('payers').where({ id: payer.id }).update({ active: true });
-      for (const change of [giveAway, named('customers'), named('scheduled_services'), turnedOn]) {
+      // Moved to another of the customer's visits.
+      const relinked = async (invoice) => db('invoices').where({ id: invoice.id }).update({ scheduled_service_id: (await db('scheduled_services').where({ customer_id: invoice.customer_id }).first('id')).id });
+      for (const change of [giveAway, named('customers'), named('scheduled_services'), turnedOn, relinked]) {
         await db('payers').where({ id: payer.id }).update({ active: change !== turnedOn });
         const drawing = await bill(me.id, paid, change === turnedOn ? { payer_id: payer.id } : {});
         mockEmail.mockImplementationOnce(async (input) => {

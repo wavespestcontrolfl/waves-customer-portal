@@ -88,14 +88,12 @@ async function refusePayerInvoice(conn, tech, invoice, act = 'void') {
   if (owner) throw refusal(`Cannot ${act} an invoice billed to a third party. Ask the office.`);
 }
 // A payment is refused the same way, except that money in hand is still taken when only the invoice's delivery is in doubt.
-function refuseTechPayment(conn, tech, invoice) {
-  const deliveryOnly = require('./invoice-helpers').isStaleClaimReviewHold(invoice);
-  return refusePayerInvoice(conn, tech, deliveryOnly ? { ...invoice, scheduled_send_error: null } : invoice, 'record a payment on');
-}
 async function fenceTechPayment(trx, tech, invoice) {
-  await refuseTechPayment(trx, tech, invoice);
+  const deliveryOnly = require('./invoice-helpers').isStaleClaimReviewHold(invoice);
+  await refusePayerInvoice(trx, tech, deliveryOnly ? { ...invoice, scheduled_send_error: null } : invoice, 'record a payment on');
   await fenceTechRoute(trx, tech, invoice.customer_id);
 }
+const refuseTechPayment = (tech, invoice) => db.transaction((trx) => fenceTechPayment(trx, tech, invoice));
 
 // The same proof for money that leaves through Stripe: `send` runs while the technician's visit is locked, so the customer
 // cannot be moved until Stripe answers. Refused or busy = `send` never ran (neverSent). Anyone else's `send` just runs.

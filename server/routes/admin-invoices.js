@@ -24,7 +24,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
-const { techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
+const { techInvoices, techInvoiceList, wantsFullInvoice, checkTheirInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -981,10 +981,12 @@ router.post('/payment-notices/:id/ignore', requireAdmin, async (req, res, next) 
   } catch (err) { next(err); }
 });
 
-router.get('/:id/recipients', billingAccess(customerOfInvoice), mayActOnInvoice('send'), async (req, res, next) => {
+router.get('/:id/recipients', billingAccess(customerOfInvoice), async (req, res, next) => {
   try {
     const recipients = await getInvoiceDeliveryRecipients(req.params.id);
     if (!recipients) return res.status(404).json({ error: 'Invoice not found' });
+    // Asked after the read: a payer named meanwhile is not shown to a technician.
+    await checkTheirInvoice(req, 'send');
     res.json(recipients);
   } catch (err) { next(err); }
 });
@@ -1969,7 +1971,11 @@ async function persistBillingRecipientAfterSend(req, { email, name }) {
     // Third-party Bill-To / withdrawn invoice: never persist an AP address onto
     // the homeowner's billing recipient prefs.
     if (!invoice || invoice.payer_id || invoice.payer_statement_id || invoiceWithdrawnFromCustomer(invoice)) return;
-    await onTheirInvoice(req, 'send', (trx) => saveBillingRecipientPreference(invoice.customer_id, { email, name }, trx));
+    await onTheirInvoice(req, 'send', async (trx) => {
+      // A technician's: only on the customer it was sent to, still the invoice's own.
+      if (trx && (await trx('invoices').where({ id: invoiceId }).first('customer_id')).customer_id !== req.techSentTo) return;
+      await saveBillingRecipientPreference(req.techSentTo || invoice.customer_id, { email, name }, trx);
+    });
   } catch (err) {
     logger.warn(`[admin-invoices:send] saveBillingRecipientPreference failed for invoice ${invoiceId} (${err?.code || err?.name || 'error'})`);
   }

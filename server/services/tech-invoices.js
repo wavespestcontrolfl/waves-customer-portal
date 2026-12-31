@@ -94,14 +94,14 @@ async function checkTheirInvoice(req, act) {
   return proveOrRefuse(db, tech, req.params.id, act);
 }
 
-// In front of a read that only serves such an action, and of an upload.
+// In front of an upload.
 const mayActOnInvoice = (act) => (req, res, next) => checkTheirInvoice(req, act).then(() => next(), next);
 
 // A payment, before the customer's own open payment is touched. It is judged again as it is recorded.
 const mayRecordPayment = async (req, _res, next) => {
   try {
     const tech = billingTech(req);
-    if (tech) await refuseTechPayment(db, tech, await invoiceRow(req.params.id));
+    if (tech) await refuseTechPayment(tech, await invoiceRow(req.params.id));
     return next();
   } catch (err) { return next(err); }
 };
@@ -167,6 +167,7 @@ async function techInvoiceSend(req, res, next) {
     const refusal = await refuseSend(db, tech, invoice);
     if (refusal) return res.status(409).json({ ok: false, error: refusal });
     req.body = pick(req.body, SEND_BODY);
+    req.techSentTo = invoice.customer_id;
     req.techSend = {
       holdExempt: null, noLaterSend: true,
       expectedVersion: {
@@ -191,8 +192,9 @@ async function techInvoiceSend(req, res, next) {
 // Whose customer it is and everything that says who pays it, as one row: none once they are off the technician's route.
 const receiptStanding = (tech, id) => db('invoices as i').join('customers as c', 'c.id', 'i.customer_id').where('i.id', id)
   .whereExists(technicianCurrentVisitFilter(tech, db('scheduled_services').whereRaw('scheduled_services.customer_id = i.customer_id').select(db.raw('1'))))
-  .select('i.customer_id', 'i.payer_id', 'i.payer_statement_id', 'i.scheduled_send_error', 'c.payer_id as customer_payer',
+  .select('i.customer_id', 'i.scheduled_service_id', 'i.service_record_id', 'i.visit_completion_packet_id', 'i.payer_id', 'i.payer_statement_id', 'i.scheduled_send_error', 'c.payer_id as customer_payer',
     db.raw("(SELECT md5(string_agg(s.id::text || COALESCE(s.payer_id::text, '-') || s.self_pay_override::text, ',' ORDER BY s.id)) FROM scheduled_services s WHERE s.customer_id = i.customer_id) AS visit_payers"),
+    db.raw("(SELECT md5(string_agg(m.scheduled_service_id::text, ',' ORDER BY m.scheduled_service_id)) FROM visit_completion_packet_items m WHERE m.packet_id = i.visit_completion_packet_id) AS billed_together"),
     db.raw(`(SELECT md5(string_agg(p.id::text || p.active::text, ',' ORDER BY p.id)) FROM payers p
       WHERE p.id = c.payer_id OR p.id IN (SELECT payer_id FROM scheduled_services WHERE customer_id = i.customer_id)) AS payers_active`));
 
@@ -266,4 +268,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, checkTheirInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
