@@ -2994,6 +2994,26 @@ accept-active estimate with a contact gap always gets the React view: the
 the `/api/estimates` mount redirects to `/estimate/:token`. No message is sent
 because of these fields.
 
+A replaced estimate's link opens its replacement (owner 2026-12-31, no gate).
+When staff send an estimate and it reaches the customer on at least one
+channel, the customer's older open estimate (`sent` or `viewed`, not expired)
+for the same address is archived by the Archive button's own code
+(`archiveEstimate`) and gets `estimate_data.replacedBySentEstimate`
+(`{ estimateId, at }`); its uncommitted time holds are released
+(`server/services/estimate-replace-on-send.js`). Never replaced: an accepted,
+price-locked, grouped, commercial-proposal, new-home or plan-restart estimate,
+one for another address, one whose services the new estimate does not all
+price (or whose services cannot be read), and one holding a received deposit.
+`GET /estimate/:token` and `GET /api/estimates/:token` for the archived row
+then answer `302` to `/estimate/<replacement token>` (`no-store`), following up
+to five replacements, only while the last one is customer-viewable
+(`isEstimateCustomerViewable`); otherwise the old behavior stands (React
+shell, `/data` 404). `?adminPreview=1` never redirects. Every other route on
+the old token is unchanged: `/data` stays 404 and accept stays refused, as for
+any archived estimate. `POST /api/admin/estimates/:id/unarchive` removes the
+marker, so a restored estimate's link opens that estimate again. No message is
+sent and no price changes.
+
 Accept-card phone capture (owner 2026-10-04, `GATE_ESTIMATE_ACCEPT_PHONE`,
 default on). `contactGaps` also carries `phone` — true only when the estimate
 has no linked customer AND no usable phone (fewer than 10 digits); always
