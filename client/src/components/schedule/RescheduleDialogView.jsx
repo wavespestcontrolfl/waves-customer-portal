@@ -139,7 +139,7 @@ export default function RescheduleDialogView({
   manualAvailability,
   onClose,
 }) {
-  const blocked = isMoveDisabled(timePromise, sending) || !manualDate || Boolean(seriesConfirm) || Boolean(linked?.checking || linked?.moved);
+  const blocked = isMoveDisabled(timePromise, sending) || !manualDate || Boolean(seriesConfirm) || Boolean(linked?.hold);
   const cancel = <Button variant="ghost" onClick={onClose}>Cancel</Button>;
   return (
     <UiSurface density="comfortable">

@@ -21,7 +21,7 @@ export function onlyLabel(verb, { jobs }, serviceId) {
 
 // The jobs linked with this visit that may go with it (`path`: cancel-together or move-together). `checking` until the server
 // answered: nothing is saved before the window can say there is another job. `recheck` after a refusal. `moved`: the opened job is no
-// longer where this window shows it.
+// longer where this window shows it. `hold`: either one, so a move window saves nothing.
 export function useLinkedJobs(serviceId, path) {
   const [turn, setTurn] = useState(0);
   const [found, setFound] = useState({ checking: true });
@@ -40,7 +40,7 @@ export function useLinkedJobs(serviceId, path) {
     return () => { live = false; };
   }, [serviceId, path, turn]);
   const recheck = () => setTurn((n) => n + 1);
-  return { ...found, recheck, refused: (err) => { if (err?.code === 'jobs_changed') recheck(); } };
+  return { ...found, hold: Boolean(found.checking || found.moved), recheck, refused: (err) => { if (err?.code === 'jobs_changed') recheck(); } };
 }
 
 // Saves a move: every job the window listed when `body` carries their `stamp`, else `alone()`, the window's own request for this

@@ -38,7 +38,7 @@ it('says later visits stay only when the date changes', () => {
 });
 
 it('keeps the one button without linked jobs, and waits until that is known', () => {
-  const { rerender } = render(<RescheduleDialogView {...base} linked={{ checking: true }} />);
+  const { rerender } = render(<RescheduleDialogView {...base} linked={{ hold: true }} />);
   expect(screen.getByRole('button', { name: 'Reschedule' })).toBeDisabled();
   rerender(<RescheduleDialogView {...base} linked={{ together: null }} />);
   expect(screen.getByRole('button', { name: 'Reschedule' })).toBeEnabled();
