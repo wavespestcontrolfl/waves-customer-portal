@@ -762,7 +762,7 @@ describe('MobileAppointmentDetailSheet sibling invoice needs-review visit', () =
 
 it('says one invoice for the linked jobs of the day while this visit is one of them, and its own invoice when it is not', async () => {
   const service = { ...BASE_SERVICE, billingLane: { mode: 'per_visit', prediction: { kind: 'invoice', amount: 100 } } };
-  const jobs = (linked) => [{ id: 'svc-1', title: '12 Palm Ave', price: 100, linked, canChange: true }, ...['b', 'c'].map((id) => ({ id, title: `${id} Shell St`, price: 90, linked: true, canChange: true }))];
+  const jobs = (sharesInvoice) => [{ id: 'svc-1', title: '12 Palm Ave', price: 100, linked: true, sharesInvoice, canChange: true }, ...['b', 'c'].map((id) => ({ id, title: `${id} Shell St`, price: 90, linked: true, sharesInvoice: true, canChange: true }))];
   const serve = (box) => { global.fetch = vi.fn(async (url) => ({ ok: true, json: async () => (String(url).includes('/same-day-jobs') ? { box } : {}) })); };
   serve({ jobs: jobs(true), count: 3, total: 280 });
   const { unmount } = render(<MobileAppointmentDetailSheet service={service} onClose={() => {}} />);

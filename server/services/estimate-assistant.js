@@ -1916,7 +1916,7 @@ const PRICE_QUESTION_PATTERN = new RegExp([
 const SCHEDULING_QUESTION_PATTERN = /\bhow often\b|\bwhat (?:day|time)\b|\bschedul\w*|\bappointment\b|\bnext (?:visit|treatment|service|application)\b|\bwhen (?:will|do|can|should|is|are) (?:you|the tech|your tech|someone|a tech)\b/i;
 // On an estimate with termite work, repair is a term too: only a purchased bond has it. Whatever the wording, a question about damage
 // or repair gets the per-service answer, and no model's own words on either are served.
-const TERMITE_REPAIR_PATTERN = /\bdamage|\brepair|\breplac\w*\b[^.!?]*\b(?:wood|structur|beams?|studs?|floors?|walls?|trim)|\b(?:wood|structur)[^.!?]*\breplac|\bfix(?:es|ing)?\b[^.!?]*\b(?:wood|structur|house|home)|\b(?:wood|structur|house|home)[^.!?]*\bfix(?:es|ing)?\b/i;
+const TERMITE_REPAIR_PATTERN = /\bdamage|\brepair|\bdeductib|\breplac\w*\b[^.!?]*\b(?:wood|structur|beams?|studs?|floors?|walls?|trim)|\b(?:wood|structur)[^.!?]*\breplac|\bfix(?:es|ing)?\b[^.!?]*\b(?:wood|structur|house|home|beams?|studs?|floors?|walls?|trim)|\b(?:wood|structur|house|home)[^.!?]*\bfix(?:es|ing)?\b/i;
 function speaksOfTermiteRepair(text, context) {
   if (!TERMITE_REPAIR_PATTERN.test(text)) return false;
   const rows = [context.services, context.recurringServices, context.oneTime?.items].flat().filter(Boolean);
@@ -1926,7 +1926,7 @@ function speaksOfTermiteRepair(text, context) {
 // The one price question about repair: what the bond itself costs. Any other amount ("How much of the repair cost is covered?") is a term.
 const BOND_PRICE_PATTERN = /^(?!.*\b(?:cover|damage|pay|limit|deductib|max|up to|replac))(?=.*\b(?:cost|price|charge|fee|how much is\b)).*\b(?:bond|warranty|agreement|plan)\b/i;
 // "Can a damaged station hurt my dog?" is a safety question, answered from the label facts.
-const HARM_PATTERN = /\bsafe(?:ly|ty)?\b|\btoxic|\bpoison|\bharm|\bhurt|\bdangerous|\b(?:pets?|dogs?|cats?|kids?|child(?:ren)?|bab(?:y|ies))\b/i;
+const HARM_PATTERN = /\bsafe(?:ly|ty)?\b|\bprecaution|\bexpos(?:e|ed|ure)\b|\btoxic|\bpoison|\bharm|\bhurt|\bdangerous|\b(?:pets?|dogs?|cats?|kids?|child(?:ren)?|bab(?:y|ies))\b/i;
 function answersWithServiceTerms(question, context = {}) {
   const q = cleanText(question);
   if (!withoutEstimateWideTerms(context)) return false;
@@ -1942,7 +1942,9 @@ function answersWithServiceTerms(question, context = {}) {
 // re-service) is never served: the deterministic answer for the same question
 // is. Setup and prepay refund wording is not a plan-terms claim.
 function servedModelAnswer(answer, source, question, context) {
-  if (withoutEstimateWideTerms(context) && (PLAN_TERMS_COPY.test(answer) || speaksOfTermiteRepair(answer, context))) {
+  // Asked what the bond costs, an answer may call the bond by its name; it still may not say what is repaired.
+  const claims = BOND_PRICE_PATTERN.test(question) ? answer.replace(/\brepair(?: and retreatment)? (?=(?:bond|warranty|agreement|plan)\b)/gi, '') : answer;
+  if (withoutEstimateWideTerms(context) && (PLAN_TERMS_COPY.test(answer) || speaksOfTermiteRepair(claims, context))) {
     return { answer: answerEstimateQuestionFallback(question, context), source: 'fallback' };
   }
   return { answer, source };

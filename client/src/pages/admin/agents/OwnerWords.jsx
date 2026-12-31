@@ -7,24 +7,9 @@ import { adminFetch } from "../../../utils/admin-fetch";
 
 const MAX = 600;
 
-function useSend(send, onSent) {
-  const [busy, setBusy] = useState("");
-  const [failed, setFailed] = useState("");
-  const say = async (words) => {
-    setBusy(words);
-    setFailed("");
-    try {
-      await send(words);
-      onSent();
-    } catch (err) { setFailed(err.message || "That was not saved."); setBusy(""); }
-  };
-  return { busy, failed, say };
-}
-
-/** Pick an answer with one tap, or write one. `children` stand beside Save. */
-export function AnswerForm({ choices, send, onSent, children }) {
+/** Pick an answer with one tap, or write one. The card saves it with `say`, so one thing at a time goes out. `children` stand beside Save. */
+export function AnswerForm({ choices, busy, say, children }) {
   const [words, setWords] = useState("");
-  const { busy, failed, say } = useSend(send, onSent);
   return (
     <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); say(words.trim()); }}>
       {choices?.map((choice) => (
@@ -33,7 +18,6 @@ export function AnswerForm({ choices, send, onSent, children }) {
       <Field label={choices?.length ? "Or type your answer" : "Your answer"}>
         <Input maxLength={MAX} value={words} disabled={Boolean(busy)} onChange={(event) => setWords(event.target.value)} />
       </Field>
-      {failed && <ActionFeedback error>{failed}</ActionFeedback>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" loading={Boolean(busy) && busy === words.trim()} disabled={Boolean(busy) || !words.trim()}>Save answer</Button>
         {children}
@@ -46,15 +30,25 @@ export function AnswerForm({ choices, send, onSent, children }) {
 export function SomethingDifferent({ cardId, onSent }) {
   const [open, setOpen] = useState(false);
   const [words, setWords] = useState("");
-  const { busy, failed, say } = useSend((said) => adminFetch("/admin/intelligence-bar/waiting/different", { method: "POST", body: JSON.stringify({ pending_action_id: cardId, words: said }) }), onSent);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState("");
+  const say = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setFailed("");
+    try {
+      await adminFetch("/admin/intelligence-bar/waiting/different", { method: "POST", body: JSON.stringify({ pending_action_id: cardId, words: words.trim() }) });
+      onSent();
+    } catch (err) { setFailed(err.message || "That was not saved."); setBusy(false); }
+  };
   if (!open) return <Button variant="ghost" className="justify-self-start" onClick={() => setOpen(true)}>Ask for something different</Button>;
   return (
-    <form className="mt-3 grid gap-3" onSubmit={(event) => { event.preventDefault(); say(words.trim()); }}>
+    <form className="mt-3 grid gap-3" onSubmit={say}>
       <Field label="What should it be?">
-        <Textarea rows={3} maxLength={MAX} value={words} disabled={Boolean(busy)} onChange={(event) => setWords(event.target.value)} />
+        <Textarea rows={3} maxLength={MAX} value={words} disabled={busy} onChange={(event) => setWords(event.target.value)} />
       </Field>
       {failed && <ActionFeedback error>{failed}</ActionFeedback>}
-      <Button type="submit" variant="row" className="justify-self-start" loading={Boolean(busy)} disabled={!words.trim()}>Tell Claude</Button>
+      <Button type="submit" variant="row" className="justify-self-start" loading={busy} disabled={!words.trim()}>Tell Claude</Button>
     </form>
   );
 }

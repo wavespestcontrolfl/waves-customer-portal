@@ -332,6 +332,19 @@ test('an edit sends only what he changed, then shows the new card to approve', a
   expect(sent()).toEqual([['edit', { pending_action_id: 'card-1', changes: { message: 'New words' } }], ['confirm-action', { pending_action_id: 'card-edited', contract_hash: 'hash-edited' }]]);
 });
 
+test('changing a card he wanted different says which words it answers, and the next change has none', async () => {
+  serve([{ ...editable(1), note: { id: 'words-1', words: 'Later', at: '2026-12-31T02:00:00Z' } }]);
+  page();
+  await press('Open: Sample change 1');
+  for (const text of ['New words', 'Newer words']) {
+    await press('Edit');
+    fireEvent.change(screen.getByLabelText(/Message/), { target: { value: text } });
+    await press('Save');
+    await screen.findByText('Sample change edited?');
+  }
+  expect(sent().map(([, body]) => body.note)).toEqual(['words-1', undefined]);
+});
+
 test('a refused edit keeps his words and says why, and Back returns to the card', async () => {
   serve([editable(1)], { edit: 'Check this one: Message.' });
   page();
@@ -398,13 +411,18 @@ test('he can write his own answer, and one that was not saved stays on the card'
 });
 
 test('a late check, and a job no session started, have nobody to answer', async () => {
-  serve([], {}, [asking({ answer: null, answered_at: null, needs_you: false }), asking({ id: 'run-1', ask: null, what: 'Weekly job', job: 'weekly', claimed_at: null })]);
+  serve([], {}, [asking({ answer: null, answered_at: null, needs_you: false }), asking({ id: 'run-1', ask: null, what: 'Weekly job', job: 'weekly', claimed_at: null }),
+    asking({ id: 'run-2', ask: null, choices: null, what: 'Stopped job', job: 'weekly', claimed_at: '2026-12-30T10:00:00Z' })]);
   page();
   await press('Read: Which grass for lawn plugging?');
   expect(screen.queryByLabelText(/answer/i)).not.toBeInTheDocument();
   await press('Close');
   await press('Decide: Weekly job');
   expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  expect(screen.queryByLabelText(/answer/i)).not.toBeInTheDocument();
+  await press('Close');
+  await press('Decide: Stopped job');
+  expect(await screen.findByRole('button', { name: 'Done' })).toBeInTheDocument();
   expect(screen.queryByLabelText(/answer/i)).not.toBeInTheDocument();
 });
 
@@ -422,6 +440,13 @@ test('asking for something different moves the card to what Claude is working on
   await press('Open: Sample change 1');
   expect(await screen.findByRole('button', { name: 'Do it' })).toBeInTheDocument();
   expect(sent()).toEqual([['different', { pending_action_id: 'card-1', words: 'Only the first two' }]]);
+});
+
+test('a card he wants different still says its deadline when he opens it', async () => {
+  serve([{ ...item(1), fact: 'Posts Thu, Dec 31, 12:05 PM', due: '2026-12-31T17:05:00Z', note: { words: 'Later', at: '2026-12-31T02:00:00Z' } }]);
+  page();
+  await press('Open: Sample change 1');
+  expect(await screen.findByText('Posts Thu, Dec 31, 12:05 PM')).toBeInTheDocument();
 });
 
 test('what he answered shows there too, with when', async () => {

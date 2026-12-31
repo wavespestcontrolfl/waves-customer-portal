@@ -390,6 +390,16 @@ describe('saveTreatmentZoneMap bound to a property', () => {
     expect(mockS3Send.mock.calls.some(([cmd]) => cmd.commandType === 'delete' && cmd.input.Key === put)).toBe(true);
   });
 
+  test('a visit given to another technician while the picture uploaded is refused under the lock, with the upload removed', async () => {
+    const knex = lockedKnex({ propertyId: 'prop-1' });
+    const mayTrace = jest.fn(() => false);
+    await expect(saveTreatmentZoneMap({ ...args(knex, undefined), mayTrace })).rejects.toMatchObject({ code: 'visit_reassigned', statusCode: 409 });
+    expect(mayTrace).toHaveBeenCalledWith(expect.objectContaining({ status: 'on_site' }));
+    expect(knex.state.inserted).toBeNull();
+    const put = mockS3Send.mock.calls.find(([cmd]) => cmd.commandType === 'put')[0].input.Key;
+    expect(mockS3Send.mock.calls.some(([cmd]) => cmd.commandType === 'delete' && cmd.input.Key === put)).toBe(true);
+  });
+
   test('the Zone action may still add a trace to a completed visit at its loaded property (Codex #5538)', async () => {
     const knex = lockedKnex({ propertyId: 'prop-1', status: 'completed' });
     await saveTreatmentZoneMap(args(knex, 'prop-1'));

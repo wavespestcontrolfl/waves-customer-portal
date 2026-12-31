@@ -17,7 +17,10 @@ const PHRASES = [
   ['outgoing', word('outgoing|outbound')],
 ];
 
-const TEXT = ['c.first_name', 'c.last_name', 'c.company_name', "CONCAT_WS(' ', c.first_name, c.last_name)",
+// The referral partner a row names (call-referral-partner.js).
+const PARTNER = "(SELECT CONCAT_WS(' at ', rp.contact_name, rp.business_name) FROM referral_partners rp WHERE rp.active AND rp.phone_e164 IN (cl.from_phone, cl.to_phone, cl.metadata ->> 'leadPhone') LIMIT 1)";
+
+const TEXT = [PARTNER, 'c.first_name', 'c.last_name', 'c.company_name', "CONCAT_WS(' ', c.first_name, c.last_name)",
   'cl.from_phone', 'cl.to_phone', 'c.phone', 'cl.transcription', 'cl.call_summary', 'cl.notes'];
 
 // A test call to the voice agent is never a customer's call.
