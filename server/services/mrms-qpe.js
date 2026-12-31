@@ -4,12 +4,13 @@
  * beats modeled estimates for per-lawn totals; MRMS primary, Open-Meteo
  * fallback).
  *
- * Served via the Iowa Environmental Mesonet's IEMRE JSON relay: the
- * `mrms_precip_in` field is the daily rollup of NOAA's Multi-Radar
- * Multi-Sensor gauge-corrected QPE (~1 km grid) — the same MultiSensor/
- * GaugeCorr product NOAA ships as GRIB2, without the GRIB pipeline. If IEM
- * ever proves unreliable, the escape hatch is pulling MRMS GRIB directly
- * from NOAA/NCEP; this module is the only file that would change.
+ * A closed day is read from NOAA's own files first (mrms-noaa.js, owner
+ * 2026-12-31). The days NOAA cannot answer (today, the hour after midnight
+ * before a file is posted, a failed download) are asked of the relay below.
+ *
+ * The relay is the Iowa Environmental Mesonet's IEMRE JSON: its
+ * `mrms_precip_in` field is the daily rollup of the same NOAA Multi-Radar
+ * Multi-Sensor gauge-corrected QPE (~1 km grid).
  *
  * Semantics callers must respect:
  * - Values are OBSERVATIONS. The current (unclosed) day is a partial
@@ -36,6 +37,7 @@
 const logger = require('./logger');
 const { fetchFailureReason, retryDroppedConnection } = require('../utils/fetch-failure');
 const { patientFetch } = require('../utils/patient-fetch');
+const { noaaRainInches } = require('./mrms-noaa');
 
 const IEMRE_BASE = 'https://mesonet.agron.iastate.edu/iemre/multiday';
 const FETCH_TIMEOUT_MS = 6000;
@@ -234,45 +236,52 @@ async function fetchOwnCellRows({ lat, lon, segment, cell, signal, askLater }) {
   return null;
 }
 
+// The relay's daily inches by date for [start, end]; empty when it is
+// unreachable, unusable, or kept answering with another property's cell.
+async function relayRainByDate({ lat, lon, start, end, signal, askLater }) {
+  const cell = expectedMrmsCell(lat, lon);
+  // A year whose request fails leaves its days as gaps; the other year's
+  // observations still stand.
+  const perYear = await Promise.all(yearSegments(start, end).map((segment) => fetchOwnCellRows({ lat, lon, segment, cell, signal, askLater })
+    .catch((err) => { logger.warn(`[mrms-qpe] fetch failed: ${fetchFailureReason(err)}`); return null; })));
+  const byDate = new Map();
+  for (const row of perYear.flatMap((part) => part || [])) {
+    if (!row || typeof row.date !== 'string') continue;
+    // null/'' is a GAP, not a zero — Number(null) === 0 would stamp a
+    // missing observation as a measured dry day and silently undercount
+    // the week (codex P2 #3096).
+    const raw = row.mrms_precip_in;
+    const n = raw == null || raw === '' ? NaN : Number(raw);
+    byDate.set(row.date, Number.isFinite(n) && n >= 0 ? round2(n) : null);
+  }
+  return byDate;
+}
+
 /**
  * Daily MRMS precipitation (inches) for [start, end] (YYYY-MM-DD, inclusive)
  * at a lat/lng. Returns { days: [{ date, inches|null }], complete } or null
- * when the service is unreachable / the payload is unusable / the relay kept
- * answering with another property's cell. `complete` is true only when every
- * requested day carries a finite value. `askLater`: see ASK_LATER_MS.
+ * when neither source has a row for the window. `complete` is true only when
+ * every requested day carries a finite value. `askLater`: see ASK_LATER_MS.
  */
 async function fetchMrmsDailyRain({ latitude, longitude, start, end, signal, askLater } = {}) {
   const lat = Number(latitude);
   const lon = Number(longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || !start || !end) return null;
   try {
-    const cell = expectedMrmsCell(lat, lon);
-    // A year whose request fails leaves its days as gaps; the other year's
-    // observations still stand.
-    const perYear = await Promise.all(yearSegments(start, end).map((segment) => fetchOwnCellRows({ lat, lon, segment, cell, signal, askLater })
-      .catch((err) => { logger.warn(`[mrms-qpe] fetch failed: ${fetchFailureReason(err)}`); return null; })));
-    const rows = perYear.flatMap((part) => part || []);
-    if (!rows.length) return null;
-    const byDate = new Map();
-    for (const row of rows) {
-      if (!row || typeof row.date !== 'string') continue;
-      // null/'' is a GAP, not a zero — Number(null) === 0 would stamp a
-      // missing observation as a measured dry day and silently undercount
-      // the week (codex P2 #3096).
-      const raw = row.mrms_precip_in;
-      if (raw == null || raw === '') { byDate.set(row.date, null); continue; }
-      const n = Number(raw);
-      byDate.set(row.date, Number.isFinite(n) && n >= 0 ? round2(n) : null);
-    }
-    // Materialize the exact requested window so a short payload reads as gaps
-    // (and the extra leading days of a re-request are dropped).
-    const days = [];
-    const startMs = Date.parse(`${start}T00:00:00Z`);
-    const endMs = Date.parse(`${end}T00:00:00Z`);
-    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return null;
-    for (let t = startMs; t <= endMs; t += 86400000) {
-      const date = new Date(t).toISOString().slice(0, 10);
-      days.push({ date, inches: byDate.has(date) ? byDate.get(date) : null });
+    // The exact requested window, so a short payload reads as gaps (and the
+    // extra leading days of a re-request are dropped).
+    const length = daysBetween(start, end) + 1;
+    if (!(length > 0)) return null;
+    const days = await Promise.all(Array.from({ length }, async (_, i) => {
+      const date = shiftYmd(start, i);
+      return { date, inches: round2(await noaaRainInches({ latitude: lat, longitude: lon, day: date }) ?? NaN) };
+    }));
+    if (signal?.aborted) return null;
+    const gaps = days.filter((d) => d.inches == null);
+    if (gaps.length) {
+      const relay = await relayRainByDate({ lat, lon, start: gaps[0].date, end: gaps[gaps.length - 1].date, signal, askLater });
+      if (!relay.size && gaps.length === days.length) return null;
+      for (const gap of gaps) gap.inches = relay.get(gap.date) ?? null;
     }
     return { days, complete: days.every((d) => d.inches != null) };
   } catch (err) {
