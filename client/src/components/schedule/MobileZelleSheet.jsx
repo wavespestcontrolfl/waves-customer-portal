@@ -2,7 +2,7 @@
 // Zelle at the visit: a code the customer scans with their bank's app, or our number to type. Nothing is recorded here: the
 // invoice stays open until the money reaches the bank, and the bank feed then matches it by amount and payer name (it carries no
 // memo; the memo is for us). The server decides when Zelle is safe to offer (services/visit-zelle.js), and it is asked again
-// every 45 seconds and whenever the app comes back, so an old code never stays up.
+// every 45 seconds and whenever the app comes back. The code is down while it asks, so an old one never stays up.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import WavesQr, { makeWavesQr } from '../WavesQr';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -15,7 +15,7 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const RECHECK_MS = 45_000; // as on the customer's pay page
 const READ_TIMEOUT_MS = 10_000;
 const WHY_NOT = {
-  card_held: 'A card is held for this visit. It is charged when the visit is completed, so Zelle could charge them twice.',
+  card_held: 'A card is held for this visit and may already have been charged. Check that first: Zelle could charge them twice.',
   auto_pay: 'This customer is on Auto Pay. Paying by Zelle too could charge them twice.',
   not_sent: 'Zelle works once this invoice has been sent to the customer.',
 };
@@ -32,23 +32,28 @@ async function readZelle(invoiceId) {
   return { phase: 'ready', ...zelle, src: await makeWavesQr(zelleQrLink(zelle.recipient)) };
 }
 
-function useZelle(invoiceId) {
+function useZelle(invoiceId, onAmountDue) {
   const [state, setState] = useState({ phase: 'loading' });
   const latest = useRef(0);
-  const read = useCallback(() => {
+  const report = useRef(onAmountDue);
+  report.current = onAmountDue;
+  const load = useCallback(() => {
     const mine = ++latest.current;
-    const show = (next) => { if (mine === latest.current) setState(next); };
+    const show = (next) => {
+      if (mine !== latest.current) return;
+      setState(next);
+      if (next.phase === 'ready') report.current?.(Number(next.amountDue));
+    };
+    setState({ phase: 'loading' });
     readZelle(invoiceId).then(show, () => show({ phase: 'failed' }));
   }, [invoiceId]);
-  const load = useCallback(() => { setState({ phase: 'loading' }); read(); }, [read]);
   useEffect(() => {
     load();
-    // Back from the background the code may be hours old: it is taken down until the new answer. The timed check leaves it up to be scanned.
     const onVisibility = () => { if (document.visibilityState === 'visible') load(); };
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') read(); }, RECHECK_MS);
+    const timer = setInterval(onVisibility, RECHECK_MS);
     document.addEventListener('visibilitychange', onVisibility);
     return () => { latest.current += 1; clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility); };
-  }, [load, read]);
+  }, [load]);
   return { state, load };
 }
 
@@ -78,8 +83,9 @@ function ZelleCode({ zelle, invoiceToken }) {
   );
 }
 
-export default function MobileZelleSheet({ desktopVisible = false, stackedOverSheet = false, invoiceId, invoiceToken, onClose }) {
-  const { state, load } = useZelle(invoiceId);
+// `onAmountDue` hears the balance the server gave, so the list behind this sheet never collects an older one.
+export default function MobileZelleSheet({ desktopVisible = false, stackedOverSheet = false, invoiceId, invoiceToken, onAmountDue, onClose }) {
+  const { state, load } = useZelle(invoiceId, onAmountDue);
   const dialogRef = useModalFocus(true, () => onClose?.());
   return (
     <PaymentSheet ref={dialogRef} title="Zelle" back onClose={onClose} desktopVisible={desktopVisible} stackedOverSheet={stackedOverSheet}>

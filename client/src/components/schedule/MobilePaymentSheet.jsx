@@ -233,7 +233,7 @@ export default function MobilePaymentSheet({
   service,
   invoiceId,
   invoiceToken,
-  amount,
+  amount: openedAt,
   onClose,
   onInvoiceSent,
   onChargeSuccess,
@@ -248,6 +248,8 @@ export default function MobilePaymentSheet({
   const [sendingInvoice, setSendingInvoice] = useState(false);
   // The one form open over this list: 'manual_cc', 'cash', 'check', 'zelle', 'card_on_file' or null.
   const [form, setForm] = useState(null);
+  const [latestDue, setLatestDue] = useState(null); // Zelle reads the balance again, and every way to pay then uses that one
+  const amount = latestDue ?? openedAt;
   const [error, setError] = useState(null);
   const [techCardOnFile, setTechCardOnFile] = useState(false);
   const chargingRef = useRef(false);
@@ -417,7 +419,7 @@ export default function MobilePaymentSheet({
       {form === 'manual_cc' && <MobileManualCardSheet {...formProps} onChargeSuccess={paidWith(onChargeSuccess)} />}
       {form === 'cash' && <MobileCashTenderSheet {...formProps} onRecorded={paidWith(onPrepaidRecorded)} />}
       {form === 'check' && <MobileCheckTenderSheet {...formProps} onRecorded={paidWith(onPrepaidRecorded)} />}
-      {form === 'zelle' && <MobileZelleSheet {...formProps} />}
+      {form === 'zelle' && <MobileZelleSheet {...formProps} onAmountDue={setLatestDue} />}
       {form === 'card_on_file' && <MobileCardOnFileSheet {...formProps} service={service} onChargeSuccess={paidWith(onChargeSuccess)} />}
     </>,
     document.body,

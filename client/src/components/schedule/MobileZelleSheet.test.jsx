@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import QRCode from 'qrcode';
@@ -62,7 +62,7 @@ describe('Zelle at the visit', () => {
   });
 
   it('says why Zelle is held back', async () => {
-    for (const [reason, words] of [['auto_pay', /could charge them twice/], ['card_held', /card is held for this visit/], ['not_sent', /once this invoice has been sent/]]) {
+    for (const [reason, words] of [['auto_pay', /could charge them twice/], ['card_held', /may already have been charged/], ['not_sent', /once this invoice has been sent/]]) {
       vi.stubGlobal('fetch', vi.fn(async () => answer({ available: false, reason })));
       show();
       expect(await screen.findByText(words)).toBeInTheDocument();
@@ -86,8 +86,12 @@ describe('Zelle at the visit', () => {
       vi.stubGlobal('fetch', fetchMock);
       show();
       expect(await screen.findByText('$95.00')).toBeInTheDocument();
-      fetchMock.mockResolvedValue(answer({ available: false, reason: 'unavailable' }));
-      vi.advanceTimersByTime(45_000);
+      let late;
+      fetchMock.mockReturnValue(new Promise((resolve) => { late = resolve; }));
+      act(() => { vi.advanceTimersByTime(45_000); });
+      expect(screen.getByText('Loading…')).toBeInTheDocument(); // down while the answer is on its way
+      expect(screen.queryByText('$95.00')).not.toBeInTheDocument();
+      late(answer({ available: false, reason: 'unavailable' }));
       expect(await screen.findByText(/can’t be paid by Zelle/)).toBeInTheDocument();
       expect(screen.queryByText('$95.00')).not.toBeInTheDocument();
       fetchMock.mockResolvedValue(answer(OFFER));
