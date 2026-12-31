@@ -203,6 +203,18 @@ suite('a change Claude asks for', () => {
       expect((await waiting()).filter(({ edit: [field] }) => field.value === 'disqualified')).toHaveLength(1);
     });
 
+    test('changed to what the record already says, he is told so and the card stays', async () => {
+      const [item] = await waiting();
+      expect(await edit(item.id, { new_status: 'new' })).toMatchObject({ status: 409, body: { code: 'already_true', error: 'Test Editlead is already New.' } });
+      expect((await waiting()).map(({ id }) => id)).toEqual([item.id]);
+    });
+
+    test('an edit and a chat that asks for the same thing at that moment leave one card', async () => {
+      const [item] = await waiting();
+      await Promise.all([edit(item.id, { new_status: 'unresponsive' }), use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: 'unresponsive' }, why: 'No answer' })]);
+      expect((await waiting()).filter(({ edit: [field] }) => field.value === 'unresponsive')).toHaveLength(1);
+    });
+
     test('a card another screen already changed opens with that screen\'s words', async () => {
       const [item] = await waiting();
       await edit(item.id, { new_status: 'unresponsive' });
@@ -891,7 +903,10 @@ suite('a change Claude asks for', () => {
         await db('document_template_versions').where({ template_id: paper }).update({ title: `${title} old` });
         await db('document_template_versions').insert({ template_id: second, version_number: 1, title, body, staff_metadata: JSON.stringify(metadata) });
         expect(await edit(card.id, 'Truck care is 5%.')).toMatchObject({ status: 409, body: { code: 'other_record' } });
+        await db('document_template_versions').where({ template_id: second }).update({ body: body.replace('The limit is 79.', 'Truck care is 10%. That is the new score.') });
+        // The words he asked for are in the other document now. That proves nothing about this one.
         expect((await waiting()).map(({ id }) => id)).toEqual([card.id]);
+        await db('document_template_versions').where({ template_id: second }).update({ body });
         await db('ib_pending_actions').where({ id: card.id }).update({ expires_at: new Date(Date.now() - 1000) });
         expect(await send('POST', `${IB}/show-again`, staff(), { pending_action_id: card.id })).toMatchObject({ status: 409, body: { code: 'other_record' } });
       } finally {

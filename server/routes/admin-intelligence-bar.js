@@ -96,7 +96,7 @@ const LateWords = require('../services/glasses-late-words');
 const PendingActions = require('../services/intelligence-bar/pending-actions');
 const VoiceWaiting = require('../services/intelligence-bar/voice-waiting');
 const CardEdits = require('../services/intelligence-bar/card-edits');
-const { clearAlreadyTrue } = require('../services/claude-already-true');
+const { alreadyTrue, clearAlreadyTrue } = require('../services/claude-already-true');
 const ApprovalsBell = require('../services/intelligence-bar/approvals-bell');
 const { isToolFailure, recordToolOutcome, executionOutcome, TRANSIENT_FROZEN_REASONS } = require('../services/intelligence-bar/outcomes');
 const ActionRegistry = require('../services/intelligence-bar/action-registry');
@@ -2938,7 +2938,7 @@ function platformInputRefusal(req, row, input) {
 async function madeAgainRefusal(row, made, { actor, trx, changed }) {
   if (!CardEdits.sameRecord(row.tool_name, row.contract, made.contract)) return { error: 'The card no longer matches its record. Nothing was changed.', code: 'other_record' };
   if (!changed) return null;
-  if (await PendingActions.alsoWaiting(made.id, actor, trx)) return { error: 'Another card already waits for this same thing.', code: 'already_waiting' };
+  if (await PendingActions.alsoWaiting(made.id, actor, trx, PendingActions.paramsHash(row.tool_name, changed.edited))) return { error: 'Another card already waits for this same thing.', code: 'already_waiting' };
   await trx('ib_tasks').where({ id: row.task_id }).update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ edited: changed.edited })]) });
   return null;
 }
@@ -6039,6 +6039,9 @@ router.post('/waiting/edit', async (req, res, next) => {
     const changed = CardEdits.withChanges(row.tool_name, shownAgainInput(row, task), changes);
     const invalid = changed.error ? changed : platformInputRefusal(req, row, changed.input);
     if (invalid) return res.status(400).json({ error: invalid.error || 'That cannot be changed on this card.', code: invalid.code });
+    // Changed to what the records already show, the new card would clear itself while he looks at it.
+    const evidence = (await alreadyTrue([{ id, tool: row.tool_name, input: changed.input }])).get(id);
+    if (evidence) return res.status(409).json({ error: evidence, code: 'already_true' });
     const edited = CardEdits.nowAsks(row.tool_name, task.request, changes, changed.input);
     const shown = await showCardAgain(req, row, task, { input: changed.input, edited });
     // Another screen made its own new card from this one: that card does not have his change.
