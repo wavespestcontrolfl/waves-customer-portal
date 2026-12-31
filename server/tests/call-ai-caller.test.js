@@ -509,6 +509,7 @@ describe('Triage flags and estimate auto-send guards', () => {
       const himself = [{ first_name: 'Gordon', phone: '+12395550141' }, { first_name: 'Jordan' }, { first_name: 'Jordan', last_name: 'Example' }];
       expect(homeowner({ secondaryContacts: [...himself, client] })).toMatchObject({ full_name: 'Casey Rivera', phone: '+12395550142' });
       expect(homeowner({ secondaryContacts: himself })).toBeNull();
+      expect(homeowner({ secondaryContacts: [...himself, { first_name: 'Jordan', phone: client.phone }] })).toMatchObject({ first_name: 'Jordan', phone: client.phone });
     });
 
     test('the client keeps the number only one extraction heard', () => {

@@ -201,10 +201,10 @@ function hydratePersistedDetection(p) {
 
 const isPartnerRelay = (relay) => Boolean(relay?.detected && relay.assistant === REFERRAL_PARTNER);
 
-// Is this contact the partner himself? His number, or his name with nothing more to it.
+// Is this contact the partner himself? His number, or his name with no other number to it (a client can share his name).
 function isPartnerContact(contact, partner) {
   const key = phoneIdentityKey(contact.phone);
-  if (key && key === phoneIdentityKey(partner.phone_e164)) return true;
+  if (key) return key === phoneIdentityKey(partner.phone_e164);
   const name = normName(`${contact.first_name || ''}${contact.last_name || ''}`);
   const contactName = String(partner.contact_name || '').trim();
   return Boolean(name) && [normName(contactName), normName(contactName.split(/\s+/)[0])].includes(name);
@@ -216,7 +216,7 @@ function clientHeardAsCaller({ call, phone, extracted, v2Extraction }, isClient)
   if (v2Extraction?.caller?.organization_name || !phone || phoneIdentityKey(phone) === callLegPhoneKey(call)) return null;
   const { first_name, last_name, email } = extracted || {};
   const contact = normalizeCandidate({ first_name, last_name, email, phone });
-  if (!contact?.phone || !contact.first_name || !isClient(contact)) return null;
+  if (!contact?.phone || !contact.first_name || !isClient(contact) || !isClient({ ...contact, phone: null })) return null;
   return withFullName(contact);
 }
 
