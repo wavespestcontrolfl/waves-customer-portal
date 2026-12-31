@@ -94,15 +94,12 @@ Your technician may take photographs, record short silent exterior video clips o
 By signing, you confirm that you reviewed this agreement, understand that it covers repair and retreatment with the limits, conditions and exclusions above, and intend to sign it electronically.`;
 
 const fingerprint = (body) => crypto.createHash('sha256').update(String(body).replace(/\s+/g, ' ').trim()).digest('hex');
-const json = (value, fallback) => (typeof value === 'string' ? value : JSON.stringify(value ?? fallback));
 
 exports.up = async function up(knex) {
-  if (!(await knex.schema.hasTable('document_templates')) || !(await knex.schema.hasTable('document_template_versions'))) return;
   const template = await knex('document_templates').where({ template_key: BOND_KEY }).forUpdate().first();
-  const live = template?.active_version_id && await knex('document_template_versions').where({ id: template.active_version_id }).first();
-  if (!live || live.body === BODY) return;
-  if (fingerprint(live.body) !== REPLACES) {
-    console.warn(`[${TAG}] ${BOND_KEY} was edited; it still covers retreatment only. Publish the repair wording from the document library.`);
+  const live = await knex('document_template_versions').where({ id: template?.active_version_id ?? null }).first();
+  if (fingerprint(live?.body) !== REPLACES) {
+    console.warn(`[${TAG}] ${BOND_KEY} is not the text this replaces; left as it is. Publish the repair wording from the document library.`);
     return;
   }
   const { max } = await knex('document_template_versions').where({ template_id: template.id }).max('version_number as max').first();
@@ -112,9 +109,8 @@ exports.up = async function up(knex) {
     title: NAME,
     body: BODY,
     signer_disclosure: live.signer_disclosure,
-    variables: json(live.variables, []),
-    required_fields: json(live.required_fields, ['initials', 'signedName']),
-    created_by: null,
+    variables: JSON.stringify(live.variables),
+    required_fields: JSON.stringify(live.required_fields),
     published_at: knex.fn.now(),
   }).returning('*');
   await knex('document_templates').where({ id: template.id }).update({
