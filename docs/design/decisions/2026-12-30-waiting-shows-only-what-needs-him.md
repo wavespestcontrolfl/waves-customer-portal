@@ -9,3 +9,5 @@
 These cards have no "Show details". When the short words leave something out, the card shows all of it, so a message, a cost or something that cannot be undone is never behind a tap.
 
 **Revisit if:** a request clears that he still wanted, or he reopens more than one in ten.
+
+How wrong taps and staff fixes teach the AI: [corrections teach the AI](2026-12-30-corrections-teach-the-ai.md).

@@ -270,3 +270,12 @@ test.each(['Hello\nDear {name}, see you Tuesday', 'See you Tuesday', 'No', '{nam
   const card = plainCard({ toolName: 'send_email_reply', preview: {}, contract });
   expect(card.more === true || (card.rows || []).some(({ value }) => value === body)).toBe(true);
 });
+
+test.each([
+  ['a link that loses its end', 'link: https://example.invalid/0123456789abcdef0123456789abcdef', true],
+  ['a post whose date is written another way', 'facebook: Termite season starts 2027-03-01 this year', true],
+  ['a post shown as it is', 'facebook: Termite season starts in March this year', undefined],
+  ['a record number', 'record: 0b8f0a52-8a51-4d83-9a0a-2f9f4c1d2e3f', undefined],
+])('%s', (_what, label, more) => {
+  expect(plainCard({ toolName: 'a_tool_with_no_words', preview: {}, contract: contractOf({ effects: [{ kind: 'operational', label }] }) }).more).toBe(more);
+});
