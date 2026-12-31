@@ -266,13 +266,14 @@ describe('Customer 360 Access section', () => {
     expect(await screen.findByText('Synthetic Oaks')).toBeInTheDocument();
   });
 
-  it('a technician never asks for it', async () => {
+  it('a technician reads the name, with no gate codes, no missing-code note and nothing to change', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
-    stubFetch(route);
+    const { entries: _withTheVisit, ...home } = linked({ neighborhoodSource: 'caller' });
+    stubFetch((path) => (path === PROPS_URL ? response({ properties: [home] }) : route(path)));
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     fireEvent.click(await screen.findByRole('tab', { name: 'Property' }));
-    expect(await screen.findByText('Access')).toBeInTheDocument();
-    expect(screen.queryByText('Synthetic Oaks')).toBeNull();
-    expect(calls.some((c) => c.path === PROPS_URL)).toBe(false);
+    expect(await screen.findByText('Synthetic Oaks')).toBeInTheDocument();
+    expect(screen.queryByText(/gate entr/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /neighborhood/i })).toBeNull();
   });
 });

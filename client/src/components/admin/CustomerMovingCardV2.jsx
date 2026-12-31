@@ -111,7 +111,7 @@ export function movePauseText(move) {
 // composer's Quick Links "Moving link" row then makes the link.
 export function textHref(customerId, text) {
   if (customerId && text?.hasTexts) return `/admin/communications?thread=${encodeURIComponent(customerId)}#tab=sms`;
-  if (text?.phone) return `/admin/communications?phone=${encodeURIComponent(text.phone)}&action=sms#tab=sms`;
+  if (text?.phone) return `/admin/communications?phone=${encodeURIComponent(text.phone)}${customerId ? `&customerId=${encodeURIComponent(customerId)}` : ""}&action=sms#tab=sms`;
   return null;
 }
 
@@ -371,6 +371,7 @@ export default function CustomerMovingCardV2({ customerId, onChanged }) {
   };
 
   if (!loaded) return null;
+  // No `text` at all: this login may not text the link, so there is no Text button.
   const textLink = textHref(customerId, text);
   // New-home estimate (GATE_MOVING_ESTIMATE): only moves the server marked.
   const newHomeMoves = estimateEnabled ? moves.filter((m) => m?.new_home) : [];
@@ -390,11 +391,11 @@ export default function CustomerMovingCardV2({ customerId, onChanged }) {
           <Button variant="primary" className="shrink-0" onClick={copyLink} disabled={!!busy}>
             {busy === "copy" ? "Making link" : "Copy"}
           </Button>
-          {textLink ? (
+          {text && (textLink ? (
             <a className={buttonStyles({ variant: "primary", density, className: "no-underline shrink-0" })} aria-label="Text link" href={textLink}>Text</a>
           ) : (
             <Button variant="primary" className="shrink-0" aria-label="Text link" disabled title="No phone on file">Text</Button>
-          )}
+          ))}
         </div>
         {newHomeMoves.map((move) => (
           <NewHomeAction key={move.id} move={move} customerId={customerId} />

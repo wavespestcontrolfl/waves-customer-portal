@@ -182,6 +182,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // worked, or say one on file worked or is wrong. The router pins both to a visit on the
   // technician's own route; the directory itself stays admin-only.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/visits\/[^/]+\/entries(\/[^/]+\/(worked|wrong))?$/ },
+  // The neighborhood's name on the page of a customer on their route (owner 2026-12-30), never its codes.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/neighborhood-access\/customers\/[^/]+\/properties$/ },
   // Their Gates tab (owner 2026-12-27): the neighborhoods of their own stops from yesterday to tomorrow, and a code added or corrected there.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/neighborhood-access\/mine$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/mine\/[^/]+\/entries$/ },

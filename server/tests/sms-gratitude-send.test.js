@@ -1,3 +1,4 @@
+process.env.AGENT_REVIEW_LLM_DRAFTS = 'false'; // as live: the hold for a person has its own tests
 const mockState = {
   gratitudeGate: true,
   generalGate: false,
@@ -294,6 +295,15 @@ beforeEach(() => {
   uptime = jest.spyOn(process, 'uptime').mockReturnValue(60 * 60);
 });
 afterEach(() => uptime.mockRestore());
+
+test('a customer held for a person gets no automatic thank-you reply', async () => {
+  const hold = jest.spyOn(require('../services/estimate-conversion-agent'), 'deliveryModeUnlessHeld').mockResolvedValue('shadow');
+  await expect(attempt()).resolves.toMatchObject({ sent: false, reason: 'held_for_person' });
+  expect(hold).toHaveBeenCalledWith('auto_send', { customer: { id: expect.any(String) }, smsLogId: expect.any(String), body: null });
+  expect(sendCustomerMessage).not.toHaveBeenCalled();
+  hold.mockRestore();
+  await expect(attempt()).resolves.toMatchObject({ sent: true });
+});
 
 test('gratitude gate is independent: gate off blocks even when general auto-send is on', async () => {
   mockState.gratitudeGate = false;
