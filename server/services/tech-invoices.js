@@ -190,10 +190,13 @@ async function techInvoiceSend(req, res, next) {
   } catch (err) { return next(err); }
 }
 
-// Whose customer it is and everything that says who pays it, as one row: none once they are off the technician's route.
+// Whose customer it is, everything that says who pays it, what was paid and where the receipt goes, as one row: none once they are off the technician's route.
 const receiptStanding = (tech, id) => db('invoices as i').join('customers as c', 'c.id', 'i.customer_id').where('i.id', id)
   .whereExists(technicianCurrentVisitFilter(tech, db('scheduled_services').whereRaw('scheduled_services.customer_id = i.customer_id').select(db.raw('1'))))
   .select('i.customer_id', 'i.scheduled_service_id', 'i.service_record_id', 'i.visit_completion_packet_id', 'i.payer_id', 'i.payer_statement_id', 'i.scheduled_send_error', 'c.payer_id as customer_payer',
+    'i.status', 'i.total', 'i.credit_applied', 'i.paid_at', 'c.email', 'c.phone',
+    db.raw("(SELECT md5(string_agg(concat_ws(':', p.id, p.status, p.amount, p.refund_amount), ',' ORDER BY p.id)) FROM payments p WHERE p.customer_id = i.customer_id) AS paid"),
+    db.raw('(SELECT md5(n::text) FROM notification_prefs n WHERE n.customer_id = i.customer_id) AS sent_to'),
     db.raw("(SELECT md5(string_agg(s.id::text || COALESCE(s.payer_id::text, '-') || s.self_pay_override::text, ',' ORDER BY s.id)) FROM scheduled_services s WHERE s.customer_id = i.customer_id) AS visit_payers"),
     db.raw('(SELECT r.scheduled_service_id FROM service_records r WHERE r.id = i.service_record_id) AS record_visit'),
     db.raw("(SELECT md5(string_agg(m.scheduled_service_id::text, ',' ORDER BY m.scheduled_service_id)) FROM visit_completion_packet_items m WHERE m.packet_id = i.visit_completion_packet_id) AS billed_together"),

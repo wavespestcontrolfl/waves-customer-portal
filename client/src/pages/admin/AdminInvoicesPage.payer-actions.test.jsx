@@ -161,6 +161,17 @@ describe("invoice row bar", () => {
     const calls = () => fetch.mock.calls.map(([url]) => new URL(String(url), "http://localhost").pathname);
     beforeEach(() => localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture-user", role: "technician", canManageBilling: true })));
 
+    // Linked, and not in the list itself.
+    it.each([["their customer", customer.id, true], ["somebody else", "someone-else", false]])("opens a linked invoice of %s: %s", async (_, customerId, opens) => {
+      rows = [{ ...baseInvoice, customer_id: customerId }];
+      const answer = fetch.getMockImplementation();
+      fetch.mockImplementation((url, ...rest) => (/admin\/invoices\?/.test(String(url)) ? response({ invoices: [], total: 0, page: 1 }) : answer(url, ...rest)));
+      render(<MemoryRouter initialEntries={[`${THEIRS}&invoice=${baseInvoice.id}`]}><AdminInvoicesPage /></MemoryRouter>);
+      if (opens) return expect(await screen.findByRole("group", { name: "Invoice actions" })).toBeInTheDocument();
+      expect(await screen.findByText(/another customer's/)).toBeInTheDocument();
+      expect(screen.queryByText(/WPC-QA-001/)).not.toBeInTheDocument();
+    });
+
     it("offers sending, a payment, a void and files, and nothing that is the office's", async () => {
       await expandInvoice({ active_payment_plan: { id: "plan-example" } }, THEIRS);
       expect(offered().filter(Boolean).sort()).toEqual(["Add files", "Add payment", "More", "Payment", "Resend", "Void"]);

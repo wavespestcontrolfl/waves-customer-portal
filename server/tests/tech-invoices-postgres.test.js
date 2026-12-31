@@ -63,6 +63,8 @@ postgres('the Invoices page of a technician who handles billing', () => {
   const visitOf = async (invoice) => (await db('scheduled_services').where({ customer_id: invoice.customer_id }).first('id')).id;
   const relinked = async (invoice) => db('invoices').where({ id: invoice.id }).update({ scheduled_service_id: await visitOf(invoice) });
   const recordMoved = async (invoice) => db('service_records').where({ id: invoice.service_record_id }).update({ scheduled_service_id: await visitOf(invoice) });
+  const newAddress = (invoice) => db('customers').where({ id: invoice.customer_id }).update({ email: 'moved@example.invalid' });
+  const refundedNow = (invoice) => db('payments').insert({ customer_id: invoice.customer_id, payment_date: etDateString(), amount: 120, status: 'refunded', refund_amount: 120 });
   // Which of the invoice and its customer another change would have to wait for.
   const waits = async (invoice) => {
     const codes = [];
@@ -465,7 +467,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const named = (table) => (invoice) => db(table).where(table === 'customers' ? { id: invoice.customer_id } : { customer_id: invoice.customer_id }).update({ payer_id: payer.id });
     try {
       const turnedOn = () => db('payers').where({ id: payer.id }).update({ active: true });
-      for (const change of [giveAway, named('customers'), named('scheduled_services'), turnedOn, relinked, recordMoved]) {
+      for (const change of [giveAway, named('customers'), named('scheduled_services'), turnedOn, relinked, recordMoved, newAddress, refundedNow]) {
         await db('payers').where({ id: payer.id }).update({ active: change !== turnedOn });
         const drawing = await bill(me.id, paid, change === turnedOn ? { payer_id: payer.id } : {});
         if (change === recordMoved) {

@@ -1909,13 +1909,16 @@ function InvoiceList({
       );
       return;
     }
+    // A technician's page holds one customer.
+    const elsewhere = (row) => !isAdminUser && String(row.customer_id) !== customerFilterId;
     setDeepLinkedInvoice((prev) =>
-      prev && String(prev.id) !== String(invoiceId) ? null : prev,
+      prev && (String(prev.id) !== String(invoiceId) || elsewhere(prev)) ? null : prev,
     );
     let cancelled = false;
     adminFetch(`/admin/invoices/${encodeURIComponent(invoiceId)}?full=1`)
       .then((row) => {
         if (cancelled || !row?.id) return;
+        if (elsewhere(row)) throw new Error("it is another customer's");
         // getById nests customer fields — flatten to the list-row shape
         // so the deep-linked row renders name/contact like every other
         // row (Codex PR r11 P2).
@@ -1938,7 +1941,7 @@ function InvoiceList({
     return () => {
       cancelled = true;
     };
-  }, [invoices, searchParams, deepLinkAttempt]);
+  }, [invoices, searchParams, deepLinkAttempt, isAdminUser, customerFilterId]);
   const toggleExpanded = (invoiceId) => {
     const isOpen = String(expanded) === String(invoiceId);
     const next = new URLSearchParams(searchParams);
