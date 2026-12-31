@@ -77,7 +77,7 @@ const {
 } = require('../services/photo-assessment-create');
 const staffEdits = require('../services/assessment-staff-edits');
 const {
-  technicianAssessmentRoutes, assessmentRequestFor, mayReadAssessment, maySendAssessment, assessmentDetailFor,
+  technicianAssessmentRoutes, mayUseVisit, oneBuildAtATime, assessmentRequestFor, mayReadAssessment, maySendAssessment, assessmentDetailFor,
 } = require('../services/tech-photo-assessments');
 const { isTechnicianRequest } = require('../services/technician-visit-scope');
 
@@ -677,10 +677,11 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
 // built from the visit, so nothing is built and paid for twice by accident.
 // The sheet asks on every assessment, so the switch being off is an ordinary
 // answer, { enabled: false }, and the sheet shows no section. Any other visit answers
-// 404, as does an unknown one. Read-only: nothing is analyzed until POST /:type.
+// 404, as does an unknown one or, for a technician, a colleague's. Read-only: nothing is analyzed until POST /:type.
 router.get('/visit/:scheduledServiceId/photos', async (req, res, next) => {
   try {
     if (!featureGates.assessmentEstimatePageLive()) return res.json({ enabled: false });
+    if (!await mayUseVisit(req, req.params.scheduledServiceId)) return res.status(404).json({ error: 'Visit not found' });
     const loaded = await loadAssessmentVisit(req.params.scheduledServiceId);
     if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
     const photos = await Promise.all(loaded.photos.map(async (photo) => (
@@ -711,9 +712,11 @@ router.post('/:type', async (req, res, next) => {
     if (fromVisit && !featureGates.assessmentEstimatePageLive()) {
       return res.status(403).json({ error: 'Sending an assessment from a visit is not turned on yet.', code: 'GATE_DARK' });
     }
-    const request = await assessmentRequestFor(req);
-    if (request.error) return res.status(request.status).json({ error: request.error });
-    const created = await createAdminAssessment({ ...request.body, photoCards: request.photoCards === true, type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
+    const build = async () => {
+      const request = await assessmentRequestFor(req);
+      return request.error ? request : createAdminAssessment({ ...request.body, photoCards: request.photoCards === true, type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
+    };
+    const created = fromVisit ? await oneBuildAtATime(req.body.visit_photos.scheduled_service_id, build) : await build();
     if (created.error) return res.status(created.status || 400).json({ error: created.error });
     return res.status(201).json({ success: true, id: created.id, type: created.type });
   } catch (err) {
