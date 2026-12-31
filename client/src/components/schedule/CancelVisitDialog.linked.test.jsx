@@ -15,7 +15,7 @@ import CancelVisitDialog from './CancelVisitDialog';
 const service = { id: 'v1', customerName: 'Dana Example', serviceType: 'Lawn Care', scheduledDate: '2027-01-13', windowStart: '09:00', windowEnd: '10:00' };
 const LAWN = { id: 'v1', service: 'Lawn Care', start: '09:00:00', price: 62 };
 const PEST = { id: 'v2', service: 'Quarterly Pest Control', start: '10:00:00', price: 110 };
-const offerOf = (...jobs) => ({ stamp: 's1', feeVisitId: 'v1', jobs });
+const offerOf = (...jobs) => ({ stamp: 's1', feeVisitIds: ['v1'], jobs });
 const answer = (body, ok = true, status = 200) => ({ ok, status, json: async () => body });
 let offer;
 let save;
@@ -27,6 +27,7 @@ const open = (props) => render(<CancelVisitDialog service={service} series={fals
 
 beforeEach(() => {
   vi.clearAllMocks();
+  confirmCardHoldFeeChoice.mockImplementation(async () => ({ proceed: true, waiveCardHoldFee: false }));
   offer = async () => answer({ together: offerOf(LAWN, PEST) });
   save = async () => answer({ success: true });
   adminFetch.mockImplementation((url, options) => (url.endsWith('/cancel-together') && !options ? offer() : save()));
@@ -39,7 +40,7 @@ it('names both jobs, and "Cancel both" sends what was shown', async () => {
   await waitFor(() => expect(onDone).toHaveBeenCalledWith(service));
   expect(screen.getByText('9 AM · Lawn Care')).toBeTruthy();
   expect(screen.getByText('10 AM · Quarterly Pest Control')).toBeTruthy();
-  expect(sent()).toEqual([['/admin/dispatch/v1/cancel-together', { stamp: 's1', notifyCustomer: true, waiveCardHoldFee: false, notes: 'Cancelled from test' }]]);
+  expect(sent()).toEqual([['/admin/dispatch/v1/cancel-together', { stamp: 's1', notifyCustomer: true, waiveCardHoldFee: false, waiveFeeFor: [], notes: 'Cancelled from test' }]]);
 });
 
 it('neither button is the default: they look the same', async () => {
@@ -67,12 +68,31 @@ it.each([
 });
 
 it('the other job carries the one fee: both verdicts show, and "both" asks about that one', async () => {
-  offer = async () => answer({ together: { ...offerOf(LAWN, PEST), feeVisitId: 'v2' } });
+  offer = async () => answer({ together: { ...offerOf(LAWN, PEST), feeVisitIds: ['v2'] } });
   open();
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel both' }));
   await waitFor(() => expect(sent()).toHaveLength(1));
   expect(confirmCardHoldFeeChoice).toHaveBeenCalledWith('v2', { scope: 'this_only' });
   expect(screen.getAllByTestId('cancel-fee-notice').map((notice) => notice.firstChild.textContent)).toEqual(['Cancel both: Saved card', 'Cancel lawn only: Saved card']);
+});
+
+it('two homes, two cards: each is asked about, and only the waived one is waived', async () => {
+  offer = async () => answer({ together: { ...offerOf(LAWN, PEST), feeVisitIds: ['v1', 'v2'] } });
+  confirmCardHoldFeeChoice.mockImplementation(async (id) => ({ proceed: true, waiveCardHoldFee: id === 'v2' }));
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel both' }));
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0][1].waiveFeeFor).toEqual(['v2']);
+});
+
+it('backing out of the second card keeps both visits', async () => {
+  offer = async () => answer({ together: { ...offerOf(LAWN, PEST), feeVisitIds: ['v1', 'v2'] } });
+  confirmCardHoldFeeChoice.mockImplementation(async (id) => ({ proceed: id === 'v1', waiveCardHoldFee: false }));
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel both' }));
+  await waitFor(() => expect(confirmCardHoldFeeChoice).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(button('Cancel both').disabled).toBe(false));
+  expect(sent()).toEqual([]);
 });
 
 it('nothing can be pressed before the window knows about the other job', async () => {

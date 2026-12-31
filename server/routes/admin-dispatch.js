@@ -2801,11 +2801,11 @@ router.get('/:serviceId/cancel-together', requireVisitCancel, async (req, res, n
   } catch (err) { next(err); }
 });
 // "Cancel both": this visit and the jobs linked with it that day, all or none. Body: { stamp } from the GET, notifyCustomer,
-// waiveCardHoldFee, notes. 409 jobs_changed when they are no longer the jobs shown.
+// waiveFeeFor (the fee visits whose fee is waived), notes. 409 jobs_changed when they are no longer the jobs shown.
 router.post('/:serviceId/cancel-together', requireVisitCancel, async (req, res, next) => {
   try {
-    const { stamp, notifyCustomer, notes } = req.body || {};
-    const done = await require('../services/linked-visits-cancel').cancelTogether(req, req.params.serviceId, { stamp, notifyCustomer, notes, waiveFee: techCancel.waivesFee(req) });
+    const { stamp, notifyCustomer, notes, waiveFeeFor } = req.body || {};
+    const done = await require('../services/linked-visits-cancel').cancelTogether(req, req.params.serviceId, { stamp, notifyCustomer, notes, waiveFeeFor });
     res.json({ success: true, cancelledCount: done.ids.length, cancelledIds: done.ids, ...done.notice });
   } catch (err) {
     if (err.code === 'jobs_changed') return res.status(409).json({ error: err.message, code: err.code });

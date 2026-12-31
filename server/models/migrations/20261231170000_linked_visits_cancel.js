@@ -5,8 +5,8 @@
  * home and day, the higher one).
  *
  * scheduled_services.cancel_fee_visit_id: set in the cancel's own transaction on every job cancelled together, to the one
- * job whose card rule may charge the fee. Any later run (a retry, a sweep) reads it, so a second fee is never charged. It
- * also marks the group for the one text. Null on every other visit; cleared when a job is restored.
+ * job at that home whose card rule may charge the fee, or to the all-zero id when the fee was waived. Any later run (a retry,
+ * a sweep) reads it, so a second or a waived fee is never charged. It also marks the group for the one text. Null on every other visit; cleared when a job is restored.
  */
 const TEMPLATE_KEY = 'appointment_linked_cancelled';
 const BODY = 'Hi {first_name}, your {services} with Waves on {day}, {date} are cancelled.\n\nWant a new time? Reply here.';

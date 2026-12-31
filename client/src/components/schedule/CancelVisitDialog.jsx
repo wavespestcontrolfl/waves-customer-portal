@@ -94,10 +94,22 @@ function useArmed(waitToArm) {
   return armed;
 }
 
+// A cancel that charges a saved card asks first: waive or charge, once for each card it could charge. Answers the visits whose
+// fee is waived, or null when the person backed out: the visits stay.
+async function askFees(visitIds, scope) {
+  const waived = [];
+  for (const id of visitIds) {
+    const { proceed, waiveCardHoldFee } = await confirmCardHoldFeeChoice(id, { scope });
+    if (!proceed) return null;
+    if (waiveCardHoldFee) waived.push(id);
+  }
+  return waived;
+}
+
 // `stamp`: cancel every job the window listed. Without it, this visit in its scope.
-async function sendCancel(serviceId, { scope, stamp, ...body }) {
+async function sendCancel(serviceId, { scope, stamp, waiveFeeFor, ...body }) {
   const r = stamp
-    ? await adminFetch(`/admin/dispatch/${serviceId}/cancel-together`, { method: 'POST', body: { stamp, ...body } })
+    ? await adminFetch(`/admin/dispatch/${serviceId}/cancel-together`, { method: 'POST', body: { stamp, waiveFeeFor, ...body } })
     : await adminFetch(`/admin/dispatch/${serviceId}/status`, { method: 'PUT', body: { status: 'cancelled', scope, ...body } });
   const json = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(requestReason(json?.error, r.status, 'PUT'));
@@ -106,13 +118,13 @@ async function sendCancel(serviceId, { scope, stamp, ...body }) {
   }
 }
 
-// One verdict, or one per button when "both" is decided by the other job's card.
+// This visit's own verdict, and the other job's when its card decides a fee for "both". No label when both buttons agree.
 function FeeNotices({ service, scope, together }) {
-  if (!together || together.feeVisitId === service.id) return <CancelFeeNotice serviceId={service.id} scope={scope} />;
+  if (!together) return <CancelFeeNotice serviceId={service.id} scope={scope} />;
   return (
     <>
-      <CancelFeeNotice serviceId={together.feeVisitId} action={allLabel(together)} />
-      <CancelFeeNotice serviceId={service.id} action={onlyLabel(together, service.id)} />
+      {together.feeVisitIds.filter((id) => id !== service.id).map((id) => <CancelFeeNotice key={id} serviceId={id} action={allLabel(together)} />)}
+      <CancelFeeNotice serviceId={service.id} action={together.feeVisitIds.includes(service.id) ? '' : onlyLabel(together, service.id)} />
     </>
   );
 }
@@ -157,7 +169,7 @@ export default function CancelVisitDialog({ service, series, offerSkip = false, 
   // Later visits and the whole series are this plan's own: the other job never goes with them.
   const together = scope === 'this_only' ? linked.together : null;
 
-  // `all`: every linked job. Their one late fee is asked about on the job that carries it.
+  // `all`: every linked job. A home's one late fee is asked about on the job that carries it.
   const cancelVisit = async (all = null) => {
     // Busy before the fee check, so a slow check leaves nothing to press twice.
     if (sendingRef.current) return;
@@ -165,10 +177,9 @@ export default function CancelVisitDialog({ service, series, offerSkip = false, 
     setSending(true);
     setError('');
     try {
-      // A cancel that charges the saved card asks first: waive or charge. Backing out of that keeps the visit.
-      const { proceed, waiveCardHoldFee } = await confirmCardHoldFeeChoice(all ? all.feeVisitId : service.id, { scope });
-      if (!proceed) return;
-      await sendCancel(service.id, { scope, notifyCustomer, waiveCardHoldFee, notes: `Cancelled from ${origin}`, stamp: all?.stamp });
+      const waiveFeeFor = await askFees(all ? all.feeVisitIds : [service.id], scope);
+      if (!waiveFeeFor) return;
+      await sendCancel(service.id, { scope, notifyCustomer, waiveCardHoldFee: waiveFeeFor.length > 0, waiveFeeFor, notes: `Cancelled from ${origin}`, stamp: all?.stamp });
       onDone(service);
     } catch (err) {
       setError(`Failed to cancel appointment: ${err.message}`);

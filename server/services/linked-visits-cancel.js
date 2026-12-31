@@ -7,8 +7,9 @@
  * Who goes together is linked-visit.js's answer, minus the jobs that are done or under way. All of them cancel in one
  * transaction or none does, and only the jobs the person was shown (`stamp`).
  *  - One text names them all (appointment-reminders.js handleSeriesCancellation). A job that texts other people keeps its own.
- *  - One late-cancel fee, the highest. The job that carries it is saved with the cancel (scheduled_services.
- *    cancel_fee_visit_id), so a retry or a sweep can never charge a second one, nor the lower one when a card is declined.
+ *  - One late-cancel fee per home, the highest. The job that carries it, or NO_FEE when it was waived, is saved with the cancel
+ *    (scheduled_services.cancel_fee_visit_id), so a retry or a sweep can never charge a second one, a waived one, nor the
+ *    lower one when a card is declined.
  *  - Invoices, tracker, plan top-up and follow-ups stay each job's own.
  */
 const db = require('../models/db');
@@ -17,10 +18,13 @@ const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
 
 const OPEN = ['pending', 'confirmed', 'rescheduled'];
+const UNDER_WAY = ['en_route', 'on_property', 'complete'];
+const NO_FEE = '00000000-0000-0000-0000-000000000000';
+const same = (a, b) => String(a) === String(b);
 const LIST_CHANGED = { code: 'jobs_changed', message: 'These jobs changed. Check the list and try again.' };
 const refuse = (body) => Object.assign(new Error(body.message), body);
-// What the window showed: the jobs, and which one's late fee it asked about.
-const stampOf = (jobs, feeVisitId) => [feeVisitId, ...jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), j.window_start, j.technician_id, j.service_type].join('|'))].join(';');
+// What the window showed: the jobs, and the late fee it asked about at each home.
+const stampOf = (jobs, fees) => [...fees.map((f) => `${f.id}/${f.terms}`).sort(), ...jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), j.window_start, j.technician_id, j.service_type].join('|'))].join(';');
 
 /** The open jobs that go with visit `id`, itself included and in id order, or [] when it goes alone or is not open. */
 async function openLinkedJobs(conn, id) {
@@ -29,64 +33,83 @@ async function openLinkedJobs(conn, id) {
   const [day] = await require('./linked-day-jobs').loadDays(conn, [dateOnlyString(visit.scheduled_date)], visit.customer_id);
   const linked = require('./linked-visit').visitWith(day, id);
   if (!linked) return [];
-  const priceOf = new Map(day.jobs.map((j) => [String(j.id), require('./linked-day-jobs').jobPrice(j)]));
-  const jobs = await conn('scheduled_services').whereIn('id', [...linked]).whereIn('status', OPEN).orderBy('id')
-    .select('id', 'customer_id', 'scheduled_date', 'window_start', 'technician_id', 'service_type', 'status');
-  return jobs.length > 1 ? jobs.map((j) => ({ ...j, price: priceOf.get(String(j.id)) ?? null })) : [];
+  const { jobPrice } = require('./linked-day-jobs');
+  const onDay = new Map(day.jobs.map((j) => [String(j.id), { price: jobPrice(j), home: String(j.address || '').toLowerCase() }]));
+  const rows = await conn('scheduled_services').whereIn('id', [...linked]).whereIn('status', OPEN).orderBy('id')
+    .select('id', 'customer_id', 'scheduled_date', 'window_start', 'technician_id', 'service_type', 'status', 'track_state');
+  // The tracker can say on the way or arrived before the status does.
+  const jobs = rows.filter((j) => !UNDER_WAY.includes(j.track_state));
+  return jobs.length > 1 && jobs.some((j) => same(j.id, id)) ? jobs.map((j) => ({ ...j, ...onDay.get(String(j.id)) })) : [];
 }
 
 // A technician cancels their own jobs only: one job of somebody else's and there is no "both".
-const ownsAll = (req, jobs) => req.techRole === 'admin' || jobs.every((j) => String(j.technician_id) === String(req.technicianId));
+const ownsAll = (req, jobs) => req.techRole === 'admin' || jobs.every((j) => same(j.technician_id, req.technicianId));
 
-// The job whose card rule decides the one fee: one already charged (cancelled, put back, cancelled again), then a charge under
-// way, then the highest fee due now, else the opened one.
-async function feeVisitOf(jobs, openedId, now) {
-  const ids = jobs.map((j) => j.id).sort((a, b) => Number(String(b) === String(openedId)) - Number(String(a) === String(openedId)));
-  const paid = await db('estimate_card_holds').whereIn('scheduled_service_id', ids).where({ status: 'charged_no_show' }).first('scheduled_service_id')
-    || await db('appointment_card_requests').whereIn('scheduled_service_id', ids).where({ fee_status: 'charged' }).first('scheduled_service_id');
-  if (paid) return paid.scheduled_service_id;
+// A fee already charged, or a charge under way that may still land: nothing else at that home is charged beside it.
+async function settledFee(ids) {
+  const states = ['charging', 'charge_review'];
+  const hold = await db('estimate_card_holds').whereIn('scheduled_service_id', ids).whereIn('status', ['charged_no_show', ...states]).first('scheduled_service_id');
+  const card = hold || await db('appointment_card_requests').whereIn('scheduled_service_id', ids).whereIn('fee_status', ['charged', ...states]).first('scheduled_service_id');
+  return card?.scheduled_service_id || null;
+}
+
+// The job whose card rule decides its home's one fee: a settled one, then the highest fee due now, then one that could not be
+// read (it never replaces a fee known to be due), else the opened one.
+async function feeOf(ids, now) {
+  const settled = await settledFee(ids);
+  if (settled) return { id: settled, terms: 'settled' };
   const { previewCancelFee } = require('./appointment-cancel-impact');
   const fees = [];
   for (const id of ids) fees.push({ id, ...await previewCancelFee(id, now) });
-  const rank = (fee) => (fee.applies ? [fee.unresolved ? 1 : 0, fee.amount || 0] : [-1, 0]);
-  const higher = (a, b) => rank(b)[0] - rank(a)[0] || rank(b)[1] - rank(a)[1];
-  return fees.sort(higher)[0].id;
+  const rank = (fee) => [Number(fee.applies && !fee.unresolved), Number(fee.unresolved), fee.amount || 0];
+  const higher = (a, b) => rank(b).map((n, i) => n - rank(a)[i]).find((n) => n !== 0) || 0;
+  const [top] = fees.sort(higher);
+  return { id: top.id, terms: [top.applies, top.unresolved, top.applies ? top.amount : ''].join('/') };
 }
 
-/** For the cancel window: { stamp, feeVisitId, jobs: [{ id, service, start, price }] } in time order, or null when only this one can be cancelled. */
+// One fee per home (owner 2026-12-30): each home's jobs, the opened job first, and the job that carries its fee.
+async function feesByHome(jobs, openedId, now) {
+  const homes = new Map();
+  for (const job of [...jobs].sort((a, b) => Number(same(b.id, openedId)) - Number(same(a.id, openedId)))) homes.set(job.home, [...(homes.get(job.home) || []), job.id]);
+  const fees = [];
+  for (const ids of homes.values()) fees.push({ ids, ...await feeOf(ids, now) });
+  return fees;
+}
+
+/** For the cancel window: { stamp, feeVisitIds, jobs: [{ id, service, start, price }] } in time order, or null when only this one can be cancelled. */
 async function cancelOffer(req, id) {
   if (!linkedVisitsTogetherLive()) return null;
   const jobs = await openLinkedJobs(db, id);
   if (!jobs.length || !ownsAll(req, jobs)) return null;
-  const feeVisitId = await feeVisitOf(jobs, id, new Date());
+  const fees = await feesByHome(jobs, id, new Date());
   const shown = jobs.map((j) => ({ id: j.id, service: j.service_type, start: j.window_start, price: j.price }));
-  return { stamp: stampOf(jobs, feeVisitId), feeVisitId, jobs: shown.sort((a, b) => String(a.start).localeCompare(String(b.start))) };
+  return { stamp: stampOf(jobs, fees), feeVisitIds: fees.map((f) => f.id), jobs: shown.sort((a, b) => String(a.start).localeCompare(String(b.start))) };
 }
 
-// The jobs one text can stand for: those whose cancellation text goes to the same people. One with no reminder row has no
-// recipients of its own to read and goes with the first text.
+// The jobs one text can stand for: those whose cancellation text goes to the same people.
 async function textGroups(jobs) {
   const reminders = require('./appointment-reminders');
   const groups = new Map();
-  const loose = [];
   for (const { id } of jobs) {
-    const text = await reminders.previewCancellationText(id);
-    const to = text.recipients.map((r) => r.recipient_key).sort().join() || text.reason;
-    if (to === 'no_reminder_record') loose.push(id);
-    else groups.set(to, [...(groups.get(to) || []), id]);
+    const to = await reminders.cancellationRecipientKey(id);
+    groups.set(to, [...(groups.get(to) || []), id]);
   }
-  const [first = [], ...rest] = groups.values();
-  return [[...first, ...loose], ...rest];
+  return [...groups.values()];
 }
 
-async function cancelInOneTransaction({ req, id, stamp, feeVisitId, groups, notifyCustomer, notes }) {
+async function cancelInOneTransaction({ req, id, stamp, fees, waived, groups, day, notifyCustomer, notes }) {
   const { transitionJobStatus, nextClaimTs } = require('./job-status');
   const tokens = new Map(groups.flatMap((ids) => { const token = nextClaimTs(); return ids.map((one) => [one, token]); }));
   return db.transaction(async (trx) => {
+    // House order: the customer, the day's lock (an Unlink takes it too), then the visits.
+    await trx('customers').where({ id: day.customer_id }).forKeyShare().first('id');
+    await require('./linked-day-jobs').lockDay(trx, day.customer_id, dateOnlyString(day.scheduled_date));
     await trx('scheduled_services').whereIn('id', [...tokens.keys()]).orderBy('id').forUpdate().select('id');
     const jobs = await openLinkedJobs(trx, id);
-    if (!jobs.length || stampOf(jobs, feeVisitId) !== stamp || !ownsAll(req, jobs)) throw refuse(LIST_CHANGED);
-    await trx('scheduled_services').whereIn('id', jobs.map((j) => j.id)).update({ cancel_fee_visit_id: feeVisitId });
+    if (!jobs.length || stampOf(jobs, fees) !== stamp || !ownsAll(req, jobs)) throw refuse(LIST_CHANGED);
+    for (const fee of fees) {
+      await trx('scheduled_services').whereIn('id', fee.ids).update({ cancel_fee_visit_id: waived.includes(fee.id) ? NO_FEE : fee.id });
+    }
     for (const job of jobs) {
       await transitionJobStatus({
         jobId: job.id, fromStatus: job.status, toStatus: 'cancelled', transitionedBy: req.technicianId, notes, trx,
@@ -111,9 +134,9 @@ async function tellCustomer(groups, tokens, sendNotification) {
 }
 
 // What each cancelled job still owes on its own. A failure is logged and the next job still runs.
-async function finishEach(req, ids, { waiveFee, notes }) {
+async function finishEach(req, ids, notes) {
   await require('./visit-cancellation-followthrough').runVisitCancellationFollowThrough({
-    targetIds: ids, actorId: req.technicianId, waiveFee, reason: notes || null, source: 'admin-dispatch-linked',
+    targetIds: ids, actorId: req.technicianId, reason: notes || null, source: 'admin-dispatch-linked',
   });
   for (const id of ids) {
     try {
@@ -139,35 +162,39 @@ async function recordFor(req, { id, status }, count) {
  * POST /admin/dispatch/:serviceId/cancel-together. Returns { ids, notice }; throws code 'jobs_changed' and changes nothing
  * when the jobs are no longer the ones shown.
  */
-async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFee }) {
+async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeFor }) {
   if (!linkedVisitsTogetherLive()) throw refuse(LIST_CHANGED);
   const jobs = await openLinkedJobs(db, id);
   if (!jobs.length) throw refuse(LIST_CHANGED);
-  const feeVisitId = await feeVisitOf(jobs, id, new Date());
-  if (stampOf(jobs, feeVisitId) !== stamp) throw refuse(LIST_CHANGED);
+  const fees = await feesByHome(jobs, id, new Date());
+  if (stampOf(jobs, fees) !== stamp) throw refuse(LIST_CHANGED);
   const groups = await textGroups(jobs);
-  const tokens = await cancelInOneTransaction({ req, id, stamp, feeVisitId, groups, notifyCustomer, notes });
+  const tokens = await cancelInOneTransaction({
+    req, id, stamp, fees, waived: Array.isArray(waiveFeeFor) ? waiveFeeFor : [], groups, day: jobs[0], notifyCustomer, notes,
+  });
   const notice = await tellCustomer(groups, tokens, notifyCustomer !== false);
   const ids = jobs.map((j) => j.id);
-  await finishEach(req, ids, { waiveFee, notes });
-  await recordFor(req, jobs.find((j) => String(j.id) === String(id)), ids.length);
+  await finishEach(req, ids, notes);
+  await recordFor(req, jobs.find((j) => same(j.id, id)), ids.length);
   return { ids, notice };
 }
 
-/** True when `id` owes no late-cancel fee: waived, or cancelled together with a job that carries the one fee. A failed read throws. */
+/** True when `id` owes no late-cancel fee: waived, now or when it was cancelled together, or another job carries its home's one
+ * fee. A failed read throws. */
 async function noFeeOn(id, waived) {
   if (waived) return true;
   const row = await db('scheduled_services').where({ id }).first('cancel_fee_visit_id');
-  return Boolean(row?.cancel_fee_visit_id) && String(row.cancel_fee_visit_id) !== String(id);
+  return Boolean(row?.cancel_fee_visit_id) && !same(row.cancel_fee_visit_id, id);
 }
 
-/** What the one text calls these jobs, or null when they were not cancelled together. `rows`: { id, service } per job. */
-async function linkedServices(ids, labelOf) {
-  const rows = await db('scheduled_services as s').leftJoin('appointment_reminders as r', 'r.scheduled_service_id', 's.id')
-    .whereIn('s.id', ids).orderBy(['s.window_start', 's.id']).select('s.id', 's.cancel_fee_visit_id', db.raw('COALESCE(r.service_type, s.service_type) as service'));
-  if (!rows.length || !rows[0].cancel_fee_visit_id || rows.some((r) => r.cancel_fee_visit_id !== rows[0].cancel_fee_visit_id)) return null;
-  const names = [...new Set(rows.map((r) => labelOf(r.service)))];
-  if (names.length === 1) return `${new Set(rows.map((r) => r.id)).size} ${names[0]} visits`;
+/** What the one text calls these jobs, or null when they were not cancelled together. `namesOf`: a visit's services as the customer reads them. */
+async function linkedServices(ids, namesOf) {
+  const rows = await db('scheduled_services').whereIn('id', ids).orderBy(['window_start', 'id']).select('id', 'service_type', 'cancel_fee_visit_id');
+  if (!rows.length || rows.some((r) => !r.cancel_fee_visit_id)) return null;
+  const all = [];
+  for (const row of rows) all.push(...await namesOf(row.id, row.service_type));
+  const names = [...new Set(all)];
+  if (names.length === 1) return rows.length > 1 ? `${rows.length} ${names[0]} visits` : names[0];
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 

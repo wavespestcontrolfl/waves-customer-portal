@@ -853,7 +853,7 @@ function rescheduleEmailWindow(resolved, apptTime) {
 // recovers their text, are named with their day and fall back to email as a single cancel does (sendCancellationNotice).
 // A plan's visits are named by the plan and have no email version.
 async function combinedCancelNotice(ids, record, options, noticeToken) {
-  const services = await require('./linked-visits-cancel').linkedServices(ids, smsServiceLabelStored);
+  const services = await require('./linked-visits-cancel').linkedServices(ids, visitServiceNames);
   if (!services) {
     const scope = options.scope === 'series' ? 'recurring series' : 'future recurring appointments';
     const key = 'appointment_series_cancelled';
@@ -6608,6 +6608,17 @@ const AppointmentReminders = {
       });
     }
     return { would_send: true, body: recipients[0].body, template_body: templateBody, recipients, reason: null };
+  },
+
+  // Read-only: who a visit's cancellation text goes to, as one key, so jobs cancelled together can share a text. Read from the
+  // visit, whether or not it has a reminder row. Unreadable preferences match no other visit.
+  async cancellationRecipientKey(scheduledServiceId) {
+    const visit = await db('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
+    const { customer } = await getCustomerAndTech(visit?.customer_id, scheduledServiceId);
+    const prefs = await visitPrefsRow(visit?.customer_id, scheduledServiceId);
+    if (!customer || prefs === PREFS_UNAVAILABLE || prefs?.__prefsUnavailable === true) return `visit:${scheduledServiceId}`;
+    const { allowedContacts } = await resolveNoticeContacts(customer, prefs || {}, 'appointment_cancelled', 'appointment_cancellation');
+    return allowedContacts.map((contact) => noticeRecipientKey(contact.phone)).sort().join();
   },
 
   // Read-only: where the card-approved cancellation text of a visit stands (approvedNoticeStatus, above).

@@ -112,7 +112,7 @@ postgres('cancelling linked jobs together', () => {
   const days = { weekday: 'long', month: 'long', day: 'numeric' };
 
   test('both cancel, with one text that names both and the day', async () => {
-    expect(await offer()).toMatchObject({ feeVisitId: lawn.id, jobs: [{ id: lawn.id, service: 'Lawn Care', start: '08:00:00' }, { id: pest.id, service: 'Pest Control', start: '09:00:00' }] });
+    expect(await offer()).toMatchObject({ feeVisitIds: [lawn.id], jobs: [{ id: lawn.id, service: 'Lawn Care', start: '08:00:00' }, { id: pest.id, service: 'Pest Control', start: '09:00:00' }] });
     expect(await cancelBoth()).toMatchObject({ status: 200, body: { success: true, cancelledCount: 2, notificationSent: true } });
     expect(await statuses(lawn, pest)).toEqual(['cancelled', 'cancelled']);
     expect(mockTexts).toHaveLength(1);
@@ -123,6 +123,8 @@ postgres('cancelling linked jobs together', () => {
   test('two jobs at one start time, on one reminder: still one text that names both', async () => {
     await trx('appointment_reminders').where({ scheduled_service_id: pest.id }).del();
     await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '08:00', window_end: '09:00' });
+    // As registration saves it: the one reminder names both services.
+    await trx('appointment_reminders').where({ scheduled_service_id: lawn.id }).update({ service_type: 'Lawn Care & Pest Control' });
     expect((await cancelBoth()).body).toMatchObject({ success: true, notificationSent: true });
     expect(mockTexts.map((text) => text.body)).toEqual([expect.stringMatching(/your (Lawn Care and Pest Control|Pest Control and Lawn Care) with Waves/)]);
   });
@@ -141,7 +143,7 @@ postgres('cancelling linked jobs together', () => {
 
   test('one late fee, the higher one, whichever job was opened; a later run for either job charges nothing more', async () => {
     await feeCard(lawn, 50); await feeCard(pest, 75);
-    expect((await offer()).feeVisitId).toBe(pest.id);
+    expect((await offer()).feeVisitIds).toEqual([pest.id]);
     await cancelBoth();
     await rerun([lawn.id]); await rerun([pest.id, lawn.id]);
     expect(charged()).toEqual([75]);
@@ -168,9 +170,43 @@ postgres('cancelling linked jobs together', () => {
 
   test('waived means no fee at all; a free higher job does not hide the fee that is due', async () => {
     await feeCard(lawn, 50); await feeCard(pest, 75, { cancel_window_hours: 1 });
-    expect((await offer()).feeVisitId).toBe(lawn.id);
-    await cancelBoth({ waiveCardHoldFee: true });
+    expect((await offer()).feeVisitIds).toEqual([lawn.id]);
+    await cancelBoth({ waiveFeeFor: [lawn.id] });
+    // A later run that knows nothing of the waiver.
+    await rerun([lawn.id]); await rerun([pest.id]);
     expect(charged()).toEqual([]);
+  });
+
+  test('two homes linked by hand: each home owes its own one fee, and a waiver covers only its home', async () => {
+    const [{ id: secondHome }] = await trx('customer_properties').insert({ customer_id: customerId, address_line1: '48 Test Shell St', city: 'Bradenton', state: 'FL', zip: '34208', active: true, is_primary: false }).returning('id');
+    await trx('scheduled_services').where({ id: pest.id }).update({ property_id: secondHome });
+    const group = randomUUID();
+    await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ scheduled_service_id: job.id, service_date: day, visit_group: group })));
+    await feeCard(lawn, 50); await feeCard(pest, 75);
+    expect((await offer()).feeVisitIds.sort()).toEqual([lawn.id, pest.id].sort());
+    expect((await cancelBoth({ waiveFeeFor: [lawn.id] })).status).toBe(200);
+    await rerun([lawn.id, pest.id]);
+    expect(charged()).toEqual([75]);
+  });
+
+  test('a card still being saved never takes the place of a fee known to be due', async () => {
+    await feeCard(lawn, 100, { status: 'completing' }); await feeCard(pest, 75);
+    expect((await offer()).feeVisitIds).toEqual([pest.id]);
+  });
+
+  test('a charge under way at that home is the one fee', async () => {
+    await feeCard(lawn, 50, { fee_status: 'charging' }); await feeCard(pest, 75);
+    expect((await offer()).feeVisitIds).toEqual([lawn.id]);
+    await cancelBoth();
+    expect(charged()).toEqual([]);
+  });
+
+  test('the fee changed since the window opened: it is shown again before anything is cancelled', async () => {
+    await feeCard(lawn, 50);
+    const { stamp } = await offer();
+    await trx('appointment_card_requests').where({ scheduled_service_id: lawn.id }).update({ no_show_fee_amount: 90 });
+    expect((await sendBoth(lawn, stamp)).status).toBe(409);
+    expect([await statuses(lawn, pest), charged()]).toEqual([['confirmed', 'confirmed'], []]);
   });
 
   test('put back and cancelled again: the fee already paid is the one fee', async () => {
@@ -197,18 +233,14 @@ postgres('cancelling linked jobs together', () => {
 
   test('jobs that text different people each keep their own text', async () => {
     const reminders = require('../services/appointment-reminders');
-    const read = reminders.previewCancellationText;
-    const own = jest.spyOn(reminders, 'previewCancellationText').mockImplementation(async (id) => {
-      const text = await read.call(reminders, id);
-      return id === pest.id ? { ...text, recipients: [{ recipient_key: 'tenant' }] } : text;
-    });
+    const own = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => (id === pest.id ? 'tenant' : 'owner'));
     await cancelBoth();
     own.mockRestore();
     expect(mockTexts.map((text) => text.body.match(/your (.+) with Waves/)[1]).sort()).toEqual(['Lawn Care', 'Pest Control']);
   });
 
   test.each([
-    ['moved', { window_start: '09:30' }], ['given to someone else', { technician_id: null }], ['started', { status: 'on_site' }], ['done', { status: 'completed' }],
+    ['moved', { window_start: '09:30' }], ['given to someone else', { technician_id: null }], ['started', { status: 'on_site' }], ['on the way, by its tracker', { track_state: 'en_route' }], ['done', { status: 'completed' }],
   ])('the other job was %s since the window opened: nothing is cancelled, texted or charged', async (_what, change) => {
     await feeCard(lawn, 50);
     const { stamp } = await offer();
@@ -280,7 +312,7 @@ postgres('cancelling linked jobs together', () => {
 
   test('a technician with both jobs cancels both, and the office gets one bell that says so', async () => {
     mockStaff = { ...mockStaff, role: 'technician', id: lawn.technician_id };
-    expect((await cancelBoth({ waiveCardHoldFee: true })).status).toBe(200);
+    expect((await cancelBoth({ waiveCardHoldFee: true, waiveFeeFor: [lawn.id] })).status).toBe(200);
     expect(await statuses(lawn, pest)).toEqual(['cancelled', 'cancelled']);
     expect(mockBell.mock.calls.map(([, alert]) => alert.why)).toEqual([expect.stringMatching(/canceled 2 linked visits/)]);
   });
