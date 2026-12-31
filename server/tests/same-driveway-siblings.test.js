@@ -33,6 +33,8 @@ function dbReturning(rows) {
       where() { return q; },
       whereNull() { return q; },
       whereNotIn() { return q; },
+      whereIn() { return q; },
+      pluck: () => Promise.resolve([]), // linked_day_choices: nobody was unlinked
       select: () => Promise.resolve(rows),
     };
     return q;

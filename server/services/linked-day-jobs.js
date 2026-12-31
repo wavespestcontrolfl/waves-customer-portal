@@ -17,6 +17,7 @@
  *  - Once a day's group is on its way out (linked_day_groups, linked-day-release.js), the set is what went out and is
  *    locked; a job finished later that day bills on its own.
  */
+const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const { isCreditableInspectionProfile } = require('./inspection-credit');
 const { isAlwaysFreeServiceType } = require('./no-cost-visit-types');
@@ -27,7 +28,7 @@ const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
 const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
 const { occupancyBlockFor } = require('./scheduling/window-rules');
 const { parseEstimateAddress } = require('./estimate-property-linkage');
-const { applyAnswers, visitsOf, visitWith } = require('./linked-visit');
+const { applyInvoiceAnswers, visitsOf, visitWith } = require('./linked-visit');
 const { etDateString } = require('../utils/datetime-et');
 
 const MAX_GAP_MINUTES = 60;
@@ -178,7 +179,7 @@ function dayRows(conn, days) {
     .whereNull('s.reservation_expires_at') // a slot someone is still booking online is not a stop yet
     .whereRaw(require('./stops-ahead').placedOrLegacySql('s'));
   require('./visit-hold').excludeHeld(query, 's');
-  return query.select('s.*', 'l.linked as said_invoice', 'l.visit_linked as said_visit', 'l.chosen_at as said_at', conn.raw('l.service_date = s.scheduled_date as said_here'), 'h.state as hold_state', 'g.send_requested_at', 'c.first_name', 'c.last_name', 'c.autopay_enabled', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
+  return query.select('s.*', 'l.linked as said_invoice', 'l.unlinked', 'l.visit_group', 'l.chosen_at as said_at', conn.raw('l.service_date = s.scheduled_date as said_here'), 'h.state as hold_state', 'g.send_requested_at', 'c.first_name', 'c.last_name', 'c.autopay_enabled', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
     'p.property_type as home_type',
     conn.raw('h.submission is not null as unsent'), conn.raw("h.submission #>> '{body,sendCompletionSms}' = 'true' as text_asked"), conn.raw("(hr.structured_notes::jsonb #>> '{completionPricing,amountCents}')::numeric as reviewed_cents"),
     ...homeColumns(conn),
@@ -198,7 +199,7 @@ function dayFrom(unsorted, others) {
     // Finished without being held: it already went out by itself.
     if (job.status === 'completed' && job.hold_state !== 'held') job.ownInvoice = onSharedBill(job) ? null : job.ownInvoice || 'Own invoice';
   }
-  applyAnswers(jobs);
+  applyInvoiceAnswers(jobs);
   const linked = locked ? new Set(jobs.filter(onSharedBill).map((j) => String(j.id))) : linkedSet(jobs, others);
   return { customerId, day, jobs, linked, visits: visitsOf(jobs, linked), locked };
 }
@@ -378,23 +379,26 @@ function setAfter({ linked: now }, linkable, { visitId, jobId, linked }) {
 // it joins the opened job's visit; from the opened job's own Link, what is linked that day.
 function visitAfter(found, { visitId, jobId, invoice }) {
   const own = same(jobId, visitId) && (found.linked.size ? found.linked : found.visits[0]);
-  return new Set([jobId, ...(invoice || own || visitWith(found, visitId) || [visitId])]);
+  const joined = [jobId, ...(invoice || own || [visitId])];
+  // Each one brings along what it is linked with.
+  return new Set(joined.flatMap((id) => [...(visitWith(found, id) || [id])]));
 }
 
-// Every job's two answers after the office's tap: [{ id, linked, visit_linked }]. What the tap does not touch stays as it was.
+// Every job's answers after the office's tap: [{ id, linked, unlinked, visit_group }]. What the tap does not touch stays as it was.
 function answersAfter(found, tap) {
   const { jobId, linked } = tap;
   const linkable = found.jobs.filter((j) => !j.ownInvoice).map((j) => String(j.id));
   // An Unlink of a job that shares no invoice changes nobody's place on one.
   const invoice = linked || found.linked.has(jobId) ? setAfter(found, linkable, tap) : null;
   const visit = linked ? visitAfter(found, { ...tap, invoice }) : new Set();
+  const group = randomUUID();
   return found.jobs.map((job) => {
     const id = String(job.id);
-    if (id === jobId && !linked) return { id, linked: false, visit_linked: false };
+    if (id === jobId && !linked) return { id, linked: false, unlinked: true, visit_group: null };
     // Linked again: an earlier Unlink is over.
     const before = visit.has(id) && job.choice === false ? null : job.choice;
-    return { id, linked: invoice && linkable.includes(id) ? invoice.has(id) : before, visit_linked: visit.has(id) ? true : job.visitChoice };
-  }).filter((job) => job.linked !== null || job.visit_linked !== null);
+    return { id, linked: invoice && linkable.includes(id) ? invoice.has(id) : before, unlinked: job.unlinked === true && !visit.has(id), visit_group: visit.has(id) ? group : job.visit_group };
+  }).filter((job) => job.linked !== null || job.unlinked || job.visit_group);
 }
 
 /** Links, unlinks and releases of one customer's day take turns. */

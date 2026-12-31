@@ -11,32 +11,30 @@
  *
  * This is not the shared invoice: who shares one stays with linkedSet() and its own rules. Each job keeps its own record.
  *
- * An answer (linked_day_choices) belongs to its job, not to a screen, so any move carries it: an Unlink always holds. Any
- * other answer is about the jobs it was given with. It holds on its own day, and on another day while a job that the
- * same tap linked is there too.
+ * The answers (linked_day_choices) belong to the job, not to a screen, so any move carries them. An Unlink always holds, and
+ * a hand-made visit holds wherever two of its jobs are on one day. The job's place on the shared invoice was said about the
+ * jobs of that day: it holds on that day, and on another one while a job that the same tap put on the invoice is there too.
  */
 const { partitionSameDrivewayStops, shareRequiredIdentity } = require('./same-driveway-siblings');
 
 const idOf = (job) => String(job.id);
 
 /**
- * Sets each job's `choice` (invoice) and `visitChoice` (visit) from its saved row: true, false or null = no answer.
- * `jobs`: one customer's day, with said_invoice, said_visit, said_at and said_here (given for this day) from the read.
+ * Sets each job's `choice`, the office's answer about the invoice: true, false or null = none. `jobs`: one customer's day,
+ * with said_invoice, said_at and said_here (given for this day) from the read.
  */
-function applyAnswers(jobs) {
-  const sameTap = (job, answer) => Boolean(job.said_at) && jobs.some((other) => other !== job && other[answer] === true
+function applyInvoiceAnswers(jobs) {
+  const sameTap = (job) => Boolean(job.said_at) && jobs.some((other) => other !== job && other.said_invoice === true
     && other.said_at && new Date(other.said_at).getTime() === new Date(job.said_at).getTime());
-  const said = (job, answer) => (job.said_here || sameTap(job, answer) ? job[answer] ?? null : null);
   for (const job of jobs) {
-    const unlinked = job.said_visit === false;
-    job.choice = unlinked ? false : said(job, 'said_invoice');
-    job.visitChoice = unlinked ? false : said(job, 'said_visit');
+    const said = job.said_here || sameTap(job) ? job.said_invoice ?? null : null;
+    job.choice = job.unlinked ? false : said;
   }
 }
 
 /** Pure: the day's visits of two or more jobs, each a Set of ids. `onInvoice`: the ids that share one invoice. */
 function visitsOf(jobs, onInvoice) {
-  const free = jobs.filter((job) => job.visitChoice !== false);
+  const free = jobs.filter((job) => !job.unlinked);
   let groups = partitionSameDrivewayStops(free).map((bucket) => new Set(bucket.map(idOf)));
   const join = (members) => {
     const touched = groups.filter((group) => members.some((job) => group.has(idOf(job))));
@@ -44,11 +42,11 @@ function visitsOf(jobs, onInvoice) {
   };
   const billed = free.filter((job) => onInvoice.has(idOf(job)) && !job.visit_id);
   for (const job of billed) join(billed.filter((other) => other === job || shareRequiredIdentity(job, other)));
-  join(free.filter((job) => job.visitChoice === true));
+  for (const job of free.filter((one) => one.visit_group)) join(free.filter((other) => other.visit_group === job.visit_group));
   return groups.filter((group) => group.size > 1);
 }
 
 /** The jobs of the visit `id` is in, itself included, or null when it goes alone. */
 const visitWith = (day, id) => day?.visits.find((visit) => visit.has(String(id))) || null;
 
-module.exports = { applyAnswers, visitsOf, visitWith };
+module.exports = { applyInvoiceAnswers, visitsOf, visitWith };

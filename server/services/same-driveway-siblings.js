@@ -129,7 +129,7 @@ async function quietEnRoute(conn, primaryRow, rows, needsProof) {
 async function notUnlinked(conn, primaryRow, rows) {
   if (!rows.length) return rows;
   const apart = await conn('linked_day_choices').whereIn('scheduled_service_id', [primaryRow.id, ...rows.map((row) => row.id)])
-    .where({ visit_linked: false }).pluck('scheduled_service_id');
+    .where({ unlinked: true }).pluck('scheduled_service_id');
   return apart.includes(primaryRow.id) ? [] : rows.filter((row) => !apart.includes(row.id));
 }
 
@@ -150,14 +150,16 @@ async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, ne
   const enRoute = statuses === EN_ROUTE_OPEN_STATUSES;
   const open = rows.filter((row) => String(row.id) !== String(primaryRow.id) && statuses.includes(row.status));
   if (!open.length) return [];
-  const near = () => notUnlinked(conn, primaryRow, bucketSiblingsOf(primaryRow, rows, statuses));
+  const bucket = bucketSiblingsOf(primaryRow, rows, statuses);
+  const near = () => notUnlinked(conn, primaryRow, bucket);
   try {
     const together = linkedOnly && enRoute ? [] : await sameVisit(conn, primaryRow, open, near);
     if (!enRoute) return together;
     const linkedIds = await require('./linked-day-arrival').linkedIdsToWatch(conn, primaryRow.technician_id, primaryRow.id);
-    const linked = open.filter((row) => linkedIds.includes(row.id));
-    const goes = linked.length ? await quietEnRoute(conn, primaryRow, linked, needsProof) : linked;
-    return open.filter((row) => (linked.includes(row) ? goes : together).includes(row));
+    // Linked, and not only by being close by: its own En route may still have somebody to text.
+    const asked = open.filter((row) => linkedIds.includes(row.id) || (together.includes(row) && !bucket.includes(row)));
+    const goes = asked.length ? await quietEnRoute(conn, primaryRow, asked, needsProof) : asked;
+    return open.filter((row) => (asked.includes(row) ? goes : together).includes(row));
   } catch (err) {
     logger.warn(`[same-driveway] linked jobs unreadable for ${primaryRow.id}: ${err.message}`);
     return enRoute || linkedOnly ? [] : near();

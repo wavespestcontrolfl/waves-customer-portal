@@ -82,7 +82,7 @@ async function saveLinks(day) {
   const unanswered = (day?.jobs || []).filter((job) => job.choice == null && !job.ownInvoice);
   if (!unanswered.length) return;
   await db('linked_day_choices')
-    .insert(unanswered.map((job) => ({ scheduled_service_id: job.id, service_date: day.day, linked: day.linked.has(String(job.id)), visit_linked: job.visitChoice })))
+    .insert(unanswered.map((job) => ({ scheduled_service_id: job.id, service_date: day.day, linked: day.linked.has(String(job.id)) })))
     .onConflict('scheduled_service_id').merge()
     .where((q) => q.where('linked_day_choices.service_date', '<>', day.day).orWhereNull('linked_day_choices.linked'))
     .catch((err) => logger.warn(`[linked-day] links not saved for ${day.day} (${err.code || err.name || 'error'})`));

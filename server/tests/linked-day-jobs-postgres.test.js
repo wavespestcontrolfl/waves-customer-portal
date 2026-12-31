@@ -79,7 +79,7 @@ describe('which jobs link', () => {
 
 // Owner 2026-12-30, linked-visit.js: which jobs are one visit, whatever shares an invoice.
 describe('which jobs are one visit', () => {
-  const visit = (id, start, over = {}) => ({ id, window_start: start, scheduled_date: '2027-01-13', customer_id: 'c', property_id: 'home', technician_id: 't1', visitChoice: null, ...over });
+  const visit = (id, start, over = {}) => ({ id, window_start: start, scheduled_date: '2027-01-13', customer_id: 'c', property_id: 'home', technician_id: 't1', ...over });
   const visits = (jobs, onInvoice = []) => visitsOf(jobs, new Set(onInvoice)).map((ids) => [...ids].sort().join('')).sort();
 
   test('one home and technician, starting within two hours; two homes, technicians or an unsaved home are not', () => {
@@ -97,10 +97,13 @@ describe('which jobs are one visit', () => {
   });
 
   test("the office's Link joins any home, technician or hour, and brings along what goes with them; Unlink takes one out", () => {
-    const far = visit('c', '15:00', { property_id: 'rental', technician_id: 't2', visitChoice: true });
-    expect(visits([visit('a', '08:00', { visitChoice: true }), visit('b', '09:00'), far])).toEqual(['abc']);
-    expect(visits([visit('a', '08:00'), visit('b', '09:00', { visitChoice: false }), visit('d', '09:30')], ['a', 'b', 'd'])).toEqual(['ad']);
-    expect(visits([visit('a', '08:00'), visit('b', '09:00', { visitChoice: false })])).toEqual([]);
+    const far = visit('c', '15:00', { property_id: 'rental', technician_id: 't2', visit_group: 'g1' });
+    expect(visits([visit('a', '08:00', { visit_group: 'g1' }), visit('b', '09:00'), far])).toEqual(['abc']);
+    expect(visits([visit('a', '08:00'), visit('b', '09:00', { unlinked: true }), visit('d', '09:30')], ['a', 'b', 'd'])).toEqual(['ad']);
+    expect(visits([visit('a', '08:00'), visit('b', '09:00', { unlinked: true })])).toEqual([]);
+    const pairs = [visit('a', '06:00', { visit_group: 'g1' }), visit('b', '09:00', { visit_group: 'g1' }), visit('c', '12:00', { visit_group: 'g2' }), visit('d', '15:00', { visit_group: 'g2' })];
+    expect(visits(pairs)).toEqual(['ab', 'cd']);
+    expect(visits(pairs.slice(1))).toEqual(['cd']);
   });
 });
 
@@ -395,7 +398,7 @@ describeOrSkip('the Same-day jobs box', () => {
 
   // Owner 2026-12-30: linked jobs are one visit, and every job can be unlinked, prepaid too.
   describe('one visit', () => {
-    const together = (found) => found.jobs.filter((j) => j.linked).map((j) => names[j.id]).join('');
+    const together = (found) => found.jobs.filter((j) => j.linked).map((j) => names[j.id]).sort().join('');
     const tagged = async () => (await call('office', `?date=${today}`)).body.services.filter((s) => s.linkedJobs).map((s) => names[s.id]).sort().join('');
     const move = (id, over) => db('scheduled_services').where({ id }).update(over);
     // a (home 1, 8 AM) and c (home 1, 9 AM), billed as `mode`; b is at another home at 1 PM.
@@ -469,6 +472,24 @@ describeOrSkip('the Same-day jobs box', () => {
       await move(ids.b, { status: 'confirmed', scheduled_date: day(4) });
       await move(ids.c, { scheduled_date: day(4), window_start: '16:00', window_end: '17:00' });
       expect(together(await box('office', ids.b))).toBe('');
+    });
+
+    test('two pairs linked by hand stay two visits, and one that was taken apart does not join the next', async () => {
+      await db('customers').where({ id: ids.customer }).update({ billing_mode: 'annual_prepay' });
+      const e = randomUUID();
+      const at = (hour) => ({ window_start: `${hour}:00`, window_end: `${hour + 1}:00` });
+      await move(ids.a, at(10)); await move(ids.b, at(13)); await move(ids.c, at(16));
+      const { id, track_view_token, reschedule_token, idempotency_key, ...row } = await db('scheduled_services').where({ id: ids.c }).first();
+      await db('scheduled_services').insert({ ...row, id: e, ...at(19) });
+      const visits = async () => (await loadDays(db, [today], ids.customer))[0].visits.map((v) => [...v].sort());
+      await link('office', ids.b, true);
+      await link('office', e, true, ids.c);
+      expect((await visits()).sort()).toEqual([[ids.a, ids.b].sort(), [ids.c, e].sort()].sort());
+      await link('office', ids.b, false);
+      expect(await visits()).toEqual([[ids.c, e].sort()]);
+      await link('office', e, false, ids.c);
+      await link('office', e, true, ids.c);
+      expect(await visits()).toEqual([[ids.c, e].sort()]);
     });
 
     test('a finished job that went out has no button; the open one can still be unlinked; a technician has none', async () => {
