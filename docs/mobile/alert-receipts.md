@@ -48,7 +48,7 @@ Notices that carry a bill, a payment or a request never wait here.
 
 | File | What it is |
 |---|---|
-| `client/resources/alert-receipt/` | The iPhone notification service extension `WavesAlertReceipt`, bundle id `com.wavespestcontrol.portal.AlertReceipt`. `bootstrap-ios.sh` adds it only with `WAVES_IOS_ALERT_RECEIPT=1` (`scripts/mobile/ios_alert_receipt.rb`): it needs its own App ID and signing. |
+| `client/resources/alert-receipt/` | The iPhone notification service extension `WavesAlertReceipt`, bundle id `com.wavespestcontrol.portal.AlertReceipt`. `bootstrap-ios.sh` adds it only with `WAVES_IOS_ALERT_RECEIPT=1` (`scripts/mobile/ios_alert_receipt.rb`): it needs its own App ID and signing. Every Xcode Cloud build sets it (`ci_post_clone.sh`). |
 | `client/resources/android-alert-receipt/` | The Android messaging service. It extends the push plugin's and takes its place in the manifest. `bootstrap-android.sh` always adds it. |
 
 GitHub builds both on every mobile change.

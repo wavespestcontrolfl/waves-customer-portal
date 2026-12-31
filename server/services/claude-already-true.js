@@ -26,20 +26,23 @@ const sameText = (a, b) => String(a || '').trim().toLowerCase() === String(b || 
 
 async function invoicesOf(requests, conn) {
   const numbers = requests.map(({ input }) => String(input.invoice_number || '').trim().toUpperCase()).filter(Boolean);
-  const rows = await conn('invoices as bill').join('invoice_followup_sequences as seq', 'seq.invoice_id', 'bill.id')
+  const rows = await conn('invoices as bill').leftJoin('invoice_followup_sequences as seq', 'seq.invoice_id', 'bill.id')
     .where((q) => q.whereIn('bill.id', idsOf(requests, 'invoice_id')).orWhereIn('bill.invoice_number', numbers))
-    .select('bill.id', 'bill.invoice_number', 'seq.status', 'seq.paused_reason', 'seq.paused_until', 'seq.paused_by_admin_id', 'seq.stopped_by_admin_id', 'seq.stopped_reason');
+    .select('bill.id', 'bill.invoice_number', 'bill.status as bill_status', 'seq.status', 'seq.paused_reason', 'seq.paused_until', 'seq.paused_by_admin_id', 'seq.stopped_by_admin_id', 'seq.stopped_reason');
   // Named by both, both must be this bill.
   return ({ invoice_id: id, invoice_number: number }) => rows.find((row) => (!said(id) || row.id === String(id).toLowerCase()) && (!said(number) || row.invoice_number === String(number).trim().toUpperCase()));
 }
 
 // The portal pauses and stops reminders by itself too, with a code for a reason, and lifts that by itself. A pause with an end is another request.
 const pausedByPerson = (seq) => !seq.paused_until && Boolean(seq.paused_by_admin_id || /\s/.test(String(seq.paused_reason || '').trim()));
+// A paid bill gets no more reminders. One whose payment is still on its way can come back unpaid, so that request waits.
+const PAID = ['paid', 'prepaid'];
 const reminders = (holds, words) => ({
   fields: ['invoice_id', 'invoice_number', 'reason'],
   load: invoicesOf,
   proves: (input, find) => {
     const seq = find(input);
+    if (seq && PAID.includes(seq.bill_status)) return `Bill ${seq.invoice_number} is paid, so it gets no more reminders.`;
     return seq && holds(seq) ? `Reminders on bill ${seq.invoice_number} are already ${words}.` : null;
   },
 });

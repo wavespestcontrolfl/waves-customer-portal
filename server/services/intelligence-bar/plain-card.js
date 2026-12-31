@@ -438,7 +438,7 @@ WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
 };
 
 function label(key) {
-  const words = String(key).replace(/^loser/i, 'record that goes away').replace(/^winner/i, 'record that stays').replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  const words = String(key).replace(/^loser/i, 'record that goes away').replace(/^winner/i, 'record that stays').replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/address line ?1$/, 'address');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 

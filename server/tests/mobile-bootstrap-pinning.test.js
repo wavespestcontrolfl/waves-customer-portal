@@ -237,6 +237,10 @@ describe('native customer-app bootstrap reproducibility', () => {
     expect(read('client/resources/alert-receipt/Info.plist')).toContain('$(PRODUCT_MODULE_NAME).NotificationService');
     expect(read('scripts/mobile/bootstrap-ios.sh')).toContain('if [ "${WAVES_IOS_ALERT_RECEIPT:-0}" = "1" ]; then');
     expect(read('.github/workflows/tests.yml')).toContain('WAVES_IOS_ALERT_RECEIPT: "1"');
+    // A release build must not lose the receipts or the Lock Screen card to a missing workflow setting.
+    const cloudBuild = read('client/ios/App/ci_scripts/ci_post_clone.sh');
+    expect(cloudBuild).toContain('export WAVES_IOS_ALERT_RECEIPT="${WAVES_IOS_ALERT_RECEIPT:-1}"');
+    expect(cloudBuild).toContain('export WAVES_IOS_VISIT_CARD="${WAVES_IOS_VISIT_CARD:-1}"');
   });
 
   test('bootstrap-android swaps in the receipt service once, however often it runs', () => {
