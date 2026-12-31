@@ -67,6 +67,8 @@ postgres('moving linked jobs together', () => {
     trx = await database.transaction();
     require('../models/db').connection = trx;
     mockStaff = await staff('admin');
+    // The wording live in production on 2026-12-31.
+    await trx('sms_templates').where({ template_key: 'appointment_rescheduled' }).update({ is_active: true, body: 'Hi {first_name}, your {service_type} with Waves is now {day}, {date}, {window}.\n\n{different_time_line}' });
     customerId = randomUUID();
     await trx('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Synthetic', email: `${customerId}@example.invalid`, phone: '+19415550124', city: 'Bradenton', zip: '34205' });
     await trx('payment_methods').insert({ customer_id: customerId, processor: 'stripe', stripe_payment_method_id: 'pm_synthetic', method_type: 'card' });
@@ -107,6 +109,8 @@ postgres('moving linked jobs together', () => {
     const row = await trx('scheduled_services').where({ id: job.id }).first(trx.raw('scheduled_date::text as date'), 'window_start', 'window_end', 'status');
     return `${row.date} ${row.window_start.slice(0, 5)}-${row.window_end.slice(0, 5)}`;
   };
+
+  const reminder = (job) => trx('appointment_reminders').where({ scheduled_service_id: job.id }).first();
 
   test('both land with their distance kept, one text names both, and both reminders follow', async () => {
     expect((await offer()).jobs.map((j) => j.service)).toEqual(['Lawn Care', 'Pest Control']);
@@ -198,7 +202,46 @@ postgres('moving linked jobs together', () => {
     expect(mockTexts[1].metadata.digest_members).toMatchObject([lawn, pest].map((job) => ({ scheduled_service_id: job.id, rendered_slot_ms: null, promise_level: 'day', promised_date: next })));
   });
 
-  const reminder = (job) => trx('appointment_reminders').where({ scheduled_service_id: job.id }).first();
+  test('one text for two hours names the first arrival and asks for a reply, not the link that moves one job', async () => {
+    await moveBoth({ newDate: day });
+    expect(mockTexts[0].body).toMatch(/lawn care and pest control with Waves is now .*, first arrival 1:00 PM-3:00 PM\.\s+Need a different time\? Reply here\.$/i);
+    await moveBoth();
+    expect(mockTexts[1].body).toMatch(/We'll text your arrival window the day before\.\s+Need a different time\? Reply here\.$/);
+  });
+
+  test('a day-only text that cannot be written falls back to the hour, and the record says so', async () => {
+    await trx('sms_templates').where({ template_key: 'appointment_rescheduled_day_v1' }).del();
+    await moveBoth();
+    expect(mockTexts[0].body).toMatch(/first arrival/);
+    expect(mockTexts[0].metadata.digest_members[0]).toMatchObject({ scheduled_service_id: lawn.id, rendered_slot_ms: parseETDateTime(`${next}T13:00`).getTime() });
+  });
+
+  test('a job hours after the first keeps its own day-before reminder; one in the same window does not', async () => {
+    await moveBoth({ newDate: day });
+    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([true, true]);
+    const tap = { service_date: day, unlinked: false, visit_group: randomUUID(), chosen_by: mockStaff.id };
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '17:00', window_end: '18:00' });
+    await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ ...tap, scheduled_service_id: job.id })));
+    expect((await moveBoth({ newDate: day, newWindow: { start: '10:00' } })).status).toBe(200);
+    expect(await slot(pest)).toBe(`${day} 14:00-15:00`);
+    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([true, false]);
+  });
+
+  test('a home with these texts switched off never shares one', async () => {
+    const reminders = require('../services/appointment-reminders');
+    const notice = ['appointment_rescheduled', 'appointment_confirmation'];
+    const on = await Promise.all([lawn, pest].map((job) => reminders.cancellationRecipientKey(job.id, ...notice)));
+    expect(on[0]).toBe(on[1]);
+    await trx('notification_prefs').insert({ customer_id: customerId, appointment_confirmation: false }).onConflict('customer_id').merge();
+    expect(await reminders.cancellationRecipientKey(pest.id, ...notice)).toBe(`off:${pest.id}`);
+  });
+
+  test('a text the sender gives up on puts the reminders of both back', async () => {
+    mockDelivery = () => { throw new Error('provider'); };
+    expect(await moveBoth({ newDate: day })).toMatchObject({ status: 200, body: { notificationSent: false } });
+    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([false, false]);
+  });
+
   test('a text that could not be written puts the reminders of both back', async () => {
     const reminders = require('../services/appointment-reminders');
     const label = jest.spyOn(reminders, 'smsServiceLabelStored').mockImplementation(() => { throw new Error('label'); });

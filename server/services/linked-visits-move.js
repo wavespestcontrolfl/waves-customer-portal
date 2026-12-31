@@ -122,7 +122,7 @@ async function labelOf(ids) {
 }
 
 // One moved text for each group of jobs that texts the same people, about its first arrival. The first problem is shown. A job
-// whose text was never tried gets its reminders armed again, unless it moved since.
+// nobody was told about gets its reminders armed again, unless it moved since.
 async function tellCustomer(plans, date) {
   const { sendRescheduleNoticeForVisit } = require('../routes/admin-schedule');
   const untold = new Set(plans.map(({ job }) => job.id));
@@ -132,14 +132,16 @@ async function tellCustomer(plans, date) {
     for (const ids of await textGroups(plans.map(({ job }) => job), ['appointment_rescheduled', 'appointment_confirmation'])) {
       const [lead, ...others] = plans.filter(({ job }) => ids.includes(job.id)).sort((a, b) => a.window.start.localeCompare(b.window.start));
       const together = others.length ? { label: await labelOf(ids), others: others.map(({ job, window }) => ({ id: job.id, start: window.start })) } : undefined;
-      ids.forEach((one) => untold.delete(one)); // from here the sender looks after their reminders
-      outcomes.push(await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
+      const outcome = await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
         previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: lead.plan.customerAskedTime, together,
-      }));
+      });
+      outcomes.push(outcome);
+      if (outcome.sent) ids.forEach((one) => untold.delete(one));
     }
   } catch (err) {
     logger.error(`[linked-visits-move] text failed for ${[...untold].join(', ')}: ${err.message}`);
     outcomes.push({ sent: false, error: 'The text could not be sent.' });
+  } finally {
     if (Array.isArray(guards)) await dispatch().rearmRescheduleReminderWindows(guards.filter((guard) => untold.has(guard.scheduledServiceId)));
   }
   return outcomes.find((o) => !o.sent) || outcomes[0];

@@ -1943,7 +1943,7 @@ async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
 // against it (codex P1, PR #4403 round 26).
 // The other linked jobs one moved text stands for (services/linked-visits-move.js): `together` = { label, others: [{ id, start }] }.
 // Each job's reminder closes with the text, or is armed again when it did not go out.
-async function linkedNotice(together, dateStr) {
+async function linkedNotice(together, dateStr, leadStart) {
   const jobs = together?.others || [];
   const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
   const landsAt = (job) => parseETDateTime(`${dateStr}T${job.start}`);
@@ -1952,6 +1952,10 @@ async function linkedNotice(together, dateStr) {
   const guards = Array.isArray(found) ? found.filter((guard) => jobs.some((job) => job.id === guard.scheduledServiceId && landsAt(job).getTime() === new Date(guard.appointmentTime).getTime())) : found;
   return {
     labelOr: (own) => together?.label || own,
+    // Several starts: the reminders' words for several visits (reminder-day.js), so nobody reads one window as all of them.
+    windowOr: (own) => (jobs.some((job) => job.start !== leadStart) ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
+    // The visit's link moves that one job alone, so a text about several asks for a reply.
+    lineOr: (readLine) => (jobs.length ? require('../services/reschedule-link').RESCHEDULED_REPLY_LINE : readLine()),
     // What each job's customer was told (no-show-detector.js): the first arrival for the lead (or the day, when the text gave no hour), the day alone for the others.
     meta: (leadId, leadAt, dayOnly) => {
       if (!jobs.length) return {};
@@ -1965,9 +1969,12 @@ async function linkedNotice(together, dateStr) {
       const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', ['pending', 'confirmed', 'rescheduled']).select('id', 'scheduled_date', 'window_start');
       return jobs.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start));
     },
+    // One that starts after the lead's two-hour window still gets its own reminder: this text did not give its hour.
     close: async () => {
       if (!Array.isArray(guards)) return;
-      for (const guard of guards) await require('../services/appointment-reminders').markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
+      const covered = (id) => landsAt(jobs.find((job) => job.id === id)) - landsAt({ start: leadStart }) < 2 * 60 * 60 * 1000;
+      for (const guard of guards.filter((one) => covered(one.scheduledServiceId))) await require('../services/appointment-reminders').markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
+      await rearmRescheduleReminderWindows(guards.filter((one) => !covered(one.scheduledServiceId)));
     },
     rearm: async () => {
       if (jobs.length) await rearmRescheduleReminderWindows(guards, jobs.map((job) => ({ scheduledServiceId: job.id, appointmentTime: landsAt(job) })));
@@ -2002,7 +2009,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
   // re-arm and the success mark below both guard on it so neither can stomp
   // a newer reschedule that lands during a slow send.
   const guards = await captureReminderGuards(serviceId);
-  const others = await linkedNotice(options.together, dateStr);
+  const others = await linkedNotice(options.together, dateStr, start);
   const TERMINAL_FOR_NOTICE = ['cancelled', 'completed', 'skipped', 'no_show'];
   let sent = false;
   let error = null;
@@ -2056,10 +2063,10 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
       const noticeSlotMs = dayMove.slotMsOf(apptTime);
       // Built once for every recipient, after the move landed, so the link
       // checks see the new slot.
-      const differentTimeLine = await require('../services/reschedule-link').rescheduledTextLine(serviceId, { customerId: customer.id });
+      const differentTimeLine = await others.lineOr(() => require('../services/reschedule-link').rescheduledTextLine(serviceId, { customerId: customer.id }));
       sent = await AppointmentReminders.safeSendAppointment(customer, prefs || {}, async (contact) => {
         const firstName = String(contact?.name || '').trim().split(/\s+/)[0] || customer.first_name || 'there';
-        const dayBody = await dayMove.renderDayRescheduled({ state: dayState, serviceId, customerId: customer.id, firstName, serviceLabel, apptTime });
+        const dayBody = await dayMove.renderDayRescheduled({ state: dayState, serviceId, customerId: customer.id, firstName, serviceLabel, apptTime, line: others.lineOr(() => null), keep: others.meta(serviceId, apptTime, false) });
         if (dayBody) return dayBody;
         return renderRequiredSmsTemplate('appointment_rescheduled', {
           first_name: firstName,
@@ -2068,7 +2075,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
           date: formatETDate(apptTime),
           time: timeText,
           // "between 9:00 AM and 11:00 AM" — the phrase every reminder uses.
-          window: spokenArrivalWindow(start),
+          window: others.windowOr(spokenArrivalWindow(start)),
           different_time_line: differentTimeLine,
         }, {
           workflow: 'schedule_update_reschedule',
@@ -2116,7 +2123,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
       if (!sent) {
         error = await rescheduleTextNotSentError(noticeOutcome, {
           kind: 'rescheduled', customerId: customer.id, scheduledServiceId: serviceId, apptTime, serviceLabel,
-          arrivalWindow: spokenArrivalWindow(start), notificationEventKey: stopWide.notificationEventKey, noticeAt, sendOutcome: noticeOutcome,
+          arrivalWindow: others.windowOr(spokenArrivalWindow(start)), notificationEventKey: stopWide.notificationEventKey, noticeAt, sendOutcome: noticeOutcome,
           ...dayMove.dayOnlyArg(dayState),
         });
       }

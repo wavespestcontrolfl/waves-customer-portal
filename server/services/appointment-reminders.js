@@ -6651,6 +6651,9 @@ const AppointmentReminders = {
     const { customer } = await getCustomerAndTech(visit?.customer_id, scheduledServiceId);
     const prefs = await visitPrefsRow(visit?.customer_id, scheduledServiceId);
     if (!customer || prefs === PREFS_UNAVAILABLE || prefs?.__prefsUnavailable === true) return `visit:${scheduledServiceId}`;
+    // This home has these texts switched off: it shares none, and its own way decides (it may still get the email).
+    const { prefsColumn } = require('./messaging/policy').PURPOSE_POLICY[purpose] || {};
+    if ([].concat(prefsColumn || []).some((column) => prefs?.[column] === false)) return `off:${scheduledServiceId}`;
     const { allowedContacts } = await resolveNoticeContacts(customer, prefs || {}, messageType, purpose);
     return allowedContacts.map((contact) => noticeRecipientKey(contact.phone)).sort().join();
   },
