@@ -89,13 +89,14 @@ async function replaceOlderOpenEstimates(sent, { delivered = false, conn = db } 
   return replaced;
 }
 
-// The estimate an archived, replaced row now points at: the end of the chain,
-// or null when a link is missing. The caller decides whether it may be shown.
+// The estimate an archived, replaced row now points at: the end of a chain of
+// up to MAX_CHAIN replacements, or null when a link is missing or it is longer. The caller decides whether it may be shown.
 async function replacementFor(conn, estimate) {
   let current = estimate;
-  for (let hop = 0; hop < MAX_CHAIN; hop += 1) {
+  for (let hop = 0; hop <= MAX_CHAIN; hop += 1) {
     const nextId = current?.archived_at ? dataOf(current)[MARKER]?.estimateId : null;
     if (!nextId) return current === estimate ? null : current;
+    if (hop === MAX_CHAIN) return null;
     current = await conn('estimates').where({ id: nextId, customer_id: estimate.customer_id }).first();
     if (!current) return null;
   }

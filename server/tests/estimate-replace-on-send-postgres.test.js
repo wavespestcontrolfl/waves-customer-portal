@@ -125,6 +125,18 @@ postgres('a sent estimate replaces the older open one (live Postgres)', () => {
     expect((await Replace.replacementFor(trx, await read(first.id))).id).toBe(third.id);
   });
 
+  test('the first link still reaches the newest after five replacements, and gives up after six', async () => {
+    const first = await estimate();
+    let newest = first;
+    for (let sends = 1; sends <= 5; sends += 1) {
+      newest = await estimate({ status: 'sent' });
+      await send(newest);
+    }
+    expect((await Replace.replacementFor(trx, await read(first.id))).id).toBe(newest.id);
+    await send(await estimate({ status: 'sent' }));
+    expect(await Replace.replacementFor(trx, await read(first.id))).toBeNull();
+  });
+
   test('an estimate nobody replaced has no replacement', async () => {
     const lone = await estimate({ archived_at: new Date() });
     expect(await Replace.replacementFor(trx, lone)).toBeNull();

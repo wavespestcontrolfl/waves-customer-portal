@@ -268,7 +268,8 @@ describe('InlineAutoPayCapture tender-aware consent', () => {
   it('says one step is left once the bank is linked, and stops once the box is checked', async () => {
     const { StripeCtor, handlers } = makeTenderStub();
     const { getByRole, queryByText } = render(
-      <InlineAutoPayCapture intent={{ ...INTENT, paymentMethodTypes: ['card', 'us_bank_account'] }} loadStripeSdk={vi.fn(() => Promise.resolve(StripeCtor))} />,
+      <InlineAutoPayCapture intent={{ ...INTENT, paymentMethodTypes: ['card', 'us_bank_account'] }} loadStripeSdk={vi.fn(() => Promise.resolve(StripeCtor))}
+        bankLinkedNote="Bank linked. One step left: check the box, then tap Confirm booking." />,
     );
     await flush();
     const line = /Bank linked\. One step left: check the box, then tap Confirm booking\./;
@@ -281,6 +282,16 @@ describe('InlineAutoPayCapture tender-aware consent', () => {
     expect(queryByText(line)).toBeNull();
     await act(async () => { handlers.change({ value: { type: 'card' }, complete: true }); });
     expect(queryByText(line)).toBeNull();
+  });
+
+  it('says nothing about a step left on a page that passes no words for it', async () => {
+    const { StripeCtor, handlers } = makeTenderStub();
+    const { queryByText } = render(
+      <InlineAutoPayCapture intent={{ ...INTENT, paymentMethodTypes: ['card', 'us_bank_account'] }} loadStripeSdk={vi.fn(() => Promise.resolve(StripeCtor))} />,
+    );
+    await flush();
+    await act(async () => { handlers.change({ value: { type: 'us_bank_account' }, complete: true }); });
+    expect(queryByText(/Bank linked/)).toBeNull();
   });
 
   it('keeps the card copy when the intent is card-only', async () => {

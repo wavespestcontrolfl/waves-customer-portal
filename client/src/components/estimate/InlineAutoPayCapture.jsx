@@ -67,9 +67,10 @@ async function finishInlineWalletSave({ setupIntent, methodTypeRef, savedIdRef, 
   if (typeof onWalletSaved === 'function') await onWalletSaved(setupIntent);
 }
 
-function SavedMethodBanner({ replay, walletSaved, bank, savedFor, elements = null, agreed = false }) {
+function SavedMethodBanner({ replay, walletSaved, bank, savedFor, elements = null, agreed = false, bankLinkedNote = null }) {
   // Linking a bank only fills the form: nothing is saved until Confirm, so
-  // say a step is left (owner 2026-12-31).
+  // say a step is left (owner 2026-12-31). The page passes the words
+  // (`bankLinkedNote`): each page has its own final button.
   const [bankLinked, setBankLinked] = useState(false);
   useEffect(() => {
     setBankLinked(false);
@@ -79,8 +80,8 @@ function SavedMethodBanner({ replay, walletSaved, bank, savedFor, elements = nul
     element.on('change', onChange);
     return () => element.off?.('change', onChange);
   }, [elements]);
-  if (bankLinked && !agreed && !replay && !walletSaved) {
-    return <div role="status" style={{ fontSize: 16, color: NAVY, fontWeight: 600, marginTop: 14 }}>Bank linked. One step left: check the box, then tap Confirm booking.</div>;
+  if (bankLinkedNote && bankLinked && !agreed && !replay && !walletSaved) {
+    return <div role="status" style={{ fontSize: 16, color: NAVY, fontWeight: 600, marginTop: 14 }}>{bankLinkedNote}</div>;
   }
   if (walletSaved) {
     return (
@@ -181,7 +182,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // appointment), "Auto Pay" (standalone link). Copy only.
   // hideWallets: hand-off mode (Book at the Table) — the owner's phone is in the
   // customer's hand, so Apple Pay and Google Pay (his own wallet) are never offered.
-  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
+  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', bankLinkedNote = null, afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
   ref,
 ) {
   const held = paused || autopayOff;
@@ -435,7 +436,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
               ? 'After each completed service, that service’s amount is debited from your bank account automatically. Bank transfers have no added card surcharge.'
               : `After each completed service, your ${bankOffered ? 'card or bank account' : 'card'} is charged that service’s amount automatically.`))}
       </div>
-      <SavedMethodBanner replay={replay} walletSaved={Boolean(walletCtx.savedId)} bank={bank} savedFor={savedFor} elements={walletCtx.elements} agreed={agreed} />
+      <SavedMethodBanner replay={replay} walletSaved={Boolean(walletCtx.savedId)} bank={bank} savedFor={savedFor} elements={walletCtx.elements} agreed={agreed} bankLinkedNote={bankLinkedNote} />
       <div style={{ marginTop: 14 }}>
         <WalletCardSaveButton enabled={Boolean(intent?.walletCardSave) && !savedIntentId} visible={!bank} hideWallets={hideWallets} agreed={agreed} blocked={walletBlocked} busy={locked} stripe={walletCtx.stripe} elements={walletCtx.elements} onBeforeConfirm={() => runBeforeInlineWalletConfirm(onBeforeWalletConfirm)} onConfirmingChange={(active) => handleInlineWalletConfirmingChange({ active, paymentElementRef, savedIdRef: walletSavedIdRef, setWalletCtx, onWalletBusyChange })} onSaved={handleWalletSaved} onError={setError} />
         <div ref={mountRef} />

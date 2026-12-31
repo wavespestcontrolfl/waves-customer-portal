@@ -10584,7 +10584,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 busy={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
                 onStateChange={handleInlineCardState} onWalletBusyChange={(active) => { inlineConfirmBusyRef.current = active; setInlineConfirmBusy(active); }}
                 onReplace={handleReplacePaymentMethod}
-                prepay={paymentPreference === 'prepay_annual'}
+                prepay={paymentPreference === 'prepay_annual'} bankLinkedNote="Bank linked. One step left: check the box, then tap Confirm booking."
                 prepayAfterVisit={prepayAfterVisit}
                 {...captureTiming}
               />
