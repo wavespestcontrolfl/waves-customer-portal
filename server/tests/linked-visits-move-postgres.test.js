@@ -291,10 +291,11 @@ postgres('moving linked jobs together', () => {
   test('a home whose texts were switched off while the text was on its way stops the shared text', async () => {
     const reminders = require('../services/appointment-reminders');
     // Pest's home alone, then both homes at once: neither time does the old number get it.
-    for (const now of [(id) => (id === pest.id ? `off:${id}` : 'phone'), () => 'new phone']) {
+    for (const [start, now] of [['13:00', (id) => (id === pest.id ? `off:${id}` : 'phone')], ['10:00', () => 'new phone']]) {
       let asked = 0;
       const key = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id) => { asked += 1; return asked > 3 ? now(id) : 'phone'; });
-      expect(await moveBoth({ newDate: day })).toMatchObject({ status: 200, body: { notificationSent: false } });
+      expect(await moveBoth({ newDate: day, newWindow: { start } })).toMatchObject({ status: 200, body: { notificationSent: false } });
+      expect([asked, await slot(lawn)]).toEqual([5, `${day} ${start}-${start.replace(/^\d+/, (h) => Number(h) + 1)}`]);
       key.mockRestore();
     }
     expect(mockTexts).toHaveLength(0);
@@ -495,6 +496,8 @@ postgres('moving linked jobs together', () => {
     const { recheckDeferredReplay } = require('../services/messaging/deferred-replay-registry');
     const held = { scheduled_service_id: lawn.id, slot_scheduled_date: day, slot_window_start: '13:00', customer_id: customerId, to_phone: '+19415550124', replay_purpose: 'appointment_confirmation', ...metadata.linked_replay };
     expect(held.linked_scheduled_service_ids).toEqual([lawn.id, pest.id]);
+    // The same notice as the text already sent, so two bounces of one move are one email.
+    expect(require('../services/time-promise').promiseMetaOf(held).move_notice_at).toBe(metadata.move_notice_at);
     // What the morning send records, so a bounce emails each job its own time.
     expect(require('../services/time-promise').promiseMetaOf(held).digest_members.map((one) => [one.scheduled_service_id, one.service_label])).toEqual([[lawn.id, expect.any(String)], [pest.id, expect.any(String)]]);
     expect((await recheckDeferredReplay('appointment_notice_contact_deferred', held)).reason).not.toBe('slot-moved');

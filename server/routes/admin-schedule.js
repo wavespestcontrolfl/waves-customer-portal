@@ -1944,7 +1944,7 @@ async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
 // against it (codex P1, PR #4403 round 26).
 // The other linked jobs one moved text stands for (services/linked-visits-move.js): `together` = { label, own, others: [{ id, start, label }] }.
 // Each job's reminder closes with the text, or is armed again when it did not go out.
-async function linkedNotice(together, dateStr, leadStart, leadId) {
+async function linkedNotice(together, dateStr, leadStart, leadId, noticeAt) {
   const jobs = together?.others || [];
   const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
   const landsAt = (job) => parseETDateTime(`${dateStr}T${job.start}`);
@@ -1970,7 +1970,7 @@ async function linkedNotice(together, dateStr, leadStart, leadId) {
       const told = { digest_members: digestMembers.map((member, i) => ({ ...member, service_label: labels[i] })), digest_service_ids: ids };
       const slots = [{ id: leadId, start: leadStart }, ...jobs].map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start, guard_slot_ms: landsAt(job).getTime() }));
       // `linked_replay`: what a text held overnight keeps, to check every job before it goes out and to answer for each after.
-      return { ...told, linked_scheduled_service_ids: ids, linked_replay: { ...told, linked_scheduled_service_ids: ids, linked_slots: slots } };
+      return { ...told, linked_scheduled_service_ids: ids, linked_replay: { ...told, linked_scheduled_service_ids: ids, linked_slots: slots, move_notice_at: noticeAt.toISOString() } };
     },
     stillThere: async () => {
       if (!together) return true;
@@ -2027,7 +2027,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
   // Snapshot the just-synced reminder state BEFORE the send — the failure
   // re-arm and the success mark below both guard on it so neither can stomp
   // a newer reschedule that lands during a slow send.
-  const others = await linkedNotice(options.together, dateStr, start, serviceId);
+  const others = await linkedNotice(options.together, dateStr, start, serviceId, noticeAt);
   const guards = others.leadGuards(await captureReminderGuards(serviceId));
   const TERMINAL_FOR_NOTICE = ['cancelled', 'completed', 'skipped', 'no_show'];
   let sent = false;
