@@ -4,7 +4,7 @@ const { randomUUID } = require('crypto');
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../config/twilio-numbers', () => ({ isInternalNumber: () => false, isOwnedNumber: () => false }));
-const { _test: { findReusableCallLead, extractedNameMatchesCustomer } } = require('../services/call-recording-processor');
+const { _test: { findReusableCallLead, extractedNameMatchesCustomer, leadPrimaryService, repeatCallLeadId } } = require('../services/call-recording-processor');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('caller identity lookup on PostgreSQL', () => {
@@ -50,7 +50,7 @@ jest.setTimeout(30000);
   describe('a repeat call heard with another surname (owner 2026-12-30)', () => {
     const roach = 'Cockroach Treatment Service';
     const open = (extra = {}) => lead('Nora', 6, { last_name: 'Dell', status: 'contacted', service_interest: roach, ...extra });
-    const again = (extra = {}) => lookup('Nora', { lastName: 'Tell', services: [roach], ...extra });
+    const again = (extra = {}) => lookup('Nora', { lastName: 'Tell', service: roach, ...extra });
     test.each([
       ['the same service', {}],
       ['the same first service with another added', { service_interest: `${roach} + Lawn Care Service` }],
@@ -72,7 +72,7 @@ jest.setTimeout(30000);
     });
     test('stays separate when the call names no service', async () => {
       await trx('leads').insert(open());
-      expect((await again({ services: [null] })).lead).toBeNull();
+      expect((await again({ service: null })).lead).toBeNull();
     });
     test('stays separate when two open leads both fit', async () => {
       await trx('leads').insert([open(), open({ last_name: 'Cruz' })]);
@@ -82,6 +82,28 @@ jest.setTimeout(30000);
       const exact = lead('Nora', 60, { last_name: 'Tell', service_interest: roach });
       await trx('leads').insert([exact, open()]);
       expect((await again()).lead?.id).toBe(exact.id);
+    });
+    test('asked again before the write, a second open lead for that first name ends the match', async () => {
+      const first = open();
+      const ask = () => repeatCallLeadId(trx, { phone, firstName: 'Nora', lastName: 'Tell', service: roach });
+      await trx('leads').insert(first);
+      expect(await ask()).toBe(first.id);
+      await trx('leads').insert(open({ last_name: 'Cruz' }));
+      expect(await ask()).toBeNull();
+    });
+    test('a catalog name with a plus sign is one service, not its first word', async () => {
+      const first = open({ service_interest: 'Lawn + Tree & Shrub' });
+      await trx('leads').insert(first);
+      expect((await again({ service: 'Lawn' })).lead).toBeNull();
+      expect((await again({ service: 'Lawn + Tree & Shrub' })).lead?.id).toBe(first.id);
+    });
+    test('the service compared is the one the lead writer saves, not the coarse category', async () => {
+      const service = leadPrimaryService({ matched_service: 'Rodent Control' }, { service_request: { primary_service_category: 'exclusion' } });
+      expect(service).toBe('Rodent Exclusion');
+      const first = open({ service_interest: service });
+      await trx('leads').insert(first);
+      expect((await again({ service })).lead?.id).toBe(first.id);
+      expect((await again({ service: 'Rodent Control' })).lead).toBeNull();
     });
   });
   test('spelling support cannot override surname or ownership conflicts', async () => {

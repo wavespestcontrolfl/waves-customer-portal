@@ -2531,40 +2531,61 @@ function extractedNameMatchesCustomer(extracted = {}, customer = {}) {
   return true;
 }
 
-// A repeat call the transcript heard with another surname ("Dell", then "Tell"): same first name, both surnames
-// given, and the lead still open for the service this call asks for. The caller has already matched the phone.
-// Owner 2026-12-30: that is one lead, with the surname flagged. First names keep the fixed list (no sound-alikes).
-const primaryService = (label) => String(label || '').split(' + ')[0].trim().toLowerCase();
-const primaryServices = (labels) => [labels].flat().map(primaryService).filter(Boolean);
-// What a call asks for, as leads.service_interest would lead with it.
-const requestedServices = (extracted, v2) => {
-  const flat = v2 ? flatView(v2) : extracted;
-  return primaryServices([flat.specific_service_name, flat.matched_service]);
-};
+// The service a lead's label (leads.service_interest) leads with for this call.
+function leadPrimaryService(extracted, v2ApprovedExtraction) {
+  const v2ServiceRequest = v2ApprovedExtraction?.service_request || null;
+  if (v2ServiceRequest === null) return extracted.matched_service;
+  const v2Flat = flatView(v2ApprovedExtraction);
+  // A V2-anchored catalog pick IS the primary: "Palm Injection"
+  // must lead the label, not the coarse category mapping
+  // ("Tree & Shrub Care") that would then re-append the specific
+  // as a fake second service (codex r13).
+  if (v2Flat.specific_service_name) return v2Flat.specific_service_name;
+  const v2Cat = v2ServiceRequest.primary_service_category || null;
+  // Categories whose legacy mapping is null/coarse (stinging,
+  // exclusion) lead with their own family label — else a
+  // wasp-only call renders as two services (codex r15).
+  const catPrimary = v2PrimaryLabelForCategory(v2Cat);
+  if (catPrimary) return catPrimary;
+  // Termite category with no specific pick: flatView's coarse
+  // "Termite Inspection" would pair with the composed
+  // "+ Termite Service" as a phantom double — pick the single
+  // right primary from the caller's work cue (codex r22).
+  if (v2Cat === 'termite') {
+    return hasTermiteWorkCue(extracted.requested_service) ? 'Termite Service' : 'Termite Inspection';
+  }
+  const preciseV2Category = v2Cat === 'bed_bug' || v2Cat === 'wdo';
+  return v2Flat.matched_service
+    && (!extracted.matched_service || preciseV2Category)
+    ? v2Flat.matched_service
+    : extracted.matched_service;
+}
+
 function surnameHeardDifferently(extracted, lead) {
-  const [first, leadFirst] = [extracted.first_name, lead?.first_name].map(normalizeNamePart);
-  const [last, leadLast] = [extracted.last_name, lead?.last_name].map(normalizeNamePart);
+  const [first, leadFirst] = [extracted.first_name, lead.first_name].map(normalizeNamePart);
+  const [last, leadLast] = [extracted.last_name, lead.last_name].map(normalizeNamePart);
   return Boolean(first && leadFirst && last && leadLast && last !== leadLast && sameSpokenFirstName(first, leadFirst));
 }
-// The lead keeps the surname it has; the office confirms which one is right.
-const surnameConfirmReasons = (extracted, lead) => (surnameHeardDifferently(extracted, lead) ? ['last_name_heard_differently'] : []);
-function isRepeatCallLead(extracted, lead, services) {
-  const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
-  return surnameHeardDifferently(extracted, lead)
-    && OPEN_LEAD_STATUSES.includes(lead.status) && !lead.converted_at
-    && primaryServices(services).includes(primaryService(lead.service_interest));
-}
-// The same rule in SQL, for a row whose first name already matched. Two open leads for that first name on the phone
-// are two people until someone says otherwise, so it holds only when the row is the single one.
-function repeatCallSql(variants, services) {
-  const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
-  const open = (t) => `${t}.status = ANY(?::text[]) AND ${t}.converted_at IS NULL`;
-  return {
-    sql: `(${open('leads')} AND LOWER(TRIM(SPLIT_PART(leads.service_interest, ' + ', 1))) = ANY(?::text[])
-      AND NOT EXISTS (SELECT 1 FROM leads other WHERE other.phone = leads.phone AND other.id <> leads.id AND other.deleted_at IS NULL
-        AND ${open('other')} AND LOWER(REGEXP_REPLACE(other.first_name, '[^a-zA-Z0-9]', '', 'g')) = ANY(?::text[])))`,
-    bindings: [OPEN_LEAD_STATUSES, primaryServices(services), OPEN_LEAD_STATUSES, variants],
-  };
+// The lead keeps the surname it has; the office confirms which one is right. Judged on the locked row this call reused.
+const surnameConfirmReasons = (extracted, lockedLead, via) => (
+  ['phone', 'same_call_stamp'].includes(via) && lockedLead && surnameHeardDifferently(extracted, lockedLead) ? ['last_name_heard_differently'] : []);
+
+// The open lead a repeat call belongs to when the transcript heard another surname ("Dell", then "Tell"), or null.
+// Owner 2026-12-30: same phone, first name and service is one lead. First names keep the fixed list (no sound-alikes).
+// Two open leads for that first name on the phone are two people until someone says otherwise. The lookup asks this,
+// and the write asks it again under the row lock.
+async function repeatCallLeadId(database, { phone, firstName, lastName, service }) {
+  if (!phone || !firstName || !lastName || !service) return null;
+  const { applyOpenLeadPredicate } = require('./lead-statuses');
+  const variants = spokenFirstNameVariants(normalizeNamePart(firstName));
+  const open = await applyOpenLeadPredicate(database('leads').where({ phone }).whereNull('deleted_at'))
+    .whereRaw("LOWER(REGEXP_REPLACE(first_name, '[^a-zA-Z0-9]', '', 'g')) = ANY(?::text[])", [variants])
+    .limit(2).select('id', 'first_name', 'last_name', 'service_interest');
+  const { primaryServiceInterest } = require('../utils/lead-service-interest');
+  const primary = (label) => primaryServiceInterest(label).trim().toLowerCase();
+  const fits = open.length === 1 && surnameHeardDifferently({ first_name: firstName, last_name: lastName }, open[0])
+    && primary(open[0].service_interest) === primary(service);
+  return fits ? open[0].id : null;
 }
 
 function customerPhoneMatches(phone, customer = {}) {
@@ -6537,7 +6558,7 @@ function leadFirstContactAt(call, { reprocessOfProcessed = false } = {}) {
   return (Date.now() - callAt.getTime()) <= 24 * 3600 * 1000 ? callAt : new Date();
 }
 
-async function findReusableCallLead(database, { phone, email = null, firstName = null, lastName = null, customerId, workableUnnamedLead, unclaimedOnly, callSid = null, stampedLeadId = null, stampedLeadVia = null, services }) {
+async function findReusableCallLead(database, { phone, email = null, firstName = null, lastName = null, customerId, workableUnnamedLead, unclaimedOnly, callSid = null, stampedLeadId = null, stampedLeadVia = null, service }) {
   // Same-call retry FIRST, before any contact-based branch: a retry of this
   // call (extraction_failed reprocessing) must reuse the lead an earlier
   // attempt already inserted, and the call SID is the strongest identity
@@ -6655,10 +6676,10 @@ async function findReusableCallLead(database, { phone, email = null, firstName =
       // lasts": a blank first already passed above, and a blank last (or a
       // name-less extraction) never conflicts, and neither does a repeat
       // call for the same service heard with another surname.
-      const repeat = repeatCallSql(variants, services);
+      const repeatId = await repeatCallLeadId(database, { phone, firstName, lastName, service });
       compatQuery.whereRaw(
-        `(first_name IS NULL OR TRIM(first_name) = '' OR last_name IS NULL OR TRIM(last_name) = '' OR ${repeat.sql} OR ${LAST_NORM} = ?)`,
-        [...repeat.bindings, extractedLast],
+        `(first_name IS NULL OR TRIM(first_name) = '' OR last_name IS NULL OR TRIM(last_name) = '' OR id = ?::uuid OR ${LAST_NORM} = ?)`,
+        [repeatId, extractedLast],
       );
     }
     const compatible = await compatQuery.orderBy('created_at', 'desc').first();
@@ -6771,7 +6792,7 @@ function shouldStampCallLeadLinkage({ existingLead, raceRecovered, callTwilioSid
 // an obsolete row. Mirrors the phone branch's own predicate set exactly:
 // phone equality, deleted_at, the workableUnnamedLead lifecycle trio, and
 // the ownership arm.
-function phoneReuseStillValidOnLockedRow(lockedLead, { phone, customerId, unclaimedOnly, workableUnnamedLead, firstName, lastName, services }) {
+function phoneReuseStillValidOnLockedRow(lockedLead, { phone, customerId, unclaimedOnly, workableUnnamedLead, firstName, lastName, repeatLeadId }) {
   if (!lockedLead) return false;
   if (lockedLead.deleted_at) return false;
   if (String(lockedLead.phone || '') !== String(phone)) return false;
@@ -6788,7 +6809,7 @@ function phoneReuseStillValidOnLockedRow(lockedLead, { phone, customerId, unclai
   // merge the phone-arm check exists to stop. Same contract as the lookup:
   // missing names on either side stay compatible.
   const caller = { first_name: firstName, last_name: lastName };
-  return extractedNameMatchesCustomer(caller, lockedLead) || isRepeatCallLead(caller, lockedLead, services);
+  return extractedNameMatchesCustomer(caller, lockedLead) || Boolean(repeatLeadId && lockedLead.id === repeatLeadId);
 }
 
 // Derives the authority a stamp records (metadata.lead_link_via) from the
@@ -18747,7 +18768,6 @@ const CallRecordingProcessor = {
           customerId,
           workableUnnamedLead,
           unclaimedOnly: !!(sharedPhoneAmbiguity.candidates || spokenNumberSuggested || familyCardHold),
-          services: requestedServices(extracted, v2ApprovedExtraction),
         };
         applyAiCallerLeadEligibility(sameCallEligibility, skipCustomerForAiOrTollFree, customerId);
         const { lead: existingLead, matchedVia: existingLeadVia, phoneNameConflictLeadId } = await findReusableCallLead(db, {
@@ -18758,9 +18778,9 @@ const CallRecordingProcessor = {
           callSid: call.twilio_call_sid || null,
           stampedLeadId: priorStampedLeadId || relayLeadId,
           stampedLeadVia: priorStampedLeadId ? priorStampedLeadVia : null,
+          service: leadPrimaryService(extracted, v2ApprovedExtraction),
           ...sameCallEligibility,
         });
-        bridgeNeedsConfirmation.push(...surnameConfirmReasons(customerExtracted, existingLead));
         // Same-call reuse (a retry found the lead THIS call's earlier attempt
         // inserted, by sid — or already REUSED, by stamp) is strong identity,
         // so the weak-identity write revalidation must not apply its
@@ -19207,33 +19227,7 @@ const CallRecordingProcessor = {
             // rule as the merge below: V2 anchored a specific service, V1 had
             // no label, or the category maps one-to-one) — a V1 primary V2
             // rejected must not lead the label (codex r12).
-            const matchedForCompose = (() => {
-              if (v2ServiceRequest === null) return extracted.matched_service;
-              const v2Flat = flatView(v2ApprovedExtraction);
-              // A V2-anchored catalog pick IS the primary: "Palm Injection"
-              // must lead the label, not the coarse category mapping
-              // ("Tree & Shrub Care") that would then re-append the specific
-              // as a fake second service (codex r13).
-              if (v2Flat.specific_service_name) return v2Flat.specific_service_name;
-              const v2Cat = v2ServiceRequest.primary_service_category || null;
-              // Categories whose legacy mapping is null/coarse (stinging,
-              // exclusion) lead with their own family label — else a
-              // wasp-only call renders as two services (codex r15).
-              const catPrimary = v2PrimaryLabelForCategory(v2Cat);
-              if (catPrimary) return catPrimary;
-              // Termite category with no specific pick: flatView's coarse
-              // "Termite Inspection" would pair with the composed
-              // "+ Termite Service" as a phantom double — pick the single
-              // right primary from the caller's work cue (codex r22).
-              if (v2Cat === 'termite') {
-                return hasTermiteWorkCue(extracted.requested_service) ? 'Termite Service' : 'Termite Inspection';
-              }
-              const preciseV2Category = v2Cat === 'bed_bug' || v2Cat === 'wdo';
-              return v2Flat.matched_service
-                && (!extracted.matched_service || preciseV2Category)
-                ? v2Flat.matched_service
-                : extracted.matched_service;
-            })();
+            const matchedForCompose = leadPrimaryService(extracted, v2ApprovedExtraction);
             const serviceInterestLabel = composeServiceInterest(
               v2ServiceRequest !== null
                 ? {
@@ -19572,6 +19566,7 @@ const CallRecordingProcessor = {
                 } catch { /* unparseable metadata — no breadcrumb */ }
               }
               let phoneReuseRevokedUnderLock = false;
+              let surnameReasons = [];
               phoneNameConflictUnderLock = false;
               enriched = await db.transaction(async (trx) => {
                 // Snapshot under a ROW LOCK inside the same transaction that
@@ -19617,6 +19612,10 @@ const CallRecordingProcessor = {
                     ...sameCallEligibility,
                     firstName: customerExtracted.first_name || null,
                     lastName: customerExtracted.last_name || null,
+                    repeatLeadId: await repeatCallLeadId(trx, {
+                      phone: customerPhone, firstName: customerExtracted.first_name, lastName: customerExtracted.last_name,
+                      service: leadPrimaryService(extracted, v2ApprovedExtraction),
+                    }),
                   })) {
                     phoneNameConflictUnderLock = true;
                     return 0;
@@ -19718,10 +19717,11 @@ const CallRecordingProcessor = {
                 // field this call never wrote must never be restored by its
                 // rejection. The conditional (non-identity) decisions are
                 // re-made the same way (pre-push P1 r22).
+                surnameReasons = surnameConfirmReasons(customerExtracted, lockedLead, existingLeadVia);
                 const reconciled = reconcileConditionalLeadFieldsUnderLock(
                   dropFilledLeadColumns(leadUpdates, lockedLead),
                   lockedLead,
-                  { bridgeNeedsConfirmation, leadQuality: extracted.lead_quality, extractedDataDelta },
+                  { bridgeNeedsConfirmation: [...bridgeNeedsConfirmation, ...surnameReasons], leadQuality: extracted.lead_quality, extractedDataDelta },
                 );
                 if (reconciled.serviceInterestDropped) {
                   persistedServiceInterestLabel = null;
@@ -19934,6 +19934,7 @@ const CallRecordingProcessor = {
                 logger.warn(`[call-proc] phone-reused lead ${leadId} was named by a concurrent call under lock — minting a fresh lead for ${maskSid(callSid)}`);
               } else {
                 currentStampedLeadId = String(leadId);
+                bridgeNeedsConfirmation.push(...surnameReasons.filter(() => enriched)); // none when nothing was written
               }
             } else {
               enriched = await enrichmentWrite.update({ ...leadUpdates, ...heardAboutFillIfEmpty(db, { heardAbout: callHeardAbout }) });
@@ -28070,6 +28071,9 @@ CallRecordingProcessor._test = {
   convertCallLeadOnPhoneBooking,
   placeCallBookingInRoute,
   findReusableCallLead,
+  leadPrimaryService,
+  repeatCallLeadId,
+  surnameConfirmReasons,
   applySameCallLeadEligibility,
   clearStampAndRestoreLead,
   dropFilledLeadColumns,
