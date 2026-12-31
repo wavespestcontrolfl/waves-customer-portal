@@ -394,7 +394,7 @@ function setAfter({ jobs, locked, linked: now }, linkable, { visitId, jobId, lin
 function visitAfter(found, { visitId, jobId, invoice }) {
   const own = same(jobId, visitId) && linkedAlready(found);
   const joined = [jobId, ...(invoice || own || [visitId])];
-  // Each one brings along what it is linked with.
+  // Each one brings along what it is linked with, a finished job too: it stays in the visit, and only its group id is written.
   return new Set(joined.flatMap((id) => [...(visitWith(found, id) || [id])]));
 }
 

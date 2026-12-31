@@ -77,14 +77,14 @@ async function hold(trx, run, { svc, record, attempt, input, body }) {
   Object.assign(run, { held: true, quiet: true, noReportEmail: true });
 }
 
-/** The day's links as they stand, so a later change of route or time cannot split a group that already has a finished job. */
+/** The day's links as they stand, in nobody's name, so a later change of route or time cannot split a group that already has a finished job. */
 async function saveLinks(day) {
   // The office's answer for a job whose partner is still on another day waits for it (linked-visit.js), unless the job is on this invoice.
   const waits = (job) => job.said_by && job.said_invoice != null && !day.linked.has(String(job.id));
   const unanswered = (day?.jobs || []).filter((job) => job.choice == null && !job.ownInvoice && !waits(job));
   if (!unanswered.length) return;
   await db('linked_day_choices')
-    .insert(unanswered.map((job) => ({ scheduled_service_id: job.id, service_date: day.day, linked: day.linked.has(String(job.id)) })))
+    .insert(unanswered.map((job) => ({ scheduled_service_id: job.id, service_date: day.day, linked: day.linked.has(String(job.id)), chosen_by: null })))
     .onConflict('scheduled_service_id').merge()
     .where((q) => q.where('linked_day_choices.service_date', '<>', day.day).orWhereNull('linked_day_choices.linked'))
     .catch((err) => logger.warn(`[linked-day] links not saved for ${day.day} (${err.code || err.name || 'error'})`));

@@ -603,6 +603,15 @@ describeOrSkip('the Same-day jobs box', () => {
       expect(await link('office', ids.a, false, ids.c)).toMatchObject({ status: 409, body: { error: 'These jobs were already sent.' } });
     });
 
+    test("what a close-out saves is in nobody's name, also over an older office answer", async () => {
+      await move(ids.c, { window_start: '10:00', window_end: '11:00' });
+      await db('linked_day_choices').insert([ids.a, ids.b].map((id) => ({ scheduled_service_id: id, service_date: day(1), linked: null, visit_group: ids.home1, chosen_by: staff.office.id })));
+      const [found] = await loadDays(db, [today], ids.customer);
+      await require('../services/linked-day-hold').closed({ day: found }, { svc: { id: ids.c }, attempt: { id: randomUUID() }, payload: {} });
+      const rows = await db('linked_day_choices').whereIn('scheduled_service_id', [ids.a, ids.b]);
+      expect(rows.map((row) => [row.linked, row.chosen_by, row.visit_group])).toEqual([[true, null, ids.home1], [true, null, ids.home1]]);
+    });
+
     test('a close-out of other jobs keeps the answer of one whose partner is still on another day', async () => {
       await pair('per_visit');
       const e = await another({ scheduled_date: day(1), window_start: '16:00', window_end: '17:00' });
