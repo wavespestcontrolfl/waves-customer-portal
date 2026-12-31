@@ -51,6 +51,9 @@
  * the Waves referral page. Its end is a token: the stored body never names
  * an amount, and each surface gives the token its value (referral-line.js).
  *
+ * "Share this guide" opens a new email that holds only the public post link
+ * (actions.js), never this email.
+ *
  * Every piece of text is escaped.
  */
 'use strict';
@@ -62,12 +65,14 @@ const { factById } = require('./facts');
 const { cardFor, sourceLine, CARD_WIDTH, CARD_HEIGHT } = require('./cards');
 const { heroFor, HERO_WIDTH, HERO_HEIGHT } = require('./heroes');
 const { partPictureForFact, partPictureForSpecies, PART_WIDTH, PART_HEIGHT } = require('./parts');
-const { SERVICE_EMOJI } = require('./claim-check');
+const { factEmoji } = require('./claim-check');
 const { toolLinkText, AMAZON_DISCLOSURE } = require('./tools');
 const { isPestInsiderPoll, pollResultLine } = require('../newsletter-quiz');
 const { validateNewsletterDraft } = require('../newsletter-validator');
 const { PEST_INSIDER_TYPE } = require('../../config/newsletter-types');
 const { etDateString } = require('../../utils/datetime-et');
+const { REPLY_ADDRESS, checkFor, offerFor, offerHref, replyHref, shareHref } = require('./actions');
+const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../../constants/business');
 const { HOME_TOKEN, HOME_TEXT_TOKEN, hasHomeToken, neutralizeHomeTokens } = require('./home');
 const { REFERRAL_TOKEN, REFERRAL_TEXT_TOKEN } = require('./referral-line');
 const { TOOL_TOKEN } = require('./tool-block');
@@ -75,7 +80,9 @@ const { escapeHtml, paragraph, link, wrapBlock } = require('./markup');
 
 const IDENTIFIER_URL = `${SITE}/pest-identifier/`;
 const POST_LINK_TEXT = 'Read the full story on the Waves blog';
-const PHOTO_ID_TEXT = 'Send us a photo for a free ID';
+const PHOTO_ID_TEXT = 'Reply with a photo';
+const PHOTO_REPLY_SUBJECT = 'What is this?';
+const SHARE_TEXT = 'Share this guide with a neighbor';
 
 // The divider: the Waves mascot badge on our own CDN. Not a link, so it is no
 // stray tap target.
@@ -86,12 +93,13 @@ const INTRO = "Here's one thing we learned about Southwest Florida homes and yar
 const SIGNOFF_LINE = 'Catch you next time.';
 const SIGNOFF_NAME = '— The Waves Team';
 
-const SECTIONS = Object.freeze({ lead: 'Today I learned', id: "What's this?", tool: "A tool we'd use", poll: 'Quick poll', home: 'Your home' });
+const SECTIONS = Object.freeze({ lead: 'Today I learned', check: 'Two-Minute Property Check', id: "What's this?", tool: "A tool we'd use", poll: 'Quick poll', home: 'Your home' });
 const LEAD_EMOJI = '💡';
 const ID_EMOJI = '🔍';
 const TOOL_EMOJI = '🧰';
 const POLL_EMOJI = '🗳️';
 const HOME_EMOJI = '🏠';
+const CHECK_EMOJI = '⏱️';
 
 // The species card's tile: the species' own emoji where its category's would
 // show another animal, else its category's, else the magnifier. "Biting"
@@ -266,7 +274,7 @@ function leadBlock({ lead }) {
   const body = sentences.join(' ');
   const [first = '', ...rest] = sentences;
   const fact = leadFact(lead);
-  const emoji = (fact && own(SERVICE_EMOJI, fact.service)) || LEAD_EMOJI;
+  const emoji = (fact && factEmoji(fact)) || LEAD_EMOJI;
   const source = sourceLine(fact);
   const card = fact ? cardFor(fact.id) : null;
   const html = [
@@ -282,10 +290,52 @@ function leadBlock({ lead }) {
     metaBox([
       ...(source ? [`📚 <em>${escapeHtml(source)}</em>`] : []),
       `🔗 ${link(lead.postUrl, POST_LINK_TEXT)}`,
+      `📤 ${link(shareHref(lead.headline, lead.postUrl), SHARE_TEXT)}`,
     ]),
   ].join('\n');
   const text = ['TODAY I LEARNED', lead.headline, '', body, '', `${POST_LINK_TEXT}: ${lead.postUrl}`, ...(source ? [source] : [])].join('\n');
   return { html, text };
+}
+
+// A gold button with room under it, so the next line does not touch it.
+const buttonRow = (href, label) => `<div style="margin:0 0 22px 0;">${ctaButton(escapeHtml(href), escapeHtml(label))}</div>`;
+
+// The Two-Minute Property Check: where to look, then three outcomes, each with
+// what to do. Only a lead fact with a reviewed check (actions.js) has one.
+function checkBlock({ lead }) {
+  const fact = leadFact(lead);
+  const check = fact && checkFor(fact.id);
+  if (!check) return null;
+  const outcomes = [
+    ['✅', 'Looks normal', check.normal, 'Nothing to do.'],
+    ['📸', 'Worth checking', check.unsure, 'Reply with a photo. The ID is free.'],
+    ['📞', 'Schedule a Waves Assessment', check.call, `The assessment is free. Call ${WAVES_SUPPORT_PHONE_DISPLAY}.`],
+  ];
+  const row = ([emoji, name, sign, act]) => `<p style="margin:0 0 12px 0;font-size:16px;line-height:1.55;">${emoji} <strong>${escapeHtml(name)}</strong><br/>${escapeHtml(sign)} ${escapeHtml(act)}</p>`;
+  return {
+    html: [
+      sectionHead(2, null, CHECK_EMOJI, SECTIONS.check),
+      paragraph(escapeHtml(check.look)),
+      `<div class="dm-box" style="margin:0 0 14px 0;padding:14px 16px 2px 16px;background:${newsletterPalette().cardBg};border-radius:10px;">\n${outcomes.map(row).join('\n')}\n</div>`,
+    ].join('\n'),
+    text: [SECTIONS.check.toUpperCase(), check.look, '', ...outcomes.map(([, name, sign, act]) => `${name}: ${sign} ${act}`)].join('\n'),
+  };
+}
+
+// The one offer that matches the lead's service line. Its title says who it is
+// for, so a reader who has the service can skip it.
+function offerBlock({ lead }) {
+  const fact = leadFact(lead);
+  const offer = fact && offerFor(fact.service);
+  if (!offer) return null;
+  return {
+    html: [
+      sectionHead(0, null, factEmoji(fact), offer.title),
+      paragraph(escapeHtml(offer.text)),
+      buttonRow(offerHref(offer), offer.button),
+    ].join('\n'),
+    text: [offer.title.toUpperCase(), offer.text, offer.goes_to === 'reply' ? `${offer.button}: write to ${REPLY_ADDRESS}` : `${offer.button}: ${offerHref(offer)}`].join('\n'),
+  };
 }
 
 const speciesEmoji = (species) => own(SPECIES_EMOJI, species.slug) || own(CATEGORY_EMOJI, species.category) || DEFAULT_EMOJI;
@@ -323,19 +373,24 @@ function identifierBlock({ idItem }) {
   const palette = newsletterPalette();
   const html = [
     sectionHead(1, SECTIONS.id, ID_EMOJI, species.name),
-    speciesCardHtml(species, idItem.text, page),
-    `<p class="dm-muted" style="margin:0 0 10px 0;text-align:center;font-size:15px;line-height:1.5;color:${palette.muted};">Not sure what you are looking at?</p>`,
-    ctaButton(escapeHtml(IDENTIFIER_URL), `📸 ${escapeHtml(PHOTO_ID_TEXT)}`),
+    speciesCardHtml(species, speciesText(species, idItem.text), page),
+    `<p class="dm-muted" style="margin:0 0 10px 0;text-align:center;font-size:15px;line-height:1.5;color:${palette.muted};">Not sure what you are looking at? The ID is free.</p>`,
+    buttonRow(replyHref(PHOTO_REPLY_SUBJECT), `📸 ${PHOTO_ID_TEXT}`),
   ].join('\n');
   const text = [
     "WHAT'S THIS?", latin ? `${species.name} (${latin})` : species.name,
     ...(verdict ? [`Verdict: ${verdict.label}`] : []),
-    idItem.text,
+    speciesText(species, idItem.text),
     ...(page ? [`${species.name} page on the Waves website: ${page}`] : []),
-    '', `Not sure what you are looking at? ${PHOTO_ID_TEXT}: ${IDENTIFIER_URL}`,
+    '', `Not sure what you are looking at? The ID is free. ${PHOTO_ID_TEXT}, or write to ${REPLY_ADDRESS}.`,
   ].join('\n');
   return { html, text };
 }
+
+// The website's own rule for this caterpillar and the other stingers (pest
+// identifier: "Never touch"): the card's fact alone would not say it.
+const STINGER_TEXT = 'Look, but do not touch it.';
+const speciesText = (species, text) => (species.category === 'Stingers' ? `${text} ${STINGER_TEXT}` : text);
 
 // "A tool we'd use": the reviewed tool's lines and link, and Amazon's exact
 // sentence right after the link. Every word comes from the tool list. Styling
@@ -508,16 +563,18 @@ function homeSubstitutions(home, { now = new Date(), errorsOf = homeBlockErrors 
  */
 function renderIssue(issue) {
   const lead = leadBlock(issue);
+  const check = checkBlock(issue);
   const id = identifierBlock(issue);
+  const offer = offerBlock(issue);
   const poll = pollBlock(issue.pollQuizId);
-  const sections = [lead.text, id.text];
+  const sections = [lead, check, id, offer].filter(Boolean).map((b) => b.text);
   const minutes = readMinutes([GREETING, INTRO, ...sections, SIGNOFF_TEXT].join(' '));
   const opening = openingBlock(issue, minutes);
-  const pollHtml = poll ? [DIVIDER_HTML, wrapBlock(poll)] : [];
+  const optional = (b) => (b ? [DIVIDER_HTML, wrapBlock(b)] : []);
   // The tool token (HTML only) and the "Your home" tokens stand alone, glued
   // to the closing (the referral line, then the sign-off) by no join of their
   // own: a reader whose value is '' gets exactly the issue without the block.
-  const html = `${[wrapBlock(opening), wrapBlock(lead), DIVIDER_HTML, wrapBlock(id), ...pollHtml].join('\n')}\n${TOOL_TOKEN}${HOME_TOKEN}${CLOSING_HTML}`;
+  const html = `${[wrapBlock(opening), wrapBlock(lead), ...optional(check), DIVIDER_HTML, wrapBlock(id), ...optional(offer), ...optional(poll)].join('\n')}\n${TOOL_TOKEN}${HOME_TOKEN}${CLOSING_HTML}`;
   const text = `${[opening.text, ...sections, ...(poll ? [poll.text] : [])].join('\n\n')}\n\n${HOME_TEXT_TOKEN}${CLOSING_TEXT}`;
   return { subject: issue.subject, preview: issue.preview, html_body: html, text_body: text };
 }
@@ -542,6 +599,6 @@ function wrapIssueHtml(issue, { unsubscribeUrl }) {
 module.exports = {
   renderIssue, wrapIssueHtml, escapeHtml, speciesEmoji,
   toolBlock, toolBlockErrors, TOOL_TOKEN, homeBlock, homeBlockErrors, homeSubstitutions, hasHomeToken, neutralizeHomeTokens, HOME_LINE_LABELS, HOME_TOKEN, HOME_TEXT_TOKEN,
-  IDENTIFIER_URL, POST_LINK_TEXT, PHOTO_ID_TEXT, VERDICTS, SIGNOFF_TEXT, CATEGORY_EMOJI, SPECIES_EMOJI,
+  POST_LINK_TEXT, PHOTO_ID_TEXT, SHARE_TEXT, VERDICTS, SIGNOFF_TEXT, CATEGORY_EMOJI, SPECIES_EMOJI,
   CLOSING_TEXT,
 };

@@ -423,6 +423,9 @@ function openerProblem(text, source) {
 
 // The subject is the fact's reviewed title behind its service emoji.
 const SERVICE_EMOJI = { pest: '🐜', lawn: '🌱', tree_shrub: '🌴', mosquito: '🦟', termite: '🪵', rodent: '🐀' };
+// A pest fact about something other than ants shows its own animal.
+const FACT_EMOJI = { R01: '🪳', R02: '🪳', R03: '🪳', S01: '🕷️', S02: '🐝' };
+const factEmoji = (fact) => FACT_EMOJI[fact.id] || SERVICE_EMOJI[fact.service];
 
 function leadLineProblem(text, fact, source) {
   if (!text) return 'empty sentence';
@@ -502,7 +505,7 @@ function checkIssueCopy({ leadFact, species }) {
   }
 
   const headline = tidy(leadFact.title);
-  const subject = `${SERVICE_EMOJI[leadFact.service]} ${headline}`;
+  const subject = `${factEmoji(leadFact)} ${headline}`;
   const titleReason = titleProblem(headline, subject, leadFact, source);
   if (titleReason) problems.push({ part: 'title', text: headline, reason: titleReason });
 
@@ -518,5 +521,5 @@ function checkIssueCopy({ leadFact, species }) {
 
 module.exports = {
   checkIssueCopy, sentenceProblem, creditProblem, quantityPairs, copyProblem, canonical, subjectFormatProblem, bannedReason, factSource, speciesSource,
-  toolLineProblem, salesWordProblem, SERVICE_EMOJI, MIN_LEAD_SENTENCES, MAX_LEAD_SENTENCES,
+  toolLineProblem, salesWordProblem, factEmoji, MIN_LEAD_SENTENCES, MAX_LEAD_SENTENCES,
 };
