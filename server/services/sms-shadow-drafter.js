@@ -7164,10 +7164,9 @@ async function draftShadowReply({
     // Only an ANSWER may leave the silent shadow lane (owner 2026-11-25). An ACK is the fixed acknowledgement and an ABSTAIN has no text:
     // routing sees an empty reply for both (deliverableReply), which is never eligible, so they stay shadow rows for the judge whatever the
     // suggest and auto-send gates say, and no card and no send can come from them.
-    const deliveryMode = await suggestMode.resolveDeliveryMode({
+    const routedMode = await suggestMode.resolveDeliveryMode({
       reply: parsed.deliverableReply,
-      customerId: customer?.id || null,
-      smsLogId: smsLogId || null,
+      customerId: customer?.id || null, smsLogId: smsLogId || null,
       intent: intentName,
       schedulingIntent,
       // GATE_SMS_SCHEDULING_SUGGEST: a scheduling draft whose times came from a
@@ -7178,6 +7177,8 @@ async function draftShadowReply({
       // demoted-gratitude case of the same rule).
       requireReview,
     });
+    // A text only a person should answer gets no card and no send from this lane either.
+    const deliveryMode = await require('./estimate-conversion-agent').deliveryModeUnlessHeld(routedMode, { customer, smsLogId, body: inboundMessage });
 
     // Deterministic comms-lint verdict for this draft, computed once and
     // used twice: recorded as flags on every row, and consulted before the
@@ -7394,9 +7395,8 @@ async function draftShadowReply({
         });
         if (result?.sent) {
           deliveredAs = 'auto_sent';
-        } else if (!result?.ambiguous
-            && result?.reason !== 'guarded_or_claimed'
-            && result?.reason !== 'ineligible_base') {
+        // held_for_person: a person writes this one, so no card either.
+        } else if (!result?.ambiguous && !['guarded_or_claimed', 'ineligible_base', 'held_for_person'].includes(result?.reason)) {
           // Fail closed to a HUMAN: a verified draft that couldn't auto-send —
           // needs a follow-up action, the intent is no longer eligible, the
           // readiness signal was unavailable, or the send was blocked/failed —
@@ -7526,7 +7526,7 @@ async function draftShadowReply({
     // (placeholder, unconverged) can't leave a stale card one click from
     // sending. Idempotent; fail-soft inside.
     if (row?.id && deliveredAs === SHADOW_STATUS && smsLogId
-        && (deliveryMode === 'suggest' || deliveryMode === suggestMode.AUTO_SEND_MODE)) {
+        && (routedMode === 'suggest' || routedMode === suggestMode.AUTO_SEND_MODE)) { // held for a person counts too
       await suggestMode.supersedeStaleSuggestions({ customerId: customer?.id || null, smsLogId });
     }
 
@@ -7643,6 +7643,7 @@ module.exports = {
   liveReserviceLaneState,
   reserviceFactLine,
   validateReserviceOffer,
+  reserviceOfferSuppressed,
   isReserviceOfferPromise,
   namedReserviceLanesInText,
   reservicePromiseStillEligible,

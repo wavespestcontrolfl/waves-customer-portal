@@ -767,6 +767,7 @@ async function attemptCandidate({ row, meta, snapshot }) {
     intent: row.detected_intent,
     reply: row.suggested_message,
     customerId: row.customer_id,
+    smsLogId: row.sms_log_id,
   });
   if (result.sent) {
     try {

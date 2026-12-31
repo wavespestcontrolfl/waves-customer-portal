@@ -1,6 +1,7 @@
 // The unanswered-text sweep against real SQL, in a rollback-only transaction on disposable/owned PostgreSQL.
 // Observable behavior: a suggested reply nobody acted on for two open hours is sent once, its card is
 // labeled answered (never a staff decision), and anything that moved on the thread leaves the card alone.
+process.env.AGENT_REVIEW_LLM_DRAFTS = 'false'; // as live: the hold for a person has its own tests
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 

@@ -624,6 +624,7 @@ async function maybeAutoSend(params = {}) {
       intent: params.intent,
       reply: gratitudeLane ? claim.reply : params.reply,
       customerId: gratitudeLane ? claim.customerId : ready.customerId,
+      smsLogId: params.smsLogId,
       // Codex round-9 P1: the customer's original inbound (scopes the payment-status
       // recheck). A gratitude reply is never a payment
       // claim and carries none.
@@ -1147,11 +1148,19 @@ async function bookedReserviceRefusal({ claim, reply, customerId }) {
   return { reason: booked.code, settleReason: booked.reason, note: 'Auto-send held: the referenced re-service appointment changed — suggestion reopened.' };
 }
 
+// A complaint can arrive while the reply is written or waits: the shared three-day hold is read again here, for the gratitude lane too.
+async function heldForPersonRefusal({ customerId, smsLogId, inboundMessage }) {
+  const mode = await require('./estimate-conversion-agent').deliveryModeUnlessHeld('auto_send', { customer: { id: customerId }, smsLogId, body: inboundMessage });
+  return mode === 'shadow' ? { reason: 'held_for_person', settleReason: 'a person answers this customer', note: 'Auto-send held: a person should answer this customer.' } : null;
+}
+
 // The recheck sequence before provider entry, in the order that matters: the async live-ETA read comes before billing, and the
 // booked-callback read is LAST (Codex #5334 P2: booking state that changes while the ETA read was in flight is still caught, so the
 // last async read before provider entry is the booked-callback one). Returns { refusal } on the first refusal, else
 // { billingFingerprint, zelle } for the provider-boundary check.
-async function autoSendPreSendRechecks({ claim, gratitudeLane, reply, customerId, inboundMessage }) {
+async function autoSendPreSendRechecks({ claim, gratitudeLane, reply, customerId, smsLogId, inboundMessage }) {
+  const held = await heldForPersonRefusal({ customerId, smsLogId, inboundMessage });
+  if (held) return { refusal: held };
   for (const phase of [openTimesRefusal, labelFactsRefusal, liveEtaRefusal]) {
     const refusal = await phase({ claim, reply });
     if (refusal) return { refusal };
@@ -1174,7 +1183,7 @@ async function autoSendPreSendRechecks({ claim, gratitudeLane, reply, customerId
  * judge), exactly like the manual send's post-send sweep.
  */
 async function dispatchClaimedSend({
-  claim, gratitudeLane, eligibilityPin, draftId, intent, reply, customerId, inboundMessage = null,
+  claim, gratitudeLane, eligibilityPin, draftId, intent, reply, customerId, smsLogId, inboundMessage = null,
 }) {
   const suggest = require('./sms-suggest-mode');
   const parkedIds = claim.parkedIds || [];
@@ -1203,7 +1212,7 @@ async function dispatchClaimedSend({
     : (claim.unanswered ? require('./sms-unanswered-reply').handoffCheck(claim) : undefined);
   let result;
   try {
-    const rechecks = await autoSendPreSendRechecks({ claim, gratitudeLane, reply, customerId, inboundMessage });
+    const rechecks = await autoSendPreSendRechecks({ claim, gratitudeLane, reply, customerId, smsLogId, inboundMessage });
     if (rechecks.refusal?.release) {
       await releaseClaimForEtaRetry({ claim, reopenParked, ...(rechecks.refusal.note ? { note: rechecks.refusal.note } : {}) });
       return { sent: false, reason: rechecks.refusal.reason, retryable: true };
