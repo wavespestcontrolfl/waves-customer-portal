@@ -1,11 +1,18 @@
 'use strict';
 // Consumer AI calling-assistant relay detection, homeowner projection, and SMS guards.
+// An active referral partner (call-referral-partner.js) calls for somebody else in the same way: the call links to no
+// customer, its lead is the client's, and nothing is texted from it. It carries the same stamp, as REFERRAL_PARTNER.
 const { toE164, isValidNanpNumber, isNanpTollFreeNumber, phoneIdentityKey } = require('../utils/phone');
 const { firstExternalPhone } = require('./external-phone');
 const { EMAIL_RE } = require('../utils/workable-lead-signal');
+const { canonicalV2Secondary } = require('../utils/extraction-compat');
+const { NON_LEAD_CALL_TYPES } = require('../utils/non-lead-call-content');
+const { partnerLabel } = require('./call-referral-partner');
 
 const AI_CALLER_DETECTOR_VERSION = 1;
 const AI_CALLER_REVIEW_WARNING = 'Relayed by AI assistant — call first to confirm contact before sending';
+const PARTNER_REVIEW_WARNING = 'Referral partner called for this client — call first to confirm contact before sending';
+const REFERRAL_PARTNER = 'referral_partner';
 const TOLL_FREE_SMS_BLOCK = Object.freeze({ ok: false, code: 'TOLL_FREE_SMS_BLOCKED', reason: 'Toll-free numbers cannot receive customer SMS' });
 const WAVES_SELF_LINE_RE = /\b(?:(?:automated|ai)\s+assistant\s+for\s+waves|assistant\s+for\s+waves\s+pest\s+control|thank\s+you\s+for\s+calling\s+waves\s+pest\s+control|waves\s+pest\s+control,?\s+(?:this\s+is|how\s+(?:can|may)\s+i\s+help)\b|recording\s+this\s+call\s+for\s+quality|quality\s+and\s+training|monitoring\s+and\s+training)\b/i;
 const HOLD_OR_SCREEN_RE = /\b(?:google\s+(?:to\s+)?hold\s+for\s+me|wait(?:ing)?\s+on\s+hold\s+for\s+(?:the\s+caller|them|him|her)|google\s+assistant\s+is\s+screening|screen(?:ing)?\s+this\s+call|state\s+your\s+name\s+and\s+reason)\b/i;
@@ -157,6 +164,8 @@ function mergeAnchoredGroup(candidates) {
   return merged;
 }
 
+const withFullName = (contact) => ({ ...contact, full_name: [contact.first_name, contact.last_name].filter(Boolean).join(' ') || null });
+
 function extractRelayedHomeowner(opts = {}) {
   const groups = collectSourceCandidateGroups(opts);
   if (!groups.length) return { homeowner: null, ambiguous: false };
@@ -168,14 +177,15 @@ function extractRelayedHomeowner(opts = {}) {
       if (contactsConflict(merged, alt)) return { homeowner: null, ambiguous: true };
     }
   }
-  const fullName = [merged.first_name, merged.last_name].filter(Boolean).join(' ').trim() || null;
-  return { homeowner: { ...merged, full_name: fullName }, ambiguous: false };
+  return { homeowner: withFullName(merged), ambiguous: false };
 }
 
 function readPersistedAiCallerRelay(call) {
   const stamp = parseJsonObject(call?.metadata).ai_caller_relay;
   return stamp && typeof stamp === 'object' ? stamp : null;
 }
+
+const partnerNameOnCall = (call) => readPersistedAiCallerRelay(call)?.partner_name || '';
 
 function hydratePersistedDetection(p) {
   const hasHw = Boolean(p.homeowner_name || p.homeowner_phone || p.homeowner_email);
@@ -187,6 +197,76 @@ function hydratePersistedDetection(p) {
     detected: p.detected, version: p.version || AI_CALLER_DETECTOR_VERSION, assistant: p.assistant || null,
     reason: p.reason || null, homeowner: p.homeowner || fallbackHw, ambiguousHomeowner: p.ambiguous_homeowner === true,
   };
+}
+
+const isPartnerRelay = (relay) => Boolean(relay?.detected && relay.assistant === REFERRAL_PARTNER);
+
+// Is this contact the partner himself? His number, or his name with no other number to it (a client can share his name).
+function isPartnerContact(contact, partner) {
+  const key = phoneIdentityKey(contact.phone);
+  if (key) return key === phoneIdentityKey(partner.phone_e164);
+  const name = normName(`${contact.first_name || ''}${contact.last_name || ''}`);
+  const contactName = String(partner.contact_name || '').trim();
+  return Boolean(name) && [normName(contactName), normName(contactName.split(/\s+/)[0])].includes(name);
+}
+
+// The client written down as the caller: a number other than the calling line, with a name that is not the partner's.
+// A caller who gave a business is the partner, however his name was heard.
+function clientHeardAsCaller({ call, phone, extracted, v2Extraction }, isClient) {
+  if (v2Extraction?.caller?.organization_name || !phone || phoneIdentityKey(phone) === callLegPhoneKey(call)) return null;
+  const { first_name, last_name, email } = extracted || {};
+  const contact = normalizeCandidate({ first_name, last_name, email, phone });
+  if (!contact?.phone || !contact.first_name || !isClient(contact) || !isClient({ ...contact, phone: null })) return null;
+  return withFullName(contact);
+}
+
+// A first name alone, when any reading has a fuller entry under it, is that same person written down a second time.
+function withoutBareNames(list, everyone) {
+  const isBare = (contact) => !(contact.last_name || contact.phone || contact.email);
+  const fuller = new Set(everyone.filter((contact) => !isBare(contact)).map((contact) => normName(contact.first_name)));
+  return list.filter((contact) => !isBare(contact) || !fuller.has(normName(contact.first_name)));
+}
+
+function partnerRelay(opts) {
+  const { referralPartner: partner, withoutAnsweringStaffName: withoutStaff } = opts;
+  // A seller or agent named to let us in is not the client: the same rule that keeps them off a customer's record.
+  const { collectRawSecondarySources, isExcludedSellerSideProfileContact } = require('./call-realtor-buyer');
+  const rawSources = [...collectRawSecondarySources(opts), ...listSecondaryEntries(opts.extracted), ...(opts.secondaryContacts || [])];
+  const isClient = (contact) => !isPartnerContact(contact, partner) && !isExcludedSellerSideProfileContact(contact, { rawSources });
+  // The two places one extraction writes the same contact are read as one person first.
+  const { v2Extraction: v2 } = opts;
+  const clients = {
+    ...opts, v2Extraction: v2 && { ...v2, secondary_contact: canonicalV2Secondary(v2) },
+    withoutAnsweringStaffName: (list, call) => (typeof withoutStaff === 'function' ? withoutStaff(list, call) : list)
+      .filter(isClient),
+  };
+  const asCaller = clientHeardAsCaller(opts, isClient);
+  const everyone = [...collectSourceCandidateGroups(clients).flat(), asCaller].filter(Boolean);
+  const named = { ...clients, withoutAnsweringStaffName: (list, call) => withoutBareNames(clients.withoutAnsweringStaffName(list, call), everyone) };
+  const { homeowner: heard, ambiguous } = extractRelayedHomeowner(named);
+  // One reading can have the client's name and another their number: every reading of the same person counts.
+  // Two that disagree about that person (two numbers for one name) settle nothing: staff sort it out. A caller under
+  // another name is most likely the partner, misheard, so the client he named stands.
+  let homeowner = heard;
+  for (const reading of heard ? everyone : []) {
+    if (!homeowner || !sharesIdentityAnchor(homeowner, reading)) continue;
+    const merged = mergeAnchoredGroup([homeowner, reading]);
+    homeowner = merged && withFullName(merged);
+  }
+  const unsettled = ambiguous || Boolean(heard && !homeowner);
+  return {
+    detected: true, version: AI_CALLER_DETECTOR_VERSION, assistant: REFERRAL_PARTNER, reason: 'active_referral_partner',
+    partnerName: partnerLabel(partner), ambiguousHomeowner: unsettled,
+    homeowner: homeowner || (unsettled ? null : asCaller),
+  };
+}
+
+// A client the partner named, with a way to reach them. The call is about new work for them even when it was read as a
+// partner's or a vendor's; one about a visit, a bill or a complaint on file is not.
+function partnerNamedClient(relay, extracted) {
+  if (!isPartnerRelay(relay) || !relay.homeowner?.full_name) return false;
+  const callType = String(extracted?.call_type || '').trim().toLowerCase();
+  return Boolean(relay.homeowner.phone || relay.homeowner.email || trimOrNull(extracted?.address_line1)) && !NON_LEAD_CALL_TYPES.has(callType);
 }
 
 function matchAiAssistantRule(callerText, allNonWavesText, opts) {
@@ -207,6 +287,7 @@ function resolveTranscriptText(opts) {
 
 function detectAiCallerRelay(opts = {}) {
   const { call, usePersisted, callDirection } = opts;
+  if (opts.referralPartner) return partnerRelay(opts);
   const persisted = usePersisted ? readPersistedAiCallerRelay(call) : null;
   if (persisted && typeof persisted.detected === 'boolean') return hydratePersistedDetection(persisted);
   if (isOutboundDirection(callDirection || call)) return { ...NO_RELAY };
@@ -230,6 +311,7 @@ function buildAiCallerRelayMetadataStamp(detection) {
     homeowner_first_name: trimOrNull(hw.first_name), homeowner_last_name: trimOrNull(hw.last_name),
     homeowner_name: trimOrNull(hw.full_name), homeowner_phone: trimOrNull(hw.phone),
     homeowner_email: trimOrNull(hw.email), ambiguous_homeowner: detection.ambiguousHomeowner === true,
+    ...(detection.partnerName ? { partner_name: detection.partnerName } : {}),
   };
 }
 
@@ -289,7 +371,8 @@ function checkTollFreeSms(input) {
 }
 
 function botRelayAniForHold(call, aiCallerRelay) {
-  if (!aiCallerRelay?.detected || isOutboundDirection(call)) return null;
+  // A partner answers his own line: it is a number to call back, not one to hold.
+  if (!aiCallerRelay?.detected || isPartnerRelay(aiCallerRelay) || isOutboundDirection(call)) return null;
   const ani = trimOrNull(call?.from_phone);
   if (!ani || isNanpTollFreeNumber(ani)) return null;
   const aniKey = phoneIdentityKey(ani);
@@ -319,15 +402,17 @@ function buildFinalCallMetadataExpr(db, timings, aiCallerRelayStamp) {
 }
 
 function isWorkableAiRelayLead(aiCallerRelay, extracted, concreteServiceText) {
-  return Boolean(aiCallerRelay?.detected && (concreteServiceText(extracted?.matched_service) || concreteServiceText(extracted?.requested_service)));
+  return Boolean(aiCallerRelay?.detected && (concreteServiceText(extracted?.matched_service) || concreteServiceText(extracted?.requested_service)
+    || partnerNamedClient(aiCallerRelay, extracted)));
 }
 
 function resolveProjectedCallContact(aiCallerRelay, buyerContact, extracted) {
   return aiCallerRelay?.detected ? projectAiCallerLeadContact(aiCallerRelay, extracted) : buyerContact;
 }
 
-async function prepareCallAiCallerState(db, { call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, withoutAnsweringStaffName, customerLinkOverride, callSid, maskSid, logger }) {
-  const aiCallerRelay = detectAiCallerRelay({ call, transcript: transcription, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts, withoutAnsweringStaffName });
+async function prepareCallAiCallerState(db, { call, procToken, phone, transcription, extracted, v2CanonicalExtraction, callSecondaryContacts, withoutAnsweringStaffName, customerLinkOverride, referralPartner, callSid, maskSid, logger }) {
+  const aiCallerRelay = detectAiCallerRelay({ referralPartner, phone, call, transcript: transcription, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts, withoutAnsweringStaffName });
+  if (partnerNamedClient(aiCallerRelay, extracted)) extracted.is_lead = true;
   const skipCustomerForAiOrTollFree = aiCallerRelay.detected || isNanpTollFreeNumber(phone) || isCallCallerPhoneTollFree(call);
   const aiCallerRelayStamp = buildAiCallerRelayMetadataStamp(aiCallerRelay);
   await persistAiCallerRelayStamp(db, { call, procToken, stamp: aiCallerRelayStamp, callSid, maskSid, logger });
@@ -337,7 +422,8 @@ async function prepareCallAiCallerState(db, { call, procToken, phone, transcript
 }
 
 module.exports = {
-  AI_CALLER_DETECTOR_VERSION, AI_CALLER_REVIEW_WARNING, TOLL_FREE_SMS_BLOCK,
+  AI_CALLER_DETECTOR_VERSION, AI_CALLER_REVIEW_WARNING, PARTNER_REVIEW_WARNING, TOLL_FREE_SMS_BLOCK,
+  isPartnerRelay, partnerNamedClient, partnerNameOnCall,
   isOutboundDirection, cleanRelayedPhone, checkTollFreeSms, botRelayAniForHold,
   persistAiCallerRelayStamp, prepareCallAiCallerState, buildFinalCallMetadataExpr,
   resolveProjectedCallContact, isWorkableAiRelayLead,

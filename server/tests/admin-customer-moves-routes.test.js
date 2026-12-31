@@ -4,7 +4,7 @@
  * PR B1, GATE_MOVING_ESTIMATE) the new-home action on each listed move and
  * GET /:id/moves/:moveId/estimate-source, and (moving PR B2)
  * the apply action on each listed move, GET .../apply-preview and POST
- * .../apply. Pins: admin only, an unknown customer is a 404, and each route
+ * .../apply. Pins: the office (a technician's own customers: tech-customer-page-postgres), an unknown customer is a 404, and each route
  * calls the one service function.
  */
 let mockEstimateOn = false;
@@ -21,9 +21,14 @@ jest.mock('../middleware/admin-auth', () => ({
     req.techRole = role;
     return next();
   },
+  requireTechOrAdmin: (_req, _res, next) => next(),
   requireAdmin: (req, res, next) => (req.techRole !== 'admin' ? res.status(403).json({ error: 'Admin access required' }) : next()),
 }));
 let mockCustomerRow = { id: 'x' };
+jest.mock('../services/technician-visit-scope', () => ({
+  ...jest.requireActual('../services/technician-visit-scope'),
+  ownCustomerOnly: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(404).json({ error: 'Customer not found' })),
+}));
 jest.mock('../models/db', () => jest.fn(() => {
   const b = {};
   b.where = jest.fn(() => b);
@@ -103,9 +108,9 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-test('technicians and anonymous callers are refused', async () => {
+test('anonymous callers, and a technician who does not have the customer, are refused', async () => {
   expect((await request(app()).get(`/api/admin/customers/${CUSTOMER}/moves`)).status).toBe(401);
-  expect((await request(app()).post(`/api/admin/customers/${CUSTOMER}/moving-link`).set({ Authorization: 'Bearer tech' })).status).toBe(403);
+  expect((await request(app()).post(`/api/admin/customers/${CUSTOMER}/moving-link`).set({ Authorization: 'Bearer tech' })).status).toBe(404);
   expect(Moves.openMoveForCustomer).not.toHaveBeenCalled();
 });
 
@@ -209,7 +214,7 @@ test('moving-link opens or reuses the move and answers its link; sends nothing',
 test('moving-email sends on this click and answers the outcome', async () => {
   const res = await request(app()).post(`/api/admin/customers/${CUSTOMER}/moving-email`).set(ADMIN);
   expect(res.body).toEqual({ ok: true, sent: true, reason: null, moveId: 'move-1' });
-  expect(Moves.sendMovingEmail).toHaveBeenCalledWith({ customerId: CUSTOMER, actorId: 'admin-1' });
+  expect(Moves.sendMovingEmail).toHaveBeenCalledWith({ move: expect.objectContaining({ id: 'move-1' }), actorId: 'admin-1' });
 });
 
 test('an unknown or malformed customer is a 404', async () => {

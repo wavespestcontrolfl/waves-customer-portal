@@ -4,6 +4,8 @@
  * Owner rulings 2026-09-27 for the automated texts a missed call or a
  * voicemail sets off (voicemail-lead-sms.js today; the missed-call
  * text-back next): none of them goes to someone who
+ *   referral_partner          — is an active referral partner's own number (a missed call from one
+ *                               leaves no recording, so no ai_caller_relay stamp)
  *   quote_on_file             — already has a quote or estimate: an online
  *                               quote-wizard lead carrying one (they saw
  *                               their price in the wizard), a lead whose
@@ -50,6 +52,7 @@ const { applyOpenLeadPredicate } = require('../lead-statuses');
 const { whereNotSandboxCall } = require('../voice-agent/relay-protocol');
 const { whereCallDoNotContact, V2_SQL: DNC_V2_SQL, LEGACY_SQL: DNC_LEGACY_SQL } = require('../../utils/call-dnc');
 const { isNanpTollFreeNumber } = require('../../utils/phone');
+const { activePartner } = require('../call-referral-partner');
 
 const RECENT_CONVERSATION_MS = 7 * 24 * 60 * 60 * 1000;
 // An estimate reached them when it carries delivery evidence (sent_at or
@@ -195,13 +198,13 @@ async function callVetoesForNumber(phone, { dbi = db } = {}) {
  */
 async function aiCallerOrTollFreeHold(dbi, phone, originCallId) {
   if (isNanpTollFreeNumber(phone)) return 'toll_free_number';
-  if (!originCallId) return null;
-  const aiRelayCall = await dbi('call_log')
+  const aiRelayCall = originCallId && await dbi('call_log')
     .where({ id: originCallId })
     .modify((q) => whereNotSandboxCall(q))
     .whereRaw("metadata->'ai_caller_relay'->>'detected' = 'true'")
     .first('id');
-  return aiRelayCall ? 'ai_caller_relay' : null;
+  if (aiRelayCall) return 'ai_caller_relay';
+  return (await activePartner(phone, dbi)) ? 'referral_partner' : null;
 }
 
 async function autoTextHoldReason(phone, {

@@ -40,6 +40,18 @@ it('a technician sees the jobs without buttons, and a job on its own invoice say
   expect(screen.getAllByText('Linked')).toHaveLength(2);
 });
 
+it('a prepaid pair has Unlink on each job and says how it bills; it tells the billing card of no shared invoice', async () => {
+  const prepaid = { price: null, ownInvoice: 'Annual prepay' };
+  serve(reply({ box: { stamp: 's1', jobs: [job(prepaid), job({ ...b, ...prepaid })], count: 0, total: 0, visit: { count: 2, bills: 'Prepaid' } } }));
+  const onLinkedJobs = vi.fn();
+  render(<SameDayJobs visitId="a" onLinkedJobs={onLinkedJobs} />);
+  expect(await screen.findByText('Linked, 2 jobs')).toBeInTheDocument();
+  expect(screen.getByText('Prepaid')).toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: /^Unlink / })).toHaveLength(2);
+  expect(screen.queryByText(/One invoice/)).toBeNull();
+  expect(onLinkedJobs.mock.calls.flat()).toEqual([0]);
+});
+
 it('one job that day shows no box; a refused change says so and shows the list as it is now', async () => {
   serve(reply({ box: null }));
   const { container, unmount } = render(<SameDayJobs visitId="a" />);

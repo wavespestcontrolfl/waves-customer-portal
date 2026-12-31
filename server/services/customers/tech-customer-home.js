@@ -6,6 +6,7 @@
 const db = require('../../models/db');
 const scope = require('../technician-visit-scope');
 const linkage = require('../estimate-property-linkage');
+const { customerCodeRedactor } = require('../customer-code-redactor');
 const { resolveVisitPropertyScope, sameResolvedProperty } = require('../service-report/visit-property-scope');
 
 const VISIT_COLUMNS = ['id', 'customer_id', 'technician_id', 'status', 'scheduled_date', 'property_id', 'source_estimate_id',
@@ -48,15 +49,23 @@ const HOME_FIELDS = ['id', 'label', 'is_primary', 'active', 'occupancy_type', 'r
   'reclaimed_water', 'reclaimed_water_source', 'reclaimed_water_checked_at', 'reclaimed_water_inherited'];
 
 // The customer's main home, whose address the page already shows, and another one only when the technician has a visit there.
-async function homesForTechnician(req, customerId, homes) {
-  const visits = await scope.technicianCurrentVisitFilter(req, db('scheduled_services').where({ customer_id: customerId })).select(VISIT_COLUMNS);
-  const places = await Promise.all(visits.map((visit) => resolveVisitPropertyScope(visit, db)));
+// `lock` holds every visit it was decided on, so none can be given away before the write commits.
+async function homesOnRoute(req, customerId, homes, conn = db, { lock = false } = {}) {
+  const onRoute = scope.technicianCurrentVisitFilter(req, conn('scheduled_services').where({ customer_id: customerId })).select(VISIT_COLUMNS);
+  if (lock) onRoute.forUpdate().noWait();
+  const visits = await onRoute.catch(scope.visitBusy);
+  const places = await Promise.all(visits.map((visit) => resolveVisitPropertyScope(visit, conn)));
   const visited = (home) => {
     const key = linkage.normalizedStampedStreet(home.address_line1, home.address_line2, home.city, home.zip);
     return places.some((place) => sameResolvedProperty(place.key, key));
   };
-  return homes.filter((home) => home.is_primary || visited(home))
-    .map((home) => Object.fromEntries(HOME_FIELDS.map((field) => [field, home[field]])));
+  return homes.filter((home) => home.is_primary || visited(home));
 }
 
-module.exports = { homeNoteForTechnician, writeHomeNote, homesForTechnician };
+async function homesForTechnician(req, customerId, homes) {
+  const hide = await customerCodeRedactor(db, customerId);
+  return (await homesOnRoute(req, customerId, homes))
+    .map((home) => ({ ...Object.fromEntries(HOME_FIELDS.map((field) => [field, home[field]])), label: hide(home.label) }));
+}
+
+module.exports = { homeNoteForTechnician, writeHomeNote, homesForTechnician, homesOnRoute };

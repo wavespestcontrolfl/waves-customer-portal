@@ -1,3 +1,6 @@
+// These run without a texts table: the hold for a person (sms-draft-guardrails.test.js covers it) is off here.
+process.env.AGENT_REVIEW_LLM_DRAFTS = 'false';
+
 const {
   parseShadowResponse,
   buildSystemPrompt,

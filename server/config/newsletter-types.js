@@ -78,8 +78,8 @@ const NEWSLETTER_TYPES = {
     key: 'pest-insider-monthly',
     label: 'Pest Insider (Monthly)',
     flagship: false,
-    // Twice a month: the 1st and 3rd Thursday at 7:00 AM ET. The planner
-    // (services/pest-insider/schedule.js) builds each issue the Wednesday before.
+    // Twice a month: the 1st and 3rd Thursday at 7:00 AM ET, until its
+    // planner was retired 2026-12-15.
     cadence: 'twice-monthly',
     defaultSendDay: 'Thursday',
     voiceProfile: 'waves_phase_3_local',
