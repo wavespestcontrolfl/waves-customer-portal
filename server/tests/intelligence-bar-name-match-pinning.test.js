@@ -249,7 +249,7 @@ describe('update_lead_status (leads)', () => {
 
   test('a pinned lead_id executes against exactly that lead, with the read status re-asserted in the UPDATE', async () => {
     const leads = chain({ first: LEAD_A, update: [{ id: 'lead-1' }] });
-    const activities = chain({ insert: undefined });
+    const activities = chain({ insert: [{ id: 1 }] });
     db.mockImplementation((table) => (table === 'leads' ? leads : activities));
 
     const res = await executeLeadsTool('update_lead_status', { lead_id: 'lead-1', new_status: 'lost', lost_reason: 'test' });
@@ -268,7 +268,7 @@ describe('update_lead_status (leads)', () => {
     // returned (c2), never the pre-update read (c1) — a reassignment that
     // left the status alone lands in between (codex r35 P1).
     const leads = chain({ first: { ...LEAD_A, customer_id: 'c1' }, update: [{ id: 'lead-1', customer_id: 'c2' }] });
-    const activities = chain({ insert: undefined });
+    const activities = chain({ insert: [{ id: 1 }] });
     db.mockImplementation((table) => (table === 'leads' ? leads : activities));
     settleWonFunnelRow.mockResolvedValueOnce({ reason: 'error' });
 
