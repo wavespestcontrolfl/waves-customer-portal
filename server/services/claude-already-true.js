@@ -80,7 +80,7 @@ const PROOFS = {
     },
   },
   draft_staff_document: {
-    fields: ['document', 'document_id', 'edits'],
+    fields: ['document', 'document_id', 'edits', 'version'],
     load: (requests, conn) => newestVersions(conn),
     // A card knows the document it named; a title can move to another one.
     proves: ({ document, document_id: id, edits }, versions) => {
