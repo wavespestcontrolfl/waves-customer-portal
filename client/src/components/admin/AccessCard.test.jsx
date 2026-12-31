@@ -24,9 +24,9 @@ beforeEach(() => {
     if (path === '/glasses/passes') return server.phones ? reply(200, { phones: server.phones }) : reply(404);
     if (path.startsWith('/glasses/passes/')) return reply(200, { ok: true });
     if (path === '/claude-access/keys') {
-      const { name } = JSON.parse(body);
+      const { name, cardsOnly } = JSON.parse(body);
       if (server.access.keys.some((key) => key.name === name)) return reply(409);
-      server.access = { ...server.access, keys: [...server.access.keys, { ...KEY, id: `k${server.access.keys.length + 1}`, name }] };
+      server.access = { ...server.access, keys: [...server.access.keys, { ...KEY, id: `k${server.access.keys.length + 1}`, name, cardsOnly }] };
       return reply(200, { key: 'the-secret-key', access: server.access });
     }
     if (path.endsWith('/renew')) return reply(200, { key: 'the-renewed-key', access: server.access });
@@ -55,6 +55,17 @@ it('makes a key, shows it once to copy, and forgets it when closed', async () =>
   fireEvent.click(screen.getByRole('button', { name: /close/i }));
   expect(screen.queryByDisplayValue('the-secret-key')).toBeNull();
   expect(screen.getByText('Ends Jan 27, 2027')).toBeVisible();
+});
+
+it('makes a key that can only ask, and says so on it', async () => {
+  render(<AccessCard />);
+  fireEvent.change(await screen.findByLabelText('Key name'), { target: { value: 'Answers' } });
+  fireEvent.click(screen.getByRole('switch', { name: 'Can only ask' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  expect(await screen.findByLabelText('Claude key')).toHaveValue('the-secret-key');
+  expect(server.sent).toEqual([['POST', '/claude-access/keys', { name: 'Answers', cardsOnly: true }]]);
+  fireEvent.click(screen.getByRole('button', { name: /close/i }));
+  expect(within(screen.getByRole('group', { name: 'Answers' })).getByText('Can only ask')).toBeVisible();
 });
 
 it('turns one area off and leaves the ones already off alone', async () => {

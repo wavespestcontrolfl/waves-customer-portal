@@ -14,6 +14,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const SavedAnswers = require('./saved-answers');
+const ClaudeAnswers = require('./claude-answers');
 
 const LATE_AFTER_MS = 60 * 60 * 1000; // a scheduled check starts a chat first
 const FURTHEST_MS = 180 * 86400 * 1000;
@@ -44,17 +45,18 @@ const waitsOnOwner = (now) => (q) => q.where((late) => late.whereNull('answer').
   .orWhere((said) => said.whereNotNull('answer').where('needs_you', true).whereRaw(`NOT ${HE_ANSWERED}`));
 
 /** The owner's checks: `needsYou` (late, or an answer that needs him), `waiting`, `ownerAnswered` (he said something and no chat has
- * read it yet), `answered` in the last two weeks, and the answers chats use again. */
+ * read it yet), `answered` in the last two weeks, the answers chats use again, and what became of each chat his answers started. */
 async function list(technicianId, now = new Date(), rows = MAX_ROWS, page = 0) {
-  const [needsYou, waiting, ownerAnswered, answered, savedAnswers] = await Promise.all([
+  const [needsYou, waiting, ownerAnswered, answered, savedAnswers, starts] = await Promise.all([
     open(db).where({ technician_id: technicianId }).where(waitsOnOwner(now)).orderBy('due_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     open(db).where({ technician_id: technicianId }).whereNull('answer').where('due_at', '>=', lateBefore(now)).orderBy('due_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     open(db).where({ technician_id: technicianId, needs_you: true }).whereNotNull('answer').whereRaw(HE_ANSWERED).orderBy('owner_answered_at').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     db('agent_checks').where({ technician_id: technicianId }).where('answered_at', '>=', new Date(now.getTime() - ANSWER_SHOWS_MS))
       .where((q) => q.where('needs_you', false).orWhereNotNull('done_at')).orderBy('answered_at', 'desc').orderBy('id').limit(rows).offset(page * rows).select(FIELDS),
     SavedAnswers.list(technicianId),
+    ClaudeAnswers.list(technicianId, now),
   ]);
-  return { needsYou: needsYou.map((check) => ({ ...check, can_keep: SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers };
+  return { needsYou: needsYou.map((check) => ({ ...check, can_keep: SavedAnswers.canKeep(check) })), waiting, ownerAnswered, answered, savedAnswers, starts };
 }
 
 /** Whether any check waits on the owner: the bell in Agents stays on while one does. */
@@ -85,6 +87,7 @@ async function ownerAnswers(technicianId, id, shown, words, nextTime) {
     .where((q) => q.whereRaw(`NOT ${HE_ANSWERED}`).orWhere({ owner_answer: said }))
     .update({ owner_answer: said, owner_answered_at: db.raw(`CASE WHEN ${HE_ANSWERED} THEN owner_answered_at ELSE ? END`, [new Date()]) }).returning(FIELDS);
   if (check && nextTime === true) await SavedAnswers.keep(db, technicianId, check, said);
+  if (check) void ClaudeAnswers.wake(technicianId, { kind: 'check', about_id: id, said: check.owner_answered_at.toISOString() });
   return Boolean(check);
 }
 
@@ -152,7 +155,7 @@ async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask
 /** One page of everything a chat may have to act on, with `more` while another page follows. */
 async function listForChats(actor, { page = 1 } = {}) {
   if (!Number.isInteger(page) || page < 1) return wrong('page must be 1 or more.');
-  const { savedAnswers, ...checks } = await list(actor.id, new Date(), TOOL_ROWS, page - 1);
+  const { savedAnswers, starts, ...checks } = await list(actor.id, new Date(), TOOL_ROWS, page - 1);
   // Loaded here: that file lists these tools.
   const wishes = await require('./claude-changes').wantsDifferent(actor);
   const ownerWantsDifferent = wishes.slice((page - 1) * MAX_WISHES, page * MAX_WISHES).map(({ taskId, card, asked, ...wish }) => (

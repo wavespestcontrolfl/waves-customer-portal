@@ -16,6 +16,8 @@ These cards have no "Show details". When the short words leave something out, th
 
 **Use this answer next time (the same yes):** a switch above the choices keeps the answer he taps for that topic. The next chat that asks about the topic, with that answer among its choices, gets it and he is not asked. It never shows on a question with a word about anything that is always his (money, messages, customers, visits, deletes, logins, public pages, law, safety, products), and the words are looked at again each time an answer would be used. Only a tapped answer is kept, never his own words. An answer runs out after 90 days. "Answers Claude uses" lists them with Remove.
 
+**His answer starts Claude (the same yes):** the chat it starts holds a key that the server lets only look up and ask, so nothing it reads can make it change a record. The row says "Claude is starting", "Claude is on it" or "Not picked up". Off until he sets up the start key ([how](../../claude-jobs.md#his-answer-starts-claude)).
+
 **Revisit if:** a request clears that he still wanted, or he reopens more than one in ten.
 
 How wrong taps and staff fixes teach the AI: [corrections teach the AI](2026-12-30-corrections-teach-the-ai.md).

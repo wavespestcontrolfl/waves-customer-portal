@@ -25,6 +25,9 @@ const { hideMoneyNumbers } = require('../utils/money-number-redaction');
 
 const KEY_DAYS = 30;
 const FULL = 'full';
+/** All a cards-only key gets beside the look-ups (owner "Okay, go." 2026-12-30). A list of what it may, so a new tool is never its own
+ * until someone adds it here. Nothing on it changes a business record: suggest_change makes a card, whatever "Ask me first" says. */
+const CARDS_ONLY_TOOLS = Object.freeze(['find_changes', 'suggest_change', 'list_checks', 'answer_check', 'start_answer']);
 
 const switches = (list, off = []) => list.map(({ id, label }) => ({ id, label, on: !off.includes(id) }));
 
@@ -33,7 +36,7 @@ function shown(row, keys) {
     on: row ? row.is_on : true,
     changes: row ? row.changes_on : true,
     asksFirst: row ? row.asks_first : true,
-    keys: keys.map((key) => ({ id: key.id, name: key.name, endsAt: key.key_expires_at, lastUsedAt: key.last_used_at })),
+    keys: keys.map((key) => ({ id: key.id, name: key.name, cardsOnly: key.cards_only, endsAt: key.key_expires_at, lastUsedAt: key.last_used_at })),
     areas: switches(AREAS, row?.areas_off),
     connections: switches(CONNECTIONS, row?.connections_off),
   };
@@ -61,10 +64,10 @@ async function handOver(tech, staffToken, keyId) {
 }
 
 /** Another key, or null when the name is taken. The others keep working. */
-async function makeKey(tech, staffToken, name) {
+async function makeKey(tech, staffToken, name, cardsOnly = false) {
   const fresh = freshKey();
   await db('claude_access').insert({ technician_id: tech.id }).onConflict('technician_id').ignore();
-  const made = await db('claude_access_keys').insert({ technician_id: tech.id, name, ...fresh }).onConflict(db.raw('(technician_id, lower(name))')).ignore().returning('id');
+  const made = await db('claude_access_keys').insert({ technician_id: tech.id, name, cards_only: cardsOnly, ...fresh }).onConflict(db.raw('(technician_id, lower(name))')).ignore().returning('id');
   return made.length ? handOver(tech, staffToken, fresh.key_id) : null;
 }
 
@@ -106,9 +109,9 @@ async function deleteKey(technicianId, id) {
 async function holderOf(decoded, tech) {
   if (!mcpKeyEligible(tech, decoded.tokenVersion) || sessionMfaBlock(decoded, tech)) return null;
   const row = await db('claude_access').where({ technician_id: tech.id, is_on: true }).first();
-  const used = row && await db('claude_access_keys').where({ technician_id: tech.id, key_id: decoded.jti })
-    .where('key_expires_at', '>', db.fn.now()).update({ last_used_at: db.fn.now() });
-  return used ? { id: tech.id, tech, full: true, areasOff: [...row.areas_off, ...row.connections_off], canChange: row.changes_on && gateEnvValue('GATE_IB_PLATFORM'), asksFirst: row.asks_first !== false, authorization: () => barAuthorization({ tech, sid: decoded.jti, mfa: decoded.mfa === true }) } : null;
+  const [used] = !row ? [] : await db('claude_access_keys').where({ technician_id: tech.id, key_id: decoded.jti })
+    .where('key_expires_at', '>', db.fn.now()).update({ last_used_at: db.fn.now() }).returning('cards_only');
+  return used ? { id: tech.id, tech, full: true, areasOff: [...row.areas_off, ...row.connections_off], canChange: row.changes_on && gateEnvValue('GATE_IB_PLATFORM'), asksFirst: used.cards_only || row.asks_first !== false, only: used.cards_only ? CARDS_ONLY_TOOLS : null, authorization: () => barAuthorization({ tech, sid: decoded.jti, mfa: decoded.mfa === true }) } : null;
 }
 
 /** What Claude may see of an answer: everything but passwords, keys, signed links, card, bank and Social Security numbers. */
@@ -116,4 +119,4 @@ const clean = (result) => hideMoneyNumbers(redactSecrets(JSON.parse(JSON.stringi
 
 const isFullKey = (decoded) => decoded?.access === FULL;
 
-module.exports = { KEY_DAYS, read, makeKey, renewKey, save, deleteKey, holderOf, isFullKey, clean };
+module.exports = { KEY_DAYS, CARDS_ONLY_TOOLS, read, makeKey, renewKey, save, deleteKey, holderOf, isFullKey, clean };

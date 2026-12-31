@@ -2,8 +2,8 @@
 
 /**
  * /api/admin/claude-access — the Claude row of Settings > Access (services/claude-access.js). The owner's login only.
- *   GET    /                 { on, changes, asksFirst, keys: [{ id, name, endsAt, lastUsedAt }], areas: [{ id, label, on }], connections: [{ id, label, on }] }
- *   POST   /keys             { name } -> { key, access }: one more key. The key is never sent again. 409 when the name is taken.
+ *   GET    /                 { on, changes, asksFirst, keys: [{ id, name, cardsOnly, endsAt, lastUsedAt }], areas: [{ id, label, on }], connections: [{ id, label, on }] }
+ *   POST   /keys             { name, cardsOnly? } -> { key, access }: one more key. cardsOnly: it looks things up and asks, and can never change anything. The key is never sent again. 409 when the name is taken.
  *   POST   /keys/:id/renew   { key, access }: a new key under that name; only the one it replaces stops
  *   DELETE /keys/:id         that key stops for good -> the same as GET
  *   PUT    /                 { on?, changes?, asksFirst?, areasOff?, connectionsOff? } -> the same as GET
@@ -34,9 +34,10 @@ router.post('/keys', async (req, res, next) => {
   try {
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     if (!name || name.length > 40 || /\p{Cc}/u.test(name)) return res.status(400).json({ error: 'name must be 1 to 40 plain characters' });
-    const made = await ClaudeAccess.makeKey(req.technician, req.staffToken, name);
+    const cardsOnly = req.body.cardsOnly === true;
+    const made = await ClaudeAccess.makeKey(req.technician, req.staffToken, name, cardsOnly);
     if (!made) return res.status(409).json({ error: 'a key with that name exists' });
-    await audit(req, 'claude_access.key_made', { name });
+    await audit(req, 'claude_access.key_made', { name, cards_only: cardsOnly });
     return res.json(made);
   } catch (err) { return next(err); }
 });

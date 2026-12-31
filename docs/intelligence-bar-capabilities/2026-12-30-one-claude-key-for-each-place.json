@@ -13,7 +13,7 @@
       "resolution": "literal_or_template"
     },
     "status": "reviewed_unmapped",
-    "reviewedFingerprint": "SAPBX-ThcC19OLxoaOouPcbYkEQt2fCZv3Jj-bPRkvA",
+    "reviewedFingerprint": "WP8gTynQGhrzWPqMASk1cUZAsxZSZ5w58fwIrywigO8",
     "evidence": [
       "client/src/components/admin/AccessCard.test.jsx",
       "server/tests/claude-access-postgres.test.js"

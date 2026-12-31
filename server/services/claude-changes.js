@@ -22,6 +22,7 @@ const ApprovalsBell = require('./intelligence-bar/approvals-bell');
 const { alreadyTrue, clearAlreadyTrue } = require('./claude-already-true');
 const ClaudeDone = require('./claude-done');
 const ClaudeJobs = require('./claude-jobs');
+const ClaudeAnswers = require('./claude-answers');
 const SuggestedFixes = require('./ai-incidents/suggested-fixes');
 const db = require('../models/db');
 const logger = require('./logger');
@@ -159,7 +160,8 @@ async function askFor(actor, asked, wish) {
   const evidence = (await alreadyTrue([{ id: 'asked', tool: asked.change, input: asked.input }])).get('asked');
   if (evidence) return { already_true: true, evidence, next: 'The records already show this, so the owner was not asked. Tell him if he asked for it.' };
   // He said something about this one, so he sees what comes of it.
-  const made = wish ? null : await withoutAsking(actor, asked);
+  // A chat his answer started makes cards and nothing else.
+  const made = wish || actor.only ? null : await withoutAsking(actor, asked);
   if (made?.changed === true) {
     // The change is made: an older request for it that cannot be cleared now leaves at the next look at the list.
     await clearAlreadyTrue(actor.id).then((left) => left && ApprovalsBell.settle(actor.id))
@@ -245,6 +247,6 @@ const MAKE = [
   ...ScreenChanges.TOOLS,
 ];
 
-const toolsFor = (actor) => [...FIND, ...(actor.asksFirst ? ASK : MAKE), ...AgentChecks.TOOLS, ...SuggestedFixes.TOOLS, ...ClaudeJobs.TOOLS];
+const toolsFor = (actor) => [...FIND, ...(actor.asksFirst ? ASK : MAKE), ...AgentChecks.TOOLS, ...SuggestedFixes.TOOLS, ...ClaudeJobs.TOOLS, ...(actor.only ? ClaudeAnswers.TOOLS : [])];
 
 module.exports = { toolsFor, canAsk, suggestChange, wantsDifferent };
