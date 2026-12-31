@@ -163,6 +163,10 @@ suite('a change Claude asks for', () => {
     await require('../services/intelligence-bar/tasks').purgeExpiredTasks();
     const [old, ...rest] = await waiting();
     expect(rest).toEqual([]);
+    // The one decided just now stays as long as Finished shows it, then goes.
+    expect(await db('ib_tasks').where({ actor_id: owner })).toHaveLength(2);
+    await db('ib_pending_actions').where({ requested_by: owner }).whereNot({ status: 'pending' }).update({ updated_at: new Date(Date.now() - 15 * 86400 * 1000) });
+    await require('../services/intelligence-bar/tasks').purgeExpiredTasks();
     expect(await db('ib_tasks').where({ actor_id: owner })).toHaveLength(1);
     const late = await send('POST', `${IB}/show-again`, staff(), { pending_action_id: old.id });
     expect((await confirm(late.body.pendingAction)).body).toMatchObject({ success: true });
