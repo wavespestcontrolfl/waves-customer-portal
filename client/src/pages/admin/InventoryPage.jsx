@@ -2458,9 +2458,6 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
   );
 }
 function AutoReorderFields({ product, vendors, unit, form, change }) {
-  const navigate = useNavigate();
-  const picked = vendors.find((v) => String(v.id) === String(form.autoReorderVendorId));
-  const isStickerMule = Number(picked?.code) === 25 || /sticker\s*mule/i.test(String(picked?.name || ""));
   // Turning reorder on with no vendor picked starts on the best-price vendor still in use.
   const toggle = (on) => {
     const best = product.vendorPricing.find((vp) => vp.isBest && vendors.some((v) => v.active && v.id === vp.vendorId));
@@ -2479,7 +2476,6 @@ function AutoReorderFields({ product, vendors, unit, form, change }) {
           <Field label={`Reorder amount${unit}`}>
             <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form.reorderQuantity} onChange={(e) => change({ reorderQuantity: e.target.value })} />
           </Field>
-          {isStickerMule && <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>Open Sticker Mule limits</Button>}
         </>
       )}
     </DetailSection>

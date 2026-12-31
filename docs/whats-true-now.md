@@ -96,7 +96,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | Knowledge base copies of live data and the lawn wiki writer are retired. | 2026-11-29 | PR #8996 |
 | Hermes is not in use. Its doors into the portal are removed. The files in `docs/hermes/` are history, apart from the uptime check. | 2026-12-28 | PR #11696 |
 | Model choices live in `server/config/models.js`. | 2026-12-28 | `docs/design/decisions/2026-12-28-every-model-moves-to-its-newest-version.md` |
-| The automatic Friday SiteOne order is retired and never bought anything. Orders now start on the Order screen. `GATE_FULL_AUTO_INVENTORY` being on does not mean it runs. | 2026-12-22 | PR #10240, `server/services/scheduler.js` |
+| Retired: the Friday SiteOne order and Sticker Mule ordering (neither ever bought anything), and the paid nightly look-up of old homes. Order on the Order screen. `GATE_FULL_AUTO_INVENTORY` on does not mean it runs. | 2026-12-30 | PR #10240, `docs/gates-and-env.md` |
 
 ## How we work
 

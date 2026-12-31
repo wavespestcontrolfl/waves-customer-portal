@@ -3339,7 +3339,7 @@ const gates = {
 
   // Vendor order dispatch (runs right after the 6:10 ET reorder sweep): an
   // open auto_reorder request whose vendor has an adapter is ORDERED —
-  // Sticker Mule reorder API, SiteOne browser bot — under the env spend caps
+  // SiteOne browser bot — under the env spend caps
   // (AUTO_ORDER_MAX_PER_ORDER_CENTS + AUTO_ORDER_MAX_MONTHLY_CENTS, both
   // required; a cart order's are AUTO_ORDER_MAX_PER_ORDER_CENTS +
   // AUTO_ORDER_MAX_WEEKLY_CENTS). Master gate AND the per-vendor gate must be true; all three
@@ -3347,7 +3347,6 @@ const gates = {
   // placed order: ops/agents/auto-order-revoke.js. Off → the sweep bells
   // "order manually" exactly as before.
   autoOrder: gateEnvValue('GATE_AUTO_ORDER'),
-  autoOrderStickerMule: gateEnvValue('GATE_AUTO_ORDER_STICKERMULE'),
   autoOrderSiteOne: gateEnvValue('GATE_AUTO_ORDER_SITEONE'),
 
   // Auto property-lookup on call-pipeline property creation — each NEWLY
@@ -3357,14 +3356,6 @@ const gates = {
   // the run returns {skipped:'gated'} (CALL-time gateEnvValue, same
   // contract as visionDelta). Kill switch: unset.
   callPropertyLookup: gateEnvValue('GATE_CALL_PROPERTY_LOOKUP'),
-
-  // Nightly property-enrichment backfill — up to PROPERTY_BACKFILL_BATCH
-  // (default 20) existing NULL customer_properties rows of real customers
-  // get the same lookup + fill-only patch per night (~1,000 rows are NULL
-  // today, so ~2 months at the default cap). Independent of the per-call
-  // gate above so the two lanes flip separately. Real nightly LLM spend —
-  // explicit opt-in in EVERY environment. Kill switch: unset.
-  propertyEnrichBackfill: gateEnvValue('GATE_PROPERTY_ENRICH_BACKFILL'),
 
   // Free public-record facts for every customer's home, however it was added
   // (services/property-county-facts.js): an hourly pass of 40 homes, no paid

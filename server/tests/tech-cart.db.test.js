@@ -250,7 +250,7 @@ const SKIP = !process.env.DATABASE_URL;
         if (!verdict.ok) throw Object.assign(new Error(verdict.message), { refuse: verdict.reason, clicked: false });
         return { externalOrderNumber: 'TEST-1', amountCents: totalCents, evidence: {} };
       });
-      const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } };
+      const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, place } };
       const [result] = await dispatchCartOrders({ conn: mockTrx, registry: adapters, env: using, notify, onlyAdapters: ['siteone'], ...(now ? { clock: () => now } : {}) });
       return { id, place, notify, result, ledger: await mockTrx('vendor_orders').where({ restock_request_id: id }).first() };
     };
@@ -265,17 +265,16 @@ const SKIP = !process.env.DATABASE_URL;
       expect(await spentBy(tech)).toBe(21400);
     });
 
-    test('a store whose total only comes from a past order never gets a cart line', async () => {
+    test('a store that does not check its own total at checkout never gets a cart line', async () => {
       const { _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
       const siteOne = (await mockTrx('vendors').select('id', 'name', 'code')).find((vendor) => adapterKeyFor(vendor) === 'siteone');
       mockStores.add(siteOne.id);
       const id = await put(100, { store: siteOne.id });
       await bought(id, 10700);
       const place = jest.fn();
-      const adapters = { siteone: { key: 'siteone', configured: () => true, bindingQuote: jest.fn(), place } };
+      const adapters = { siteone: { key: 'siteone', configured: () => true, place } };
       expect(await dispatchCartOrders({ conn: mockTrx, registry: adapters, env, onlyAdapters: ['siteone'] })).toMatchObject([{ status: 'returned', reason: 'vendor_gated' }]);
       expect(place).not.toHaveBeenCalled();
-      expect(adapters.siteone.bindingQuote).not.toHaveBeenCalled();
       expect(await mockTrx('vendor_orders').where({ restock_request_id: id })).toEqual([]);
     });
 

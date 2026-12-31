@@ -51,7 +51,7 @@ const SKIP = !process.env.DATABASE_URL;
   });
   const run = (place) => dispatchCartOrders({
     conn: mockTrx, env: GATES, notify: async () => ({ id: randomUUID() }), onlyAdapters: ['siteone'],
-    registry: { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } },
+    registry: { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, place } },
   });
   const settled = async (totalCents) => { await answerQuotes(mockTrx, totalCents, { env: GATES }); await settleTechBuys(); };
   const backInCart = async (id, why) => {

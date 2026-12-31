@@ -273,7 +273,6 @@
   {"endpoint":"/admin/inventory/:productId/movements","blocked":["/admin/inventory/item-finds/:id","/admin/inventory/price-history/:productId"],"query":["limit"]},
   {"endpoint":"/admin/inventory/aliases","blocked":[],"query":[]},
   {"endpoint":"/admin/inventory/approvals","blocked":[],"query":["limit","page","status"]},
-  {"endpoint":"/admin/inventory/auto-order-policy","blocked":[],"query":[]},
   {"endpoint":"/admin/inventory/item-finds/:id","blocked":["/admin/inventory/:id/label-rate-review","/admin/inventory/:id/label-review","/admin/inventory/:productId/movements"],"query":[]},
   {"endpoint":"/admin/inventory/label-pipeline","blocked":[],"query":[]},
   {"endpoint":"/admin/inventory/lawn-outline-facts","blocked":[],"query":[]},

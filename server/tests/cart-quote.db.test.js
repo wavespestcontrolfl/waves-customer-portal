@@ -36,7 +36,7 @@ const SKIP = !process.env.DATABASE_URL;
   const two = async () => { const ids = [await put('A-1', 60), await put('B-2', 80)]; await techCart.orderOfficeCart({ requestIds: ids, shownCents: 14000 }); return ids; };
   const shown = async () => { const { lines } = await buildOrderCart(); return (await techCart.readOfficeOrders({ lines })).quotes[siteOne.id] || null; };
   const buy = async (id, totalCents, over = {}) => techCart.buyQuote({ quoteId: (await quoteOf(id)).id, totalCents, adminId: admin, ...over });
-  const fails = (props) => ({ packagedQuantity: true, quoteOrder: jest.fn(async () => { throw Object.assign(new Error('stopped'), props); }) });
+  const fails = (props) => ({ quoteOrder: jest.fn(async () => { throw Object.assign(new Error('stopped'), props); }) });
 
   beforeAll(async () => { conn = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } }); });
   beforeEach(async () => {
@@ -92,7 +92,7 @@ const SKIP = !process.env.DATABASE_URL;
     const ids = await two();
     await put('C-3', 10);
     expect(await shown()).toBeNull();
-    const slow = { packagedQuantity: true, quoteOrder: async () => { await techCart.orderOfficeCart({ requestIds: ids, shownCents: 14000 }); return { totalCents: 15120 }; } };
+    const slow = { quoteOrder: async () => { await techCart.orderOfficeCart({ requestIds: ids, shownCents: 14000 }); return { totalCents: 15120 }; } };
     await answerQuotes(mockTrx, 0, { adapter: slow });
     expect(await quoteOf(ids[0])).toMatchObject({ state: 'asked' }); // tapped again meanwhile: the late answer is not its price
   });
@@ -106,7 +106,7 @@ const SKIP = !process.env.DATABASE_URL;
 
   test('a product the branch is short of is named before Buy, and can still be bought', async () => {
     const ids = await two();
-    const adapter = { packagedQuantity: true, quoteOrder: async () => ({ totalCents: 15120, inStock: 1, short: ['B-2'] }) };
+    const adapter = { quoteOrder: async () => ({ totalCents: 15120, inStock: 1, short: ['B-2'] }) };
     await answerQuotes(mockTrx, 0, { adapter });
     expect(await shown()).toMatchObject({ state: 'ready', inStock: 1, short: ['Synthetic B-2'] });
     expect(await buy(ids[0], 15120)).toEqual({ state: 'approved' });
@@ -149,7 +149,7 @@ const SKIP = !process.env.DATABASE_URL;
 
   test('a price check that left something in the store cart gives no Buy: the order would find it there', async () => {
     const ids = await two();
-    await answerQuotes(mockTrx, 0, { adapter: { packagedQuantity: true, quoteOrder: async () => ({ totalCents: 15120, evidence: { cart_left_for_owner: true } }) } });
+    await answerQuotes(mockTrx, 0, { adapter: { quoteOrder: async () => ({ totalCents: 15120, evidence: { cart_left_for_owner: true } }) } });
     expect(await shown()).toMatchObject({ state: 'stopped', why: 'Empty the store cart first' });
     await expect(buy(ids[0], 15120)).rejects.toMatchObject({ code: 'quote_changed' });
   });
