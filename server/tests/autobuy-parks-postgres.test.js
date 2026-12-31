@@ -23,7 +23,7 @@ jest.mock('../services/audit-log', () => ({ auditVendorOrder: jest.fn(async () =
 const TABLES = ['products_catalog', 'product_restock_requests', 'vendor_orders', 'vendors', 'vendor_pricing', 'notifications', 'scheduled_services', 'customers', 'product_inventory_movements'];
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date();
-const ENV = { GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_STICKERMULE: 'true', AUTO_ORDER_MAX_PER_ORDER_CENTS: '50000', AUTO_ORDER_MAX_MONTHLY_CENTS: '100000' };
+const ENV = { GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', AUTO_ORDER_MAX_PER_ORDER_CENTS: '50000', AUTO_ORDER_MAX_MONTHLY_CENTS: '100000' };
 
 jest.setTimeout(60000);
 (SKIP ? describe.skip : describe)('pre-click parks, Mark Ordered and the open-request alert (PostgreSQL)', () => {
@@ -42,7 +42,7 @@ jest.setTimeout(60000);
     inventory = require('../services/inventory-operations');
   });
   beforeEach(async () => {
-    [vendor] = await mockConn('vendors').insert({ name: 'Sticker Mule', code: 25, active: true }).returning('*');
+    [vendor] = await mockConn('vendors').insert({ name: 'SiteOne', code: 1, active: true }).returning('*');
   });
   afterEach(async () => {
     for (const table of TABLES) await mockConn.raw('TRUNCATE TABLE ??.??', [schema, table]);
@@ -71,7 +71,7 @@ jest.setTimeout(60000);
       const at = new Date(NOW.getTime() - DAY);
       const v = 'v1';
       [row] = await mockConn('vendor_orders').insert({
-        restock_request_id: request.id, adapter: 'stickermule', vendor_id: vendor.id, status: ledger.status || 'needs_review', error: `${ledger.reason || 'over_monthly_cap'}: parked`,
+        restock_request_id: request.id, adapter: 'siteone', vendor_id: vendor.id, status: ledger.status || 'needs_review', error: `${ledger.reason || 'over_monthly_cap'}: parked`,
         amount_cents: ledger.amount ?? null, placed_at: ledger.placedAt || null, created_at: at, updated_at: at,
         evidence: JSON.stringify({ bell: { title: 'Auto-order needs review: x', body: 'parked', v }, bellAt: at.toISOString(), ...(ledger.evidence || {}) }),
       }).returning('*');
@@ -83,20 +83,24 @@ jest.setTimeout(60000);
     return { product, request, row, note };
   }
   const dispatchable = async () => (await dispatch.findDispatchable(mockConn)).map((r) => r.id);
-  const adapter = (place) => ({ key: 'stickermule', preSubmitTotal: 'vendor', bindingQuote: jest.fn(async () => ({ cents: 31400, source: 'order SM-0' })), place: jest.fn(place || (async () => ({ externalOrderNumber: 'SM-1', amountCents: 31400, response: { ok: 1 }, evidence: {} }))) });
-  const run = (request, a, extra = {}) => dispatch.dispatchRestockOrder(request.id, { conn: mockConn, adapters: { stickermule: a, siteone: {} }, now: NOW, env: ENV, ...extra });
+  // Reads its total at checkout and asks the cap check (beforeSubmit) before the click, like the real adapters.
+  const adapter = (place = async () => ({ externalOrderNumber: 'SM-1', amountCents: 31400, response: { ok: 1 }, evidence: {} })) => ({
+    key: 'siteone',
+    place: jest.fn(async (args) => { expect(await args.beforeSubmit(31400)).toEqual({ ok: true }); return place(args); }),
+  });
+  const run = (request, a, extra = {}) => dispatch.dispatchRestockOrder(request.id, { conn: mockConn, adapters: { siteone: a }, now: NOW, env: ENV, ...extra });
   const refusal = (promise) => promise.then(() => { throw new Error('expected a refusal'); }, (e) => e);
   const notes = () => mockConn('notifications').orderBy('created_at');
 
   describe('a park before the buy click', () => {
     test('the alert says the robot stopped, and to buy it and press Mark Ordered or press Cancel; a park after the click still says do not re-order', async () => {
       const pre = await fixture();
-      await run(pre.request, adapter(async () => { throw Object.assign(new Error('Sticker Mule item is not on the account.'), { refuse: 'item_not_found' }); }));
+      await run(pre.request, adapter(async () => { throw Object.assign(new Error('SiteOne item is not on the account.'), { refuse: 'item_not_found' }); }));
       const post = await fixture();
       await run(post.request, adapter(async () => { throw Object.assign(new Error('unknown outcome'), { ambiguous: true }); }));
       const all = await notes();
       const preAlert = all.find((n) => n.detail.includes('The robot stopped before buying'));
-      expect(preAlert.detail).toContain('The robot stopped before buying: Sticker Mule item is not on the account. Buy it yourself and press Mark Ordered, or press Cancel and the next morning check opens a fresh request.');
+      expect(preAlert.detail).toContain('The robot stopped before buying: SiteOne item is not on the account. Buy it yourself and press Mark Ordered, or press Cancel and the next morning check opens a fresh request.');
       expect(preAlert.title).toMatch(/auto-order stopped/);
       const postAlert = all.find((n) => n.detail.includes('Do NOT re-order'));
       expect(postAlert.detail).not.toContain('Mark Ordered');
@@ -124,7 +128,7 @@ jest.setTimeout(60000);
     test('nothing retries by itself: only a request with no ledger row or a dry-run park is dispatchable, however old the park', async () => {
       const fresh = await fixture();
       const dry = await fixture({ ledger: { reason: 'dry_run' } });
-      for (const reason of ['over_monthly_cap', 'over_per_order_cap', 'sku_not_found', 'item_not_found', 'price_jump', 'no_price', 'no_binding_total']) {
+      for (const reason of ['over_monthly_cap', 'over_per_order_cap', 'sku_not_found', 'item_not_found', 'price_jump', 'no_price']) {
         await fixture({ ledger: { reason } });
       }
       await fixture({ ledger: { reason: 'adapter_error', status: 'failed' } });
@@ -296,7 +300,7 @@ jest.setTimeout(60000);
       expect(rows.map((r) => r.metadata.dedupeKey).sort()).toEqual([`restock-open:${open.request.id}`, `restock-open:${ordered.request.id}`].sort());
       const row = rows.find((r) => r.metadata.dedupeKey.endsWith(open.request.id));
       expect(row.title).toMatch(/restock, open 9 days/);
-      expect(row.body).toMatch(/^Open since [A-Z][a-z]{2} \d{1,2}; no order recorded, check the Sticker Mule account\.$/);
+      expect(row.body).toMatch(/^Open since [A-Z][a-z]{2} \d{1,2}; no order recorded, check the SiteOne account\.$/);
       expect(rows.find((r) => r.metadata.dedupeKey.endsWith(ordered.request.id)).body).toMatch(/marked ordered, nothing received/);
     });
 
@@ -306,7 +310,7 @@ jest.setTimeout(60000);
       await sync(NOW);
       for (const { request } of [unknown, plain]) {
         const row = (await alerts()).find((r) => r.metadata.dedupeKey.endsWith(request.id));
-        expect(row.body).toContain('no order recorded, check the Sticker Mule account');
+        expect(row.body).toContain('no order recorded, check the SiteOne account');
         expect(row.body).not.toMatch(/nothing ordered/i);
       }
     });

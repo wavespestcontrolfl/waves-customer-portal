@@ -72,4 +72,3 @@ Set his "Ramp extra minutes" on the Team row (added to each stop while he is new
 - `GATE_TECH_PRICE_CHANGES`: off until the owner turns it on. A technician then changes a visit's price, or adds an item or discount at checkout, with a reason, and the admins are told each time.
 - `GATE_TECH_BILLING`: off until the owner turns it on and ticks "Can handle billing".
 - `GATE_TECH_TRUCK_PHOTO_CHECK`: paid AI vision spend.
-- **Keep off (retired under Offer Letter v11/v12):** `GATE_TECH_REWARDS_MONTHLY_BONUS` and `GATE_TECH_REWARDS_STAY_BONUS`.

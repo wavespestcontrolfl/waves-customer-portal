@@ -121,7 +121,6 @@
     "server/services/pricing-engine/service-duration.js": 1,
     "server/services/procurement/adapters/siteone-cdp.js": 1,
     "server/services/procurement/adapters/siteone.js": 1,
-    "server/services/procurement/adapters/stickermule.js": 1,
     "server/services/procurement/order-dispatch.js": 1,
     "server/services/project-report-hold.js": 1,
     "server/services/property-sizing-sync.js": 1,

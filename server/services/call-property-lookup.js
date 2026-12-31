@@ -564,24 +564,17 @@ const SQL_PRIMARY_NUMBER_RE = '^\\s*[0-9]+[a-z]?([-/][a-z0-9_]+)?\\s+\\S';
 const SQL_LEADING_UNIT_RE = '^\\s*(unit|apt|apartment|ste|suite|#)\\s*#?\\s*[a-z0-9_-]+\\s*(,\\s*|\\s+at\\s+|\\s+)';
 
 /**
- * Backfill candidates: active property rows of REAL customers
- * (active_customer/won/at_risk — leads' addresses churn and their lookups
- * run through the quote flow anyway) that are missing enrichment and carry
- * a geocodable-enough address (street + zip). Priority: rows with an
- * upcoming visit first, then rows with a linked estimate, then newest —
- * the row most likely to price something soon gets enriched first.
- * Paged (offset) so the sweep can walk past cooled-down rows — a fixed
- * overfetch let a head of perpetually-unresolvable rows starve the
- * backlog forever.
- * callRecovery fences the CALL-TIME RECOVERY mode (backfill gate off) to
- * rows the call-time lane was already authorized to buy lookups for:
- * PROVENANCE (cp.source = 'call_pipeline' — a creation-date window alone
+ * Recovery candidates: active property rows the call lane already bought a
+ * lookup for but a crash or deploy may have dropped. They are missing
+ * enrichment and carry a geocodable-enough address (street + zip). Priority:
+ * rows with an upcoming visit first, then rows with a linked estimate, then
+ * newest. Paged (offset) so the sweep can walk past cooled-down rows.
+ * Fenced BOTH ways: PROVENANCE (cp.source, a creation-date window alone
  * would sweep admin/import/self-book rows into paid lookups) AND a recent
- * creation window (so recovery re-buys only what a recent crash could
- * have dropped, not months of call history). The pre-existing backlog
- * stays behind the backfill gate.
+ * creation window (so recovery re-buys only what a recent crash could have
+ * dropped, not months of call history).
  */
-async function fetchBackfillCandidates(limit, offset = 0, { callRecovery } = {}) {
+async function fetchBackfillCandidates(limit, offset = 0) {
   const { etDateString } = require('../utils/datetime-et');
   const todayEt = etDateString(new Date());
   // Canonical live-customer predicate (customer-stages.whereLiveCustomer,
@@ -589,18 +582,22 @@ async function fetchBackfillCandidates(limit, offset = 0, { callRecovery } = {})
   // and a retained address of a deleted account must never reach paid
   // external lookup providers.
   const { CUSTOMER_STAGES } = require('./customer-stages');
-  // Recovery mode also covers call-created PROSPECTS: the call lane and
+  // Recovery also covers call-created PROSPECTS: the call lane and
   // the clarify unit reply persist them as new_lead and were already
   // authorized to buy their lookups at insert time, so a crash before the
-  // in-memory enqueue must not strand them (codex r3 P2 on #3788). The
-  // backfill lane keeps the live-customer predicate.
-  const stages = callRecovery ? [...CUSTOMER_STAGES, 'new_lead'] : CUSTOMER_STAGES;
-  const q = db('customer_properties as cp')
+  // in-memory enqueue must not strand them (codex r3 P2 on #3788).
+  return db('customer_properties as cp')
     .join('customers as c', 'c.id', 'cp.customer_id')
-    .whereIn('c.pipeline_stage', stages)
+    .whereIn('c.pipeline_stage', [...CUSTOMER_STAGES, 'new_lead'])
     .where('c.active', true)
     .whereNull('c.deleted_at')
     .where('cp.active', true)
+    // Both automated call-side sources: the pipeline's own inserts and the
+    // clarify unit reply's (its only enqueue is in-memory after commit, so
+    // a crash in that window would otherwise strand the row unenriched,
+    // codex r1 P2 on #3788).
+    .whereIn('cp.source', ['call_pipeline', 'clarify_unit_reply'])
+    .whereRaw(`cp.created_at > NOW() - INTERVAL '${CALL_TIME_RECOVERY_WINDOW_DAYS} days'`)
     // Only rows THIS writer can repair: the coordinate pair fills
     // atomically (both null), so a lone-coordinate row with a type is not
     // a candidate — it would consume a batch slot every night unrepaired.
@@ -648,15 +645,6 @@ async function fetchBackfillCandidates(limit, offset = 0, { callRecovery } = {})
     ])
     .limit(limit)
     .offset(offset);
-  if (callRecovery) {
-    // Both automated call-side sources: the pipeline's own inserts and the
-    // clarify unit reply's (its only enqueue is in-memory after commit, so
-    // a crash in that window would otherwise strand the row unenriched
-    // whenever the backfill gate is off — codex r1 P2 on #3788).
-    q.whereIn('cp.source', ['call_pipeline', 'clarify_unit_reply'])
-      .whereRaw(`cp.created_at > NOW() - INTERVAL '${CALL_TIME_RECOVERY_WINDOW_DAYS} days'`);
-  }
-  return q;
 }
 
 // Attempt outcomes that mean "retrying soon re-buys the same nothing":
@@ -756,10 +744,9 @@ async function recentLookupVerdict(row, { stalePendingCools = false } = {}) {
 }
 
 /**
- * Nightly backfill sweep (scheduler): enrich up to PROPERTY_BACKFILL_BATCH
- * existing NULL rows per night. Own gate (GATE_PROPERTY_ENRICH_BACKFILL —
- * checked here, single source of truth) so the per-call lane and the
- * backfill can flip independently; each row is real lookup spend, so the
+ * Nightly recovery sweep (scheduler): retry up to PROPERTY_BACKFILL_BATCH
+ * call-created rows whose lookup was lost. Runs under the call lane's own
+ * gate (GATE_CALL_PROPERTY_LOOKUP). Each row is real lookup spend, so the
  * batch cap is the budget. Serial by design: the lookup fan-out is heavy
  * enough without concurrency, and a nightly batch has no latency budget.
  */
@@ -1072,38 +1059,25 @@ async function reconcileCustomerMirrors() {
   return filled;
 }
 
-// Call-time crash recovery window: with ONLY the call-time gate on, a
-// deploy or crash mid-lookup loses the in-memory retry ladder (unref'd
-// timers, no durable work record), and the committed property would stay
-// unenriched forever — the nightly sweep is the only durable retry. It
-// therefore still runs in that configuration, fenced to CALL-PROVENANCE
-// rows (cp.source = 'call_pipeline'; the call pipeline stamps it on every
-// row it creates, including the ensured primary) CREATED inside this
-// window: those are exactly the rows the call-time lane was already
-// authorized to spend a lookup on, so recovery re-buys at most what a
-// crash dropped and everything else — admin/import/self-book rows and the
-// pre-existing backlog — stays behind the backfill gate. The window is
-// wide enough to straddle a weekend outage, with the 14-day attempt
-// cooldown shielding anything already attempted.
+// Call-time crash recovery window: a deploy or crash mid-lookup loses the
+// in-memory retry ladder (unref'd timers, no durable work record), and the
+// committed property would stay unenriched forever, so the nightly sweep is
+// the only durable retry. It takes only CALL-PROVENANCE rows CREATED inside
+// this window: exactly the rows the call-time lane was already authorized
+// to spend a lookup on. Everything else (admin/import/self-book rows, older
+// rows) is never bought here: the paid nightly fill-in of the whole backlog
+// was retired (owner 2026-12-30). The window is wide enough to straddle a
+// weekend outage, with the 14-day attempt cooldown shielding anything
+// already attempted.
 const CALL_TIME_RECOVERY_WINDOW_DAYS = 7;
 
 async function sweepUnenrichedProperties({ limit, stalePendingCools = false } = {}) {
-  const backfillOn = gateEnvValue('GATE_PROPERTY_ENRICH_BACKFILL');
-  const callTimeOn = gateEnvValue('GATE_CALL_PROPERTY_LOOKUP');
-  // Reconciliation heals the CALL-TIME lane's enrich↔booking race, so it
-  // runs whenever EITHER lane is live: with only the call-time gate on,
-  // a backfill-gated reconciliation would never repair those visits. It
-  // is free (no lookup spend), so gating it on the paid sweep's budget
-  // gate was never the point.
-  const reconcileOn = backfillOn || callTimeOn;
-  const visitCoordsReconciled = reconcileOn ? await reconcileVisitCoordinates() : 0;
-  const customerMirrorsReconciled = reconcileOn ? await reconcileCustomerMirrors() : 0;
-  if (!backfillOn && !callTimeOn) return { skipped: 'gated', visitCoordsReconciled, customerMirrorsReconciled };
-  // Backfill off + call-time on = RECOVERY mode: same loop, same budget
-  // cap, candidates fenced to call-provenance rows in the recovery window
-  // (see constant above).
-  const recoveryOnly = !backfillOn;
-  const candidateOpts = recoveryOnly ? { callRecovery: true } : {};
+  if (!gateEnvValue('GATE_CALL_PROPERTY_LOOKUP')) {
+    return { skipped: 'gated', visitCoordsReconciled: 0, customerMirrorsReconciled: 0 };
+  }
+  // Free (no lookup spend): heals the call-time lane's enrich↔booking race.
+  const visitCoordsReconciled = await reconcileVisitCoordinates();
+  const customerMirrorsReconciled = await reconcileCustomerMirrors();
   const batch = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : backfillBatchSize();
   const t0 = Date.now();
   let processed = 0;
@@ -1118,7 +1092,7 @@ async function sweepUnenrichedProperties({ limit, stalePendingCools = false } = 
   // the batch, so a head of unresolvable or already-worked rows can't
   // starve older candidates.
   while (processed < batch) {
-    const page = await fetchBackfillCandidates(batch, offset, candidateOpts);
+    const page = await fetchBackfillCandidates(batch, offset);
     if (!page.length) break;
     seen += page.length;
     // OFFSET advances only by rows that STAY in the NULL-filtered result
@@ -1155,13 +1129,12 @@ async function sweepUnenrichedProperties({ limit, stalePendingCools = false } = 
       } catch (err) {
         processed += 1;
         failed += 1;
-        logger.warn('[call-property-lookup] backfill row failed', { propertyId: row.id, error: errId(err) });
+        logger.warn('[call-property-lookup] recovery row failed', { propertyId: row.id, error: errId(err) });
       }
     }
     offset += page.length - leftSetThisPage;
   }
-  logger.info('[call-property-lookup] backfill sweep complete', {
-    mode: recoveryOnly ? 'call_time_recovery' : 'backfill',
+  logger.info('[call-property-lookup] recovery sweep complete', {
     candidates: seen,
     processed,
     enriched,
@@ -1173,7 +1146,6 @@ async function sweepUnenrichedProperties({ limit, stalePendingCools = false } = 
     elapsedMs: Date.now() - t0,
   });
   return {
-    mode: recoveryOnly ? 'call_time_recovery' : 'backfill',
     candidates: seen,
     processed,
     enriched,

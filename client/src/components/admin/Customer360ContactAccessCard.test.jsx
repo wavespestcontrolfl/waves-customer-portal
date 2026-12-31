@@ -50,13 +50,13 @@ afterEach(() => {
 });
 
 describe('Customer360ContactAccessCard', () => {
-  it('renders nothing and makes zero network requests for technicians (isAdmin=false)', async () => {
-    const fetchMock = vi.fn(() => jsonResponse({ enabled: true, contacts: sampleContacts() }));
-    vi.stubGlobal('fetch', fetchMock);
+  it('shows a technician who may sign in, with nothing to change it', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => jsonResponse({ enabled: true, contacts: sampleContacts() })));
     render(<Customer360ContactAccessCard customerId="cust-1" isAdmin={false} refreshKey={0} />);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('contact-access-card')).not.toBeInTheDocument();
+    const card = await screen.findByTestId('contact-access-card');
+    expect(card).toHaveTextContent('Taylor Spouse');
+    expect(card).toHaveTextContent('View only');
+    expect(within(card).queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('renders nothing when GATE_CONTACT_FULL_ACCESS is dark (enabled=false)', async () => {
