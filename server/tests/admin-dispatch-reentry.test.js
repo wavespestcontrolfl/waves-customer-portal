@@ -529,11 +529,11 @@ function routeLayer(method, routePath) {
 }
 
 describe('route wiring contracts', () => {
-  test('GET and PATCH /:serviceId/reentry are registered with requireAdmin in their chains', () => {
+  test('GET and PATCH /:serviceId/reentry are open to the technician of the visit (router.param and the locked row, tech-visit-actions-postgres)', () => {
     for (const method of ['get', 'patch']) {
       const layer = routeLayer(method, '/:serviceId/reentry');
       expect(layer).toBeTruthy();
-      expect(layer.route.stack.map((s) => s.handle.name)).toContain('requireAdmin');
+      expect(layer.route.stack.map((s) => s.handle.name)).not.toContain('requireAdmin');
     }
   });
 

@@ -114,7 +114,7 @@ export function HeldVisits({ rows, act, onMove }) {
   return (
     <Rows title="On hold" rows={rows}>
       {(row) => (
-        <WorkRow key={row.id} row={row} name={row.customerName} act={act} buttons={act.own ? [] : [['Move', onMove], ahead(row) && ['Release', act.release]]}
+        <WorkRow key={row.id} row={row} name={row.customerName} act={act} buttons={[!act.own && ['Move', onMove], ahead(row) && ['Release', act.release]]}
           to={row.customerId ? `/admin/customers?customerId=${encodeURIComponent(row.customerId)}` : undefined}
           note={<>
             {lines(row.serviceType, facts(held(row.daysOnHold), row.scheduledDate && after('was', dayOf(row.scheduledDate))), row.holdNote)}
