@@ -7166,8 +7166,7 @@ async function draftShadowReply({
     // suggest and auto-send gates say, and no card and no send can come from them.
     const routedMode = await suggestMode.resolveDeliveryMode({
       reply: parsed.deliverableReply,
-      customerId: customer?.id || null,
-      smsLogId: smsLogId || null,
+      customerId: customer?.id || null, smsLogId: smsLogId || null,
       intent: intentName,
       schedulingIntent,
       // GATE_SMS_SCHEDULING_SUGGEST: a scheduling draft whose times came from a
