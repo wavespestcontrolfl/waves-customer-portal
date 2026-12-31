@@ -1,0 +1,22 @@
+[
+  {
+    "id": "1e7fc61de7b04bca368deaec",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/lib/clearSentCompletion.js",
+      "line": 14,
+      "handler": "clearSentCompletion"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/dispatch/:param/completion-status",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "p8d4hTo4bfCqqLW8pyDDgI7Oy-D6eA2NDAgDzAdccko",
+    "exception": {
+      "review": "client/src/lib/clearSentCompletion.test.js; client/src/hooks/useSavedFastCompletions.test.jsx",
+      "reason": "Asks whether a closeout this phone still holds was already sent, to drop the phone's leftover copy. It changes nothing on the server, and the copy exists only on the phone. No parity is claimed."
+    }
+  }
+]

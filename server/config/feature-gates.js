@@ -391,7 +391,7 @@
  *   GATE_AUTO_DISPATCH_NEARBY_MULTI_PROPERTY=true (owner 2026-12-02: enables the below-bar nearby multi-property pairing exception in auto-dispatch move-rules.js nearbyMultiPropertyPairingOk that pulls an unpaired same-customer, same-tech visit at a distinct property within 2.0 miles onto an adjacent hour with real Google road confirmation at a 0-min floor; dark by default because newly qualifying moves can trigger Google Route Matrix lookups and paid nightly move proofreader checks; tiebreaker priority and existing-pair protection ship live at $0 spend; read at call time via autoDispatchNearbyMultiPropertyLive(), strict 'true', dark by default; kill = unset)
  *   GATE_AUTO_DISPATCH_FULL_DAY_REPACK=shadow|true (owner 2026-11-29 /grill-me, approved "yes": named instant kill switch for the 4:10 AM auto-dispatch full-day cascading repack post-pass (auto-dispatch/full-day-repack.js). Lets auto-dispatch move a visit onto a destination day by repacking and shifting any number of unlocked stops' hours on that destination day atomically inside one transaction, honoring all unified nightly locks, +0..+2 hr told-hour bands, customer preferences, 15-min arrival cushion, hired-tech home-by-6 cutoff, same-tech co-visit pairs, 14-day route_order horizon, bounce/mowing/blackout/Sunday/change-cap rules, and fair repacked drive baselines (>=10 min first move, >=15 min repeat move). `shadow` = watch-only structured log, zero DB writes, zero Google road calls, zero AI proofreader calls ($0 spend). `true` = commits repacked moves in apply mode, road-checking and proofreading ONLY the day-moved visit inside existing run caps (shifted same-day neighbors use deterministic day-replan recheckVisit, do not bump auto_dispatch_change_count, and send zero customer texts). Read at call time via autoDispatchFullDayRepackMode() / autoDispatchFullDayRepackLive(); anything else is off, byte-identical. Kill = unset.)
  *   GATE_RECURRING_BIRTH_CORRIDOR=shadow (owner 2026-12-17 "do both phases" / "build our own": read-only shadow evaluator for Waves' 12-month multi-cycle birth-time recurring placement scorer (scheduling/recurring-cycle-scorer.js) on newly seeded non-lawn_rounds_9 recurring series. Simulates next 12 months across SWFL corridors, 9-stop reserve caps, and weekend scatter avoidance; logs structured shadow metrics only, zero seeded-date changes, zero customer comms, $0/mo. Read at call time via recurringBirthCorridorMode(); anything other than 'shadow' is off, byte-identical. Kill = unset.)
- *   GATE_AUTO_DISPATCH_MULTIDAY_SOLVER=shadow (owner 2026-12-17 "do both phases" / "build our own": dark by default; enables the read-only pure-Node multi-day group route solver shadow soak after 4:40 AM day re-plan in auto-dispatch/multiday-shadow-runner.js. Zero DB writes, zero Google calls, zero customer comms, $0/mo. Read at call time via autoDispatchMultidaySolverMode(); anything other than 'shadow' reads 'off'. Kill = unset.)
+ *   GATE_AUTO_DISPATCH_MULTIDAY_SOLVER=shadow (owner 2026-12-17 "do both phases" / "build our own": dark by default; enables the read-only pure-Node multi-day group route solver shadow soak after 4:40 AM day re-plan in auto-dispatch/multiday-shadow-runner.js; the nightly auto-dispatch email lists its picks by name (owner 2026-12-30) and nothing moves. Zero DB writes, zero Google calls, zero customer comms, $0/mo. Read at call time via autoDispatchMultidaySolverMode(); anything other than 'shadow' reads 'off'. Kill = unset.)
  *   GATE_RAINOUT_BATCH_MOVER=true (owner 2026-12-01, approved: unlocks the admin 1-tap Post-Rain Route Mover in Dispatch for today or tomorrow with $0 Google Maps preview, outdoor-only morning self-book holds, pre-split reminders-off Office Call List, strict non-overlap moves, day-before tomorrow copy, per-stop Pick-Link eligibility, idempotent batchKey retries, and automatic 7:30 AM ET text deferral for early-morning commits. Read at call time via rainoutBatchMoverLive(), strict 'true', dark by default; off = routes return 404, Dispatch hides the button, and self-booking skips weather holds. Kill = unset.)
  *   GATE_SERVICE_LINE_MAP=shadow (owner 2026-10-25, second technician starts early 2027: the service-line map. A service line (general pest, mosquito, lawn / tree & shrub, rodent, termite / WDO) has a home technician and a gap technician (Team tab "Service lines"). THIS RELEASE ONLY RECORDS: after each of six booking choice points commits (/book, phone live booking, after-call booking, estimate accept, office create left on Auto, the auto-dispatch night run) it writes one service_line_pick_shadow row with the technician actually chosen and the one the map would pick. Read at call time via serviceLineMapMode(): exactly 'shadow' (trimmed, any case) = record; exactly 'live' (build 4, owner "DO THIS NOW" 2026-10-30) = record AND pick: /book offers, the phone booking recheck, the after-call booking, the office Auto choice, the estimate time offers and the estimate accept send a mapped line's new work to its home technician, else its gap technician; a line with no technician set keeps today's choice. Anything else, including 'true', = off, no resolver call and no query. Shadow never changes a booking; neither value sends anything to a customer or staff member.)
  *   GATE_TERRITORY_ROUTING=true (owner 2026-10-30, "go" on question 4 of the Waves Territory Map page: each technician has a territory, drawn as a ZIP list in territory_zips. On, the service-line map (GATE_SERVICE_LINE_MAP) lays the territory over a pest, mosquito, rodent or termite / WDO line: the technician who owns the visit's ZIP is that line's home technician, and the line's own home (else gap) technician covers gaps. Lawn / tree & shrub keeps the line map. The ZIP comes from the visit's ZIP, else its map position (Census ZIP shapes), else the customer's row. A ZIP with no territory technician adds no rule. It acts only where the line map acts: shadow rows show it under 'shadow', picks follow it under 'live'. Strict opt-in: exactly 'true', read at call time via territoryRoutingLive(). Ships DARK; off = the line map exactly as before, no territory query. Sends nothing to a customer.)
@@ -3339,7 +3339,7 @@ const gates = {
 
   // Vendor order dispatch (runs right after the 6:10 ET reorder sweep): an
   // open auto_reorder request whose vendor has an adapter is ORDERED —
-  // Sticker Mule reorder API, SiteOne browser bot — under the env spend caps
+  // SiteOne browser bot — under the env spend caps
   // (AUTO_ORDER_MAX_PER_ORDER_CENTS + AUTO_ORDER_MAX_MONTHLY_CENTS, both
   // required; a cart order's are AUTO_ORDER_MAX_PER_ORDER_CENTS +
   // AUTO_ORDER_MAX_WEEKLY_CENTS). Master gate AND the per-vendor gate must be true; all three
@@ -3347,7 +3347,6 @@ const gates = {
   // placed order: ops/agents/auto-order-revoke.js. Off → the sweep bells
   // "order manually" exactly as before.
   autoOrder: gateEnvValue('GATE_AUTO_ORDER'),
-  autoOrderStickerMule: gateEnvValue('GATE_AUTO_ORDER_STICKERMULE'),
   autoOrderSiteOne: gateEnvValue('GATE_AUTO_ORDER_SITEONE'),
 
   // Auto property-lookup on call-pipeline property creation — each NEWLY
@@ -3357,14 +3356,6 @@ const gates = {
   // the run returns {skipped:'gated'} (CALL-time gateEnvValue, same
   // contract as visionDelta). Kill switch: unset.
   callPropertyLookup: gateEnvValue('GATE_CALL_PROPERTY_LOOKUP'),
-
-  // Nightly property-enrichment backfill — up to PROPERTY_BACKFILL_BATCH
-  // (default 20) existing NULL customer_properties rows of real customers
-  // get the same lookup + fill-only patch per night (~1,000 rows are NULL
-  // today, so ~2 months at the default cap). Independent of the per-call
-  // gate above so the two lanes flip separately. Real nightly LLM spend —
-  // explicit opt-in in EVERY environment. Kill switch: unset.
-  propertyEnrichBackfill: gateEnvValue('GATE_PROPERTY_ENRICH_BACKFILL'),
 
   // Free public-record facts for every customer's home, however it was added
   // (services/property-county-facts.js): an hourly pass of 40 homes, no paid
