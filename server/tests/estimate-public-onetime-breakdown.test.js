@@ -6242,7 +6242,7 @@ describe('public estimate one-time breakdown', () => {
       noGuaranteeClaims: true,
     });
     const terms = context.recurringServices.flatMap((row) => row.purchasedTerms || []);
-    expect(terms).toEqual(term === 'none' ? [] : ['Purchased termite bond: 5-year term with re-treatment coverage.']);
+    expect(terms).toEqual(term === 'none' ? [] : ['Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.']);
     if (term === '5yr') {
       expect(context.recurringServices.find((row) => row.label === 'Termite Bond'))
         .toMatchObject({ service: 'termite_bond_5yr', monthly: 18, perApplication: 54 });

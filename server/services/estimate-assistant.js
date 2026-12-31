@@ -187,7 +187,7 @@ function termiteBondPurchasedTerms(row = {}, selectedTerms = []) {
     normalized.mo, normalized.annual, normalized.amount, normalized.price,
   ]
     .some((value) => Number.isFinite(Number(value)) && Number(value) > 0);
-  return paid ? [`Purchased termite bond: ${years}-year term with re-treatment coverage.`] : [];
+  return paid ? [`Purchased termite bond: ${years}-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.`] : [];
 }
 
 function withTermiteBondPurchasedTerms(row, proofRow = row, selectedTerms = []) {

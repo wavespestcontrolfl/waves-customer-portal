@@ -50,6 +50,10 @@ describe('one gold button (pure)', () => {
   };
   // The database is already migrated, so put the wording back first.
   const asBefore = async () => {
+    // 20261231150000 put the repair bond over the wording this one left.
+    const bond = await trx('document_templates').where({ template_key: BOND_KEY }).first();
+    const left = await trx('document_template_versions').where({ template_id: bond.id }).whereRaw('position(? in body) > 0', [SWAPS[0].to]).orderBy('version_number', 'desc').first();
+    await trx('document_templates').where({ id: bond.id }).update({ active_version_id: left.id });
     for (const { key, from, to } of SWAPS) await setBody(key, (body) => body.replace(to, from));
     await trx('document_templates').where({ template_key: FORMER_REPAIR_BOND_KEY }).update({ status: 'active' });
   };
@@ -59,7 +63,7 @@ describe('one gold button (pure)', () => {
     const before = await live('document_template', BOND_KEY);
     await documents.up(trx);
     const bond = await live('document_template', BOND_KEY);
-    expect(bond.version.version_number).toBe(before.version.version_number + 1);
+    expect(bond.version.version_number).toBeGreaterThan(before.version.version_number);
     expect(bond.version.body).toContain(`(a) ${EXISTING_DAMAGE}; (b) drywood termites`);
     expect(bond.version.body).toContain('; (h) failure to pay the quarterly charges');
     expect(bond.version.body.replace(SWAPS[0].to, SWAPS[0].from)).toBe(before.version.body);

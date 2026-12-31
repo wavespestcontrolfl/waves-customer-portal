@@ -8,7 +8,7 @@ jest.mock('../services/llm/call', () => ({ dispatch: jest.fn() }));
 const { dispatch } = require('../services/llm/call');
 const { answerEstimateQuestion } = require('../services/estimate-assistant');
 
-const BOND = 'Purchased termite bond: 5-year term with re-treatment coverage.';
+const BOND = 'Purchased termite bond: 5-year term covering re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total.';
 
 describe('Ask Waves routes guarantee questions before the live models', () => {
   beforeEach(() => {

@@ -1,0 +1,69 @@
+// Owner 2026-12-30: the termite bond includes repair, up to $1,000,000 (20261231150000). The text is checked on its own;
+// the swap runs on the migrated PostgreSQL database in a transaction that is rolled back (skips without DATABASE_URL).
+const knexLib = require('knex');
+const migration = require('../models/migrations/20261231150000_termite_bond_covers_repair');
+
+const { BOND_KEY, NAME, BODY, REPLACES, fingerprint } = migration._copy;
+const bold = BODY.split('\n').filter((line) => /^\*\*.+\*\*$/.test(line)).map((line) => line.slice(2, -2));
+
+describe('the bond says what Florida asks a termite contract to say', () => {
+  test('in bold before the customer signs anything: repair and retreatment, its limits, and the species', () => {
+    const first = BODY.slice(0, BODY.indexOf('Customer:'));
+    expect(first).toContain('**THIS BOND IS FOR REPAIR AND RETREATMENT.**');
+    expect(first).toContain('**REPAIRS ARE LIMITED TO $1,000,000 IN TOTAL FOR THE LIFE OF THIS BOND, RENEWALS INCLUDED.**');
+    expect(first).toMatch(/\*\*THIS BOND HAS CONDITIONS, LIMITATIONS AND EXCLUSIONS\..*\*\*/);
+    expect(first).toMatch(/\*\*COVERS: SUBTERRANEAN TERMITES, INCLUDING FORMOSAN.*DOES NOT COVER DRYWOOD/);
+    expect(bold).toEqual(expect.arrayContaining(['LIMITATIONS', 'CONDITIONS', 'EXCLUSIONS']));
+  });
+
+  test('inspect in 30 days, treat in 90, and a condition refuses a claim only after 60 days to fix it', () => {
+    expect(BODY).toContain('within 30 calendar days');
+    expect(BODY).toContain('within 90 days of finding them');
+    expect(BODY).toMatch(/only if it mainly caused.*within 60 days of finding it.*60 days to correct it/s);
+  });
+
+  test('it never says full or unlimited, or that insurance stands behind it', () => {
+    expect(BODY).not.toMatch(/\b(full|unlimited|lifetime)\b/i);
+    expect(BODY).toContain('It is not an insurance policy');
+    expect(BODY).not.toMatch(/retreatment only/i);
+  });
+});
+
+(process.env.DATABASE_URL ? describe : describe.skip)('against PostgreSQL', () => {
+  let knex; let trx;
+  beforeAll(() => { knex = knexLib({ client: 'pg', connection: process.env.DATABASE_URL }); });
+  afterAll(() => knex.destroy());
+  beforeEach(async () => { trx = await knex.transaction(); jest.spyOn(console, 'warn').mockImplementation(() => {}); });
+  afterEach(async () => { await trx.rollback(); jest.restoreAllMocks(); });
+
+  const live = async () => {
+    const template = await trx('document_templates').where({ template_key: BOND_KEY }).first();
+    return { template, version: await trx('document_template_versions').where({ id: template.active_version_id }).first() };
+  };
+  const asBefore = async () => {
+    const { template } = await live();
+    const versions = await trx('document_template_versions').where({ template_id: template.id });
+    const old = versions.find((row) => fingerprint(row.body) === REPLACES);
+    await trx('document_templates').where({ id: template.id }).update({ active_version_id: old.id });
+    return old;
+  };
+
+  test('the retreatment-only text gets a new version once; the old one stays for signed copies', async () => {
+    const old = await asBefore();
+    await migration.up(trx);
+    const { template, version } = await live();
+    expect(version).toMatchObject({ title: NAME, body: BODY, signer_disclosure: old.signer_disclosure, variables: old.variables });
+    expect(template).toMatchObject({ name: NAME, status: 'active' });
+    for (const [, name] of BODY.matchAll(/\{\{([^}]+)\}\}/g)) expect(version.variables).toContain(name);
+    expect(await trx('document_template_versions').where({ id: old.id }).first()).toMatchObject({ body: old.body });
+    await migration.up(trx);
+    expect((await live()).version.id).toBe(version.id);
+  });
+
+  test('a bond the office edited is left alone', async () => {
+    const old = await asBefore();
+    await trx('document_template_versions').where({ id: old.id }).update({ body: `${old.body} Office line.` });
+    await migration.up(trx);
+    expect((await live()).version.id).toBe(old.id);
+  });
+});
