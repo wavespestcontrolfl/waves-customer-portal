@@ -139,7 +139,7 @@ describe('applyPreviewLines', () => {
 describe('textHref', () => {
   it('opens the SMS thread when the customer has texts, else a new text to the phone', () => {
     expect(textHref(CUSTOMER, { hasTexts: true, phone: '+19415550100' })).toBe(`/admin/communications?thread=${CUSTOMER}#tab=sms`);
-    expect(textHref(CUSTOMER, { hasTexts: false, phone: '+19415550100' })).toBe('/admin/communications?phone=%2B19415550100&action=sms#tab=sms');
+    expect(textHref(CUSTOMER, { hasTexts: false, phone: '+19415550100' })).toBe(`/admin/communications?phone=%2B19415550100&customerId=${CUSTOMER}&action=sms#tab=sms`);
     expect(textHref(CUSTOMER, { hasTexts: false, phone: null })).toBeNull();
     expect(textHref(CUSTOMER, null)).toBeNull();
   });
@@ -185,7 +185,7 @@ describe('CustomerMovingCardV2', () => {
   it('a customer with no texts gets a new text to their phone; no phone disables the button', async () => {
     state.list = { moves: [], text: { phone: '+19415550100', hasTexts: false } };
     const { unmount } = render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    expect(await screen.findByRole('link', { name: 'Text link' })).toHaveAttribute('href', '/admin/communications?phone=%2B19415550100&action=sms#tab=sms');
+    expect(await screen.findByRole('link', { name: 'Text link' })).toHaveAttribute('href', `/admin/communications?phone=%2B19415550100&customerId=${CUSTOMER}&action=sms#tab=sms`);
     unmount();
     state.list = { moves: [], text: { phone: null, hasTexts: false } };
     render(<CustomerMovingCardV2 customerId={CUSTOMER} />);

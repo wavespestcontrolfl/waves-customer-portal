@@ -347,9 +347,20 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     expect(screen.queryByText('2299')).not.toBeInTheDocument();
     expect(screen.queryByText('8810')).not.toBeInTheDocument();
     expect(screen.queryByText('Latch is on the left')).not.toBeInTheDocument();
-    // Three codes plus the side-gate note; empty parking/access notes are left out.
-    expect(screen.getAllByText('Shown in the tech app on service day')).toHaveLength(4);
-    expect(screen.queryByRole('button', { name: 'Edit Access & Preferences' })).not.toBeInTheDocument();
+    expect(screen.getByText('Gate and garage codes show on the visit card on service day.')).toBeInTheDocument();
+    // Edit opens the home's preferences, with no field for what a technician only sees on the visit.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    expect(await screen.findByText('Watering Days')).toBeInTheDocument();
+    for (const label of ['Garage Code', 'Lockbox Code', 'Parking Notes', 'Access Notes', 'Blackout Start', 'Blackout End', 'Special Instructions']) {
+      expect([label, screen.queryByLabelText(label)]).toEqual([label, null]);
+    }
+    fireEvent.change(screen.getByLabelText('Pet Details'), { target: { value: 'One cat' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true));
+    const [url, { body }] = fetch.mock.calls.find(([, options]) => options?.method === 'PUT');
+    expect(String(url)).toMatch(/customer-a\/property-preferences$/);
+    expect(Object.keys(JSON.parse(body)).filter((key) => /code|gate|note|blackout|away|special/i.test(key))).toEqual([]);
+    expect(JSON.parse(body)).toMatchObject({ petDetails: 'One cat' });
   });
 
   it('clicking the Watering Days title does not toggle a day', async () => {
