@@ -53,21 +53,24 @@ async function leadProof(input) {
 }
 
 // Any number or word that can be about pay sends the draft to him. Too many cards is the safe mistake.
-const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|draws?|1099|w-?2)\b/i;
-/** Every heading an edit stands under: they can say what its words do not. */
-function headingsOver(body, words) {
+const MAYBE_PAY = /\d|[$%]|\b(?:\w*pa(?:y|id)\w*|stipends?|allowances?|per diem|gratuit\w*|spiffs?|severance|garnish\w*|retirement|401k?|insurance|wages?|salar\w*|commission\w*|bonus\w*|hour\w*|overtime|offer\w*|compensat\w*|rates?|tips?|reimburs\w*|mileage|pto|vacation|holidays?|leave|sick|benefits?|raises?|incentives?|rewards?|deduct\w*|earn\w*|money|dollars?|cash|split|share\w*|half|double|triple|premium\w*|draws?|1099|w-?2)\b/i;
+const LEVEL = /^(#+) /;
+/** Every heading over a place in the document: they can say what its words do not. */
+function headingsOver(body, at) {
   const over = [];
-  for (const line of body.slice(0, body.indexOf(words) + 1).split('\n')) {
-    const level = /^(#+) /.exec(line)?.[1].length;
+  for (const line of body.slice(0, at).split('\n')) {
+    const level = LEVEL.exec(line)?.[1].length;
     if (level) over.splice(0, over.length, ...over.filter((one) => one.level < level), { level, line });
   }
   return over.map(({ line }) => line);
 }
-/** The whole paragraph, list or table an edit is in, and the one before it: "weekly" is about pay in "Employees are paid weekly". */
+/** What says what an edit is about: the headings over it, the paragraph before, and its own paragraph, list or table. */
 function around(body, at, length) {
   const start = body.lastIndexOf('\n\n', Math.max(0, body.lastIndexOf('\n\n', at) - 1));
   const end = body.indexOf('\n\n', at + length);
-  return body.slice(Math.max(0, start), end < 0 ? undefined : end).split('\n').filter((line) => !/^#+ /.test(line)).join('\n');
+  const near = body.slice(Math.max(0, start), end < 0 ? undefined : end).split('\n');
+  // A numbered heading is not pay.
+  return [...headingsOver(body, at), ...near].map((line) => (LEVEL.test(line) ? line.replace(/\d/g, '') : line)).join('\n');
 }
 
 async function draftProof({ document, edits, version: read }) {
@@ -77,20 +80,17 @@ async function draftProof({ document, edits, version: read }) {
     .select('paper.id', 'version.id as version_id', 'version.version_number', 'version.title', 'version.body', 'version.published_at');
   const [paper, ...more] = papers.filter(({ title }) => title.trim().toLowerCase() === String(document).trim().toLowerCase());
   if (!paper || more.length || !paper.published_at || (read && read !== paper.version_number)) return null;
-  // A year in the title or a numbered heading is not pay.
-  const names = [paper.title];
-  const words = [];
+  // A year in the title is not pay.
+  const words = [paper.title.replace(/\d/g, '')];
   let body = paper.body;
   // Each edit is read where it lands, after the ones before it, as the save makes them.
   for (const { old_text: from, new_text: to } of edits) {
     const at = body.indexOf(from);
     if (at < 0) return null;
-    names.push(...headingsOver(body, from));
-    words.push(from, to, around(body, at, from.length));
+    words.push(around(body, at, from.length));
     body = body.slice(0, at) + to + body.slice(at + from.length);
     words.push(around(body, at, to.length));
   }
-  words.push(...names.map((name) => name.replace(/\d/g, '')));
   return words.some((text) => MAYBE_PAY.test(String(text).replace(/_/g, ' '))) ? null : { target: paper.id, version: paper.version_id, pins: { version: paper.version_number } };
 }
 
@@ -144,7 +144,7 @@ const UNDO = {
     // Tied to another lead since.
     if (undo.root && lead.extracted_data?.duplicate_of_lead_id !== undo.root) return false;
     await trx('leads').where({ id: target }).update({ status: undo.was, ...(undo.root && { extracted_data: trx.raw("extracted_data - 'duplicate_of_lead_id'") }), updated_at: trx.fn.now() });
-    await trx('lead_activities').insert({ lead_id: target, activity_type: 'status_change', description: `Status: ${undo.now} → ${undo.was} (undone by the owner)`, performed_by: 'Owner' });
+    await trx('lead_activities').insert({ lead_id: target, activity_type: 'status_change', description: `Status: ${undo.now} → ${undo.was}`, performed_by: 'Owner', metadata: JSON.stringify({ undo: true }) });
     return true;
   },
   draft_staff_document: (trx, { target, undo, technician_id: id }) => documents.withdrawDraft(trx, target, undo.version_id, { role: 'admin', id }),

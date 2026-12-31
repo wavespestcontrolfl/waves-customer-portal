@@ -923,6 +923,8 @@ suite('a change Claude asks for', () => {
           expect((await db('leads').where({ id: lead }).first('extracted_data')).extracted_data.duplicate_of_lead_id).toBe(first);
           expect((await undo(row.done.id)).status).toBe(200);
           expect(await stage()).toBe('new');
+          // The words other jobs look for to leave a reopened lead alone.
+          expect((await db('lead_activities').where({ lead_id: lead }).orderBy('id', 'desc').first()).description).toBe('Status: duplicate → new');
           expect((await db('leads').where({ id: lead }).first('extracted_data')).extracted_data).not.toHaveProperty('duplicate_of_lead_id');
           // The nightly sweep does not close it again.
           const Sweep = require('../services/lead-repeat-sweep');
@@ -1458,6 +1460,8 @@ suite('a change Claude asks for', () => {
         ['a shared pay value', 'See {{policy.pay_schedule}} there.', 'See the office.'],
         ['a word in a sentence about pay', 'weekly', 'monthly', 'Employees are paid weekly.'],
         ['a part under a heading about pay', 'Weekly.', 'Monthly.', '## Pay {#pay}\n\n### When {#when}\n\nWeekly.'],
+        ['a heading that says pay', '## Weekly', '## Monthly', '## Weekly pay {#when}\n\nAsk Sam.'],
+        ['more for Sundays', 'Hands free only.', 'Hands free only. You get time and a half on Sundays.'],
         ['a line after one about pay', 'Every week.', 'Every month.', 'When is payday?\n\nEvery week.'],
       ])('%s asks', async (_what, from, to, more = '') => {
         await db('document_template_versions').where({ template_id: paper }).update({ body: `${plainBody}\n\n## More {#more}\n\n${more}` });
