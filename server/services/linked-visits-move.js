@@ -13,7 +13,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
-const { OPEN, openLinkedJobs, ownsAll, servicesOf, textGroups } = require('./linked-visits-cancel');
+const { openLinkedJobs, ownsAll, servicesOf, textGroups } = require('./linked-visits-cancel');
 const { formatETDate, parseETDateTime, sameDayWindowElapsed } = require('../utils/datetime-et');
 
 const MOVED_TEXT = ['appointment_rescheduled', 'appointment_confirmation'];
@@ -65,7 +65,7 @@ function endOf(job, start) {
 async function doneBefore(req, id, stamp, date, newWindow) {
   const jobs = stamp.split(';').map((part) => part.split('|')).map((part) => ({ id: part[0], scheduled_date: part[1], window_start: part[2], window_end: part[3], restorations: part.pop() }));
   if (!jobs.some((job) => same(job.id, id)) || jobs.some((job) => !/^[0-9a-f-]{36}$/i.test(job.id))) return false;
-  const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', OPEN).select('id', 'scheduled_date', 'window_start', 'technician_id');
+  const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', ['pending', 'confirmed']).select('id', 'scheduled_date', 'window_start', 'technician_id');
   if (rows.length !== jobs.length || !ownsAll(req, rows)) return false;
   const { countRestorations } = require('./cancel-generation-fence');
   for (const job of jobs) if (String(await countRestorations(db, job.id)) !== job.restorations) return false;
@@ -74,12 +74,14 @@ async function doneBefore(req, id, stamp, date, newWindow) {
 }
 
 // Each job's move as the board plans it for one visit, with no paid road look-up: that would run inside the transaction.
-async function planEach(req, landings, date, { notifyCustomer, body }) {
+async function planEach(req, id, landings, date, { notifyCustomer, body }) {
+  // The lock switch in the window is the opened job's own: the others keep theirs.
+  const { customerAskedTime: _asked, releaseStaffLock: _unlock, ...others } = body;
   const plans = [];
   for (const { job, window } of landings) {
     const planned = await dispatch().planVisitMoveForStaff({
       serviceId: job.id, newDate: date, newWindow: window, notifyCustomer, seriesPolicy: 'single',
-      body, actor: { techRole: req.techRole, technicianId: req.technicianId },
+      body: same(job.id, id) ? body : others, actor: { techRole: req.techRole, technicianId: req.technicianId },
       expect: { customer_id: job.customer_id, status: job.status },
     });
     if (!planned.plan) throw refuse(planned.body?.code || 'no_fit', planned.body?.error || NO_FIT);
@@ -149,7 +151,7 @@ async function tellCustomer(plans, date) {
         sameRecipients: async () => (await Promise.all(ids.map(recipients))).every((key) => key === told),
       };
       const outcome = await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
-        previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: lead.plan.customerAskedTime, together,
+        previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: [lead, ...others].some(({ plan }) => plan.customerAskedTime), together,
       });
       outcomes.push(outcome);
       if (outcome.sent) ids.forEach((one) => untold.delete(one));
@@ -185,7 +187,7 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
   }
   const jobs = await movableJobs(db, req, id);
   if (!jobs.length || stampOf(jobs) !== stamp) throw changed();
-  const plans = await planEach(req, landingsFor(jobs, id, newDate, newWindow), newDate, { notifyCustomer: notify, body });
+  const plans = await planEach(req, id, landingsFor(jobs, id, newDate, newWindow), newDate, { notifyCustomer: notify, body });
   // Addresses are looked up here, never while the days are locked.
   if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, jobs.map((job) => job.id));
   const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin' }));
@@ -196,6 +198,7 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
     const expectSchedule = { date: newDate, windowStart: window.start };
     const synced = await quietly('reminder', job.id, () => dispatch().syncRescheduleReminder(job.id, newDate, window, { willNotify: notify, expectSchedule }));
     if (synced !== 'stale') current.push(plans[i]); // moved again since: that move tells the customer
+    await quietly('shared hour', job.id, () => dispatch().recordBadPairOverrideIfNeeded({ req, serviceId: job.id, newDate, newWindow: window, technicianId: job.technician_id }));
     await quietly('board', job.id, () => dispatch().broadcastVisitMove({ result: {}, serviceId: job.id, actor: req, qualityDates: plan.qualityDates }));
   }
   const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate)) || { sent: false, error: 'The text could not be sent.' });

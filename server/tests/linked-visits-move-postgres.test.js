@@ -348,11 +348,13 @@ postgres('moving linked jobs together', () => {
     expect(mockTexts).toHaveLength(0);
   });
 
-  test('the same request again after one was cancelled is refused, not reported as done', async () => {
+  test('the same request again after one was cancelled or sent back for a new time is refused, not reported as done', async () => {
     const { stamp } = await offer();
     await moveBoth({ stamp });
-    await trx('scheduled_services').where({ id: pest.id }).update({ status: 'cancelled' });
-    expect((await call(`${lawn.id}/move-together`, { stamp, newDate: next, newWindow: { start: '13:00' } })).status).toBe(409);
+    for (const status of ['rescheduled', 'cancelled']) {
+      await trx('scheduled_services').where({ id: pest.id }).update({ status });
+      expect((await call(`${lawn.id}/move-together`, { stamp, newDate: next, newWindow: { start: '13:00' } })).status).toBe(409);
+    }
   });
 
   test('the text closes the reminder of every job inside the window it told', async () => {
@@ -361,6 +363,25 @@ postgres('moving linked jobs together', () => {
     await moveBoth({ newDate: day });
     sync.mockRestore();
     expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([true, true]);
+  });
+
+  test('locking the opened job leaves the other job\'s own lock alone', async () => {
+    const locks = async () => Promise.all([lawn, pest].map(async (job) => (await trx('scheduled_services').where({ id: job.id }).first('auto_dispatch_locked')).auto_dispatch_locked === true));
+    await trx('scheduled_services').where({ id: pest.id }).update({ auto_dispatch_locked: true });
+    await moveBoth({ customerAskedTime: false, releaseStaffLock: true });
+    expect(await locks()).toEqual([false, true]);
+    await trx('scheduled_services').where({ id: pest.id }).update({ auto_dispatch_locked: false });
+    await moveBoth({ newDate: day, customerAskedTime: true });
+    expect((await locks())[1]).toBe(false);
+    const asked = async (job) => (await trx('scheduled_services').where({ id: job.id }).first('customer_asked_time')).customer_asked_time === true;
+    expect([await asked(lawn), await asked(pest)]).toEqual([true, false]);
+  });
+
+  test('a shared hour staff chose anyway is recorded for each job', async () => {
+    const audit = jest.spyOn(require('../routes/admin-dispatch'), 'recordBadPairOverrideIfNeeded').mockResolvedValue();
+    await moveBoth();
+    expect(audit.mock.calls.map(([call]) => [call.serviceId, call.newWindow.start])).toEqual(expect.arrayContaining([[lawn.id, '13:00'], [pest.id, '14:00']]));
+    audit.mockRestore();
   });
 
   test('a reminder that already names both jobs does not name one twice', async () => {

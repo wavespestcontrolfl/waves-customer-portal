@@ -8737,6 +8737,7 @@ module.exports.cancelServiceFromBar = cancelServiceFromBar;
 module.exports.applySeriesMoveEffects = applySeriesMoveEffects;
 module.exports.syncRescheduleReminder = syncRescheduleReminder;
 module.exports.broadcastVisitMove = broadcastVisitMove;
+module.exports.recordBadPairOverrideIfNeeded = recordBadPairOverrideIfNeeded;
 module.exports.reconcileSeriesMoveEffects = reconcileSeriesMoveEffects;
 module.exports.rearmRescheduleReminderWindows = rearmRescheduleReminderWindows;
 // Test surface for the reminder-time normalization (series-move incident).
