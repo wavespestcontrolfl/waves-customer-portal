@@ -35,7 +35,6 @@
   {"endpoint":"/admin/agent-decisions/:id/context","blocked":[],"query":[]},
   {"endpoint":"/admin/agent-estimate/lead/:leadId","blocked":[],"query":[]},
   {"endpoint":"/admin/agent-estimate/memory","blocked":[],"query":[]},
-  {"endpoint":"/admin/agents/checks","blocked":[],"query":[]},
   {"endpoint":"/admin/agents/control/areas","blocked":[],"query":["window"]},
   {"endpoint":"/admin/agents/control/hub","blocked":[],"query":[]},
   {"endpoint":"/admin/agents/control/lanes","blocked":[],"query":["area","status","window"]},

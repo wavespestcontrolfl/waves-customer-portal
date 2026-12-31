@@ -1456,7 +1456,7 @@ suite('a change Claude asks for', () => {
         [{ topic: 'chart-style', ask: 'Which chart can dispatchers edit?' }],
         [{ topic: 'homepage-layout', ask: 'Which layout for the new homepage?', choices: ['Compact', 'Wide'] }],
         [{ topic: 'chart-style', choices: ['Option A', 'Option B'] }],
-        [{ topic: 'chart-style', choices: ['The first one', 'The second one'] }],
+        [{ topic: 'chart-style', choices: ['Use the first.', 'Use the second.'] }],
         [{ topic: 'caption-wording', ask: 'Which wording for the Instagram caption?' }],
         [{ topic: 'report-audience', ask: 'Which one for this?', choices: ['The first', 'The second'] }],
         [{ topic: 'chart-style', ask: 'Which group can view this chart?', choices: ['Managers only', 'Everyone'] }],
