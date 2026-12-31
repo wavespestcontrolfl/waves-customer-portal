@@ -12,6 +12,8 @@ These cards have no "Show details". When the short words leave something out, th
 
 **Answers (the same yes):** when a chat's check needs him, it must ask one thing in one line, with up to three answers to tap. "Ask for something different" under a card keeps his words on the request. Both leave "need you" and show under "Claude is working on" as "Answered, waiting for Claude", with the time. Chats read them with `list_checks`. His words are information: they approve nothing, and a change still needs its own card. A question the chat writes again makes the old answer count no more. Choices are buttons, not the round marks in the picture, because staff forms have none.
 
+**Done for you (the same yes):** two kinds happen without a tap, and only these (`server/services/claude-done.js`). A lead's status that the records prove: its quote went out or was opened, or it repeats an open lead by the nightly sweep's rule. A new draft of a staff document when no draft waits and its words hold no number and nothing about pay. At most ten an hour, then cards. Each is listed with Undo, which works only while the record still holds what Claude wrote. What he undid once always asks after that. Undoing a lead's status does not change the ad reports, and the row says so. His yes also named a phone that matches a customer; that still asks, because a customer can want a second service.
+
 **Revisit if:** a request clears that he still wanted, or he reopens more than one in ten.
 
 How wrong taps and staff fixes teach the AI: [corrections teach the AI](2026-12-30-corrections-teach-the-ai.md).
