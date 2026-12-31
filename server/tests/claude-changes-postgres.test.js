@@ -858,6 +858,24 @@ suite('a change Claude asks for', () => {
         expect((await done())[0].done.undone).toBe(false);
       });
 
+      test('no change without its Undo: when that cannot be saved, nothing changes', async () => {
+        const ClaudeDone = require('../services/claude-done');
+        const spy = jest.spyOn(ClaudeDone, 'keep').mockRejectedValue(new Error('not saved'));
+        const said = await opened();
+        spy.mockRestore();
+        expect(said.data?.changed).not.toBe(true);
+        expect(await stage()).toBe('contacted');
+      });
+
+      test('while he wants one of these different, the others ask', async () => {
+        await quoteIs({ sent_at: hourAgo, viewed_at: hourAgo });
+        await move('lost');
+        const [item] = await waiting();
+        await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Not yet' });
+        expect((await move('estimate_viewed')).data).toMatchObject({ waiting_for_owner: true });
+        expect(await stage()).toBe('contacted');
+      });
+
       test('ten an hour, counted one at a time, then it asks', async () => {
         const ClaudeDone = require('../services/claude-done');
         const places = await Promise.all(Array.from({ length: 11 }, () => ClaudeDone.reserve(owner, 'update_lead_status', crypto.randomUUID())));
@@ -884,8 +902,25 @@ suite('a change Claude asks for', () => {
           expect(await stage()).toBe('duplicate');
           const [row] = await done();
           expect(row.fact).toBe('New → Duplicate. Undo does not change the ad reports.');
+          expect((await db('leads').where({ id: lead }).first('extracted_data')).extracted_data.duplicate_of_lead_id).toBe(first);
           expect((await undo(row.done.id)).status).toBe(200);
           expect(await stage()).toBe('new');
+          expect((await db('leads').where({ id: lead }).first('extracted_data')).extracted_data).not.toHaveProperty('duplicate_of_lead_id');
+          // The nightly sweep does not close it again.
+          const Sweep = require('../services/lead-repeat-sweep');
+          const both = await db('leads').whereIn('id', [lead, first]);
+          expect(await Sweep.fileRepeat(db, { lead: both.find(({ id }) => id === lead), root: both.find(({ id }) => id === first) })).toEqual({ filed: false, reason: 'reopened_by_staff' });
+        });
+
+        test('asks when the earlier lead closes just after the look', async () => {
+          const Sweep = require('../services/lead-repeat-sweep');
+          const real = Sweep.fileRepeat;
+          const spy = jest.spyOn(Sweep, 'fileRepeat').mockImplementation(async (...args) => { await firstIs({ status: 'lost' }); return real(...args); });
+          const { data } = await move('duplicate');
+          spy.mockRestore();
+          expect(data).toMatchObject({ waiting_for_owner: true });
+          expect(await stage()).toBe('new');
+          expect(await done()).toEqual([]);
         });
 
         test.each([
@@ -1393,7 +1428,11 @@ suite('a change Claude asks for', () => {
         ['a pay word', 'Hands free only.', 'Hands free only. Your bonus depends on it.'],
         ['a heading about money', 'Ask the office first.', 'Ask Sam first.'],
         ['a shared pay value', 'See {{policy.pay_schedule}} there.', 'See the office.'],
-      ])('%s asks', async (_what, from, to) => {
+        ['a word in a sentence about pay', 'weekly', 'monthly', 'Employees are paid weekly.'],
+        ['a part under a heading about pay', 'Weekly.', 'Monthly.', '## Pay {#pay}\n\n### When {#when}\n\nWeekly.'],
+        ['a line after one about pay', 'Every week.', 'Every month.', 'When is payday?\n\nEvery week.'],
+      ])('%s asks', async (_what, from, to, more = '') => {
+        await db('document_template_versions').where({ template_id: paper }).update({ body: `${plainBody}\n\n## More {#more}\n\n${more}` });
         expect((await edit(from, to)).data).toMatchObject({ waiting_for_owner: true });
         expect(await versions()).toHaveLength(1);
       });
@@ -1403,6 +1442,31 @@ suite('a change Claude asks for', () => {
         expect(JSON.stringify(said)).toContain('preview_changed');
         expect(await waiting()).toEqual([]);
         expect(await versions()).toHaveLength(1);
+      });
+
+      test('a title that moves to another document just after the look saves nothing there', async () => {
+        const bar = require('../routes/admin-intelligence-bar');
+        const propose = bar.proposeForClaude;
+        const second = crypto.randomUUID();
+        await db('document_templates').insert({ id: second, template_key: `staff.${second}`, name: title, category: 'staff', document_type: 'policy', audience: 'staff', staff_kind: 'policy', staff_access: 'admin', status: 'active' });
+        const spy = jest.spyOn(bar, 'proposeForClaude').mockImplementationOnce(async (...args) => {
+          const [first] = await db('document_template_versions').where({ template_id: paper });
+          await db('document_template_versions').where({ template_id: paper }).update({ title: `${title} old` });
+          await db('document_template_versions').insert({ template_id: second, version_number: 1, title, body: plainBody, staff_metadata: JSON.stringify(first.staff_metadata), published_at: new Date(), effective_at: new Date() });
+          return propose(...args);
+        });
+        try {
+          const { data } = await edit('Hands free only.', 'Hands free only. Park to type.');
+          expect(data).toMatchObject({ waiting_for_owner: true });
+          expect(await db('document_template_versions').where({ template_id: second })).toHaveLength(1);
+        } finally {
+          spy.mockRestore();
+          await db.transaction(async (trx) => {
+            await trx.raw("SET LOCAL session_replication_role = 'replica'");
+            await trx('document_template_versions').where({ template_id: second }).del();
+          });
+          await db('document_templates').where({ id: second }).del();
+        }
       });
 
       test('a draft saved just after the look is not replaced: it asks', async () => {

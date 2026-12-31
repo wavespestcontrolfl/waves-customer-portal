@@ -19,6 +19,7 @@ const { answersBetween, usualWait } = require('../speed-to-lead');
 const { quoteSteps } = require('../quote-charts');
 const { excludeInternalTestLeads } = require('../lead-waiting-queue');
 const { INTERNAL_TEST_CUSTOMERS } = require('../internal-test-customers');
+const ClaudeDone = require('../claude-done');
 
 const LEAD_STATUSES = [
   'new',
@@ -190,7 +191,7 @@ async function executeLeadsTool(toolName, input, actionContext = {}) {
       case 'get_source_performance': return await getSourcePerformance(input.days || 30);
       case 'get_lost_analysis': return await getLostAnalysis(input.days || 90);
       case 'get_response_times': return await getResponseTimes(input.days || 30);
-      case 'update_lead_status': return await updateLeadStatus(input);
+      case 'update_lead_status': return await updateLeadStatus(input, actionContext.operationId);
       case 'bulk_update_leads': return await bulkUpdateLeads(input);
       case 'update_lead_contact': return await updateLeadContact(input);
       default: return { error: `Unknown leads tool: ${toolName}` };
@@ -498,7 +499,14 @@ async function resolveLeadForUpdate({ lead_id, lead_name }) {
 }
 
 
-async function updateLeadStatus(input) {
+// A repeat no one tapped (claude-done.js) is filed the way the nightly sweep files it: both leads locked and read again.
+async function fileProvenRepeat(lead, operationId) {
+  const { filed } = await ClaudeDone.fileRepeat(lead.id, operationId);
+  return filed ? { success: true, lead: `${lead.first_name} ${lead.last_name || ''}`.trim(), old_status: 'new', new_status: 'duplicate', lost_reason: null }
+    : { error: 'Lead changed while the update was being applied. Re-check the lead and rebuild the confirmation card.', code: 'lead_changed', preview_changed: true };
+}
+
+async function updateLeadStatus(input, operationId) {
   const { new_status, lost_reason, notes } = input;
   if (!WRITABLE_LEAD_STATUS_SET.has(new_status)) {
     return { error: `Invalid lead status: ${new_status}` };
@@ -517,6 +525,8 @@ async function updateLeadStatus(input) {
       preview_changed: true,
     };
   }
+
+  if (input._proof?.repeats) return fileProvenRepeat(lead, operationId);
 
   const oldStatus = lead.status;
   const updates = { status: new_status, updated_at: new Date() };
@@ -544,12 +554,13 @@ async function updateLeadStatus(input) {
       .where(unlessHandledSince('handled', input._expected_updated_at))
       .update(updates, ['id', 'customer_id']);
     if (!rows || rows.length === 0) return rows;
-    await trx('lead_activities').insert({
+    const [move] = await trx('lead_activities').insert({
       lead_id: lead.id,
       activity_type: 'status_change',
       description: `Status: ${oldStatus} → ${new_status}${lost_reason ? ` (${lost_reason})` : ''}`,
       performed_by: 'Intelligence Bar',
-    });
+    }, ['id']);
+    await ClaudeDone.keep(trx, operationId, { was: oldStatus, now: new_status, move: move.id });
     return rows;
   });
   if (!updatedRows || updatedRows.length === 0) {

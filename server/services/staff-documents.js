@@ -112,7 +112,8 @@ function normalizePolicyInput(raw) {
   };
 }
 
-async function saveDraft(input, actor) {
+/** `also(trx, version)` runs in the save's own transaction, for what must be kept with it. */
+async function saveDraft(input, actor, also = null) {
   const source = validate(sourceSchema, normalizeSourceInput(input.source));
   renderSource(source, null);
   return db.transaction(async trx => {
@@ -137,6 +138,7 @@ async function saveDraft(input, actor) {
     if (document.staff_kind !== 'form' && source.metadata.fields.length) reject('Record fields belong to forms. Procedures use clause checklists.');
     const version = await insertVersion(trx, document, source, actor);
     await audit(trx, actor, 'draft_created', document.id, { version_id: version.id });
+    if (also) await also(trx, version);
     return { document, version };
   });
 }

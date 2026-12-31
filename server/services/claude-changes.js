@@ -173,12 +173,12 @@ async function askFor(actor, asked, wish) {
 /** The change made at once when the records prove it and this hour has room, or null: then he is asked. */
 async function withoutAsking(actor, asked) {
   const proven = await ClaudeDone.provenBy(asked);
+  // While he wants one of these different, Claude has not understood him yet: the others ask too.
+  if (proven && (await wantsDifferent(actor)).some(({ change }) => change === asked.change)) return null;
   const place = proven && await ClaudeDone.reserve(actor.id, asked.change, proven.target);
   if (!place) return null;
-  const { action, ...made } = await commit(actor, asked, proven.pins);
+  const made = await ClaudeDone.during(place, proven, () => commit(actor, asked, proven.pins));
   if (!made.changed) await ClaudeDone.release(place);
-  // The change stands even when what undoes it cannot be kept: it then shows under Finished.
-  if (made.changed === true) await ClaudeDone.made(place, { change: asked.change, target: proven.target }, action, made.result).catch((err) => logger.error(`[claude-changes] undo not kept: ${err?.code || err?.name || 'error'}`));
   return made;
 }
 
@@ -199,7 +199,7 @@ async function commit(actor, asked, pins = null) {
   const { executed, outcome, result, warning, error } = made.direct;
   if (executed === false) return { error, code: result?.code || 'not_changed' };
   if (executed !== true) return { changed: 'unknown', next: 'It may or may not have happened. Do not send it again. Look the record up and tell the owner what you found.' };
-  return { changed: true, ...(pins && { action: made.clientPayload.id }), what: made.clientPayload.summary, outcome, result, ...(warning ? { warning, next: 'Tell the owner about the warning. Do not send it again.' } : {}) };
+  return { changed: true, what: made.clientPayload.summary, outcome, result, ...(warning ? { warning, next: 'Tell the owner about the warning. Do not send it again.' } : {}) };
 }
 
 // A card he wanted different gives way only to another card, so he always sees what comes in its place.
