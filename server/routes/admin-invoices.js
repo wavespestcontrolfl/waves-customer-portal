@@ -24,7 +24,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
-const { techInvoice, techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
+const { techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -1029,7 +1029,7 @@ router.get('/:id', async (req, res, next) => {
   try {
     const invoice = await InvoiceService.getById(req.params.id);
     if (!invoice) return res.status(404).json({ error: 'Not found' });
-    if (isTechnicianRequest(req) && await wantsFullInvoice(req, invoice)) return res.json(await techInvoice(invoice));
+    if (isTechnicianRequest(req) && await wantsFullInvoice(req, invoice)) return res.json((await techInvoices([invoice]))[0]);
     if (!(await technicianMayReadInvoice(req, invoice))) {
       return res.status(404).json({ error: 'Not found' });
     }

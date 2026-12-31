@@ -30,6 +30,8 @@ jest.mock('../services/invoice-manual-payment', () => ({
   ...jest.requireActual('../services/invoice-manual-payment'),
   recordManualPayment: (...a) => mockRecord(...a),
 }));
+// Who pays the invoice, and holds on it, are read from the real database in tech-invoices-postgres.test.js.
+jest.mock('../services/tech-billing', () => ({ ...jest.requireActual('../services/tech-billing'), refuseTechPayment: async () => {} }));
 const mockNotify = jest.fn(async () => ({ id: 'bell-1' }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: (...a) => mockNotify(...a) }));
 
@@ -62,7 +64,7 @@ async function post(path, body = {}) {
     await new Promise((r) => { server.close(r); });
   }
 }
-const recordCash = () => post('record-payment', { method: 'cash', sendReceipt: false, checkoutTender: true, totalSeen: 120 });
+const recordCash = () => post('record-payment', { method: 'cash', sendReceipt: false, totalSeen: 120 });
 
 beforeEach(() => {
   jest.clearAllMocks();

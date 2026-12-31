@@ -772,9 +772,12 @@ async function plannedAutoApply(invoice, dbh) {
   const balance = await getBalance(invoice.customer_id, dbh);
   return computeApplication({ total: invoice.total, creditApplied: invoice.credit_applied, amountPaid: invoice.amount_paid, balance });
 }
-// Whether that draw would pay the whole invoice. Not known = yes.
+// Whether that draw would pay the whole invoice. No draw is made beside a card payment in progress or a payment plan. Not known = yes.
 async function autoApplyWouldCover(invoice, dbh = db) {
-  try { return Boolean((await plannedAutoApply(invoice, dbh)).fullyCovered); } catch { return true; }
+  try {
+    if (!(await plannedAutoApply(invoice, dbh)).fullyCovered) return false;
+    return !invoice.stripe_payment_intent_id && !(await dbh('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id'));
+  } catch { return true; }
 }
 
 /**

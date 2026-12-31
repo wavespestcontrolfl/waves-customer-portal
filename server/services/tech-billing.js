@@ -87,10 +87,13 @@ async function refusePayerInvoice(conn, tech, invoice, act = 'void') {
   if (owner === 'payer_unverifiable') throw refusal(`Cannot ${act}: who pays this invoice could not be checked. Try again, or ask the office.`);
   if (owner) throw refusal(`Cannot ${act} an invoice billed to a third party. Ask the office.`);
 }
-// A payment is refused the same way, but the visit checkout may still take the money when only the invoice's delivery is in doubt.
-async function fenceTechPayment(trx, tech, invoice, checkoutTender) {
-  const taken = checkoutTender && require('./invoice-helpers').isStaleClaimReviewHold(invoice) ? { ...invoice, scheduled_send_error: null } : invoice;
-  await refusePayerInvoice(trx, tech, taken, 'record a payment on');
+// A payment is refused the same way, except that money in hand is still taken when only the invoice's delivery is in doubt.
+function refuseTechPayment(conn, tech, invoice) {
+  const deliveryOnly = require('./invoice-helpers').isStaleClaimReviewHold(invoice);
+  return refusePayerInvoice(conn, tech, deliveryOnly ? { ...invoice, scheduled_send_error: null } : invoice, 'record a payment on');
+}
+async function fenceTechPayment(trx, tech, invoice) {
+  await refuseTechPayment(trx, tech, invoice);
   await fenceTechRoute(trx, tech, invoice.customer_id);
 }
 
@@ -234,5 +237,5 @@ async function alertTappedPrepay({ id: paymentId, metadata, amount_received: rec
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, payerOwnsNow, refusePayerInvoice, fenceTechPayment, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, payerOwnsNow, refusePayerInvoice, refuseTechPayment, fenceTechPayment, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };

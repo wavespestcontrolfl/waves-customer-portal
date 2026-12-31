@@ -7,8 +7,8 @@ const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
-const { billingTech, techHandlesBilling, fenceTechRoute, payerOwnsNow, refusePayerInvoice, whileOnRoute, alertTechBilling } = require('./tech-billing');
-const { invoiceHeldForChemicalReview, isStaleClaimReviewHold, invoiceAmountDue } = require('./invoice-helpers');
+const { billingTech, techHandlesBilling, fenceTechRoute, refusePayerInvoice, refuseTechPayment, whileOnRoute, alertTechBilling } = require('./tech-billing');
+const { invoiceHeldForChemicalReview, isStaleClaimReviewHold, invoiceWithdrawnFromCustomer, invoiceAmountDue } = require('./invoice-helpers');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
 
@@ -22,25 +22,31 @@ const INVOICE_KEYS = [
 const LINE_KEYS = ['description', 'quantity', 'unit_price', 'amount', 'category'];
 const linesOf = (value) => (typeof value === 'string' ? JSON.parse(value) : value) || [];
 
-async function techInvoice(invoice) {
+function techInvoice(invoice, payerBilled) {
   const { customer, active_payment_plan: plan, scheduled_send_error: sendError } = invoice;
   return {
     ...pick(customer, ['first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file']),
     ...pick(invoice, INVOICE_KEYS),
     line_items: linesOf(invoice.line_items).map((line) => pick(line, LINE_KEYS)),
     active_payment_plan: plan ? pick(plan, ['id', 'payment_amount', 'payment_frequency']) : null,
-    // Billed to a third party, or not known: yes or no, never who. The same live answer the actions are refused by.
-    payer_billed: Boolean(await payerOwnsNow(invoice)),
+    // Billed to a third party, or not known: yes or no, never who.
+    payer_billed: payerBilled,
     review_hold: isStaleClaimReviewHold(invoice),
     chemical_review_hold: invoiceHeldForChemicalReview(invoice),
     ...(sendError ? { scheduled_send_error: 'Ask the office.' } : {}),
   };
 }
 
-// One at a time: each asks who pays it now.
+// One customer's invoices, with the live answer to who pays each: asked once for all of them, and again for a visit billed
+// together, where any one of its services can have a payer.
 async function techInvoices(invoices) {
+  const { ownedIds, unverifiable } = await require('./invoice-payer-ownership').liveInvoiceOwnership(invoices[0]?.customer_id, invoices, db, { byCandidatePayer: true });
   const rows = [];
-  for (const invoice of invoices) rows.push(await techInvoice(invoice));
+  for (const invoice of invoices) {
+    const billed = unverifiable || ownedIds.has(String(invoice.id)) || invoiceWithdrawnFromCustomer(invoice)
+      || (invoice.visit_completion_packet_id ? await require('./visit-completion-packets').invoicePayerOwnedNow(invoice.id) : false);
+    rows.push(techInvoice(invoice, billed));
+  }
   return rows;
 }
 
@@ -88,8 +94,14 @@ async function checkTheirInvoice(req, act) {
 // In front of a read that only serves such an action, and of an upload.
 const mayActOnInvoice = (act) => (req, res, next) => checkTheirInvoice(req, act).then(() => next(), next);
 
-// A payment from this page, before the customer's own open payment is touched. The visit checkout's is judged as it is recorded.
-const mayRecordPayment = (req, res, next) => (req.body?.checkoutTender === true ? next() : mayActOnInvoice('record a payment on')(req, res, next));
+// A payment, before the customer's own open payment is touched. It is judged again as it is recorded.
+const mayRecordPayment = async (req, _res, next) => {
+  try {
+    const tech = billingTech(req);
+    if (tech) await refuseTechPayment(db, tech, await invoiceRow(req.params.id));
+    return next();
+  } catch (err) { return next(err); }
+};
 
 // For a writer that locks the invoice itself: it runs this in that transaction, on the locked row. Nothing for the office.
 function lockedInvoiceCheck(req, act) {
@@ -138,7 +150,7 @@ async function refuseSend(conn, tech, invoice) {
 
 // In front of the office's send: only the page's own fields, the invoice as it is now, and the proof the sender runs again as it
 // claims the invoice and before each message. A dispute hold is not theirs to pass, a send never closes a visit, and what cannot go
-// out now is not queued for later (refusalOnly).
+// out now is not queued for later.
 async function techInvoiceSend(req, res, next) {
   try {
     const tech = billingTech(req);
@@ -148,7 +160,7 @@ async function techInvoiceSend(req, res, next) {
     if (refusal) return res.status(409).json({ ok: false, error: refusal });
     req.body = pick(req.body, SEND_BODY);
     req.techSend = {
-      holdExempt: null, refusalOnly: true,
+      holdExempt: null, noLaterSend: true,
       expectedVersion: {
         updatedAtMs: invoice.updated_at?.getTime(), closeoutTarget: 'none', everyLeg: true, neverSettles: true,
         verifyOwner: (row, conn) => refuseSend(conn, tech, { ...row, scheduled_send_error: row.claimed_send_error ?? row.scheduled_send_error }),
@@ -171,7 +183,8 @@ function techReceiptProof(req) {
     const refusal = await proveTheirs(db, tech, await invoiceRow(req.params.id), 'send a receipt for');
     return refusal ? null : { theirs: true };
   };
-  return { expect: { approved: { theirs: true }, rederive: theirs } };
+  // And as each message is handed over: a receipt takes a while to draw.
+  return { expect: { approved: { theirs: true }, rederive: theirs, matches: theirs } };
 }
 
 // What the technician is told of a receipt. The admins hear of one that went out by either way.
@@ -224,4 +237,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { onTheirCustomer, techInvoice, techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };

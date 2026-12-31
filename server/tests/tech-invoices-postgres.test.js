@@ -132,7 +132,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
   afterEach(() => { delete process.env.GATE_TECH_BILLING; });
   afterAll(async () => {
     await new Promise((resolve) => { server.close(resolve); });
-    for (const table of ['activity_log', 'sms_log', 'collections_flags', 'invoice_followup_sequences', 'invoice_attachments', 'invoices', 'scheduled_services', 'notification_prefs']) {
+    for (const table of ['payments', 'payment_plans', 'activity_log', 'sms_log', 'collections_flags', 'invoice_followup_sequences', 'invoice_attachments', 'invoices', 'service_visits', 'scheduled_services', 'notification_prefs']) {
       await db(table).whereIn('customer_id', customers).del().catch(() => {});
     }
     await db('customers').whereIn('id', customers).del().catch(() => {});
@@ -181,7 +181,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
         expect(await statuses(READS, invoice, attachment)).toEqual(READS.map(() => 200));
         // A receipt is refused for not being paid first.
         expect(await statuses(WRITES, invoice, attachment)).toEqual(WRITES.map((_, i) => (i === 2 ? 400 : 409)));
-        expect(await statuses(MONEY, invoice)).toEqual([409, 409]);
+        if (invoice !== unconfirmed) expect(await statuses(MONEY, invoice)).toEqual([409, 409]);
         await untouched(invoice, attachment);
       }
       for (const invoice of [stamped, assignedLater]) {
@@ -193,14 +193,30 @@ postgres('the Invoices page of a technician who handles billing', () => {
       expect(release).not.toHaveBeenCalled();
       // Money taken at the visit is still taken when only the invoice's delivery is in doubt.
       const pays = (...args) => db.transaction((trx) => require('../services/tech-billing').fenceTechPayment(trx, ...args));
-      await expect(pays(me, unconfirmed, true)).resolves.toBeUndefined();
-      await expect(pays(me, unconfirmed, false)).rejects.toMatchObject({ statusCode: 409 });
-      await expect(pays(me, assignedLater, true)).rejects.toMatchObject({ statusCode: 409 });
-      // Held as they tap: nothing is recorded.
+      await expect(pays(me, unconfirmed)).resolves.toBeUndefined();
+      expect((await call(...MONEY[1](unconfirmed))).status).toBe(200);
+      expect((await row('invoices', unconfirmed.id)).status).toBe('paid');
+      // Visits billed together, one of them to a payer: seen on the screen, and refused even when the payer is named as they tap.
       const tapped = await bill(me.id);
-      release.mockImplementationOnce((trx) => trx('invoices').where({ id: tapped.id }).update({ status: 'scheduled', scheduled_send_error: STALE_SEND_PARK_ERROR }));
-      expect(await call(...MONEY[1](tapped))).toMatchObject({ status: 409, body: { error: 'Cannot record a payment on an invoice held for the office to review.' } });
+      const own = await db('scheduled_services').where({ customer_id: tapped.customer_id }).first();
+      const [{ id: other }] = await db('scheduled_services').insert({ customer_id: tapped.customer_id, technician_id: me.id, scheduled_date: own.scheduled_date, service_type: 'Lawn Care', status: 'confirmed' }).returning('id');
+      const [{ id: visit }] = await db('service_visits').insert({ customer_id: tapped.customer_id, scheduled_date: own.scheduled_date, stop_base_key: randomUUID(), created_by: 'test' }).returning('id');
+      const [{ id: packet }] = await db('visit_completion_packets').insert({ visit_id: visit, idempotency_key: randomUUID(), request_hash: 'x', payload: '{}' }).returning('id');
+      for (const service of [own.id, other]) await db('visit_completion_packet_items').insert({ packet_id: packet, scheduled_service_id: service, derived_idempotency_key: randomUUID() });
+      await db('invoices').where({ id: tapped.id }).update({ scheduled_service_id: own.id, visit_completion_packet_id: packet });
+      const payOther = (conn) => conn('scheduled_services').where({ id: other }).update({ payer_id: payer.id });
+      release.mockImplementationOnce(payOther);
+      const pay = (extra) => call('POST', `/invoices/${tapped.id}/record-payment`, { method: 'cash', totalSeen: 120, ...extra });
+      const theirs = { status: 409, body: { error: 'Cannot record a payment on an invoice billed to a third party. Ask the office.' } };
+      expect((await call('GET', `/invoices/${tapped.id}?full=1`)).body.payer_billed).toBe(false);
+      expect(await pay({ checkoutTender: true })).toMatchObject(theirs);
+      expect(release).toHaveBeenCalledTimes(2);
+      await payOther(db);
+      for (const extra of [{}, { checkoutTender: true }]) expect(await pay(extra)).toMatchObject(theirs);
+      expect(release).toHaveBeenCalledTimes(2);
+      expect((await call('GET', `/invoices/${tapped.id}?full=1`)).body.payer_billed).toBe(true);
       expect(await row('invoices', tapped.id)).toMatchObject({ status: 'sent', paid_at: null });
+      await db('scheduled_services').where({ id: other }).update({ payer_id: null });
       release.mockRestore();
       // A payer named while the files are being stored: none is kept.
       const late = await bill(me.id);
@@ -296,6 +312,27 @@ postgres('the Invoices page of a technician who handles billing', () => {
       spy.mockRestore();
       await left(last);
       expect(Number((await row('customers', last.customer_id)).account_credits)).toBe(500);
+      // Credit that is not drawn beside a payment plan leaves the bill to be sent.
+      const planned = await bill(me.id, {}, { account_credits: 500, auto_apply_account_credit: true });
+      await db('payment_plans').insert({ invoice_id: planned.id, customer_id: planned.customer_id, status: 'active', next_payment_date: etDateString(), plan_start_date: etDateString(), payment_amount: 20, payment_frequency: 'monthly', total_balance: 120 });
+      expect((await call('POST', `/invoices/${planned.id}/send`, { resend: true })).body).toMatchObject({ ok: true });
+      sent = [];
+      // Part of it drawn, then the visit is called off before either message leaves: the credit goes back.
+      const off = await bill(me.id, { status: 'draft', sent_at: null }, { account_credits: 50, auto_apply_account_credit: true });
+      await db('scheduled_services').insert({ customer_id: off.customer_id, technician_id: me.id, scheduled_date: etDateString(), service_type: 'Lawn Care', status: 'confirmed' });
+      const visit = await visitOf(off);
+      await db('invoices').where({ id: off.id }).update({ scheduled_service_id: visit.id });
+      const drawn = [];
+      mockText.mockImplementationOnce(async (input) => {
+        drawn.push(Number((await row('invoices', off.id)).credit_applied));
+        await db('scheduled_services').where({ id: visit.id }).update({ status: 'cancelled' });
+        const handed = await input.withProviderHandoff(async () => { sent.push('text'); return { sent: true }; });
+        return { sent: false, blocked: true, ...handed };
+      });
+      await call('POST', `/invoices/${off.id}/send`, {});
+      expect([drawn, sent]).toEqual([[50], []]);
+      expect((await row('invoices', off.id)).status).not.toBe('sending');
+      expect(Number((await row('customers', off.customer_id)).account_credits)).toBe(50);
     } finally { gates.autoApplyAccountCredit = gate; }
   });
 
@@ -374,6 +411,16 @@ postgres('the Invoices page of a technician who handles billing', () => {
     spy.mockRestore();
     expect(sent).toEqual(['email']);
     expect((await row('invoices', late.id)).receipt_sent_at).toBeNull();
+    // Nor when they are given away while it is drawn.
+    const drawing = await bill(me.id, paid);
+    mockEmail.mockImplementationOnce(async (input) => {
+      await giveAway(drawing);
+      // The library runs the sender's check just before the request, and answers a refusal as not sent.
+      try { await input.withProviderHandoff(async (_dispatch, lastCheck) => { await lastCheck(); sent.push('late receipt'); }); } catch (err) { return { sent: false, blocked: err.providerBoundaryBlocked, reason: err.message }; }
+      return { sent: true, message: { id: null }, sentAt: new Date() };
+    });
+    expect((await call('POST', `/invoices/${drawing.id}/send-receipt`, { via: 'email' })).body).toMatchObject({ email: { ok: false } });
+    expect(sent).toEqual(['email']);
   });
 
   test('a file is added and removed, only on its own invoice', async () => {

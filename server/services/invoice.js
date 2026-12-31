@@ -9288,7 +9288,9 @@ const InvoiceService = {
       // found terminal at send never voids the invoice here (held for review,
       // INVOICE_VISIT_TERMINAL_UNVOIDED, exactly as a safety-refused void), and a
       // hold refusal never requeues it for a later send outside the approval.
-      refusalOnly = false,
+      refusalOnly,
+      // Whether a text or a hold refusal may still go out later on its own. A technician's send says no and keeps the rest.
+      noLaterSend = refusalOnly,
       // Intelligence Bar send_invoice: { updatedAtMs, digest } of the invoice row its card
       // showed. The claim refuses (approved_version_changed, nothing sent) when an edit or
       // a partial credit changed the amount due or the lines after the card. Null = unchanged.
@@ -9311,7 +9313,7 @@ const InvoiceService = {
     const retryOnce = () => this.sendViaSMSAndEmail(invoiceId, {
       requestReview, reviewDelayMinutes, allowClaimed, claimToken, firstDeliveryOnly, overridesReviewHold,
       emailRecipientOverride, emailCc, payUrlParams, operatorInitiated, holdExempt, customerInitiated, actorTechnicianId, skipAccountCreditAutoApply, expectedTotal, _zeroDueRetried: true, _underRenewalGate,
-      expectedRecipients, refusalOnly, expectedVersion, channels, adoptsQueuedInvoiceSend,
+      expectedRecipients, refusalOnly, noLaterSend, expectedVersion, channels, adoptsQueuedInvoiceSend,
     });
 
     // Phase 2: an accrued invoice (on a payer statement) is never delivered
@@ -9334,7 +9336,7 @@ const InvoiceService = {
         return withRenewalSendGate({ id: invoiceId, annual_prepay_term_id: accrualPre.annual_prepay_term_id }, () => this.sendViaSMSAndEmail(invoiceId, {
           requestReview, reviewDelayMinutes, allowClaimed, claimToken, firstDeliveryOnly, overridesReviewHold,
           emailRecipientOverride, emailCc, payUrlParams, operatorInitiated, holdExempt, customerInitiated, actorTechnicianId, skipAccountCreditAutoApply, expectedTotal, _zeroDueRetried, _underRenewalGate: true,
-          expectedRecipients, refusalOnly, expectedVersion, channels, adoptsQueuedInvoiceSend,
+          expectedRecipients, refusalOnly, noLaterSend, expectedVersion, channels, adoptsQueuedInvoiceSend,
         }));
       }
     }
@@ -9539,7 +9541,7 @@ const InvoiceService = {
           ...(expectedVersion?.verifyOwner ? { verifyOwner: expectedVersion.verifyOwner } : {}),
           ...(expectedVersion?.followupCadence ? { approvedCadence: expectedVersion.followupCadence } : {}),
           // The bar never leaves a replay behind (no later text or email outside its approval).
-          ...(refusalOnly ? { noReplay: true } : {}),
+          ...(noLaterSend ? { noReplay: true } : {}),
         });
         if (smsResult?.payUrl) payUrl = smsResult.payUrl;
         if (smsResult?.settled_zero_due) {
@@ -9680,7 +9682,7 @@ const InvoiceService = {
     // A refusal-only send (the Intelligence Bar) never queues a later text:
     // that replay would run outside its approval (recipient, total).
     if (!allowClaimed
-      && !refusalOnly
+      && !noLaterSend
       && REPLAY_HOLD_CODES.includes(sms.code)
       && sms.deliveryOutcome !== "uncertain"
       && sms.deferred
@@ -10123,7 +10125,7 @@ const InvoiceService = {
       }
       // A collections dispute-hold refusal always leaves the invoice SCHEDULED, never a
       // draft nothing sends after the release (the sender holds it, then sends it).
-      if (restored && !allowClaimed && !refusalOnly && (sms.code === "COLLECTION_HOLD_DEFER" || email.code === "COLLECTION_HOLD_DEFER")) {
+      if (restored && !allowClaimed && !noLaterSend && (sms.code === "COLLECTION_HOLD_DEFER" || email.code === "COLLECTION_HOLD_DEFER")) {
         await require("./collections/collection-hold").requeueHeldInvoice(invoiceId, { customerId: claim.invoice.customer_id });
       }
     }
