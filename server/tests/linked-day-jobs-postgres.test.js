@@ -188,7 +188,7 @@ describeOrSkip('the Same-day jobs box', () => {
     expect(await tagged()).toBe('');
   });
 
-  test('the office links and unlinks; the choice survives a move within the day, and a Link ends when one of the two goes to another day', async () => {
+  test('the office links and unlinks; the choice survives a move within the day, and a Link holds once both jobs are on another day', async () => {
     expect(onInvoice((await link('office', ids.c, true)).body.box)).toBe('abc');
     expect(onInvoice((await link('office', ids.b, false)).body.box)).toBe('ac');
     await db('scheduled_services').where({ id: ids.c }).update({ window_start: '16:00', window_end: '17:00' });
@@ -196,7 +196,7 @@ describeOrSkip('the Same-day jobs box', () => {
     await db('scheduled_services').where({ id: ids.c }).update({ scheduled_date: day(1), window_start: '09:00', window_end: '10:00' });
     expect((await box()).count).toBe(0);
     await db('scheduled_services').where({ id: ids.a }).update({ scheduled_date: day(1), window_start: '15:00', window_end: '16:00' });
-    expect((await box('office', ids.a)).count).toBe(0);
+    expect(onInvoice(await box('office', ids.a))).toBe('ca'); // both there again: the office's Link holds
   });
 
   test('a job with no end time runs for its own length', async () => {
