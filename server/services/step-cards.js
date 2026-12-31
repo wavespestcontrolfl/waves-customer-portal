@@ -32,6 +32,10 @@ const STEP_CARDS = {
     attach: ({ procedures }) => require('./termite-inspection-card').attachTermiteInspectionCards(procedures),
     withCard: (sop) => require('./termite-inspection-card').withTermiteInspectionCard(sop),
   },
+  termiteBond: {
+    attach: ({ procedures, visitId, conn }) => require('./termite-bond-card').attachTermiteBondCards(procedures, visitId, conn),
+    withCard: (sop, conn, visitId) => require('./termite-bond-card').withTermiteBondCard(sop, conn, visitId),
+  },
   assessment: {
     attach: ({ procedures }) => require('./assessment-card').attachAssessmentCards(procedures),
     withCard: (sop) => require('./assessment-card').withAssessmentCard(sop),

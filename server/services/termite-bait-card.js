@@ -77,6 +77,12 @@ async function homeFacts(conn, visitId) {
   return { ...stations, coverage, quoted };
 }
 
+/** What covers the home of one visit (termite-bond-card.js). Undefined: not read. */
+async function visitCoverage(conn, visitId) {
+  const visit = await read('visit', visitId, conn('scheduled_services').where({ id: visitId }).first());
+  return visit ? read('bond', visitId, coverageOf(conn, visit)) : undefined;
+}
+
 /** The card. The second argument is what a visit's home has; the library has none. */
 async function baitCard(conn, home = {}) {
   const gear = [...new Set(Object.values(BAIT_CARD_GEAR).flat())].map((key) => ({ key, name: GEAR[key].name }));
@@ -106,4 +112,4 @@ async function withBaitCard(sop, conn, visitId = null) {
   return { ...sop, baitStations: await baitCard(conn, visitId ? await homeFacts(conn, visitId) : {}) };
 }
 
-module.exports = { attachBaitCards, withBaitCard };
+module.exports = { visitCoverage, attachBaitCards, withBaitCard };

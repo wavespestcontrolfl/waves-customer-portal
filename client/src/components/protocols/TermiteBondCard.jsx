@@ -1,0 +1,76 @@
+// admin-ui-standard: v1
+// How to talk with a customer about a termite bond: Explain, Offer, Renew and Terms (owner 2026-12-30). One card for the 1, 5 and 10
+// year bonds and the yearly renewal, on the visit and in the SOP library. The home's bond comes from
+// server/services/termite-bond-card.js. What it covers and what ends it are the signed Termite Retreatment Bond Agreement
+// (service_agreement.termite_bond_retreatment): change one, change the other. The office gives every price.
+import React, { useState } from "react";
+import { formatETDateOnly } from "../../lib/timezone";
+import { Button, Tab, TabList, Tabs } from "../ui";
+import SheetRows, { OpenRow, RowCard } from "./SheetRows";
+
+const Names = ({ title, names }) => <RowCard title={title}>{names.map((name) => <OpenRow key={name} name={name} />)}</RowCard>;
+const day = (value) => formatETDateOnly(value, { month: "long", day: "numeric", year: "numeric" });
+
+const COVERAGE = { bond: "Bond", agreement: "Yearly agreement" };
+const Home = ({ coverage: { kind, years, ends } }) => <RowCard title="This home">
+  <OpenRow name={COVERAGE[kind]} value={years ? `${years} ${years === 1 ? "year" : "years"}` : undefined} />
+  <OpenRow name="Ends" value={day(ends)} />
+</RowCard>;
+
+const Explain = ({ coverage }) => <>
+  {coverage && <Home coverage={coverage} />}
+  <SheetRows title="Say" lines={["“If covered termites come back while your bond is active, we treat again at no extra charge.”", "“It covers treatment. It does not pay for repairs.”"]} />
+  <Names title="Covered" names={["Subterranean termites, Formosan too", "Treating again where they are"]} />
+  <Names title="Not covered" names={["Any repair, old or new damage", "Drywood termites and other pests"]} />
+</>;
+
+const Offer = () => <>
+  <RowCard title="Who"><OpenRow name="A home with our bait stations, and no bond" /></RowCard>
+  <RowCard title="Choices">
+    <OpenRow name="1, 5 or 10 years" note="A longer bond costs less each visit" />
+    <OpenRow name="Billed with each quarterly station check" />
+  </RowCard>
+  <SheetRows title="Say" lines={["“The stations are there to stop termites. The bond means that if they still get in, we treat again at no extra charge.”", "“You can pick 1, 5 or 10 years. Want the office to send you the price?”"]} />
+  <RowCard title="What they say">
+    <OpenRow name="Yes" note="Tell the office which length. It sends the price and the agreement to sign" />
+    <OpenRow name="Too expensive" note="A longer bond costs less each visit" />
+    <OpenRow name="Not now" note="Write it in your note" />
+  </RowCard>
+  <Names title="Do not" names={["Give a price or a discount", "Promise repairs", "Say they are covered before they sign"]} />
+</>;
+
+const Renew = () => <>
+  <RowCard title="When"><OpenRow name="The last visit before it ends" note="Yes, No and Unsure show on that visit" /></RowCard>
+  <SheetRows title="Say" lines={["“Your termite bond is ending soon. Do you want to keep it?”"]} />
+  <RowCard title="Save their answer">
+    <OpenRow name="Yes" note="The office renews it and gives the price" />
+    <OpenRow name="No" note="The office closes it. Coverage stops on the day it ends" />
+    <OpenRow name="Unsure" note="The office calls them" />
+  </RowCard>
+  <RowCard title="If it runs out">
+    <OpenRow name="New inspection first" note="It may need a new treatment, at today’s price" />
+  </RowCard>
+  <RowCard title="Yearly renewal, no bait stations"><OpenRow name="Do a termite inspection first" /></RowCard>
+</>;
+
+const Terms = () => <>
+  <SheetRows title="Can end the bond" lines={["A missed payment", "Leaks or water that are not fixed", "Wood, mulch or debris left against the house", "An addition or new construction", "Digging or landscaping where we treated", "Another company treating the house"]} />
+  <Names title="The customer agrees to" names={["Let us in to inspect and treat", "Fix leaks and problems we point out", "Call us soon if they see termites"]} />
+  <RowCard title="Selling the home">
+    <OpenRow name="The bond can move to the new owner" note="We inspect again first. There may be a fee" />
+  </RowCard>
+  <RowCard title="A question not on this card"><OpenRow name="Call the office" /></RowCard>
+</>;
+
+const BODY = { Explain, Offer, Renew, Terms };
+
+export default function TermiteBondCard({ card }) {
+  const [step, setStep] = useState("Explain");
+  const Body = BODY[step];
+  const next = card.parts[card.parts.indexOf(step) + 1];
+  return <>
+    <Tabs value={step} onValueChange={setStep}><TabList aria-label="Steps" className="flex justify-between sm:justify-center sm:gap-8">{card.parts.map((each) => <Tab key={each} value={each}>{each}</Tab>)}</TabList></Tabs>
+    <Body coverage={card.coverage} />
+    {next && <Button variant="primary" density="touch" className="w-full" onClick={() => setStep(next)}>{next}</Button>}
+  </>;
+}
