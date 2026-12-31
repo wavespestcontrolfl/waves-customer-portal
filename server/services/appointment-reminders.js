@@ -7302,8 +7302,7 @@ const AppointmentReminders = {
           // Multi-visit group = a series obligation: recovery must send the
           // COMBINED series template, not a single-visit "your visit on X
           // was cancelled" text (codex r8). handleSeriesCancellation adopts
-          // the pending claims, sends the series copy, and finalizes
-          // retryable-aware.
+          // the pending claims, sends the series copy, finalizes retryable-aware.
           await this.handleSeriesCancellation(
             group.map((g) => g.scheduled_service_id),
             group[0].scheduled_service_id,
