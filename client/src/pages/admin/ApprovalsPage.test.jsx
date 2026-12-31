@@ -424,6 +424,13 @@ test('asking for something different moves the card to what Claude is working on
   expect(sent()).toEqual([['different', { pending_action_id: 'card-1', words: 'Only the first two' }]]);
 });
 
+test('a card he wants different still says its deadline when he opens it', async () => {
+  serve([{ ...item(1), fact: 'Posts Thu, Dec 31, 12:05 PM', due: '2026-12-31T17:05:00Z', note: { words: 'Later', at: '2026-12-31T02:00:00Z' } }]);
+  page();
+  await press('Open: Sample change 1');
+  expect(await screen.findByText('Posts Thu, Dec 31, 12:05 PM')).toBeInTheDocument();
+});
+
 test('what he answered shows there too, with when', async () => {
   serve([], {}, [], undefined, { ownerAnswered: [asking({ owner_answer: 'Floratam', owner_answered_at: '2026-12-31T02:00:00Z' })] });
   page();

@@ -138,10 +138,8 @@ async function clearAlreadyTrue(actorId) {
   const proven = await alreadyTrue(waiting.map(({ id, tool, row }) => ({ id, tool, input: asked(row) })));
   let cleared = 0;
   for (const [id, evidence] of proven) {
-    cleared += await db('ib_pending_actions').where({ id, status: 'pending', requested_by: String(actorId) })
-      // Put back while this ran, or he wants it different: it stays.
-      .whereRaw("NOT EXISTS (SELECT 1 FROM ib_tasks AS task WHERE task.id = task_id AND (task.request->'keep_open' IS NOT NULL OR task.request->'note' IS NOT NULL))")
-      .update({ status: 'cancelled', result: JSON.stringify({ already_true: evidence }), updated_at: db.fn.now() });
+    // Put back while this ran, or he wants it different: it stays.
+    if (await VoiceWaiting.endCard(actorId, { id }, { already_true: evidence }, "(request->'keep_open' IS NOT NULL OR request->'note' IS NOT NULL)")) cleared += 1;
   }
   return cleared > 0;
 }

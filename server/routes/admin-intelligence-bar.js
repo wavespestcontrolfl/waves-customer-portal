@@ -6057,6 +6057,8 @@ router.post('/waiting/edit', async (req, res, next) => {
     const shown = await showCardAgain(req, row, task, { input: changed.input, edited });
     // Another screen made its own new card from this one: that card does not have his change.
     if (shown.body.replayed) return res.status(409).json({ error: 'This card was already made again. Close it and open it once more.', code: 'opened_elsewhere' });
+    // It waited for a chat, with its bell closed. Now it needs him again.
+    if (task.request.note && shown.body.pendingAction) await ApprovalsBell.ring(actorId, shown.body.pendingAction.id);
     return res.status(shown.status).json({ ...shown.body, ...(await besideCard(shown.body.pendingAction, task, actorId)) });
   } catch (err) { return next(err); }
 });

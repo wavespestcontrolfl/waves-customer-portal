@@ -10,6 +10,7 @@
  * A change Claude asked for with the owner's key (claude-changes.js) waits the same way, under Agents, Waiting, until
  * the owner decides it (owner 2026-12-28), whatever the spoken switch says.
  */
+const crypto = require('crypto');
 const db = require('../../models/db');
 const { gateEnvValue } = require('../../config/feature-gates');
 const { etParts, etDateString, startOfETDay, formatETDayDate, formatETTime } = require('../../utils/datetime-et');
@@ -148,22 +149,30 @@ async function noteDifferent(actorId, id, said) {
     const card = await trx('ib_pending_actions').where({ id, requested_by: String(actorId), status: 'pending' }).whereNotNull('task_id').forUpdate().first('task_id');
     if (!card) return false;
     return (await trx('ib_tasks').where({ id: card.task_id, actor_id: String(actorId) }).whereRaw("request->>'asked_by' = 'claude'")
-      .update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ note: { words: text, at: new Date().toISOString() } })]) })) > 0;
+      .update({ request: trx.raw('request || ?::jsonb', [JSON.stringify({ note: { id: crypto.randomUUID(), words: text, at: new Date().toISOString() } })]) })) > 0;
   });
 }
 
 /** What he said to each card he wants different. `request` names the words too: words he wrote since are another request. */
 async function wantsDifferent(actorId) {
   return (await list(actorId, { from: 'claude', limit: Infinity })).filter(({ note }) => note)
-    .map(({ taskId, title, tool, note, row }) => ({ request: `${taskId}.${new Date(note.at).getTime()}`, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at }));
+    .map(({ taskId, title, tool, note, row }) => ({ request: note.id, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at }));
+}
+
+/** Ends one of his waiting cards by itself. `unless` is read after the card is locked, so words he wrote or a card he put back
+ * at the same moment count. True when it ended. */
+async function endCard(actorId, card, result, unless, bindings = []) {
+  return db.transaction(async (trx) => {
+    const row = await trx('ib_pending_actions').where({ ...card, requested_by: String(actorId), status: 'pending' }).forUpdate().first('id', 'task_id');
+    if (!row || await trx('ib_tasks').where({ id: row.task_id }).whereRaw(unless, bindings).first('id')) return false;
+    await trx('ib_pending_actions').where({ id: row.id }).update({ status: 'cancelled', result: JSON.stringify(result), updated_at: trx.fn.now() });
+    return true;
+  });
 }
 
 /** A chat did what his words asked, so the card they were about ends, unless he wrote other words since. */
-async function askedAgain(actorId, { taskId, said_at: at }, ended) {
-  await db('ib_pending_actions as card').where({ task_id: taskId, requested_by: String(actorId), status: 'pending' })
-    .whereRaw("EXISTS (SELECT 1 FROM ib_tasks AS task WHERE task.id = card.task_id AND task.request->'note'->>'at' = ?)", [at])
-    .update({ status: 'cancelled', result: JSON.stringify({ ended: `You asked for something different. ${ended}` }), updated_at: db.fn.now() });
-}
+const askedAgain = (actorId, { request, taskId }, ended) => endCard(actorId, { task_id: taskId }, { ended: `You asked for something different. ${ended}` },
+  "request->'note'->>'id' IS DISTINCT FROM ?", [request]);
 
 /** Puts back a request that cleared itself. It then waits until the owner decides it, whatever the records say. */
 async function reopen(actorId, id) {
@@ -178,4 +187,4 @@ async function reopen(actorId, id) {
   });
 }
 
-module.exports = { live, deadline, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, noteDifferent, wantsDifferent, askedAgain, reopen, WAITS_UNTIL_HOUR };
+module.exports = { live, deadline, fromClaude, stillWaiting, requestFor, restockProduct, isRunning, list, finished, noteDifferent, wantsDifferent, askedAgain, endCard, reopen, WAITS_UNTIL_HOUR };

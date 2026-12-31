@@ -89,8 +89,8 @@ async function readRequests() {
 const comingUp = (check) => ({ id: check.id, title: check.what, fact: when(planned(check)) });
 const toldClaude = (at) => `Answered, waiting for Claude, ${when(at)}`;
 const saidItem = (check) => ({ id: check.id, title: check.ask || check.what, fact: toldClaude(check.owner_answered_at) });
-// He can still open the card and decide it.
-const notedItem = (request) => ({ ...request, fact: toldClaude(request.note.at), due: null, opens: true });
+// He can still open the card, with its deadline, and decide it.
+const notedItem = (request) => ({ id: request.id, title: request.title, fact: toldClaude(request.note.at), opens: request });
 const answeredItem = (check) => ({ id: check.id, title: check.what, fact: check.answer, at: check.answered_at });
 const endedItem = (request) => ({ ...request, fact: `${request.fact} ${when(request.at)}`, whole: true });
 const without = (id, key = "id") => (list) => list.filter((one) => one[key] !== id);
@@ -173,7 +173,7 @@ function WaitingLists({ lists, reads, busy, onOpen, onBack }) {
         {clear && <AllDone />}
         <NeedYou items={lists.decide} busy={busy} onOpen={onOpen} />
         <Section title="To read" items={lists.read}>{(item) => <Row key={item.id} item={item}><RowButton item={item} word="Read" busy={busy} onOpen={onOpen} /></Row>}</Section>
-        <Fold title="Claude is working on" items={lists.working}>{(item) => <Row key={item.id} item={item}>{item.opens && <RowButton item={item} word="Open" busy={busy} onOpen={onOpen} />}</Row>}</Fold>
+        <Fold title="Claude is working on" items={lists.working}>{(item) => <Row key={item.id} item={item}>{item.opens && <RowButton item={item.opens} word="Open" busy={busy} onOpen={onOpen} />}</Row>}</Fold>
         <Fold title="Finished" items={lists.finished}>{(item) => <Row key={item.id} item={item}>{item.reopens && <PutBack item={item} onBack={onBack} />}</Row>}</Fold>
       </div>
     </HoldUntilFresh>

@@ -184,6 +184,34 @@ suite('a change Claude asks for', () => {
       expect(shown.map(({ id }) => id)).toEqual([oldest.id, newest.id]);
     });
 
+    test('the change he did not want is no answer, even once it came true', async () => {
+      await ask('Nokomis');
+      const [item] = await waiting();
+      await different(item.id, 'Osprey');
+      const [wish] = await wants();
+      const truth = jest.spyOn(require('../services/claude-already-true'), 'alreadyTrue');
+      expect((await ask('Nokomis', { answers: wish.request })).data).toMatchObject({ already_asked: true, his_words: 'Osprey' });
+      expect(truth).not.toHaveBeenCalled();
+      truth.mockRestore();
+      expect(await waiting()).toHaveLength(1);
+    });
+
+    test('words he writes while a card is being ended count', async () => {
+      await ask('Nokomis');
+      const [item] = await waiting();
+      const { endCard } = require('../services/intelligence-bar/voice-waiting');
+      let ending;
+      await db.transaction(async (trx) => {
+        const { task_id: id } = await trx('ib_pending_actions').where({ id: item.id }).forUpdate().first('task_id');
+        await trx('ib_tasks').where({ id }).update({ request: trx.raw(`request || '{"note": {"words": "Osprey"}}'::jsonb`) });
+        ending = endCard(owner, { id: item.id }, {}, "request->'note' IS NOT NULL");
+        // It waits for this card before he is done writing.
+        await new Promise((ready) => { setTimeout(ready, 300); });
+      });
+      expect(await ending).toBe(false);
+      expect(await waiting()).toHaveLength(1);
+    });
+
     test('words he wrote again after a chat read them keep their card', async () => {
       await ask('Nokomis');
       const [item] = await waiting();
@@ -232,7 +260,7 @@ suite('a change Claude asks for', () => {
       await ask('Nokomis');
       const [item] = await waiting();
       const { task_id: request } = await db('ib_pending_actions').where({ id: item.id }).first('task_id');
-      expect((await ask('Osprey', { answers: `${request}.${Date.now()}` })).code).toBe('not_found');
+      expect((await ask('Osprey', { answers: request })).code).toBe('not_found');
       expect((await ask('Osprey', { answers: 'x' })).code).toBe('invalid_input');
       expect(await waiting()).toHaveLength(1);
       expect((await different(item.id, 'Osprey', key)).status).toBe(401);
@@ -276,6 +304,15 @@ suite('a change Claude asks for', () => {
       expect(await statusNow(lead)).toBe('unresponsive');
       // What the chat asked for is kept.
       expect((await db('ib_tasks').where({ actor_id: owner }).first('request')).request.asked).toEqual({ lead_id: lead, new_status: 'duplicate' });
+    });
+
+    test('a card he wanted different and then changes himself needs him again, and rings', async () => {
+      const [item] = await waiting();
+      expect((await send('POST', `${IB}/waiting/different`, staff(), { pending_action_id: item.id, words: 'Another status' })).status).toBe(200);
+      expect((await bells())[0].done_at).not.toBeNull();
+      await edit(item.id, { new_status: 'unresponsive' });
+      expect((await waiting())[0].note).toBeUndefined();
+      expect((await bells())[0].done_at).toBeNull();
     });
 
     test('asked again after an edit, what he changed it to is a repeat and what the chat first asked is not', async () => {
