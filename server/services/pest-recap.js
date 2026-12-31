@@ -1208,9 +1208,9 @@ async function submitRecap({
     const completionSmsSendingFresh = existingNotes.completionSmsStatus === 'sending'
       && completionSmsAttemptedAtMs
       && Date.now() - completionSmsAttemptedAtMs < 10 * 60 * 1000;
-    completionSmsAlreadySent = existingNotes.completionSmsStatus === 'sent'
-      || !!existingNotes.sentSmsBody
-      || completionSmsSendingFresh;
+    // 'deferred' waits on the text rail or for the stop's last job; the skipped one is told by another job's text (stop-text-hold.js).
+    completionSmsAlreadySent = [['sent', 'deferred', 'skipped_recap_sms_already_sent'].includes(existingNotes.completionSmsStatus),
+      existingNotes.sentSmsBody, completionSmsSendingFresh].some(Boolean);
     // Fast Complete's fixed re-service text is frozen onto the record at
     // insert (completionSmsRecapMode), before /complete writes 'sending':
     // that record's one completion text belongs to /complete, so a recap

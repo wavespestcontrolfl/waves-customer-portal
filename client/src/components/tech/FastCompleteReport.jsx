@@ -1025,6 +1025,7 @@ const SMS_RESULT = {
   no_phone: () => 'No phone on file, so no text or app message went out. The report is in the customer’s portal.',
   skipped_recap_sms_already_sent: () => 'A message already went to the customer for this visit.',
   waiting_linked_jobs: () => 'The text and invoice go out after the last linked job.',
+  waiting_stop_jobs: () => 'The text goes out after the last job here.',
   suppressed_delivery_mode: () => 'Nothing was sent: this visit’s report is not sent to customers.',
   blocked: (reason) => `No text or app message went out: ${reason || 'the customer’s message settings held it'}.`,
   failed: (reason) => `The text or app message did not go out${reason ? ` (${reason})` : ''}. The office can resend it.`,

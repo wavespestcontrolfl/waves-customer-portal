@@ -1,18 +1,13 @@
 /**
  * Compact flagship format (owner spec 2026-07-28): one hero + compact
  * cards, official names lead, DB-locked facts, Community Notes cap,
- * reaction footer, and the listwise re-rank pure pieces.
+ * reaction footer.
  */
 
 const {
   assembleWavesNewsletter,
   deriveEventLabels,
 } = require('../services/newsletter-draft');
-const {
-  parseListwiseRanking,
-  applyListwiseNudges,
-  listwiseRerankEnabled,
-} = require('../services/newsletter-autopilot');
 const { validateNewsletterDraft } = require('../services/newsletter-validator');
 
 const HERO = {
@@ -103,48 +98,6 @@ describe('deriveEventLabels (DB-derived, never model prose)', () => {
     expect(deriveEventLabels({ audience_tags: ['worth_the_drive'] })).toContain('Worth the drive');
     expect(deriveEventLabels({ audience_tags: '["free"]' })).toContain('Free');
     expect(deriveEventLabels({})).toEqual([]);
-  });
-});
-
-describe('listwise re-rank pure pieces', () => {
-  const ids = ['a', 'b', 'c', 'd'];
-  const scored = [
-    { id: 'a', editorial_score: 90, admin_status: 'approved' },
-    { id: 'b', editorial_score: 85, admin_status: 'approved' },
-    { id: 'c', editorial_score: 80, admin_status: 'approved' },
-    { id: 'd', editorial_score: 76, admin_status: 'approved' },
-  ];
-
-  afterEach(() => { delete process.env.NEWSLETTER_LISTWISE_RERANK; });
-
-  test('parse drops unknown/duplicate ids and tolerates prose', () => {
-    const text = `Here: {"ranking": ["c", "zz", "a", "a", "b"]}`;
-    expect(parseListwiseRanking(text, ids)).toEqual(['c', 'a', 'b']);
-    expect(parseListwiseRanking('no json', ids)).toEqual([]);
-  });
-
-  test('nudges are bounded ±3, never cross the floor, and stars are untouched', () => {
-    // Model says d is MOST disappointing (rank 0), a least (rank 3).
-    const out = applyListwiseNudges(scored, ['d', 'c', 'b', 'a']);
-    const byId = Object.fromEntries(out.map((e) => [e.id, e]));
-    expect(byId.d.editorial_score).toBeGreaterThan(76);
-    expect(byId.a.editorial_score).toBeLessThan(90);
-    expect(byId.a.editorial_score).toBeGreaterThanOrEqual(75);
-    for (const e of out) {
-      expect(Math.abs((e.listwiseNudge || 0))).toBeLessThanOrEqual(3);
-    }
-    const starred = applyListwiseNudges(
-      [{ id: 'a', editorial_score: 90, admin_status: 'featured' }],
-      ['a'],
-    );
-    expect(starred[0].editorial_score).toBe(90);
-    expect(starred[0].listwiseNudge).toBeUndefined();
-  });
-
-  test('kill switch: only the literal string false disables', () => {
-    expect(listwiseRerankEnabled()).toBe(true);
-    process.env.NEWSLETTER_LISTWISE_RERANK = 'false';
-    expect(listwiseRerankEnabled()).toBe(false);
   });
 });
 

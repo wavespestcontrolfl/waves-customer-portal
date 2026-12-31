@@ -468,17 +468,6 @@ describe('flip a gate from Settings → Features (GATE_SETTINGS_GATE_FLIP)', () 
     expect(ops.executeOpsTool).not.toHaveBeenCalled();
   });
 
-  test('refuses the two retired pay bonus gates in the list and on /preview', async () => {
-    const reason = 'Retired under Offer Letter v11/v12 and must stay off.';
-    for (const name of ['GATE_TECH_REWARDS_MONTHLY_BONUS', 'GATE_TECH_REWARDS_STAY_BONUS']) {
-      expect(row(name)).toMatchObject({ flippable: false, notFlippableReason: reason });
-      const res = await post(`/gates/${name}/preview`, { value: 'true' });
-      expect(res.status).toBe(400);
-      expect((await res.json()).error).toBe(reason);
-    }
-    expect(ops.executeOpsTool).not.toHaveBeenCalled();
-  });
-
   test('refuses core security gates on /preview before creating a pending card', async () => {
     for (const name of ['GATE_ADMIN_MFA', 'GATE_STAFF_DEFAULT_DENY', 'GATE_CRON_JOBS']) {
       const res = await post(`/gates/${name}/preview`, { value: 'false' });

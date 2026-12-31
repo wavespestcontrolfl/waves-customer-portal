@@ -120,7 +120,7 @@ describe('suggestLimitsForProduct', () => {
     const r = suggestLimitsForProduct({ product: product({ pack: { pack: 0.0078125 } }), usage: steady(0.00223), today: '2026-11-24' });
     expect(r.packs).toBe(6); // 0.0468 gal / 0.0078125 = 5.99 -> 6
     expect(r.suggestedReorder).toBe(0.0468); // 0.046875 floored to the catalog's 4 decimals
-    const dispatched = vendorOrderQuantity({ adapter: { packagedQuantity: true }, request: { requested_quantity: r.suggestedReorder, unit: 'gal' }, pricing: { quantity: '1 fl oz' } });
+    const dispatched = vendorOrderQuantity({ request: { requested_quantity: r.suggestedReorder, unit: 'gal' }, pricing: { quantity: '1 fl oz' } });
     expect(dispatched.quantity).toBe(6);
   });
 

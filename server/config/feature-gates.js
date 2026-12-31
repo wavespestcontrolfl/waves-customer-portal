@@ -350,6 +350,7 @@
  *   GATE_FINISH_PEST_AND_BAIT=true (owner 2026-12-24: New Appointment books a rodent bait station service added to a pest visit as its own appointment, same day, time and technician; a rodent bait station visit finished on the same sheet as the pest visit of the same stop joins the pest report as a section, and the pest visit's completion text and report email are the only ones the customer gets; each visit keeps its own completion, price and invoice, and a bait station bill that needs its pay link still sends its own text. Has a gate because it changes which texts and emails a customer gets; services/finished-together.js; read at call time via finishPestAndBaitLive(), dark by default; reports already joined stay joined when it goes off)
  *   GATE_FINISH_PEST_AND_TERMITE=true (owner 2026-12-26: New Appointment books a termite bait station service added to a pest visit as its own appointment, same day, time and technician; a termite bait station visit finished on the same sheet as the pest visit of the same stop joins the pest report as a section, and the pest visit's completion text and report email are the only ones the customer gets; with GATE_FINISH_PEST_AND_BAIT also on, a stop with pest, rodent and termite visits is finished on one sheet; each visit keeps its own completion, price and invoice, and a bait station bill that needs its pay link still sends its own text. Has a gate because it changes which texts and emails a customer gets; services/finished-together.js; read at call time via finishPestAndTermiteLive(), dark by default; reports already joined stay joined when it goes off)
  *   GATE_ONE_TEXT_PER_STOP=true (owner 2026-12-26 "Okay, go ahead": two or more of a customer's services finished at one saved address on one ET day by one technician send ONE finished-visit text, the first one's, and each report of the stop lists the others with a link; pest, lawn, tree and shrub, mosquito, termite stations and treatments, rodent stations, trapping and exclusion, and other pests, in any mix; each visit keeps its own completion, record, report, report email, price and invoice, and a bill that needs its pay link still sends its own text. Has a gate because it changes which texts a customer gets; services/stop-reports.js; read at call time via oneTextPerStopLive(), dark by default; reports already linked stay linked when it goes off)
+ *   GATE_HOLD_STOP_TEXT=true (owner 2026-12-30 "The text message went out. Should have held.": the finished-visit text of a stop with two or more services waits until the last open one is done, then ONE text goes out for all of them; a skipped, cancelled, no-show or moved job does not hold it; a job left open sends nothing by the clock, the office is told at 7 AM and can press Send in the Same-day jobs box; a text that carries its own bill and the lawn watering text go at once as before; charges, invoices and report emails are unchanged. Has a gate because it changes when a customer is texted; services/stop-text-hold.js; read at call time via holdStopTextLive(), dark by default and only with GATE_ONE_TEXT_PER_STOP; off = texts already waiting still go out)
  *   GATE_BOOK_EACH_SERVICE=true (owner 2026-12-26 "I want to do double for all, and I want to do triple for all": New Appointment saves each service of a double or triple stop as its own appointment, same day, time and technician, so each keeps its own report, price and invoice and the stop shares one finished-visit text; the services are the ones services/stop-reports.js lists; a booking from an estimate stays one appointment. Has a gate because it changes how visits, bills and customer texts are split; read at call time via bookEachServiceLive(), dark by default; off = only the bait stations GATE_FINISH_PEST_AND_TERMITE / _BAIT name are split; appointments already booked stay as booked)
  *   GATE_ONE_REPORT_EMAIL_PER_STOP=true (owner 2026-12-26 "That's fine": the report emails of two or more services finished at one stop (GATE_ONE_TEXT_PER_STOP's stop and services) go out as ONE email, when every service there is finished or 60 minutes after the first one, listing each service with its own re-entry and pet instructions, report link and PDF; a service finished later sends its own; texts, reports, prices and invoices are unchanged. Has a gate because it changes which emails a customer gets and when; services/service-report/stop-email.js; read at call time via oneReportEmailPerStopLive(), dark by default; off = every waiting email goes out on its own at the next five-minute run)
  *   GATE_ONE_TEXT_PER_CUSTOMER_DAY=true (owner 2026-10-12/13: one on-the-way text and one arrived text per customer, service address, technician and ET day, however many services or visits that day has; appointment reminders are NOT changed (the existing same-slot merge owns them); the rule never reads visit_id, service_visits or visit_effects; read at call time via oneTextPerCustomerDayLive(), dark by default; off = every tracker text is byte-identical to before)
@@ -660,8 +661,6 @@
  * Customer-facing auto-send gates still require explicit opt-in everywhere.
  *   GATE_CALL_RECORDING_CARD_PAUSE=true (owner 2026-11-16 "ok build all", live-call suite part 9: while card details are spoken on a live-transcribed call, the call recording pauses for 90 seconds. When a stored utterance says "card number", "credit card", "debit card", "card ending", "expiration date", "security code", "CVV", "CVC" or "code on the back", or the live scrub masked a card number, the Dial recording on the caller's call is paused by REST (silence, so it stays aligned with the live text) and resumed at the end; a later trigger only moves the end out. State is call_log.metadata.live_transcription.card_pause. Needs GATE_LIVE_CALL_TRANSCRIPTION on. Read via isEnabled('callRecordingCardPause') at boot, strict 'true', dark by default; off = no recording change and nothing new required. RISK: if a resume fails, the rest of that call's recording is silent and the post-call transcript loses it; the gate is the instant off switch. Sends nothing to a customer; no paid call beyond the Twilio REST update. Kill: delete the variable.)
  *   GATE_TECH_REWARDS_SCOREBOARD=true (owner 2026-11-20, Tech Rewards plan D5-4: a technician sees their own rewards scoreboard on the Staff page, tab Scoreboard under Time: the live season score and its five parts, review rate, commission year to date, season bonus estimate and next stay bonus date, all labeled estimates where they are. Under the board, D5-6: their yearly pay statement, the amounts on their finalized paychecks by pay date. Own numbers only; another technician's id answers 403. Named risk: it shows pay estimates, and a wrong number creates a pay expectation, so the owner checks the numbers first in Staff > Team > Scoreboard preview, which works with this off. Read at call time, strict 'true', dark by default; off = GET /api/tech/rewards-scoreboard answers 404 and the tab is hidden. Pays, sends and files nothing; rollback = unset)
- *   GATE_TECH_REWARDS_STAY_BONUS=true (RETIRED under Offer Letter v11/v12 — stay bonus set to $0; keep off. Originally owner 2026-11-27 Waterfall lock / Scorecard PR 6: pay runs add the flat anniversary stay bonus to an active W-2 field technician's check as an open pay line: $1,500 at 1 year, $3,000 at 3 years, $5,000 at 5 years (replaces earlier 2%/4%/8% draft), each once. The first ready pay run dated on or after the anniversary (up to 60 days after) writes it, covering the prior 12 months for regular-rate overtime. A bonus that is not ready waits for the next run, shows as a note on the pay run, and never holds a pay run. Needs GATE_PAYROLL_PAY_LINES. Named risk: it adds money to technician checks; taxable wages and counts in the regular rate. A paid line never changes. Read at call time via techRewardsStayBonusLive(), strict 'true', dark by default; off = no stay bonus line is written and every open one comes off the next pay run, paid lines stay; rollback = unset. Owner flips.)
- *   GATE_TECH_REWARDS_MONTHLY_BONUS=true (RETIRED under Offer Letter v11/v12 — monthly score bonus and seasonal top prize set to $0; keep off. Originally owner 2026-11-27 Waterfall lock / Scorecard PR 6: pay runs add Monthly Scorecard v2 flat score bonuses — $100 Silver (80-89), $200 Gold (90+), $300 on the 3rd+ consecutive Gold month, due the first Friday after month end from Jan 2027 on — and the September busy-season top prize — $500 flat for Gold in >=5 of 6 months Mar-Aug, skipped if the tech elects 2 paid days off, due the last Friday of September from 2027 on — as open pay lines (monthly_score_bonus, season_top_prize) for active W-2 field technicians employed on payday. Retires skipped $300 December gift and superseded v1 % season bonus. Needs GATE_PAYROLL_PAY_LINES. Named risk: it adds money to technician checks; taxable wages and counts in the regular rate. Read at call time via techRewardsMonthlyBonusLive(), strict 'true', dark by default; off = no monthly/top-prize line is written and every open one comes off the next pay run, paid lines stay; rollback = unset. Owner flips.)
  *   GATE_MAIL_HOME_PAGE=true (owner 2026-11-22, mailer step 2c: the page of one new home on the county deed list, GET /api/public/home/:token, opened from the QR code on a later postcard. It answers with the home's address and its stored quarterly pest plan price, and counts a real open. Off = every request, a real token too, gets the same 404 as an unknown token. It is a new public link page. Read at call time via mailHomePageLive(), strict 'true', dark by default. Nothing is sent. Kill = unset.)
  *   GATE_PAYROLL_PRODUCTION_SHARE=true (owner 2026-11-24, technician production share PR 2 (Technician Terms v3, "Production share"): a pay run adds a "Production share" earning line to the check of a W-2 technician who has production share settings in force for the pay week: the rate times the credited production above the bar, from production-share.js shareForWeek, paid on the Friday check for its own pay week. It is taxable wages and counts in the federal regular rate for its own week (the half-time premium on the share, share / hours worked x 1/2 x overtime hours, rides on the same check through payroll-regular-rate.js). The check stores production_share_cents and a frozen snapshot of the credit (calc_snapshot.productionShare); a stop marked needs review pays $0 and the draft says how many stops need review. The pay stub, run table, run CSV, run totals, the Tech Rewards pay dating, the yearly statement and the tax package W-2 CSV carry it. Needs GATE_PAYROLL; works with GATE_PAYROLL_PAY_LINES on or off. Named risk: it adds money to technician checks. Read at call time via payrollProductionShareLive(), strict 'true', dark by default; off = no share is worked out and every pay run output is byte for byte today's for checks drafted with it off; a check drafted with it on keeps showing what it stored; rollback = unset. Pays, sends and files nothing; the owner finalizes every run and makes every payment himself.)
  *   GATE_MAIL_HOME_TEXT_BOOK=true (owner 2026-11-23, mailer step 2d-3: the new-home postcard prints "Text 101 EXAMPLE to (941) 297-2817". A text to one of the four office lines (Lakewood Ranch, Parrish, Sarasota, Venice) whose body is the house number and street name of a live home on the new-home mail list (a street type and a ZIP are accepted) gets one auto-reply from the same line with that home's short link, https://portal.wavespestcontrol.com/nh/<slug>, once per sender and home per 24 hours. It texts a person, so the flip is the owner's. Also needs GATE_MAIL_HOME_PAGE (the page the link opens). Off = the text is handled as any other inbound text. Read at call time via mailHomeTextBookLive(), strict 'true', dark by default. Kill = unset.)
@@ -3339,7 +3338,7 @@ const gates = {
 
   // Vendor order dispatch (runs right after the 6:10 ET reorder sweep): an
   // open auto_reorder request whose vendor has an adapter is ORDERED —
-  // Sticker Mule reorder API, SiteOne browser bot — under the env spend caps
+  // SiteOne browser bot — under the env spend caps
   // (AUTO_ORDER_MAX_PER_ORDER_CENTS + AUTO_ORDER_MAX_MONTHLY_CENTS, both
   // required; a cart order's are AUTO_ORDER_MAX_PER_ORDER_CENTS +
   // AUTO_ORDER_MAX_WEEKLY_CENTS). Master gate AND the per-vendor gate must be true; all three
@@ -3347,7 +3346,6 @@ const gates = {
   // placed order: ops/agents/auto-order-revoke.js. Off → the sweep bells
   // "order manually" exactly as before.
   autoOrder: gateEnvValue('GATE_AUTO_ORDER'),
-  autoOrderStickerMule: gateEnvValue('GATE_AUTO_ORDER_STICKERMULE'),
   autoOrderSiteOne: gateEnvValue('GATE_AUTO_ORDER_SITEONE'),
 
   // Auto property-lookup on call-pipeline property creation — each NEWLY
@@ -3357,14 +3355,6 @@ const gates = {
   // the run returns {skipped:'gated'} (CALL-time gateEnvValue, same
   // contract as visionDelta). Kill switch: unset.
   callPropertyLookup: gateEnvValue('GATE_CALL_PROPERTY_LOOKUP'),
-
-  // Nightly property-enrichment backfill — up to PROPERTY_BACKFILL_BATCH
-  // (default 20) existing NULL customer_properties rows of real customers
-  // get the same lookup + fill-only patch per night (~1,000 rows are NULL
-  // today, so ~2 months at the default cap). Independent of the per-call
-  // gate above so the two lanes flip separately. Real nightly LLM spend —
-  // explicit opt-in in EVERY environment. Kill switch: unset.
-  propertyEnrichBackfill: gateEnvValue('GATE_PROPERTY_ENRICH_BACKFILL'),
 
   // Free public-record facts for every customer's home, however it was added
   // (services/property-county-facts.js): an hourly pass of 40 homes, no paid
@@ -9221,16 +9211,6 @@ function techRewardsScoreboardLive() {
 // GATE_TECH_REWARDS_SCOREBOARD reader, on its own line so gate PRs never conflict.
 module.exports.techRewardsScoreboardLive = techRewardsScoreboardLive;
 
-// GATE_TECH_REWARDS_STAY_BONUS read at CALL time, strict `=== 'true'`, dark (owner 2026-11-27 Waterfall lock / Scorecard PR 6).
-// Named risk: adds flat anniversary stay bonus ($1,500 Yr 1 / $3,000 Yr 3 / $5,000 Yr 5) to W-2 technician checks
-// (services/tech-rewards-pay-lines.js, payroll-runs.js). Needs GATE_PAYROLL_PAY_LINES.
-// Off = no stay bonus line is written and every open one comes off the next run; paid lines stay.
-function techRewardsStayBonusLive() {
-  return process.env.GATE_TECH_REWARDS_STAY_BONUS === 'true';
-}
-// GATE_TECH_REWARDS_STAY_BONUS reader, on its own line so gate PRs never conflict.
-module.exports.techRewardsStayBonusLive = techRewardsStayBonusLive;
-
 // GATE_MAIL_HOME_PAGE read at CALL time, strict `=== 'true'`, dark (owner 2026-11-22, mailer step 2c). Named risk: it adds a
 // public link page (GET /api/public/home/:token, routes/mail-home-public.js) that shows a home's address and shadow price.
 // Off = every request gets the same 404 as an unknown token; no view is counted.
@@ -9604,17 +9584,6 @@ function reviewAskDay0CommsLive() {
 }
 // GATE_REVIEW_ASK_DAY0_COMMS reader, on its own line so gate PRs never conflict.
 module.exports.reviewAskDay0CommsLive = reviewAskDay0CommsLive;
-
-// GATE_TECH_REWARDS_MONTHLY_BONUS read at CALL time, strict `=== 'true'`, dark (owner 2026-11-27 Waterfall lock / Scorecard PR 6).
-// Named risk: adds flat monthly score bonus ($100 Silver / $200 Gold / $300 3rd+ straight Gold) and busy-season top prize
-// ($500 flat for Gold in >=5 of 6 months Mar-Aug, skipped if 2 paid days off elected) to W-2 technician checks
-// (services/tech-rewards-pay-lines.js, payroll-runs.js). Needs GATE_PAYROLL_PAY_LINES.
-// Off = no monthly/top-prize line is written and every open one comes off the next run; paid lines stay.
-function techRewardsMonthlyBonusLive() {
-  return process.env.GATE_TECH_REWARDS_MONTHLY_BONUS === 'true';
-}
-// GATE_TECH_REWARDS_MONTHLY_BONUS reader, on its own line so gate PRs never conflict.
-module.exports.techRewardsMonthlyBonusLive = techRewardsMonthlyBonusLive;
 
 // GATE_COMMERCIAL_REPORT_MODE read at CALL time (Phase 3 Service Reports Redesign): strict 'true', dark by default.
 // Gates Commercial Partner Mode on live commercial service reports (audit header, EPA/SDS packet, read-only CAPA,
@@ -10897,6 +10866,13 @@ function oneTextPerStopLive(env = process.env) {
 }
 // GATE_ONE_TEXT_PER_STOP reader, on its own line so gate PRs never conflict.
 module.exports.oneTextPerStopLive = oneTextPerStopLive;
+
+// GATE_HOLD_STOP_TEXT read at CALL time (owner 2026-12-30, DARK by default). Strict `=== 'true'`, and only with GATE_ONE_TEXT_PER_STOP. Changes when a customer is texted.
+function holdStopTextLive(env = process.env) {
+  return env.GATE_HOLD_STOP_TEXT === 'true' && oneTextPerStopLive(env);
+}
+// GATE_HOLD_STOP_TEXT reader, on its own line so gate PRs never conflict.
+module.exports.holdStopTextLive = holdStopTextLive;
 
 // GATE_BOOK_EACH_SERVICE read at CALL time (owner 2026-12-26, DARK by default). Strict `=== 'true'`. Changes how visits, bills and texts are split.
 function bookEachServiceLive(env = process.env) {

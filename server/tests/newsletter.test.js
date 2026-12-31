@@ -33,7 +33,6 @@ const {
   assembleWeeklyNewsletter,
 } = require('../services/newsletter-draft');
 const { findHallucinatedClaims, validateNewsletterDraft } = require('../services/newsletter-validator');
-const { preflightDigest } = require('../services/newsletter-autopilot');
 const { computeSendRates } = require('../services/newsletter-analytics');
 const { gbpFallbackByLocation, normalizeGbpByLocation } = require('../services/content-scheduler');
 const { normalizeEventTitle, findDuplicateClusters, rewriteCalendarEventIds } = require('../services/event-duplicates');
@@ -53,15 +52,12 @@ const {
   getNewsletterWeekOf,
   defaultTargetSendAt,
   isFlagshipTargetForWeek,
-  getNewsletterDraftWindowStart,
   isFlagshipScheduledTime,
   isFlagshipDeliveryWindow,
   isCurrentFlagshipTarget,
   cityToZone,
-  weekLockKey,
 } = require('../services/event-freshness');
 const { WAVES_LOCATIONS } = require('../config/locations');
-const { getFlagshipType } = require('../config/newsletter-types');
 const { EMAIL_RE, escapeHtml } = publicRouter;
 const {
   computeNewsletterEventUpdates,
@@ -487,8 +483,6 @@ describe('newsletter Thursday cadence helpers', () => {
     expect(getActiveNewsletterIssueDay(new Date('2026-07-26T16:00:00Z'))).toBe('2026-07-23'); // Sunday
     expect(getActiveNewsletterIssueDay(new Date('2026-07-27T16:00:00Z'))).toBe('2026-07-30'); // Monday: window over
     expect(getActiveNewsletterIssueDay(new Date('2026-07-28T16:00:00Z'))).toBe('2026-07-30'); // Tuesday
-    // the Wednesday draft window opens at 00:00 ET the day before the issue
-    expect(getNewsletterDraftWindowStart('2026-07-23').toISOString()).toBe('2026-07-22T04:00:00.000Z');
   });
 
   test('the event window is Thursday 00:00 through Sunday 23:59:59 ET, across the November DST change', () => {
@@ -528,30 +522,6 @@ describe('newsletter Thursday cadence helpers', () => {
     expect(isFlagshipDeliveryWindow('2026-07-16T10:15:00.000Z')).toBe(false);
     expect(isFlagshipDeliveryWindow('2026-07-15T10:00:00.000Z')).toBe(false);
     expect(isFlagshipDeliveryWindow('2026-07-14T10:00:00.000Z')).toBe(false); // the old Tuesday slot
-  });
-});
-
-describe('event weekLockKey — per-week advisory-lock key', () => {
-  test('distinct weeks produce distinct keys (the old per-year-collision bug)', () => {
-    const k1 = weekLockKey('2026-05-28');
-    const k2 = weekLockKey('2026-06-04');
-    const k3 = weekLockKey('2026-01-01');
-    expect(k1).not.toBe(k2);
-    expect(k1).not.toBe(k3);
-    expect(k2).not.toBe(k3);
-  });
-
-  test('same week is stable (autopilot + draft-from-plan derive the same key)', () => {
-    expect(weekLockKey('2026-05-28')).toBe(weekLockKey('2026-05-28'));
-  });
-
-  test('always a non-negative signed-int4 (valid pg advisory-lock key)', () => {
-    for (const w of ['2026-05-28', '2025-12-31', '2027-03-10', '', null]) {
-      const k = weekLockKey(w);
-      expect(Number.isInteger(k)).toBe(true);
-      expect(k).toBeGreaterThanOrEqual(0);
-      expect(k).toBeLessThan(2147483647);
-    }
   });
 });
 
@@ -2187,112 +2157,6 @@ describe('newsletter validateNewsletterDraft — hallucinated claims hard-block'
     };
     const { errors } = validateNewsletterDraft(send, { recipientCount: 100 });
     expect(errors.some((e) => e.includes('Hallucinated claim'))).toBe(true);
-  });
-});
-
-// ── Autopilot preflight gate ─────────────────────────────────────────
-//
-// preflightDigest enforces the flagship type's declared quality contract
-// before the Tuesday auto-draft. Hard-fail (skip) on too few events or
-// too few sources; city diversity + image coverage are soft warnings.
-// A regression here either ships thin newsletters (gate too loose) or
-// silences the autopilot every week (gate too strict).
-
-describe('newsletter preflightDigest', () => {
-  // Minimal scored-event shape — only the fields preflight reads.
-  const ev = (i, { source = `s${i}`, city = `city${i}`, image = true } = {}) => ({
-    id: `e${i}`,
-    source_id: source,
-    city,
-    image_url: image ? `https://img/${i}.jpg` : null,
-  });
-  const plan = (events) => ({ scored: events });
-  // Default thresholds match the flagship config (5 / 2 / 2 / 0.5).
-
-  test('passes a healthy week (6 events, 3 sources, 3 cities, full images)', () => {
-    const events = [0, 1, 2, 3, 4, 5].map((i) => ev(i, { source: `s${i % 3}`, city: `c${i % 3}` }));
-    const r = preflightDigest(plan(events));
-    expect(r.pass).toBe(true);
-    expect(r.hardFailures).toEqual([]);
-    expect(r.warnings).toEqual([]);
-    expect(r.stats.eligibleCount).toBe(6);
-    expect(r.stats.sourceCount).toBe(3);
-  });
-
-  test('hard-fails when fewer than 5 eligible events', () => {
-    const events = [0, 1, 2, 3].map((i) => ev(i, { source: `s${i % 2}` }));
-    const r = preflightDigest(plan(events));
-    expect(r.pass).toBe(false);
-    expect(r.hardFailures.some((f) => /Eligible fresh approved events: 4 \/ required 5/.test(f))).toBe(true);
-  });
-
-  test('hard-fails when fewer than 2 distinct sources (single-source week)', () => {
-    const events = [0, 1, 2, 3, 4].map((i) => ev(i, { source: 'only-one' }));
-    const r = preflightDigest(plan(events));
-    expect(r.pass).toBe(false);
-    expect(r.hardFailures.some((f) => /Source diversity: 1 \/ required 2/.test(f))).toBe(true);
-  });
-
-  test('soft-warns on low city diversity but still passes', () => {
-    const events = [0, 1, 2, 3, 4].map((i) => ev(i, { source: `s${i % 2}`, city: 'sarasota' }));
-    const r = preflightDigest(plan(events));
-    expect(r.pass).toBe(true);
-    expect(r.hardFailures).toEqual([]);
-    expect(r.warnings.some((w) => /City diversity: 1 \/ recommended 2/.test(w))).toBe(true);
-  });
-
-  test('soft-warns on low image coverage but still passes', () => {
-    const events = [0, 1, 2, 3, 4].map((i) => ev(i, { source: `s${i % 2}`, city: `c${i % 3}`, image: i === 0 }));
-    const r = preflightDigest(plan(events));
-    expect(r.pass).toBe(true);
-    expect(r.warnings.some((w) => /Image coverage: 20% \/ recommended 50%/.test(w))).toBe(true);
-  });
-
-  test('measures diversity over the top-12 lineup, not the whole pool', () => {
-    // 20 events but only from 1 source → still a single-source lineup
-    const events = Array.from({ length: 20 }, (_, i) => ev(i, { source: 'mono' }));
-    const r = preflightDigest(plan(events));
-    expect(r.stats.eligibleCount).toBe(20);
-    expect(r.stats.lineupSize).toBe(12);
-    expect(r.pass).toBe(false); // source diversity 1 < 2
-  });
-
-  test('reads thresholds from the flagship type config', () => {
-    const reqs = getFlagshipType().sourceRequirements;
-    expect(reqs.minVerifiedFreshEvents).toBe(5);
-    expect(reqs.minSourceDiversity).toBe(2);
-    const events = [0, 1, 2, 3].map((i) => ev(i, { source: `s${i % 2}` })); // 4 events
-    const r = preflightDigest(plan(events), reqs);
-    expect(r.thresholds.minVerifiedFreshEvents).toBe(5);
-    expect(r.pass).toBe(false); // 4 < config's 5
-  });
-
-  test('empty plan hard-fails on both gates', () => {
-    const r = preflightDigest(plan([]));
-    expect(r.pass).toBe(false);
-    expect(r.hardFailures).toHaveLength(2);
-  });
-
-  test('dedupes by event id — duplicate ids do not inflate the gate (Codex P2)', () => {
-    // [A, B, A, B, A] — 5 entries but only 2 distinct events / 2 sources.
-    const a = ev(0, { source: 's0', city: 'c0' });
-    const b = ev(1, { source: 's1', city: 'c1' });
-    const r = preflightDigest([a, b, a, b, a]);
-    expect(r.stats.eligibleCount).toBe(2); // not 5
-    expect(r.pass).toBe(false); // 2 distinct < 5 required
-    expect(r.hardFailures.some((f) => /Eligible fresh approved events: 2 \/ required 5/.test(f))).toBe(true);
-  });
-
-  test('dedupes distinct rows that represent the same normalized event identity', () => {
-    const duplicateA = { ...ev(0, { source: 's0' }), title: 'Grasons Shopping Event', event_url: 'https://events.example/grasons?utm_source=a' };
-    const duplicateB = { ...ev(1, { source: 's1' }), title: 'Grasons Shopping Event!', event_url: 'https://www.events.example/grasons#details' };
-    const unique = [2, 3, 4, 5].map((i) => ({
-      ...ev(i, { source: `s${i % 2}` }),
-      title: `Unique Event ${i}`,
-      event_url: `https://events.example/${i}`,
-    }));
-    const r = preflightDigest([duplicateA, duplicateB, ...unique]);
-    expect(r.stats.eligibleCount).toBe(5);
   });
 });
 

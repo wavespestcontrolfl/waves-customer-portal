@@ -10,7 +10,7 @@
  * implements the same contract as adapters/siteone.js:
  *
  *   quotesAtPlace = true     no static quote; the vendor's total is the quote
- *   packagedQuantity = true  `quantity` is a package count
+ *   quantity                 a package count
  *   loginRequired = false    the Chrome profile is the login — no stored one
  *   configured()             true only when SITEONE_CDP_URL AND
  *                            SITEONE_APPROVED_STORE_ID AND SITEONE_APPROVED_PICKUP
@@ -1233,10 +1233,8 @@ module.exports = {
   key: 'siteone-cdp',
   loginRequired: false,
   quotesAtPlace: true,
-  packagedQuantity: true,
   checksPrice: true, // the dispatcher passes priceOnFileMicros (the eligible price row, millionths of a dollar per package) to this adapter
   acceptsPoNumber: true, // the dispatcher passes WAVES-<ledger id>: the order can be found by it after an ambiguous click
-  preSubmitTotal: 'vendor', // the review total is read live, immediately before the click
   configured,
   quote: () => null,
   place,
