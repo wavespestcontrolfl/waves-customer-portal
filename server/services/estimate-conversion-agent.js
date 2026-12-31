@@ -665,10 +665,11 @@ const asking = new Map(); // both lanes run at once on a new text: the second wa
  * Whether only a person may answer this text: the word list, a "yes" on any of the customer's texts in the last 3 days, or no
  * clear "no" for this one. Every lane that can show or send a draft asks here, so they cannot disagree. Throws when unread.
  */
-async function heldForPerson({ customer, smsLogId, body }) {
+async function heldForPerson({ customer, smsLogId, body: given }) {
   const recent = await recentCustomerTexts(customer);
+  const body = given || recent.find((row) => row.id === smsLogId)?.message_body;
   const others = (rows) => rows.filter((row) => row.id !== smsLogId);
-  if (!smsLogId || wordsHold(body) || heldByEarlier(others(recent))) return true; // with no record there is nowhere to keep the verdict
+  if (!smsLogId || !body || wordsHold(body) || heldByEarlier(others(recent))) return true; // with no record there is nothing to read, or nowhere to keep the verdict
   let verdict = recent.find((row) => row.id === smsLogId)?.person_check;
   if (!verdict || asking.has(smsLogId)) { // while it is being asked, the saved word is only a placeholder
     if (!asking.has(smsLogId)) asking.set(smsLogId, askPersonCheck(smsLogId, body, others(recent).map((row) => row.message_body)).finally(() => asking.delete(smsLogId)));

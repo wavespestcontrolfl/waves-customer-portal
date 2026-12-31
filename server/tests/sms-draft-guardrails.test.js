@@ -186,6 +186,13 @@ describe('texts held for a person', () => {
       expect(await mode('How about 9?')).toBe('suggest');
     });
 
+    test('at the moment of sending, the text is read from its own record', async () => {
+      smsLog([{ ...now('Thanks'), person_check: 'no' }]);
+      expect(await mode(null, 'auto_send')).toBe('auto_send');
+      smsLog([{ ...now('Thanks'), person_check: 'no' }, text('Forget it', 2000, { person_check: 'yes' })]);
+      expect(await mode(null, 'auto_send')).toBe('shadow');
+    });
+
     test('moving a visit does not hold the texts after it', async () => {
       smsLog([now('How about 9?'), text('I need to cancel Tuesday, can we do Friday instead?', 10)]);
       expect(await mode('How about 9?')).toBe('suggest');
