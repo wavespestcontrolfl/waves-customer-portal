@@ -1971,9 +1971,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         stagedSweepRunning = true;
         try {
           await require('./services/staged-service-completion').sweepDueStagedCompletions();
-          // Then the linked jobs of a day whose last one just closed (GATE_LINKED_JOBS_ONE_INVOICE). It runs with the
-          // gate off too, so a held job never strands; no rows, no work.
-          await require('./services/linked-day-release').releaseDueGroups();
+          // Then the linked jobs and the finish texts whose last job just closed, with their gates off too: none strands.
+          // A failure of the first does not keep the texts back.
+          await require('./services/linked-day-release').releaseDueGroups().finally(() => require('./services/stop-text-hold').releaseDue());
         } catch (err) {
           logger.error(`[staged-complete] sweep failed: ${err.message}`);
         } finally {
