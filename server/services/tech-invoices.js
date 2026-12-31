@@ -108,8 +108,9 @@ const mayRecordPayment = async (req, _res, next) => {
 
 // The check, on locks kept until `trx` ends: who pays the invoice first, then the invoice, the order every payer change takes.
 async function holdTheirs(trx, tech, invoiceId, act) {
-  await require('./invoice').lockInvoiceOwnershipRows(trx, invoiceId);
-  await trx('invoices').where({ id: invoiceId }).forUpdate().first('id');
+  const held = await require('./invoice').lockInvoiceOwnershipRows(trx, invoiceId);
+  // Moved to another customer or visit before its row was locked: what is held is no longer what says who pays it.
+  if (!await trx('invoices').where({ id: invoiceId, ...held }).forUpdate().first('id')) throw refused('This invoice changed. Open it again.');
   await proveOrRefuse(trx, tech, invoiceId, act);
 }
 
@@ -194,6 +195,7 @@ const receiptStanding = (tech, id) => db('invoices as i').join('customers as c',
   .whereExists(technicianCurrentVisitFilter(tech, db('scheduled_services').whereRaw('scheduled_services.customer_id = i.customer_id').select(db.raw('1'))))
   .select('i.customer_id', 'i.scheduled_service_id', 'i.service_record_id', 'i.visit_completion_packet_id', 'i.payer_id', 'i.payer_statement_id', 'i.scheduled_send_error', 'c.payer_id as customer_payer',
     db.raw("(SELECT md5(string_agg(s.id::text || COALESCE(s.payer_id::text, '-') || s.self_pay_override::text, ',' ORDER BY s.id)) FROM scheduled_services s WHERE s.customer_id = i.customer_id) AS visit_payers"),
+    db.raw('(SELECT r.scheduled_service_id FROM service_records r WHERE r.id = i.service_record_id) AS record_visit'),
     db.raw("(SELECT md5(string_agg(m.scheduled_service_id::text, ',' ORDER BY m.scheduled_service_id)) FROM visit_completion_packet_items m WHERE m.packet_id = i.visit_completion_packet_id) AS billed_together"),
     db.raw(`(SELECT md5(string_agg(p.id::text || p.active::text, ',' ORDER BY p.id)) FROM payers p
       WHERE p.id = c.payer_id OR p.id IN (SELECT payer_id FROM scheduled_services WHERE customer_id = i.customer_id)) AS payers_active`));
@@ -243,11 +245,13 @@ const techReminders = (control) => async (req, res, next) => {
       const result = control === 'pause'
         ? await pauseSequence(req.params.id, { reason, adminId: req.technicianId, approved, conn: trx })
         : await resumeSequence(req.params.id, trx, { approved });
-      return result || trx('invoice_followup_sequences').where({ id: seq.id }).first('status');
+      if (result?.previewChanged) return result;
+      // Auto Pay still collects it, or every reminder has gone out: nothing changes.
+      const { status } = await trx('invoice_followup_sequences').where({ id: seq.id }).first('status');
+      if (status !== to) throw refused('The reminders stay off for this invoice. Ask the office.');
+      return result;
     });
     if (out?.previewChanged) return res.status(409).json(changed);
-    // Auto Pay still collects it, or every reminder has gone out.
-    if (out.status !== to) return res.status(409).json({ error: 'The reminders stay off for this invoice. Ask the office.' });
     await ring(req, { invoiceId: req.params.id, what: 'invoice reminders', did });
     return res.json({ ok: true });
   } catch (err) { return next(err); }

@@ -59,6 +59,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
   }
   const reminders = async (invoice, fields = {}) => (await db('invoice_followup_sequences').insert({ invoice_id: invoice.id, customer_id: invoice.customer_id, next_touch_at: new Date(), ...fields }).returning('*'))[0];
   const file = async (invoice) => (await db('invoice_attachments').insert({ invoice_id: invoice.id, customer_id: invoice.customer_id, file_name: 'photo.pdf', mime_type: 'application/pdf', file_size_bytes: 9, s3_key: `invoice-attachments/${randomUUID()}` }).returning('*'))[0];
+  // Moved to another of the customer's visits, or its service record is.
+  const visitOf = async (invoice) => (await db('scheduled_services').where({ customer_id: invoice.customer_id }).first('id')).id;
+  const relinked = async (invoice) => db('invoices').where({ id: invoice.id }).update({ scheduled_service_id: await visitOf(invoice) });
+  const recordMoved = async (invoice) => db('service_records').where({ id: invoice.service_record_id }).update({ scheduled_service_id: await visitOf(invoice) });
   // Which of the invoice and its customer another change would have to wait for.
   const waits = async (invoice) => {
     const codes = [];
@@ -140,7 +144,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
   afterEach(() => { delete process.env.GATE_TECH_BILLING; });
   afterAll(async () => {
     await new Promise((resolve) => { server.close(resolve); });
-    for (const table of ['payments', 'payment_plans', 'activity_log', 'sms_log', 'collections_flags', 'invoice_followup_sequences', 'invoice_attachments', 'invoices', 'service_visits', 'scheduled_services', 'notification_prefs']) {
+    for (const table of ['payments', 'payment_plans', 'activity_log', 'sms_log', 'collections_flags', 'invoice_followup_sequences', 'invoice_attachments', 'invoices', 'service_records', 'service_visits', 'scheduled_services', 'notification_prefs']) {
       await db(table).whereIn('customer_id', customers).del().catch(() => {});
     }
     await db('customers').whereIn('id', customers).del().catch(() => {});
@@ -461,11 +465,14 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const named = (table) => (invoice) => db(table).where(table === 'customers' ? { id: invoice.customer_id } : { customer_id: invoice.customer_id }).update({ payer_id: payer.id });
     try {
       const turnedOn = () => db('payers').where({ id: payer.id }).update({ active: true });
-      // Moved to another of the customer's visits.
-      const relinked = async (invoice) => db('invoices').where({ id: invoice.id }).update({ scheduled_service_id: (await db('scheduled_services').where({ customer_id: invoice.customer_id }).first('id')).id });
-      for (const change of [giveAway, named('customers'), named('scheduled_services'), turnedOn, relinked]) {
+      for (const change of [giveAway, named('customers'), named('scheduled_services'), turnedOn, relinked, recordMoved]) {
         await db('payers').where({ id: payer.id }).update({ active: change !== turnedOn });
         const drawing = await bill(me.id, paid, change === turnedOn ? { payer_id: payer.id } : {});
+        if (change === recordMoved) {
+          const [record] = await db('service_records').insert({ customer_id: drawing.customer_id, service_date: etDateString(), service_type: 'Synthetic service' }).returning('id');
+          drawing.service_record_id = record.id;
+          await db('invoices').where({ id: drawing.id }).update({ service_record_id: record.id });
+        }
         mockEmail.mockImplementationOnce(async (input) => {
           await change(drawing);
           // The library runs the sender's check just before the request, and answers a refusal as not sent.
@@ -515,10 +522,16 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await call('POST', `/invoices/${mine.id}/followup/pause`, {})).status).toBe(200);
     spy.mockRestore();
     expect(waited).toEqual(['55P03', '55P03']);
-    // Every reminder has gone out: resuming starts none, and nobody is told it did.
+    // Moved to another visit just before it is locked: nothing changes.
+    const invoices = require('../services/invoice');
+    const lock = invoices.lockInvoiceOwnershipRows;
+    const moving = jest.spyOn(invoices, 'lockInvoiceOwnershipRows').mockImplementationOnce(async (...args) => { const held = await lock(...args); await relinked(mine); return held; });
+    expect(await call('POST', `/invoices/${mine.id}/followup/resume`)).toEqual({ status: 409, body: { error: 'This invoice changed. Open it again.' } });
+    moving.mockRestore();
+    // Every reminder has gone out: resuming starts none, leaves the pause as it was, and nobody is told it did.
     await db('invoice_followup_sequences').where({ id }).update({ step_index: 99 });
     expect((await call('POST', `/invoices/${mine.id}/followup/resume`)).status).toBe(409);
-    expect((await row('invoice_followup_sequences', id)).status).toBe('completed');
+    expect(await row('invoice_followup_sequences', id)).toMatchObject({ status: 'paused', paused_by_admin_id: me.id });
     expect(await bells(4)).toHaveLength(3);
     await db('invoice_followup_sequences').where({ id }).update({ status: 'stopped', stopped_reason: 'Agreed with the office' });
     for (const control of ['pause', 'resume']) expect((await call('POST', `/invoices/${mine.id}/followup/${control}`, {})).status).toBe(409);
