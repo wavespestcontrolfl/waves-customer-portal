@@ -1487,6 +1487,15 @@ suite('a change Claude asks for', () => {
         expect(await versions()).toHaveLength(1);
       });
 
+      test('a card he edited waits for his tap, whatever a chat sends', async () => {
+        await edit('Ask the office first.', 'Pay the office first.');
+        const [item] = await waiting();
+        await db('ib_tasks').where({ id: item.row?.task_id || (await db('ib_pending_actions').where({ id: item.id }).first()).task_id })
+          .update({ request: db.raw('request || ?::jsonb', [JSON.stringify({ edited: { document: title } })]) });
+        expect((await edit('Hands free only.', 'Hands free only. Park to type.')).data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(1);
+      });
+
       test('the new card for one he wanted different still needs his tap when a chat sends it again', async () => {
         await edit('Ask the office first.', 'Pay the office first.');
         const [item] = await waiting();
@@ -1519,6 +1528,8 @@ suite('a change Claude asks for', () => {
         ['a number put in a heading', '## Phones', '## Phones after 9'],
         ['a deposit', 'Hands free only.', 'Hands free only. Direct deposit moves to Monday.'],
         ['a share of sales, in words', 'Hands free only.', 'Hands free only. Technicians receive ten percent of every sale.'],
+        ['a shift differential', 'Hands free only.', 'Hands free only. A shift differential applies on weekends.'],
+        ['an amount for a job', 'Hands free only.', 'Hands free only. Technicians get a flat amount per completed job.'],
         ['taxes', 'Hands free only.', 'Hands free only. We withhold taxes from every check.'],
         ['a number in words', 'Hands free only.', 'Hands free only. You get one extra day off per month.'],
         ['more for Sundays', 'Hands free only.', 'Hands free only. You get time and a half on Sundays.'],
