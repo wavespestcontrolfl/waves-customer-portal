@@ -84,6 +84,7 @@ It opens the real admin app with a made-up login and saves phone and desktop, li
 ## Additional checks
 
 - **Worst-case data check:** before finishing a UI edit, inspect the surface with realistic extremes — long names/addresses/emails with no spaces, empty/zero-item states, missing optional fields, `99+` or large counts, and `390px` phone width for overflow/clipping — plus error/retry states.
+- **An audit counts screens on the screen.** A count from the code (files that call a helper, uses of a `variant`) says where to look. Before a report says how many screens show a problem, open each one and count what is drawn: a shared wrapper or stylesheet can hide or redraw it, and an overcount sends the next session to fix screens that are right.
 - New `top:0` fixed/sticky headers, bottom bars, or full-screen overlays:
   verify safe-area padding on an iPhone-sized viewport — `viewport-fit=cover`
   is global in the standalone PWA and desktop Chrome emulation does NOT
