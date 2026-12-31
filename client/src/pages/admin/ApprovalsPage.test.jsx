@@ -135,7 +135,7 @@ test('every kind has the same row, and each answer opens the next one until none
   expect(await screen.findByRole('dialog', { name: 'Sample agent did not run' })).toBeInTheDocument();
   await press('Done');
   expect(await screen.findByText('All done')).toBeInTheDocument();
-  expect(sent().slice(1)).toEqual([['answer', { key: 'leads:1', answer: 'wrong' }], ['answer', { key: 'missed:one', answer: 'done' }]]);
+  expect(sent().slice(1)).toEqual([['done', { answered_at: null }], ['answer', { key: 'leads:1', answer: 'wrong' }], ['answer', { key: 'missed:one', answer: 'done' }]]);
 });
 
 test('a promise answered with something for him is Done', async () => {

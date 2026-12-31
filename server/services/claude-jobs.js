@@ -98,16 +98,19 @@ async function sweep(now = new Date()) {
   for (const job of JOBS) await planNext(owner.id, job, now);
 }
 
-/** The owner's Retry on a run nobody started. False when the jobs are off, when a session has it, or another run of the job is due already. The next planned run stays.
- * `shown` is the answered_at his screen had: a newer failure is retried only once he has seen it. */
+/** The owner's Retry on a run nobody started. False when the jobs are off, or another run of the job is due or being worked on. The next planned run stays.
+ * `shown` is the answered_at his screen had: a newer failure is retried only once he has seen it. Two retries of one job wait for each other. */
 async function retry(technicianId, id, shown, now = new Date()) {
-  const seen = shown === undefined ? {} : { answered_at: new Date(shown) };
-  if (!account(1) || Number.isNaN(seen.answered_at?.getTime())) return false;
+  const seen = { answered_at: new Date(shown || NaN) };
+  if (!account(1) || Number.isNaN(seen.answered_at.getTime())) return false;
   const run = await unstarted().where({ id, technician_id: technicianId }).whereNotNull('answer').first();
   const job = run && JOBS.find((one) => one.id === run.job);
   if (!job) return false;
   return db.transaction(async (trx) => {
-    if (await unstarted(trx).where({ job: job.id }).whereNull('answer').where('run_at', '<=', now).first('id')) return false;
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`claude-job:${job.id}`]);
+    const busy = await trx('agent_checks').where({ job: job.id }).whereNull('answer').whereNull('done_at')
+      .where((q) => q.whereNotNull('claimed_at').orWhere('run_at', '<=', now)).first('id');
+    if (busy) return false;
     return (await unstarted(trx).where({ id, ...seen }).whereNotNull('answer').update({
       answer: null, answered_at: null, needs_you: false, tries: 0, asked_at: null, run_at: now, due_at: new Date(now.getTime() + job.hours * HOUR_MS),
     })) > 0;

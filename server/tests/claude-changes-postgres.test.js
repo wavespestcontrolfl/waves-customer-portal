@@ -300,7 +300,8 @@ suite('a change Claude asks for', () => {
     let asked; let answers;
     const minutes = (n) => new Date(Date.now() + n * 60000);
     const runs = () => db('agent_checks').where({ technician_id: owner }).whereNotNull('job').orderBy('run_at');
-    const retry = (id, as = staff()) => send('POST', `/api/admin/agents/checks/${id}/retry`, as);
+    const shown = async (id) => ({ answered_at: (await db('agent_checks').where({ id }).first('answered_at'))?.answered_at ?? null });
+    const retry = async (id, as = staff()) => send('POST', `/api/admin/agents/checks/${id}/retry`, as, await shown(id));
     const take = async ({ run, start }) => (await use('start_job', { run, start, chat_link: 'https://claude.ai/code/session_9' }));
     const openBells = async () => (await bells()).filter((bell) => !bell.done_at);
     // The planned run, moved so it is due now.
@@ -355,10 +356,11 @@ suite('a change Claude asks for', () => {
       const id = await due();
       await Jobs.sweep();
       await take(asked[0]);
-      expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff())).status).toBe(404);
+      expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff(), await shown(id))).status).toBe(404);
       expect((await db('agent_checks').where({ id }).first()).done_at).toBeNull();
       await use('answer_check', { id, answer: 'Done.', needs_you: true, start: asked[0].start });
-      expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff())).status).toBe(200);
+      expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff())).status).toBe(404); // no word on what the screen showed
+      expect((await send('POST', `/api/admin/agents/checks/${id}/done`, staff(), await shown(id))).status).toBe(200);
     });
 
     test('turned off while a job runs, its deadline still rings', async () => {
@@ -377,7 +379,7 @@ suite('a change Claude asks for', () => {
       await take(asked[0]);
       await use('answer_check', { id, answer: 'Look at this.', needs_you: true, start: asked[0].start });
       const { answered_at: saved } = await db('agent_checks').where({ id }).first();
-      const drop = (shown) => send('POST', `/api/admin/agents/checks/${id}/done`, staff(), { answered_at: shown });
+      const drop = (seen) => send('POST', `/api/admin/agents/checks/${id}/done`, staff(), { answered_at: seen });
       expect((await drop(null)).status).toBe(404);
       expect((await drop(new Date(saved.getTime() - 60000).toISOString())).status).toBe(404);
       expect((await drop(saved.toISOString())).status).toBe(200);
@@ -387,10 +389,24 @@ suite('a change Claude asks for', () => {
       const id = await due();
       const failed = new Date(Date.now() - 60000);
       await db('agent_checks').where({ id }).update({ answer: 'Nobody started it.', needs_you: true, answered_at: failed });
-      const press = (shown) => send('POST', `/api/admin/agents/checks/${id}/retry`, staff(), { answered_at: shown });
+      const press = (seen) => send('POST', `/api/admin/agents/checks/${id}/retry`, staff(), { answered_at: seen });
       expect((await press(new Date(failed.getTime() - 60000).toISOString())).status).toBe(409);
       expect((await press('not a time')).status).toBe(409);
       expect((await press(failed.toISOString())).status).toBe(200);
+    });
+
+    test('two missed runs of one job retried together start it once, and not while a session works on it', async () => {
+      const first = await due();
+      const row = await db('agent_checks').where({ id: first }).first();
+      const failed = { answer: 'Nobody started it.', needs_you: true, answered_at: new Date(Date.now() - 60000) };
+      await db('agent_checks').where({ id: first }).update(failed);
+      const { id: _id, created_at: _c, updated_at: _u, ...copy } = row;
+      const [{ id: second }] = await db('agent_checks').insert({ ...copy, ...failed, run_at: new Date(Date.now() - 7 * 86400000) }).returning('id');
+      const codes = (await Promise.all([retry(first), retry(second)])).map((r) => r.status).sort();
+      expect(codes).toEqual([200, 409]);
+      const [won, lost] = (await db('agent_checks').where({ id: first }).first()).answer ? [second, first] : [first, second];
+      await db('agent_checks').where({ id: won }).update({ claimed_at: new Date(), claimed_by: '1-aaaaaaaa' });
+      expect((await retry(lost)).status).toBe(409);
     });
 
     test('a run the owner dropped is never started', async () => {
