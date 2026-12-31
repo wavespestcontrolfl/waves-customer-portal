@@ -11,6 +11,7 @@ import { Input } from '../ui/Input';
 import useModalFocus from '../../hooks/useModalFocus';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { checkPhotoOffered, readCheck, recordCheck, undoableCheck, undoCheck } from '../../lib/checkPayment';
+import { tenderProblem } from './tenderProblem';
 
 // The server keeps the receipt back this long.
 const UNDO_MS = 60 * 1000;
@@ -26,13 +27,14 @@ function useCheckPhotoOffer(invoiceId) {
 }
 
 // One request at a time; a page reload waits for it, and what went wrong is said on the sheet.
-function useOneAtATime(invoiceId) {
+function useOneAtATime(invoiceId, amount) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState(null);
   const running = useRef(false);
   const run = async (name, work) => {
     if (running.current) return;
-    if (!invoiceId) { setError('Missing invoice id'); return; }
+    const problem = tenderProblem(invoiceId, amount);
+    if (problem) { setError(problem); return; }
     running.current = true;
     setBusy(name);
     setError(null);
@@ -96,7 +98,7 @@ export default function MobileCheckTenderSheet({
   onRecorded,
 }) {
   const offered = useCheckPhotoOffer(invoiceId);
-  const { busy, error, setError, run } = useOneAtATime(invoiceId);
+  const { busy, error, setError, run } = useOneAtATime(invoiceId, amount);
   const [checkNumber, setCheckNumber] = useState('');
   const [photographed, setPhotographed] = useState(false);
   // { payload, number, undoId, noReceipt }: the sheet stays to say so when a photo recorded the payment, or when the server

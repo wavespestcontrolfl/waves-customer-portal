@@ -58,6 +58,7 @@ function buildPaymentSheetMethods({
   invoiceToken,
   techCardOnFile,
   hideInvoiceTender,
+  hideZelle,
   sendingInvoice,
   offline,
   onCash,
@@ -78,7 +79,7 @@ function buildPaymentSheetMethods({
     ...(canRecordPayment ? [
       { key: 'check', label: 'Check', icon: Receipt, onClick: onCheck },
       { key: 'cash', label: 'Cash', icon: Banknote, onClick: onCash },
-      { key: 'zelle', label: 'Zelle', icon: QrCode, onClick: onZelle, disabled: offline },
+      ...(hideZelle ? [] : [{ key: 'zelle', label: 'Zelle', icon: QrCode, onClick: onZelle, disabled: offline }]),
     ] : []),
     ...(isAdmin || techCardOnFile
       ? [{ key: 'card_on_file', label: 'Card on file', icon: CreditCard, onClick: onCardOnFile, disabled: offline }]
@@ -232,13 +233,14 @@ export default function MobilePaymentSheet({
   service,
   invoiceId,
   invoiceToken,
-  amount,
+  amount: openedAt,
   onClose,
   onInvoiceSent,
   onChargeSuccess,
   onPrepaidRecorded,
   desktopVisible = false,
   hideInvoiceTender = false,
+  hideZelle = false, // for a caller that cancels an unpaid invoice when this closes: a Zelle transfer is not seen until later
   stackedOverSheet = false,
 }) {
   const [charging, setCharging] = useState(false);
@@ -246,6 +248,8 @@ export default function MobilePaymentSheet({
   const [sendingInvoice, setSendingInvoice] = useState(false);
   // The one form open over this list: 'manual_cc', 'cash', 'check', 'zelle', 'card_on_file' or null.
   const [form, setForm] = useState(null);
+  const [latestDue, setLatestDue] = useState(null); // Zelle reads the balance again, and every way to pay then uses that one
+  const amount = latestDue ?? openedAt;
   const [error, setError] = useState(null);
   const [techCardOnFile, setTechCardOnFile] = useState(false);
   const chargingRef = useRef(false);
@@ -372,6 +376,7 @@ export default function MobilePaymentSheet({
     isAdmin, canRecordPayment, invoiceToken,
     techCardOnFile,
     hideInvoiceTender,
+    hideZelle,
     sendingInvoice,
     offline,
     onCash: () => setForm('cash'),
@@ -414,7 +419,7 @@ export default function MobilePaymentSheet({
       {form === 'manual_cc' && <MobileManualCardSheet {...formProps} onChargeSuccess={paidWith(onChargeSuccess)} />}
       {form === 'cash' && <MobileCashTenderSheet {...formProps} onRecorded={paidWith(onPrepaidRecorded)} />}
       {form === 'check' && <MobileCheckTenderSheet {...formProps} onRecorded={paidWith(onPrepaidRecorded)} />}
-      {form === 'zelle' && <MobileZelleSheet {...formProps} />}
+      {form === 'zelle' && <MobileZelleSheet {...formProps} onAmountDue={setLatestDue} />}
       {form === 'card_on_file' && <MobileCardOnFileSheet {...formProps} service={service} onChargeSuccess={paidWith(onChargeSuccess)} />}
     </>,
     document.body,

@@ -9,6 +9,7 @@ import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
 import { useRef, useState } from 'react';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
+import { tenderProblem } from './tenderProblem';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -33,8 +34,9 @@ export default function MobileCashTenderSheet({
 
   async function handleTender() {
     if (savingRef.current || saving) return;
-    if (!invoiceId) {
-      setError('Missing invoice id');
+    const problem = tenderProblem(invoiceId, amount);
+    if (problem) {
+      setError(problem);
       return;
     }
     savingRef.current = true;

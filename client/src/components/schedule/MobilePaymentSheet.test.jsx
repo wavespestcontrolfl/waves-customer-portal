@@ -64,6 +64,9 @@ describe('MobilePaymentSheet tenders by role', () => {
     renderSheet({ invoiceToken: 'tok-admin-1' });
     const rows = screen.getAllByRole('button').map((b) => b.textContent).filter(Boolean);
     expect(rows).toEqual(['Tap to Pay on iPhone', 'Send invoice', 'Check', 'Cash', 'Zelle', 'Card on file', 'Enter card']);
+    cleanup();
+    renderSheet({ invoiceToken: 'tok-admin-1', hideZelle: true });
+    expect(screen.queryByText('Zelle')).not.toBeInTheDocument();
     expect(screen.queryByText('Cash or check: the office records it.')).not.toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -82,6 +85,20 @@ describe('MobilePaymentSheet tenders by role', () => {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
     expect(screen.getByText('Cash or check: the office records it.')).toBeInTheDocument();
+  });
+
+  it('a balance Zelle read again replaces the older one for every other way to pay', async () => {
+    stubLocalStorage({ waves_admin_token: 'test-token', waves_admin_user: JSON.stringify({ id: 'u1', role: 'admin' }) });
+    stubInvoiceRead({ available: true, recipient: '+19415550100', invoiceNumber: 'WPC-1', amountDue: 95 });
+    renderSheet({ invoiceToken: 'tok-admin-1' });
+    expect(screen.getByText('$125.00')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Zelle'));
+    await screen.findByText('Copy number');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText('$95.00')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Cash'));
+    expect(screen.queryByText('$125.00')).not.toBeInTheDocument();
+    expect(screen.getAllByText('$95.00')).toHaveLength(2); // the list behind, and the cash form
   });
 
   it('a technician who handles billing also gets Cash, Check and Zelle, never Send Invoice', () => {
