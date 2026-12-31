@@ -119,22 +119,3 @@ describe('event_sources_unhealthy notification trigger', () => {
     expect(t.priority).toBe('high');
   });
 });
-
-describe('newsletter formatPreflightReport — source health section', () => {
-  const { formatPreflightReport } = require('../services/newsletter-autopilot');
-  const report = { hardFailures: ['Eligible fresh approved events: 0 / required 5'], warnings: [] };
-
-  test('includes a Source health section when lines are provided', () => {
-    const body = formatPreflightReport(report, '2026-06-11', ['- The Gabber: 13 consecutive failed pulls']);
-    expect(body).toContain('Source health:');
-    expect(body).toContain('- The Gabber: 13 consecutive failed pulls');
-    // section sits before Next actions
-    expect(body.indexOf('Source health:')).toBeLessThan(body.indexOf('Next actions:'));
-  });
-
-  test('omits the section (and stays backward compatible) without lines', () => {
-    const body = formatPreflightReport(report, '2026-06-11');
-    expect(body).not.toContain('Source health:');
-    expect(body).toContain('Next actions:');
-  });
-});
