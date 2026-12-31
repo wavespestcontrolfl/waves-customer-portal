@@ -1918,16 +1918,21 @@ const SCHEDULING_QUESTION_PATTERN = /\bhow often\b|\bwhat (?:day|time)\b|\bsched
 // or repair gets the per-service answer, and no model's own words on either are served.
 const TERMITE_REPAIR_PATTERN = /\bdamage|\brepair|\bfix(?:es|ing)?\b[^.!?]*\b(?:wood|structur)|\b(?:wood|structur)[^.!?]*\bfix(?:es|ing)?\b/i;
 function speaksOfTermiteRepair(text, context) {
-  return TERMITE_REPAIR_PATTERN.test(text)
-    && /termit|bora[- ]?care/i.test(JSON.stringify([context.services, context.recurringServices, context.oneTime, context.guarantees?.serviceTerms]));
+  if (!TERMITE_REPAIR_PATTERN.test(text)) return false;
+  const rows = [context.services, context.recurringServices, context.oneTime?.items].flat().filter(Boolean);
+  return rows.some((row) => rowGuaranteeLanes(row).some((lane) => TERMITE_LANES.has(lane)))
+    || /termit|bora[- ]?care/i.test(JSON.stringify([rows, context.guarantees?.serviceTerms])); // a row the display merge left out
 }
+// "How much will you pay for repairs?" asks about cover; "How much do I pay for the repair bond?" asks a price.
+const WE_PAY_PATTERN = /\b(?:you|waves|bond|warranty|plan|it)\s+(?:\w+\s+)?pay/i;
 function answersWithServiceTerms(question, context = {}) {
   const q = cleanText(question);
   if (!withoutEstimateWideTerms(context)) return false;
-  // "How much will you pay for termite damage?" asks about cover, not a price.
-  if (/\bdamage/i.test(q) && speaksOfTermiteRepair(q, context)) return true;
+  // "Is a damaged station safe for my dog?" is a safety question, answered from the label facts.
+  const repair = !/\bsafe(?:ly|ty)?\b/i.test(q) && speaksOfTermiteRepair(q, context);
+  if (repair && (/\bdamage/i.test(q) || WE_PAY_PATTERN.test(q))) return true;
   if (PRICE_QUESTION_PATTERN.test(q)) return false;
-  return EXPLICIT_GUARANTEE_PATTERN.test(q) || speaksOfTermiteRepair(q, context)
+  return EXPLICIT_GUARANTEE_PATTERN.test(q) || repair
     || (RECURRENCE_QUESTION_PATTERN.test(q) && !SCHEDULING_QUESTION_PATTERN.test(q));
 }
 

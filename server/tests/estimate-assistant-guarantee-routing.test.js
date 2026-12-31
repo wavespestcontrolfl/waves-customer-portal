@@ -67,7 +67,7 @@ describe('Ask Waves routes guarantee questions before the live models', () => {
   const WITH_BOND = [{ service: 'termite_bond', name: 'Termite Bond (5-Year Term)', annual: 216 }];
   const WITHOUT_BOND = [{ service: 'termite_bait', name: 'Termite Bait Stations', monthly: 35 }];
 
-  test.each(['Will you repair termite damage?', 'Do you fix wood they ate?', 'If there is damage, who repairs it?', 'Will you pay for the damage?', 'Are repairs included?', 'Do you cover termite damage?', 'How much will you pay for termite damage?'])('repair is a term of the bond only: %s', async (question) => {
+  test.each(['Will you repair termite damage?', 'Do you fix wood they ate?', 'If there is damage, who repairs it?', 'Will you pay for the damage?', 'Are repairs included?', 'Do you cover termite damage?', 'How much will you pay for termite damage?', 'How much will you pay for repairs?'])('repair is a term of the bond only: %s', async (question) => {
     expect((await ask(WITH_BOND, question)).answer).toContain(`Termite Bond: ${BOND}`);
     const without = await ask(WITHOUT_BOND, question);
     expect(without.source).toBe('fallback');
@@ -86,6 +86,26 @@ describe('Ask Waves routes guarantee questions before the live models', () => {
     expect(dispatch).toHaveBeenCalled();
     expect(result.source).toBe('fallback');
     expect(result.answer).not.toMatch(/repair/i);
+  });
+
+  test.each(['trenching', 'foam_drill', 'bora_care'])('a termite job under its own name is guarded too: %s', async (service) => {
+    const args = {
+      database: null,
+      estimate: { id: 'synthetic-estimate', status: 'sent', onetime_total: 900 },
+      pricingBundle: { anchorOneTimePrice: 900, oneTimeBreakdown: { items: [{ service, label: 'Perimeter work', amount: 900 }] } },
+      serviceMode: 'one_time',
+    };
+    expect((await answerEstimateQuestion({ ...args, question: 'Do you repair damage?' })).source).toBe('fallback');
+    expect(dispatch).not.toHaveBeenCalled();
+    dispatch.mockResolvedValue({ ok: true, text: 'Yes, we repair the damage for free.' });
+    const result = await answerEstimateQuestion({ ...args, question: 'Tell me about the company.' });
+    expect(dispatch).toHaveBeenCalled();
+    expect(result.answer).not.toMatch(/repair/i);
+  });
+
+  test('a damaged station near a pet is a safety question, not a warranty one', async () => {
+    const { answer } = await ask(WITHOUT_BOND, 'Is a damaged bait station safe around my dog?');
+    expect(answer).not.toMatch(/no guarantee/i);
   });
 
   test('a company question that names no guarantee still reaches the model', async () => {
