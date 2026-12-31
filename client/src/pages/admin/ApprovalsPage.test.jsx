@@ -165,7 +165,7 @@ test('promises still coming and those answered are only read', async () => {
 test('an answer that was not saved stays, and a board that did not load is never All done', async () => {
   serve([], { answer: 'That one is not open anymore.' }, [], { questions: [question], audits: [audit] });
   page();
-  await press(/^Review: Right to make 3 leads/);
+  await press(/^Decide: Right to make 3 leads/);
   await press('Right');
   expect(await screen.findByText('That one is not open anymore.')).toBeInTheDocument();
   expect(screen.getByRole('dialog', { name: question.title })).toBeInTheDocument();
