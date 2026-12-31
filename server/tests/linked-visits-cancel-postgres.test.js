@@ -77,6 +77,7 @@ postgres('cancelling linked jobs together', () => {
   afterEach(async () => {
     await new Promise((resolve) => { setTimeout(resolve, 200); }); // work the handler leaves running
     await trx.rollback();
+    process.env.GATE_CANCEL_NOTICE_HOOK = 'true';
     for (const [name, value] of Object.entries(prior)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   });
   afterAll(async () => { await new Promise((resolve) => { server.close(resolve); }); await database.destroy(); });
@@ -356,7 +357,8 @@ postgres('cancelling linked jobs together', () => {
     expect([mockTexts, charged()]).toEqual([[], []]);
   });
 
-  test('contacts change while the jobs are being cancelled: each still gets its own text', async () => {
+  test.each(['true', 'false'])('contacts change while the jobs are being cancelled: each still gets its own text (saved claims: %s)', async (hook) => {
+    process.env.GATE_CANCEL_NOTICE_HOOK = hook;
     const reminders = require('../services/appointment-reminders');
     const { stamp } = await offer();
     let reads = 0;
@@ -365,6 +367,17 @@ postgres('cancelling linked jobs together', () => {
     own.mockRestore();
     expect(mockTexts).toHaveLength(2);
     expect(mockTexts.some((text) => /lawn care/i.test(text.body) && /pest control/i.test(text.body))).toBe(false);
+  });
+
+  test('the contacts cannot be read after the cancel: the fee is still settled and the window says the text failed', async () => {
+    await feeCard(lawn, 50);
+    const reminders = require('../services/appointment-reminders');
+    const { stamp } = await offer();
+    let reads = 0;
+    const broken = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async () => { reads += 1; if (reads > 2) throw new Error('synthetic'); return 'owner'; });
+    expect(await sendBoth(lawn, stamp)).toMatchObject({ status: 200, body: { success: true, notificationSent: false } });
+    broken.mockRestore();
+    expect(charged()).toEqual([50]);
   });
 
   test('one job cannot be cancelled: neither is', async () => {

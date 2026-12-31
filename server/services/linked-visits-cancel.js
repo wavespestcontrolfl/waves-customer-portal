@@ -33,7 +33,7 @@ function homeOf(day, job) {
   if (job.property_id) return job.property_id;
   const { normalizeStreetKey } = require('./customer-dedupe');
   // "4", "#4", "Apt 4" and "Unit #4" are one door.
-  const streetOf = (address) => JSON.stringify(normalizeStreetKey(String(address || '').replace(/#|\b(?:apt|apartment|unit|ste|suite|lot)\b\.?/gi, ' ')));
+  const streetOf = (address) => JSON.stringify(normalizeStreetKey(String(address || '').replace(/#|\b(?:apt|apartment|unit|ste|suite|lot)\b\.?/gi, ' ')) || address || job.id);
   const street = streetOf(job.address);
   return day.jobs.find((other) => other.property_id && streetOf(other.address) === street)?.property_id || street;
 }
@@ -164,7 +164,12 @@ async function tellCustomer(groups, tokens, sendNotification) {
   for (const ids of now) {
     const outcome = {};
     if (ids.length > 1) await reminders.handleSeriesCancellation(ids, ids[0], { sendNotification, claimToken: tokens.get(ids[0]), outcome });
-    else await reminders.handleCancellation(ids[0], { sendNotification, claimToken: tokens.get(ids[0]), outcome });
+    else {
+      // The cancel saved a claim on the text only with that switch on (GATE_CANCEL_NOTICE_HOOK).
+      const claim = { scheduled_service_id: ids[0], cancellation_notice_at: tokens.get(ids[0]) };
+      const held = await db('appointment_reminders').where(claim).first('id');
+      await reminders.handleCancellation(ids[0], { sendNotification, claimToken: held && tokens.get(ids[0]), outcome });
+    }
     outcomes.push(outcome);
   }
   return sendNotification ? outcomes.find((o) => o.notificationSent === false) || outcomes[0] : null;
@@ -244,7 +249,11 @@ async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeF
   const done = await cancelInOneTransaction({
     req, id, stamp, waived, groups, day: jobs[0], notifyCustomer, notes,
   });
-  const notice = await tellCustomer(groups, done.tokens, notifyCustomer !== false);
+  // The jobs are cancelled by now: a failed text never keeps the fee, the tracker and the records from being finished.
+  const notice = await tellCustomer(groups, done.tokens, notifyCustomer !== false).catch((err) => {
+    logger.error(`[linked-visits-cancel] cancellation text failed for ${id}: ${err.message}`);
+    return notifyCustomer === false ? null : { notificationSent: false, notificationError: 'The cancellation text could not be sent.' };
+  });
   const ids = jobs.map((j) => j.id);
   await finishEach(req, ids, done, notes);
   await recordFor(req, jobs.find((j) => same(j.id, id)), ids.length, done.partlyWaived);

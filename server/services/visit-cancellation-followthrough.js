@@ -96,7 +96,7 @@ async function closeVisitInvoices(id, pinned, moneyReport, cancelFence = null) {
     });
     await reportUnactedMoney(moneyReport, pinned, voided);
   } else {
-    await InvoiceService.voidOpenInvoicesForCancelledService(id, cancelFence ? { cancelFence } : {});
+    await InvoiceService.voidOpenInvoicesForCancelledService(id, ...(cancelFence ? [{ cancelFence }] : []));
   }
   // The void sweep deliberately skips unsafe invoices without throwing.
   // Reuse its callers' resolved-status contract: paid/processing money,
