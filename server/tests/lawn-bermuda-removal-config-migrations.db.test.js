@@ -229,7 +229,7 @@ describeDb('lawn bermuda removal config migrations (PostgreSQL)', () => {
       const completedAt = '2026-06-16T14:00:00.000Z';
       const instruction = buildWateringInstruction({ rules, completedAt });
       expect(instruction.state).toBe('hold');
-      expect(new Date(instruction.holdUntil).getTime() - new Date(completedAt).getTime()).toBe(24 * 3600 * 1000);
+      expect(new Date(instruction.holdEndsAt || instruction.holdUntil).getTime() - new Date(completedAt).getTime()).toBe(24 * 3600 * 1000);
       expect(instruction.lines[0]).toMatch(/^Skip your turf watering until/);
     });
   });

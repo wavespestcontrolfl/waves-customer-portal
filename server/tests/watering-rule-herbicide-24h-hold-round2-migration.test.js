@@ -37,16 +37,17 @@ describe('round 2 (pure)', () => {
     expect(round2.floored({ ...out, hold_hours: 2 }).label_note).toBe(out.label_note);
   });
 
-  test('Celsius 24 h + dry beside the pre-emergent: the clock time AND the drying condition, then the water-in from the hold end', () => {
+  test('Celsius 24 h + dry beside the pre-emergent: the first 4 AM after the hold, no drying condition, then the water-in (owner 2026-12-30)', () => {
     const stonewall = { mode: 'water_in', water_in_inches: 0.5, water_in_by_hours: 24, source: 'owner' };
     const r = buildWateringInstruction({ rules: [round2.CELSIUS_RULE, stonewall], completedAt: '2026-10-09T13:33:00Z', plainWhenNoSetup: true });
     expect(r.state).toBe('hold_then_water_in');
     expect(r.lines).toEqual([
-      'Skip your turf watering until Sat 10 AM, and not before today’s treatment has dried.',
+      'Skip your turf watering until Sun 4 AM.',
       'After that, water in today’s treatment with about ½ inch by Sun 10 AM.',
       'Run it even if it is not your usual day.',
     ]);
-    expect(r.expiresAt).toBeNull(); // a drying condition never ends by the clock
+    expect(r.holdEndsAt).toBe('2026-10-10T14:00:00.000Z');
+    expect(r.expiresAt).toBe('2026-10-11T14:00:00.000Z'); // the water-in deadline: nothing waits for drying any more
   });
 });
 

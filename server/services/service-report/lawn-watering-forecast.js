@@ -118,6 +118,15 @@ function isAfterHoldWaterIn(instruction) {
     && !!instruction.holdUntil && !!instruction.expiresAt && instruction.longWindow !== true && !instruction.later;
 }
 
+// Where rain starts to count after a hold: the hold's own end when the printed one was moved to
+// 4 AM, because rain that night waters the treatment in too.
+function rainFrom(instruction) {
+  const { holdEndsAt, holdUntil, holdUntilLabel, completedAt } = instruction;
+  return holdEndsAt
+    ? { at: holdEndsAt, label: formatWhen(new Date(holdEndsAt), new Date(completedAt)) }
+    : { at: holdUntil, label: holdUntilLabel };
+}
+
 // ── 1. Frozen at completion ─────────────────────────────────────────────
 
 // The forecast window [from, checkpoint] and its labels, or null. From the
@@ -128,16 +137,20 @@ function forecastWindow(instruction, { afterHold = false } = {}) {
   if (!held && !isPlainWaterIn(instruction)) return null;
   const amount = finitePositive(instruction.waterInInches);
   const completedMs = toMs(instruction.completedAt);
-  const fromMs = held ? toMs(instruction.holdUntil) : completedMs;
+  const from = held ? rainFrom(instruction) : { at: instruction.completedAt, label: null };
+  const fromMs = toMs(from.at);
   const deadlineMs = toMs(instruction.waterInBy);
   if (amount == null || !Number.isFinite(completedMs) || !Number.isFinite(fromMs) || !Number.isFinite(deadlineMs) || deadlineMs <= fromMs) return null;
   // The customer is asked to look at the rain by the checkpoint, not the
   // deadline: no sentence unless there are at least 6 hours to the checkpoint.
-  const checkpointMs = deadlineMs - CHECKPOINT_HOURS_BEFORE_DEADLINE * HOUR_MS;
+  // Never before the printed hold ends: "it has not rained, run it" must not come while the lawn is on hold.
+  // Every zone on file still has to finish between the checkpoint and the deadline.
+  const runMs = Math.max(CHECKPOINT_HOURS_BEFORE_DEADLINE * HOUR_MS, finitePositive(instruction.allZonesMinutes) * 60000);
+  const checkpointMs = Math.max(deadlineMs - runMs, held ? toMs(instruction.holdUntil) : 0);
   if (checkpointMs - fromMs < MIN_CHECKPOINT_WINDOW_HOURS * HOUR_MS) return null;
   const checkpointLabel = formatWhen(new Date(checkpointMs), new Date(completedMs));
   if (typeof checkpointLabel !== 'string' || !checkpointLabel) return null;
-  const holdEndLabel = held ? instruction.holdUntilLabel : null;
+  const holdEndLabel = from.label;
   if (held && (typeof holdEndLabel !== 'string' || !holdEndLabel)) return null;
   return { amount, fromMs, checkpointMs, checkpointLabel, holdEndLabel };
 }
@@ -360,6 +373,7 @@ async function attachLiveCloseOut(data, deps = {}) {
 }
 
 module.exports = {
+  rainFrom,
   formatInches,
   forecastSentence,
   closeOutSentence,

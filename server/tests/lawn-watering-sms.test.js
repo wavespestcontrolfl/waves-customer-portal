@@ -755,8 +755,11 @@ describe('short lawn watering text', () => {
     process.env.GATE_LAWN_WATERING_SMS = 'true';
     process.env.GATE_LAWN_WATERING_RULE = 'true';
     jest.clearAllMocks();
+    // A daytime completion: from late evening on, the next 4 AM is past this water-in's deadline.
+    jest.useFakeTimers({ now: new Date('2026-12-30T19:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] });
   });
   afterEach(() => {
+    jest.useRealTimers();
     for (const k of ENV_KEYS) {
       if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
     }
@@ -770,10 +773,10 @@ describe('short lawn watering text', () => {
     const instruction = fresh();
     const off = lawnWateringSmsPlan(planArgs({ instruction, completedAt: instruction.completedAt, shortText: false }));
     expect(Object.keys(off)).toEqual(['send', 'vars']);
-    expect(off.vars.watering_lines).toMatch(/^Skip your turf watering until today's treatment has dried\./);
+    expect(off.vars.watering_lines).toMatch(/^Skip your turf watering until [A-Z][a-z]{2} 4 AM\./);
     const on = lawnWateringSmsPlan(planArgs({ instruction, completedAt: instruction.completedAt }));
     expect(on.templateKey).toBe('lawn_watering_instruction_short');
-    expect(on.vars.watering_lines).toMatch(/^Let the treatment dry first\. Then water about 1\/4 inch by .+, even on an off day\.$/);
+    expect(on.vars.watering_lines).toMatch(/^Skip lawn watering until [A-Z][a-z]{2} 4 AM\. Then water about 1\/4 inch by .+, even on an off day\.$/);
   });
 
   test('plan: an unknown shape sends the full lines', () => {
@@ -811,7 +814,7 @@ describe('short lawn watering text', () => {
     const h = harness(TEMPLATES);
     expect(await sendLawnWateringSms(h.state, h.deps)).toEqual({ status: 'sent' });
     const sent = h.sendCustomerMessage.mock.calls[0][0];
-    expect(sent.body).toMatch(/^Lawn watering: Let the treatment dry first\. Then water about 1\/4 inch by /);
+    expect(sent.body).toMatch(/^Lawn watering: Skip lawn watering until [A-Z][a-z]{2} 4 AM\. Then water about 1\/4 inch by /);
     expect(sent.body.length).toBeLessThanOrEqual(160);
     expect(sent.purpose).toBe('lawn_watering_instruction');
     expect(sent.metadata.original_message_type).toBe('lawn_watering_instruction');
@@ -822,7 +825,7 @@ describe('short lawn watering text', () => {
     const h = harness({ lawn_watering_instruction: TEMPLATES.lawn_watering_instruction });
     expect(await sendLawnWateringSms(h.state, h.deps)).toEqual({ status: 'sent' });
     const sent = h.sendCustomerMessage.mock.calls[0][0];
-    expect(sent.body).toMatch(/^Watering after today's visit: Skip your turf watering until today's treatment has dried\./);
+    expect(sent.body).toMatch(/^Watering after today's visit: Skip your turf watering until [A-Z][a-z]{2} 4 AM\./);
     expect(sent.metadata.templateKey).toBe('lawn_watering_instruction');
   });
 });
@@ -887,7 +890,7 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
     return { result, body: deps.sendCustomerMessage.mock.calls[0]?.[0].body, lines: getTemplate.mock.calls.at(-1)?.[1].watering_lines, renders: getTemplate.mock.calls.length, deps };
   }
   const LEGACY = 'Water about 1/4 inch by Fri 12 PM, even on an off day.';
-  const MORNING_4_6 = 'Water about 1/4 inch Fri morning between 4 and 6 AM, even on an off day.';
+  const MORNING_4_6 = 'Water about 1/4 inch Fri morning starting at 4 AM, even on an off day.';
 
   test('gate on: always names the 4 to 6 AM morning window regardless of county drought policy', async () => {
     const out = await send();
@@ -918,7 +921,7 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
       waterInBy: parseETDateTime('2026-11-14T18:00').toISOString(),
       waterInByLabel: 'Sat 6 PM',
     }) });
-    expect(out.lines).toBe('Skip lawn watering until Fri 6 PM and the treatment is dry. Then water about 1/4 inch Sat morning between 4 and 6 AM, even on an off day.');
+    expect(out.lines).toBe('Skip lawn watering until Fri 6 PM and the treatment is dry. Then water about 1/4 inch Sat morning starting at 4 AM, even on an off day.');
   });
 
   test('gate off: legacy text, byte for byte', async () => {
@@ -945,7 +948,7 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
     try {
       const out = await send({ instruction: frozen({ forecast: { line: 'About 1/2 inch of rain is forecast by Fri 6 AM. If at least 1/4 inch has fallen by then, skip the run.', inches: 0.5, checkpointLabel: 'Fri 6 AM', source: 'open_meteo', agreement: { source: 'nws', peakChance: 70, hours: 3 } } }) });
       expect(out.lines).toMatch(/^Water about 1\/4 inch by Fri 12 PM, even on an off day\. Rain forecast/);
-      expect(out.lines).not.toMatch(/12:01|8 PM|between 4 and 6 AM/);
+      expect(out.lines).not.toMatch(/12:01|8 PM|starting at 4 AM/);
     } finally {
       delete process.env.GATE_LAWN_WATERING_FORECAST;
       delete process.env.GATE_LAWN_WATERING_TEXT_FORECAST;
@@ -974,10 +977,10 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
 
   test('a shape the morning window would push past two segments keeps deadline wording', async () => {
     const instruction = tightest('Lawn watering: {watering_lines}');
-    expect(segments('Lawn watering: {watering_lines}', instruction, 'Sat morning between 4 and 6 AM')).toBe(3);
+    expect(segments('Lawn watering: {watering_lines}', instruction, 'Sat morning starting at 4 AM')).toBe(3);
     const out = await send({ instruction });
     expect(out.lines).toBe(lawnWateringSmsPlan(planArgs({ instruction, completedAt: instruction.completedAt, conciseTimedHold: true })).vars.watering_lines);
-    expect(out.lines).not.toMatch(/12:01|8 PM|between 4 and 6 AM/);
+    expect(out.lines).not.toMatch(/12:01|8 PM|starting at 4 AM/);
     expect(out.lines).toMatch(/Then water by Sat 6 PM: spray zones/);
     expect(out.body).toBe(`Lawn watering: ${out.lines}`);
     expect(out.renders).toBe(2);
@@ -987,8 +990,8 @@ describe('GATE_LAWN_WATERING_TEXT_HOURS: the short text names the morning window
     // Staff edited the row to a longer body: the morning wording fits two segments under "Lawn watering: " but not here.
     const template = 'Lawn watering from your Waves technician: {watering_lines} Reply with any questions.';
     const instruction = tightest(template);
-    expect(segments('Lawn watering: {watering_lines}', instruction, 'Sat morning between 4 and 6 AM')).toBe(2);
-    expect(segments(template, instruction, 'Sat morning between 4 and 6 AM')).toBe(3);
+    expect(segments('Lawn watering: {watering_lines}', instruction, 'Sat morning starting at 4 AM')).toBe(2);
+    expect(segments(template, instruction, 'Sat morning starting at 4 AM')).toBe(3);
     const out = await send({ instruction, template });
     expect(out.result).toEqual({ status: 'sent' });
     expect(out.lines).toMatch(/Then water by Sat 6 PM: spray zones/);
@@ -1102,12 +1105,24 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     return { result, body: deps.sendCustomerMessage.mock.calls[0]?.[0].body, getTemplate: deps.getTemplate, db: deps.db };
   }
 
-  test('gate on: sends natural tech-voice text with keep-off line FIRST and start 4-6 AM after verifying active template', async () => {
+  test('gate on: sends natural tech-voice text with keep-off line FIRST and start at 4 AM after verifying active template', async () => {
     const out = await sendVoice();
     expect(out.result).toEqual({ status: 'sent' });
-    expect(out.body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (start 4-6 AM, ok on an off day).");
+    expect(out.body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (start 4 AM, ok on an off day).");
     expect(out.body).not.toMatch(/confirms? timing|12:01/i);
     expect(out.getTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  test('words staff added to the voice template drop the early-morning sentence before it costs a second segment', async () => {
+    const instruction = frozen({
+      state: 'hold', waterInBy: null, waterInByLabel: null, waterInInches: null,
+      holdUntil: parseETDateTime('2026-11-14T04:00').toISOString(), holdUntilLabel: 'Sat 4 AM',
+    });
+    const plain = await sendVoice({ instruction, reentryRule: 'dry' });
+    expect(plain.body).toMatch(/Hold off watering until Sat 4 AM\. Early morning is the best time to water\.$/);
+    const edited = await sendVoice({ instruction, reentryRule: 'dry', getTemplate: jest.fn(async (_key, vars) => `Lawn watering: ${vars.watering_lines}`) });
+    expect(edited.body).toMatch(/^Lawn watering: .*Hold off watering until Sat 4 AM\.$/);
+    expect(require('../services/messaging/segment-counter').countSegments(edited.body).segmentCount).toBe(1);
   });
 
   test('gate on with home pets on file: personalizes keep-off with pet names or count ("your 3 dogs") and fails closed on non-home stamped visits', async () => {
@@ -1137,11 +1152,11 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
       svc: { technician_id: 1 },
       db: homePetsDb,
     });
-    expect(namedTwoSeg.body).toBe("Hey, it's Adam with Waves. Keep people, Biscuit, Mochi, and Clover off the lawn until it's watered in and dry. Run Fri morning (start 4-6 AM, ok on an off day): spray zones about 15 min, rotors about 40 min.");
+    expect(namedTwoSeg.body).toBe("Hey, it's Adam with Waves. Keep people, Biscuit, Mochi, and Clover off the lawn until it's watered in and dry. Run Fri morning (start 4 AM, ok on an off day): spray zones about 15 min, rotors about 40 min.");
 
     // 1-segment baseline (short amountOnly text) steps down to "your 3 dogs" + short lead to stay 1 segment ($0 extra SMS spend)
     const namedOneSeg = await sendVoice({ completingTechnicianId: 1, record: { technician_id: 1 }, svc: { technician_id: 1 }, db: homePetsDb });
-    expect(namedOneSeg.body).toBe("Adam at Waves: Keep people and your 3 dogs off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (start 4-6 AM, ok on an off day).");
+    expect(namedOneSeg.body).toBe("Adam at Waves: Keep people and your 3 dogs off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (start 4 AM, ok on an off day).");
 
     const rentalDb = jest.fn((table) => {
       if (table === 'technicians') return { where: jest.fn(() => ({ first: jest.fn(async () => ({ name: 'Adam Benetti' })) })) };
@@ -1169,7 +1184,7 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
       svc: { technician_id: 1, service_address_line1: '99 Rental Rd' },
       db: rentalDb,
     });
-    expect(rental.body).toBe("Hey, it's Adam with Waves. Keep people and pets off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (start 4-6 AM, ok on an off day).");
+    expect(rental.body).toBe("Hey, it's Adam with Waves. Keep people and pets off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (start 4 AM, ok on an off day).");
     expect(rental.body).not.toContain('Biscuit');
   });
 
@@ -1186,7 +1201,7 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
       reentryRule: 'watered_in_and_dry',
     });
     expect(out.result).toEqual({ status: 'sent' });
-    expect(out.body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's watered in and dry. Hold off watering until Fri 5 PM and it's dry, then run about 1/4 inch Sat morning (start 4-6 AM, ok on an off day).");
+    expect(out.body).toBe("Hey, it's Matt with Waves. Keep people and pets off the lawn until it's watered in and dry. Hold off watering until Fri 5 PM and it's dry, then run about 1/4 inch Sat morning (ok on an off day).");
     expect(out.body).not.toMatch(/confirms? timing/i);
   });
 
@@ -1224,7 +1239,7 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     const out = await sendVoice({ reentryAdjusted: true });
     expect(out.result).toEqual({ status: 'sent' });
     expect(out.body).not.toMatch(/Keep people and pets off/i);
-    expect(out.body).toBe("Hey, it's Matt with Waves. Run about 1/4 inch Fri morning (start 4-6 AM, ok on an off day).");
+    expect(out.body).toBe("Hey, it's Matt with Waves. Run about 1/4 inch Fri morning (start 4 AM, ok on an off day).");
   });
 
   test('respects disabled SMS templates: skips send when both watering templates are inactive', async () => {
@@ -1251,7 +1266,7 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
         },
       }),
     });
-    expect(fits.body).toContain('Sat morning (start 4-6 AM');
+    expect(fits.body).toContain('Sat morning (start 4 AM');
     expect(fits.body).toContain('About 1/2 inch of rain is forecast by Fri 6 PM');
 
     // Checkpoint Fri 6 AM, deadline Fri 12 PM -> Fri 4-6 AM already passed, so keep "by Fri 12 PM"
@@ -1275,19 +1290,19 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     delete process.env.GATE_LAWN_WATERING_TEXT_VOICE;
     const db = jest.fn();
     const off = await sendVoice({ db });
-    expect(off.body).toBe('Lawn watering: Water about 1/4 inch Fri morning between 4 and 6 AM, even on an off day.');
+    expect(off.body).toBe('Lawn watering: Water about 1/4 inch Fri morning starting at 4 AM, even on an off day.');
     expect(db).not.toHaveBeenCalled();
 
     process.env.GATE_LAWN_WATERING_TEXT_VOICE = '1';
     const one = await sendVoice({ db });
-    expect(one.body).toBe('Lawn watering: Water about 1/4 inch Fri morning between 4 and 6 AM, even on an off day.');
+    expect(one.body).toBe('Lawn watering: Water about 1/4 inch Fri morning starting at 4 AM, even on an off day.');
     expect(db).not.toHaveBeenCalled();
   });
 
   describe('GATE_LAWN_WEED_ONLY_TEXT', () => {
     const celsius = () => frozen({
       state: 'hold', lines: ['Skip your turf watering until Fri 6 PM.'], waterInBy: null, waterInByLabel: null, waterInInches: null,
-      holdUntil: parseETDateTime('2026-11-13T18:00').toISOString(), holdUntilLabel: 'Fri 6 PM', holdUntilPlanLabel: 'Fri 6 PM and the spray has dried',
+      holdUntil: parseETDateTime('2026-11-14T04:00').toISOString(), holdUntilLabel: 'Sat 4 AM', holdUntilPlanLabel: 'Sat 4 AM',
       products: [{ name: 'Celsius WG', mode: 'hold', source: 'owner' }],
     });
     const PETS = "Keep people and pets off the lawn until it's dry.";
@@ -1295,7 +1310,7 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     test('on: a Celsius visit gets its own text, with the keep-off line even when no drying rule was frozen', async () => {
       process.env.GATE_LAWN_WEED_ONLY_TEXT = 'true';
       const out = await sendVoice({ instruction: celsius(), reentryRule: null });
-      expect(out.body).toBe(`Hey, it's Matt with Waves. I treated weeds in your lawn today. ${PETS} No watering until Fri 6 PM.`);
+      expect(out.body).toBe(`Hey, it's Matt with Waves. I treated weeds in your lawn today. ${PETS} No watering until Sat 4 AM.`);
     });
 
     test('on: an adjusted return time points at the report', async () => {
@@ -1307,7 +1322,7 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     test('on: a missing voice template, or one staff made longer, never loses the keep-off line', async () => {
       process.env.GATE_LAWN_WEED_ONLY_TEXT = 'true';
       const noVoice = await sendVoice({ instruction: celsius(), reentryRule: null, getTemplate: jest.fn(async (key, vars) => (key === 'lawn_watering_instruction_voice' ? null : `Lawn watering: ${vars.watering_lines}`)) });
-      expect(noVoice.body).toBe(`Lawn watering: I treated weeds in your lawn today. ${PETS} No watering until Fri 6 PM.`);
+      expect(noVoice.body).toBe(`Lawn watering: I treated weeds in your lawn today. ${PETS} No watering until Sat 4 AM.`);
       const long = await sendVoice({ instruction: celsius(), reentryRule: null, getTemplate: jest.fn(async (_key, vars) => `${vars.watering_lines} ${'Thank you. '.repeat(30)}`) });
       expect(long.body).toContain(PETS);
       const none = await sendVoice({ instruction: celsius(), reentryRule: null, getTemplate: jest.fn(async () => null) });
@@ -1316,7 +1331,7 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
 
     test('off, or another product on the visit: the general text stands', async () => {
       delete process.env.GATE_LAWN_WEED_ONLY_TEXT;
-      const general = `Hey, it's Matt with Waves. ${PETS} Hold off watering until Fri 6 PM and it's dry.`;
+      const general = `Hey, it's Matt with Waves. ${PETS} Hold off watering until Sat 4 AM. Early morning is the best time to water.`;
       expect((await sendVoice({ instruction: celsius(), reentryRule: 'dry' })).body).toBe(general);
       process.env.GATE_LAWN_WEED_ONLY_TEXT = 'true';
       const mixed = { ...celsius(), products: [{ name: 'Celsius WG', mode: 'hold' }, { name: 'Certainty Turf Herbicide', mode: 'hold' }] };
