@@ -214,7 +214,7 @@ function handoffGuard(s, stillHeld, step) {
   const guard = async (facts) => {
     const refuse = (reason) => { guard.abortedBy = reason; return false; };
     if (!stillHeld(step)) return refuse('send lock lost');
-    if (s.expect?.matches && !(await s.expect.matches(facts))) return refuse(LEG_DRIFT);
+    if (s.expect?.matches && !(await s.expect.matches(facts, s.owner.query))) return refuse(LEG_DRIFT);
     let kept;
     try {
       kept = await keepAliveAtHandoff(s, facts?.channel);

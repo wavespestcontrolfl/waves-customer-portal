@@ -168,7 +168,7 @@ describe("invoice row bar", () => {
       expect(calls().filter((path) => /payment-notices|check-deposits|charts/.test(path))).toEqual([]);
     });
 
-    it.each([["a third party pays", { payer_billed: true }], ["is held for the office", { chemical_review_hold: true }], ["may have gone out already", { status: "scheduled", review_hold: true }]])("offers nothing on a bill that %s", async (_, extra) => {
+    it.each([["a third party pays", { payer_billed: true }], ["is held for the office", { chemical_review_hold: true }], ["belongs to a customer with no visit yet", { read_only: true }], ["may have gone out already", { status: "scheduled", review_hold: true }]])("offers nothing on a bill that %s", async (_, extra) => {
       rows = [{ ...baseInvoice, ...extra }];
       render(<MemoryRouter initialEntries={[THEIRS]}><AdminInvoicesPage /></MemoryRouter>);
       fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));

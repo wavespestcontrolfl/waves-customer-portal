@@ -244,6 +244,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
       expect(Number(copy.total)).toBe(120);
       expect(JSON.stringify(copy)).not.toMatch(new RegExp(`${mine.token}|slow payer|cost|notes|stripe`));
     }
+    expect(one.read_only).toBe(false);
+    // A customer they only added: seen, with nothing to act on until there is a visit.
+    const added = await bill(null, {}, { assigned_to: me.id });
+    for (const copy of [(await call('GET', `/invoices/${added.id}?full=1`)).body, (await call('GET', `/invoices?customerId=${added.customer_id}`)).body.invoices[0]]) expect(copy).toMatchObject({ id: added.id, read_only: true });
     const panel = (await call('GET', `/invoices/${mine.id}/followup`)).body;
     expect(panel.sequence.status).toBe('paused');
     expect(JSON.stringify(panel)).not.toMatch(/lost his job/);
@@ -331,7 +335,8 @@ postgres('the Invoices page of a technician who handles billing', () => {
       });
       await call('POST', `/invoices/${off.id}/send`, {});
       expect([drawn, sent]).toEqual([[50], []]);
-      expect((await row('invoices', off.id)).status).not.toBe('sending');
+      expect((await row('invoices', off.id)).status).toBe('void');
+      expect((await bells(2)).filter((title) => /voided invoice/.test(title))).toHaveLength(1);
       expect(Number((await row('customers', off.customer_id)).account_credits)).toBe(50);
     } finally { gates.autoApplyAccountCredit = gate; }
   });
@@ -411,16 +416,25 @@ postgres('the Invoices page of a technician who handles billing', () => {
     spy.mockRestore();
     expect(sent).toEqual(['email']);
     expect((await row('invoices', late.id)).receipt_sent_at).toBeNull();
-    // Nor when they are given away while it is drawn.
-    const drawing = await bill(me.id, paid);
-    mockEmail.mockImplementationOnce(async (input) => {
-      await giveAway(drawing);
-      // The library runs the sender's check just before the request, and answers a refusal as not sent.
-      try { await input.withProviderHandoff(async (_dispatch, lastCheck) => { await lastCheck(); sent.push('late receipt'); }); } catch (err) { return { sent: false, blocked: err.providerBoundaryBlocked, reason: err.message }; }
-      return { sent: true, message: { id: null }, sentAt: new Date() };
-    });
-    expect((await call('POST', `/invoices/${drawing.id}/send-receipt`, { via: 'email' })).body).toMatchObject({ email: { ok: false } });
-    expect(sent).toEqual(['email']);
+    // Nor when they are given away, or somebody else is named to pay, while it is drawn. That is read off the pool.
+    const [payer] = await db('payers').insert({ display_name: 'Synthetic Property Management' }).returning('id');
+    const named = (table) => (invoice) => db(table).where(table === 'customers' ? { id: invoice.customer_id } : { customer_id: invoice.customer_id }).update({ payer_id: payer.id });
+    try {
+      for (const change of [giveAway, named('customers'), named('scheduled_services')]) {
+        const drawing = await bill(me.id, paid);
+        mockEmail.mockImplementationOnce(async (input) => {
+          await change(drawing);
+          // The library runs the sender's check just before the request, and answers a refusal as not sent.
+          try { await input.withProviderHandoff(async (_dispatch, lastCheck) => { await lastCheck(); sent.push('late receipt'); }); } catch (err) { return { sent: false, blocked: err.providerBoundaryBlocked, reason: err.message }; }
+          return { sent: true, message: { id: null }, sentAt: new Date() };
+        });
+        expect((await call('POST', `/invoices/${drawing.id}/send-receipt`, { via: 'email' })).body).toMatchObject({ email: { ok: false } });
+        expect(sent).toEqual(['email']);
+      }
+    } finally {
+      for (const table of ['customers', 'scheduled_services']) await db(table).where({ payer_id: payer.id }).update({ payer_id: null });
+      await db('payers').where({ id: payer.id }).del();
+    }
   });
 
   test('a file is added and removed, only on its own invoice', async () => {

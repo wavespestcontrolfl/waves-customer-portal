@@ -275,10 +275,10 @@ function invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile) {
 }
 
 // What a technician who handles billing may do with a customer's invoice (server/services/tech-invoices.js): send it, take cash or a
-// check, void it. One a third party pays, or held for the office, is only read.
-function technicianInvoiceActions(can, { review_hold: reviewHold }) {
+// check, void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
+function technicianInvoiceActions(can, { review_hold: reviewHold, read_only: noVisit }) {
   const { payerBilled, chemicalReviewHold } = can;
-  if (payerBilled || chemicalReviewHold || reviewHold) return { payerBilled, chemicalReviewHold, readOnly: true };
+  if (payerBilled || chemicalReviewHold || reviewHold || noVisit) return { payerBilled, chemicalReviewHold, readOnly: true };
   return { ...can, copyPayLink: false, chargeCard: false, chargeSavedCard: false, tapToPay: false, applyCredit: false, paymentPlan: false };
 }
 

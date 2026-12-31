@@ -6,7 +6,7 @@
 const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
+const { isTechnicianRequest, technicianServicesCustomer, technicianCurrentVisitFilter } = require('./technician-visit-scope');
 const { billingTech, techHandlesBilling, fenceTechRoute, refusePayerInvoice, refuseTechPayment, whileOnRoute, alertTechBilling } = require('./tech-billing');
 const { invoiceHeldForChemicalReview, isStaleClaimReviewHold, invoiceWithdrawnFromCustomer, invoiceAmountDue } = require('./invoice-helpers');
 
@@ -22,7 +22,7 @@ const INVOICE_KEYS = [
 const LINE_KEYS = ['description', 'quantity', 'unit_price', 'amount', 'category'];
 const linesOf = (value) => (typeof value === 'string' ? JSON.parse(value) : value) || [];
 
-function techInvoice(invoice, payerBilled) {
+function techInvoice(invoice, payerBilled, readOnly) {
   const { customer, active_payment_plan: plan, scheduled_send_error: sendError } = invoice;
   return {
     ...pick(customer, ['first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file']),
@@ -31,6 +31,7 @@ function techInvoice(invoice, payerBilled) {
     active_payment_plan: plan ? pick(plan, ['id', 'payment_amount', 'payment_frequency']) : null,
     // Billed to a third party, or not known: yes or no, never who.
     payer_billed: payerBilled,
+    read_only: readOnly,
     review_hold: isStaleClaimReviewHold(invoice),
     chemical_review_hold: invoiceHeldForChemicalReview(invoice),
     ...(sendError ? { scheduled_send_error: 'Ask the office.' } : {}),
@@ -39,13 +40,15 @@ function techInvoice(invoice, payerBilled) {
 
 // One customer's invoices, with the live answer to who pays each: asked once for all of them, and again for a visit billed
 // together, where any one of its services can have a payer.
-async function techInvoices(invoices) {
+async function techInvoices(req, invoices) {
+  // Every action proves a visit, so a customer they only added has none to act on yet.
+  const visit = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ customer_id: invoices[0]?.customer_id || null })).first('id');
   const { ownedIds, unverifiable } = await require('./invoice-payer-ownership').liveInvoiceOwnership(invoices[0]?.customer_id, invoices, db, { byCandidatePayer: true });
   const rows = [];
   for (const invoice of invoices) {
     const billed = unverifiable || ownedIds.has(String(invoice.id)) || invoiceWithdrawnFromCustomer(invoice)
       || (invoice.visit_completion_packet_id ? await require('./visit-completion-packets').invoicePayerOwnedNow(invoice.id) : false);
-    rows.push(techInvoice(invoice, billed));
+    rows.push(techInvoice(invoice, billed, !visit));
   }
   return rows;
 }
@@ -169,22 +172,38 @@ async function techInvoiceSend(req, res, next) {
     const send = res.json.bind(res);
     res.json = (body) => {
       if (body.sms?.ok || body.email?.ok) void ring(req, { invoice, what: 'sent invoice', did: 'sent the customer the pay link' });
+      // The visit was called off before either message left: nothing went out, and the sender voided the invoice.
+      else if (body.voided) void ring(req, { invoice, what: 'voided invoice', did: 'tapped Send, but its visit was called off: nothing sent, voided' });
       return send(techSendAnswer(body));
     };
     return next();
   } catch (err) { return next(err); }
 }
 
+// Whose customer it is and everything that says who pays it, as one row: none once they are off the technician's route.
+const receiptStanding = (tech, id) => db('invoices as i').join('customers as c', 'c.id', 'i.customer_id').where('i.id', id)
+  .whereExists(technicianCurrentVisitFilter(tech, db('scheduled_services').whereRaw('scheduled_services.customer_id = i.customer_id').select(db.raw('1'))))
+  .select('i.customer_id', 'i.payer_id', 'i.payer_statement_id', 'i.scheduled_send_error', 'c.payer_id as customer_payer',
+    db.raw("(SELECT md5(string_agg(s.id::text || COALESCE(s.payer_id::text, '-') || s.self_pay_override::text, ',' ORDER BY s.id)) FROM scheduled_services s WHERE s.customer_id = i.customer_id) AS visit_payers"));
+
 // The same for a receipt: `expect` is asked again under the receipt's own claim and before each message.
 function techReceiptProof(req) {
   const tech = billingTech(req);
   if (!tech) return {};
+  let standing;
   const theirs = async () => {
+    standing = JSON.stringify(await receiptStanding(tech, req.params.id));
     const refusal = await proveTheirs(db, tech, await invoiceRow(req.params.id), 'send a receipt for');
     return refusal ? null : { theirs: true };
   };
-  // And as each message is handed over: a receipt takes a while to draw.
-  return { expect: { approved: { theirs: true }, rederive: theirs, matches: theirs } };
+  // A receipt takes a while to draw, so as each message is handed over nothing in that row may have moved. It is read on the
+  // send lock's own session: the handoff already holds a pooled connection.
+  const matches = async (_facts, query) => {
+    const { sql, bindings } = receiptStanding(tech, req.params.id).toSQL().toNative();
+    const { rows } = await query(sql, bindings);
+    return rows.length === 1 && JSON.stringify(rows) === standing;
+  };
+  return { expect: { approved: { theirs: true }, rederive: theirs, matches } };
 }
 
 // What the technician is told of a receipt. The admins hear of one that went out by either way.

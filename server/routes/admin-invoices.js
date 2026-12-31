@@ -625,7 +625,7 @@ router.get('/', techInvoiceList, async (req, res, next) => {
     });
     // The Invoices page shows "Undo payment" only while GATE_UNDO_MANUAL_PAYMENT is on, and lets the amount be typed (a part payment) only
     // while GATE_PARTIAL_PAYMENTS is on.
-    if (isTechnicianRequest(req)) return res.json({ invoices: await techInvoices(invoices), total, page: pageNum });
+    if (isTechnicianRequest(req)) return res.json({ invoices: await techInvoices(req, invoices), total, page: pageNum });
     res.json({ invoices, total, page: pageNum, undoPaymentEnabled: undoManualPaymentLive(), partialPaymentsEnabled: partialPaymentsLive() });
   } catch (err) { next(err); }
 });
@@ -1029,7 +1029,7 @@ router.get('/:id', async (req, res, next) => {
   try {
     const invoice = await InvoiceService.getById(req.params.id);
     if (!invoice) return res.status(404).json({ error: 'Not found' });
-    if (isTechnicianRequest(req) && await wantsFullInvoice(req, invoice)) return res.json((await techInvoices([invoice]))[0]);
+    if (isTechnicianRequest(req) && await wantsFullInvoice(req, invoice)) return res.json((await techInvoices(req, [invoice]))[0]);
     if (!(await technicianMayReadInvoice(req, invoice))) {
       return res.status(404).json({ error: 'Not found' });
     }
