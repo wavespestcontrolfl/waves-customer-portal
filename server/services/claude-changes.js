@@ -144,7 +144,7 @@ async function suggestChange(actor, { answers, ...asked }) {
   if (answers && !wish) return { error: 'No request with that id waits for a new card. Use list_checks.', code: 'not_found' };
   // The very change he did not want is no answer, even when it came true since. Issuing a document again can mean a newer draft.
   if (wish && asked.change !== 'issue_staff_document' && wish.change === asked.change && PendingActions.stepKey(wish.change, wish.asked || {}) === PendingActions.stepKey(asked.change, asked.input)) return { already_asked: true, ...DIFFERENT(wish.his_words) };
-  const { card_id: mine, ...made } = await askFor(actor, asked);
+  const { card_id: mine, ...made } = await askFor(actor, asked, wish);
   return wish ? replaced(actor, wish, made, mine) : made;
 }
 
@@ -158,10 +158,11 @@ async function replaced(actor, wish, made, mine) {
   return gone ? { error: 'He wrote something else since, or another chat already asked again. Use list_checks.', code: 'not_found' } : made;
 }
 
-async function askFor(actor, asked) {
+async function askFor(actor, asked, wish) {
   const evidence = (await alreadyTrue([{ id: 'asked', tool: asked.change, input: asked.input }])).get('asked');
   if (evidence) return { already_true: true, evidence, next: 'The records already show this, so the owner was not asked. Tell him if he asked for it.' };
-  const proof = await quoteProves(asked);
+  // He said something about this one, so he sees what comes of it.
+  const proof = !wish && await quoteProves(asked);
   const made = proof && await commit(actor, asked, proof);
   if (made?.changed === true) {
     // The change is made: an older request for it that cannot be cleared now leaves at the next look at the list.

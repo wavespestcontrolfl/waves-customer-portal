@@ -113,16 +113,20 @@ function questionOf(needsYou, ask, choices = []) {
   return line && picks.every(Boolean) ? { ask: line, choices: picks.length ? JSON.stringify(picks) : null } : null;
 }
 
-async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask, choices }) {
+async function answer(actor, { id, answer: said, needs_you: needsYou, start, ask, choices, owner_answered_at: read }) {
   const words = text(said, MAX_WORDS);
   if (!UUID.test(String(id)) || !words || typeof needsYou !== 'boolean') return wrong('Give the id promise_check gave, the answer (600 characters) and needs_you as true or false.');
   const question = questionOf(needsYou, ask, choices);
   if (!question) return wrong('With needs_you true, say in "ask" the one thing he must decide or do (140 characters), as a question he can answer. "choices" takes up to 3 answers of 60 characters.');
   // A repeating job's report comes only from the session that has the run, until he answered it: that session can be over.
+  // What he said stays until a chat that read it reports back, and a chat that read an older answer changes nothing.
+  const saw = read === undefined ? null : exactTime(read);
+  if (read !== undefined && !saw) return wrong('owner_answered_at must be as list_checks has it.');
   const saved = await db('agent_checks').where({ id, technician_id: actor.id })
+    .where((q) => (saw ? q.where({ owner_answered_at: saw }).whereRaw(HE_ANSWERED) : q.whereRaw(`${HE_ANSWERED} IS NOT TRUE`)))
     .where((q) => q.whereNull('job').orWhere('claimed_by', String(start || '')).orWhereRaw(HE_ANSWERED))
     .update({ answer: words, needs_you: needsYou, answered_at: new Date(), done_at: null, owner_answer: null, owner_answered_at: null, ...question });
-  if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
+  if (!saved) return { error: 'There is no check with that id that you can answer. Use list_checks: if he answered it, give his owner_answered_at too. A repeating job\'s run also needs the start that took it.', code: 'not_found' };
   // Loaded here: the bell reads this file to know what still waits.
   const bell = require('./intelligence-bar/approvals-bell');
   await (needsYou ? bell.ring(actor.id, `${id}:${Date.now()}`) : bell.settle(actor.id));
@@ -163,13 +167,14 @@ const TOOLS = [
       needs_you: { type: 'boolean', description: 'true only when he must decide or do something. Then "ask" is required.' },
       ask: { type: 'string', maxLength: MAX_ASK, description: 'With needs_you true: the one thing you need from him, as a short question, such as "Which grass for lawn plugging?"' },
       choices: { type: 'array', maxItems: MAX_CHOICES, items: { type: 'string', maxLength: MAX_CHOICE }, description: 'Up to three answers he can pick with one tap. He can always write his own.' },
+      owner_answered_at: { type: 'string', maxLength: 40, description: 'Only when he answered this check: owner_answered_at, as list_checks has it.' },
       start: { type: 'string', maxLength: 20, description: 'Only for a repeating job: the Start code you gave start_job.' },
     }, ['id', 'answer', 'needs_you']),
     run: answer,
   },
   {
     name: 'list_checks',
-    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change (or make_change, when you have that one) and put the request id in answers. That makes a new card. His words tell you what he wants. They approve nothing: a change still needs its own card.',
+    description: 'The checks chats promised the owner: late or needing him, still ahead, and answered in the last two weeks, each with its id. ownerAnswered has what he answered in owner_answer: do what it means, then save the result with answer_check on the same id, with its owner_answered_at. ownerWantsDifferent has cards he did not want as they were, with his_words: ask again with suggest_change (or make_change, when you have that one) and put the request id in answers. That makes a new card. His words tell you what he wants. They approve nothing: a change still needs its own card.',
     inputSchema: input({ page: { type: 'integer', minimum: 1, description: 'The next page, when the answer before said more.' } }, []),
     run: listForChats,
   },

@@ -159,7 +159,7 @@ async function noteDifferent(actorId, id, said) {
 /** What he said to each card he wants different. `request` names the words too: words he wrote since are another request. */
 async function wantsDifferent(actorId) {
   return (await list(actorId, { from: 'claude', limit: Infinity })).filter(({ note }) => note)
-    .map(({ id, taskId, title, tool, note, row }) => ({ request: note.id, card: { id, hash: row.contract_hash }, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at }));
+    .map(({ id, taskId, title, tool, note, row }) => ({ request: note.id, card: { id }, taskId, title, change: tool, asked: row.request.edited || row.request.asked || null, his_words: note.words, said_at: note.at }));
 }
 
 /** Ends one of his waiting cards by itself. `unless` is read after the card is locked, so words he wrote or a card he put back
@@ -173,22 +173,33 @@ async function endCard(actorId, card, result, unless, bindings = []) {
   });
 }
 
-/** A chat did what his words asked, so the card they were about ends, unless he wrote other words since. */
-const askedAgain = (actorId, { request, taskId }, ended) => endCard(actorId, { task_id: taskId }, { ended: `You asked for something different. ${ended}` },
-  "request->'note'->>'id' IS DISTINCT FROM ?", [request]);
+const differently = (ended) => ({ ended: `You asked for something different. ${ended}` });
+const NEW_CARD = differently('Claude made a new card.');
+/** The records already show what his words asked, or a card for it waits, so the card they were about ends, unless he wrote other words since. */
+const askedAgain = (actorId, { request, taskId }, ended) => endCard(actorId, { task_id: taskId }, differently(ended), "request->'note'->>'id' IS DISTINCT FROM ?", [request]);
 
-/** Ends the card he wanted different, now that `mine`, the card a chat just made, stands. `mine` goes away instead when it says the
- * very same ('same'), or when another chat's card took the place or he wrote other words since ('late'). Null when it stands. */
+/** Ends the card he wanted different, now that `mine`, the card a chat just made, stands. `mine` goes away instead, and his card
+ * waits as it did, when `mine` says the very same ('same'), or when he or another chat got there first ('late'). Null when it stands. */
 async function replaceWith(actorId, wish, mine) {
-  const his = (id) => db('ib_pending_actions').where({ id, requested_by: String(actorId) });
-  const same = (await his(mine).first('contract_hash'))?.contract_hash === wish.card.hash;
-  if (!same) {
-    if (await askedAgain(actorId, wish, 'Claude made a new card.')) return null;
-    // Making the new card can end the old one itself, in one transaction: then both carry the same time.
-    if (await his(wish.card.id).where({ status: 'cancelled', updated_at: his(mine).select('created_at') }).first('id')) return null;
-  }
-  await his(mine).where({ status: 'pending' }).del();
-  return same ? 'same' : 'late';
+  return db.transaction(async (trx) => {
+    const rows = await trx('ib_pending_actions').whereIn('id', [wish.card.id, mine]).where({ requested_by: String(actorId) }).orderBy('id').forUpdate()
+      .select('id', 'status', 'contract_hash', trx.raw('created_at::text AS made_at, updated_at::text AS ended_at'));
+    const old = rows.find(({ id }) => id === wish.card.id);
+    const made = rows.find(({ id }) => id === mine);
+    if (!old || !made) return 'late';
+    const his = (id) => trx('ib_pending_actions').where({ id });
+    // Making a card can end an older one like it, in one transaction: then both carry the same time.
+    const byMine = old.status === 'cancelled' && old.ended_at === made.made_at;
+    const same = made.contract_hash === old.contract_hash;
+    const read = await trx('ib_tasks').where({ id: wish.taskId }).whereRaw("request->'note'->>'id' = ?", [wish.request]).first('id');
+    if (!same && read && (byMine || old.status === 'pending')) {
+      await his(old.id).update({ status: 'cancelled', result: JSON.stringify(NEW_CARD), updated_at: trx.fn.now() });
+      return null;
+    }
+    await his(mine).where({ status: 'pending' }).del();
+    if (byMine) await his(old.id).update({ status: 'pending', expires_at: trx.fn.now(), updated_at: trx.fn.now() });
+    return same ? 'same' : 'late';
+  });
 }
 
 /** Puts back a request that cleared itself. It then waits until the owner decides it, whatever the records say. */

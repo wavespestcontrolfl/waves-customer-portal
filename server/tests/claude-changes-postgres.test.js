@@ -245,20 +245,52 @@ suite('a change Claude asks for', () => {
       } finally { await db('claude_access').where({ technician_id: owner }).update({ asks_first: true }); }
     });
 
-    test('a card he decided or changed while a chat made another keeps that other one away', async () => {
+    test('a card he decided, or said more about, while a chat made another keeps that other one away', async () => {
       const { replaceWith } = require('../services/intelligence-bar/voice-waiting');
-      await ask('Nokomis');
-      await ask('Laurel');
-      const [mine, old] = await waiting();
-      const wish = { request: crypto.randomUUID(), taskId: (await db('ib_pending_actions').where({ id: old.id }).first('task_id')).task_id, card: { id: old.id, hash: 'other' } };
-      const { created_at: madeAt } = await db('ib_pending_actions').where({ id: mine.id }).first('created_at');
-      // Ended by making the new card: that one stands.
-      await db('ib_pending_actions').where({ id: old.id }).update({ status: 'cancelled', updated_at: db('ib_pending_actions').where({ id: mine.id }).select('created_at') });
-      expect(await replaceWith(owner, wish, mine.id)).toBeNull();
+      const made = async () => {
+        await db('ib_pending_actions').where({ requested_by: owner, status: 'pending' }).update({ status: 'cancelled' });
+        await ask('Nokomis');
+        await ask('Laurel');
+        const [mine, old] = await waiting();
+        await different(old.id, 'Osprey');
+        const [{ request }] = await wants();
+        const { task_id: taskId } = await db('ib_pending_actions').where({ id: old.id }).first('task_id');
+        const ended = (at) => db('ib_pending_actions').where({ id: old.id }).update({ status: 'cancelled', updated_at: at });
+        return { old, mine, ended, wish: { request, taskId, card: { id: old.id } }, byMine: db('ib_pending_actions').where({ id: mine.id }).select('created_at') };
+      };
+      const left = async () => (await waiting()).map(({ id }) => id);
+      // Ended by making the new card: that one stands, unless he wrote other words first. Then his card is back.
+      let now = await made();
+      await now.ended(now.byMine);
+      expect(await replaceWith(owner, now.wish, now.mine.id)).toBeNull();
+      expect(await left()).toEqual([now.mine.id]);
+      now = await made();
+      await now.ended(now.byMine);
+      expect(await replaceWith(owner, { ...now.wish, request: crypto.randomUUID() }, now.mine.id)).toBe('late');
+      expect(await left()).toEqual([now.old.id]);
       // Ended by him.
-      await db('ib_pending_actions').where({ id: old.id }).update({ updated_at: new Date(madeAt.getTime() + 5) });
-      expect(await replaceWith(owner, wish, mine.id)).toBe('late');
-      expect(await waiting()).toEqual([]);
+      now = await made();
+      await now.ended(new Date(Date.now() + 5));
+      expect(await replaceWith(owner, now.wish, now.mine.id)).toBe('late');
+      expect(await left()).toEqual([]);
+    });
+
+    test('a stage the quote proves is a card too, once he wanted another one', async () => {
+      const [lead, quote] = [crypto.randomUUID(), crypto.randomUUID()];
+      await db('estimates').insert({ id: quote, status: 'sent', sent_at: new Date() });
+      await db('leads').insert({ id: lead, first_name: 'Fixture', last_name: 'Stage', status: 'new', estimate_id: quote });
+      try {
+        await ask('Nokomis');
+        const [item] = await waiting();
+        await different(item.id, 'Mark the quote as sent instead');
+        const [{ request }] = await wants();
+        const made = await use('suggest_change', { change: 'update_lead_status', input: { lead_id: lead, new_status: 'estimate_sent' }, why: 'He said so', answers: request });
+        expect(made.data).toMatchObject({ waiting_for_owner: true });
+        expect((await db('leads').where({ id: lead }).first('status')).status).toBe('new');
+      } finally {
+        await db('leads').where({ id: lead }).del();
+        await db('estimates').where({ id: quote }).del();
+      }
     });
 
     test('two chats that answer at once leave one new card', async () => {
@@ -985,7 +1017,7 @@ suite('a change Claude asks for', () => {
     const promise = async (more = {}) => (await use('promise_check', { what: 'Did the route save?', due_at: soon(), chat: 'Route chat', ...more })).data;
     const goLate = (id) => db('agent_checks').where({ id }).update({ due_at: new Date(Date.now() - 2 * 3600000) });
     const done = (id, as = staff()) => send('POST', `/api/admin/agents/checks/${id}/done`, as);
-    const answer = (id, needsYou, words = 'Yes, it saved.') => use('answer_check', { id, answer: words, needs_you: needsYou, ...(needsYou ? { ask: 'Which day?', choices: ['Monday', 'Tuesday'] } : {}) });
+    const answer = (id, needsYou, words = 'Yes, it saved.', more = {}) => use('answer_check', { id, answer: words, needs_you: needsYou, ...more, ...(needsYou ? { ask: 'Which day?', choices: ['Monday', 'Tuesday'] } : {}) });
     const ids = (rows) => rows.map((row) => row.id);
     beforeEach(() => db('agent_checks').where({ technician_id: owner }).del());
 
@@ -1055,14 +1087,22 @@ suite('a change Claude asks for', () => {
         expect((await says(check.id, 'Monday', check.answered_at)).status).toBe(409);
         // Done on that other screen does not put his answer away unread.
         expect((await send('POST', `/api/admin/agents/checks/${check.id}/done`, staff(), { answered_at: check.answered_at })).status).toBe(404);
-        await answer(check.id, false, 'Saved for Tuesday.');
+        // A chat that has not read what he said cannot write over it.
+        expect((await answer(check.id, false, 'Never mind.')).code).toBe('not_found');
+        expect((await answer(check.id, false, 'Never mind.', { owner_answered_at: check.answered_at })).code).toBe('not_found');
+        const [{ owner_answered_at: seen }] = (await read()).ownerAnswered;
+        await answer(check.id, false, 'Saved for Tuesday.', { owner_answered_at: seen });
         expect((await list()).body).toMatchObject({ needsYou: [], ownerAnswered: [], answered: [{ id: check.id, answer: 'Saved for Tuesday.' }] });
       });
 
       test('to a question written again since he read it is refused, and an old answer does not count for it', async () => {
         const check = await asked();
         await says(check.id, 'Tuesday', check.answered_at);
-        await use('answer_check', { id: check.id, answer: 'Tuesday is full.', needs_you: true, ask: 'Which week?' });
+        const [{ owner_answered_at: seen }] = (await use('list_checks', {})).data.ownerAnswered;
+        const again = () => use('answer_check', { id: check.id, answer: 'Tuesday is full.', needs_you: true, ask: 'Which week?', owner_answered_at: seen });
+        expect((await again()).data).toMatchObject({ saved: true });
+        // Another chat that read the same answer is late.
+        expect((await again()).code).toBe('not_found');
         expect((await list()).body).toMatchObject({ needsYou: [{ id: check.id, ask: 'Which week?', choices: null, owner_answer: null }], ownerAnswered: [] });
         expect((await bells())[0].done_at).toBeNull();
         expect((await says(check.id, 'Tuesday', check.answered_at)).status).toBe(409);
@@ -1073,7 +1113,8 @@ suite('a change Claude asks for', () => {
         await db('agent_checks').where({ id: check.id }).update({ job: 'synthetic', run_at: new Date(), claimed_by: 'over', claimed_at: new Date() });
         expect((await answer(check.id, false, 'Early.')).code).toBe('not_found');
         expect((await says(check.id, 'Tuesday', check.answered_at)).status).toBe(200);
-        expect((await answer(check.id, false, 'Saved for Tuesday.')).data).toMatchObject({ saved: true });
+        const [{ owner_answered_at: read }] = (await use('list_checks', {})).data.ownerAnswered;
+        expect((await answer(check.id, false, 'Saved for Tuesday.', { owner_answered_at: read })).data).toMatchObject({ saved: true });
       });
 
       test('is his alone: not the key, not another login, not a screen change, and not on a late check', async () => {
