@@ -167,7 +167,7 @@ suite('a change Claude asks for', () => {
       expect(await waiting()).toHaveLength(1);
       expect((await ask('Osprey', { answers: wish.request })).data).toMatchObject({ waiting_for_owner: true });
       const left = await waiting();
-      expect(left.map(({ note, id }) => [note, id === item.id])).toEqual([[null, false]]);
+      expect(left.map(({ note, id }) => [note, id === item.id])).toEqual([[undefined, false]]);
       expect((await bells())[0].done_at).toBeNull();
       expect(await wants()).toEqual([]);
       expect((await confirm(item.card)).status).toBe(409);
@@ -1098,6 +1098,13 @@ suite('a change Claude asks for', () => {
         ['a shared pay value', 'See {{policy.pay_schedule}} there.', 'See the office.'],
       ])('%s asks', async (_what, from, to) => {
         expect((await edit(from, to)).data).toMatchObject({ waiting_for_owner: true });
+        expect(await versions()).toHaveLength(1);
+      });
+
+      test('a chat that read an older version is told, and no card is made', async () => {
+        const said = await use('suggest_change', { change: 'draft_staff_document', input: { document: title, version: 7, edits: [{ old_text: 'Hands free only.', new_text: 'Park to type.' }] }, why: 'Phones' });
+        expect(JSON.stringify(said)).toContain('preview_changed');
+        expect(await waiting()).toEqual([]);
         expect(await versions()).toHaveLength(1);
       });
 

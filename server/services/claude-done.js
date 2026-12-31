@@ -44,7 +44,7 @@ async function leadProof(input) {
   if (Object.keys(input).length !== 2 || !UUID.test(String(input.lead_id))) return null;
   const quoted = Object.hasOwn(BY_QUOTE, String(input.new_status));
   const proof = quoted ? await quoteProves(input.lead_id, input.new_status) : input.new_status === 'duplicate' && await repeatProves(input.lead_id);
-  return proof ? { target: input.lead_id.toLowerCase(), proof } : null;
+  return proof ? { target: input.lead_id.toLowerCase(), pins: { _proof: proof } } : null;
 }
 
 // Any number or word that can be about pay sends the draft to him. Too many cards is the safe mistake.
@@ -52,22 +52,22 @@ const MAYBE_PAY = /\d|[$%]|\b(?:pay|paid|pays|payroll|unpaid|wages?|salar\w*|com
 /** The heading an edit stands under can say what its words do not. */
 const headingOver = (body, words) => (body.slice(0, body.indexOf(words)).match(/^#+ .*$/gm) || []).pop() || '';
 
-async function draftProof({ document, edits }) {
+async function draftProof({ document, edits, version: read }) {
   const papers = await db('document_templates as paper').where('paper.audience', 'staff').whereIn('paper.staff_kind', ['policy', 'procedure', 'form'])
     .join('document_template_versions as version', 'version.template_id', 'paper.id').distinctOn('paper.id')
     .orderBy([{ column: 'paper.id' }, { column: 'version.version_number', order: 'desc' }])
-    .select('paper.id', 'version.id as version_id', 'version.title', 'version.body', 'version.published_at');
+    .select('paper.id', 'version.version_number', 'version.title', 'version.body', 'version.published_at');
   const [paper, ...more] = papers.filter(({ title }) => title.trim().toLowerCase() === String(document).trim().toLowerCase());
-  if (!paper || more.length || !paper.published_at) return null;
+  if (!paper || more.length || !paper.published_at || (read && read !== paper.version_number) || edits.some((edit) => !paper.body.includes(edit.old_text))) return null;
   // A year in the title or a numbered heading is not pay.
   const names = [paper.title, ...edits.map((edit) => headingOver(paper.body, edit.old_text))].map((name) => name.replace(/\d/g, ''));
   const words = [...names, ...edits.flatMap((edit) => [edit.old_text, edit.new_text])];
-  return words.some((text) => MAYBE_PAY.test(String(text).replace(/_/g, ' '))) ? null : { target: paper.id, proof: { version_id: paper.version_id } };
+  return words.some((text) => MAYBE_PAY.test(String(text).replace(/_/g, ' '))) ? null : { target: paper.id, pins: { version: paper.version_number } };
 }
 
 const PROOFS = { update_lead_status: leadProof, draft_staff_document: draftProof };
 
-/** What proves this change and which record it is on, or null: then he is asked. */
+/** Which record this change is on and what the write must still find there (`pins`), or null: then he is asked. */
 const provenBy = async ({ change, input }) => (Object.hasOwn(PROOFS, change) ? PROOFS[change](input) : null);
 
 /** Takes one of this hour's places, or null. One chat at a time counts. */

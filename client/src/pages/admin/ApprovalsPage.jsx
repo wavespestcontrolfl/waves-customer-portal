@@ -151,13 +151,15 @@ function NeedYou({ items, busy, onOpen }) {
 }
 
 // A request that finished by itself can be put back, and what Claude did without asking can be undone.
-function PutBack({ item, word, path, body, onBack }) {
+const reopen = (item) => adminFetch("/admin/intelligence-bar/waiting/reopen", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
+const undo = (item) => adminFetch(`/admin/agents/done/${item.done.id}/undo`, { method: "POST" });
+function PutBack({ item, word, save, onBack }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const back = async () => {
     setBusy(true);
     try {
-      await adminFetch(path, { method: "POST", body: JSON.stringify(body) });
+      await save(item);
       onBack();
     } catch (err) { setFailed(err.message || "That was not saved."); setBusy(false); }
   };
@@ -175,9 +177,9 @@ function WaitingLists({ lists, reads, busy, onOpen, onBack }) {
         {clear && <AllDone />}
         <NeedYou items={lists.decide} busy={busy} onOpen={onOpen} />
         <Section title="To read" items={lists.read}>{(item) => <Row key={item.id} item={item}><RowButton item={item} word="Read" busy={busy} onOpen={onOpen} /></Row>}</Section>
-        <Fold title="Done for you" items={lists.done}>{(item) => <Row key={item.id} item={item}>{!item.done.undone && <PutBack item={item} word="Undo" path={`/admin/agents/done/${item.done.id}/undo`} body={{}} onBack={onBack} />}</Row>}</Fold>
+        <Fold title="Done for you" items={lists.done}>{(item) => <Row key={item.id} item={item}>{!item.done.undone && <PutBack item={item} word="Undo" save={undo} onBack={onBack} />}</Row>}</Fold>
         <Fold title="Claude is working on" items={lists.working}>{(item) => <Row key={item.id} item={item}>{item.opens && <RowButton item={item} word="Open" busy={busy} onOpen={onOpen} />}</Row>}</Fold>
-        <Fold title="Finished" items={lists.finished}>{(item) => <Row key={item.id} item={item}>{item.reopens && <PutBack item={item} word="Reopen" path="/admin/intelligence-bar/waiting/reopen" body={{ pending_action_id: item.id }} onBack={onBack} />}</Row>}</Fold>
+        <Fold title="Finished" items={lists.finished}>{(item) => <Row key={item.id} item={item}>{item.reopens && <PutBack item={item} word="Reopen" save={reopen} onBack={onBack} />}</Row>}</Fold>
       </div>
     </HoldUntilFresh>
   );

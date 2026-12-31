@@ -71,12 +71,12 @@ function cannotAsk(actor, { change, input, why, due_at: dueAt, answers }) {
   return dueAt !== undefined && !AgentChecks.exactTime(dueAt) ? { error: 'due_at must be a time with its offset, such as 2027-01-05T17:00:00-05:00.', code: 'invalid_input' } : null;
 }
 
-/** The card, stored (and with `direct`, committed), or why not. `proof` is what let it skip the owner; the write checks it again. */
-async function prepare(actor, { change, input, why, due_at: dueAt }, direct, proof) {
+/** The card, stored (and with `direct`, committed), or why not. `pins` say what the write must still find when no one taps. */
+async function prepare(actor, { change, input, why, due_at: dueAt }, direct, pins) {
   const { tech } = actor;
   const req = { technician: tech, technicianId: tech.id, techRole: tech.role, headers: { authorization: actor.authorization() }, body: { prompt: why }, get: () => undefined };
   const { proposeForClaude } = require('../routes/admin-intelligence-bar');
-  const proposed = await proposeForClaude(req, { tool: change, input: proof ? { ...input, _proof: proof } : input, why, context: SCOPE.context, dueAt, direct });
+  const proposed = await proposeForClaude(req, { tool: change, input: { ...input, ...pins }, why, context: SCOPE.context, dueAt, direct });
   if (proposed.failed || !proposed.clientPayload) {
     const { error = 'That change could not be prepared. Nothing was changed.', code = 'not_prepared' } = proposed.modelResult || {};
     return { error, code };
@@ -150,7 +150,7 @@ async function withoutAsking(actor, asked) {
   const proven = await ClaudeDone.provenBy(asked);
   const place = proven && await ClaudeDone.reserve(actor.id, asked.change, proven.target);
   if (!place) return null;
-  const { action, ...made } = await commit(actor, asked, proven.proof);
+  const { action, ...made } = await commit(actor, asked, proven.pins);
   if (!made.changed) await ClaudeDone.release(place);
   // The change stands even when what undoes it cannot be kept: it then shows under Finished.
   if (made.changed === true) await ClaudeDone.made(place, { change: asked.change, target: proven.target }, action, made.result).catch((err) => logger.error(`[claude-changes] undo not kept: ${err?.code || err?.name || 'error'}`));
@@ -168,13 +168,13 @@ async function askOnce(actor, asked) {
 }
 
 /** Makes the change now. `changed` is true, "unknown" (it may have happened), or absent beside an error (nothing changed). */
-async function commit(actor, asked, proof = null) {
-  const made = await prepare(actor, asked, true, proof);
+async function commit(actor, asked, pins = null) {
+  const made = await prepare(actor, asked, true, pins);
   if (made.error) return made;
   const { executed, outcome, result, warning, error } = made.direct;
   if (executed === false) return { error, code: result?.code || 'not_changed' };
   if (executed !== true) return { changed: 'unknown', next: 'It may or may not have happened. Do not send it again. Look the record up and tell the owner what you found.' };
-  return { changed: true, ...(proof && { action: made.clientPayload.id }), what: made.clientPayload.summary, outcome, result, ...(warning ? { warning, next: 'Tell the owner about the warning. Do not send it again.' } : {}) };
+  return { changed: true, ...(pins && { action: made.clientPayload.id }), what: made.clientPayload.summary, outcome, result, ...(warning ? { warning, next: 'Tell the owner about the warning. Do not send it again.' } : {}) };
 }
 
 const makeChange = async (actor, asked) => cannotAsk(actor, asked) || commit(actor, asked);
