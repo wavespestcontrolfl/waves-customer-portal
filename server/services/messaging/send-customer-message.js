@@ -1776,6 +1776,9 @@ async function sendCustomerMessageCore(input) {
   // blocking: the text is already out.
   await recordPromiseEvidenceFallback(sendInput, providerOutcome, audit);
 
+  // An alert no phone confirms is texted a few minutes later (GATE_APP_BACKUP_TEXTS).
+  if (providerOutcome.provider === 'push') await require('./app-backup-text').arm(input, providerOutcome.providerMessageId);
+
   // SMS offer ledger (GATE_SMS_OFFER_LEDGER, dark): a reply that came from an
   // agent decision and quoted appointment times leaves a record of the slots
   // the SENT text carried. Every decision send (reviewer, scheduled, auto-send)

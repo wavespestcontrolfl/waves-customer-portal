@@ -1,0 +1,173 @@
+'use strict';
+
+/**
+ * Backup texts for app alerts (GATE_APP_BACKUP_TEXTS, owner 2026-12-31; docs/mobile/alert-receipts.md).
+ *
+ * The app tells the server when an alert showed up on the phone. A visit alert that no phone confirms within a few
+ * minutes is texted instead. A phone that has confirmed one before no longer has to have opened the app in the last
+ * 72 hours to be sent alerts; a phone that never has (an older app version) keeps that rule and gets no backup text.
+ *
+ *   confirmingSince(type)  asked before an alert goes out: may a proven phone be used for it, and since when
+ *   withToken(alert, sub)  adds the token the phone sends back
+ *   recordArrival(token)   the phone's answer
+ *   arm(input, messageId)  the alert was accepted: hold its text until it is due
+ *   releaseDue()           every few seconds (index.js): text what is due and unconfirmed
+ */
+const crypto = require('crypto');
+const db = require('../../models/db');
+const logger = require('../logger');
+const { appBackupTextsLive } = require('../../config/feature-gates');
+const { isWithinSendWindowET } = require('./send-window');
+const { dateOnlyString } = require('../../utils/date-only');
+
+const TABLE = 'app_alert_arrivals';
+const MINUTE = 60000;
+const DAY = 24 * 60 * MINUTE;
+// Visit alerts only. Messages that carry a bill, a payment or a request keep today's rule.
+const WAIT_MINUTES = {
+  tech_en_route: 2, tech_arrived: 2,
+  appointment_confirmation: 5, estimate_accepted_multihour_hold: 5, appointment_rescheduled: 5, reschedule_series_confirmation: 5,
+  appointment_cancelled: 5, appointment_series_cancelled: 5, appointment_no_show: 5,
+  reminder_72h: 5, appointment_reminder: 5,
+  service_complete: 5, service_complete_prepaid: 5, service_complete_annual_prepay: 5,
+  service_complete_annual_prepay_after_first_visit: 5, service_report_v1: 5, lawn_watering_instruction: 5,
+};
+// A quarterly customer may not open the app between visits. Longer than that, the phone may be in a drawer.
+const PROVEN_PHONE_DAYS = 120;
+// After this the news is old: nothing is sent.
+const LATEST_MS = 30 * MINUTE;
+const RECEIPT_DAYS = 2;
+
+// The step each of these reports. It can be saved a moment after its alert goes out.
+const OWN_STATUS = { tech_en_route: 'en_route', tech_arrived: 'on_site' };
+const typeOf = (input) => input.metadata?.original_message_type || require('./providers/twilio-sms').mapPurposeToMessageType(input.purpose);
+const reports = (input) => OWN_STATUS[typeOf(input)] || (input.purpose === 'service_completion' ? 'completed' : null);
+
+const TOKEN_RE = /^([0-9a-f-]{36})\.([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$/;
+const sign = (notificationId, subscriptionId) => crypto.createHmac('sha256', String(process.env.JWT_SECRET || ''))
+  .update(`app-alert-arrival:v1:${notificationId}:${subscriptionId}`).digest('base64url');
+
+/**
+ * The oldest registration a proven phone may have for this alert, or null when the alert keeps today's rule: switched
+ * off, not a visit alert, or so close to the evening cutoff that its text could no longer follow.
+ */
+function confirmingSince(messageType, now = Date.now()) {
+  const wait = WAIT_MINUTES[messageType];
+  if (!wait || !appBackupTextsLive()) return null;
+  if (!isWithinSendWindowET(new Date(now)) || !isWithinSendWindowET(new Date(now + (wait + 1) * MINUTE))) return null;
+  return new Date(now - PROVEN_PHONE_DAYS * DAY);
+}
+
+const isProven = (sub, since) => Boolean(since && !sub.contact_phone_key && sub.alert_receipts_at && new Date(sub.updated_at) >= since);
+
+/** The alert with the token this phone answers with. Only the account holder's own phones are asked. */
+function withToken(notification, sub) {
+  if (!appBackupTextsLive() || !process.env.JWT_SECRET || !notification.notificationId || sub.contact_phone_key || !['ios', 'android'].includes(sub.platform)) return notification;
+  return { ...notification, arrivalToken: `${notification.notificationId}.${sub.id}.${sign(notification.notificationId, sub.id)}` };
+}
+
+function readToken(token) {
+  const [, notificationId, subscriptionId, signature] = TOKEN_RE.exec(String(token || '')) || [];
+  if (!signature || !process.env.JWT_SECRET) return null;
+  const good = crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(sign(notificationId, subscriptionId)));
+  return good ? { notificationId, subscriptionId } : null;
+}
+
+/** A phone showed the alert. True when the receipt was ours and recent. */
+async function recordArrival(token) {
+  const ids = appBackupTextsLive() && readToken(token);
+  if (!ids) return false;
+  const now = new Date();
+  const bell = await db('notifications').where({ id: ids.notificationId, recipient_type: 'customer' })
+    .where('created_at', '>', new Date(now - RECEIPT_DAYS * DAY)).first('recipient_id');
+  if (!bell) return false;
+  await db(TABLE).insert({ notification_id: ids.notificationId, customer_id: bell.recipient_id, arrived_at: now })
+    .onConflict('notification_id').merge({ arrived_at: db.raw(`COALESCE(${TABLE}.arrived_at, EXCLUDED.arrived_at)`) });
+  // Nothing left to send. A text already being sent settles its own row.
+  await db(TABLE).where({ notification_id: ids.notificationId }).whereNotNull('due_at').whereNull('claimed_at').whereNull('settled_at')
+    .update({ settled_at: now, outcome: 'arrived', message: null });
+  await db('push_subscriptions').where({ id: ids.subscriptionId, role: 'customer' }).whereNull('contact_phone_key').update({ alert_receipts_at: now });
+  return true;
+}
+
+async function visitState(id) {
+  const visit = id && await db('scheduled_services').where({ id }).first('status', 'scheduled_date', 'window_start');
+  if (!visit) return null;
+  return {
+    // Confirming a visit changes nothing the alert said.
+    status: visit.status === 'confirmed' ? 'pending' : visit.status,
+    date: dateOnlyString(visit.scheduled_date),
+    start: visit.window_start ? String(visit.window_start).slice(0, 5) : null,
+  };
+}
+
+/** Holds the text of an alert that a proven phone's provider took. A repeat of the same alert changes nothing. */
+async function arm(input, providerMessageId) {
+  const wait = WAIT_MINUTES[typeOf(input)];
+  const notificationId = /^push:([0-9a-f-]{36})$/.exec(String(providerMessageId || ''))?.[1];
+  if (!wait || !notificationId || !appBackupTextsLive()) return;
+  try {
+    const bell = await db('notifications').where({ id: notificationId }).first('metadata');
+    if (bell?.metadata?.pushConfirms !== true) return;
+    // Functions do not survive this: what they would check again is the visit, compared below when the text is due.
+    const message = JSON.stringify({ ...input, channel: 'sms',
+      metadata: { ...input.metadata, scheduled_sms_log_id: undefined, requestedChannel: 'push', appFallbackReason: 'alert_not_confirmed' } });
+    const visit = await visitState(input.appointmentId);
+    const row = { scheduled_service_id: input.appointmentId || null, visit_state: visit, message, created_at: new Date(), due_at: new Date(Date.now() + wait * MINUTE) };
+    await db(TABLE).insert({ notification_id: notificationId, customer_id: input.customerId, ...row })
+      .onConflict('notification_id').merge(row).whereNull(`${TABLE}.arrived_at`).whereNull(`${TABLE}.due_at`);
+  } catch (err) {
+    logger.error(`[app-backup-text] alert ${notificationId}: its backup text was not saved (${err.code || err.name || 'error'})`);
+  }
+}
+
+const settle = (row, outcome) => db(TABLE).where({ notification_id: row.notification_id }).update({ settled_at: new Date(), outcome, message: null });
+const tryAgain = (row) => db(TABLE).where({ notification_id: row.notification_id }).update({ claimed_at: null, due_at: new Date(Date.now() + MINUTE) });
+
+/** Why the text no longer goes, or null. */
+async function noLongerDue(row) {
+  if (Date.now() > new Date(row.created_at).getTime() + LATEST_MS) return 'too_late';
+  if (!isWithinSendWindowET()) return 'after_hours';
+  if (!row.visit_state) return null;
+  const now = await visitState(row.scheduled_service_id);
+  const same = now?.date === row.visit_state.date && now.start === row.visit_state.start
+    && [row.visit_state.status, reports(row.message)].includes(now.status);
+  return same ? null : 'visit_changed';
+}
+
+async function sendOne(row) {
+  let stale;
+  try { stale = await noLongerDue(row); } catch { return tryAgain(row); }
+  if (stale) return settle(row, stale);
+  try {
+    const result = await require('./send-customer-message').sendCustomerMessage(row.message);
+    if (result.sent) return settle(row, 'texted');
+    if (result.retryable && result.deliveryOutcome === 'not_sent') return tryAgain(row);
+    logger.warn(`[app-backup-text] alert ${row.notification_id}: its backup text was refused (${result.code || 'unknown'})`);
+    return settle(row, 'refused');
+  } catch (err) {
+    // It may have gone out: it is never sent twice.
+    logger.error(`[app-backup-text] alert ${row.notification_id}: its backup text failed (${err.code || err.name || 'error'})`);
+    return settle(row, err.providerOutcome?.sent ? 'texted' : 'failed');
+  }
+}
+
+/** Texts every alert that is due and that no phone confirmed. Each is claimed first, so two servers never send one twice. */
+async function releaseDue() {
+  if (!appBackupTextsLive()) return;
+  const due = db(TABLE).whereNull('arrived_at').whereNull('claimed_at').whereNull('settled_at').where('due_at', '<=', new Date())
+    .orderBy('due_at').limit(10).select('notification_id').forUpdate().skipLocked();
+  const rows = await db(TABLE).whereIn('notification_id', due).update({ claimed_at: new Date() }).returning('*');
+  for (const row of rows) await sendOne(row);
+}
+
+/** Whether Visit reminders may promise a text: this customer has a phone that says when an alert arrives. */
+async function promisesText(customerId) {
+  const context = appBackupTextsLive() && await require('../push-notifications').customerPushContext(customerId);
+  if (!context) return false;
+  const phones = await db('push_subscriptions').whereIn('customer_id', context.ids).where({ active: true, role: 'customer' })
+    .whereNull('contact_phone_key').whereNotNull('alert_receipts_at').select('updated_at', 'alert_receipts_at');
+  return phones.some((phone) => isProven(phone, new Date(Date.now() - PROVEN_PHONE_DAYS * DAY)));
+}
+
+module.exports = { confirmingSince, isProven, withToken, recordArrival, arm, releaseDue, promisesText, WAIT_MINUTES };

@@ -964,6 +964,8 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/program-guides', require('./routes/program-guides'));
 app.use('/api/client-errors', require('./routes/client-errors'));
 app.use('/api/push', require('./routes/push'));
+// A phone says that an alert showed up (GATE_APP_BACKUP_TEXTS, dark) — by the alert's own signed token.
+app.use('/api/alert-arrivals', require('./routes/alert-arrivals-public'));
 // Customer activity beacons — authenticated, writes analytics rows only.
 app.use('/api/customer/activity', require('./routes/customer-activity'));
 // Store rating pop-up claim for the customer app (GATE_APP_RATING_PROMPT, dark) — authenticated.
@@ -1970,6 +1972,8 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         if (stagedSweepRunning) return;
         stagedSweepRunning = true;
         try {
+          // The visit alerts no phone confirmed (GATE_APP_BACKUP_TEXTS). A failure does not keep the closeouts back.
+          await require('./services/messaging/app-backup-text').releaseDue().catch((err) => logger.error(`[app-backup-text] sweep failed: ${err.code || err.name}`));
           await require('./services/staged-service-completion').sweepDueStagedCompletions();
           // Then the linked jobs and the finish texts whose last job just closed, with their gates off too: none strands.
           // A failure of the first does not keep the texts back.

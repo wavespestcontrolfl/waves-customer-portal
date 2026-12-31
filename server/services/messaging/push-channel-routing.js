@@ -67,6 +67,7 @@ const logger = require('../logger');
 const { gateEnvValue } = require('../../config/feature-gates');
 const { BILLING_MESSAGE_CATEGORIES } = require('./billing-channel-routing');
 const { explicitBillingChannels } = require('../billing-delivery-channels');
+const { confirmingSince } = require('./app-backup-text');
 
 // messageType (services/twilio.js vocabulary) → routing policy.
 //   push_and_sms — both channels; push fires only after the SMS is accepted.
@@ -678,7 +679,7 @@ async function attemptPushFirst({ customerId, to, body, messageType, fromNumber,
         // delivery for would never reach a contact's device (codex #6364 r2
         // P2). Holder devices are unaffected; billing types stay refused by
         // contactPushPurpose's allow-list.
-        pushOptions: { shouldContinue: windowGuardFrom(preSendCheck), minUpdatedAt: heartbeatCutoff(), nativeOnly: true, messageType },
+        pushOptions: { shouldContinue: windowGuardFrom(preSendCheck), minUpdatedAt: heartbeatCutoff(), confirmingSince: confirmingSince(messageType), nativeOnly: true, messageType },
       });
       bell = bellReachedThisAttempt(appNotification) ? { bellPersisted: true } : {};
       // The event's original copy is already visible even if its commit
