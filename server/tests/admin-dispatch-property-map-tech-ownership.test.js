@@ -151,12 +151,12 @@ beforeEach(() => {
 });
 
 describe('GET /:serviceId/property-map technician ownership', () => {
-  test('route has no per-route guard while the customer-scoped sibling has requireAdmin', () => {
+  test('route has no per-route guard while the customer-scoped sibling asks for the technician\'s own customer', () => {
     const svcLayer = routeLayer('get', '/:serviceId/property-map');
     const custLayer = routeLayer('get', '/customers/:customerId/property-map');
     expect(svcLayer.route.stack).toHaveLength(1);
     expect(custLayer.route.stack).toHaveLength(2);
-    expect(custLayer.route.stack[0].name).toBe('requireAdmin');
+    expect(custLayer.route.stack[0].name).toBe('ownCustomerOnly'); // own and a colleague's: tech-customer-page-postgres.test.js
   });
 
   test('neighbouring tech-tips route answers 403 to a technician not assigned to the visit', async () => {
