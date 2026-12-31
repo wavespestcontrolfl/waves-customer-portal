@@ -216,6 +216,7 @@ const POLICY_SELECTOR = {
   treeShrubAssessment: { primary: 'GEMINI_REPORT_PHOTOS', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   techSnapId: { primary: 'GEMINI_VISION_BEST', fallback: 'VISION' },
   truckPhotoCheck: { primary: 'GEMINI_TRUCK_PHOTO_CHECK', fallback: 'VISION' },
+  checkPhoto: { primary: 'GEMINI_VISIT_CAPTURE', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   visitCapture: { primary: 'GEMINI_VISIT_CAPTURE', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   lawnVisitAssessment: { primary: 'GEMINI_LAWN_ASSESSMENT', fallback: 'OPENAI_LAWN_ASSESSMENT' },
   lawnPairedRecheck: { primary: 'GEMINI_LAWN_ASSESSMENT', fallback: 'OPENAI_LAWN_ASSESSMENT' },
@@ -471,6 +472,7 @@ const LANES = [
   // Sequential ladder: Gemini, then the prior Gemini,
   // then Claude VISION only when both miss (treatment-zone-suggest.js attempts).
   L('treatment_zone', 'Treatment-zone suggestion (map)', 'treatment-zone-suggest.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), T('GEMINI_VISION_FALLBACK'), { skipsEqualLeg: true, inbound: true, geminiFoldsSystem: true, retry: T('VISION'), note: SHARED_GEMINI_PIN }),
+  L('check_photo', 'Check photo read (number and amount)', 'check-photo.js', 'multimodal', P('checkPhoto', 'primary'), P('checkPhoto', 'fallback')),
   L('visit_capture', 'Visit video and photo read for Complete service', 'visit-capture/read.js', 'multimodal', P('visitCapture', 'primary'), P('visitCapture', 'fallback')),
   L('social_video_pictures', 'Social video picture check (faces, house numbers, plates, codes)', 'social-videos/check.js', 'multimodal', P('photoCaptions', 'primary'), P('photoCaptions', 'fallback')),
   // Estimate imagery uses Gemini, then Sol only on a failed/invalid read.
@@ -725,6 +727,7 @@ const LANE_AREA = {
   ts_watch_signals: 'photos',
   tree_shrub: 'photos',
   treatment_zone: 'photos',
+  check_photo: 'photos',
   visit_capture: 'photos',
   social_video_pictures: 'photos',
   satellite: 'photos',
@@ -900,6 +903,7 @@ const LANE_DESCRIBE = {
   ts_watch_signals: 'Flags which of this month\'s tree and shrub watch-list items a photo may show, for the technician (dark)',
   tree_shrub: 'Assesses trees and shrubs from a photo',
   treatment_zone: 'Suggests treatment zones on the property map',
+  check_photo: 'Reads the number and amount on a photo of a check (dark: GATE_CHECK_PHOTO)',
   visit_capture: 'Reads a visit\'s video or photos to fill in Complete service (dark: GATE_VISIT_CAPTURE)',
   social_video_pictures: 'Looks for faces, house numbers, plates and codes in a social video',
   estimate_walkthrough_photos: 'Drafts plain-English photo observations and protocol notes for admin review on an estimate (dark: GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)',

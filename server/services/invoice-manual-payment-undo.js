@@ -253,6 +253,30 @@ async function manualPaymentUndoRefusal(conn, invoice) {
   return { refusal: null, marker, payment, isPart };
 }
 
+// What a payment itself would set off that the probes above then refuse to take back.
+const SET_OFF_BY_PAYMENT_PROBES = [
+  { sql: "SELECT 1 FROM payment_plans WHERE invoice_id = :invoiceId AND status = 'active'" },
+  { sql: 'SELECT 1 FROM projects WHERE invoice_id = :invoiceId AND report_hold_status IS NOT NULL' },
+  { sql: 'SELECT 1 FROM customers WHERE id = :customerId AND service_paused_at IS NOT NULL' },
+];
+
+// True when a payment recorded now on this still open invoice could not be undone: every probe above that already answers, what the payment
+// would set off, a visit already completed (the payment may start the review ask) and one the payment would close, now or once its report is sent (noHold). A photo of a check never
+// records such a payment by itself (admin-invoices.js).
+async function paymentWouldBePermanent(conn, invoice) {
+  if (invoice.service_record_id || invoice.visit_completion_packet_id) return true;
+  const visit = invoice.scheduled_service_id && await conn('scheduled_services').where({ id: invoice.scheduled_service_id }).first('status');
+  if (visit?.status === 'completed') return true;
+  const bindings = {
+    invoiceId: invoice.id, customerId: invoice.customer_id, paymentId: null, since: new Date(), descriptionPrefix: `Invoice ${invoice.invoice_number} — `,
+  };
+  for (const probe of [...AFTER_PAYMENT_PROBES, ...SET_OFF_BY_PAYMENT_PROBES]) {
+    const { rows } = await conn.raw(probe.sql, bindings);
+    if (rows.length) return true;
+  }
+  return Boolean(await require('./invoice-issued-closeout').issuedCloseoutTarget({ ...invoice, status: 'paid', paid_at: new Date() }, { conn, noHold: true }));
+}
+
 // The Invoices page asks this before it offers the action: the same rules the writer re-runs under the lock.
 async function describeManualPaymentUndo(invoiceId) {
   const invoice = await db('invoices').where({ id: invoiceId }).first();
@@ -319,7 +343,22 @@ async function reopenPaymentFailedBells(trx, invoiceId, since) {
   return trx('notifications').whereIn('id', reopen).update({ done_at: null, done_by: null, resolution: null });
 }
 
-async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'admin', undoneByTechnicianId = null } = {}) {
+// How long a payment recorded from a photo of the check keeps its receipt back, and a technician may undo it.
+const UNDO_WINDOW_MS = 60 * 1000;
+
+// A technician undoes only the payment they just recorded themselves, before its receipt goes out. Anything else is the office's.
+async function refuseOthersPayment(trx, tech, locked, payment) {
+  if (!tech) return;
+  const own = await trx('audit_log')
+    .where({ action: MANUAL_PAYMENT_RECORDED_ACTION, resource_type: 'invoices', resource_id: locked.id, actor_id: tech.technicianId })
+    .whereRaw("metadata->>'paymentId' = ?", [String(payment.id)])
+    .whereRaw("created_at > clock_timestamp() - ? * interval '1 millisecond'", [UNDO_WINDOW_MS])
+    .first('id');
+  if (!own) throw refusal(409, 'It is too late to undo this here. Ask the office.', { code: 'office_only' });
+  await require('./tech-billing').fenceTechRoute(trx, tech, locked.customer_id);
+}
+
+async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'admin', undoneByTechnicianId = null, billingTech } = {}) {
   if (!undoManualPaymentLive()) throw refusal(403, 'Undo payment is not turned on');
   const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 400) : '';
   if (!cleanReason) throw refusal(400, 'A reason is required to undo a payment');
@@ -339,10 +378,9 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
     const { refusal: refused, marker, payment, isPart } = await manualPaymentUndoRefusal(trx, locked);
     if (refused) throw refusal(409, refused.message, { code: refused.code });
     // The caller confirmed the payment it was shown. Another operator may have undone it and recorded a different one since.
-    if (String(payment.id) !== String(paymentId)) {
-      throw refusal(409, 'This invoice\'s payment changed since you opened this. Close and try again.', { code: 'payment_changed' });
-    }
+    if (String(payment.id) !== String(paymentId)) throw refusal(409, 'This invoice\'s payment changed since you opened this. Close and try again.', { code: 'payment_changed' });
 
+    await refuseOthersPayment(trx, billingTech, locked, payment);
     await voidAutomaticCheck(trx, payment);
     const undone = {
       at: new Date().toISOString(), by: undoneBy, reason: cleanReason, method: isPart ? marker.method : locked.payment_method, amount: Number(payment.amount),
@@ -413,10 +451,10 @@ async function undoManualPayment(invoiceId, { reason, paymentId, undoneBy = 'adm
     }
   }
   return {
-    invoice: await db('invoices').where({ id: invoiceId }).first(),
+    invoice: await db('invoices').where({ id: invoiceId }).first().catch(() => null) || done.restored, // the Undo is committed: its bell still has to ring
     payment: { id: done.payment.id, amount: done.undone.amount, method: done.undone.method },
     remindersRearmed, correction: await correctionDraft({ invoice: done.restored, amount: done.undone.amount, told: done.told }),
   };
 }
 
-module.exports = { undoManualPayment, describeManualPaymentUndo, manualPaymentUndoRefusal, reopenPaymentFailedBells };
+module.exports = { UNDO_WINDOW_MS, undoManualPayment, describeManualPaymentUndo, paymentWouldBePermanent, manualPaymentUndoRefusal, reopenPaymentFailedBells };

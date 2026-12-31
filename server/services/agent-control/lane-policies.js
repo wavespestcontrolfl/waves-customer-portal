@@ -232,6 +232,7 @@ const LANE_RUNTIME = {
   // The same packages on Cloudflare Clef (GATE_TYPED_DECISIONS_CLEF, dark): shadow-only, same rules as typed_decisions.
   typed_decisions_clef: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', maturity: 'M0' },
   treatment_zone: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'property_measurement' },
+  check_photo: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'vision_id' },
   visit_capture: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },
   dashboard_reader: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy' },
   social_video_pictures: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id' },

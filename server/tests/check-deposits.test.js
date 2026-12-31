@@ -91,8 +91,8 @@ function makeDbStub(tables = {}) {
       whereRaw(sql, bindings = []) {
         const s = String(sql);
         const target = String(bindings[0] || '').toLowerCase();
-        if (s.includes('LOWER(check_number)')) rows = rows.filter((r) => String(r.check_number || '').toLowerCase() === target);
-        if (s.includes('LOWER(payment_reference)')) rows = rows.filter((r) => String(r.payment_reference || '').toLowerCase() === target);
+        const [, matched] = /^(\w+) ~\* \?$/.exec(s) || [];
+        if (matched) rows = rows.filter((r) => new RegExp(bindings[0], 'i').test(String(r[matched] || '')));
         if (s.includes('LOWER(description) LIKE')) {
           const needle = target.replace(/^%|%$/g, '').replace(/%/g, '.*');
           const re = new RegExp(needle);

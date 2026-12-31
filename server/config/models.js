@@ -911,6 +911,13 @@ const TEXT_POLICIES = Object.freeze({
     primary: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_VISIT_CAPTURE }),
     fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LAWN_ASSESSMENT }),
   }),
+  checkPhoto: Object.freeze({
+    name: 'checkPhoto',
+    // The number and amount on a photo of a check (services/check-photo.js, laneId 'check_photo', GATE_CHECK_PHOTO; owner
+    // 2026-12-30: Google reads it, OpenAI is the backup). The visit capture lane's two models.
+    primary: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_VISIT_CAPTURE }),
+    fallback: Object.freeze({ provider: PROVIDER.OPENAI, model: OPENAI_LAWN_ASSESSMENT }),
+  }),
   techSnapId: Object.freeze({
     name: 'techSnapId',
     // Tech Vision "Snap-to-ID" button (services/tech-snap-id.js, laneId 'tech_snap_id',

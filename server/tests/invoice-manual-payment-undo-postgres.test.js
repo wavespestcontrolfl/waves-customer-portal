@@ -365,7 +365,8 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
     app.use((req, _res, next) => { req.technician = { id: null, name: 'Synthetic Office', role: 'admin' }; req.techRole = 'admin'; next(); });
     // The route's own handler, past the router-level sign-in this suite has no session for.
     const layer = router.stack.find((l) => l.route?.path === '/:id/undo-payment' && l.route.methods.post);
-    expect(layer.route.stack[0].handle).toBe(auth.requireAdmin);
+    // An admin, or the technician who just recorded it (check-photo.db.test.js).
+    expect(layer.route.stack[0].handle.name).toBe('billingAccessGuard');
     app.post('/:id/undo-payment', ...layer.route.stack.map((l) => l.handle));
     const server = app.listen(0);
     try {

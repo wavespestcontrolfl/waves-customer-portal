@@ -294,7 +294,7 @@
   {"endpoint":"/admin/invoices/:id/recipients","blocked":["/admin/invoices/service-records/:customerId"],"query":[]},
   {"endpoint":"/admin/invoices/customers/:customerId/properties","blocked":[],"query":[]},
   {"endpoint":"/admin/invoices/payment-notices","blocked":[],"query":["limit","status"]},
-  {"endpoint":"/admin/invoices/service-records/:customerId","blocked":["/admin/invoices/:id/attachments","/admin/invoices/:id/credit-context","/admin/invoices/:id/followup","/admin/invoices/:id/receipt-address","/admin/invoices/:id/recipients","/admin/invoices/:id/undo-payment","/admin/invoices/:id/zelle"],"query":[]},
+  {"endpoint":"/admin/invoices/service-records/:customerId","blocked":["/admin/invoices/:id/attachments","/admin/invoices/:id/check-photo","/admin/invoices/:id/credit-context","/admin/invoices/:id/followup","/admin/invoices/:id/receipt-address","/admin/invoices/:id/recipients","/admin/invoices/:id/undo-payment","/admin/invoices/:id/zelle"],"query":[]},
   {"endpoint":"/admin/job-costs","blocked":[],"query":["customer_id","from","limit","scheduled_service_id","service_type","to"]},
   {"endpoint":"/admin/job-costs/margins","blocked":[],"query":["months"]},
   {"endpoint":"/admin/job-costs/margins/price-check","blocked":[],"query":[]},

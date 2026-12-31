@@ -24,6 +24,10 @@
   border-radius: 14px;
   box-shadow: var(--waves-shadow-panel);
 }
+.visit-sheet-photo {
+  border: 2px dashed var(--sheet-border);
+  box-shadow: none;
+}
 .visit-sheet-option {
   display: flex;
   align-items: center;

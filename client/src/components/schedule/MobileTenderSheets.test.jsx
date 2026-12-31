@@ -33,7 +33,7 @@ describe('checkout Cash and Check sheets mark the payment as a checkout tender',
     render(<Sheet desktopVisible invoiceId="inv-1" amount={125} onRecorded={onRecorded} onClose={vi.fn()} />);
     fireEvent.click(screen.getByText(button));
     await waitFor(() => expect(onRecorded).toHaveBeenCalled());
-    const [url, options] = fetchMock.mock.calls[0];
+    const [url, options] = fetchMock.mock.calls.find(([path]) => path.endsWith('/record-payment'));
     expect(url).toMatch(/\/admin\/invoices\/inv-1\/record-payment$/);
     // totalSeen: the amount this sheet showed, so the server refuses a balance that moved since.
     expect(JSON.parse(options.body)).toEqual(expect.objectContaining({ method, sendReceipt: false, checkoutTender: true, totalSeen: 125 }));
@@ -47,7 +47,7 @@ describe('checkout Cash and Check sheets mark the payment as a checkout tender',
       expect(screen.getByRole('alert')).toHaveTextContent('The amount is missing');
       cleanup();
     }
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.filter(([path]) => path.endsWith('/record-payment'))).toEqual([]);
   });
 
   it('Check posts the typed number as the payment reference', async () => {
@@ -55,21 +55,22 @@ describe('checkout Cash and Check sheets mark the payment as a checkout tender',
     render(<MobileCheckTenderSheet desktopVisible invoiceId="inv-1" amount={125} onRecorded={vi.fn()} onClose={vi.fn()} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Check number' }), { target: { value: ' 2187 ' } });
     fireEvent.click(screen.getByText('Record payment'));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ reference: '2187', note: null });
+    const recorded = () => fetchMock.mock.calls.find(([path]) => path.endsWith('/record-payment'));
+    await waitFor(() => expect(recorded()).toBeTruthy());
+    expect(JSON.parse(recorded()[1].body)).toMatchObject({ reference: '2187', note: null });
   });
 
   it.each([
-    ['Check', MobileCheckTenderSheet, 'Record payment'],
-    ['Cash', MobileCashTenderSheet, 'Record payment'],
-  ])('%s says so when the payment was recorded with no receipt, and closes on Done', async (_name, Sheet, button) => {
+    ['Check', MobileCheckTenderSheet, 'Record payment', 'No receipt went out for this payment.'],
+    ['Cash', MobileCashTenderSheet, 'Record payment', 'Payment recorded. No receipt went out for this payment.'],
+  ])('%s says so when the payment was recorded with no receipt, and closes on Done', async (_name, Sheet, button, said) => {
     vi.stubGlobal('localStorage', { getItem: vi.fn(() => 'test-token') });
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, invoice: { id: 'inv-1', status: 'paid' }, receipt: { manual: true } }) })));
     const onRecorded = vi.fn();
     const onClose = vi.fn();
     render(<Sheet desktopVisible invoiceId="inv-1" amount={125} onRecorded={onRecorded} onClose={onClose} />);
     fireEvent.click(screen.getByText(button));
-    expect(await screen.findByText('Payment recorded. No receipt went out for this payment.')).toBeInTheDocument();
+    expect(await screen.findByText(said)).toBeInTheDocument();
     expect(onRecorded).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Done'));
     expect(onRecorded).toHaveBeenCalledWith(expect.objectContaining({ invoice: { id: 'inv-1', status: 'paid' } }));
@@ -82,7 +83,7 @@ describe('checkout Cash and Check sheets mark the payment as a checkout tender',
   ])('%s keeps Back disabled while the payment request runs, so its result is never dropped', async (_name, Sheet, button) => {
     vi.stubGlobal('localStorage', { getItem: vi.fn(() => 'test-token') });
     let answer;
-    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+    vi.stubGlobal('fetch', vi.fn((url) => (url.endsWith('/check-photo') ? Promise.resolve({ ok: false, json: async () => ({}) }) : new Promise((resolve) => { answer = resolve; }))));
     const onRecorded = vi.fn();
     render(<Sheet desktopVisible invoiceId="inv-1" amount={125} onRecorded={onRecorded} onClose={vi.fn()} />);
     fireEvent.click(screen.getByText(button));
