@@ -468,6 +468,12 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
       const drawnOn = async () => (await call(`/../d/customers/${id}/property-outlines`)).body.items.filter((item) => item.targetVisit).map((item) => item.family);
       expect(await drawnOn()).toEqual(['pest']);
       expect(await asAdmin(drawnOn)).toEqual(['pest', 'lawn']);
+      const theirs = await trx('scheduled_services').where({ technician_id: other.id }).first('id');
+      await trx('treatment_zone_maps').insert({ scheduled_service_id: theirs.id, capture_mode: 'lawn', path_points: '[]', closed_loop: true, snapshot_s3_key: 'qa/outline.png' });
+      const lawn = async () => (await call(`/../d/customers/${id}/property-outlines`)).body.items.find((item) => item.family === 'lawn').outline;
+      expect(await asAdmin(lawn)).toMatchObject({ scheduledServiceId: theirs.id });
+      expect(await lawn()).not.toHaveProperty('scheduledServiceId');
+      expect(await lawn()).not.toHaveProperty('serviceDate');
     });
 
     test('the neighborhood is a name, without its gate codes or a home off their route', async () => {
@@ -534,8 +540,26 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         const { pet_details: shown } = (await call(`/${id}/property-preferences`)).body.preferences;
         expect(shown).toMatch(/redacted/);
         expect(await save(id, { petDetails: `${shown}, one cat` })).toMatchObject({ status: 400, body: { rejected: [{ field: 'petDetails' }] } });
-        expect((await row(id)).pet_details).toBe('Two dogs, side gate 4821');
-        expect((await save(id, { petDetails: 'Two dogs' })).status).toBe(200);
+        for (const petDetails of ['Two dogs', '', null]) {
+          expect(await save(id, { petDetails })).toMatchObject({ status: 400, body: { rejected: [{ field: 'petDetails' }] } });
+        }
+        // Sent back as shown beside another change, it stays as it was and the rest is saved.
+        expect(await save(id, { petDetails: shown, mowingNotes: 'Mows Mondays' })).toMatchObject({ status: 200, body: { saved: true } });
+        expect(await row(id)).toMatchObject({ pet_details: 'Two dogs, side gate 4821', mowing_notes: 'Mows Mondays' });
+      });
+
+      test('a code on file anywhere for the customer is hidden in every text, nested ones too, and in the page itself', async () => {
+        const id = await withPreferences(mockStaff);
+        await trx('customers').where({ id }).update({ gate_code: '7755' });
+        await trx('property_preferences').where({ customer_id: id }).update({ mowing_notes: 'Back gate 7755', irrigation_schedule_notes: 'Box code 4821', hoa_restrictions: 'Pool gate 7755',
+          pets_structured: JSON.stringify([{ name: 'Rex 7755', type: 'Dog' }]), sod_area: 'By gate 7755', sod_laid_on: etDateString(new Date()) });
+        for (const path of [`/${id}/property-preferences`, `/${id}/new-sod`, `/${id}`]) {
+          const { status, body } = await call(path);
+          expect([path, status]).toEqual([path, 200]);
+          expect(JSON.stringify(body.preferences || body.newSod)).toMatch(/redacted/);
+          expect(JSON.stringify(body)).not.toMatch(/7755|4821/);
+        }
+        expect(JSON.stringify((await asAdmin(() => call(`/${id}/property-preferences`))).body)).toMatch(/Rex 7755/);
       });
 
       test('is refused when the visit is given away as it is saved', async () => {
@@ -557,6 +581,14 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         await trx('scheduled_services').insert({ customer_id: id, technician_id: mockStaff.id, property_id: other.id, scheduled_date: etDateString(new Date()), service_type: 'Lawn', status: 'confirmed' });
         expect((await call(path)).body).toMatchObject({ isSecondary: true });
         expect((await save(id, { propertyId: other.id, mowingNotes: 'Mows Sundays' })).status).toBe(200);
+        // The visit there is held from the check to the save, so it cannot be given away in between.
+        const { lockOwnHome } = require('../services/customers/tech-customer-preferences');
+        const locked = [];
+        const seen = ({ sql }) => { if (/scheduled_services/.test(sql) && /for update/.test(sql) && !/limit/.test(sql)) locked.push(sql); };
+        trx.on('query', seen);
+        expect(await lockOwnHome(trx, { techRole: 'technician', technicianId: mockStaff.id }, id, other.id)).toBe(true);
+        trx.removeListener('query', seen);
+        expect(locked).toHaveLength(1);
         expect((await row(id)).mowing_notes).toBe('Mows Fridays');
       });
     });
@@ -570,10 +602,11 @@ postgres("a technician's customer page against migrated PostgreSQL", () => {
         const [own, theirs] = [await client(mockStaff), await client(await technician())];
         expect((await call(`/../m/${own}/moving-link`, 'POST', {})).body).toMatchObject({ status: 'open', url: expect.stringContaining('/') });
         expect((await call(`/../m/${own}/moving-email`, 'POST', {})).body).toMatchObject({ sent: true });
-        await trx('customer_moves').where({ customer_id: own }).update({ pause_note: 'Office only note' });
+        await trx('customer_moves').where({ customer_id: own }).update({ pause_note: 'Office only note', typed_address: '40 Sample Road, Venice', normalized_address: JSON.stringify({ line1: '40 Sample Road', city: 'Venice', zip: '34285' }) });
         const { moves: [move], estimateEnabled } = (await call(`/../m/${own}/moves`)).body;
         expect([move.status, estimateEnabled, 'apply' in move, 'new_home' in move, 'estimate_id' in move]).toEqual(['open', false, false, false, false]);
-        expect(JSON.stringify(move)).not.toMatch(/Office only/);
+        expect(JSON.stringify(move)).not.toMatch(/Office only|40 Sample|34285/);
+        expect([move.typed_address, move.normalized_address]).toEqual([true, { city: 'Venice' }]);
 
         sendMovingLink.mockClear();
         for (const [path, method] of [['moves', 'GET'], ['moving-link', 'POST'], ['moving-email', 'POST']]) {

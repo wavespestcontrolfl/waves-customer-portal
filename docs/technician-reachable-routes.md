@@ -78,6 +78,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/customers/:id/home-note/photos` | admin-customers |
 | DELETE | `/api/admin/customers/:id/home-note/photos/:photoId` | admin-customers |
 | GET | `/api/admin/customers/:id/latest-scheduled-service` | admin-customers |
+| GET | `/api/admin/customers/:id/moves` | admin-customer-moves |
+| POST | `/api/admin/customers/:id/moving-email` | admin-customer-moves |
+| POST | `/api/admin/customers/:id/moving-link` | admin-customer-moves |
 | GET | `/api/admin/customers/:id/new-sod` | admin-customers |
 | PUT | `/api/admin/customers/:id/notification-prefs` | admin-customers |
 | GET | `/api/admin/customers/:id/properties` | admin-customers |

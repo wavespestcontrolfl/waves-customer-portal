@@ -1449,6 +1449,8 @@ router.get('/customers/:customerId/property-outlines', ownCustomerOnly, async (r
       { knex: db, visitScope: (query) => technicianCurrentVisitFilter(req, query) },
     );
     if (!payload) return res.status(404).json({ error: 'Customer not found' });
+    // An outline may have been drawn on a colleague's visit: a technician sees the outline, not the visit.
+    if (isTechnicianRequest(req)) for (const { outline } of payload.items) if (outline) { delete outline.scheduledServiceId; delete outline.serviceDate; }
     return res.json(payload);
   } catch (err) { next(err); }
 });
