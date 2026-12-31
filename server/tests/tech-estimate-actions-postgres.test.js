@@ -200,6 +200,11 @@ postgres("a technician's actions on their clients' estimates", () => {
     mockSend.mockImplementationOnce(sendWith({ sent: true }, () => trx('estimates').where({ id: won.id }).update({ status: 'accepted' })));
     expect((await call('POST', `/${won.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
     expect(mockProvider).toHaveBeenCalledTimes(2);
+    // Or the office holds it for its address.
+    const heldBack = await estimateFor(me);
+    mockSend.mockImplementationOnce(sendWith({ sent: true }, () => trx('estimates').where({ id: heldBack.id }).update({ estimate_data: { addressUnverified: true } })));
+    expect((await call('POST', `/${heldBack.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
+    expect(mockProvider).toHaveBeenCalledTimes(2);
     // Held back by the sender, though it answers "sent".
     const held = await estimateFor(me);
     mockSend.mockImplementationOnce(sendWith({ sent: true, deliveryOutcome: 'not_sent' }));
@@ -238,6 +243,20 @@ postgres("a technician's actions on their clients' estimates", () => {
     mockSend.mockImplementationOnce(sendWith({ sent: false, deliveryOutcome: 'not_sent' }));
     expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(422);
     expect(await count()).toBe(2); // given back
+    // An extension whose text was refused, with no email on file: given back. One that may have gone: counted.
+    mockSend.mockResolvedValueOnce({ sent: false, blocked: true, reason: 'opted_out' });
+    expect((await call('POST', `/${mine.id}/extend`, { days: 7 })).status).toBe(200);
+    expect(await count()).toBe(2);
+    mockSend.mockResolvedValueOnce({ sent: false, deliveryOutcome: 'uncertain' });
+    expect((await call('POST', `/${mine.id}/extend`, { days: 7 })).status).toBe(200);
+    expect(await count()).toBe(3);
+    await trx('tech_walkup_intakes').where({ id: intake.id }).update({ send_count: 2 });
+    // Another send holds the estimate by the time the extension's own would go: nothing goes, and nothing is counted.
+    const claimed = await estimateFor(me);
+    const sending = [];
+    await require('../services/estimate-extension').extendEstimate({ estimate: claimed, days: 7, silent: false, entryPoint: 'x', workflow: 'x', smsMetadata: {},
+      beforeWrite: async (t, at) => { sending.push(at?.sending === true); if (!at) await t('estimates').where({ id: claimed.id }).update({ estimate_data: { estimatorEngine: { delivering_at: new Date().toISOString(), delivering_token: 'other' } } }); } });
+    expect(sending).toEqual([false]);
     mockSend.mockImplementationOnce(sendWith({ sent: true }));
     expect((await call('POST', `/${mine.id}/follow-up`, { message: 'Any questions?' })).status).toBe(200);
     expect(await count()).toBe(3);

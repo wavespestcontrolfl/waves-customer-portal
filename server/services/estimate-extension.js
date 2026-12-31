@@ -743,7 +743,6 @@ async function extendEstimate({
         if (estimate.estimate_group_id) {
           await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['estimate-group-send', String(estimate.estimate_group_id)]);
         }
-        await beforeWrite?.(trx, { sending: true });
         const row = await trx('estimates')
           .where({ id: estimate.id }).whereNull('archived_at')
           .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)
@@ -782,6 +781,7 @@ async function extendEstimate({
           if (siblings.some((sib) => estimateOffCustomerSurface({ estimate_data: sib.estimate_data }))) return false;
           visibleSiblingIds = siblings.map((sib) => sib.id);
         }
+        await beforeWrite?.(trx, { sending: true });
         const claimedAt = new Date().toISOString();
         const CLAIM_STAMP_SQL = "jsonb_set(COALESCE(estimate_data, '{}'::jsonb), '{estimatorEngine}', COALESCE(estimate_data->'estimatorEngine', '{}'::jsonb) || jsonb_build_object('delivering_at', ?::text, 'delivering_token', ?::text), true)";
         await trx('estimates').where({ id: estimate.id }).update({

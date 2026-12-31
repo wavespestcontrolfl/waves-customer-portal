@@ -7091,6 +7091,7 @@ router.post('/:id/extend', async (req, res, next) => {
       smsMetadata: { original_message_type: 'estimate_extended_manual' },
       beforeWrite: (trx, at) => techActions.fenceExtension(trx, req, estimate, at),
     });
+    await techActions.settleExtension(req, estimate, { smsResult, emailResult });
     res.json({
       success: true,
       expires_at: newExpiry.toISOString(),

@@ -81,13 +81,22 @@ async function fenceOwnEstimate(trx, req, seen, { won = false } = {}) {
   if (SENT_TO.some((field) => estimate[field] !== seen[field])) throw refusal(409, 'This estimate just changed. Refresh and try again.');
 }
 
-// The same for an extension, asked at its write and again (`sending`) before its text and email.
+// The same for an extension, asked at its write and again (`sending`) as its text and email are claimed.
 async function fenceExtension(trx, req, seen, { sending = false } = {}) {
   if (!scope.isTechnicianRequest(req)) return;
   await module.exports.fenceOwnEstimate(trx, req, seen);
   const estimate = await trx('estimates').where({ id: seen.id }).first();
   if (!require('./estimate-extension').isExtendEligibleRow(estimate)) throw refusal(409, 'This estimate is not out with the customer.');
   if (sending) await countWalkupSend(trx, seen.id);
+}
+
+// The send counted there is given back when neither the text nor the email could have gone.
+const NO_TEXT = ['no_phone', 'template_missing', 'typed_phone_pre_accept', 'sms_gate_off'];
+const NEVER_CLAIMED = ['silent', 'off_surface_before_notification'];
+async function settleExtension(req, estimate, { smsResult: text, emailResult: email }) {
+  if (!scope.isTechnicianRequest(req) || NEVER_CLAIMED.includes(text.reason)) return;
+  const textStayed = !text.sent && (NO_TEXT.includes(text.reason) || certaintyOf(text) === 'not_sent');
+  if (textStayed && !email.sent && email.reason !== 'email_error') await countWalkupSend(db, estimate.id, -1);
 }
 
 // A save of the office's that a technician may make too: theirs inside a transaction that asks every rule first, the office's as before.
@@ -100,7 +109,8 @@ async function saveOwn(req, estimate, save, database = null) {
 // Sent or opened, and not a quote the customer started that nobody sent them: those never get a follow-up.
 async function assertOut(trx, id) {
   const now = await trx('estimates').where({ id }).first('status', 'source', 'estimate_data');
-  const out = ['sent', 'viewed'].includes(now.status) && !require('./self-serve-estimates').isUndeliveredSelfServe(now.source, now.estimate_data);
+  const out = ['sent', 'viewed'].includes(now.status) && !require('./self-serve-estimates').isUndeliveredSelfServe(now.source, now.estimate_data)
+    && !require('../utils/estimate-claim-sql').estimateOffCustomerSurface(now);
   if (!out) throw refusal(409, 'This estimate is not out with the customer.');
 }
 
@@ -201,4 +211,4 @@ const bellForWin = (req, result) => (result.alreadyAccepted ? null
 // A technician's answer is that it worked, and what to know: never the converted customer, plan or invoice rows.
 const winForCaller = (req, result) => ({ success: true, ...(scope.isTechnicianRequest(req) ? pick(result, ['alreadyAccepted', 'warnings']) : result) });
 
-module.exports = { estimateAccess, fenceOwnEstimate, fenceExtension, saveEdit, sendInTurn, releaseFollowUp, winOnRoute, bellForWin, winForCaller };
+module.exports = { estimateAccess, fenceOwnEstimate, fenceExtension, settleExtension, saveEdit, sendInTurn, releaseFollowUp, winOnRoute, bellForWin, winForCaller };
