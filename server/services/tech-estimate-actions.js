@@ -96,7 +96,9 @@ const NEVER_CLAIMED = ['silent', 'off_surface_before_notification'];
 async function settleExtension(req, estimate, { smsResult: text, emailResult: email }) {
   if (!scope.isTechnicianRequest(req) || NEVER_CLAIMED.includes(text.reason)) return;
   const textStayed = !text.sent && (NO_TEXT.includes(text.reason) || certaintyOf(text) === 'not_sent');
-  if (textStayed && !email.sent && email.reason !== 'email_error') await countWalkupSend(db, estimate.id, -1);
+  if (!textStayed || email.sent || email.reason === 'email_error') return;
+  // The extension is saved: a count that stays one too high never reports it as failed.
+  await countWalkupSend(db, estimate.id, -1).catch((err) => logger.warn(`[tech-estimates] send count kept for ${estimate.id} (${err.code || err.message})`));
 }
 
 // A save of the office's that a technician may make too: theirs inside a transaction that asks every rule first, the office's as before.
