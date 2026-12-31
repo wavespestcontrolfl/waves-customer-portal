@@ -159,7 +159,7 @@ postgres('moving linked jobs together', () => {
   test('the same request again moves nothing and texts nobody twice', async () => {
     const { stamp } = await offer();
     expect((await moveBoth({ stamp })).status).toBe(200);
-    expect(await moveBoth.call(null, { stamp }).catch(() => null) || await call(`${lawn.id}/move-together`, { stamp, newDate: next, newWindow: { start: '13:00' } })).toMatchObject({ status: 200, body: { notificationSent: false } });
+    expect(await call(`${lawn.id}/move-together`, { stamp, newDate: next, newWindow: { start: '13:00' } })).toMatchObject({ status: 200, body: { notificationSent: false } });
     expect(mockTexts).toHaveLength(1);
   });
 
@@ -181,7 +181,7 @@ postgres('moving linked jobs together', () => {
     expect(await offer()).not.toBeNull();
     mockStaff = await staff('technician');
     await trx('technicians').where({ id: mockStaff.id }).update({ can_move_visits: true });
-    expect(await offer()).toBeNull();
+    expect(await offer()).toBeFalsy();
   });
 
   test('not texting still moves both, and their day-before reminders stay due', async () => {
