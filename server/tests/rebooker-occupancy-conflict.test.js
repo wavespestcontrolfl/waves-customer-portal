@@ -1867,7 +1867,7 @@ describe('staff arrival-window save opt-in', () => {
     const result = await SmartRebooker.reschedule('svc-1', TARGET, { start: '09:00', end: '11:00' },
       'admin', 'admin', { overlapAdvisory: true, adminWindowRules: true });
     expect(result.success).toBe(true);
-    expect(preloadServiceLocations).toHaveBeenCalledWith(db, ['svc-1']);
+    expect(preloadServiceLocations).toHaveBeenCalledWith(db, ['svc-1'], { cacheOnly: undefined });
     expect(preloadServiceLocations.mock.invocationCallOrder[0])
       .toBeLessThan(db.transaction.mock.invocationCallOrder[0]);
     expect(result.warnings).toBeUndefined();

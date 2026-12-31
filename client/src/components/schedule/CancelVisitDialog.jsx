@@ -10,6 +10,7 @@ import { formatETDateOnly } from '../../lib/timezone';
 import ChoiceButtons, { TEXT_CHOICES } from './ChoiceButtons';
 import CancelFeeNotice from './CancelFeeNotice';
 import SkipVisitOption from './SkipVisitOption';
+import { onlyLabel, startOf, useLinkedJobs } from './linkedJobs';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { formatTimeWindow } from './timeWindow';
 import { requestReason } from '../../lib/requestReason';
@@ -25,35 +26,8 @@ const ARM_MS = 400;
 
 const usd = (value) => Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
-// The words on "only this one": lawn or pest, else the service's name, else its start when two jobs would read the same.
-const startOf = ({ start }) => formatTimeWindow(start).replace(':00', '');
-function onlyLabel({ jobs }, serviceId) {
-  const nameOf = ({ service }) => {
-    if (/\blawn\b/i.test(service)) return 'lawn';
-    return /\bpest control\b/i.test(service) && !/rodent|termite/i.test(service) ? 'pest' : service;
-  };
-  const opened = jobs.find((job) => job.id === serviceId) || {};
-  const own = [nameOf, startOf].find((wordsOf) => wordsOf(opened) && jobs.filter((job) => wordsOf(job) === wordsOf(opened)).length === 1);
-  return own ? `Cancel ${own(opened)} only` : 'Cancel only this one';
-}
 const jobName = ({ service, place }) => [service, place].filter(Boolean).join(', ');
 const allLabel = ({ jobs }) => (jobs.length === 2 ? 'Cancel both' : `Cancel all ${jobs.length}`);
-
-// The jobs linked with this visit that may cancel with it. `checking` until the server answered: nothing cancels before the
-// window can say there is another job. `recheck` after a refused cancel, when the list was no longer true.
-function useLinkedJobs(serviceId) {
-  const [turn, setTurn] = useState(0);
-  const [found, setFound] = useState({ checking: true });
-  useEffect(() => {
-    let live = true;
-    setFound({ checking: true });
-    adminFetch(`/admin/dispatch/${serviceId}/cancel-together`)
-      .then(async (r) => { if (!r.ok) throw new Error('failed'); return (await r.json()).together || null; })
-      .then((together) => { if (live) setFound({ together }); }, () => { if (live) setFound({ failed: true }); });
-    return () => { live = false; };
-  }, [serviceId, turn]);
-  return { ...found, recheck: () => setTurn((n) => n + 1) };
-}
 
 function LinkedLines({ service, jobs, day }) {
   return (
@@ -133,7 +107,7 @@ function FeeNotices({ service, scope, together }) {
   return (
     <>
       {carriers.filter((id) => id !== service.id).map((id) => <CancelFeeNotice key={id} serviceId={id} action={about(id, allLabel(together))} />)}
-      <CancelFeeNotice serviceId={service.id} action={about(service.id, carriers.includes(service.id) ? '' : onlyLabel(together, service.id))} />
+      <CancelFeeNotice serviceId={service.id} action={about(service.id, carriers.includes(service.id) ? '' : onlyLabel('Cancel', together, service.id))} />
     </>
   );
 }
@@ -144,7 +118,7 @@ function CancelButtons({ service, together, scope, sending, waiting, onCancel, o
     return (
       <DialogFooter className="!grid grid-cols-1">
         <Button onClick={() => onCancel(together)} disabled={waiting}>{allLabel(together)}</Button>
-        <Button onClick={() => onCancel()} disabled={waiting}>{onlyLabel(together, service.id)}</Button>
+        <Button onClick={() => onCancel()} disabled={waiting}>{onlyLabel('Cancel', together, service.id)}</Button>
         <Button variant="ghost" onClick={onClose} disabled={sending}>Keep appointments</Button>
       </DialogFooter>
     );
@@ -175,7 +149,7 @@ export default function CancelVisitDialog({ service, series, offerSkip = false, 
   const answered = useRef({});
   const armed = useArmed(waitToArm);
   const disabled = sending || !armed;
-  const linked = useLinkedJobs(service.id);
+  const linked = useLinkedJobs(service.id, 'cancel-together');
   // Later visits and the whole series are this plan's own: the other job never goes with them.
   const together = scope === 'this_only' ? linked.together : null;
 
