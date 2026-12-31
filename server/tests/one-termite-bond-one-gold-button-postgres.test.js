@@ -61,9 +61,10 @@ describe('one gold button (pure)', () => {
   test('the kept bond gains the existing-damage exclusion, the former repair bond is archived, the pest line drops pricing', async () => {
     await asBefore();
     const before = await live('document_template', BOND_KEY);
+    const { max } = await trx('document_template_versions').where({ template_id: before.template.id }).max('version_number as max').first();
     await documents.up(trx);
     const bond = await live('document_template', BOND_KEY);
-    expect(bond.version.version_number).toBeGreaterThan(before.version.version_number);
+    expect(bond.version.version_number).toBe(Number(max) + 1);
     expect(bond.version.body).toContain(`(a) ${EXISTING_DAMAGE}; (b) drywood termites`);
     expect(bond.version.body).toContain('; (h) failure to pay the quarterly charges');
     expect(bond.version.body.replace(SWAPS[0].to, SWAPS[0].from)).toBe(before.version.body);

@@ -1914,10 +1914,9 @@ const PRICE_QUESTION_PATTERN = new RegExp([
 // Scheduling wording is a scheduling question: "How often do you retreat the
 // lawn?", "When will you treat the yard again?".
 const SCHEDULING_QUESTION_PATTERN = /\bhow often\b|\bwhat (?:day|time)\b|\bschedul\w*|\bappointment\b|\bnext (?:visit|treatment|service|application)\b|\bwhen (?:will|do|can|should|is|are) (?:you|the tech|your tech|someone|a tech)\b/i;
-// On an estimate with termite work, repair is a term too: only a purchased bond has it. "Will you repair termite damage?" gets the
-// per-service answer, and no model's own words on repair are served.
-const WHO_PAYS_PATTERN = /\bpay\w*\b[^.!?]*\bdamage/i;
-const TERMITE_REPAIR_PATTERN = new RegExp(`\\brepair|\\bfix(?:es|ing)?\\b[^.!?]*\\b(?:damage|wood|structur)|\\b(?:damage|wood|structur)[^.!?]*\\bfix(?:es|ing)?\\b|${WHO_PAYS_PATTERN.source}`, 'i');
+// On an estimate with termite work, repair is a term too: only a purchased bond has it. Whatever the wording, a question about damage
+// or repair gets the per-service answer, and no model's own words on either are served.
+const TERMITE_REPAIR_PATTERN = /\bdamage|\brepair|\bfix(?:es|ing)?\b[^.!?]*\b(?:wood|structur)|\b(?:wood|structur)[^.!?]*\bfix(?:es|ing)?\b/i;
 function speaksOfTermiteRepair(text, context) {
   return TERMITE_REPAIR_PATTERN.test(text)
     && /termit|bora[- ]?care/i.test(JSON.stringify([context.services, context.recurringServices, context.oneTime, context.guarantees?.serviceTerms]));
@@ -1926,7 +1925,7 @@ function answersWithServiceTerms(question, context = {}) {
   const q = cleanText(question);
   if (!withoutEstimateWideTerms(context)) return false;
   // "How much will you pay for termite damage?" asks about cover, not a price.
-  if (WHO_PAYS_PATTERN.test(q) && speaksOfTermiteRepair(q, context)) return true;
+  if (/\bdamage/i.test(q) && speaksOfTermiteRepair(q, context)) return true;
   if (PRICE_QUESTION_PATTERN.test(q)) return false;
   return EXPLICIT_GUARANTEE_PATTERN.test(q) || speaksOfTermiteRepair(q, context)
     || (RECURRENCE_QUESTION_PATTERN.test(q) && !SCHEDULING_QUESTION_PATTERN.test(q));
